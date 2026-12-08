@@ -1,20 +1,21 @@
 // The panel's state and its one transition function. Pure: no I/O, no clock.
 // Side effects (focus an agent, open a URL, send an answer) come back as an
 // Effect value; the app runs it and reports the outcome with a message.
+// This is the data part (panel/module-kinds.txt): a click or a hover at a terminal line and column is
+// the Ink panel's (state/hit.ts maps it to the same transitions); where a transition needs the drawing
+// of the graph tab's map, it asks ctx.map.
 
 import {laneKey} from '../model/derive.js';
-import {closableMonitor, monitorLine} from '../model/monitor.js';
-import {closableIngest, ingestLine} from '../model/ingest.js';
+import {closableMonitor} from '../model/monitor.js';
+import {closableIngest} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {CARET_COLS, DISMISS_MARK, noteButton, SEND_COLS, closedAvailable, closedButtonParts, groupButtons, moreText, prLinkCols, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/rows.js';
+import {closedAvailable, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
-import type {PanelLayout} from '../model/layout.js';
-import type {Line} from '../model/lines.js';
-import {graphHead, mapHeight, selectedNode, type GraphView} from '../model/detail-lines.js';
+import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
-import {flowFor, stationAt, stationLine, wideFits} from '../model/flow.js';
-import {choiceRowButtons, itemButtons, laneHeadStart, popupClick, popupLinkAt, reportFiles, targetAt, type Target} from '../model/targets.js';
+import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
+import {laneNeedsStart, reportFiles} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
@@ -25,6 +26,7 @@ import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
+import {platform} from '../platform/index.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -43,9 +45,9 @@ export type Popup =
   | {readonly kind: 'outline'; readonly cursor: number; readonly scroll: number}
   /** M: the numbers of today, each with its source and coverage (model/stats.ts). */
   | {readonly kind: 'stats'; readonly scroll: number}
-  /** w: why the lane is where it is (model/flow.ts whyLines). */
+  /** w: why the lane is where it is (model/flow-cells.ts whyLines). */
   | {readonly kind: 'why'; readonly key: string; readonly scroll: number}
-  /** l: the kept rounds of one station (model/flow.ts roundsLines); Enter opens the lane file. */
+  /** l: the kept rounds of one station (model/flow-cells.ts roundsLines); Enter opens the lane file. */
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number};
 
 export interface PanelState {
@@ -79,7 +81,7 @@ export interface PanelState {
   readonly pointer: PointerShape;
   /** The report tab's selected file (#730's file cursor: , and . move it, Enter opens it). */
   readonly fileCursor: number;
-  /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
+  /** The first action of an action bar too narrow for all its buttons (model/targets-cells.ts actionButtons). */
   readonly actionOffset: number;
   /** The graph tab's view: its map (the default) or the time view (t); the boxes and the selected node follow either. */
   readonly graphView: GraphView;
@@ -136,6 +138,17 @@ export type Effect =
   | {readonly type: 'deleteNote'; readonly session: string; readonly name: string}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
+/**
+ * What a transition asks of the drawing of the graph tab's map: whether the map is drawn wide (its
+ * stations left to right) at a detail width, and the detail line of a station. The Ink panel gives
+ * its own (state/hit.ts INK_MAP).
+ */
+export interface MapDrawing {
+  readonly wide: (lane: Lane, width: number, layout: MapLayout) => boolean;
+  /** The detail line of station `station` in the graph tab (the lines above the map included), at the detail's width and body rows. */
+  readonly stationLine: (lane: Lane, now: string, width: number, rows: number, station: number, layout: MapLayout) => number;
+}
+
 /** What update needs besides the state: the rows on screen and the list's height. */
 export interface Context {
   readonly rows: readonly Row[];
@@ -146,16 +159,12 @@ export interface Context {
   readonly popup: Extent;
   /** Where the list and the detail are drawn (model/layout.ts): clicks and the list window follow it. */
   readonly layout: PanelLayout;
-  /** The pane's width, for the popup box (model/targets.ts popupBox). */
-  readonly columns?: number;
-  /** The status line's chips with their columns (the pane's last line). */
-  readonly chips?: readonly Target[];
   /** The orchestrator needs, for [start] on a session need; and the snapshot's now. */
   readonly needs?: readonly OrchestratorNeed[];
   readonly now?: string;
-  /** The report tab's shown file as read (source/report-reader.ts), and its headings in tab lines. */
+  /** The report tab's shown file as read (source/report-reader.ts), and its headings at their scroll lines. */
   readonly report?: ReportDoc | null;
-  readonly headings?: readonly Heading[];
+  readonly headings?: readonly HeadingAt[];
   /** The notification log as read (the observability tab's events sub-tab). */
   readonly events?: ReportDoc | null;
   /** Real paths of the plan files and report files of lanes with an approval question (source/real-paths.ts). */
@@ -168,13 +177,19 @@ export interface Context {
   readonly repos?: RepoFacts;
   /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U F T L. */
   readonly nodeFiles?: readonly NodeFile[];
+  /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
+   * cursor moves with ↑ ↓, and the detail does not scroll to it). */
+  readonly map?: MapDrawing;
+}
+
+/** A heading of the shown report file and where the front end shows it: a scroll line of the detail (Context.detail). */
+export interface HeadingAt extends Heading {
+  readonly line: number;
 }
 
 export interface Extent {
   readonly total: number;
   readonly rows: number;
-  /** A popup's scrollable lines (its LinesView), so a click and the hover find the links in them. */
-  readonly lines?: readonly Line[];
 }
 
 export const NO_EXTENT: Extent = {total: 0, rows: 1};
@@ -230,24 +245,11 @@ export function closedMarksOf(state: PanelState): ClosedMarks {
   };
 }
 
-/** The CLOSED button at a list click (on the "more" line or the button line at the bottom of the section), or null. */
-function closedButtonAt(state: PanelState, line: number, col: number, ctx: Context): ClosedButton | null {
-  if (state.popup) return null;
-  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
-  if (d && line >= d.top && col >= d.left) return null;
-  const r = line - listTop;
-  if (r < 0 || r >= listRows || col >= listWidth) return null;
-  const target = ctx.rows[listScroll(state, ctx) + r];
-  const parts = target?.kind === 'more' && target.buttons ? closedButtonParts(target.buttons.remove, listWidth, 1 + moreText(target.hidden).length, closedMarksOf(state))
-    : target?.kind === 'closedbar' ? closedButtonParts(target.remove, listWidth, 0, closedMarksOf(state)) : [];
-  return parts.find((p) => col >= p.from && col < p.to)?.id ?? null;
-}
-
 /**
  * A CLOSED button: the first press arms it; the second press sends one request (remove-all and
  * remove-some only while every CLOSED lane in view has a close id), to the live orchestrators in order.
  */
-function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [PanelState, Effect | null] {
+export function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [PanelState, Effect | null] {
   const lanes = [...ctx.lanes.values()];
   const facts = ctx.repos;
   if (!closedAvailable(lanes, button, facts)) return [{...state, armed: null, message: button === 'configure' ? 'no CLOSED group' : 'no CLOSED lane to remove'}, null];
@@ -261,7 +263,7 @@ function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [P
   const targets = closedTargets(lanes, ctx.panelTab ?? '', facts);
   if (!targets.length) return [{...done, message: NO_ORCHESTRATOR}, null];
   const message = closedMessage(request, ctx.now ?? new Date().toISOString(), lanes, facts);
-  if (Buffer.byteLength(message, 'utf8') > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
+  if (platform().utf8Bytes(message) > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
   return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes, facts)}];
 }
 
@@ -358,7 +360,7 @@ export function listScroll(state: PanelState, ctx: Context): number {
   return Math.max(0, Math.min(top, ctx.rows.length - rows));
 }
 
-function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
+export function moveTo(state: PanelState, ctx: Context, index: number): PanelState {
   const row = ctx.rows[index];
   if (!row) return state;
   const rows = Math.max(1, ctx.layout.listRows);
@@ -396,7 +398,7 @@ function withFlip(flipped: ReadonlySet<string>, key: string): ReadonlySet<string
 }
 
 /** Folds (open false) or unfolds every lane card of a section; a null section is the selected row's. */
-function foldGroup(state: PanelState, section: Section | null, open: boolean, ctx: Context): [PanelState, Effect | null] {
+export function foldGroup(state: PanelState, section: Section | null, open: boolean, ctx: Context): [PanelState, Effect | null] {
   let target = section;
   if (target === null) {
     for (let i = cursorIndex(state, ctx.rows); i >= 0 && target === null; i--) {
@@ -413,7 +415,7 @@ function foldGroup(state: PanelState, section: Section | null, open: boolean, ct
 }
 
 /** The dismiss effect of a title row, or a message when its lane is gone. */
-function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
+export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
   if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x]: answer it (a) or start it (s); it clears when the agent moves on'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
@@ -421,7 +423,7 @@ function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: C
 }
 
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
-function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
+export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
   if (row?.kind === 'title' && row.dismiss.kind !== 'orch' && row.ref) {
@@ -442,18 +444,12 @@ function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx
     return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: row.title, text: n.text, since: n.at ?? null}, n.orchestrator ?? session);
   }
-  if (lane && laneHeadStart(lane, 0, state.pending, state.outcomes)) {
+  if (lane && laneNeedsStart(lane)) {
     // no open request: the lane's own reasons (a blocked node, manual, a note)
     const text = [lane.question, ...lane.attention].filter(Boolean).join('\n');
     return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
   }
   return [{...state, message: 's starts a NEEDS YOU item'}, null];
-}
-
-/** Whether a screen column falls on the [x] at the right end of a list row. */
-function onDismiss(col: number, ctx: Context): boolean {
-  const w = ctx.layout.listWidth;
-  return col >= w - DISMISS_MARK.length && col < w;
 }
 
 /** The answer popup for one open request of a lane. */
@@ -538,11 +534,11 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
     return {...state, station: Math.max(0, Math.min(count - 1, to)), detailScroll: next ?? state.detailScroll};
   }
   const station = to;
+  if (!ctx.map) return {...state, station, message: ''};
   const d = ctx.layout.detail;
   const width = d?.width ?? 80;
   const rows = ctx.detail.rows;
-  const head = graphHead(lane, width).length;
-  const line = head + stationLine(lane, now, width, mapHeight(head, rows), station, state.mapLayout);
+  const line = ctx.map.stationLine(lane, now, width, rows, station, state.mapLayout);
   const scroll = line < state.detailScroll ? line : line >= state.detailScroll + rows ? line - rows + 1 : state.detailScroll;
   return {...state, station, detailScroll: clampWindow(scroll, ctx.detail.total, rows), message: ''};
 }
@@ -600,28 +596,25 @@ function observeKey(state: PanelState, intent: Intent): PanelState | null {
 
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
+  // a click or a hover at a terminal line and column: state/hit.ts maps it (the Ink panel); here it does nothing
+  if (intent.type === 'click' || intent.type === 'hover') return [state, null];
   // an armed CLOSED button: its timer, its own second press or click and the mouse moving keep it;
-  // Esc only disarms; any other key or click disarms it and then acts
+  // Esc only disarms; any other key or click disarms it and then acts (a click: state/hit.ts)
   if (intent.type === 'disarm') return [state.armed?.seq === intent.seq ? {...state, armed: null, message: ''} : state, null];
   if (state.armed) {
-    const keeps = intent.type === 'hover' || intent.type === 'wheel'
-      || (intent.type === 'closedButton' && intent.button === state.armed.button)
-      || (intent.type === 'click' && closedButtonAt(state, intent.line, intent.col, ctx) === state.armed.button);
+    const keeps = intent.type === 'wheel'
+      || (intent.type === 'closedButton' && intent.button === state.armed.button);
     if (!keeps) {
       const off = {...state, armed: null, message: ''};
-      // a click on another CLOSED button, found where it is drawn now (beside [confirm?]), arms that one
-      const other = intent.type === 'click' ? closedButtonAt(state, intent.line, intent.col, ctx) : null;
-      if (other) return closedButton(off, other, ctx);
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
     }
   }
   // a note asking [confirm deletion?]: a click on that button or x on that note deletes it; the mouse
-  // moving keeps it; any other key or click cancels it, and then acts (Esc only cancels)
+  // moving keeps it; any other key or click cancels it, and then acts (Esc only cancels; a click: state/hit.ts)
   if (state.noteArmed) {
     const on = ctx.rows[cursorIndex(state, ctx.rows)];
-    const keeps = intent.type === 'hover' || intent.type === 'wheel'
-      || (intent.type === 'close' && on?.id === state.noteArmed)
-      || (intent.type === 'click' && noteButtonAt(state, intent.line, intent.col, ctx) === state.noteArmed);
+    const keeps = intent.type === 'wheel'
+      || (intent.type === 'close' && on?.id === state.noteArmed);
     if (!keeps) {
       const off = {...state, noteArmed: null, message: ''};
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
@@ -631,15 +624,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   const lane = selectedLane(state, ctx);
   const row = ctx.rows[cursorIndex(state, ctx.rows)];
 
-  // A popup takes every intent first; a click acts on its buttons, and outside it closes help and alerts.
-  if (state.popup && intent.type === 'click') {
-    const hit = popupClick(state, ctx, ctx.columns ?? 80, intent.line, intent.col);
-    if (hit === 'close') return [{...state, popup: null}, null];
-    // a link in the popup's lines opens at once, as a link of the detail does
-    if (hit?.type === 'open') return [state, {type: 'openUrl', url: hit.url}];
-    return hit ? updatePopup(state, state.popup, hit, ctx) : [state, null];
-  }
-  if (intent.type === 'hover') return [hovered(state, intent.line, intent.col, ctx), null];
+  // A popup takes every intent first (a click on its buttons: state/hit.ts).
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
   if (state.filterEditing) return [updateFilter(state, intent), null];
 
@@ -673,7 +658,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // the map's station cursor: ↑↓ in a tall map, ←→ in a wide one; Enter opens the station
   if (onMap(state) && lane) {
     const width = ctx.layout.detail?.width ?? 80;
-    const wide = wideFits(lane, width, state.mapLayout);
+    const wide = ctx.map?.wide(lane, width, state.mapLayout) ?? false;
     if (intent.type === 'move' && !wide) return [moveStation(state, lane, intent.delta, ctx), null];
     if (intent.type === 'fold' && wide && intent.open !== null) return [moveStation(state, lane, intent.open ? 1 : -1, ctx), null];
     if (intent.type === 'activate') {
@@ -822,159 +807,15 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const scroll = clampScroll(listScroll(state, ctx) + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight);
       return [scroll === state.scroll ? state : {...state, scroll}, null];
     }
-    case 'click': return click(state, intent.line, intent.col, ctx);
     case 'text': case 'erase': case 'submit':
       return [state, null];
   }
 }
 
-/**
- * A click: on a tab name it shows that tab (and opens the detail from the wide
- * preview); on a list row it selects the row, and a second click acts on it,
- * as Enter does; elsewhere in the detail it does nothing.
- */
-function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
-  return clickHit(state, line, col, ctx)?.() ?? [state, null];
-}
-
-/** What a click at a pane line and column does, or null when it does nothing. */
-type Hit = () => [PanelState, Effect | null];
-
-/**
- * The one hit test: the action of a click at a pane line and column, or null
- * when a click there does nothing. The click runs it; the hover shape asks
- * only whether there is one (interactiveAt), so the two never disagree.
- */
-function clickHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
-  if (state.popup) {
-    // a popup's buttons act; a click outside that closes help or alerts is a dismiss, not a target
-    const hit = popupClick(state, ctx, ctx.columns ?? 80, line, col);
-    const popup = state.popup;
-    return hit && hit !== 'close' ? () => update(state, {type: 'click', line, col}, ctx) : null;
-  }
-  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
-  const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
-  if (chip) return () => update(state, chip.intent, ctx);
-  if (d && line >= d.top && col >= d.left) {
-    // the detail (or the wide preview): only its targets act (model/targets.ts)
-    const lane = selectedLane(state, ctx);
-    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
-    if (!target || !lane) return null;
-    if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
-    return () => update(state, target.intent, ctx);
-  }
-  const row = line - listTop;
-  if (row < 0 || row >= listRows || col >= listWidth) return null;
-  const idx = listScroll(state, ctx) + row;
-  const target = ctx.rows[idx];
-  // a plan approval question's option buttons, under its NEEDS YOU title
-  if (target?.kind === 'choices') {
-    const b = choiceRowButtons(ctx.lanes.get(target.key), target, listWidth, state.pending, state.outcomes).find((x) => col >= x.from && col < x.to);
-    return b ? () => update(state, b.intent, ctx) : null;
-  }
-  // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
-  const cb = closedButtonAt(state, line, col, ctx);
-  if (cb) return () => closedButton(state, cb, ctx);
-  // a section header's [collapse] [expand] fold or unfold every lane card of that section
-  if (target?.kind === 'header') {
-    const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
-    return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
-  }
-  if (!target || !isSelectable(target)) return null;
-  return () => rowClick(state, target, idx, line, col, ctx);
-}
-
-/** A click on a selectable list row: it selects the row; its caret, [start] and [x] act; a second click acts as Enter. */
-function rowClick(state: PanelState, target: Row, idx: number, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
-  const {listWidth} = ctx.layout;
-  const next = moveTo(state, ctx, idx);
-  // the caret of a lane head folds or unfolds that lane
-  if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
-  // the [stop] and x marks of a monitor row in its group: stop it, or ask to close it
-  if (target.kind === 'lane' && target.lane.section === 'monitoring' && target.lane.monitor) {
-    const marks = monitorLine(target.lane, target.folded, listWidth, '');
-    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
-    if (col === marks.close) return update(next, {type: 'close'}, ctx);
-  }
-  // the [stop] and x marks of an ingest row in its group
-  if (target.kind === 'lane' && target.lane.section === 'ingestion' && target.lane.ingest) {
-    const marks = ingestLine(target.lane, target.folded, listWidth);
-    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
-    if (col === marks.close) return update(next, {type: 'close'}, ctx);
-  }
-  // the PR number of a PR row is a link: one plain click opens it, also on an unselected row
-  if (target.kind === 'pr') {
-    const link = prLinkCols(target.label);
-    if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
-  }
-  // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
-  if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
-  // the [send] of a grouped need's line types it at once
-  if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
-  // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
-  if (target.kind === 'title' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
-  if (target.kind === 'title') {
-    const len = itemButtons(target, state.pending, state.outcomes)[0]?.text.length ?? 0;
-    const end = listWidth - DISMISS_MARK.length - 1;
-    if (col >= end - len && col < end) return startOf(next, target, null, ctx);
-  }
-  if (target.kind === 'lane') {
-    const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);
-    if (s && col >= s.from && col < s.to) return startOf(next, target, target.lane, ctx);
-  }
-  // A second click on the selected row acts on it, as Enter does.
-  return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
-}
-
-/** The id of the selected note whose button ([delete], or armed [confirm deletion?]) is at a list click, or null. */
-function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
-  if (state.popup) return null;
-  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
-  if (d && line >= d.top && col >= d.left) return null;
-  const r = line - listTop;
-  if (r < 0 || r >= listRows || col >= listWidth) return null;
-  const target = ctx.rows[listScroll(state, ctx) + r];
-  if (target?.kind !== 'note' || target.id !== state.cursorId) return null;
-  const b = noteButton(state.noteArmed === target.id, listWidth);
-  return col >= b.from && col < b.to ? target.id : null;
-}
-
 /** [delete] (or x) on a note: the first asks [confirm deletion?]; the second, on the same note, deletes it. */
-function noteDelete(state: PanelState, row: Extract<Row, {kind: 'note'}>): [PanelState, Effect | null] {
+export function noteDelete(state: PanelState, row: Extract<Row, {kind: 'note'}>): [PanelState, Effect | null] {
   if (state.noteArmed !== row.id) return [{...state, noteArmed: row.id, cursorId: row.id, message: `delete note "${row.name}"? a click on [confirm deletion?] or x deletes it; anything else cancels`}, null];
   return [{...state, noteArmed: null, message: ''}, {type: 'deleteNote', session: row.session, name: row.name}];
-}
-
-/** True when a click at a pane line and column acts on something: the pointer shape there is 'pointer'. */
-export function interactiveAt(state: PanelState, line: number, col: number, ctx: Context): boolean {
-  return clickHit(state, line, col, ctx) !== null;
-}
-
-/** The state after the mouse pointer moved to a pane line and column: the PR hover style and the pointer shape. */
-function hovered(state: PanelState, line: number, col: number, ctx: Context): PanelState {
-  const hoverId = state.popup ? null : hoverAt(state, line, col, ctx);
-  const hoverLink = state.popup ? popupLinkAt(state, ctx, ctx.columns ?? 80, line, col) : linkAt(state, line, col, ctx);
-  const pointer: PointerShape = interactiveAt(state, line, col, ctx) ? 'pointer' : 'default';
-  return hoverId === state.hoverId && hoverLink === state.hoverLink && pointer === state.pointer ? state : {...state, hoverId, hoverLink, pointer};
-}
-
-/** The target of the detail link (a segment with `open`) at a pane line and column, or null. */
-function linkAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
-  const d = ctx.layout.detail;
-  if (!d || line < d.top || col < d.left) return null;
-  const lane = selectedLane(state, ctx);
-  if (!lane) return null;
-  const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
-  return target?.intent.type === 'open' ? target.intent.url : null;
-}
-
-/** The id of the PR row at a list line and column, or null: the hover style shows on that row only. */
-function hoverAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
-  const {listTop, listRows, listWidth} = ctx.layout;
-  const at = line - listTop;
-  if (at < 0 || at >= listRows || col < 0 || col >= listWidth) return null;
-  const row = ctx.rows[listScroll(state, ctx) + at];
-  return row?.kind === 'pr' ? row.id : null;
 }
 
 /**
@@ -1005,7 +846,7 @@ function updateFilter(state: PanelState, intent: Intent): PanelState {
   }
 }
 
-function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Context): [PanelState, Effect | null] {
+export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const closed = {...state, popup: null};
   if (intent.type === 'back') return [closed, null];
   // while its send runs, the answer popup takes no key but Esc

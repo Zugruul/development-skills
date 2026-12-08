@@ -11,7 +11,7 @@ W_REPO="$W_TMP/repo"
 git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 W_DIR="$W_REPO/.git/herdr-graph"
 export XDG_CONFIG_HOME="$W_TMP/config"
-# shellcheck disable=SC2030  # ow sets PATH for its own subshell only, on purpose
+# shellcheck disable=SC2030  # PATH is set for this subshell only
 ow() { local s="$1"; shift; (cd "$W_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP" HERDR_GRAPH_RESTORE_WAIT=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 wl() { if [ -f "$W_DIR/$1.yaml" ]; then yq -r "$2" "$W_DIR/$1.yaml"; else yq -r "$2" "$W_DIR/closed/$1.yaml"; fi; }
 wst() { printf '%s' "$1" >"$W_TMP/state.json"; : >"$W_TMP/calls.log"; }
@@ -331,6 +331,23 @@ check_rc "the checkout is still there after the failure: no close" 6 "$rc"
 check "it says the removal failed" "Directory not empty" "$out"
 check "the lane stays done" "done" "$(wl uk .state)"
 
+echo "== owned: the close deletes reviewr/ in the lane's own record before the removal, nothing else =="
+# reviewr (the Herdr plugin persiyanov.reviewr) writes .git/worktrees/<name>/reviewr/; git then fails
+# with "Directory not empty" (stub mode reviewr_busy)
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-rvo" -b feat/rvo-wt
+RVO="$(git -C "$W_TMP/wt-rvo" rev-parse --path-format=absolute --git-dir)"
+mkdir -p "$RVO/reviewr/index-1"
+wtl rv
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-rv" -b feat/rv-wt
+RVR="$(git -C "$W_TMP/wt-rv" rev-parse --path-format=absolute --git-dir)"
+mkdir -p "$RVR/reviewr/index-1"
+wst "$(jq -cn --arg p "$W_TMP/wt-rv" --arg r "$W_REPO" '{workspaces: [{workspace_id: "w-rv", worktree: {checkout_path: $p, repo_root: $r}}], worktree_remove: "reviewr_busy"}')"
+out="$(ow engine close --repo "$W_REPO" --lane rv --yes 2>&1)"
+check "a close whose own record holds reviewr/ finishes" "CLOSED rv" "$out"
+check "the checkout and its record are gone" "0" "$([ -e "$W_TMP/wt-rv" ] || [ -d "$RVR" ] && echo 1 || echo 0)"
+check "another worktree's reviewr/ stays" "1" "$([ -d "$RVO/reviewr/index-1" ] && echo 1 || echo 0)"
+check "and that worktree keeps git's files" "ok" "$(git -C "$W_TMP/wt-rvo" status --porcelain >/dev/null 2>&1 && echo ok)"
+
 echo "== owned: a close never harms another worktree's git record, and says when one was harmed =="
 # another live worktree whose record also holds another tool's folder (as reviewr leaves)
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-by" -b feat/by-wt
@@ -341,7 +358,7 @@ git -C "$W_REPO" worktree add -q "$W_TMP/wt-ot" -b "feat/ot-wt"
 wst "$(jq -cn --arg p "$W_TMP/wt-ot" --arg r "$W_REPO" '{workspaces: [{workspace_id: "w-ot", worktree: {checkout_path: $p, repo_root: $r}}]}')"
 out="$(ow engine close --repo "$W_REPO" --lane ot --yes 2>&1)"
 check "a plain close finishes" "CLOSED ot" "$out"
-# shellcheck disable=SC2012  # two fixed names
+# shellcheck disable=SC2012  # ls of two fixed names
 check "the other worktree's record keeps git's files" "HEAD gitdir" "$(cd "$BYR" && ls HEAD gitdir | tr '\n' ' ')"
 check "and git still knows that worktree" "ok" "$(git -C "$W_TMP/wt-by" status --porcelain >/dev/null 2>&1 && echo ok)"
 check_absent "nothing is said about it" "DAMAGED" "$out"
@@ -379,9 +396,9 @@ check_absent "and the lane notes no damage there" "DAMAGED" "$(wl nq '.history |
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-cw" -b feat/cw-wt
 CWR="$(git -C "$W_TMP/wt-cw" rev-parse --path-format=absolute --git-dir)"
 printf '{"worktree_remove": "leftover", "checkouts": {"w-none": ""}}' >"$W_TMP/state.json"
-# shellcheck disable=SC2031  # this subshell sets its own PATH
+# shellcheck disable=SC2031  # PATH is set for this subshell only
 (cd "$W_TMP/wt-cw" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$W_TMP" herdr worktree remove --workspace w-none >/dev/null 2>&1)
-# shellcheck disable=SC2012  # two fixed names
+# shellcheck disable=SC2012  # ls of two fixed names
 check "stub herdr: a leftover removal without a checkout leaves the current worktree's record" "HEAD gitdir" "$(cd "$CWR" && ls HEAD gitdir 2>/dev/null | tr '\n' ' ')"
 
 echo "== owned: worktree safety (M9) =="

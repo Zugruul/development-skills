@@ -1,6 +1,6 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
-import {statusParts} from '../model/targets.js';
+import {statusParts} from '../model/targets-cells.js';
 import {theme} from './theme.js';
 
 interface Props {

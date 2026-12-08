@@ -57,6 +57,17 @@ check "logged for the user" "agent-dispose b" "$(x decide list --session graph)"
 x lane node --repo "$X_REPO" --lane b --node impl --status running >/dev/null
 check "work again takes the disposal back" "null" "$(xl b .disposed)"
 
+echo "== dispose: an agent whose pane is closed already is released, and the lane moves to DONE ==" 
+# herdr still lists the agent in its recorded pane, but the pane is gone: its close fails with pane_not_found
+xlane pg 17
+x session autodone on --repo "$X_REPO" --lane pg >/dev/null
+jq -c '.pane_close = "fail" | .panes_gone = ["w-pg:p2"]' "$X_TMP/state.json" >"$X_TMP/s.json" && mv "$X_TMP/s.json" "$X_TMP/state.json"
+out="$(x engine tick --repo "$X_REPO" 2>&1)"
+check "the tick releases it" "DISPOSED pg (claude-pg; auto)" "$out"
+check_absent "not held by the failed close" "pane close w-pg:p2 (claude-pg) failed" "$out"
+check "the entry is recorded as released, its pane found closed" "pane w-pg:p2 found closed" "$(xl pg '.history[]')"
+check "DONE, not stuck in MERGED" "done" "$(xsec pg)"
+
 echo "== dispose: auto-done waits for the feedback loop =="
 xlane d 4
 x session set --key feedback --value on >/dev/null

@@ -1,16 +1,18 @@
 import {Box, Text} from 'ink';
 import {memo, useMemo} from 'react';
-import {detailLines, type GraphView} from '../model/detail-lines.js';
+import {detailLines} from '../model/detail-lines.js';
+import type {GraphView} from '../model/flow.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {detailBodyRows} from '../model/layout.js';
-import {actionButtons, tabSegments} from '../model/targets.js';
+import {actionButtons, tabSegments} from '../model/targets-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import type {Lane} from '../model/types.js';
 import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
 import {LinesView} from './LinesView.js';
 import {sectionColor, theme} from './theme.js';
-import {obsSegments, type AuditFilter, type ObsTab} from '../model/observe.js';
+import {type AuditFilter, type ObsTab} from '../model/observe.js';
+import {obsSegments} from '../model/observe-cells.js';
 import {NO_FILES, type NodeFile} from '../model/node-file.js';
 
 /** The observability tab's sub-tab row, under the tab bar, from the same segments a click is tested against. */
@@ -66,7 +68,7 @@ interface Props {
 
 const NO_PEERS: readonly Lane[] = [];
 
-/** The tab bar, from the same segments a click is tested against (model/targets.ts). */
+/** The tab bar, from the same segments a click is tested against (model/targets-cells.ts). */
 function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab; readonly width: number}) {
   return (
     <Text wrap="truncate-end">

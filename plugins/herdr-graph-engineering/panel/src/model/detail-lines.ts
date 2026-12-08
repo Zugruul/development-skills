@@ -8,23 +8,23 @@ import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
-import {basename, dirname} from 'node:path';
-import {cleanText, linkSegs, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
+import {platform} from '../platform/index.js';
+import {cleanText, MAX_DOC_LINES} from './markdown.js';
+import {linkSegs, renderMarkdown, type Rendered} from './markdown-cells.js';
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
-import {bannerLines} from './approval.js';
+import {bannerLines} from './approval-cells.js';
 import {clockText, laneOverDay, slowNode} from './stats.js';
 import {timeLines} from './time-lines.js';
-import {laneBoxes} from './mermaid.js';
-import {mapLines, viewSwitch} from './flow.js';
+import {laneBoxes} from './mermaid-cells.js';
+import {mapLines, viewSwitch} from './flow-cells.js';
+import {selectedNode, type GraphView} from './flow.js';
 import {REPORT_MAX} from '../source/bounded-read.js';
 import {MAP_LAYOUTS, type MapLayout} from '../source/ui-state.js';
-import {observeLines, type AuditFilter, type ObsTab} from './observe.js';
+import {type AuditFilter, type ObsTab} from './observe.js';
+import {observeLines} from './observe-cells.js';
 import {sourceLines} from './monitor.js';
 import {shortPath, type NodeFile} from './node-file.js';
-
-/** The graph tab's view: the lane flow map (model/flow.ts, the default) or the time view (key t, model/time-lines.ts); the boxes and the selected node always follow it. */
-export type GraphView = 'map' | 'time';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
@@ -173,16 +173,6 @@ export function graphHead(lane: Lane, width: number): Line[] {
   return out;
 }
 
-/** The node the graph tab shows in detail: the chosen one, else the running one, else the last started, else the first. */
-export function selectedNode(lane: Lane, chosen: string | null): GraphNode | null {
-  const picked = chosen ? lane.nodes.find((n) => n.node === chosen) : undefined;
-  if (picked) return picked;
-  const running = lane.nodes.findLast((n) => n.status === 'running');
-  if (running) return running;
-  const started = lane.nodes.filter((n) => n.started_at).sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
-  return started[started.length - 1] ?? lane.nodes.find((n) => n.status !== 'waiting') ?? lane.nodes[0] ?? null;
-}
-
 const HISTORY_SHOWN = 10;
 
 /** "Node: impl": the selected node's facts, its links (a click opens them) and its last history lines. */
@@ -255,7 +245,7 @@ export function bytes(n: number): string {
   return `${(n / KIB ** 3).toFixed(1)} GiB`;
 }
 
-const isMarkdown = (path: string): boolean => /\.(md|markdown|mdx)$/i.test(path) || !/\.[a-z0-9]{1,8}$/i.test(basename(path));
+const isMarkdown = (path: string): boolean => /\.(md|markdown|mdx)$/i.test(path) || !/\.[a-z0-9]{1,8}$/i.test(platform().basename(path));
 
 /** A text that is not Markdown: each line as it is, cut into pieces of the width. */
 function plainLines(text: string, width: number): Line[] {
@@ -278,7 +268,7 @@ function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number, source =
   const key = `${width}:${source ? 'source' : 'draw'}`;
   const hit = byWidth.get(key);
   if (hit) return hit;
-  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
+  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: platform().dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
   const lines = doc.cut ? [...r.lines, [seg(`… cut at ${bytes(REPORT_MAX)} of ${bytes(doc.size)}; Enter opens the whole file`, 'dim')]] : r.lines;
   const out = {lines, headings: r.headings};
   byWidth.set(key, out);
@@ -306,14 +296,14 @@ function fileLine(files: readonly ReportFile[], at: number, width: number): Line
  * the reader's doc, used only when it is the selected file's. Headings are in tab lines.
  */
 export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
-  // the approval banners first (model/approval.ts): the same lines a click is tested against
+  // the approval banners first (model/approval.ts, drawn by model/approval-cells.ts): the same lines a click is tested against
   const banner = reportBanner(lane, width, opts);
   const view = fileView(lane, width, cursor, doc, opts.mermaidSource ?? false);
   if (!banner.length) return view;
   return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
 }
 
-/** The approval banners of the report tab as lines (model/approval.ts bannerLines). */
+/** The approval banners of the report tab as lines (model/approval-cells.ts bannerLines). */
 function reportBanner(lane: Lane, width: number, opts: DetailOpts): Line[] {
   return bannerLines(lane, width, opts.real ?? NO_REAL, opts.pending ?? NO_MARKS, opts.outcomes ?? NO_MARKS).map((b): Line => {
     if (!b.buttons) return b.text ? [seg(b.text, b.tone, b.bold)] : [];
@@ -335,7 +325,7 @@ function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | nu
   const at = Math.max(0, Math.min(cursor, files.length - 1));
   const file = files[at] as ReportFile;
   const head: Line[] = [fileLine(files, at, width), []];
-  const name = basename(file.path);
+  const name = platform().basename(file.path);
   if (!doc || doc.path !== file.path || doc.state === 'reading') return {lines: [...head, [seg(`reading ${name} …`, 'grey')]], headings: []};
   if (doc.state === 'error') return {lines: [...head, ...fitSegs([seg(`could not read ${name}: ${doc.reason}`, 'red')], width, 2)], headings: []};
   const body = docBody(doc, width, source);

@@ -9,7 +9,7 @@ import {buildRows} from '../src/model/rows.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import type {Effects} from '../src/source/effects.js';
 import type {ViewSource} from '../src/source/view-source.js';
-import {INITIAL, listScroll, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, listScroll, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');

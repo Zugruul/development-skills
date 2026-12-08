@@ -13,7 +13,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import type {Lane, Orchestrator, RepoFacts, ViewSnapshot} from '../src/model/types.js';
 import {FileSource} from '../src/source/file-source.js';
 import {parseRepos} from '../src/source/parse-view.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
 
 const ORCH: readonly Orchestrator[] = [
   {name: 'graph', session: 'graph', status: 'idle', pane: 'w1:p1', tab: 'w1:t1'},

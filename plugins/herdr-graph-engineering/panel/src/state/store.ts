@@ -9,13 +9,17 @@ import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
 import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
-import {closedAvailable} from '../model/rows.js';
+import {closedAvailable} from '../model/row-model.js';
+import {platform} from '../platform/index.js';
 
 export interface StoreOptions {
   /** How long a ✓ mark stays (2 s). */
   readonly markMs?: number;
   /** How long a CLOSED button stays armed with no second press (ARM_MS, 5 s). */
   readonly armMs?: number;
+  /** The transition each intent runs: the data update (state/update.ts) unless the front end gives its
+   * own; the Ink panel gives state/hit.ts update, which also maps clicks and hovers at terminal cells. */
+  readonly update?: (state: PanelState, intent: Intent, ctx: Context) => [PanelState, Effect | null];
 }
 
 export interface Store {
@@ -48,7 +52,7 @@ export function createStore(
     state = next;
     // a new arm: its timer disarms it after ARM_MS unless a second press or another key came first
     const armed = next.armed;
-    if (armed && armed !== was) setTimeout(() => store.dispatch({type: 'disarm', seq: armed.seq}), options.armMs ?? ARM_MS).unref?.();
+    if (armed && armed !== was) platform().later(options.armMs ?? ARM_MS, () => store.dispatch({type: 'disarm', seq: armed.seq}));
     for (const l of listeners) l();
   };
 
@@ -69,13 +73,13 @@ export function createStore(
         set(settle(state, effect, outcome));
         if (outcome.ok) {
           // the ✓ mark goes after a while; a ✗ stays until the next action on the target
-          setTimeout(() => {
+          platform().later(options.markMs ?? 2000, () => {
             const o = state.outcomes.get(key);
             if (!o?.ok) return;
             const next = new Map(state.outcomes);
             next.delete(key);
             set({...state, outcomes: next});
-          }, options.markMs ?? 2000).unref?.();
+          });
         }
       });
     running = running.then(() => done);
@@ -92,7 +96,7 @@ export function createStore(
     },
     dispatch(intent) {
       const ctx = contextOf(state);
-      const [next, effect] = update(state, intent, ctx);
+      const [next, effect] = (options.update ?? update)(state, intent, ctx);
       // a key press or a click is a look: what is on screen now is seen (built once per lanes map)
       if (intent.type !== 'wheel' && intent.type !== 'hover' && ctx.lanes !== seenOf) {
         seenOf = ctx.lanes;

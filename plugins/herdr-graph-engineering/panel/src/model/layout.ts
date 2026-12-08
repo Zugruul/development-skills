@@ -1,6 +1,10 @@
 // Sizes shared by the views and by update() (for clamping a scroll), so both
 // agree on how many rows a view has.
 
+import type {DetailBox, PanelLayout} from './geometry.js';
+
+export type {DetailBox, PanelLayout};
+
 /** The popup's outer width for a pane. */
 export function popupWidth(columns: number): number {
   return Math.max(30, Math.min(columns - 4, 72));
@@ -32,23 +36,6 @@ export function splitWidth(columns: number): {list: number; preview: number} {
   if (columns < WIDE_AT) return {list: columns - 2, preview: 0};
   const list = Math.max(48, Math.floor(columns * 0.46));
   return {list, preview: columns - list - 5};
-}
-
-/** Where a detail view is drawn, in content cells (line 0 is the pane's first line, column 0 is after the left padding). */
-export interface DetailBox {
-  readonly top: number;
-  readonly left: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-/** What the list area holds: the list's rows and width, and the detail (or the wide preview) if any. */
-export interface PanelLayout {
-  /** The pane line of the list's first row (rows above it, such as an overview strip, push it down). */
-  readonly listTop: number;
-  readonly listRows: number;
-  readonly listWidth: number;
-  readonly detail: DetailBox | null;
 }
 
 /** Rows the list keeps above an open detail in a narrow pane: about a third, at most 12, and the detail keeps 6. */

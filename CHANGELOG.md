@@ -61,6 +61,55 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.10 — 2026-12-08
+
+- fix(herdr-graph-engineering): four manual steps of every lane (gh hint, hotfix pr node, review retry, closed panes) (#883) (`23ba9b2f`)
+
+### v0.110.9 — 2026-12-08
+
+- fix(herdr-graph-engineering): close, merge and start gaps of hotfix and fast lanes (#882) (`9e803571`)
+
+### v0.110.8 — 2026-12-08
+
+- refactor(herdr-graph-engineering): split the panel model into data and terminal cells (#876) (`1137b483`)
+- fix(herdr-graph-engineering): main's CI red after #875 (steprun, coalesce, feeders, loopowner) (#881) (`d80f8857`)
+
+### v0.110.7 — 2026-12-08
+
+- fix(herdr-graph-engineering): the engine loop hands over only to an installed Herdr copy, never a development checkout (#880) (`b8391225`)
+
+### v0.110.6 — 2026-12-08
+
+- fix(herdr-graph-engineering): the orchestrator resumes after an automatic /reload-plugins (#878) (`85884b8b`)
+
+### v0.110.5 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update fast-forwards a checkout with uncommitted changes the update does not touch (#877) (`eab5899e`)
+
+### v0.110.4 — 2026-12-08
+
+- fix: make main's CI green (shellcheck, epoch, README path, coalesce gap, macOS and Ubuntu 26.04 tests) (#875) (`005039fd`)
+
+### v0.110.3 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update types /reload-plugins into each idle Claude Code orchestrator (#874) (`3810adb2`)
+
+### v0.110.2 — 2026-12-08
+
+- fix(herdr-graph-engineering): a data rules name with an empty, . or .. part is refused, not given a weaker mark (#873) (`dce25393`)
+
+### v0.110.1 — 2026-12-08
+
+- refactor(herdr-graph-engineering): a platform interface for the panel model (#864) (`846422cf`)
+
+### v0.110.0 — 2026-12-08
+
+- feat(herdr-graph-engineering): data rules phase 1, read-only status, checks and profile detection (#869) (`0750d6e5`)
+
+### v0.109.3 — 2026-12-07
+
+- fix(herdr-graph-engineering): bash 3.2 parses the engine's case patterns, and a tick starts fewer processes (#870) (`779f42d1`)
+
 ### v0.109.2 — 2026-12-07
 
 - fix(herdr-graph-engineering): a record whose checkout is gone is no damage, also with another tool's files left in its folder (#872) (`b791212d`)
@@ -1068,6 +1117,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.9.1 — 2026-12-08
+
+- fix: make main's CI green (shellcheck, epoch, README path, coalesce gap, macOS and Ubuntu 26.04 tests) (#875) (`005039fd`)
 
 ### v0.9.0 — 2026-12-07
 

@@ -4,7 +4,8 @@
 // click; lane.sh clear-closed builds the same hash from the lane files and clears nothing when the
 // two differ (tests/fixtures/closed-snapshot holds lines and their hash for both sides).
 
-import {createHash} from 'node:crypto';
+import {platform} from '../platform/index.js';
+import {compareUtf8} from '../platform/utf8.js';
 import type {Lane, RepoFacts} from './types.js';
 
 export type ClosedRequest = 'remove-all' | 'remove-some' | 'configure';
@@ -14,7 +15,7 @@ export const MESSAGE_MAX = 2048;
 
 /** Lines sorted by their UTF-8 bytes (LC_ALL=C sort), not by locale. */
 export function sortBytes(lines: readonly string[]): string[] {
-  return [...lines].sort((a, b) => Buffer.compare(Buffer.from(a, 'utf8'), Buffer.from(b, 'utf8')));
+  return [...lines].sort(compareUtf8);
 }
 
 /** The canonical lines "<root>\t<lane>\t<close_id>" of every CLOSED lane, sorted bytewise. */
@@ -24,9 +25,7 @@ export function snapshotLines(lanes: readonly Lane[]): string[] {
 
 /** SHA-256 of the sorted lines, each with its newline, lower-case hex; the empty set: the hash of "". */
 export function snapshotHash(sorted: readonly string[]): string {
-  const h = createHash('sha256');
-  for (const line of sorted) h.update(`${line}\n`, 'utf8');
-  return h.digest('hex');
+  return platform().sha256Hex(sorted.map((line) => `${line}\n`).join(''));
 }
 
 /** CLOSED lanes in view with no close id (the engine gives one each tick): no remove request then. */

@@ -2,7 +2,7 @@ import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
 import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, noteButton, noteText, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
-import type {PlacedButton} from '../model/approval.js';
+import type {PlacedButton} from '../model/approval-cells.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
@@ -29,7 +29,7 @@ interface Props {
   readonly start?: string | undefined;
   /** The mouse pointer is on this row (a PR row shows its hover style). */
   readonly hovered?: boolean;
-  /** A choices row's option buttons, with their columns (model/targets.ts choiceRowButtons). */
+  /** A choices row's option buttons, with their columns (model/targets-cells.ts choiceRowButtons). */
   readonly choices?: readonly PlacedButton[] | undefined;
   /** The CLOSED buttons' marks (only the CLOSED "more" line and button line get them). */
   readonly closed?: ClosedMarks | undefined;

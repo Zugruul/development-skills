@@ -219,6 +219,8 @@ dlay 260 0.7692308
 (P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1) &
 wait
 check "two presses at once open one data pane at most" "1" "$(sj '[.opened[] | select(.entrypoint == "data" or .entrypoint == "data-popup")] | length')"
+# on a failure, what each open was and the calls the two presses made
+[ "$(sj "[.opened[] | select(.entrypoint == \"data\" or .entrypoint == \"data-popup\")] | length")" -le 1 ] || { jq -c .opened "$P_TMP/state.json"; cat "$P_TMP/calls.log"; } | sed "s/^/     /"
 check "data-toggle has a lock of its own, never the graph toggle's" "data-toggle.lock" "$(grep -o 'data-toggle\.lock' "$SC/panel-action.sh" | head -1)"
 rm -f "$PD/data-panes"
 # the data pane's title is never taken for the graph panel: the graph toggle opens a graph panel
@@ -448,6 +450,8 @@ P_PID1=$!
 P_PID2=$!
 wait "$P_PID1" "$P_PID2"
 check "restore race, both restores at once: one panel" "1" "$(sj '.opened | length')"
+# on a failure, what each open was and what the panels file held
+[ "$(sj ".opened | length")" = 1 ] || { jq -c .opened "$P_TMP/state.json"; cat "$P_HS/panels" 2>/dev/null; } | sed "s/^/     /"
 # a record in the old fallback folder of earlier releases joins the shared panels file once
 mkdir -p "$P_XS/herdr-graph-engineering" && printf 'w1:p9\tterm_old\n' >"$P_XS/herdr-graph-engineering/panels"
 pst "$(jq -c '.pane_list += [{pane_id: "w1:p9", tab_id: "w1:t1", terminal_id: "term_old"}]' <<<"$P_ORCH")"
@@ -515,7 +519,8 @@ echo "== panel: the view contract =="
 VC_SCHEMA="$PLUGIN/references/view.schema.json"
 vc() { jq -r --slurpfile s "$2" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" "${@:3}" 2>&1; }
 vcs() { local d="$1"; shift; vc "$d" "$VC_SCHEMA" "$@"; }
-check_rc "view contract: the document is there" 0 "$([ -f "$PLUGIN/references/view-contract.md" ] && echo 0 || echo 1)"
+# shellcheck disable=SC2319  # $? is the result of the [ -f ] test
+check_rc "view contract: the document is there" 0 "$([ -f "$PLUGIN/references/view-contract.md" ]; echo $?)"
 check_rc "view contract: the schema parses and defines view, viewPanel, viewRepos and the stream files" 0 \
     "$(jq -e '."$defs" | (.view and .viewPanel and .viewRepos and .streamMeta and .streamState and .streamRecord)' "$VC_SCHEMA" >/dev/null 2>&1; echo $?)"
 for f in view.json view-panel.json view-repos.json meta.json state.json active.jsonl view_version; do
@@ -523,7 +528,7 @@ for f in view.json view-panel.json view-repos.json meta.json state.json active.j
 done
 # the checker itself, on a small schema of its own
 VC_T="$P_TMP/vc-check.json"
-# shellcheck disable=SC2016  # a literal JSON schema: $defs is its key
+# shellcheck disable=SC2016  # $defs and $ref are JSON schema keys
 printf '%s' '{"$defs":{"top":{"type":"object","required":["n","k"],"properties":{"n":{"type":"integer"},"k":{"enum":["a","b"]},
   "c":{"const":1},"l":{"type":"array","items":{"$ref":"#/$defs/item"}},"o":{"anyOf":[{"type":"string"},{"type":"null"}]},
   "x":{"type":"object","additionalProperties":false},"m":{"type":"object","additionalProperties":{"type":"number"}}}},

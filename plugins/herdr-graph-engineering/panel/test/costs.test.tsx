@@ -3,11 +3,13 @@
 // model without a price, and the total of every lane; view.json "costs" parsed by parse-view.ts.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {costsLines, tokens, usd} from '../src/model/costs.js';
+import {tokens, usd} from '../src/model/costs.js';
+import {costsLines} from '../src/model/costs-cells.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
-import {OBS_TABS, obsSegments} from '../src/model/observe.js';
+import {OBS_TABS} from '../src/model/observe.js';
+import {obsSegments} from '../src/model/observe-cells.js';
 import type {Lane} from '../src/model/types.js';
 import {parseView} from '../src/source/parse-view.js';
 

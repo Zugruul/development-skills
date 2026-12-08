@@ -19,6 +19,7 @@ Run `pwd`, then `git log --oneline <base>..HEAD` and `git diff --stat <base>...H
 - **A person answers what you cannot.** An SSO prompt you have no credentials for, an MFA or one-time code, a CAPTCHA, a phone call or an SMS: stop and ask (`RESULT: question` with what you need). Never work around it.
 - **No browser tool, no check.** When this client has no browser tool you can use (below), end `blocked` with the reason. Never `fail` for it, and never install a browser or a tool.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
+- Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **You may skip yourself.** When the change has no surface a user sees in a browser (only a CLI, a library, a job, the docs) or the URL cannot show it, end `skipped` with the reason in one line.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 

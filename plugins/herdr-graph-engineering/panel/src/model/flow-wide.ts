@@ -10,7 +10,8 @@
 
 import {fit} from './derive.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
-import {viewSwitch, loopNote, PHASES, STATUS_MARK, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {loopNote, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {viewSwitch, STATUS_MARK} from './flow-cells.js';
 import {phaseName} from './flow-tall.js';
 import {SECTION_COLOR} from './tones.js';
 import type {Lane, Section} from './types.js';
