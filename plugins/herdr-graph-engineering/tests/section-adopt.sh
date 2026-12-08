@@ -125,7 +125,7 @@ for r in "$PLUGIN"/roles/*.md; do
 done
 check "brief format: fills the run id" "{run}" "$(cat "$PLUGIN/references/brief-format.md")"
 
-git -C "$O_REPO" worktree prune 2>/dev/null
+scratch_prune "$O_REPO" 2>/dev/null
 rm -rf "$O_TMP"
 export XDG_STATE_HOME="$O_STATE_OLD"; unset XDG_CONFIG_HOME
 unset -f os ost ol oagent oagents ad

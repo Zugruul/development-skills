@@ -520,13 +520,11 @@ probe_panel_pane() {
         | .pane_id // empty] | .[0] // empty' 2>/dev/null
 }
 
-# probe_panel_rows PANE: stdin a herdr pane list answer; prints PANE's viewport rows (herdr: scroll.viewport_rows;
-# an older answer: viewport_rows), else 200. Never more: the rows past the viewport are scrollback
-# (old frame tops) and would join the screen file. A bare
+# probe_panel_rows PANE: stdin a herdr pane list answer; prints PANE's viewport_rows, else 200. A bare
 # herdr pane read returns only the last part of a tall pane, so the probe reads --lines this many.
 probe_panel_rows() {
     local n
-    n="$(jq -r --arg p "$1" '[(.result.panes // [])[]? | select(.pane_id == $p) | .scroll.viewport_rows? // .viewport_rows // empty] | .[0] // empty' 2>/dev/null)"
+    n="$(jq -r --arg p "$1" '[(.result.panes // [])[]? | select(.pane_id == $p) | .viewport_rows // empty] | .[0] // empty' 2>/dev/null)"
     case "$n" in "" | *[!0-9]* | 0) n=200 ;; esac
     printf '%s' "$n"
 }
@@ -629,7 +627,7 @@ cmd_failed() {
 # a side file. git runs no helper of the environment (external diff, ssh, askpass, pager) and writes
 # no index. Sets PROBE_RC (the last segment's code, 124 at the limit) and PROBE_FAILED (cmd_failed's
 # reason, empty when the read did not fail). monitor.sh probe and feeder.sh share it.
-# shellcheck disable=SC2034  # PROBE_RC and PROBE_FAILED are read by its callers (monitor.sh, feeder.sh)
+# shellcheck disable=SC2034  # PROBE_RC and PROBE_FAILED are read by monitor.sh and feeder.sh
 probe_run_cmd() {
     local lim="$1" out="$2" arg="$3" rc codes=()
     PROBE_FAILED=""

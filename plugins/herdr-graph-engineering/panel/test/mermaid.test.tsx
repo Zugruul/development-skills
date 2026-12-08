@@ -11,12 +11,13 @@ import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {lineText, type Line} from '../src/model/lines.js';
-import {renderMarkdown} from '../src/model/markdown.js';
-import {laneGraph, mermaidLines, parseFlowchart, drawGraph, MAX_NODES} from '../src/model/mermaid.js';
+import {renderMarkdown} from '../src/model/markdown-cells.js';
+import {laneGraph, parseFlowchart, MAX_NODES} from '../src/model/mermaid.js';
+import {mermaidLines, drawGraph} from '../src/model/mermaid-cells.js';
 import {buildRows} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {budget} from './budget.js';
 
 const text = (lines: readonly Line[]): string[] => lines.map(lineText);

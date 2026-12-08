@@ -4,6 +4,7 @@
 
 import {chainText, duration, prLabel} from './derive.js';
 import type {Lane} from './types.js';
+import {platform} from '../platform/index.js';
 
 export type StartItem =
   | {readonly kind: 'lane-question'; readonly id: number; readonly lane: Lane; readonly title: string; readonly text: string; readonly since: string | null}
@@ -42,11 +43,11 @@ export function clean(text: string): string {
 
 /** Text cut to at most `max` bytes of UTF-8, at a whole character. */
 function cutBytes(text: string, max: number): string {
-  if (Buffer.byteLength(text) <= max) return text;
+  if (platform().utf8Bytes(text) <= max) return text;
   let out = '';
   let bytes = 0;
   for (const ch of text) {
-    const b = Buffer.byteLength(ch);
+    const b = platform().utf8Bytes(ch);
     if (bytes + b > max) break;
     out += ch;
     bytes += b;
@@ -89,7 +90,7 @@ export function startMessage(item: StartItem, now: string): string {
   const pr = lane?.prs[0];
   const asking = lane ? askingNodes(lane) : [];
   let body = clean(item.text).replace(/^>>>$/gm, '> > >');
-  if (Buffer.byteLength(body) > ITEM_MAX) body = `${cutBytes(body, ITEM_MAX - Buffer.byteLength(CUT_NOTE) - 1)}\n${CUT_NOTE}`;
+  if (platform().utf8Bytes(body) > ITEM_MAX) body = `${cutBytes(body, ITEM_MAX - platform().utf8Bytes(CUT_NOTE) - 1)}\n${CUT_NOTE}`;
   const head = [
     'Start NEEDS YOU item v1',
     `item: ${item.kind}`,
@@ -106,7 +107,7 @@ export function startMessage(item: StartItem, now: string): string {
     '<<<',
   ].join('\n');
   const tail = '>>>\nFollow "Start NEEDS YOU item" in the orchestrate skill.';
-  const room = MESSAGE_MAX - 1 - Buffer.byteLength(head) - Buffer.byteLength(tail) - 2;
-  if (Buffer.byteLength(body) > room) body = `${cutBytes(body, room - Buffer.byteLength(CUT_NOTE) - 1)}\n${CUT_NOTE}`;
+  const room = MESSAGE_MAX - 1 - platform().utf8Bytes(head) - platform().utf8Bytes(tail) - 2;
+  if (platform().utf8Bytes(body) > room) body = `${cutBytes(body, room - platform().utf8Bytes(CUT_NOTE) - 1)}\n${CUT_NOTE}`;
   return `${head}\n${body}\n${tail}`;
 }

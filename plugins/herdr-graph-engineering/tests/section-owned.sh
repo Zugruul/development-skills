@@ -11,6 +11,7 @@ W_REPO="$W_TMP/repo"
 git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 W_DIR="$W_REPO/.git/herdr-graph"
 export XDG_CONFIG_HOME="$W_TMP/config"
+# shellcheck disable=SC2030  # PATH is set for this subshell only
 ow() { local s="$1"; shift; (cd "$W_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP" HERDR_GRAPH_RESTORE_WAIT=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 wl() { if [ -f "$W_DIR/$1.yaml" ]; then yq -r "$2" "$W_DIR/$1.yaml"; else yq -r "$2" "$W_DIR/closed/$1.yaml"; fi; }
 wst() { printf '%s' "$1" >"$W_TMP/state.json"; : >"$W_TMP/calls.log"; }
@@ -329,6 +330,59 @@ check_rc "the checkout is still there after the failure: no close" 6 "$rc"
 check "it says the removal failed" "Directory not empty" "$out"
 check "the lane stays done" "done" "$(wl uk .state)"
 
+echo "== owned: a close never harms another worktree's git record, and says when one was harmed =="
+# another live worktree whose record also holds another tool's folder (as reviewr leaves)
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-by" -b feat/by-wt
+BYR="$(git -C "$W_TMP/wt-by" rev-parse --path-format=absolute --git-dir)"
+mkdir -p "$BYR/reviewr/index-1"
+wtl ot
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-ot" -b "feat/ot-wt"
+wst "$(jq -cn --arg p "$W_TMP/wt-ot" --arg r "$W_REPO" '{workspaces: [{workspace_id: "w-ot", worktree: {checkout_path: $p, repo_root: $r}}]}')"
+out="$(ow engine close --repo "$W_REPO" --lane ot --yes 2>&1)"
+check "a plain close finishes" "CLOSED ot" "$out"
+# shellcheck disable=SC2012  # ls of two fixed names
+check "the other worktree's record keeps git's files" "HEAD gitdir" "$(cd "$BYR" && ls HEAD gitdir | tr '\n' ' ')"
+check "and git still knows that worktree" "ok" "$(git -C "$W_TMP/wt-by" status --porcelain >/dev/null 2>&1 && echo ok)"
+check_absent "nothing is said about it" "DAMAGED" "$out"
+# something else (another tool, during the removal) empties the other record: the close says so
+wtl od
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-od" -b "feat/od-wt"
+wst "$(jq -cn --arg p "$W_TMP/wt-od" --arg r "$W_REPO" --arg b "$BYR" '{workspaces: [{workspace_id: "w-od", worktree: {checkout_path: $p, repo_root: $r}}], remove_harms: $b}')"
+out="$(ow engine close --repo "$W_REPO" --lane od --yes 2>&1)"
+check "the close still finishes for its own worktree" "CLOSED od" "$out"
+check "it names the harmed record" "OTHER WORKTREE RECORD DAMAGED: wt-by" "$out"
+check "and says not to prune" "never run git worktree prune" "$out"
+check "the lane notes it" "OTHER WORKTREE RECORD DAMAGED: wt-by" "$(wl od '.history | join("\n")')"
+check "the other tool's folder there is kept" "1" "$([ -d "$BYR/reviewr/index-1" ] && echo 1 || echo 0)"
+# something else removes another worktree normally (record and checkout) during the close: no damage
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nr" -b feat/nr-wt
+wtl nc
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nc" -b "feat/nc-wt"
+wst "$(jq -cn --arg p "$W_TMP/wt-nc" --arg r "$W_REPO" --arg o "$W_TMP/wt-nr" '{workspaces: [{workspace_id: "w-nc", worktree: {checkout_path: $p, repo_root: $r}}], remove_also: $o}')"
+out="$(ow engine close --repo "$W_REPO" --lane nc --yes 2>&1)"
+check "a close during another normal removal finishes" "CLOSED nc" "$out"
+check "the other worktree was removed normally" "0" "$([ -e "$W_TMP/wt-nr" ] || [ -d "$W_REPO/.git/worktrees/wt-nr" ] && echo 1 || echo 0)"
+check_absent "a record removed with its checkout is no damage" "DAMAGED" "$out"
+check_absent "and the lane notes no damage" "DAMAGED" "$(wl nc '.history | join("\n")')"
+# the same, but git keeps that record folder with another tool's files (reviewr/): still no damage
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nk" -b feat/nk-wt
+wtl nq
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-nq" -b "feat/nq-wt"
+wst "$(jq -cn --arg p "$W_TMP/wt-nq" --arg r "$W_REPO" --arg o "$W_TMP/wt-nk" '{workspaces: [{workspace_id: "w-nq", worktree: {checkout_path: $p, repo_root: $r}}], remove_also: $o, remove_also_keeps: true}')"
+out="$(ow engine close --repo "$W_REPO" --lane nq --yes 2>&1)"
+check "a close during another removal that keeps its record folder finishes" "CLOSED nq" "$out"
+check "the other checkout is gone, its record folder kept with the other tool's files" "1" "$([ ! -e "$W_TMP/wt-nk" ] && [ -d "$W_REPO/.git/worktrees/wt-nk/reviewr/index-1" ] && echo 1 || echo 0)"
+check_absent "a record whose checkout is gone is no damage, also with its folder kept" "DAMAGED" "$out"
+check_absent "and the lane notes no damage there" "DAMAGED" "$(wl nq '.history | join("\n")')"
+# the stub never acts on a checkout outside its own state folder (an empty one is the current folder)
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-cw" -b feat/cw-wt
+CWR="$(git -C "$W_TMP/wt-cw" rev-parse --path-format=absolute --git-dir)"
+printf '{"worktree_remove": "leftover", "checkouts": {"w-none": ""}}' >"$W_TMP/state.json"
+# shellcheck disable=SC2031  # PATH is set for this subshell only
+(cd "$W_TMP/wt-cw" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$W_TMP" herdr worktree remove --workspace w-none >/dev/null 2>&1)
+# shellcheck disable=SC2012  # ls of two fixed names
+check "stub herdr: a leftover removal without a checkout leaves the current worktree's record" "HEAD gitdir" "$(cd "$CWR" && ls HEAD gitdir 2>/dev/null | tr '\n' ' ')"
+
 echo "== owned: worktree safety (M9) =="
 wsafe() { # lane, then a command that makes the checkout unsafe
     wtl "$1"
@@ -458,7 +512,7 @@ check_rc "dispose.sh --force needs --yes and --entry" 2 "$rc"
 check "dispose.sh documents --force" "--force  with --yes and --entry" "$dsp"
 unset -f fcst
 
-git -C "$W_REPO" worktree prune 2>/dev/null
+scratch_prune "$W_REPO" 2>/dev/null
 rm -rf "$W_TMP"
 unset XDG_CONFIG_HOME
 unset -f ow wl wst wpr wgh wdone dlane wtl wsafe wrm wleft

@@ -22,7 +22,9 @@ fdx() { # script args...: a script of the plugin (or of FD_SCRIPTS) in the test 
         bash "$FD_SCRIPTS/$s.sh" "$@")
 }
 fd() { fdx feeder "$@" --repo "$FD_REPO"; }
-fd_probes() { cat >"$FD_DIR/reports/$1-probes.yaml"; }
+# written whole by a rename: a running feeder that reads it in the middle of a write sees no
+# truncated file (no declaration), which would end it
+fd_probes() { cat >"$FD_DIR/reports/$1-probes.yaml.tmp" && mv -f "$FD_DIR/reports/$1-probes.yaml.tmp" "$FD_DIR/reports/$1-probes.yaml"; }
 fd_wait() { # seconds command...: until the command succeeds, at most that many seconds
     local end=$((SECONDS + $1)); shift
     while [ "$SECONDS" -lt "$end" ]; do "$@" && return 0; sleep 0.2; done
@@ -168,7 +170,7 @@ EOF
 out="$(fd ensure --monitor mon 2>&1)"
 check "ensure restarts a feeder whose declaration changed" "RESTARTED rss pid" "$out"
 pid2="$(cut -d' ' -f1 "$FD_DIR/feeders/mon/rss.pid")"
-if [ "$pid1" != "$pid2" ]; then FD_RC=0; else FD_RC=1; fi; check_rc "a new process" 0 "$FD_RC"
+rc=0; [ "$pid1" != "$pid2" ] || rc=1; check_rc "a new process" 0 "$rc"
 out="$(fd ensure --monitor mon 2>&1)"
 check_eq "ensure is quiet when every feeder runs" "" "$out"
 lane_done "$FD_DIR/mon.yaml"

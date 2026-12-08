@@ -9,7 +9,7 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {buildRows} from '../src/model/rows.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../src/input/mouse.js';
-import {INITIAL, NO_EXTENT, update, type Context} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context} from '../src/state/hit.js';
 import {osc8, PrLink} from '../src/ui/PrLink.js';
 import {theme} from '../src/ui/theme.js';
 

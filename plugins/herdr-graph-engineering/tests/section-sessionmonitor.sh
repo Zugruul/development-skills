@@ -146,7 +146,7 @@ before="$(cksum <"$f")"
 check_eq "an update, sync again (any copy): nothing to change" "" "$(ms3 session-monitor "$PLUGIN" sync --repo "$M_REPO" 2>&1; ms3 session-monitor "$M_TMP/inst/2-0" sync --repo "$M_REPO" 2>&1)"
 check_eq "an update, sync again: the lane file stays the same (no churn)" "$before" "$(cksum <"$f")"
 # back to the checkout's own path for the tests below (no installed copy found: the target stays)
-# shellcheck disable=SC2001  # a path replaced with sed, # as its delimiter
+# shellcheck disable=SC2001  # sed replaces a path that holds slashes
 ms lane set --repo "$M_REPO" --lane monitor-session-graph --key targets --value "$(sed "s#$M_TMP/inst/2-0#$PLUGIN#" <<<"$tg")" >/dev/null
 
 echo "== session monitor: host health, read-only =="

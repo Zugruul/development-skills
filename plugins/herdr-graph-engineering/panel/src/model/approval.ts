@@ -7,17 +7,14 @@
 // path is the question's ref (the NEEDS YOU row shows no file, so it does not). Pure: the real
 // paths come in as a map (source/real-paths.ts resolves them outside the render path).
 
-import {fit, laneKey, shortTitle, waitsForUser} from './derive.js';
+import {laneKey, shortTitle, waitsForUser} from './derive.js';
 import {markedLabel, reportFiles, type Button} from './targets.js';
-import type {Intent} from '../state/intent.js';
 import type {Lane, Question} from './types.js';
 
 export const PLAN_APPROVAL = 'plan-approval';
 
 type Marks = ReadonlyMap<string, unknown>;
 
-/** The column where a NEEDS YOU choices row's buttons start ("  │   [Approve] ..."). */
-export const CHOICES_LEFT = 6;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
 
 export interface Approval {
@@ -83,88 +80,6 @@ export function approvalBanners(lane: Lane, real: ReadonlyMap<string, string>): 
     if (!want) continue;
     const file = files.find((f) => real.get(f.path) === want);
     if (file) out.push({id: q.id, title: shortTitle(q.title, q.text ?? ''), ref: q.ref, file: file.path});
-  }
-  return out;
-}
-
-/** A button placed on a line: columns from (inclusive) to (exclusive), relative to the line's start. */
-export interface PlacedButton {
-  readonly text: string;
-  readonly from: number;
-  readonly to: number;
-  readonly intent: Intent;
-}
-
-/** One line of the report tab's banner: a text, or buttons (each one line, cut to the width). */
-export interface BannerLine {
-  readonly text: string;
-  readonly tone: 'red' | 'grey';
-  readonly bold?: boolean;
-  readonly buttons?: readonly PlacedButton[];
-}
-
-/** A button's text cut to `room` columns, its end kept: "[Request chan…]". */
-function cutButton(text: string, room: number): string {
-  if (text.length <= room) return text;
-  return room >= 3 && text.endsWith(']') ? `${text.slice(0, room - 2)}…]` : text.slice(0, Math.max(1, room));
-}
-
-/**
- * Buttons laid out from column `left`, one space apart, onto as many lines of `width` as they need; a
- * button wider than a line is cut to it. With `reserve`, the lines are chosen as if each button had
- * that text instead (its widest form), so a mark that comes and goes never moves a button to another
- * line; the buttons are then drawn with their own text, one space apart, from `left`.
- */
-export function placeButtons(buttons: readonly Button[], width: number, left = 0, reserve?: readonly string[]): PlacedButton[][] {
-  const room = Math.max(1, width - left);
-  const groups: Button[][] = [];
-  let group: Button[] = [];
-  let x = left;
-  buttons.forEach((b, i) => {
-    const len = Math.min((reserve?.[i] ?? b.text).length, room);
-    if (group.length && x + len > width) { groups.push(group); group = []; x = left; }
-    group.push(b);
-    x += len + 1;
-  });
-  if (group.length) groups.push(group);
-  return groups.map((g) => {
-    let at = left;
-    return g.map((b) => {
-      const text = cutButton(b.text, room);
-      const placed = {text, from: at, to: at + text.length, intent: b.intent};
-      at += text.length + 1;
-      return placed;
-    });
-  });
-}
-
-/**
- * The answer buttons of approval question `id` laid out from column `left` onto as many lines of
- * `width` as they need, every option on some line. Each line holds the options it would hold in
- * their widest form ("[Approve …]"), so a send's mark never moves an option to another line.
- */
-export function optionLines(lane: Lane, id: number, width: number, left: number, pending: Marks, outcomes: Outcomes, file?: string): PlacedButton[][] {
-  const buttons = optionButtons(lane, id, pending, outcomes, file);
-  return placeButtons(buttons, width, left, buttons.map((b) => (b.intent.type === 'choose' ? `[${b.intent.label} …]` : b.text)));
-}
-
-/**
- * The report tab's banner lines, above its file list: per banner the question with its id, the plan
- * file, the option buttons with [open HTML] and [open MD], and a blank line. The view draws these lines
- * and a click is tested against the same buttons (model/targets.ts).
- */
-export function bannerLines(lane: Lane, width: number, real: ReadonlyMap<string, string>, pending: Marks, outcomes: Outcomes): BannerLine[] {
-  const out: BannerLine[] = [];
-  for (const b of approvalBanners(lane, real)) {
-    out.push({text: fit(`Question ${b.id} · ${b.title} · waits for you`, width), tone: 'red', bold: true});
-    out.push({text: fit(`plan: ${b.file}`, width), tone: 'grey'});
-    const buttons: Button[] = [
-      ...optionButtons(lane, b.id, pending, outcomes, b.ref),
-      {text: '[open HTML]', intent: {type: 'openPlan', path: planHtml(b.ref), view: 'html'}},
-      {text: '[open MD]', intent: {type: 'openPlan', path: b.ref, view: 'md'}},
-    ];
-    for (const line of placeButtons(buttons, width)) out.push({text: '', tone: 'grey', buttons: line});
-    out.push({text: '', tone: 'grey'});
   }
   return out;
 }

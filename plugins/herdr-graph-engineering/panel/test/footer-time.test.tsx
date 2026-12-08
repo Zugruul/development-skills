@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {clockText} from '../src/model/stats.js';
-import {statusParts} from '../src/model/targets.js';
+import {statusParts} from '../src/model/targets-cells.js';
 
 process.env.TZ = 'America/Sao_Paulo'; // UTC-3, no daylight saving time
 

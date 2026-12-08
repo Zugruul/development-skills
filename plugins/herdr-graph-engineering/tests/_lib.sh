@@ -13,6 +13,17 @@ check() { # name  expected-substring  actual-output
     fi
 }
 
+# scratch_prune REPO: git worktree prune, only in a test's own scratch repository in the temp folder.
+# A bare `git -C "$X" worktree prune` with X empty prunes the current folder's repository: from a lane
+# worktree, the user's real one, whose record folders may hold another tool's data.
+scratch_prune() {
+    local t="${TMPDIR:-/tmp}"
+    t="${t%/}"
+    case "$1" in "$t"/?* | /tmp/?*) ;; *) echo "scratch_prune: refused, not in the temp folder: '$1'" >&2; return 1 ;; esac
+    [ -d "$1/.git" ] || { echo "scratch_prune: refused, no main checkout: $1" >&2; return 1; }
+    git -C "$1" worktree prune
+}
+
 check_rc() { # name  expected-exit-code  actual-exit-code
     if [[ "$2" -eq "$3" ]]; then
         echo "ok   $1"

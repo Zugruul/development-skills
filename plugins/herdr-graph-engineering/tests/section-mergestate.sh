@@ -137,7 +137,7 @@ out="$(vid ms merge run --repo "$M_REPO" --lane vc --session graph 2>&1)"
 check "a code conflict is refused" "the pull request has a conflict; next: merge origin/main into the branch, resolve, push" "$out"
 check "the branch, the checkout and origin are as they were" "$before $before []" "$(mg vc rev-parse HEAD) $(vremote feat/vc) [$(mg vc status --porcelain)]"
 
-git -C "$M_REPO" worktree prune 2>/dev/null
+scratch_prune "$M_REPO" 2>/dev/null
 rm -rf "$M_TMP"
 if [ -n "$M_CONFIG_OLD" ]; then export XDG_CONFIG_HOME="$M_CONFIG_OLD"; else unset XDG_CONFIG_HOME; fi
 unset -f ms mg mlane mnode mpr mcheck mrow vman vid vgit vver vremote vconflict vlane

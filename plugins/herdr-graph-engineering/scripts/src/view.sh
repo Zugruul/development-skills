@@ -340,7 +340,7 @@ view_build() {
     if [ "$have_agents" -eq 1 ]; then
         smap="$(for f in "$(session_dir)"/*.yaml; do
                 [ -f "$f" ] || continue
-                read_json "$f" 2>/dev/null | jq -c --arg s "$(basename "$f" .yaml)" 'objects | select((.orchestrator // "") != "") | {(.orchestrator): $s}' 2>/dev/null
+                read_json "$f" 2>/dev/null | jq -c --arg s "$(path_base "$f" .yaml)" 'objects | select((.orchestrator // "") != "") | {(.orchestrator): $s}' 2>/dev/null
             done | jq -cs 'add // {}' 2>/dev/null)" || smap="{}"
         [ -n "$smap" ] || smap="{}"
         orchs="$(printf '%s' "$a" | jq -c --argjson m "$smap" '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))
@@ -417,7 +417,7 @@ view_build() {
                 claims="{}"
                 for g in ${files[@]+"${files[@]}"}; do
                     cj="$(jq -ce 'objects' "$g" 2>/dev/null)" || continue
-                    claims="$(jq -c --arg l "$(basename "$(dirname "$g")")" --arg n "$(basename "$g" .json)" --argjson c "$cj" '.[$l][$n] = $c' <<<"$claims")"
+                    claims="$(jq -c --arg l "$(path_dir_name "$g")" --arg n "$(path_base "$g" .json)" --argjson c "$cj" '.[$l][$n] = $c' <<<"$claims")"
                 done
             }
         fi

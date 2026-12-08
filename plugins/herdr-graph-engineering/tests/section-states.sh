@@ -74,7 +74,7 @@ check "orchestrate: only engine.sh close closes a lane" 'Only `engine.sh close' 
 check_absent "orchestrate: no automatic close" "AUTOCLOSE" "$orch"
 check_absent "README: no toggle for it" "--key autoclose" "$(plugin_docs)"
 
-git -C "$U_REPO" worktree prune 2>/dev/null
+scratch_prune "$U_REPO" 2>/dev/null
 rm -rf "$U_TMP"
 unset XDG_CONFIG_HOME
 unset -f u ulf ul ust ugh upr usec uag uagents ulane umerged

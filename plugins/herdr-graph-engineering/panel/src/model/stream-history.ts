@@ -6,6 +6,7 @@
 // unknown fields and skips unknown record types (schema v1).
 
 import {cleanText} from './clean.js';
+import {platform} from '../platform/index.js';
 
 export const RAW_MAX = 2000;
 export const SUMMARY_MAX = 1440;
@@ -16,7 +17,7 @@ export const LINE_MAX = 4096;
 
 export const KINDS = ['line', 'bar', 'spark', 'scatter', 'heatmap', 'gauge', 'log', 'trace', 'table', 'kv', 'md', 'progress', 'alert', 'frame'] as const;
 export type StreamKind = (typeof KINDS)[number];
-/** The kinds this pane draws as text (slice S2); the chart kinds are drawn by model/charts.ts (S3). */
+/** The kinds this pane draws as text (slice S2); the chart kinds are drawn by model/charts-cells.ts (S3). */
 export const TEXT_KINDS: readonly StreamKind[] = ['kv', 'table', 'log', 'md', 'progress', 'alert'];
 
 const STATE_TYPES = new Set(['table', 'kv', 'bar', 'gauge', 'progress', 'md', 'frame']);
@@ -183,7 +184,7 @@ export function applyRecord(h: StreamHistory, r: Record<string, unknown>): void 
 /** Parses one line; a line over 4 KiB or one that is no JSON object is skipped and counted. */
 export function applyLine(h: StreamHistory, line: string): void {
   if (line === '') return;
-  if (Buffer.byteLength(line) > LINE_MAX) { h.skipped++; return; }
+  if (platform().utf8Bytes(line) > LINE_MAX) { h.skipped++; return; }
   let v: unknown;
   try { v = JSON.parse(line); } catch { h.skipped++; return; }
   if (!isObj(v)) { h.skipped++; return; }

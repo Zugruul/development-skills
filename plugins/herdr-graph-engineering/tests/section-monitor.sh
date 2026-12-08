@@ -48,9 +48,9 @@ check "the role reads only through monitor.sh probe" "Every read runs through \`
 check "the role never works around a refusal" "Never work around a refusal" "$M_ROLE"
 check "the role proposes actions with tiers" "--tier safe|user --confidence low|medium|high" "$M_ROLE"
 check "the role reads the orchestrator's messages and tests the action" "test at this check whether the action worked" "$M_ROLE"
-# shellcheck disable=SC2016  # literal text of the role, backticks and all
+# shellcheck disable=SC2016  # literal backticks of the role text
 check "the role's check log line is a summary, never only see report" 'check <n>: <ok|warn|fail>, <the key numbers with their units>, <k> new findings`, then `; F<n> <symptom>`' "$M_ROLE"
-# shellcheck disable=SC2016  # literal text of the role
+# shellcheck disable=SC2016  # literal backticks of the role text
 check "the role's check log line ends with its report path for the [report] button" '` · report: <the full path of {output_path}>`' "$M_ROLE"
 M_ORCH="$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the orchestrator alone decides what reaches the user" "you alone decide whether it reaches the user" "$M_ORCH"
@@ -556,7 +556,7 @@ cat >"$M_TMP/wsl/wslpath" <<'EOF'
 [ "$1" = -w ] && printf 'F:%s\n' "${2//\//\\}"
 EOF
 chmod +x "$M_TMP/wsl/wslpath"
-# shellcheck disable=SC2016  # the inner script expands its own $1
+# shellcheck disable=SC2016  # $1 expands in the inner bash
 check_eq "win_path: on WSL the Windows form" 'F:\a\b.yaml' "$(env WSL_DISTRO_NAME=x PATH="$M_TMP/wsl:$PATH" bash -c '. "$1"; win_path /a/b.yaml' _ "$PLUGIN/scripts/src/view.sh")"
 M_OUT="$(ms status --text --cached --repo "$M_REPO" 2>&1)"
 check "the text status has a MONITORING block" "MONITORING (" "$M_OUT"

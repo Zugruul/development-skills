@@ -7,6 +7,7 @@
 // or the given --view-dir folders; the session needs; the GitHub stale line.
 // --mock (or --big, --live) shows the fixture instead.
 
+import './platform/install-node.js'; // first: the model and state code run on the Node platform
 import {render} from 'ink';
 import {readFileSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';

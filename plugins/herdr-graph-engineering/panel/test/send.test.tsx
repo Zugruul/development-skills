@@ -13,7 +13,7 @@ import {buildRows, type Row} from '../src/model/rows.js';
 import {itemButtons} from '../src/model/targets.js';
 import type {OrchestratorNeed, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
-import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 import {Screen} from './vt.js';

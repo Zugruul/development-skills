@@ -1,0 +1,233 @@
+{
+  "data": {
+    "attributes": {
+      "slos": [
+        {
+          "data": {
+            "id": "slo-alpha-001",
+            "type": "slo",
+            "attributes": {
+              "name": "edge availability",
+              "all_tags": [
+                "env:test",
+                "service:svc-a",
+                "team:team-a"
+              ],
+              "service_tags": [
+                "svc-a"
+              ],
+              "slo_type": "metric",
+              "timeframe": "30d",
+              "target_threshold": 99.9,
+              "thresholds": [
+                {
+                  "target": 99.9,
+                  "timeframe": "30d",
+                  "target_display": "99.90"
+                }
+              ],
+              "creator": {
+                "email": "fixture-a@example.invalid",
+                "id": 101,
+                "name": "fixture-person-a"
+              },
+              "status": {
+                "state": "ok",
+                "sli": 99.95,
+                "error_budget_remaining": 80.0,
+                "raw_error_budget_remaining": {
+                  "value": 12,
+                  "unit": "minutes"
+                },
+                "indexed_at": 1700000000
+              },
+              "overall_status": [
+                {
+                  "state": "ok",
+                  "status": 99.95,
+                  "error_budget_remaining": 80.0,
+                  "target": 99.9,
+                  "timeframe": "30d"
+                }
+              ],
+              "burn_rate": {
+                "level": "healthy",
+                "timeframe": "2h",
+                "indexed_at": 1700000000
+              }
+            }
+          }
+        },
+        {
+          "data": {
+            "id": "slo-beta-002",
+            "type": "slo",
+            "attributes": {
+              "name": "batch freshness",
+              "all_tags": [
+                "env:test",
+                "service:svc-b",
+                "team:team-b"
+              ],
+              "service_tags": [
+                "svc-b"
+              ],
+              "slo_type": "metric",
+              "timeframe": "7d",
+              "target_threshold": 99.5,
+              "thresholds": [
+                {
+                  "target": 99.5,
+                  "timeframe": "7d",
+                  "target_display": "99.50"
+                }
+              ],
+              "creator": {
+                "email": "fixture-b@example.invalid",
+                "id": 102,
+                "name": "fixture-person-b"
+              },
+              "status": {
+                "state": "breached",
+                "sli": 98.5,
+                "error_budget_remaining": -5.0,
+                "raw_error_budget_remaining": {
+                  "value": -3,
+                  "unit": "minutes"
+                },
+                "indexed_at": 1700000000
+              },
+              "overall_status": [
+                {
+                  "state": "breached",
+                  "status": 98.5,
+                  "error_budget_remaining": -5.0,
+                  "target": 99.5,
+                  "timeframe": "7d"
+                }
+              ],
+              "burn_rate": {
+                "level": "elevated",
+                "timeframe": "2h",
+                "indexed_at": 1700000000
+              }
+            }
+          }
+        },
+        {
+          "data": {
+            "id": "slo-gamma-003",
+            "type": "slo",
+            "attributes": {
+              "name": "queue latency",
+              "all_tags": [
+                "env:test",
+                "team:team-a"
+              ],
+              "service_tags": [],
+              "slo_type": "time_slice",
+              "timeframe": "30d",
+              "target_threshold": 95.0,
+              "thresholds": [
+                {
+                  "target": 95.0,
+                  "timeframe": "30d",
+                  "target_display": "95.00"
+                }
+              ],
+              "creator": {
+                "email": "fixture-c@example.invalid",
+                "id": 103,
+                "name": "fixture-person-c"
+              },
+              "status": {
+                "state": "no_data",
+                "sli": null,
+                "error_budget_remaining": null,
+                "raw_error_budget_remaining": null,
+                "indexed_at": 1700000000
+              },
+              "overall_status": [
+                {
+                  "state": "no_data",
+                  "status": null,
+                  "error_budget_remaining": null,
+                  "target": 95.0,
+                  "timeframe": "30d"
+                }
+              ],
+              "burn_rate": {
+                "level": "no_data",
+                "timeframe": "2h",
+                "indexed_at": 1700000000
+              }
+            }
+          }
+        },
+        {
+          "data": {
+            "id": "slo-delta-004",
+            "type": "slo",
+            "attributes": {
+              "name": "search reach",
+              "all_tags": [
+                "env:other",
+                "service:svc-c",
+                "team:team-c"
+              ],
+              "service_tags": [
+                "svc-c"
+              ],
+              "slo_type": "metric",
+              "timeframe": "30d",
+              "target_threshold": 99.0,
+              "thresholds": [
+                {
+                  "target": 99.0,
+                  "timeframe": "30d",
+                  "target_display": "99.00"
+                }
+              ],
+              "creator": {
+                "email": "fixture-d@example.invalid",
+                "id": 104,
+                "name": "fixture-person-d"
+              },
+              "status": {
+                "state": "warning",
+                "sli": 99.2,
+                "error_budget_remaining": 50.0,
+                "raw_error_budget_remaining": {
+                  "value": 6,
+                  "unit": "minutes"
+                },
+                "indexed_at": 1700000000
+              },
+              "overall_status": [
+                {
+                  "state": "warning",
+                  "status": 99.2,
+                  "error_budget_remaining": 50.0,
+                  "target": 99.0,
+                  "timeframe": "30d"
+                }
+              ],
+              "burn_rate": {
+                "level": "healthy",
+                "timeframe": "2h",
+                "indexed_at": 1700000000
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "meta": {
+    "pagination": {
+      "number": 0,
+      "size": 100,
+      "total": 4
+    }
+  }
+}

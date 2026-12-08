@@ -10,7 +10,7 @@ import {keysToIntents, keyToIntent} from '../src/input/keys.js';
 import {mouseIntents} from '../src/input/mouse.js';
 import {createStore} from '../src/state/store.js';
 import {panelLayout} from '../src/model/layout.js';
-import {INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const ctxForHeight = (state: PanelState, height: number): Context => ctxFor(state, height);
 

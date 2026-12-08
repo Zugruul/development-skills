@@ -255,8 +255,13 @@ case "$cmd" in
         case "$mode" in
             ok) ;;
             leftover | gone_listed | unlisted_kept)
-                co="$(st | jq -r --arg w "$(opt --workspace "$@")" '.checkouts[$w]')"
-                admin="$(git -C "$co" rev-parse --path-format=absolute --git-dir)"
+                co="$(st | jq -r --arg w "$(opt --workspace "$@")" '.checkouts[$w] // ""')"
+                # only a checkout inside the state folder: `git -C ""` is the current folder, and from a
+                # lane worktree that is the user's real record, which this mode empties
+                case "$co" in "$d"/?*) ;; *) fail worktree_not_found "stub: no checkout in $d for this workspace" ;; esac
+                [ -d "$co" ] || fail worktree_not_found "stub: $co is gone"
+                admin="$(git -C "$co" rev-parse --path-format=absolute --git-dir)" || fail worktree_not_found "stub: $co is no checkout"
+                case "$admin" in "$d"/*/.git/worktrees/?*) ;; *) fail worktree_not_found "stub: $admin is no record in $d" ;; esac
                 other="$(st | jq -r '.leftover // "reviewr"')"
                 mkdir -p "$admin/$other/index-1"
                 [ "$mode" = unlisted_kept ] || rm -rf "$co"
@@ -271,6 +276,21 @@ case "$cmd" in
         if [ -n "$root" ] && [ -d "$co" ]; then
             err="$(git -C "$root" worktree remove "$co" 2>&1)" || fail worktree_dirty "$err"
         fi
+        # state.remove_harms: another worktree's record folder that something else (another tool) empties
+        # during this removal, all but the folders that tool keeps open; only one inside the state folder
+        harm="$(st | jq -r '.remove_harms // ""')"
+        case "$harm" in "$d"/*/.git/worktrees/?*)
+            find "$harm" -mindepth 1 -maxdepth 1 ! -name reviewr -exec rm -rf {} + ;; esac
+        # state.remove_also: another worktree (inside the state folder) that something else removes normally,
+        # record and checkout, during this removal; with state.remove_also_keeps = true its record folder stays
+        # with another tool's files (reviewr/index-1) in it, as when git cannot delete them
+        also="$(st | jq -r '.remove_also // ""')"
+        case "$also" in "$d"/?*) [ -z "$root" ] || {
+            arec="$(git -C "$also" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || arec=""
+            git -C "$root" worktree remove "$also" >/dev/null 2>&1 || true
+            case "$arec" in "$d"/*/.git/worktrees/?*)
+                [ "$(st | jq -r '.remove_also_keeps // false')" != true ] || mkdir -p "$arec/reviewr/index-1" ;; esac
+        } ;; esac
         # state.after_remove: fields that replace the state once the removal succeeded (a workspace herdr
         # left open, a list or a close that fails from then on)
         save "$(st | jq -c --arg w "$w" '.worktrees_removed += [$w] | .workspaces = [(.workspaces // [])[] | select(.workspace_id != $w)]

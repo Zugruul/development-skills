@@ -13,7 +13,7 @@ import {panelLayout} from '../src/model/layout.js';
 import {buildRows, groupButtons, type Row} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 import {createPointer, pointerEnabled, pointerSeq} from '../src/input/pointer.js';
-import {INITIAL, interactiveAt, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, interactiveAt, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {PTY_STATE} from './pty-state.js';
 
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;

@@ -3,7 +3,7 @@
 // their own footer lines, so no action message, filter text or popup can
 // cover them. Pure: the same snapshot and rows give the same alerts.
 
-import type {Row} from './rows.js';
+import type {Row} from './row-model.js';
 import type {ViewSnapshot} from './types.js';
 
 /** At most this many alert lines; more fold into the last one. */

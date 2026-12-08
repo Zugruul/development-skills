@@ -1,6 +1,6 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
-import {monitorCols, monitorLine} from '../model/monitor.js';
+import {monitorCols, monitorLine} from '../model/monitor-cells.js';
 import type {Lane} from '../model/types.js';
 import {sectionColor, theme} from './theme.js';
 
