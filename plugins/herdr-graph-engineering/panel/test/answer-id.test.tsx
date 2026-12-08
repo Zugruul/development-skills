@@ -11,7 +11,7 @@ import {buildRows, ID_SEP} from '../src/model/rows.js';
 import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {answerPrompt} from '../src/source/effects.js';
 import type {Intent} from '../src/state/intent.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const q = (id: number, title: string, text: string): Question => ({id, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:00:00Z', title, text});
 const base = FIXTURE.lanes[0] as Lane;

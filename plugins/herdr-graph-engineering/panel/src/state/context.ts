@@ -4,19 +4,21 @@
 // list height and scroll extents.
 
 import {alertLines, alertsFor} from '../model/alerts.js';
-import {detailLines, reportView, selectedNode} from '../model/detail-lines.js';
-import type {Heading} from '../model/markdown.js';
+import {detailLines, reportView} from '../model/detail-lines.js';
+import {selectedNode} from '../model/flow.js';
+import type {RenderedHeading} from '../model/markdown-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
-import {statsLines} from '../model/stats.js';
-import {footerChips, popupChoiceRows} from '../model/targets.js';
-import {roundsPopup, whyLines} from '../model/flow.js';
+import {statsLines} from '../model/stats-cells.js';
+import {footerChips, popupChoiceRows, type LinesExtent} from '../model/targets-cells.js';
+import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_FILES, type NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
-import {chosenNode, NO_EXTENT, selectedLane, type Context, type Extent, type PanelState} from './update.js';
+import {chosenNode, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
+import {INK_MAP, type Context} from './hit.js';
 
 export interface Inputs {
   readonly snap: ViewSnapshot;
@@ -67,13 +69,13 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip);
   // the list (and the detail beside or under it) starts below the strip: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, strip, state.zoom);
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const lane = selectedLane(state, base);
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
   const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
   const nodeFiles = lane && shownNode && inp.filesOf ? inp.filesOf(lane, shownNode) : NO_FILES;
   let detail: Extent = NO_EXTENT;
-  let headings: readonly Heading[] = [];
+  let headings: readonly RenderedHeading[] = [];
   const report = inp.report ?? null;
   if (state.mode === 'detail' && lane && layout.detail) {
     const d = layout.detail;
@@ -88,7 +90,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
         obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles}).length, rows: detailBodyRows(d.height)};
     }
   }
-  let popup: Extent = NO_EXTENT;
+  let popup: LinesExtent = NO_EXTENT;
   const p = state.popup;
   const tw = popupTextWidth(inp.columns);
   const inner = popupInnerRows(listHeight);

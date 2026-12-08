@@ -2,7 +2,7 @@ import {Box} from 'ink';
 import {memo} from 'react';
 import {laneSignature} from '../model/derive.js';
 import type {ClosedMarks, Row} from '../model/rows.js';
-import type {PlacedButton} from '../model/approval.js';
+import type {PlacedButton} from '../model/approval-cells.js';
 import {RowView, type RowMark} from './RowView.js';
 
 interface Props {

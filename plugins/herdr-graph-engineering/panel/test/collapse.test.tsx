@@ -8,7 +8,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {buildRows, groupButtons, type Row} from '../src/model/rows.js';
 import type {Lane, Section, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {SectionHeader} from '../src/ui/SectionHeader.js';
 import type {Key} from 'ink';
 

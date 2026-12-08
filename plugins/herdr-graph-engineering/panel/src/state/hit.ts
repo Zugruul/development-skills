@@ -1,0 +1,242 @@
+// The Ink panel's clicks and hovers: a terminal line and column mapped to a target, and from it to the
+// same transition a key gives (state/update.ts, the data part). The one hit test (clickHit) also gives
+// the pointer shape (interactiveAt), so the two never disagree. The list rows, the detail's targets
+// (model/targets-cells.ts targetAt), the popups (popupClick) and the status line's chips are tested
+// where they are drawn. Ink-only (panel/module-kinds.txt: cell): a front end that draws no terminal
+// cells sends the Intent of an element and runs state/update.ts update itself.
+
+import {DISMISS_MARK, CARET_COLS, SEND_COLS, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
+import {monitorLine} from '../model/monitor-cells.js';
+import {ingestLine} from '../model/ingest-cells.js';
+import {graphHead, mapHeight} from '../model/detail-lines.js';
+import {stationLine, wideFits} from '../model/flow-cells.js';
+import {itemButtons} from '../model/targets.js';
+import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
+import type {Intent} from './intent.js';
+import {
+  chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape,
+} from './update.js';
+
+export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
+export type {Effect, PanelState} from './update.js';
+
+/** What the Ink panel's update needs: the data context, the popup's lines (its links), the pane's width (the popup box) and the status line's chips. */
+export interface Context extends DataContext {
+  readonly popup: LinesExtent;
+  /** The pane's width, for the popup box (model/targets-cells.ts popupBox). */
+  readonly columns?: number;
+  /** The status line's chips with their columns (the pane's last line). */
+  readonly chips?: readonly Target[];
+}
+
+/** The graph tab's map as the Ink panel draws it (model/flow-cells.ts): the lines above it, then its rows. */
+export const INK_MAP: MapDrawing = {
+  wide: wideFits,
+  stationLine: (lane, now, width, rows, station, layout) => {
+    const head = graphHead(lane, width).length;
+    return head + stationLine(lane, now, width, mapHeight(head, rows), station, layout);
+  },
+};
+
+/**
+ * One intent → the next state and, at most, one effect: the Ink panel's update. A click and a hover
+ * are tested here, at the line and column where the views draw; every other intent, and what a
+ * click finds, runs the data transition (state/update.ts) with the Ink map.
+ */
+export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
+  const c: Context = ctx.map ? ctx : {...ctx, map: INK_MAP};
+  if (intent.type !== 'click' && intent.type !== 'hover') return transition(state, intent, c);
+  // an armed CLOSED button: its own click (on [confirm?]) and the mouse moving keep it; a click on
+  // another CLOSED button, found where it is drawn now (beside [confirm?]), arms that one; any other
+  // click disarms it and then acts
+  if (state.armed) {
+    const keeps = intent.type === 'hover' || closedButtonAt(state, intent.line, intent.col, c) === state.armed.button;
+    if (!keeps) {
+      const off = {...state, armed: null, message: ''};
+      const other = closedButtonAt(state, intent.line, intent.col, c);
+      if (other) return closedButton(off, other, c);
+      return update(off, intent, c);
+    }
+  }
+  // a note asking [confirm deletion?]: a click on that button deletes it; the mouse moving keeps it;
+  // any other click cancels it, and then acts
+  if (state.noteArmed) {
+    const keeps = intent.type === 'hover' || noteButtonAt(state, intent.line, intent.col, c) === state.noteArmed;
+    if (!keeps) return update({...state, noteArmed: null, message: ''}, intent, c);
+  }
+  // A popup takes every intent first; a click acts on its buttons, and outside it closes help and alerts.
+  if (state.popup && intent.type === 'click') {
+    const hit = popupClick(state, c, c.columns ?? 80, intent.line, intent.col);
+    if (hit === 'close') return [{...state, popup: null}, null];
+    // a link in the popup's lines opens at once, as a link of the detail does
+    if (hit?.type === 'open') return [state, {type: 'openUrl', url: hit.url}];
+    return hit ? updatePopup(state, state.popup, hit, c) : [state, null];
+  }
+  if (intent.type === 'hover') return [hovered(state, intent.line, intent.col, c), null];
+  // while the filter is typed, a click does nothing
+  if (state.filterEditing) return [state, null];
+  return click(state, intent.line, intent.col, c);
+}
+
+/** The CLOSED button at a list click (on the "more" line or the button line at the bottom of the section), or null. */
+function closedButtonAt(state: PanelState, line: number, col: number, ctx: Context): ClosedButton | null {
+  if (state.popup) return null;
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  if (d && line >= d.top && col >= d.left) return null;
+  const r = line - listTop;
+  if (r < 0 || r >= listRows || col >= listWidth) return null;
+  const target = ctx.rows[listScroll(state, ctx) + r];
+  const parts = target?.kind === 'more' && target.buttons ? closedButtonParts(target.buttons.remove, listWidth, 1 + moreText(target.hidden).length, closedMarksOf(state))
+    : target?.kind === 'closedbar' ? closedButtonParts(target.remove, listWidth, 0, closedMarksOf(state)) : [];
+  return parts.find((p) => col >= p.from && col < p.to)?.id ?? null;
+}
+
+/** Whether a screen column falls on the [x] at the right end of a list row. */
+function onDismiss(col: number, ctx: Context): boolean {
+  const w = ctx.layout.listWidth;
+  return col >= w - DISMISS_MARK.length && col < w;
+}
+
+/**
+ * A click: on a tab name it shows that tab (and opens the detail from the wide
+ * preview); on a list row it selects the row, and a second click acts on it,
+ * as Enter does; elsewhere in the detail it does nothing.
+ */
+function click(state: PanelState, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
+  return clickHit(state, line, col, ctx)?.() ?? [state, null];
+}
+
+/** What a click at a pane line and column does, or null when it does nothing. */
+type Hit = () => [PanelState, Effect | null];
+
+/**
+ * The one hit test: the action of a click at a pane line and column, or null
+ * when a click there does nothing. The click runs it; the hover shape asks
+ * only whether there is one (interactiveAt), so the two never disagree.
+ */
+function clickHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+  if (state.popup) {
+    // a popup's buttons act; a click outside that closes help or alerts is a dismiss, not a target
+    const hit = popupClick(state, ctx, ctx.columns ?? 80, line, col);
+    const popup = state.popup;
+    return hit && hit !== 'close' ? () => update(state, {type: 'click', line, col}, ctx) : null;
+  }
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
+  if (chip) return () => update(state, chip.intent, ctx);
+  if (d && line >= d.top && col >= d.left) {
+    // the detail (or the wide preview): only its targets act (model/targets-cells.ts)
+    const lane = selectedLane(state, ctx);
+    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
+    if (!target || !lane) return null;
+    if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
+    return () => update(state, target.intent, ctx);
+  }
+  const row = line - listTop;
+  if (row < 0 || row >= listRows || col >= listWidth) return null;
+  const idx = listScroll(state, ctx) + row;
+  const target = ctx.rows[idx];
+  // a plan approval question's option buttons, under its NEEDS YOU title
+  if (target?.kind === 'choices') {
+    const b = choiceRowButtons(ctx.lanes.get(target.key), target, listWidth, state.pending, state.outcomes).find((x) => col >= x.from && col < x.to);
+    return b ? () => update(state, b.intent, ctx) : null;
+  }
+  // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
+  const cb = closedButtonAt(state, line, col, ctx);
+  if (cb) return () => closedButton(state, cb, ctx);
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section
+  if (target?.kind === 'header') {
+    const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
+    return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
+  }
+  if (!target || !isSelectable(target)) return null;
+  return () => rowClick(state, target, idx, line, col, ctx);
+}
+
+/** A click on a selectable list row: it selects the row; its caret, [start] and [x] act; a second click acts as Enter. */
+function rowClick(state: PanelState, target: Row, idx: number, line: number, col: number, ctx: Context): [PanelState, Effect | null] {
+  const {listWidth} = ctx.layout;
+  const next = moveTo(state, ctx, idx);
+  // the caret of a lane head folds or unfolds that lane
+  if (target.kind === 'lane' && col < CARET_COLS) return update(next, {type: 'fold', open: null}, ctx);
+  // the [stop] and x marks of a monitor row in its group: stop it, or ask to close it
+  if (target.kind === 'lane' && target.lane.section === 'monitoring' && target.lane.monitor) {
+    const marks = monitorLine(target.lane, target.folded, listWidth, '');
+    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
+    if (col === marks.close) return update(next, {type: 'close'}, ctx);
+  }
+  // the [stop] and x marks of an ingest row in its group
+  if (target.kind === 'lane' && target.lane.section === 'ingestion' && target.lane.ingest) {
+    const marks = ingestLine(target.lane, target.folded, listWidth);
+    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
+    if (col === marks.close) return update(next, {type: 'close'}, ctx);
+  }
+  // the PR number of a PR row is a link: one plain click opens it, also on an unselected row
+  if (target.kind === 'pr') {
+    const link = prLinkCols(target.label);
+    if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
+  }
+  // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
+  if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
+  // the [send] of a grouped need's line types it at once
+  if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
+  // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
+  if (target.kind === 'title' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
+  if (target.kind === 'title') {
+    const len = itemButtons(target, state.pending, state.outcomes)[0]?.text.length ?? 0;
+    const end = listWidth - DISMISS_MARK.length - 1;
+    if (col >= end - len && col < end) return startOf(next, target, null, ctx);
+  }
+  if (target.kind === 'lane') {
+    const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);
+    if (s && col >= s.from && col < s.to) return startOf(next, target, target.lane, ctx);
+  }
+  // A second click on the selected row acts on it, as Enter does.
+  return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
+}
+
+/** The id of the selected note whose button ([delete], or armed [confirm deletion?]) is at a list click, or null. */
+function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  if (state.popup) return null;
+  const {listTop, listRows, listWidth, detail: d} = ctx.layout;
+  if (d && line >= d.top && col >= d.left) return null;
+  const r = line - listTop;
+  if (r < 0 || r >= listRows || col >= listWidth) return null;
+  const target = ctx.rows[listScroll(state, ctx) + r];
+  if (target?.kind !== 'note' || target.id !== state.cursorId) return null;
+  const b = noteButton(state.noteArmed === target.id, listWidth);
+  return col >= b.from && col < b.to ? target.id : null;
+}
+
+/** True when a click at a pane line and column acts on something: the pointer shape there is 'pointer'. */
+export function interactiveAt(state: PanelState, line: number, col: number, ctx: Context): boolean {
+  return clickHit(state, line, col, ctx) !== null;
+}
+
+/** The state after the mouse pointer moved to a pane line and column: the PR hover style and the pointer shape. */
+function hovered(state: PanelState, line: number, col: number, ctx: Context): PanelState {
+  const hoverId = state.popup ? null : hoverAt(state, line, col, ctx);
+  const hoverLink = state.popup ? popupLinkAt(state, ctx, ctx.columns ?? 80, line, col) : linkAt(state, line, col, ctx);
+  const pointer: PointerShape = interactiveAt(state, line, col, ctx) ? 'pointer' : 'default';
+  return hoverId === state.hoverId && hoverLink === state.hoverLink && pointer === state.pointer ? state : {...state, hoverId, hoverLink, pointer};
+}
+
+/** The target of the detail link (a segment with `open`) at a pane line and column, or null. */
+function linkAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const d = ctx.layout.detail;
+  if (!d || line < d.top || col < d.left) return null;
+  const lane = selectedLane(state, ctx);
+  if (!lane) return null;
+  const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
+  return target?.intent.type === 'open' ? target.intent.url : null;
+}
+
+/** The id of the PR row at a list line and column, or null: the hover style shows on that row only. */
+function hoverAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
+  const {listTop, listRows, listWidth} = ctx.layout;
+  const at = line - listTop;
+  if (at < 0 || at >= listRows || col < 0 || col >= listWidth) return null;
+  const row = ctx.rows[listScroll(state, ctx) + at];
+  return row?.kind === 'pr' ? row.id : null;
+}

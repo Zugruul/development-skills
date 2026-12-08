@@ -12,13 +12,14 @@ import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {lineText, type Line} from '../src/model/lines.js';
-import {auditEntry, bar, laneEvents, OBS_TABS, obsSegments, spark} from '../src/model/observe.js';
+import {auditEntry, laneEvents, OBS_TABS} from '../src/model/observe.js';
+import {bar, obsSegments, spark} from '../src/model/observe-cells.js';
 import {buildRows} from '../src/model/rows.js';
-import {tabSegments, targetAt} from '../src/model/targets.js';
+import {tabSegments, targetAt} from '../src/model/targets-cells.js';
 import type {Lane} from '../src/model/types.js';
 import {KEY_HELP, keyToIntent} from '../src/input/keys.js';
 import {readTail} from '../src/source/bounded-read.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const text = (lines: readonly Line[]): string[] => lines.map(lineText);
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;

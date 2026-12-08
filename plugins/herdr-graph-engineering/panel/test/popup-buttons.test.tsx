@@ -5,13 +5,13 @@ import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {footerChips, popupBox} from '../src/model/targets.js';
+import {footerChips, popupBox} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {splitWidth} from '../src/model/layout.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
-import {INITIAL, update, type PanelState} from '../src/state/update.js';
+import {INITIAL, update, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 

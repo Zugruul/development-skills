@@ -8,7 +8,7 @@ import {buildRows} from '../src/model/rows.js';
 import {panelLayout} from '../src/model/layout.js';
 import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {parseView} from '../src/source/parse-view.js';
-import {INITIAL, NO_EXTENT, update, type Context} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context} from '../src/state/hit.js';
 
 const q = (id: number, kind: string, extra: Partial<Question> = {}): Question =>
   ({id, node: 'approve', kind, asked_at: '2026-11-30T21:00:00Z', title: `q${id} ${kind}`, text: `Question ${id} (${kind})?`, ...extra});

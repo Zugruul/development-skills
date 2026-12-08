@@ -1,6 +1,7 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
-import {bufferTone, ingestLine} from '../model/ingest.js';
+import {bufferTone} from '../model/ingest.js';
+import {ingestLine} from '../model/ingest-cells.js';
 import type {Lane} from '../model/types.js';
 import {sectionColor, theme} from './theme.js';
 

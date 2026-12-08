@@ -3,7 +3,8 @@
 // lane in the list, and near the top of the graph tab (tall and wide map), cut to the width.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {mapLines, waitingText} from '../src/model/flow.js';
+import {waitingText} from '../src/model/flow.js';
+import {mapLines} from '../src/model/flow-cells.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {buildRows} from '../src/model/rows.js';

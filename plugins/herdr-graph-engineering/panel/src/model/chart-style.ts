@@ -1,5 +1,5 @@
 // Every look choice of the data pane's charts, in one place (plan section 3, "Chart look: easy to
-// adjust"). No renderer (model/charts.ts) holds a look constant of its own: a look change is one edit
+// adjust"). No renderer (model/charts-cells.ts) holds a look constant of its own: a look change is one edit
 // here and an update of the goldens (test/goldens/charts/, UPDATE_GOLDENS=1).
 // A stream may override these names in meta.style (references/monitor.md, "Schema v1"). The writer
 // already keeps only known keys, finite numbers and text of at most 16 characters; styleOf checks
