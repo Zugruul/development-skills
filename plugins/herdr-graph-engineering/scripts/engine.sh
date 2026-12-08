@@ -99,7 +99,7 @@
 #       BACKOFF until T and exits 4) and then a tick. Call it after a RESULT, a push or a new pull
 #       request, and before asking the user to merge.
 #   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
-#   engine.sh start --lane L --node N [--kind K] [--repo DIR]   start one agent node (E.5), the same code
+#   engine.sh start --lane L --node N [--kind K] [--repo DIR] [--force]   start one agent node (E.5), the same code
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
@@ -109,6 +109,8 @@
 #       (prune.sh, setting prune, on by default).
 #       STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
 #       the tick does not start that node again until a start from the chat clears it)
+#       A node whose needs have not all passed (done) is refused, naming each open need and its state
+#       (NOT STARTED: <lane> <node> needs plan (waiting), ...; exit 6), unless --force.
 #       An agent of the node's name that the lane does not own is first recorded as the lane's, then
 #       adopted (DID <lane> adopted ...) when its cwd is the lane checkout and its kind the node's,
 #       else disposed of (dispose.sh --superseded: never a working or blocked one, that is a WAIT)
@@ -267,7 +269,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] [--force] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
 # always the newest installed copy of the plugin: a fix that merged and was installed (self-update.sh)
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
@@ -4196,10 +4198,17 @@ ticktime) ticktime_report ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; close_lane ;;
 start)
-    [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR]"
+    [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR] [--force]"
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
     [ -f "$(lane_file "$r" "$lane")" ] || die "NO LANE: $lane" 6
+    # a node whose needs have not passed (done, as ready.sh counts them) never starts by hand, unless --force
+    if [ "$force" -eq 0 ]; then
+        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" '. as $l | [($l.graph[$n].needs // [])[]
+            | select(($l.nodes[.].status // "waiting") != "done") | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
+            die "could not read lane $lane" 1
+        [ -z "$open" ] || die "NOT STARTED: $lane $node needs $open, not passed yet; start it once they pass, or with --force" 6
+    fi
     start_node "$r" "$lane" "$node" "$kindopt" ;;
 release)
     # every owned entry by its exact id, whatever the state (lane.sh close calls it)
