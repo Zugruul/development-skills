@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.3 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update types /reload-plugins into each idle Claude Code orchestrator (#874) (`3810adb2`)
+
 ### v0.110.2 — 2026-12-08
 
 - fix(herdr-graph-engineering): a data rules name with an empty, . or .. part is refused, not given a weaker mark (#873) (`dce25393`)

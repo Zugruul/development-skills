@@ -24,6 +24,9 @@
 # owner/name). A local checkout a client reads from is fast-forwarded only when it is on main and
 # clean; else it is skipped and nothing installs from it. A run that has nothing to do changes
 # nothing. A client that is not installed is passed over.
+# After a change: reload.want in the session folder names the update; notify.sh types /reload-plugins
+# into each idle Claude Code orchestrator once for it (src/events.sh reload_push). A checkout that
+# is skipped says why and the git command to update it by hand.
 # Exit codes: 0 ok, 1 a step failed, 2 usage, 6 the repository is no installed marketplace's source.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -245,7 +248,7 @@ say() { report="$report${report:+
 }$1"; }
 fail() { say "FAILED $1: $(printf '%s' "$2" | tr '\n' ' ' | cut -c1-300)"; failed=1; }
 updated() { say "UPDATED $1 $2 $3 -> $4"; changed=1; }
-skip() { skipped="$skipped|$1|"; say "SKIP checkout $1: $2"; }
+skip() { skipped="$skipped|$1|"; say "SKIP checkout $1: $2; update it yourself: git -C $1 fetch origin main && git -C $1 merge --ff-only origin/main"; }
 usable() { case "$skipped" in *"|$1|"*) return 1 ;; esac; }
 versions() { # checkout -> "plugin version" lines
     local f
@@ -342,7 +345,12 @@ if [ "$changed" -eq 1 ]; then
     # the request names the newest copy this one sees (a client cache keeps one folder per version):
     # the loop restarts from it, or from a newer copy it knows (engine.sh loop_newest)
     mkdir -p "$loopd" && printf '%s\n' "$(newest_scripts 2>/dev/null)" >"$loopd/loop.restart" && say "LOOP restart requested: the engine's timer restarts on the new code within 5 s"
-    say "RESTART: start a new orchestrator chat to load new skills and hooks (Claude Code can use /reload-plugins; Codex also asks you to trust changed hooks)."
+    # Claude Code orchestrators: notify.sh types /reload-plugins once per update, when idle (src/events.sh reload_push)
+    want="$(printf '%s\n' "$report" | grep '^UPDATED ' | cksum | cut -d' ' -f1)"
+    printf '%s\n' "$want" >"$state_dir/reload.want" && say "RELOAD: each Claude Code orchestrator gets /reload-plugins typed in once, when it is idle with an empty input box"
+    if [ -n "$codex_dir" ] || printf '%s' "$links" | grep -Eq '^(codex|opencode)[|]'; then
+        say "RESTART: Codex and OpenCode chats are not reloaded automatically: start a new chat there to load new skills and hooks (Codex also asks you to trust changed hooks)."
+    fi
 fi
 notable=1
 if [ -z "$report" ]; then report="NOTHING TO UPDATE (marketplace $mkt)" notable=0; fi

@@ -14,6 +14,9 @@
 #                                      into the orchestrator with herdr agent prompt, only when it is
 #                                      idle or done, its pane and name still match, and its input box is
 #                                      recognisably empty; at most once a minute
+#                                      Every pass that pushes also runs the reload of a self-update:
+#                                      /reload-plugins once per update into an idle Claude Code
+#                                      orchestrator (src/events.sh reload_push)
 #   notify.sh signal [--delay S]       reconcile and push for every session (the lane hooks)
 #   notify.sh tick                     the graph panel's turn: reconcile, a full sweep when one is
 #                                      due, push
@@ -139,12 +142,12 @@ reconcile)
     if [ -n "$session" ]; then reconcile "$session" "$full"; else for s in $(sessions); do reconcile "$s" "$full"; done; fi ;;
 take) [ -n "$session" ] || usage "$USAGE"; take "$session" ;;
 pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
-push) [ -n "$session" ] || usage "$USAGE"; push "$session" ;;
+push) [ -n "$session" ] || usage "$USAGE"; push "$session"; reload_push "$session" ;;
 signal)
     export HERDR_GRAPH_EVENT=1
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once
-    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; done; }
+    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; reload_push "$s"; done; }
     # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5), not back
     # to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
     coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" notify-signal signal_pass ;;
@@ -158,11 +161,11 @@ tick)
             # a gone orchestrator's open events are still brought up to date, so none sticks
             orchestrator_agent "$s" >/dev/null || [ "$(state_read "$s" | jq '.open | length')" -gt 0 ] || continue
             if sweep_due "$s"; then reconcile "$s" 1; else reconcile "$s" 0; fi
-            push "$s"
+            push "$s"; reload_push "$s"
         done
     }
     coalesce notify-tick panel_pass ;;
-sweep) export HERDR_GRAPH_EVENT=1; for s in $(sessions); do reconcile "$s" 1; push "$s"; done ;;
+sweep) export HERDR_GRAPH_EVENT=1; for s in $(sessions); do reconcile "$s" 1; push "$s"; reload_push "$s"; done ;;
 list) [ -n "$session" ] || usage "$USAGE"; list_events "$session" ;;
 prompt)
     if [ "$retry" -eq 1 ]; then
