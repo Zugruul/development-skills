@@ -16,7 +16,7 @@
 #                                      recognisably empty; at most once a minute
 #                                      Every pass that pushes also runs the reload of a self-update:
 #                                      /reload-plugins once per update into an idle Claude Code
-#                                      orchestrator (src/events.sh reload_push)
+#                                      orchestrator, then one wake prompt (src/events.sh reload_push)
 #   notify.sh signal [--delay S]       reconcile and push for every session (the lane hooks)
 #   notify.sh tick                     the graph panel's turn: reconcile, a full sweep when one is
 #                                      due, push
