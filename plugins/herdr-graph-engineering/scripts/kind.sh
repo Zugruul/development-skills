@@ -3,7 +3,7 @@
 # kind.sh -- which agent kinds can run a role on this machine, and the arguments a kind needs.
 # Usage: kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write]
 #                [--session FILE] [--list | --kind KIND | --remember KIND]
-#                [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok]
+#                [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok] [--data TAGS]
 # --session FILE is the plain kinds file, <scratch>/graph-kinds (<role> <kind> lines; resume.sh prints
 # it under STANDING KINDS), never the session YAML file: a file with any other line is refused
 # (NOT A KINDS FILE, exit 2) and not touched.
@@ -28,6 +28,12 @@
 # --kind equal to --not is refused (SAME KIND, exit 6) while another allowed kind is installed: a
 # review is never by the implementer's kind then. --same-kind-ok accepts it: only for the user's own
 # pick of the same-kind candidate the list offered (the engine never passes it).
+# --data TAGS (phi, pii, baa; with --lane the lane's mark, .data.tags, is added): the data rules
+# (data-rules.sh pick) limit every pick to the kinds that have a profile that may handle the tags.
+# It prints PROFILE <name>, one ENV KEY=VALUE line for each env value of the profile, and adds the
+# profile's args to ARGS. No such kind: NO ALLOWED PROFILE (exit 6). When the data rules leave the
+# --not kind as the only one, it prints DIVERSITY-OFF (a fresh agent of that kind runs it). Work with
+# no mark gets the kind's default profile (PROFILE only) when the rule file has one.
 # Read access: no kind gets a CLI read-only mode. Each kind's mode either blocks writing the
 # report or draft outside the checkout, or blocks running tests (claude --disallowedTools Write,
 # opencode --agent plan, codex --sandbox read-only), which the read roles require. The kind runs
@@ -44,8 +50,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok]"
-role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0
+USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok] [--data TAGS]"
+role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0 data=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --role) need_value "$1" $#; role="$2"; shift 2 ;;
@@ -58,6 +64,7 @@ while [ $# -gt 0 ]; do
         --scenario) need_value "$1" $#; scenario="$2"; shift 2 ;;
         --graph-session) need_value "$1" $#; gsession="$2"; shift 2 ;;
         --same-kind-ok) sameok=1; shift ;;
+        --data) need_value "$1" $#; data="$data,$2"; shift 2 ;;
         --list) mode=list; shift ;;
         --kind) need_value "$1" $#; choice="$2"; shift 2 ;;
         --remember) need_value "$1" $#; mode=remember; choice="$2"; shift 2 ;;
@@ -175,7 +182,29 @@ standing() { # -> the session's standing kind for the role, or nothing
 
 list="$(candidates)"
 diversity=""
-if [ -n "$not" ] && [ -n "$allowed" ] && [ "$allowed" = "$not" ] && installed "$not"; then
+# the data rules: the lane's mark and --data; with a mark, only kinds with an allowed profile
+[ -z "$lfile" ] || data="$data,$(yq -r '(.data.tags // []) | join(",")' "$lfile" 2>/dev/null)"
+dtags="$(printf '%s' "$data" | tr ' ' ',' | tr ',' '\n' | grep -E '^(phi|pii|baa)$' | sort -u | paste -sd, -)"
+bad="$(printf '%s' "$data" | tr ' ' ',' | tr ',' '\n' | grep -vE '^(phi|pii|baa|none|)$' | head -1)"
+[ -z "$bad" ] || die "--data: unknown tag $bad (the tags are phi, pii and baa)" 2
+dr_rules="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/data-rules.yaml"
+dkinds="" dwhy=""
+if [ -n "$dtags" ] && [ -n "$list" ]; then
+    # shellcheck disable=SC2013  # kind names are single words
+    for k in $(cut -f1 <<<"$list"); do
+        if o="$(bash "$HERE/data-rules.sh" pick --kind "$k" --tags "$dtags" 2>&1)"; then dkinds="$dkinds $k"
+        else dwhy="$dwhy${dwhy:+; }$(head -1 <<<"$o")"; fi
+    done
+    [ -n "$dkinds" ] || die "NO ALLOWED PROFILE: no installed kind has a profile that may handle $dtags ($dwhy)" 6
+    list="$(awk -F '\t' -v ok="$dkinds " 'index(" " ok, " " $1 " ")' <<<"$list")"
+    if [ -n "$not" ] && [ "$(cut -f1 <<<"$list")" = "$not" ]; then
+        diversity="DIVERSITY-OFF: the data rules allow only $not profiles for $dtags; a fresh $not agent runs this $role, so kind diversity is off"
+    fi
+fi
+data_ok() { # kind -> 0 when the data rules let it run this pick
+    [ -z "$dtags" ] || case "$dkinds " in *" $1 "*) ;; *) return 1 ;; esac
+}
+if [ -z "$diversity" ] && [ -n "$not" ] && [ -n "$allowed" ] && [ "$allowed" = "$not" ] && installed "$not"; then
     diversity="DIVERSITY-OFF: preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")) allows only $not for $pkey; a fresh $not agent runs this $role, so kind diversity is off"
 fi
 prefs_lines() {
@@ -221,6 +250,7 @@ esac
 if [ -n "$choice" ]; then
     ! present "$choice" || installed "$choice" || not_preferred "$choice"
     installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
+    data_ok "$choice" || die "NO ALLOWED PROFILE: $choice has no profile that may handle $dtags ($dwhy)" 6
     if [ -n "$not" ] && [ "$choice" = "$not" ] && [ "$sameok" -eq 0 ]; then
         other="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "same-kind" {print $1; exit}')"
         [ -z "$other" ] || die "SAME KIND: $choice is the implementer's kind and $other is allowed; a review is never by the implementer's kind while another kind is allowed (pick another kind; the user's own same-model pick: --same-kind-ok)" 6
@@ -228,14 +258,14 @@ if [ -n "$choice" ]; then
     pick="$choice"
 else
     s="$(standing)"
-    if [ -n "$s" ] && [ "$s" != "$not" ] && installed "$s"; then
+    if [ -n "$s" ] && [ "$s" != "$not" ] && installed "$s" && data_ok "$s"; then
         pick="$s"
     else
         pick="$(printf '%s\n' "$list" | head -1 | cut -f1)"
     fi
 fi
 prefs_lines
-[ -z "$not" ] || [ "$pick" != "$not" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
+[ -z "$not" ] || [ "$pick" != "$not" ] || [ -n "$dtags" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
 
 args=""
 # claude: the lane settings (no idle compaction, no autocompact override; see src/common.sh).
@@ -247,5 +277,16 @@ if [ -n "$model" ]; then
         opencode | codex) args="-m $model" ;;
     esac
 fi
+# the profile: with a mark, the allowed one of this kind; with none, the kind's default (when the
+# rule file has one). Its args join ARGS; its env goes to herdr tab create --env (engine.sh start)
+plines=""
+if [ -n "$dtags" ]; then
+    plines="$(bash "$HERE/data-rules.sh" pick --kind "$pick" --tags "$dtags" 2>&1)" || die "NO ALLOWED PROFILE: $(head -1 <<<"$plines")" 6
+elif [ -f "$dr_rules" ]; then
+    plines="$(bash "$HERE/data-rules.sh" pick --kind "$pick" --tags none 2>/dev/null | grep '^PROFILE ')" || plines=""
+fi
+pargs="$(sed -n 's/^ARG //p' <<<"$plines" | paste -sd' ' -)"
+[ -z "$pargs" ] || args="${args:+$args }$pargs"
 printf 'KIND %s\nARGS %s\nROLE %s (%s)\n' "$pick" "$args" "$rfile" "${found##*	}"
+[ -z "$plines" ] || grep -E '^(PROFILE|ENV) ' <<<"$plines"
 [ "$access" != read ] || echo "GUARD brief: $pick runs in its normal mode; the role's read-only rules are in its brief, and the checkout must be unchanged after the node"

@@ -44,6 +44,12 @@
 #   data-rules.sh check --reach READ
 #       REACH ALLOWED|DENIED READ: ... for a monitor read (cmd:, http:, mcp:, page:, ...): while the rules
 #       are missing or unconfirmed, a read of an outside system is denied (exit 6)
+#   data-rules.sh pick --kind claude|codex|opencode --tags T
+#       the profile an agent of that kind starts with for work marked T: PROFILE <name>, then one
+#       ENV KEY=VALUE line for each env value (~ and $HOME expanded) and one ARG line for each arg.
+#       With tags: the first allowed profile of the kind that may handle every tag (state
+#       protected), else NO ALLOWED PROFILE <kind> for <tags>: <why> (exit 6). With none: the kind's
+#       default profile (no env, no args), else NO PROFILE <kind> (exit 0)
 #   data-rules.sh needs --session S
 #       DATA RULES <state>[: what to do]: the line start.sh and the SessionStart hook print; in state
 #       missing or unconfirmed one NEEDS YOU item "Set the data rules" (once), removed once they are set
@@ -68,7 +74,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1190,6 +1196,96 @@ cmd_guard() {
     esac
 }
 
+# ---- pick: the profile an agent of a kind starts with (phase 3) ----
+
+# The keys a profile's env may not hold: a key or a password comes only from the environment.
+DR_SECRET_KEY_RE='(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL)'
+# The keys the engine sets itself on every start.
+DR_RESERVED_KEYS=" HERDR_GRAPH_PROFILE HERDR_GRAPH_VERIFY_FILE XDG_CONFIG_HOME HOME "
+
+dr_expand() { # env value -> the value with a leading ~ and every $HOME / ${HOME} expanded; status 1
+    # when it holds another variable, a command substitution or a line break (the script never guesses)
+    local v="$1"
+    # shellcheck disable=SC2088  # the ~ is matched as text here
+    case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#\~/}" ;; esac
+    v="${v//\$\{HOME\}/$HOME}"
+    v="${v//\$HOME/$HOME}"
+    case "$v" in *'$'* | *'`'* | *$'\n'*) return 1 ;; esac
+    printf '%s\n' "$v"
+}
+
+# dr_profile_lines NAME ENTRY-JSON -> PROFILE, ENV and ARG lines of a profile that may start, else
+# one line with the reason it may not (status 1)
+dr_profile_lines() {
+    local n="$1" e="$2" k v x out a prov
+    out="PROFILE $n"
+    while IFS=$'\t' read -r k v; do
+        [ -n "$k" ] || continue
+        [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || { echo "$n: env key $k is not a variable name"; return 1; }
+        case "$DR_RESERVED_KEYS" in *" $k "*) echo "$n: env key $k is set by the engine itself"; return 1 ;; esac
+        if [[ "$(printf '%s' "$k" | tr '[:lower:]' '[:upper:]')" =~ $DR_SECRET_KEY_RE ]] || looks_secret "$v"; then
+            echo "$n: env $k looks like a key: keys come only from the environment, never from the rule file"; return 1
+        fi
+        x="$(dr_expand "$v")" || { echo "$n: env $k holds a variable other than \$HOME, a command or a line break"; return 1; }
+        out="$out"$'\n'"ENV $k=$x"
+    done < <(jq -r '(.env // {}) | to_entries[] | [.key, .value] | @tsv' <<<"$e")
+    while IFS= read -r a; do
+        case "$a" in *[[:space:]]* | '') echo "$n: an arg holds a space or is empty"; return 1 ;; esac
+        out="$out"$'\n'"ARG $a"
+    done < <(jq -r '(.args // [])[]' <<<"$e")
+    if [ "$(jq -r '.verify.check' <<<"$e")" = opencode-provider ]; then
+        prov="$(jq -r '.verify.provider // ""' <<<"$e")"
+        a="$(jq -r '(.args // []) as $a | [range(0; $a | length) | select($a[.] == "-m" or $a[.] == "--model") | $a[. + 1] // ""][0] // ""' <<<"$e")"
+        [ -n "$prov" ] || { echo "$n: its verify check names no provider"; return 1; }
+        [ -z "$a" ] || [ "${a%%/*}" = "$prov" ] || { echo "$n: its model $a is of provider ${a%%/*}, not $prov"; return 1; }
+    fi
+    printf '%s\n' "$out"
+}
+
+# pick --kind K --tags T: the profile an agent of kind K starts with for work marked T. With tags:
+# the first profile of the file of that kind that is allowed (state protected, known check) and may
+# handle every tag, and whose env and args may start (dr_profile_lines); none: NO ALLOWED PROFILE
+# (exit 6). With no tags: the kind's default profile (no env, no args), else NO PROFILE (exit 0).
+cmd_pick() {
+    local kind="" tags="" tagsset=0 j name entry lines why=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --kind) need_value "$1" $#; kind="$2"; shift 2 ;;
+            --tags) need_value "$1" $#; tags="$2"; tagsset=1; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    case "$kind" in claude | codex | opencode) ;; *) usage "$USAGE (--kind is claude, codex or opencode)" ;; esac
+    [ "$tagsset" = 1 ] || usage "$USAGE"
+    tags="$(dr_parse_tags "$tags")" || exit 2
+    dr_load
+    j="$(dr_status_json)" || die "could not build the status" 1
+    if [ "$tags" = "[]" ]; then
+        name="$(jq -r --arg k "$kind" '[($d.profiles // {}) | to_entries[] | select(.value.kind == $k and ((.value.env // {}) | length) == 0 and ((.value.args // []) | length) == 0) | .key][0] // ""' --argjson d "$DR_DOC" -n)"
+        if [ -n "$name" ]; then printf 'PROFILE %s\n' "$name"; else printf 'NO PROFILE %s: the data rules have no default profile of kind %s (no env, no args)\n' "$kind" "$kind"; fi
+        return 0
+    fi
+    local tw
+    tw="$(jq -r 'join(",")' <<<"$tags")"
+    case "$DR_STATE" in
+        none) printf 'NO ALLOWED PROFILE %s for %s: answer none: no profile on this computer may handle protected data\n' "$kind" "$tw"; exit 6 ;;
+        protected) ;;
+        *) printf 'NO ALLOWED PROFILE %s for %s: the data rules are not set (state %s), so no profile may handle %s\n' "$kind" "$tw" "$DR_STATE" "$tw"; exit 6 ;;
+    esac
+    while IFS=$'\t' read -r name entry; do
+        [ -n "$name" ] || continue
+        why="$(jq -r --arg n "$name" --argjson want "$tags" '.profiles[] | select(.name == $n)
+            | if (.check_known | not) then "\($n): its verify check \(.check) is unknown"
+              elif ($want - .may_handle | length) > 0 then "\($n) may not handle \($want - .may_handle | join(","))"
+              else "" end' <<<"$j")"
+        if [ -z "$why" ] && lines="$(dr_profile_lines "$name" "$entry")"; then printf '%s\n' "$lines"; return 0; fi
+        [ -n "$why" ] || why="$lines"
+        DR_WHY="${DR_WHY:-}${DR_WHY:+; }$why"
+    done < <(jq -r --arg k "$kind" '(.profiles // {}) | to_entries[] | select(.value.kind == $k) | [.key, (.value | tojson)] | @tsv' <<<"$DR_DOC")
+    printf 'NO ALLOWED PROFILE %s for %s: %s\n' "$kind" "$tw" "${DR_WHY:-no profile of kind $kind in the data rules}"
+    exit 6
+}
+
 # needs --session S: the state line for the orchestrator (start.sh, the SessionStart hook). In state
 # missing or unconfirmed it adds one NEEDS YOU item "Set the data rules" (once); once the rules are
 # set, it removes that item.
@@ -1220,6 +1316,7 @@ cmd_needs() {
 
 case "${1:-}" in
     needs) shift; cmd_needs "$@" ;;
+    pick) shift; cmd_pick "$@" ;;
     guard) shift; cmd_guard "$@" ;;
     setup) shift; cmd_setup "$@" ;;
     mark) shift; cmd_mark "$@" ;;
