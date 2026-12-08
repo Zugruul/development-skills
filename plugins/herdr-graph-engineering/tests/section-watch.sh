@@ -79,11 +79,13 @@ check "exactly --count lines" "2" "$(wc -l <"$W_TMP/w1.out" | tr -d ' ')"
 # the event is written once the watch has taken its starting point (HERDR_GRAPH_EVENTS_WATCH_READY),
 # not after a fixed time: a loaded host can start the watch later than that
 wready() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }
-HERDR_GRAPH_EVENTS_WATCH_READY="$W_TMP/ready-w2" ws events watch --lane b --reason blocked --count 1 --timeout 20 >"$W_TMP/w2.out" &
+# the lane and its agent first (no event yet: reconcile logs it); 60 s is only the most the watch
+# waits for the event (it ends at once with it): a loaded host can take 20 s for one reconcile
+wlane b; wagent b blocked ''
+HERDR_GRAPH_EVENTS_WATCH_READY="$W_TMP/ready-w2" ws events watch --lane b --reason blocked --count 1 --timeout 60 >"$W_TMP/w2.out" &
 wpid=$!
 wready "$W_TMP/ready-w2"
 check "the watch says when it has taken its starting point" "ready" "$([ -e "$W_TMP/ready-w2" ] && echo ready || echo "not ready after 30 s")"
-wlane b; wagent b blocked ''
 wat 2000600
 wait "$wpid"; rc=$?
 check_rc "a new event that matches ends the watch" 0 "$rc"
