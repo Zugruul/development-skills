@@ -183,12 +183,13 @@ check "a reply with another body is refused" "POST BAD: the body of reply 7 is n
 rpapi COMMENTED "$RP_HEAD" "$summary" '. + [{id: 14, user: {login: "me"}, path: "a.sh", line: 4, body: "more", in_reply_to_id: 3, created_at: $new, pull_request_review_id: 101, html_url: ($pr + "#discussion_r14")}]'
 check "a reply not in the posting file is refused" "POST BAD: reply 14 is not in the posting file" "$(rpcheck --reply 7 --reply 14)"
 # a malformed or incomplete posting file is refused before any comparison (round 2, class 1)
-rpvar() { sed "$1" "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md"; }
+# BSD sed (macOS) wants a ; before a closing } and 'a\' with a new line: each script here works in both
+rpvar() { sed "$1" "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md" || { echo "FAIL rpvar: sed refused the script: $1"; fails=$((fails + 1)); }; }
 rpcheck3() { rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary.md" --posting "$RP_TMP/posting3.md" "$@"; }
 rpapi COMMENTED "$RP_HEAD" "$summary"
-rpvar '/^## Findings$/,/^## Unconfirmed$/{/^## Unconfirmed$/!d}'
+rpvar '/^## Findings$/,/^## Unconfirmed$/{/^## Unconfirmed$/!d;}'
 check "a posting file without its Findings section is refused" "POST BAD: the posting file has no ## Findings section" "$(rpcheck3 --reply 7)"
-rpvar '/^## Replies$/,/^## Findings$/{/^## Findings$/!d}'
+rpvar '/^## Replies$/,/^## Findings$/{/^## Findings$/!d;}'
 check "a posting file without its Replies section is refused" "POST BAD: the posting file has no ## Replies section" "$(rpcheck3 --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "$summary" '[.[] | select(.id != 11)]'
 rpvar 's/^- Where: `a.sh`, lines 3-4.*/- Where: a.sh:3-4/'
@@ -198,11 +199,12 @@ check "a missing Where line is refused" 'POST BAD: finding "Unquoted path breaks
 rpapi COMMENTED "$RP_HEAD" "$summary"
 rpvar 's/^\*\*🟡 Minor.*//; s/^Fix: add a test for the empty list in t.sh.$//'
 check "a finding without a comment body is refused" 'POST BAD: finding "No test for the empty list" has no comment body' "$(rpcheck3 --reply 7)"
-rpvar '/^## Findings$/a stray text'
+rpvar '/^## Findings$/a\
+stray text'
 check "text outside a finding is refused" "POST BAD: the ## Findings section holds text outside a ### item" "$(rpcheck3 --reply 7)"
 rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
-rpvar '/^Verdict: /{n;d}'
+rpvar '/^Verdict: /{n;d;}'
 check "a reply without its text is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
 # the verdict and the reply text on one line ("Verdict: <text>", Addition 7): the text after the
 # verdict word is the reply. The review is an approval here, so nothing is recorded: only the reply
