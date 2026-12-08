@@ -2946,6 +2946,10 @@ start_node() {
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
         case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
                 release_claim "its agent $name waits on the folder trust dialog in pane $mine"
+                # a standing answer covers the dialog: answered here, the brief goes on the next start
+                local sess_t trtext
+                sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
+                if [ "$ost" = blocked ] && [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$mine" "$trtext"; then return 0; fi
                 printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$mine"; return 0
             fi
             release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
@@ -2973,6 +2977,13 @@ start_node() {
             # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
             # the pane; the next start sends the brief once the agent is past the dialog
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+            # a standing answer covers the dialog (every node kind): answered here, no NEEDS YOU item
+            local sess_t trtext
+            sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
+            if [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$pane" "$trtext"; then
+                lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "the folder trust dialog of its agent $name was answered with a standing answer" --trust "$name" --pane "$pane" >/dev/null
+                return 0
+            fi
             # the item's id is kept with the node (.trust.need): the start past the dialog removes it
             local trneed
             trneed="$(bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
@@ -3853,6 +3864,31 @@ records_harmed() {
     local msg="OTHER WORKTREE RECORD DAMAGED: $lost lost git's own files during the removal of this lane's worktree; this close deleted nothing there; never run git worktree prune (it deletes those records); to repair one, see docs/lane-end.md (a damaged worktree record)"
     printf '%s\n' "$msg" >&2
     lane_sh note --repo "$r" --lane "$n" --text "$msg" >/dev/null
+}
+
+# trust_standing SESSION REPO: the session's standing answer to the folder trust dialog for REPO's
+# checkouts (lane worktrees and clones), empty when there is none: a standing entry whose text names
+# trust, with no repository or this one, or a line of <scratch>/graph-dialogs that names trust and
+# this repository's folder name.
+trust_standing() {
+    local sj sc base
+    sj="$(session_json "$1")"
+    base="${2%/}" base="${base##*/}"
+    jq -r --arg r "${2%/}" '[(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and (((.repo // "") | rtrimstr("/")) as $x | $x == "" or $x == $r)) | .text][0] // empty' <<<"$sj" 2>/dev/null | grep . && return 0
+    sc="$(jq -r '.scratch // ""' <<<"$sj" 2>/dev/null)"
+    [ -n "$sc" ] && [ -n "$base" ] && [ -s "$sc/graph-dialogs" ] || return 0
+    grep -i 'trust' "$sc/graph-dialogs" | grep -F -- "$base" | head -1
+    return 0
+}
+# trust_apply LANE NODE AGENT PANE TEXT: answers the folder trust dialog of AGENT in PANE with the
+# standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code and Codex) and
+# records it; the next start sends the brief once the agent is past the dialog.
+trust_apply() {
+    hx pane send-keys "$4" enter >/dev/null 2>&1 || return 1
+    bash "$HERE/decide.sh" add --by engine --session "$sess_t" --class startup-answer --lane "$1" --repo "$r" \
+        --what "answered the folder trust dialog of $3 (node $2, pane $4)" --why "a standing answer covers it" --source "$5" \
+        --reversible no >/dev/null 2>&1 || true
+    printf 'DID %s answered the folder trust dialog of %s in pane %s with the standing answer: %s\n' "$1" "$3" "$4" "$5"
 }
 
 # reviewr_clear REPO RECORD: before the lane's worktree removal, delete only the reviewr/ folder that the

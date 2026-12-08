@@ -67,6 +67,31 @@ check "the trust mark is gone" "null running" "$(ks lane show --repo "$K_REPO" -
 
 check "the trust item is gone once the agent is past the dialog" "0" "$(ks session show --json | jq '[.needs[] | select(.lane == "tr")] | length')"
 
+echo "== engine fix 3b: a standing trust answer for this repository answers the dialog itself =="
+ks lane new --repo "$K_REPO" --lane ts --pattern solo --idea "the standing idea" --gate true --branch feat/ts --owner graph >/dev/null 2>&1
+kown ts
+ks session add --list standing --text "trust lane worktrees and clones of this repository" --repo "$K_REPO" >/dev/null
+kst '{"start": "not_ready"}'
+out="$(ks engine start --repo "$K_REPO" --lane ts --node impl 2>&1)"
+check "the engine answers the trust dialog" "DID ts answered the folder trust dialog of claude-ts-impl in pane" "$out"
+check "with Enter in the agent's pane" "$(jq -r '.agents["claude-ts-impl"].pane_id' "$K_TMP/state.json")|enter" "$(jq -r '[.sent[] | select(.keys != null)][-1] | "\(.pane)|\(.keys)"' "$K_TMP/state.json")"
+check "no NEEDS YOU item for it" "0" "$(ks session show --json | jq '[.needs[] | select(.lane == "ts")] | length')"
+check "the node keeps the agent for the next start" "claude-ts-impl" "$(ks lane show --repo "$K_REPO" --lane ts --json | jq -r '.nodes.impl.trust.agent // ""')"
+# the agent still shows the dialog on the next start (blocked): answered again, no second agent
+out="$(ks engine start --repo "$K_REPO" --lane ts --node impl 2>&1)"
+check "an agent still on the dialog is answered from the standing answer" "DID ts answered the folder trust dialog of claude-ts-impl" "$out"
+check "and no second agent starts" "1" "$(grep -c 'agent start claude-ts-impl' "$K_TMP/calls.log")"
+jq '.agents["claude-ts-impl"].agent_status = "idle" | .agents["claude-ts-impl"].screen = "" | .start = "ok"' "$K_TMP/state.json" >"$K_TMP/s.json" && mv "$K_TMP/s.json" "$K_TMP/state.json"
+check "past the dialog the brief goes out" "STARTED ts impl claude-ts-impl" "$(ks engine start --repo "$K_REPO" --lane ts --node impl 2>&1)"
+# a standing answer for another repository does not count
+ks lane new --repo "$K_REPO" --lane tn --pattern solo --idea "x" --gate true --branch feat/tn --owner graph >/dev/null 2>&1
+kown tn
+ks session del --list standing --id "$(ks session show --json | jq -r '.standing[0].id')" >/dev/null
+check "the standing answer is removed" "0" "$(ks session show --json | jq '.standing | length')"
+ks session add --list standing --text "trust lane worktrees of the other repository" --repo "$K_TMP/other" >/dev/null
+kst '{"start": "not_ready"}'
+check "a standing answer for another repository: the user is asked" "WAIT tn claude-tn-impl waits on the folder trust dialog" "$(ks engine start --repo "$K_REPO" --lane tn --node impl 2>&1)"
+
 echo "== the verify and report briefs name every earlier node's file =="
 kst '{}'
 ks lane new --repo "$K_REPO" --lane tk --pattern task --idea "the task idea" --input "target=$K_TMP" --owner graph >/dev/null 2>&1
