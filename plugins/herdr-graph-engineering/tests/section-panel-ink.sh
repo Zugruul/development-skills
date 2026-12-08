@@ -146,7 +146,8 @@ check_absent "ink panel lint: the mod platform imports nothing from Node" "from 
 # import too, so the Herdr app mod can bundle the data modules alone.
 # k_split <src dir> <kinds file>: one line per problem: a data module that reaches a cell module (with
 # the chain of imports), a module of model/ or state/ that is not listed, a listed module that is missing
-K_SPLIT_AWK="$(cat <<'AWK'
+k_split_awk() {
+    cat <<'AWK'
 function norm(p,   n, i, a, out, k, m, r) {
   n = split(p, a, "/"); m = 0
   for (i = 1; i <= n; i++) {
@@ -193,12 +194,12 @@ END {
   }
 }
 AWK
-)"
+}
 k_split() {
     local list
     list="$(mktemp)"
     (cd "$1" && find . -type f \( -name '*.ts' -o -name '*.tsx' \) | sed 's|^\./||' | sort) >"$list"
-    (cd "$1" && grep -rHoE "(from|import)[[:space:]]*\(?[[:space:]]*['\"]\.\.?/[^'\"]+['\"]" --include='*.ts' --include='*.tsx' .) | awk -v list="$list" -v kinds="$2" "$K_SPLIT_AWK"
+    (cd "$1" && grep -rHoE "(from|import)[[:space:]]*\(?[[:space:]]*['\"]\.\.?/[^'\"]+['\"]" --include='*.ts' --include='*.tsx' .) | awk -v list="$list" -v kinds="$2" "$(k_split_awk)"
     rm -f "$list"
 }
 # the check itself, on a small tree: a type import through another data module counts; an unlisted
