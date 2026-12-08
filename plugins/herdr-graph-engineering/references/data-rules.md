@@ -312,6 +312,7 @@ A lane has a mark, `.data: {tags, from}`, with tags from `phi`, `pii` and `baa`.
 4. The owned agent entry records its profile (`owned[].profile`).
 5. For a marked lane, the engine waits for the verify file (`HERDR_GRAPH_VERIFY_WAIT` seconds, 30 by default). Only `VERIFIED` for that profile sends the brief, and the entry records `verified_at` (`lane.sh own --entry N --verified`).
 6. `MISMATCH`, `UNKNOWN`, a file of another profile, or no file: the engine disposes of the agent (`dispose.sh --data-rules`), the node waits with its start error, and the user gets one NEEDS YOU item, `Profile not verified: <lane> <node>`. No other profile is tried.
+7. When the node starts later (the user fixed the profile, then `engine.sh start --lane L --node N`), the engine removes the items `No allowed profile: <lane> <node>` and `Profile not verified: <lane> <node>` from NEEDS YOU. The lane's other items stay.
 
 A lane with no mark starts as before, on the kind's default profile when the rule file has one, with no wait. Its session still gets `HERDR_GRAPH_PROFILE`, so the guard knows its profile once the agent's own check writes the file.
 

@@ -2821,6 +2821,15 @@ data_need() {
     session_json "$1" | jq -e --arg t "$2" 'any((.needs // [])[]; .title == $t)' >/dev/null 2>&1 && return 0
     bash "$HERE/session.sh" add --session "$1" --list needs --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
 }
+# data_need_done SESSION LANE NODE: the node runs, so its data rules items are done ("No allowed
+# profile" and "Profile not verified" of that lane and node; the lane's other needs stay)
+data_need_done() {
+    local id
+    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" \
+        '(.needs // [])[] | select(.title == $a or .title == $b) | .id // empty' 2>/dev/null); do
+        bash "$HERE/session.sh" del --session "$1" --list needs --id "$id" >/dev/null 2>&1 || true
+    done
+}
 # verify_wait FILE PROFILE: waits for a started agent's own verify file (data-rules.sh verify --self) for
 # HERDR_GRAPH_VERIFY_WAIT seconds (30); prints what it found. 0 only for VERIFIED of PROFILE.
 verify_wait() {
@@ -3141,6 +3150,7 @@ start_node() {
     doneneed="$(jq -r --arg n "$node" '.nodes[$n].trust.need // ""' <<<"$lj")"
     [ -z "$run" ] || [ -z "$doneneed" ] || bash "$HERE/session.sh" del --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" \
         --list needs --id "$doneneed" >/dev/null 2>&1 || true
+    [ -z "$run" ] || data_need_done "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$node"
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     # {base}: the branch the lane's pull request goes into (else its definition's, else origin's
     # default, else main); {scratch}: a folder of this run outside every checkout
