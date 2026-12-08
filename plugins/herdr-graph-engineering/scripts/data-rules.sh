@@ -1270,6 +1270,14 @@ cmd_guard() {
         r5="$(dr_strip_heredocs "$text")"
         if [ "$r5" != "$text" ] && dr_pty_call "$(printf '%s' "$r5" | tr -d "'\"\\\\")"; then r5="$text"; fi
         [ -z "$vf" ] || case "$text" in *"$vf"* | *"${vf##*/}"*) dr_deny "$vmsg" ;; esac
+        # the other spellings of it, read with quotes and backslashes removed: its variable, its folder
+        # (protected/verify, also with backslashes) and a new verify check (data-rules with verify after it)
+        if [ -n "$vf" ]; then
+            local vt vre='data-rules.*(^|[^a-z0-9_-])verify($|[^a-z0-9_-])'
+            vt="$(dr_lower "$(printf '%s' "$text" | tr -d "'\"\\\\")")"
+            case "$vt" in *herdr_graph_verify_file* | *protected/verify* | *protectedverify*) dr_deny "$vmsg" ;; esac
+            [[ ! "$vt" =~ $vre ]] || dr_deny "$vmsg"
+        fi
         case "$(dr_lower "$r5")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
         dr_guard_writes "$r5"
     fi
