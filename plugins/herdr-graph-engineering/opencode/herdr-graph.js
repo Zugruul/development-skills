@@ -12,6 +12,11 @@
 //   experimental.session.compacting   PreCompact                      resume.sh --hook pre-compact
 //   session.created                   SessionStart (startup)          resume.sh --hook session-start
 //   session.compacted                 SessionStart (compact)          resume.sh --hook session-start
+//   tool.execute.before               PreToolUse (data rules guard)   data-rules.sh guard --client opencode
+//
+// The data rules guard runs in every session, also outside Herdr: it denies a call to a marked vendor
+// and a write to the rule file (references/data-rules.md). It throws, so OpenCode does not run the
+// tool. Every other hook acts only inside a Herdr pane.
 //
 // The waiter (await.sh) runs beside the chat; when it ends with an event, the plugin sends the
 // message through OpenCode's own API, so nothing is typed into the input box.
@@ -23,9 +28,29 @@ import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 export const HerdrGraphEngineering = async ({ client, directory }) => {
-  if (!process.env.HERDR_PANE_ID) return {}
-
   const scripts = join(dirname(realpathSync(fileURLToPath(import.meta.url))), "..", "scripts")
+
+  // the data rules guard: the script decides; exit 2 is a deny, its message the reason
+  const guard = {
+    "tool.execute.before": async (input, output) => {
+      const res = await new Promise((resolve) => {
+        const child = spawn("bash", [join(scripts, "data-rules.sh"), "guard", "--client", "opencode"], {
+          cwd: directory || process.cwd(),
+          env: process.env,
+          stdio: ["pipe", "ignore", "pipe"],
+        })
+        let stderr = ""
+        child.stderr.on("data", (d) => (stderr += d))
+        child.stdin.on("error", () => {})
+        child.on("error", () => resolve({ code: -1, stderr }))
+        child.on("close", (code) => resolve({ code, stderr }))
+        child.stdin.end(JSON.stringify({ session_id: input?.sessionID, tool_name: input?.tool, tool_input: output?.args ?? {} }))
+      })
+      if (res.code === 2) throw new Error(res.stderr.trim() || "DENIED by data rules")
+    },
+  }
+  if (!process.env.HERDR_PANE_ID) return guard
+
   const own = new Set() // texts this plugin sent: they are no message of the user's
   const continued = new Set() // sessions whose current turn a stop decision started
   const failed = new Set() // sessions whose turn ended in an error: its idle event is no turn end
@@ -158,6 +183,7 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
   const inOrder = (work) => (queue = queue.then(work).catch(() => {}))
 
   return {
+    ...guard,
     event: ({ event }) => inOrder(() => onEvent(event)),
     "chat.message": (input, output) => {
       const text = output.parts

@@ -74,11 +74,12 @@ for pane in w1:p1 w2:p1 w9:p9; do
     printf '{"last_assistant_message":"NODE impl RESULT: pass abc","background_tasks":[]}' | G_PANE=$pane gs hook stop >/dev/null 2>&1
     printf '{"error":"rate_limit"}' | G_PANE=$pane gs hook stop-failure >/dev/null 2>&1
     printf "{}" | G_PANE=$pane G_WRAP="timeout 10" gs await --hook >/dev/null 2>&1
+    printf '{"tool_name":"mcp__datadog__query","tool_input":{}}' | G_PANE=$pane gs data-rules guard >/dev/null 2>&1
     check "pane $pane: no hook changes a settings file" "$before" "$(snap)"
 done
 # every command of hooks.json is one of the above: a new hook needs a line here
 cmds="$(jq -r '.hooks[][].hooks[].command' "$PLUGIN/hooks/hooks.json" | sed 's|.*/scripts/||' | LC_ALL=C sort -u | tr '\n' '|')"
-check "the hooks run above are every hook of hooks.json" "await.sh\" --hook|hook.sh\" ask|hook.sh\" ask-done|hook.sh\" permission|hook.sh\" prompt|hook.sh\" stop|hook.sh\" stop-failure|resume.sh\" --hook pre-compact|resume.sh\" --hook session-start|" "$cmds"
+check "the hooks run above are every hook of hooks.json" "await.sh\" --hook|data-rules.sh\" guard|hook.sh\" ask|hook.sh\" ask-done|hook.sh\" permission|hook.sh\" prompt|hook.sh\" stop|hook.sh\" stop-failure|resume.sh\" --hook pre-compact|resume.sh\" --hook session-start|" "$cmds"
 
 echo "== settings guard: from a folder with no settings, the orchestrator's start writes none =="
 before="$(snap)"

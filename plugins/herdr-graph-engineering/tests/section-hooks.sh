@@ -134,7 +134,7 @@ hcmd() { jq -r --arg e "$1" '[.hooks[$e][]?.hooks[].command] | join("\n")' "$HJ"
 for pair in Stop:stop UserPromptSubmit:prompt PreToolUse:ask PostToolUse:ask-done PermissionRequest:permission StopFailure:stop-failure; do
     check "${pair%:*} runs hook.sh ${pair#*:}" "hook.sh\" ${pair#*:}" "$(hcmd "${pair%:*}")"
 done
-check "the question hooks match Claude Code's and Codex's question tools" "AskUserQuestion|request_user_input AskUserQuestion|request_user_input" "$(jq -r '"\(.hooks.PreToolUse[0].matcher) \(.hooks.PostToolUse[0].matcher)"' "$HJ")"
+check "the question hooks match Claude Code's and Codex's question tools" "AskUserQuestion|request_user_input AskUserQuestion|request_user_input" "$(jq -r '"\(.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("hook.sh"))) | .matcher) \(.hooks.PostToolUse[0].matcher)"' "$HJ")"
 check "the resume hooks keep their whole block in Codex (its default cuts at about 2500 tokens)" "true" "$(jq '[.hooks.SessionStart[].hooks[].additionalContextLimit] | all(. >= 10000)' "$HJ")"
 check "no hook guards commands" "2" "$(jq '[.hooks.PreToolUse, .hooks.PostToolUse] | length' "$HJ")"
 w="$(jq -c '[.hooks.Stop[].hooks[] | select(.command | test("await.sh"))][0]' "$HJ")"

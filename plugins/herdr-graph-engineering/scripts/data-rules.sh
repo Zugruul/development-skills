@@ -41,6 +41,14 @@
 #       a declaration keyed by the hash of CMD or TEXT; reads none and a release are weakening
 #   data-rules.sh weakening --new JSON
 #       the weakening changes from the confirmed rules to JSON, one line each (none: no line)
+#   data-rules.sh check --reach READ
+#       REACH ALLOWED|DENIED READ: ... for a monitor read (cmd:, http:, mcp:, page:, ...): while the rules
+#       are missing or unconfirmed, a read of an outside system is denied (exit 6)
+#   data-rules.sh guard [--client claude|codex|opencode]
+#       the tool guard of every session: the hook JSON on stdin ({tool_name, tool_input}). Exit 2 with
+#       DENIED by data rules: ... on stderr for an MCP tool, a shell call or a web call that reaches a
+#       marked vendor the session's verified profile does not cover, and for a write to the rule file;
+#       else exit 0 and no output
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
 # XDG_CONFIG_HOME is not set, as for the other user files of the plugin; there is no other path and
@@ -57,7 +65,15 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode]"
+# the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
+# vendor or the rule file (fail closed), and lets the others run
+if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
+    case "$(cat)" in *'"mcp__'* | *'"Bash"'* | *'"bash"'* | *'"shell"'* | *'"WebFetch"'* | *'"WebSearch"'* | *'"webfetch"'* | *'"websearch"'* | *data-rules.yaml*)
+        printf 'DENIED by data rules: the guard needs jq and yq, and one is missing. Install both: the plugin needs them.\n' >&2; exit 2 ;;
+    esac
+    exit 0
+fi
 require_tools jq yq
 
 # The tags a mark and a profile's may_handle use, in the order they print.
@@ -108,7 +124,7 @@ def hits($t; $text): cmdwords($text) as $w
 def words: ascii_downcase | gsub("[^a-z0-9]+"; "_") | "_" + . + "_";
 def mcphits($t; $tool): ($tool | if test("^mcp__") then (split("__")[1] // "") else (split(".")[0] | split("_") | .[:-1] | join("_")) end) as $srv
   | ($tool | if test("^mcp__") then $srv else (split(".")[0]) end | words) as $sw
-  | [$t | to_entries[] | select(any(.value.mcp[]; ($sw | contains(. | words)))) | .key];
+  | [$t | to_entries[] | select(any(.value.mcp[]; . as $m | $sw | contains($m | words))) | .key];
 def urlhosts($text): [$text | match("[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\s\"'"'"'@]*@)?(\\[[^\\]]*\\]|[^/?#:\\s\"'"'"']+)"; "g") | .captures[1].string | ascii_downcase] | unique;
 def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0\\.0\\.0\\.0)$");
 '
@@ -917,7 +933,86 @@ dr_setup_marks() { # kind offer known: asks for the marked names; adds them to $
     done
 }
 
+# ---- guard: the tool guard of every session (rules 3, 4 and 5 of references/data-rules.md) ----
+
+# The hook input -> {kind, text, tool}: kind write, shell, web, mcp or other. OpenCode names its MCP
+# tools <server>_<tool>: any tool not in its own list counts as MCP there.
+DR_GUARD_CLASSIFY_JQ='
+(.tool_name // .tool // "") as $t | (.tool_input // .args // {}) as $i | ($t | ascii_downcase) as $l
+| {tool: $t,
+   kind: (if ($l | test("^(write|edit|multiedit|notebookedit|apply_patch|patch|str_replace_editor|create_file)$")) then "write"
+          elif ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$")) then "shell"
+          elif ($l | test("^(webfetch|websearch|web_search|web_fetch|fetch)$")) then "web"
+          elif ($l | startswith("mcp__")) then "mcp"
+          elif $client == "opencode" and ($l | test("^(read|glob|grep|list|todowrite|todoread|task|question|skill|lsp|invalid|multiedit|codesearch)$") | not) then "mcp"
+          else "other" end),
+   text: (if ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$"))
+          then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end)}'
+
+dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
+    printf 'DENIED by data rules: %s\n' "$1" >&2
+    exit 2
+}
+
+dr_session_covers() { # the tags the session's verified profile covers, as JSON ("[]" when none)
+    local p="${HERDR_GRAPH_PROFILE:-}" vf="${HERDR_GRAPH_VERIFY_FILE:-}" v=""
+    [ "$DR_STATE" = protected ] && [ -n "$p" ] && [ -n "$vf" ] && [ -f "$vf" ] || { echo '[]'; return; }
+    # the started agent's own verify check writes this file (phase 3): {"result": "VERIFIED", "profile": P}
+    v="$(jq -r 'select(.result == "VERIFIED") | .profile // ""' "$vf" 2>/dev/null)"
+    [ "$v" = "$p" ] || { echo '[]'; return; }
+    jq -c --arg p "$p" '[.profiles[] | select(.name == $p and .allowed) | .may_handle[]]' <<<"$1"
+}
+
+cmd_guard() {
+    local client=claude in c kind text tool j covers verdict who
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --client) need_value "$1" $#; client="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    in="$(cat)"
+    c="$(jq -c --arg client "$client" "$DR_GUARD_CLASSIFY_JQ" <<<"$in" 2>/dev/null)" || c=""
+    [ -n "$c" ] || dr_deny "the guard could not read this tool call, so it may not run."
+    kind="$(jq -r '.kind' <<<"$c")"
+    [ "$kind" != other ] || exit 0
+    text="$(jq -r '.text' <<<"$c")" tool="$(jq -r '.tool' <<<"$c")"
+    # rule 5: no session writes the rule file; setup is the user's, in a terminal
+    case "$kind" in write | shell)
+        case "$text" in *data-rules.yaml*) dr_deny "this is a write to the data rules file. Only the user changes it, with data-rules.sh setup, mark or declare in a terminal." ;; esac ;;
+    esac
+    if [ "$kind" = shell ]; then
+        if [[ "$text" =~ data-rules(\.sh)?[\"\']?[[:space:]]+setup ]]; then
+            dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
+        fi
+        if [[ "$text" =~ data-rules(\.sh)?[\"\']?[[:space:]]+(mark|declare)([[:space:]]|$) ]] && ! [[ "$text" =~ [[:space:]]--words([[:space:]]|=) ]]; then
+            dr_deny "an agent changes the data rules only with the user's own words (--words), and only to make them stricter."
+        fi
+    fi
+    dr_load
+    j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
+    covers="$(dr_session_covers "$j")"
+    verdict="$(jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson cv "$covers" --arg kind "$kind" --arg text "$text" --arg tool "$tool" --argjson o "$DR_TAGS" "$DR_MATCH_LIB"'
+        table($s; $d; $b) as $t
+        | (if $kind == "mcp" then mcphits($t; $tool)
+           elif $kind == "shell" then hits($t; $text)
+           elif $kind == "web" then [$t | to_entries[] | select(any(.value.hosts[]; hosthit($text; .))) | .key]
+           else [] end) as $h
+        | [$h[] as $n | {n: $n, need: ($t[$n].tags - $cv)} | select((.need | length) > 0)
+           | "\(.n) data (\(. as $x | [$o[] | select(. as $g | $x.need | index($g))] | if length == 1 then .[0] elif length == 2 then "\(.[0]) and \(.[1])" else "\(.[:-1] | join(", ")) and \(.[-1])" end))"]
+        | join("; ")' 2>/dev/null)" || dr_deny "the guard could not check this call against the data rules."
+    [ -n "$verdict" ] || exit 0
+    who="${HERDR_GRAPH_PROFILE:-}"
+    if [ -n "$who" ] && [ "$covers" != "[]" ]; then who="the profile $who"; elif [ -n "$who" ]; then who="no verified profile (it names $who)"; else who="no verified profile"; fi
+    case "$DR_STATE" in
+        missing | unconfirmed)
+            dr_deny "this session runs on $who. It may not reach $verdict. The data rules of this computer are not set (state $DR_STATE), so every built-in vendor counts as marked. Set the data rules first: /herdr-graph-engineering:data-rules" ;;
+        *) dr_deny "this session runs on $who. It may not reach $verdict. An agent on an allowed profile reads it." ;;
+    esac
+}
+
 case "${1:-}" in
+    guard) shift; cmd_guard "$@" ;;
     setup) shift; cmd_setup "$@" ;;
     mark) shift; cmd_mark "$@" ;;
     declare) shift; cmd_declare "$@" ;;
