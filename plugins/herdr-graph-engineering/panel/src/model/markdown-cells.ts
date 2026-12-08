@@ -212,6 +212,8 @@ interface Ctx {
   readonly max: number;
   /** The file line of the block or item being rendered. */
   at: number;
+  /** The index of the top-level block being rendered (a heading in a quote takes it). */
+  topBlock: number;
   /** The file line of the first line not shown, once the limit is reached; else -1. */
   cutAt: number;
   /** A mermaid fence: drawn (default), or its source (v). */
@@ -240,7 +242,10 @@ function blocks(src: readonly MdBlock[], width: number, ctx: Ctx, prefix: readon
   };
   for (let k = 0; k < src.length && ctx.cutAt < 0; k += 1) {
     const b = src[k] as MdBlock;
-    if (top) ctx.at = b.line;
+    if (top) {
+      ctx.at = b.line;
+      ctx.topBlock = k;
+    }
 
     if (b.kind === 'fence') {
       gap();
@@ -271,7 +276,7 @@ function blocks(src: readonly MdBlock[], width: number, ctx: Ctx, prefix: readon
         const c = PLAN_BAR.get(section);
         bar = c ? seg('▎ ', c) : null;
       }
-      ctx.headings.push({block: k, line: ctx.out.length, level: b.level, text: title});
+      ctx.headings.push({block: top ? k : ctx.topBlock, line: ctx.out.length, level: b.level, text: title});
       if (b.level === 1) {
         // inverse and bold; a link keeps its target (the colour goes, so the inverse reads the same)
         for (const l of wrap(segs.map(({color: _c, ...s}) => ({...s, bold: true, inverse: true})), inner())) push(l);
@@ -354,7 +359,7 @@ function table(head: readonly string[], rows: readonly (readonly string[])[], wi
 /** A Markdown text as lines of `width` columns, and its headings. `dir` is the file's folder (relative links). */
 export function renderMarkdown(text: string, width: number, opt: {readonly dir?: string; readonly maxLines?: number; readonly mermaid?: 'draw' | 'source'} = {}): Rendered {
   const src = markdownLines(text);
-  const ctx: Ctx = {dir: opt.dir ?? '/', out: [], headings: [], max: opt.maxLines ?? MAX_DOC_LINES, at: 0, cutAt: -1, mermaid: opt.mermaid ?? 'draw'};
+  const ctx: Ctx = {dir: opt.dir ?? '/', out: [], headings: [], max: opt.maxLines ?? MAX_DOC_LINES, at: 0, topBlock: 0, cutAt: -1, mermaid: opt.mermaid ?? 'draw'};
   blocks(parseBlocks(src), width, ctx, [], true);
   if (ctx.cutAt < 0) return {lines: ctx.out, headings: ctx.headings};
   // rendering stops at the limit: the rest is counted in lines of the file
