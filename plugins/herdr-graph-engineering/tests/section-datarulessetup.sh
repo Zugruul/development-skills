@@ -112,6 +112,10 @@ else
     check_eq "a built-in vendor gets its match" "datadoghq.com" "$(yq -r '.marks.vendors.datadog.match.hosts[0]' "$DS_FILE")"
     check "a vendor not picked has no mark" "MARK vendor sentry none" "$(ds check --vendor sentry)"
     check_eq "the typed line is recorded" "$line" "$(yq -r '.confirmed.words' "$DS_FILE")"
+    out="$(ds_tty "yes\n2 4\nall\n$line\n" setup)"
+    check "the input ends at the mark questions: it says the profiles are saved" "No input. The profiles are saved; no source or vendor is marked by this setup. Run data-rules.sh mark to mark them." "$out"
+    check_eq "and not that nothing is saved" "" "$(printf '%s\n' "$out" | grep -F 'Nothing is saved')"
+    check_eq "the input ends at the mark questions: the state is protected" "protected" "$(ds_state)"
 
     echo "-- a weakening change in a terminal needs its typed line"
     out="$(ds_tty 'I confirm: wrong.\n' mark --vendor datadog --remove)"
