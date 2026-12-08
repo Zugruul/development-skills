@@ -16,7 +16,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions. R
 - Do not bump versions. Follow the repository's own rules for commit messages. No AI attribution or co-author lines.
 - **Approved only.** An option is approved only when its page in `docs/ui-options/` has a `design-meta` block with that design id and `finalizedOption` equal to the option (recorded by `design-registry.sh pick`). Read the pages, not a summary. Never include an option with no recorded approval, also not as "for reference" or "rejected": leave it out and say in your output that you left it out. A screen with no approved alternative: stop and ask (`NEED DECISION:`), do not invent one.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
-- Write scratch files, test output and captures to a temporary folder (the system temporary directory, `$TMPDIR` or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line, and never a loop without a time limit.
 
 ## Tools and sources

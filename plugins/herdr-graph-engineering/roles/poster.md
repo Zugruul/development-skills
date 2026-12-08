@@ -17,7 +17,7 @@ When the brief has a `## Post` section, you are the post step of a lane's review
 - Post only what the file holds. Re-check each item against the code first; drop or reword what does not hold and report it.
 - No personal data and no AI attribution.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
-- Write scratch files, test output and captures to a temporary folder (the system temporary directory, `$TMPDIR` or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Tools and sources

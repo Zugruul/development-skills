@@ -18,7 +18,7 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 - Your agent runs in its normal mode, not a read-only one: these rules are the boundary. You may write `{output_path}`, the report copy the brief names, the findings through `monitor.sh finding`, and your data streams through `monitor.sh push`. You may restart your lane's feeders with `feeder.sh check --restart`: they run only reads that pass the same guard.
 - Never read secrets or credential files. Outputs of `monitor.sh` are masked; pipe any other text you write through `monitor.sh mask`.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
-- Write scratch files, test output and captures to a temporary folder (the system temporary directory, `$TMPDIR` or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Each check
