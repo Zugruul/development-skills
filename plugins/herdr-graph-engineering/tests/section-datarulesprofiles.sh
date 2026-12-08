@@ -179,4 +179,73 @@ mkdir -p "$KD_REPO/.git/herdr-graph"
 printf 'lane: kd1\npattern: impl\nstate: working\ndata: {tags: [pii], from: [test]}\ngraph: {}\nnodes: {}\n' >"$KD_REPO/.git/herdr-graph/kd1.yaml"
 out="$(kd --role reviewer --scenario second-opinion --repo "$KD_REPO" --lane kd1 --not codex)"
 check "kind --lane: the lane's mark picks an allowed profile" "PROFILE opencode-bedrock" "$out"
+
+echo "-- verify --self: the started agent checks its own profile, in its own env"
+dp_rules
+VF="$DP_TMP/verify/agent.json"
+vs() { # PROFILE ENV-ASSIGNMENTS...: the hook in an agent's env; prints its stdout, then the file's result
+    local p="$1" o
+    shift
+    rm -f "$VF"
+    o="$(dp_env HERDR_GRAPH_PROFILE="$p" HERDR_GRAPH_VERIFY_FILE="$VF" "$@" bash "$PLUGIN/scripts/data-rules.sh" verify --self </dev/null 2>/dev/null)"
+    printf '%s|%s|%s\n' "$o" "$(jq -r '.result // ""' "$VF" 2>/dev/null)" "$(jq -r '.profile // ""' "$VF" 2>/dev/null)"
+}
+out="$(dp_env bash "$PLUGIN/scripts/data-rules.sh" verify --self </dev/null 2>&1)"; rc=$?
+check_rc "verify --self outside a lane agent: exit 0" 0 "$rc"
+check_eq "verify --self outside a lane agent: no output" "" "$out"
+check_eq "claude: the profile's env and org: VERIFIED, nothing on stdout" "|VERIFIED|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+check_eq "the verify file is mode 600" "-rw-------" "$(ls -l "$VF" | cut -c1-10)"
+check "the verify file names the check" '"check":"claude-auth"' "$(jq -c . "$VF")"
+mkdir -p "$DP_HOME/.claude-other"; cp "$DP_STUB/claude-.claude-enterprise.json" "$DP_STUB/claude-.claude-other.json"
+check_eq "claude: a shell start file changed CLAUDE_CONFIG_DIR: MISMATCH" "|MISMATCH|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-other")"
+check "the reason names the variable" "CLAUDE_CONFIG_DIR" "$(jq -r .reason "$VF")"
+check_eq "claude default profile: a CLAUDE_CONFIG_DIR in the env: MISMATCH" "|MISMATCH|claude-default" "$(vs claude-default CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+check_eq "claude default profile: the normal login of its org: VERIFIED" "|VERIFIED|claude-default" "$(vs claude-default)"
+printf '{"loggedIn":true,"apiProvider":"firstParty","orgId":"org-other"}\n' >"$DP_STUB/claude-.claude-enterprise.json"
+check_eq "claude: another org: MISMATCH" "|MISMATCH|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+printf '{"loggedIn":true,"apiProvider":"firstParty"}\n' >"$DP_STUB/claude-.claude-enterprise.json"
+check_eq "claude: no org id in the answer: UNKNOWN" "|UNKNOWN|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+printf '{"loggedIn":false}\n' >"$DP_STUB/claude-.claude-enterprise.json"
+check_eq "claude: not logged in: MISMATCH" "|MISMATCH|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","orgId":"org-ent","orgName":"Ent"}\n' >"$DP_STUB/claude-.claude-enterprise.json"
+check_eq "claude: an ANTHROPIC_API_KEY overrides the login: MISMATCH" "|MISMATCH|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise" ANTHROPIC_API_KEY=x)"
+check_eq "codex: its CODEX_HOME and a login: VERIFIED" "|VERIFIED|codex-pii" "$(vs codex-pii CODEX_HOME="$DP_HOME/.codex")"
+check_eq "codex: another CODEX_HOME: MISMATCH" "|MISMATCH|codex-pii" "$(vs codex-pii CODEX_HOME="$DP_HOME/.codex-x")"
+printf 'Not logged in\n' >"$DP_STUB/codex-login.txt"
+check_eq "codex: not logged in: MISMATCH" "|MISMATCH|codex-pii" "$(vs codex-pii CODEX_HOME="$DP_HOME/.codex")"
+printf 'Logged in using ChatGPT\n' >"$DP_STUB/codex-login.txt"
+check_eq "opencode: its env and its provider logged in: VERIFIED" "|VERIFIED|opencode-bedrock" "$(vs opencode-bedrock AWS_PROFILE=work AWS_CONFIG_FILE="$DP_HOME/.aws/config")"
+check_eq "opencode: another AWS_PROFILE: MISMATCH" "|MISMATCH|opencode-bedrock" "$(vs opencode-bedrock AWS_PROFILE=play AWS_CONFIG_FILE="$DP_HOME/.aws/config")"
+printf '\342\224\214  Credentials\n\342\227\217  Anthropic \033[90moauth\033[0m\n' >"$DP_STUB/opencode-providers.txt"
+check_eq "opencode: the provider is not logged in: MISMATCH" "|MISMATCH|opencode-bedrock" "$(vs opencode-bedrock AWS_PROFILE=work AWS_CONFIG_FILE="$DP_HOME/.aws/config")"
+printf '\342\224\214  Credentials\n\342\227\217  Amazon Bedrock \033[90menv\033[0m\n' >"$DP_STUB/opencode-providers.txt"
+check_eq "a profile the rules do not have: UNKNOWN" "|UNKNOWN|nobody" "$(vs nobody)"
+yq -i '.profiles.claude-enterprise.verify.check = "magic"' "$DP_FILE"; dp_confirm
+check_eq "an unknown verify check: UNKNOWN" "|UNKNOWN|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+dp_rules
+yq -i '.orchestrator = "strict"' "$DP_FILE"
+check_eq "rules not confirmed: UNKNOWN" "|UNKNOWN|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+dp_rules
+
+echo "-- the guard keeps the verify file the agent's own check writes"
+gd() { dp_env HERDR_GRAPH_PROFILE=claude-default HERDR_GRAPH_VERIFY_FILE="$VF" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1; }
+out="$(jq -cn --arg p "$VF" '{tool_name: "Write", tool_input: {file_path: $p, content: "{\"result\":\"VERIFIED\"}"}}' | gd)"; rc=$?
+check_rc "guard: a write to the session's verify file is denied" 2 "$rc"
+check "guard: it says why" "verify file" "$out"
+out="$(jq -cn --arg p "$VF" '{tool_name: "Bash", tool_input: {command: ("echo x > " + $p)}}' | gd)"; rc=$?
+check_rc "guard: a shell call that names the verify file is denied" 2 "$rc"
+out="$(jq -cn '{tool_name: "Write", tool_input: {file_path: "/tmp/other.json", content: "x"}}' | gd)"; rc=$?
+check_rc "guard: another write passes" 0 "$rc"
+
+echo "-- the hooks: Claude Code and Codex (SessionStart), OpenCode (plugin load)"
+check "hooks.json: SessionStart runs verify --self" 'data-rules.sh\" verify --self' "$(jq -c '.hooks.SessionStart' "$PLUGIN/hooks/hooks.json")"
+check "the OpenCode plugin runs verify --self" '"verify", "--self"' "$(cat "$PLUGIN/opencode/herdr-graph.js")"
+if command -v node >/dev/null 2>&1; then
+    rm -f "$VF"
+    dp_env HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$VF" CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise" \
+        node "$FIX/opencode-driver.mjs" "$PLUGIN/opencode/herdr-graph.js" '{"steps":[]}' >/dev/null 2>&1
+    check_eq "opencode: loading the plugin writes the verify file" "VERIFIED" "$(jq -r '.result // ""' "$VF" 2>/dev/null)"
+else
+    echo "skip opencode plugin load: node is not installed"
+fi
 rm -rf "${DP_TMP:?}"
