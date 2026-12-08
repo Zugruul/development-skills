@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.1 — 2026-12-08
+
+- refactor(herdr-graph-engineering): a platform interface for the panel model (#864) (`846422cf`)
+
+### v0.110.0 — 2026-12-08
+
+- feat(herdr-graph-engineering): data rules phase 1, read-only status, checks and profile detection (#869) (`0750d6e5`)
+
 ### v0.109.3 — 2026-12-07
 
 - fix(herdr-graph-engineering): bash 3.2 parses the engine's case patterns, and a tick starts fewer processes (#870) (`779f42d1`)
