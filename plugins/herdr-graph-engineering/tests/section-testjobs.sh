@@ -144,6 +144,22 @@ check "the default bound is the CPU count" "load average is under $tj_cpus (HERD
 # the real load is readable here: /proc/loadavg (Linux) or sysctl vm.loadavg (macOS)
 check "the host's load average is read" "is a number" "$(env -u HERDR_GRAPH_TEST_LOADAVG bash "$PLUGIN/tests/run-tests.sh" --load 2>/dev/null | awk '/^[0-9]+(\.[0-9]+)?$/ { print "is a number"; exit } { print "no number: " $0; exit }')"
 
+# 6b. the time limit of a section: 900 s on a host that starts a process in 5 ms or less; a slower
+# one (macOS with an endpoint agent that checks each exec) gets 900 s for each 5 ms, at most 4 times;
+# the run says so. --timeout and HERDR_GRAPH_TEST_TIMEOUT set it as given. HERDR_GRAPH_TEST_SPAWN_MS
+# stands in for the measured time, for this test.
+out="$(tj_run env -u HERDR_GRAPH_TEST_TIMEOUT HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check "a slow process start lengthens the limit" "run-tests: a section may take 2700 s (900 s x 3: this host starts a process in 15 ms; --timeout or HERDR_GRAPH_TEST_TIMEOUT sets it)" "$out"
+out="$(tj_run env -u HERDR_GRAPH_TEST_TIMEOUT HERDR_GRAPH_TEST_SPAWN_MS=90 bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check "at most 4 times" "a section may take 3600 s (900 s x 4" "$out"
+out="$(tj_run env -u HERDR_GRAPH_TEST_TIMEOUT HERDR_GRAPH_TEST_SPAWN_MS=2 bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check_absent "a fast host keeps 900 s and names no longer limit" "a section may take" "$out"
+out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=50 HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 --timeout 1 hold 2>&1)"
+check "--timeout is taken as given" "FAIL hold: timed out after 1 s" "$out"
+out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=1 HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 hold 2>&1)"
+check "HERDR_GRAPH_TEST_TIMEOUT is taken as given" "FAIL hold: timed out after 1 s" "$out"
+check "the host's process start time is measured" "is a number" "$(env -u HERDR_GRAPH_TEST_SPAWN_MS bash "$PLUGIN/tests/run-tests.sh" --spawn-ms 2>/dev/null | awk '/^[0-9]+$/ { print "is a number"; exit } { print "no number: " $0; exit }')"
+
 # 7. the same suite on Linux and macOS: the temp folder is a resolved path (macOS's TMPDIR,
 # /var/folders/..., is a link into /private/var, and the scripts print the resolved path git and
 # pwd -P give), and timeout and setsid are there (macOS has neither: tests/fixtures/stub-compat

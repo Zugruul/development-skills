@@ -171,10 +171,17 @@ else
     done
     : >"$K_TMP/spawns"
     (cd "$K_TMP" && PATH="$K_TMP/count-bin:$K_TMP/gh-bin:$PATH" XDG_STATE_HOME="$K_ST" HERDR_STUB_DIR="$K_SRC/hs" GRAPH_GH="$K_TMP/gh-bin/gh" \
-        timeout 20 node "$PLUGIN/panel/dist/panel.mjs" --exit-after 4500 --width 120 --height 50 </dev/null >"$K_TMP/real-out" 2>"$K_TMP/real-err") &
+        timeout 20 node "$PLUGIN/panel/dist/panel.mjs" --exit-after 8000 --width 120 --height 50 </dev/null >"$K_TMP/real-out" 2>"$K_TMP/real-err") &
     K_PID=$!
-    sleep 2.5
-    K_AT_IDLE="$(wc -l <"$K_TMP/spawns" | tr -d ' ')"
+    # the start is over once no tool ran for a second (10 s at most: a loaded host takes longer than
+    # 2.5 s), and the panel still runs then: from there to its end it is idle
+    K_AT_IDLE=-1 k_i=0
+    while [ "$k_i" -lt 10 ]; do
+        sleep 1; k_n="$(wc -l <"$K_TMP/spawns" | tr -d ' ')"; k_i=$((k_i + 1))
+        [ "$k_n" != "$K_AT_IDLE" ] || break
+        K_AT_IDLE="$k_n"
+    done
+    check "ink panel (real data): the panel still runs once its start is over" "runs" "$(kill -0 "$K_PID" 2>/dev/null && echo runs || echo "ended after ${k_i} s")"
     wait "$K_PID"
     K_AT_END="$(wc -l <"$K_TMP/spawns" | tr -d ' ')"
     check "ink panel (real data): draws a lane of the discovered lane folder" "checkout-retry" "$(cat "$K_TMP/real-out")"
@@ -182,7 +189,7 @@ else
     check "ink panel (real data): the GitHub stale line is an alert line" "GitHub facts stale since" "$(cat "$K_TMP/real-out")"
     check_absent "ink panel (real data): no crash" "Error" "$(cat "$K_TMP/real-err")"
     check "ink panel (real data): the start found the folders (it ran the tools)" "git" "$(cat "$K_TMP/spawns")"
-    check_rc "ink panel (real data): no jq, yq, git or herdr spawn while idle ($K_AT_IDLE at 2.5 s, $K_AT_END at the end)" "$K_AT_IDLE" "$K_AT_END"
+    check_rc "ink panel (real data): no jq, yq, git or herdr spawn while idle ($K_AT_IDLE once the start was over, $K_AT_END at the end)" "$K_AT_IDLE" "$K_AT_END"
     check_rc "ink panel (real data): a run spawns no gh" 0 "$(wc -l <"$K_TMP/gh-calls" | tr -d ' ')"
 
     # view.json mv to terminal output in a real PTY (bench/pty-bench.mjs), against the section 8
