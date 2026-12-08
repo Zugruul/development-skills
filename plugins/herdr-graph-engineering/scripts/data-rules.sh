@@ -119,12 +119,12 @@ def esc: gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
 def hosthit($text; $h): ($text | ascii_downcase) | test("(^|[^a-z0-9-])" + ($h | ascii_downcase | esc) + "($|[^a-z0-9-])");
 def wrappers: ["sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs", "then", "do", "else", "if", "while", "until", "!",
   "bash", "sh", "zsh", "dash", "ksh", "timeout", "watch", "npx", "npm", "pnpm", "yarn", "bunx", "dlx", "stdbuf", "unbuffer", "script", "flock",
-  "ionice", "chrt", "caffeinate"];
+  "ionice", "chrt", "caffeinate", "eval", "su"];
 def wrapopts: {sudo: ["-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-D"], doas: ["-u", "-C"], env: ["-u", "-C", "--unset", "--chdir"],
   timeout: ["-s", "-k", "--signal", "--kill-after"], nice: ["-n", "--adjustment"], ionice: ["-c", "-n", "-p", "--class", "--classdata"],
   xargs: ["-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"], bash: ["-o", "-O"], sh: ["-o"], zsh: ["-o"], dash: ["-o"], ksh: ["-o"],
   npx: ["-p", "--package"], npm: ["-p", "--package"], flock: ["-w", "-E", "--timeout", "--conflict-exit-code"], watch: ["-n", "--interval"],
-  stdbuf: ["-i", "-o", "-e"]};
+  stdbuf: ["-i", "-o", "-e"], su: ["-s", "-g", "-G", "--shell", "--group"]};
 # the words before the command word: env assignments, wrappers (a shell with -c runs its argument),
 # their options and the values of the options that take one, a number or a duration after a wrapper
 # (timeout 10, chrt 5), and the lock file of flock

@@ -177,7 +177,7 @@ In state `none` and `protected` these reads run. Phase 5 matches monitor reads t
 `check --reach` and the tool guard (rule 4) match a marked command by the command word of each part of the text. The parts are split at `|`, `;`, `&`, a new line, `$(`, a backtick and brackets. In each part, these words before the command word are skipped:
 
 - env assignments (`FOO=1`);
-- wrappers: `sudo`, `doas`, `env`, `command`, `builtin`, `exec`, `time`, `nohup`, `nice`, `xargs`, `timeout`, `watch`, `stdbuf`, `unbuffer`, `script`, `flock`, `ionice`, `chrt`, `caffeinate`, the shells `bash`, `sh`, `zsh`, `dash` and `ksh` (so `bash -c 'jira ...'` and Codex's `["bash", "-lc", "..."]` match the command they run), and the package runners `npx`, `npm`, `pnpm`, `yarn`, `bunx` and `dlx`;
+- wrappers: `sudo`, `doas`, `env`, `command`, `builtin`, `exec`, `time`, `nohup`, `nice`, `xargs`, `timeout`, `watch`, `stdbuf`, `unbuffer`, `script`, `flock`, `ionice`, `chrt`, `caffeinate`, `eval`, `su`, the shells `bash`, `sh`, `zsh`, `dash` and `ksh` (so `bash -c 'jira ...'` and Codex's `["bash", "-lc", "..."]` match the command they run), and the package runners `npx`, `npm`, `pnpm`, `yarn`, `bunx` and `dlx`;
 - options, and the value of an option that takes one (`sudo -u bob`, `timeout -s KILL`, `nice -n 5`, `bash -o pipefail`, `npx -p pkg`);
 - a number or a duration after a wrapper (`timeout 10`, `chrt 5`), and the lock file of `flock`.
 
