@@ -24,9 +24,9 @@ The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the las
 
 Nothing is tied to one machine: paths, the user name, the OS and the CPU count are filled in at render time, the panel is found at read time (`panel:`), and every threshold is an option.
 
-A running preset shows as one line in the MONITORING group of the graph panel. Its data streams show in the data pane (`D` on its row). Here, the `plugin-perf` preset: host load, the graph panel's memory, the top processes and its log. More screens: [What it looks like](../herdr-graph-engineering/docs/screenshots.md).
+A running preset shows as one line in the MONITORING group of the graph panel. Its data streams show in the data pane (`D` on its row). Here, the `plugin-perf` preset: host load, the graph panel's memory, the top processes and its log. More screens are in the herdr-graph-engineering README, under What it looks like.
 
-![The data pane on the tab of the plugin-perf monitor](../herdr-graph-engineering/docs/images/data-monitor-tab.png)
+![The data pane on the tab of the plugin-perf monitor](docs/images/data-monitor-tab.png)
 
 ## Options
 
