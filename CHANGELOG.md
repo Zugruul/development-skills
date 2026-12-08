@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.12 — 2026-12-08
+
+- fix(herdr-graph-engineering): push section in briefs of lanes with an open pull request (#885) (`beb5da63`)
+
 ### v0.110.11 — 2026-12-08
 
 - fix(herdr-graph-engineering): the test suite runs on macOS with bash 3.2, jq 1.7 and BSD tools (#884) (`e16f128c`)
