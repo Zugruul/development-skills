@@ -243,6 +243,16 @@ check_eq "the jq reduce check finds a bare reduce bound with as" "-:1" "$(printf
 check_eq "the jq reduce check allows a parenthesized one" "" "$(printf '%s\n' '(reduce .[] as $x (0; . + $x)) as $n | $n' | jqreduceas -)"
 found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do jqreduceas "$f"; done)"
 check_eq "no jq reduce or foreach bound with as without parentheses (jq 1.7)" "" "$found"
+# bash 3.2 brace-expands a double-quoted "{a, b}" inside a "$( ... )" that is a command's argument
+# (check x "$(f "{\"a\": 1, \"b\": 2}")" passes f two words, "a": 1 and "b": 2); in an assignment
+# (x="$( ... )") it does not, so the text goes into a variable first
+braceinsub() { perl -0777 -ne 'my $t = $_; $t =~ s/^[ \t]*#[^\n]*$//mg; $t =~ s/\x27[^\x27]*\x27/\x27\x27/g; while ($t =~ /"\$\(((?:[^()]|\((?1)\))*)\)"/g) { my $in = $1; my $pre = substr($t, 0, $-[0]); next if $pre =~ /(?:^|[\s;(])[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=$/ || $pre =~ /\n[ \t]*#[^\n]*$/; while ($in =~ /"((?:[^"\\]|\\.)*)"/g) { if ($1 =~ /(?<!\\)\{[^{}]*,[^{}]*(?<!\\)\}/) { print "$ARGV:", ($pre =~ tr/\n//) + 1, "\n"; last } } }' "$@"; }
+# shellcheck disable=SC2016
+check_eq "the brace check finds a brace list in a \$( ) command argument" "-:1" "$(printf '%s\n' 'check x "$(f "{\"a\": 1, \"b\": $y}")"' | braceinsub -)"
+# shellcheck disable=SC2016
+check_eq "the brace check allows an assignment and single quotes" "" "$(printf '%s\n' 'x="$(f "{\"a\": 1, \"b\": 2}")"' 'check x "$(f '"'"'{"a": 1, "b": 2}'"'"')"' | braceinsub -)"
+found="$(find "$PLUGIN/scripts" "$PLUGIN/tests" -type f -name '*.sh' -not -name section-lint.sh -not -path '*/node_modules/*' -print0 | while IFS= read -r -d '' f; do braceinsub "$f"; done)"
+check_eq "no brace list in a double-quoted string of a \$( ) command argument (bash 3.2)" "" "$found"
 
 echo "== lint: the fast pattern =="
 fast="$PLUGIN/patterns/fast.yaml"
