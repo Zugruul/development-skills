@@ -76,9 +76,8 @@ rd lane new --repo "$RD_REPO" --lane rc --pattern pair --idea x --gate true --br
 rdn rc impl --status "done" --result pass
 rdn rc tests --status "done" --result pass
 rdn rc review --status "done" --result changes
-rd engine tick --repo "$RD_REPO" --no-gh >/dev/null 2>&1
-check "changes on an on: changes edge is retried by the engine" "review asked for changes, retry impl" "$(rdl rc '.history | join("\n")')"
-check "it reruns the implementer" "1" "$(rdl rc '.nodes.impl.retries')"
+check "changes on an on: changes edge is routed to the retry" "DO rc retry review" "$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
+check "lane.sh retry reruns it" "RETRY rc impl 1" "$(rd lane retry --repo "$RD_REPO" --lane rc --node review 2>&1)"
 
 echo "== reportdone: an existing lane file with an agent node done (fail) is migrated once =="
 rd lane new --repo "$RD_REPO" --lane of --pattern investigate --idea x >/dev/null

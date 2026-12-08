@@ -3258,7 +3258,7 @@ start_step() {
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
 # again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices).
 # A review round that its post step has not posted yet gets no route: the post goes first. Once it
-# is posted, an agent node's changes go back to its retry target in this tick (retry_changes).
+# is posted (its post step done), the review's changes go back to its retry target in this tick (retry_changes).
 fail_route() {
     local r="$1" f="$2" lj n node to rev agent ref other edge gate atmax out why sess retried=0
     lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -3307,7 +3307,7 @@ fail_route() {
         | ($l.graph[$k].retry // {}) as $rt
         | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
         | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
-        | (if (($l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "") or ($l.graph[$k].run // null) != null) and $s.status == "failed" then "gate" elif $got == "changes" and ($l.graph[$k].agent // "") != "" then "changes" else "" end) as $gate
+        | (if (($l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "") or ($l.graph[$k].run // null) != null) and $s.status == "failed" then "gate" elif $got == "changes" and ($l.graph[$k].agent // "") != "" and any($l.graph | keys_unsorted[]; . as $p | ($l | post_of($p)) == $k and ($l.nodes[$p].status // "") == "done") then "changes" else "" end) as $gate
         | (if ($rt.max // null) != null and ($l.nodes[$to].retries // 0) >= $rt.max then "yes" else "no" end) as $atmax
         | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other, $gate, $atmax] | join("\u001f")' <<<"$lj")
     # the retry target is ready now: started in this same tick
