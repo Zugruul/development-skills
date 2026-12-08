@@ -396,6 +396,9 @@ cd "$TEST_STATE" || exit 1
 source "$HERE/_lib.sh"
 # shellcheck source=plugins/herdr-graph-engineering/tests/_ghcache.sh
 source "$HERE/_ghcache.sh"
+# the suite runs on a computer whose data rules are set (answer none): before setup no ingest lane and
+# no outside read runs. section-datarules*.sh use their own config folders.
+data_rules_none "$XDG_CONFIG_HOME"
 
 # the section gets its own state folder: lane.sh keeps a registry of repositories there
 name="${section##*/}"

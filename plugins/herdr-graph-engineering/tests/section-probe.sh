@@ -16,6 +16,8 @@ P_REPO="$P_TMP/repo"
 git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 P_DIR="$P_REPO/.git/herdr-graph"
 P_BIN="$P_TMP/bin" && mkdir -p "$P_BIN"
+# a computer whose data rules are set: before setup no read of an outside system runs (section-datarulesblock.sh)
+data_rules_none "$P_TMP/config"
 # a stub curl: the body, then the status line monitor.sh asks for with -w; the URL path picks the case
 cat >"$P_BIN/curl" <<'EOF'
 #!/bin/sh

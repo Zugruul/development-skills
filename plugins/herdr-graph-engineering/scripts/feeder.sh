@@ -185,6 +185,8 @@ verdict() {
     elif [ -n "$url" ] && why="$(url_forbidden "$url" "$repo")"; then why="a production target ($why)"
     else why=""; fi
     if [ -n "$why" ] && [ -z "$(jq -r .production_ok <<<"$s")" ]; then printf 'REFUSED %s: it needs the user'"'"'s words (production_ok)' "$why"; return 6; fi
+    # the data rules: before setup, no read of an outside system (src/probe.sh probe_reach)
+    case "$r" in cmd:*) out="$(probe_reach "$r")" || { printf '%s' "$out"; return 6; } ;; esac
     case "$r" in
         cmd:*)
             out="$(probe_guard "$arg" "$repo")"

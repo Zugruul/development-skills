@@ -74,6 +74,45 @@ BUILTIN_VENDORS='{
   "jira":    {"hosts": ["atlassian.net", "atlassian.com"], "mcp": ["atlassian", "jira"], "commands": ["jira", "acli"]}
 }'
 
+# The jq functions that match a read or a tool call to the marked systems (check --reach, guard).
+#   table($s; $d; $b): {name: {tags, hosts, mcp, commands}} from the status JSON $s, the file $d and
+#     BUILTIN_VENDORS $b: each marked vendor with its match and the built-in match of its name; each
+#     marked source whose first part is a built-in name, with that built-in match (a source instance
+#     gives its tags to the whole slug: a call cannot tell instances apart).
+#   hits($t; $text): the names whose host is in TEXT, or whose command is the command word of a
+#     part of TEXT (after | ; & && || $( ` and before env assignments, sudo, env, command, ...).
+#   mcphits($t; $tool): the names one of whose MCP server names is a word of the tool's server
+#     (mcp__<server>__<tool>, or <server>_<tool> and <server>.<tool> as OpenCode and Codex name them).
+#   urlhosts($text): the hosts of the http(s) URLs in TEXT. loopback: the host is this computer.
+DR_MATCH_LIB='
+def lst: if type == "array" then . else [] end;
+def table($s; $d; $b):
+  (reduce ((($s.marks.vendors // {}) | to_entries[] | select((.value | lst | length) > 0)
+            | .key as $n | {n: $n, tags: .value, m: (((($d // {}).marks.vendors // {})[$n] // {}).match // {}), bm: ($b[$n | split("/")[0]] // {})}),
+           (($s.marks.sources // {}) | to_entries[] | select((.value | lst | length) > 0)
+            | (.key | split("/")[0]) as $n | select($b[$n] != null) | {n: $n, tags: .value, m: {}, bm: $b[$n]}))
+     as $e ({}; .[$e.n] = {tags: (((.[$e.n].tags // []) + $e.tags) | unique),
+                           hosts: (((.[$e.n].hosts // []) + ($e.m.hosts | lst) + ($e.bm.hosts | lst)) | unique),
+                           mcp: (((.[$e.n].mcp // []) + ($e.m.mcp | lst) + ($e.bm.mcp | lst)) | unique),
+                           commands: (((.[$e.n].commands // []) + ($e.m.commands | lst) + ($e.bm.commands | lst)) | unique)}));
+def esc: gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
+def hosthit($text; $h): ($text | ascii_downcase) | test("(^|[^a-z0-9-])" + ($h | ascii_downcase | esc) + "($|[^a-z0-9-])");
+def wrappers: ["sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs", "then", "do", "else", "if", "while", "until", "!"];
+def cmdwords($text):
+  [$text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
+   | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"']+|[\"'"'"']+$"; "")]
+   | until((length == 0) or ((.[0] | test("^[A-Za-z_][A-Za-z0-9_]*=") | not) and (.[0] as $w | wrappers | any(.[]; . == $w) | not) and (.[0] | startswith("-") | not)); .[1:])
+   | .[0] // empty | sub("^.*/"; "") | ascii_downcase];
+def hits($t; $text): cmdwords($text) as $w
+  | [$t | to_entries[] | select(any(.value.hosts[]; hosthit($text; .)) or any(.value.commands[]; . as $c | $w | index([$c | ascii_downcase]) != null)) | .key];
+def words: ascii_downcase | gsub("[^a-z0-9]+"; "_") | "_" + . + "_";
+def mcphits($t; $tool): ($tool | if test("^mcp__") then (split("__")[1] // "") else (split(".")[0] | split("_") | .[:-1] | join("_")) end) as $srv
+  | ($tool | if test("^mcp__") then $srv else (split(".")[0]) end | words) as $sw
+  | [$t | to_entries[] | select(any(.value.mcp[]; ($sw | contains(. | words)))) | .key];
+def urlhosts($text): [$text | match("[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\s\"'"'"'@]*@)?(\\[[^\\]]*\\]|[^/?#:\\s\"'"'"']+)"; "g") | .captures[1].string | ascii_downcase] | unique;
+def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0\\.0\\.0\\.0)$");
+'
+
 dr_file() { printf '%s/herdr-graph/data-rules.yaml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
 dr_tilde() { # path -> the path with ~ for the home folder
     case "$1" in "$HOME"/*) printf '~/%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "$1" ;; esac
@@ -252,7 +291,7 @@ cmd_check() {
         # answer to one question would drop the other with no word)
         case "$1" in
             --profile | --tags) mode=profile ;; --source) mode=source ;; --vendor) mode=vendor ;;
-            --declared | --key | --read) mode=declared ;; *) usage "$USAGE" ;;
+            --declared | --key | --read) mode=declared ;; --reach) mode=reach ;; *) usage "$USAGE" ;;
         esac
         case "$seen" in *" $1 "*) usage "$USAGE (one question per check: $1 is given twice)" ;; esac
         seen="$seen$1 "
@@ -265,15 +304,36 @@ cmd_check() {
             --declared) need_value "$1" $#; dkind="$2"; shift 2 ;;
             --key) need_value "$1" $#; key="$2"; shift 2 ;;
             --read) need_value "$1" $#; read="$2"; readset=1; shift 2 ;;
+            --reach) need_value "$1" $#; read="$2"; shift 2 ;;
             *) usage "$USAGE" ;;
         esac
     done
-    case "$modes" in " " | " profile " | " source " | " vendor " | " declared ") ;;
-        *) usage "$USAGE (one question per check: --profile/--tags, --source, --vendor or --declared/--key/--read)" ;; esac
+    case "$modes" in " " | " profile " | " source " | " vendor " | " declared " | " reach ") ;;
+        *) usage "$USAGE (one question per check: --profile/--tags, --source, --vendor, --declared/--key/--read or --reach)" ;; esac
     case "$seen" in *" --tags "*) case "$seen" in *" --profile "*) ;; *) usage "$USAGE" ;; esac ;; esac
     case "$modes" in " declared ") case "$seen" in *" --declared "*) ;; *) usage "$USAGE" ;; esac ;; esac
     dr_load
     j="$(dr_status_json)" || die "could not build the status" 1
+    if [ "$modes" = " reach " ]; then
+        [ -n "$read" ] || usage "$USAGE"
+        jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --arg r "$read" "$DR_MATCH_LIB"'
+            ($r | sub("^\\s+"; "")) as $r
+            | ($r | capture("^(?<k>[a-z]+):\\s*(?<a>.*)$") // {k: "", a: $r}) as $p
+            | if $s.state == "none" or $s.state == "protected" then "REACH ALLOWED \($r): the data rules are set (state \($s.state))"
+              else table($s; $d; $b) as $t
+                | (if $p.k == "mcp" then ["an MCP read reaches an outside system"]
+                   elif $p.k == "http" or $p.k == "page" then [urlhosts($p.a)[] | select(loopback | not) | "it reaches the outside host \(.)"]
+                   elif $p.k == "cmd" then
+                     ([hits($t; $p.a)[] | "it reaches \(.)"]
+                      + [urlhosts($p.a)[] | select(loopback | not) | "it reaches the outside host \(.)"])
+                   elif ($p.k | IN("file", "lane", "pr", "panel", "graph")) then []
+                   else ["an unknown read kind"] end) as $why
+                | if ($why | length) == 0 then "REACH ALLOWED \($r): it reads no outside system"
+                  else "REACH DENIED \($r): the data rules are not set (state \($s.state)) and \($why | unique | join("; ")). Set the data rules first: /herdr-graph-engineering:data-rules" end
+              end' |
+            { IFS= read -r line; printf '%s\n' "$line"; case "$line" in "REACH ALLOWED"*) exit 0 ;; *) exit 6 ;; esac; }
+        return
+    fi
     if [ "$modes" = " profile " ]; then
         [ -n "$profile" ] && [ "$tagsset" = 1 ] || usage "$USAGE"
         tags="$(dr_parse_tags "$tags")" || exit 2
