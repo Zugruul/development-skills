@@ -986,7 +986,7 @@ DR_GUARD_CLASSIFY_JQ='
    text: (if ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$"))
           then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end),
    paths: ([$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings]
-           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?) *$"; "g") | .captures[1].string])}'
+           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string])}'
 
 dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
     printf 'DENIED by data rules: %s\n' "$1" >&2
@@ -1075,7 +1075,7 @@ cmd_guard() {
             [ -z "$p" ] || ! dr_is_rule_file "$p" || dr_deny "$msg"
         done < <(jq -r '.paths[]' <<<"$c")
     elif [ "$kind" = shell ]; then
-        case "$text" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+        case "$(dr_lower "$text")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
     fi
     [ "$kind" != shell ] || dr_guard_writes "$text"
     dr_load
