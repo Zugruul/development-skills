@@ -61,8 +61,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-08
+### v0.110.8 — 2026-12-08
 
+- refactor(herdr-graph-engineering): split the panel model into data and terminal cells (#876) (`1137b483`)
 - fix(herdr-graph-engineering): main's CI red after #875 (steprun, coalesce, feeders, loopowner) (#881) (`d80f8857`)
 
 ### v0.110.7 — 2026-12-08
