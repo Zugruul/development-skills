@@ -111,6 +111,13 @@ case "$cmd" in
                            state_change_seq: 1, cwd: "/w",
                            screen: (if $m == "not_ready" then "Do you trust this folder?" else "" end)}')"
         save "$new"
+        # HERDR_STUB_ON_START: a command run as the started agent's session start (its hooks), in the
+        # env its pane was created with (tab create --env), then state.shell_env on top (what a shell
+        # start file exports before the agent starts)
+        if [ -n "${HERDR_STUB_ON_START:-}" ] && [ "$mode" != not_ready ]; then
+            penv="$(st | jq -r --arg p "$pane" '(([(.pane_list // [])[] | select(.pane_id == $p) | .env // {}][0] // {}) + (.shell_env // {})) | to_entries[] | "\(.key)=\(.value)"')"
+            ( while IFS= read -r kv; do [ -z "$kv" ] || export "${kv?}"; done <<<"$penv"; eval "$HERDR_STUB_ON_START" ) >/dev/null 2>&1 </dev/null
+        fi
         [ "$mode" = "not_ready" ] && fail agent_not_ready
         ok "$(printf '%s' "$new" | jq -c --arg n "$name" '{type: "agent_started", agent: .agents[$n]}')" ;;
     "agent prompt")
@@ -329,12 +336,16 @@ case "$cmd" in
     # state.tabs_closed (the call is in calls.log too).
     "tab create")
         # A new tab gets tab id <ws>:t<n> and a root pane <ws>:p<n+10>, so the two ids differ.
+        # Every --env NAME=VALUE of the call is kept on the root pane (.env): agent start reads it.
         w="$(opt --workspace "$@")" cwd="$(opt --cwd "$@")"
-        new="$(st | jq -c --arg w "$w" --arg c "$cwd" '
+        envs="$(a=("$@"); for ((i = 0; i < ${#a[@]}; i++)); do [ "${a[i]}" = --env ] && printf '%s\n' "${a[i + 1]:-}"; done |
+            jq -Rsc 'split("\n") | map(select(. != "") | capture("^(?<k>[^=]*)=(?<v>.*)$")) | map({(.k): .v}) | add // {}')"
+        new="$(st | jq -c --arg w "$w" --arg c "$cwd" --argjson env "$envs" '
             ([(.tabs // {})[] | select(.workspace_id == $w)] | length + 2) as $n
             | {tab_id: "\($w):t\($n)", workspace_id: $w, number: $n, agent_status: "unknown", label: "x"} as $t
             | .tabs[$t.tab_id] = $t
-            | .pane_list += [{pane_id: "\($w):p\($n + 10)", tab_id: $t.tab_id, workspace_id: $w} + (if $c != "" then {cwd: $c} else {} end)]
+            | .pane_list += [{pane_id: "\($w):p\($n + 10)", tab_id: $t.tab_id, workspace_id: $w} + (if $c != "" then {cwd: $c} else {} end)
+                             + (if ($env | length) > 0 then {env: $env} else {} end)]
             | .last_tab = $t | .last_pane = "\($w):p\($n + 10)"')"
         save "$new"
         ok "$(printf '%s' "$new" | jq -c '{type: "tab_created", tab: .last_tab, root_pane: {pane_id: .last_pane}}')" ;;
