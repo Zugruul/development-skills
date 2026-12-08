@@ -43,7 +43,7 @@ check "missing: WebFetch of a Sentry host is denied" "rc=2" "$(guard "$(cc WebFe
 check "missing: WebSearch for a vendor host is denied" "rc=2" "$(guard "$(cc WebSearch '{"query":"site:acme.atlassian.net PAY-1"}')")"
 check "missing: a repository command passes" "rc=0" "$(guard "$(bash_call "git status && ls")")"
 for c in "bash -c 'sentry-cli info'" "sh -c \"jira issue list\"" "timeout 10 sentry-cli info" "watch sentry-cli info" "npx @sentry/cli info" \
-    "nice -n 5 sentry-cli info" "sudo -u bob sentry-cli info" "script -qec 'sentry-cli info' /dev/null"; do
+    "nice -n 5 sentry-cli info" "sudo -u bob sentry-cli info" "script -qec 'sentry-cli info' /dev/null" "eval 'sentry-cli info'" "su -c 'sentry-cli info' bob"; do
     check "missing: $c is denied" "rc=2" "$(guard "$(bash_call "$c")")"
 done
 check "missing: a Codex shell array with a vendor command is denied" "rc=2" "$(guard "$(cc shell '{"command":["bash","-lc","sentry-cli info"]}')")"
