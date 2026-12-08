@@ -1,10 +1,11 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
-import {statsLines} from '../model/stats.js';
-import {roundsPopup, whyLines} from '../model/flow.js';
+import {statsLines} from '../model/stats-cells.js';
+import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
-import {confirmLines, popupButtons, popupChoiceRows} from '../model/targets.js';
+import {popupButtons} from '../model/targets.js';
+import {confirmLines, popupChoiceRows} from '../model/targets-cells.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';

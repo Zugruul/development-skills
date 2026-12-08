@@ -16,7 +16,7 @@ import {closedTargets} from '../src/model/closed-target.js';
 import type {Lane, Orchestrator, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {parseView} from '../src/source/parse-view.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
 import {createStore} from '../src/state/store.js';
 import {RowView} from '../src/ui/RowView.js';
 

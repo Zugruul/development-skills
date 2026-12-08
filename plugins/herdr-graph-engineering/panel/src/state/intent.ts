@@ -4,7 +4,7 @@
 
 import type {Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
-import type {ClosedButton} from '../model/rows.js';
+import type {ClosedButton} from '../model/row-model.js';
 
 export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe';
 export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe'];

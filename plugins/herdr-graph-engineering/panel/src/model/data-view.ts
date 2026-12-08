@@ -8,9 +8,10 @@
 // Text kinds (kv, table, log, md, progress, alert) are drawn here; the chart kinds (line, spark, bar, gauge,
 // heatmap, scatter) by model/charts.ts, in cards as tall as their style asks (slice S3).
 
-import {chartBodyRows, chartLines, CHART_KINDS, gaugeLine} from './charts.js';
+import {CHART_KINDS} from './charts.js';
+import {chartBodyRows, chartLines, gaugeLine} from './charts-cells.js';
 import {styleOf} from './chart-style.js';
-import {renderMarkdown} from './markdown.js';
+import {renderMarkdown} from './markdown-cells.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
 import {cleanText} from './clean.js';

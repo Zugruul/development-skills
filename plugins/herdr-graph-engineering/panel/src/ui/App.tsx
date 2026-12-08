@@ -6,14 +6,15 @@ import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
-import {choiceRowButtons, itemButtons, laneHeadStart, reportFiles} from '../model/targets.js';
-import type {PlacedButton} from '../model/approval.js';
+import {itemButtons, reportFiles} from '../model/targets.js';
+import {choiceRowButtons, laneHeadStart} from '../model/targets-cells.js';
+import type {PlacedButton} from '../model/approval-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {ReportReader} from '../source/report-reader.js';
 import {EVENTS_MAX, readTail} from '../source/bounded-read.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
-import {overviewLine} from '../model/stats.js';
+import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -28,6 +29,7 @@ import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
 import {contextFor, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
+import {update} from '../state/hit.js';
 import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
@@ -122,7 +124,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     return {...inp, snap: c.shown, lanes: c.lanes};
   }, []);
 
-  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, shownFor(st, live.current)), effects, onEffect),
+  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, shownFor(st, live.current)), effects, onEffect, {update}),
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const state = useSyncExternalStore(store.subscribe, store.getState);
   useEffect(() => store.reconcile(snap), [snap, store]);

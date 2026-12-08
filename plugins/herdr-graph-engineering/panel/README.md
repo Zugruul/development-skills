@@ -256,6 +256,10 @@ Only the plan approval question gets answer buttons. That is the question the or
 
 The model and state code (`src/model/`, `src/state/`) reach Node only through `src/platform/`: path helpers (`pathJoin`, `isAbsolute`, `basename`, `dirname`), `sha256Hex`, `utf8Bytes`, `later(ms, fn)` and `env(name)`. `platform/node.ts` holds today's Node calls; the Ink entry (`main.tsx`) sets it first, and the test and capture bundles inject it (`platform/install-node.ts`). `platform/mod.ts` is the same interface in pure JS for the Herdr app mod: it takes a timer and the pane's values from its host, and gives the same bytes for the CLOSED request (snapshot hash included) and the start message, and the results of `node:path` (`posix` for POSIX inputs, `win32` for Windows-form inputs). `test/platform.test.tsx` checks both; `tests/section-panel-ink.sh` fails on a `node:` import, `Buffer`, `setTimeout` or `process.` in `src/model/` or `src/state/`.
 
+## Data and cells
+
+Each module of `src/model/` and `src/state/` is data or cells, as `module-kinds.txt` lists it. A data module holds the state, the transitions and what the panel shows (lanes, buttons with their Intent, stations, charts' windows, Markdown syntax rules) with no terminal width, line or column. A cell module places that data in terminal cells (`Line`, `Seg`, tones, positions, hit tests); its name ends in `-cells.ts` when it is the cell part of a data module. A cell module imports its data part, never the reverse. `state/update.ts` is the data transition; `state/hit.ts` is the Ink panel's `update`: it maps a click or a hover at a line and column to the same transitions, and gives the graph tab's map drawing (`INK_MAP`). `tests/section-panel-ink.sh` fails on any data module that imports a cell module, directly or through other modules, and on a module that `module-kinds.txt` does not list; it also bundles the data modules alone with `platform/mod.ts` and fails on any cell module in the metafile.
+
 ## Check
 
 ```bash

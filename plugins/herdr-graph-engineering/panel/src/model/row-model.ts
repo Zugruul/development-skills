@@ -1,0 +1,89 @@
+// The list's rows as data: each row's kind, id and what it shows, which rows a cursor stops on, and
+// the CLOSED section's buttons. model/rows.ts builds the rows for a width and draws them.
+
+import type {PrTone} from './derive.js';
+import {keepSeen} from './closed-message.js';
+import type {RequestRef} from './requests.js';
+import type {Lane, RepoFacts, Section} from './types.js';
+
+/** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
+ * 'none': a live ask (or an older view's question line) that no command removes, so it has no [x]. */
+export type Dismiss =
+  | {readonly kind: 'orch'; readonly session: string; readonly id: number}
+  | {readonly kind: 'question'; readonly key: string; readonly id: number}
+  | {readonly kind: 'none'; readonly key: string};
+
+/** The CLOSED section's buttons: [remove all] (X), [remove some] (K), [configure] (C). */
+export type ClosedButton = 'all' | 'some' | 'configure';
+/** The marks of the CLOSED buttons: the armed one, and each one's running or last outcome. */
+export interface ClosedMarks {
+  readonly armed: ClosedButton | null;
+  readonly state: (b: ClosedButton) => 'pending' | 'ok' | 'fail' | null;
+}
+
+/** Whether a CLOSED button acts on the lanes in view: remove needs a CLOSED lane, configure a CLOSED header. */
+export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?: RepoFacts): boolean {
+  if (lanes.some((l) => l.section === 'closed')) return true;
+  return b === 'configure' && keepSeen(lanes, repos).hint !== null;
+}
+
+export type Row =
+  /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
+  /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null). */
+  | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
+     readonly closed?: {readonly keep: string | null}}
+  /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
+  /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
+  /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}}
+  /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
+   * only, line `line` of as many as the options need at the list's width (model/approval.ts optionLines). */
+  | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
+  | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
+  /** send: a line of a grouped need, with its own [send] (SEND_COLS); a click there types it. */
+  | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string; readonly send?: boolean}
+  | {readonly kind: 'lane'; readonly id: string; readonly key: string; readonly lane: Lane; readonly folded: boolean}
+  | {readonly kind: 'goal'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
+  | {readonly kind: 'chain'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
+  /** ref: the open request this row shows (model/requests.ts). */
+  | {readonly kind: 'question'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly ref?: RequestRef}
+  | {readonly kind: 'attention'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean}
+  | {readonly kind: 'pr'; readonly id: string; readonly key: string; readonly label: string; readonly tone: PrTone; readonly url: string}
+  | {readonly kind: 'last'; readonly id: string; readonly key: string; readonly text: string; readonly first: boolean; readonly open?: string}
+  /** buttons (CLOSED): the CLOSED buttons sit right-aligned on this line (closedButtonParts); remove: a CLOSED lane is in view. */
+  | {readonly kind: 'more'; readonly id: string; readonly hidden: number; readonly buttons?: {readonly remove: boolean}}
+  /** The CLOSED buttons on a line of their own, right-aligned, at the bottom of the section: all lanes
+   * show (no "more" line), or the "more" line has no room for them. */
+  | {readonly kind: 'closedbar'; readonly id: string; readonly remove: boolean}
+  /** The column titles under the MONITORING or INGESTION header (model/monitor.ts monitorHead,
+   * model/ingest.ts ingestHead), and a source group's label in INGESTION ("  github (2)"). */
+  | {readonly kind: 'cols'; readonly id: string; readonly text: string}
+  /** The NOTES header: the last group, after CLOSED (the user's notes, session.sh idea). */
+  | {readonly kind: 'noteshead'; readonly id: string; readonly count: number}
+  /** One note of the user's, folded by default (flipped: unfolded); the selected one shows [delete]. */
+  | {readonly kind: 'note'; readonly id: string; readonly session: string; readonly name: string; readonly folded: boolean; readonly count: number}
+  /** A line of an unfolded note's entry ("  10:00 text", wrapped). */
+  | {readonly kind: 'notetext'; readonly id: string; readonly text: string}
+  | {readonly kind: 'gap'; readonly id: string};
+
+/** Joins a lane row id and a child part. A lane key holds a path, so never '/'. */
+export const ID_SEP = '\u001f';
+
+/** Whether a row is a place the cursor can stop on. */
+export function isSelectable(r: Row): boolean {
+  return r.kind === 'title' || r.kind === 'note' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+}
+
+/** The lane key a row belongs to, or null for headers and gaps. */
+export function rowLaneKey(r: Row): string | null {
+  return ('key' in r && r.key) || null;
+}
+
+/** The columns the [x] takes at the right end of a title row. */
+export const DISMISS_MARK = '[x]';
+
+/** "[start]" and its space, left of the [x] of every NEEDS YOU title. */
+export const START_MARK = '[start]';
+
+/** "[send]" in place of [start] on a NEEDS YOU title whose action is a prompt the user sends. */
+export const SEND_MARK = '[send]';

@@ -11,7 +11,7 @@ import {mouseIntents} from '../src/input/mouse.js';
 import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
 import {sessionNeeds} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/hit.js';
 import {panelLayout, splitWidth} from '../src/model/layout.js';
 import {App} from '../src/ui/App.js';
 

@@ -10,7 +10,8 @@ import {laneKey} from '../src/model/derive.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText, type Line} from '../src/model/lines.js';
-import {hourlyBuckets, median, overviewLine, slowNode, statsLines} from '../src/model/stats.js';
+import {hourlyBuckets, median, slowNode} from '../src/model/stats.js';
+import {overviewLine, statsLines} from '../src/model/stats-cells.js';
 import {timeLines} from '../src/model/time-lines.js';
 import type {GraphNode, Lane, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -18,7 +19,7 @@ import {parseView} from '../src/source/parse-view.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
-import {INITIAL, update, type PanelState} from '../src/state/update.js';
+import {INITIAL, update, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 

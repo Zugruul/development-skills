@@ -10,7 +10,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {buildRows, isSelectable, NOTE_CONFIRM, NOTE_DELETE, noteButton, type Row} from '../src/model/rows.js';
 import type {Lane, UserNote, ViewSnapshot} from '../src/model/types.js';
 import {sessionNotes} from '../src/source/live-source.js';
-import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
+import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
 import {mockEffects} from '../src/source/effects.js';
 import {RowView} from '../src/ui/RowView.js';
 

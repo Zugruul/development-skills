@@ -8,12 +8,13 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {buildRows} from '../src/model/rows.js';
-import {actionButtons, popupButtons, targetAt} from '../src/model/targets.js';
+import {actionButtons, popupButtons} from '../src/model/targets.js';
+import {targetAt} from '../src/model/targets-cells.js';
 import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');

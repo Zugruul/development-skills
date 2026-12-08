@@ -11,12 +11,13 @@ import {monitorCols, monitorHead, monitorLine, winFileUrl} from '../src/model/mo
 import {detailLines} from '../src/model/detail-lines.js';
 import {linkUrl} from '../src/ui/LinesView.js';
 import {buildRows, type Row} from '../src/model/rows.js';
-import {overviewLine} from '../src/model/stats.js';
-import {actionButtons, confirmLines} from '../src/model/targets.js';
+import {overviewLine} from '../src/model/stats-cells.js';
+import {actionButtons} from '../src/model/targets.js';
+import {confirmLines} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mockEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const NOW = '2026-12-04T00:20:00Z';
 const MON = {

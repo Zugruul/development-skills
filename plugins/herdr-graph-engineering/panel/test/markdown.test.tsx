@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {lineText, type Line} from '../src/model/lines.js';
-import {cleanText, renderMarkdown, MAX_DOC_LINES} from '../src/model/markdown.js';
+import {cleanText, MAX_DOC_LINES} from '../src/model/markdown.js';
+import {renderMarkdown} from '../src/model/markdown-cells.js';
 
 const text = (lines: readonly Line[]): string[] => lines.map(lineText);
 const segOf = (lines: readonly Line[], word: string) => lines.flat().find((s) => s.text.includes(word));
