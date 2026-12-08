@@ -1,0 +1,65 @@
+# Every module of panel/src/model and panel/src/state, as data or cell (phase GS of the GUI plan).
+# data: the state, its transitions and what they derive from the view (lanes, requests, buttons,
+#       flow stations, series, statistics, Mermaid graphs, Markdown blocks). A front end that draws
+#       no terminal cells (the Herdr app mod) bundles only these.
+# cell: what draws terminal cells for the Ink panel: lines and segments, columns, rows, widths,
+#       tones, scroll windows of lines, and the hit tests that map a line and a column to a target.
+# A data module never imports a cell module, directly or through other modules, also not for a
+# type (tests/section-panel-ink.sh, "data and cell split"). A cell module may import data modules.
+# A module that is not listed here fails the same check.
+
+data model/types.ts
+data model/clean.ts
+data model/report-doc.ts
+data model/derive.ts
+data model/closed-message.ts
+data model/closed-target.ts
+data model/node-file.ts
+data model/fixture.ts
+data model/start-message.ts
+data model/requests.ts
+data model/facts.ts
+data model/monitor.ts
+data model/ingest.ts
+data model/stream-history.ts
+data model/scroll.ts
+data model/geometry.ts
+data model/row-model.ts
+data model/targets.ts
+data model/approval.ts
+data model/addressed.ts
+data model/alerts.ts
+data model/flow.ts
+data model/observe.ts
+data model/charts.ts
+data model/stats.ts
+data model/mermaid.ts
+data model/costs.ts
+data model/markdown.ts
+data state/update.ts
+data state/store.ts
+data state/intent.ts
+
+cell model/rows.ts
+cell model/rows-cache.ts
+cell model/lines.ts
+cell model/detail-lines.ts
+cell model/popup-lines.ts
+cell model/layout.ts
+cell model/flow-tall.ts
+cell model/flow-wide.ts
+cell model/time-lines.ts
+cell model/data-view.ts
+cell model/chart-style.ts
+cell model/tones.ts
+cell model/targets-cells.ts
+cell model/approval-cells.ts
+cell model/flow-cells.ts
+cell model/observe-cells.ts
+cell model/charts-cells.ts
+cell model/stats-cells.ts
+cell model/mermaid-cells.ts
+cell model/costs-cells.ts
+cell model/markdown-cells.ts
+cell state/context.ts
+cell state/hit.ts

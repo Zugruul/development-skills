@@ -141,6 +141,87 @@ check_rc "ink panel lint: no node: import, Buffer, setTimeout or process. in mod
 check "ink panel lint: platform/node.ts holds the Node calls" "from 'node:crypto'" "$(cat "$PLUGIN/panel/src/platform/node.ts" 2>&1)"
 check_absent "ink panel lint: the mod platform imports nothing from Node" "from 'node:" "$(cat "$PLUGIN/panel/src/platform/mod.ts" "$PLUGIN/panel/src/platform/paths.ts" "$PLUGIN/panel/src/platform/utf8.ts" "$PLUGIN/panel/src/platform/sha256.ts" 2>&1)"
 
+# The data and cell split (phase GS): panel/module-kinds.txt names every module of model/ and state/
+# data or cell. A data module imports no cell module, directly or through other modules, a type
+# import too, so the Herdr app mod can bundle the data modules alone.
+# k_split <src dir> <kinds file>: one line per problem: a data module that reaches a cell module (with
+# the chain of imports), a module of model/ or state/ that is not listed, a listed module that is missing
+K_SPLIT_AWK="$(cat <<'AWK'
+function norm(p,   n, i, a, out, k, m, r) {
+  n = split(p, a, "/"); m = 0
+  for (i = 1; i <= n; i++) {
+    if (a[i] == "." || a[i] == "") continue
+    if (a[i] == "..") { if (m > 0) m--; continue }
+    out[++m] = a[i]
+  }
+  r = ""; for (k = 1; k <= m; k++) r = r (k > 1 ? "/" : "") out[k]
+  return r
+}
+BEGIN {
+  while ((getline line < list) > 0) { exists[line] = 1; fl[++nf] = line }
+  while ((getline line < kinds) > 0) {
+    if (line ~ /^(data|cell) /) { split(line, w, " "); kind[w[2]] = w[1]; order[++nk] = w[2] }
+  }
+}
+{
+  # ./model/x.ts:from '../state/y.js'
+  c = index($0, ":"); f = substr($0, 3, c - 3)
+  q = $0; sub(/^[^']*'/, "", q); sub(/'$/, "", q)
+  d = f; sub(/[^\/]*$/, "", d)
+  t = norm(d q); sub(/\.js$/, "", t)
+  if ((t ".ts") in exists) t = t ".ts"; else if ((t ".tsx") in exists) t = t ".tsx"
+  if (!((f SUBSEP t) in seen)) { seen[f SUBSEP t] = 1; deps[f] = deps[f] " " t }
+}
+END {
+  for (i = 1; i <= nf; i++) if (fl[i] ~ /^(model|state)\// && !(fl[i] in kind)) print "not in module-kinds.txt: " fl[i]
+  for (i = 1; i <= nk; i++) if (!(order[i] in exists)) print "listed but missing: " order[i]
+  for (i = 1; i <= nk; i++) {
+    m = order[i]
+    if (kind[m] != "data" || !(m in exists)) continue
+    split("", via); head = 1; tail = 0; queue[++tail] = m; via[m] = m
+    while (head <= tail) {
+      x = queue[head++]
+      n = split(deps[x], ds, " ")
+      for (j = 1; j <= n; j++) {
+        y = ds[j]
+        if (y in via) continue
+        via[y] = via[x] " -> " y
+        if (kind[y] == "cell") { print "data module imports a cell module: " via[y]; continue }
+        queue[++tail] = y
+      }
+    }
+  }
+}
+AWK
+)"
+k_split() {
+    local list
+    list="$(mktemp)"
+    (cd "$1" && find . -type f \( -name '*.ts' -o -name '*.tsx' \) | sed 's|^\./||' | sort) >"$list"
+    (cd "$1" && grep -rHoE "(from|import) '\.\.?/[^']+'" --include='*.ts' --include='*.tsx' .) | awk -v list="$list" -v kinds="$2" "$K_SPLIT_AWK"
+    rm -f "$list"
+}
+# the check itself, on a small tree: a type import through another data module counts; an unlisted
+# module and a missing one are named
+mkdir -p "$K_TMP/split/model" "$K_TMP/split/state" "$K_TMP/split/ui"
+printf "import {b} from './b.js';\nexport const a = b;\n" >"$K_TMP/split/model/a.ts"
+printf "import type {C} from './c.js';\nimport {u} from '../ui/u.js';\nexport const b: C = u;\n" >"$K_TMP/split/model/b.ts"
+printf "export type C = number;\n" >"$K_TMP/split/model/c.ts"
+printf "import {a} from '../model/a.js';\nexport const u = 1;\n" >"$K_TMP/split/ui/u.ts"
+printf "export const d = 1;\n" >"$K_TMP/split/state/d.ts"
+printf "import {\n  a,\n} from '../model/a.js';\nexport const s = a;\n" >"$K_TMP/split/state/s.ts"
+printf '# kinds\ndata model/a.ts\ndata model/b.ts\ncell model/c.ts\ndata state/s.ts\ncell model/e.ts\n' >"$K_TMP/split/kinds.txt"
+out="$(k_split "$K_TMP/split" "$K_TMP/split/kinds.txt")"
+check "data and cell split: a type import of a cell module through another data module is found" "data module imports a cell module: model/a.ts -> model/b.ts -> model/c.ts" "$out"
+check "data and cell split: an import over several lines counts" "data module imports a cell module: state/s.ts -> model/a.ts -> model/b.ts -> model/c.ts" "$out"
+check "data and cell split: a module not listed is named" "not in module-kinds.txt: state/d.ts" "$out"
+check "data and cell split: a listed module that is missing is named" "listed but missing: model/e.ts" "$out"
+check_absent "data and cell split: a module outside model/ and state/ needs no line" "not in module-kinds.txt: ui/" "$out"
+check_rc "data and cell split: the small tree gives 5 problems (3 data modules, 1 unlisted, 1 missing)" 5 "$(grep -c . <<<"$out")"
+K_SPLIT="$(k_split "$PLUGIN/panel/src" "$PLUGIN/panel/module-kinds.txt")"
+[ -z "$K_SPLIT" ] || printf '%s\n' "$K_SPLIT" | sed 's/^/     /'
+check_rc "data and cell split: no data module imports a cell module; every model/ and state/ module is listed" 0 "$(grep -c . <<<"$K_SPLIT")"
+
 # The rest needs a real Node 20 or later
 if ! command -v node >/dev/null 2>&1 || ! node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' 2>/dev/null; then
     echo "SKIP panel-ink: Node tests, bundle and gh checks need Node 20 or later on PATH"
@@ -228,6 +309,22 @@ else
         ln -s "$PLUGIN/panel/node_modules" "$K_COPY/node_modules"
         (cd "$K_COPY" && npm run build >/dev/null 2>&1)
         check_rc "ink panel: npm run build gives the committed bundle byte for byte" 0 "$(cmp -s "$K_COPY/dist/panel.mjs" "$PLUGIN/panel/dist/panel.mjs"; echo $?)"
+        # The data and cell split (phase GS): an esbuild of the data modules of module-kinds.txt alone,
+        # with the mod platform, holds no cell module in its metafile
+        {
+            echo "export {modPlatform} from './src/platform/mod.ts';"
+            awk '$1 == "data" { n++; print "export * as m" n " from '\''./src/" $2 "'\'';" }' "$PLUGIN/panel/module-kinds.txt"
+        } >"$K_COPY/data-entry.ts"
+        (cd "$K_COPY" && node_modules/.bin/esbuild data-entry.ts --bundle --format=esm --platform=neutral --packages=external \
+            --metafile=data-meta.json --outfile=data.mjs --log-level=error >"$K_TMP/data-build" 2>&1)
+        check_rc "data and cell split: the data modules bundle alone with the mod platform" 0 "$(grep -c . "$K_TMP/data-build")"
+        k_inputs="$(jq -r '.inputs | keys[]' "$K_COPY/data-meta.json" 2>/dev/null)"
+        check "data and cell split: the data bundle holds the mod platform" "src/platform/mod.ts" "$k_inputs"
+        check_rc "data and cell split: the data bundle holds every data module" "$(grep -c '^data ' "$PLUGIN/panel/module-kinds.txt")" \
+            "$(awk 'NR == FNR { if ($1 == "data") k["src/" $2] = 1; next } $0 in k' "$PLUGIN/panel/module-kinds.txt" - <<<"$k_inputs" | grep -c .)"
+        k_cells="$(awk 'NR == FNR { if ($1 == "cell") k["src/" $2] = 1; next } ($0 in k) || /-cells\.ts$/' "$PLUGIN/panel/module-kinds.txt" - <<<"$k_inputs")"
+        [ -z "$k_cells" ] || printf '%s\n' "$k_cells" | sed 's/^/     cell module in the data bundle: /'
+        check_rc "data and cell split: the data bundle's metafile holds no cell module" 0 "$(grep -c . <<<"$k_cells")"
         out="$(cd "$K_COPY" && npm test 2>&1)"
         # a time budget can miss under host load: the tests that failed run once more, alone (the same
         # files, only their names), with their time budgets x4 (test/budget.ts); a real failure fails
