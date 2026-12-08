@@ -250,7 +250,8 @@ wsl() { # lane: a done lane that owns workspace w-<lane>
     ow lane own --repo "$W_REPO" --lane "$1" --kind workspace --id x --workspace "w-$1" >/dev/null
 }
 wsp() { # workspace extra-jq: the workspace listed, with its root tab, then the extra state
-    wst "$(jq -cn --arg w "$1" "{workspaces: [{workspace_id: \$w}], pane_list: [{pane_id: \"\(\$w):p1\", tab_id: \"\(\$w):t1\", workspace_id: \$w}]} | ${2:-.}")"
+    # the program in single quotes: bash 3.2 brace-expands a double-quoted "{a, b}" in a "$( )" argument
+    wst "$(jq -cn --arg w "$1" '{workspaces: [{workspace_id: $w}], pane_list: [{pane_id: "\($w):p1", tab_id: "\($w):t1", workspace_id: $w}]} | '"${2:-.}")"
 }
 wsl es; wsp w-es
 out="$(ow engine close --repo "$W_REPO" --lane es --yes 2>&1)"; rc=$?

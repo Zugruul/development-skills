@@ -447,11 +447,11 @@ fetch_collect() {
               else empty end] as $old
         | ($size - (($B | length) - ([$old[] | select(.act == "drop")] | length))) as $free
         | ([$F[] | select(.state != "closed" and (.id | IN($k[]) | not))] | item_order($o)) as $cand
-        | reduce $cand[] as $x ({free: $free, out: []};
+        | (reduce $cand[] as $x ({free: $free, out: []};
             ($c[$x.id] // "") as $owner
             | if $owner != "" and $owner != $l then .out += [{act: "skip", item: $x, reason: "claimed by \($owner)"}]
               elif .free > 0 then .free -= 1 | .out += [{act: "buffer", item: $x}]
-              else . end) as $new
+              else . end)) as $new
         | ($old + $new.out)[]')"
     ts="$(ingest_ts "$NOW")"
     while IFS= read -r act; do

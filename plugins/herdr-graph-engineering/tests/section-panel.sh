@@ -141,7 +141,7 @@ pgd() { local s="$1"; shift; (cd "${PGD_CWD:-$PREPO}" && env -u HERDR_PANE_ID -u
 PCOMMON="$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)"
 # work w1:p1 | graph panel w1:p2 in one tab of W columns; the graph panel at ratio R0 of the outer split
 dlay() { # W R0 [extra state json]
-    pst "$(jq -cn --argjson w "$1" --argjson r "$2" --argjson x "${3:-{\}}" '{lay: {W: $w, r0: $r, r1: null, work: "w1:p1", graph: "w1:p2", data: null},
+    pst "$(jq -cn --argjson w "$1" --argjson r "$2" --argjson x "${3:-"{}"}" '{lay: {W: $w, r0: $r, r1: null, work: "w1:p1", graph: "w1:p2", data: null},
         pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"}]} * $x')"
 }
 widths() { HERDR_STUB_DIR="$P_TMP" "$FIX/stub-herdr/herdr" pane layout | jq -c '[.result.layout.panes[].rect.width]'; }
@@ -248,7 +248,7 @@ drec() { # lines of: tab pane terminal placement graph lane
     done
 }
 dstale() { # W [extra state json]: the restored layout with a stale Data shell w1:p7
-    pst "$(jq -cn --argjson w "$1" --argjson x "${2:-{\}}" '{lay: {W: $w, r0: 0.3846154, r1: 0.375, work: "w1:p1", graph: "w1:p2", data: "w1:p7"},
+    pst "$(jq -cn --argjson w "$1" --argjson x "${2:-"{}"}" '{lay: {W: $w, r0: 0.3846154, r1: 0.375, work: "w1:p1", graph: "w1:p2", data: "w1:p7"},
         data_pane_id: "w1:p6", plugin_close_fail: ["w1:p7"],
         agents: {g: {name: "graph", pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", agent: "claude", agent_status: "idle"}},
         pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"},

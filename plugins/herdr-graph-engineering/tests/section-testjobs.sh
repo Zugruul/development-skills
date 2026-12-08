@@ -23,8 +23,9 @@ rm -f "$TJ_CNT/run.$$"
 check "fake section ran" "ok" "ok"
 FAKE
 done
-# tj_run [VAR=VALUE ...] -- [ARGS]: the copy of the runner, with its own pool folder and no inherited job count
-tj_run() { env -u HERDR_GRAPH_TEST_JOBS TJ_CNT="$TJ_CNT" HERDR_GRAPH_TEST_POOL="$TJ_POOL" "$@"; }
+# tj_run [VAR=VALUE ...] -- [ARGS]: the copy of the runner, with its own pool folder, no inherited job
+# count and no load bound (the host's load would change the counts; part 6 tests the bound)
+tj_run() { env -u HERDR_GRAPH_TEST_JOBS HERDR_GRAPH_TEST_MAX_LOAD=0 TJ_CNT="$TJ_CNT" HERDR_GRAPH_TEST_POOL="$TJ_POOL" "$@"; }
 tj_max() { cat "$TJ_CNT"/seen.* 2>/dev/null | sort -n | tail -1; }
 tj_left() { [ -n "$(ls "$TJ_POOL" 2>/dev/null)" ] && ls "$TJ_POOL" || echo none; }
 # tj_wait [-gone] PATH: until PATH exists (with -gone: is gone), 30 s at most, polled every 0.1 s
@@ -116,6 +117,75 @@ kill "$tj_other" 2>/dev/null; wait "$tj_other" 2>/dev/null
 check "a dead pid and a reused pid hold no token" "2 sections, up to 2 at a time (host pool of 2, 0 held by other runs)" "$(head -1 <<<"$out")"
 check "both sections ran at once on the freed tokens" "2" "$(tj_max)"
 check "their tokens are removed" "none" "$(tj_left)"
+
+# 6. the host's load: a section starts only while the 1-minute load average is under
+# HERDR_GRAPH_TEST_MAX_LOAD (default the CPU count; 0 is off), one always runs, so other work on
+# the host (an engine, another lane's suite) slows the run instead of timing its sections out.
+# HERDR_GRAPH_TEST_LOADAVG names a file to read the load from (its first number), for this test.
+rm -f "$TJ_CNT"/*
+echo "99.50 99.00 98.00 1/100 1" >"$TJ_TMP/loadavg"
+out="$(tj_run HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=4 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
+check "the run names the load bound" "run-tests: a section starts only while the load average is under 4 (HERDR_GRAPH_TEST_MAX_LOAD)" "$out"
+check "under a high load the run still passes" "ALL PASS" "$out"
+check "under a high load one section runs at a time" "1" "$(tj_max)"
+check "and the run leaves no token" "none" "$(tj_left)"
+rm -f "$TJ_CNT"/*
+echo "0.50 0.40 0.30 1/100 1" >"$TJ_TMP/loadavg"
+out="$(tj_run HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=4 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
+check "under a low load all its jobs run" "3" "$(tj_max)"
+rm -f "$TJ_CNT"/*
+echo "99.50 99.00 98.00 1/100 1" >"$TJ_TMP/loadavg"
+out="$(tj_run HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=0 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
+check "HERDR_GRAPH_TEST_MAX_LOAD=0 turns the bound off" "3" "$(tj_max)"
+check_absent "and the run names no load bound" "load average is under" "$out"
+tj_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+out="$(tj_run env -u HERDR_GRAPH_TEST_MAX_LOAD bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check "the default bound is the CPU count" "load average is under $tj_cpus (HERDR_GRAPH_TEST_MAX_LOAD)" "$out"
+# the real load is readable here: /proc/loadavg (Linux) or sysctl vm.loadavg (macOS)
+check "the host's load average is read" "is a number" "$(env -u HERDR_GRAPH_TEST_LOADAVG bash "$PLUGIN/tests/run-tests.sh" --load 2>/dev/null | awk '/^[0-9]+(\.[0-9]+)?$/ { print "is a number"; exit } { print "no number: " $0; exit }')"
+
+# 6b. the time limit of a section: 900 s on a host that starts a process in 5 ms or less; a slower
+# one (macOS with an endpoint agent that checks each exec) gets 900 s for each 5 ms, at most 4 times;
+# the run says so. --timeout and HERDR_GRAPH_TEST_TIMEOUT set it as given. HERDR_GRAPH_TEST_SPAWN_MS
+# stands in for the measured time, for this test.
+out="$(tj_run env -u HERDR_GRAPH_TEST_TIMEOUT HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check "a slow process start lengthens the limit" "run-tests: a section may take 2700 s (900 s x 3: this host starts a process in 15 ms; --timeout or HERDR_GRAPH_TEST_TIMEOUT sets it)" "$out"
+out="$(tj_run env -u HERDR_GRAPH_TEST_TIMEOUT HERDR_GRAPH_TEST_SPAWN_MS=90 bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check "at most 4 times" "a section may take 3600 s (900 s x 4" "$out"
+out="$(tj_run env -u HERDR_GRAPH_TEST_TIMEOUT HERDR_GRAPH_TEST_SPAWN_MS=2 bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+check_absent "a fast host keeps 900 s and names no longer limit" "a section may take" "$out"
+out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=50 HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 --timeout 1 hold 2>&1)"
+check "--timeout is taken as given" "FAIL hold: timed out after 1 s" "$out"
+out="$(tj_run env HERDR_GRAPH_TEST_TIMEOUT=1 HERDR_GRAPH_TEST_SPAWN_MS=15 bash "$TJ_P/tests/run-tests.sh" --jobs 1 hold 2>&1)"
+check "HERDR_GRAPH_TEST_TIMEOUT is taken as given" "FAIL hold: timed out after 1 s" "$out"
+check "the host's process start time is measured" "is a number" "$(env -u HERDR_GRAPH_TEST_SPAWN_MS bash "$PLUGIN/tests/run-tests.sh" --spawn-ms 2>/dev/null | awk '/^[0-9]+$/ { print "is a number"; exit } { print "no number: " $0; exit }')"
+
+# 7. the same suite on Linux and macOS: the temp folder is a resolved path (macOS's TMPDIR,
+# /var/folders/..., is a link into /private/var, and the scripts print the resolved path git and
+# pwd -P give), and timeout and setsid are there (macOS has neither: tests/fixtures/stub-compat
+# stands in, only where the system has none)
+tj_d="$(mktemp -d)"
+check_eq "mktemp -d gives a resolved path" "$tj_d" "$(cd "$tj_d" && pwd -P)"
+rmdir "$tj_d"
+check "timeout is on PATH" "timeout" "$(command -v timeout)"
+check "setsid is on PATH" "setsid" "$(command -v setsid)"
+TJ_C="$FIX/stub-compat"
+check_rc "the timeout stand-in stops a command past its limit with 124" 124 "$("$TJ_C/timeout" 1 sleep 10 >/dev/null 2>&1; echo $?)"
+check_rc "and passes the exit code of one that ends in time" 3 "$("$TJ_C/timeout" 10 sh -c 'exit 3' >/dev/null 2>&1; echo $?)"
+check_eq "and its standard input" "in" "$(echo in | "$TJ_C/timeout" 10 cat)"
+check_rc "a bad duration is 125" 125 "$("$TJ_C/timeout" soon true >/dev/null 2>&1; echo $?)"
+tj_s="$("$TJ_C/setsid" sh -c 'ps -o pgid= -p $$; echo $$' 2>/dev/null | tr -s ' \n' ' ')"
+# shellcheck disable=SC2086  # two numbers, split on purpose
+check_eq "the setsid stand-in runs its command as a process group leader" "yes" "$(set -- $tj_s; [ -n "${2:-}" ] && [ "$1" = "$2" ] && echo yes || echo "no: $tj_s")"
+check_rc "and passes its exit code" 4 "$("$TJ_C/setsid" sh -c 'exit 4' >/dev/null 2>&1; echo $?)"
+# the mktemp stand-in (on PATH only where mktemp gives a path through a link) resolves the real one's
+tj_real="${HERDR_GRAPH_TEST_MKTEMP:-$(command -v mktemp)}"
+mkdir -p "$TJ_TMP/real" && ln -s "$TJ_TMP/real" "$TJ_TMP/link"
+printf '#!/bin/sh\nexec "%s" -d "%s/link/t.XXXXXX"\n' "$tj_real" "$TJ_TMP" >"$TJ_TMP/fake-mktemp"; chmod +x "$TJ_TMP/fake-mktemp"
+tj_d="$(HERDR_GRAPH_TEST_MKTEMP="$TJ_TMP/fake-mktemp" "$TJ_C/mktemp" -d)"
+check "the mktemp stand-in prints the folder's resolved path" "$(cd "$TJ_TMP/real" && pwd -P)/t." "$tj_d"
+check_eq "and the folder is made" "yes" "$([ -d "$tj_d" ] && echo yes || echo no)"
+check_rc "it passes a failure of the real mktemp" 1 "$(HERDR_GRAPH_TEST_MKTEMP=false "$TJ_C/mktemp" -d >/dev/null 2>&1; echo $?)"
 
 rm -rf "${TJ_TMP:?}"
 unset -f tj_run tj_max tj_left tj_wait

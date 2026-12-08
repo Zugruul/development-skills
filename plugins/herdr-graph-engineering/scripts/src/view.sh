@@ -979,11 +979,11 @@ view_build() {
                 ([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then $mt else empty end), .steps[]] | max) as $last
                 | ([.until | split(";")[] | sub("^\\s+"; "") | sub("\\s+$"; "") | (if test("=") then sub("^[^=]*=\\s*"; "") else . end)
                     | select(startswith("time ")) | ltrimstr("time ") | (try fromdate catch empty)] | min) as $end
-                | {root: .r, lane: .l, m: {targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
+                | {root: .r, lane: .l, m: ({targets: .targets, findings_open: .fo, stopped: .stopped, streams: .sn,
                     last_check: (if $last == null then null else ($last | todate) end),
                     until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
                             left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
-                    + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end)}' <<<"$m" 2>/dev/null
+                    + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end))}' <<<"$m" 2>/dev/null
         done | jq -cs '.' 2>/dev/null)" || mons='[]'
     if [ "${mons:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$mons") '$mf[0] as $m | map(. as $l
         | ([$m[] | select(.root == $l.root and .lane == $l.lane) | .m][0]) as $x | if $x == null then . else .monitor = ((.monitor // {}) + $x) | .monitor.open_findings = $x.findings_open
