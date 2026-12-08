@@ -146,6 +146,7 @@ before="$(cksum <"$f")"
 check_eq "an update, sync again (any copy): nothing to change" "" "$(ms3 session-monitor "$PLUGIN" sync --repo "$M_REPO" 2>&1; ms3 session-monitor "$M_TMP/inst/2-0" sync --repo "$M_REPO" 2>&1)"
 check_eq "an update, sync again: the lane file stays the same (no churn)" "$before" "$(cksum <"$f")"
 # back to the checkout's own path for the tests below (no installed copy found: the target stays)
+# shellcheck disable=SC2001  # a sed of a path with slashes reads plainer than ${tg//...}
 ms lane set --repo "$M_REPO" --lane monitor-session-graph --key targets --value "$(sed "s#$M_TMP/inst/2-0#$PLUGIN#" <<<"$tg")" >/dev/null
 
 echo "== session monitor: host health, read-only =="
@@ -173,7 +174,7 @@ out="$(M_TWO_LOOPS=1 ms session-monitor health --repo "$M_REPO")"
 check "two engine loops: a warning" "engine loops: 2 (WARN: exactly 1 expected)" "$out"
 check "a warning in the first line" "HEALTH WARN" "$(head -1 <<<"$out")"
 mkdir -p "$(mdir "$M_REPO")/herdr-graph/.tick" && echo 999 >"$(mdir "$M_REPO")/herdr-graph/.tick/pid"
-touch -d '2000-01-01 00:00:00' "$(mdir "$M_REPO")/herdr-graph/.tick"
+touch -t 200001010000.00 "$(mdir "$M_REPO")/herdr-graph/.tick"
 out="$(ms session-monitor health --repo "$M_REPO")"
 check "an old tick lock: a warning" "tick lock: held by 999 for" "$out"
 check "past its limit" "WARN: over 600 s" "$out"

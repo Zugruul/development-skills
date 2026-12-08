@@ -108,7 +108,7 @@ HERDR_GRAPH_CALL_WATCH=0 tltickw >/dev/null
 HERDR_GRAPH_CALL_WATCH=0 tltickw >/dev/null
 cf="$TLA_DIR/calls/claude-rs-impl.json"
 check_eq "the call watch keeps a record" "yes" "$([ -f "$cf" ] && echo yes || echo no)"
-touch -d "@$(($(date +%s) - 1000))" "$cf"
+touch_at "$(($(date +%s) - 1000))" "$cf"
 m0="$(stat -c %Y "$cf" 2>/dev/null || stat -f %m "$cf")"
 HERDR_GRAPH_CALL_WATCH=0 tltickw >/dev/null
 check_eq "no call on the screen, none recorded: the record is not written again" "$m0" "$(stat -c %Y "$cf" 2>/dev/null || stat -f %m "$cf")"
