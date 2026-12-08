@@ -7,7 +7,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
-import {bufferTone, fedText, ingestHead, ingestLine, ingestOrder} from '../src/model/ingest.js';
+import {bufferTone, fedText, ingestOrder} from '../src/model/ingest.js';
+import {ingestHead, ingestLine} from '../src/model/ingest-cells.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {actionButtons, confirmLines} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
