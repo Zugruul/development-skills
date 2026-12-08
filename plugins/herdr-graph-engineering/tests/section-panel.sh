@@ -448,6 +448,8 @@ P_PID1=$!
 P_PID2=$!
 wait "$P_PID1" "$P_PID2"
 check "restore race, both restores at once: one panel" "1" "$(sj '.opened | length')"
+# on a failure, what each open was and what the panels file held
+[ "$(sj ".opened | length")" = 1 ] || { jq -c .opened "$P_TMP/state.json"; cat "$P_HS/panels" 2>/dev/null; } | sed "s/^/     /"
 # a record in the old fallback folder of earlier releases joins the shared panels file once
 mkdir -p "$P_XS/herdr-graph-engineering" && printf 'w1:p9\tterm_old\n' >"$P_XS/herdr-graph-engineering/panels"
 pst "$(jq -c '.pane_list += [{pane_id: "w1:p9", tab_id: "w1:t1", terminal_id: "term_old"}]' <<<"$P_ORCH")"
