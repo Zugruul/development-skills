@@ -132,6 +132,10 @@ check_eq "mismatch: one NEEDS YOU item" "1" "$(needs "Profile not verified: p2")
 : >"$D_TMP/calls.log"
 de engine tick --repo "$D_REPO" >/dev/null 2>&1
 check_absent "mismatch: the tick does not start it again" "agent start claude-p2" "$(cat "$D_TMP/calls.log")"
+dst '{}'
+out="$(de engine start --repo "$D_REPO" --lane p2 --node impl 2>&1)"
+check "mismatch fixed: the next start runs the node" "STARTED p2 impl claude-p2-impl" "$out"
+check_eq "mismatch fixed: the NEEDS YOU item is withdrawn" "0" "$(needs "Profile not verified: p2")"
 
 echo "-- no verify file in time: the node waits"
 dlane p3
@@ -155,6 +159,10 @@ check_eq "no allowed profile: one NEEDS YOU item" "1" "$(needs "No allowed profi
 de engine tick --repo "$D_REPO" >/dev/null 2>&1
 check_eq "no allowed profile: the tick adds no second item" "1" "$(needs "No allowed profile: p4")"
 d_rules
+dst '{}'
+out="$(de engine start --repo "$D_REPO" --lane p4 --node impl 2>&1)"
+check "allowed profile again: the next start runs the node" "STARTED p4 impl claude-p4-impl" "$out"
+check_eq "allowed profile again: the NEEDS YOU item is withdrawn" "0" "$(needs "No allowed profile: p4")"
 
 echo "-- work with no mark: the default profile, no wait"
 dlane u1
