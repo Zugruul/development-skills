@@ -84,6 +84,16 @@ mkdir -p "$G_TMP/slowbin"
 printf '#!/bin/sh\nexit 124\n' >"$G_TMP/slowbin/timeout"; cp "$G_TMP/slowbin/timeout" "$G_TMP/slowbin/gtimeout"
 chmod +x "$G_TMP/slowbin/timeout" "$G_TMP/slowbin/gtimeout"
 check "missing: a parse that ends at the time limit is denied" "rc=2" "$(guard "$(bash_call "git status")" PATH="$G_TMP/slowbin:$PATH")"
+# a runner's own options before its subcommand, for every runner in the list
+for c in "poetry -C dir run sentry-cli info" "hatch -e x run sentry-cli info" "uv --directory d run sentry-cli info" "poetry -q run sentry-cli info" \
+    "pipx --python p run sentry-cli info" "doppler -p proj run -- sentry-cli info" "op --account a run -- sentry-cli info" "mise -C dir exec -- sentry-cli info" \
+    "pdm -p d run sentry-cli info" "pixi --manifest-path m run sentry-cli info" "devbox -c c run sentry-cli info" "bundle --gemfile g exec sentry-cli info" \
+    "aws-vault --debug exec prof -- sentry-cli info" "direnv --verbose exec . sentry-cli info" "asdf --x exec sentry-cli info" "bun --silent x @sentry/cli info"; do
+    check "missing: $c is denied" "rc=2" "$(guard "$(bash_call "$c")")"
+done
+for c in "poetry -C dir run pytest" "hatch -e x run pytest" "uv --directory d run pytest -k jira"; do
+    check "missing: $c passes" "rc=0" "$(guard "$(bash_call "$c")")"
+done
 check "missing: a Codex shell array with /bin/zsh is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/zsh","-lc","sentry-cli info"]}')")"
 check "missing: a Codex shell array with /bin/bash is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/bash","-lc","jira issue list"]}')")"
 check "missing: /usr/bin/env git status passes" "rc=0" "$(guard "$(bash_call "/usr/bin/env git status")")"
