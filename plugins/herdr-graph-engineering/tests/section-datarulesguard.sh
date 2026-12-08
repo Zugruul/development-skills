@@ -132,6 +132,16 @@ check "a MultiEdit of the rule file is denied" "rc=2" "$(guard "$(cc MultiEdit "
 check "a Write of the rule file in upper case is denied (a disk that ignores case)" "rc=2" "$(guard "$(cc Write "$(jq -cn --arg p "$G_CFG/herdr-graph/DATA-RULES.yaml" '{file_path: $p, content: "x"}')")")"
 check "an Edit of the rule file in mixed case is denied" "rc=2" "$(guard "$(cc Edit "$(jq -cn --arg p "$G_CFG/Herdr-Graph/Data-Rules.YAML" '{file_path: $p, old_string: "a", new_string: "b"}')")")"
 check "a Bash edit of the rule file in upper case is denied" "rc=2" "$(guard "$(bash_call "sed -i s/none/protected/ ~/.config/herdr-graph/DATA-RULES.yaml")")"
+# a Windows path with backslashes (Git Bash on Windows), and the Win32 forms of the same file name
+W='C:\Users\me\.config\herdr-graph'
+check "a Write of a Windows path with backslashes to the rule file is denied" "rc=2" "$(guard "$(cc Write "$(jq -cn --arg p "$W\\data-rules.yaml" '{file_path: $p, content: "x"}')")")"
+check "an Edit of a Windows path with backslashes in upper case is denied" "rc=2" "$(guard "$(cc Edit "$(jq -cn --arg p "$W\\DATA-RULES.yaml" '{file_path: $p, old_string: "a", new_string: "b"}')")")"
+check "a patch of a Windows path with backslashes is denied" "rc=2" "$(guard "$(cc apply_patch "$(jq -cn --arg p "$W\\data-rules.yaml" '{input: ("*** Begin Patch\n*** Update File: " + $p + "\n+x\n*** End Patch")}')")")"
+# shellcheck disable=SC2016  # $DATA is the Win32 stream name, not a variable
+for n in 'data-rules.yaml.' 'data-rules.yaml ' 'data-rules.yaml::$DATA'; do
+    check "a Write of the Win32 form '$n' is denied" "rc=2" "$(guard "$(cc Write "$(jq -cn --arg p "$W\\$n" '{file_path: $p, content: "x"}')")")"
+done
+check "an Edit of another Windows path with backslashes passes" "rc=0" "$(guard "$(cc Edit '{"file_path":"C:\\repo\\README.md","old_string":"a","new_string":"b"}')")"
 check "a patch line with a CRLF end is denied" "rc=2" "$(guard "$(cc apply_patch '{"input":"*** Begin Patch\r\n*** Update File: /h/.config/herdr-graph/data-rules.yaml\r\n+x\r\n*** End Patch"}')")"
 check "a patch that adds the rule file is denied" "rc=2" "$(guard "$(cc apply_patch '{"input":"*** Begin Patch\n*** Add File: data-rules.yaml\n+x\n*** End Patch"}')")"
 check "a patch that moves a file to the rule file is denied" "rc=2" "$(guard "$(cc apply_patch '{"command":"*** Begin Patch\n*** Update File: /tmp/x.yaml\n*** Move to: /h/.config/herdr-graph/data-rules.yaml\n"}')")"
