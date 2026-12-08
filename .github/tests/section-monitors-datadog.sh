@@ -14,6 +14,7 @@ git init -q -b main "$MD_REPO" && git -C "$MD_REPO" -c user.name=t -c user.email
 MD_HG="$REPO/plugins/herdr-graph-engineering"
 MD_MD="$REPO/plugins/monitors-datadog"
 MD_BIN="$MD_TMP/bin" && mkdir -p "$MD_BIN" "$MD_TMP/home" "$MD_TMP/config" "$MD_TMP/fixtures"
+data_rules_none "$MD_TMP/config"
 cp "$MD_MD/tests/fixtures/pup" "$MD_BIN/pup" && chmod +x "$MD_BIN/pup"
 cp "$MD_MD/tests/fixtures/list.json" "$MD_MD/tests/fixtures/search.json" "$MD_TMP/fixtures/"
 MD_ENV=(env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK

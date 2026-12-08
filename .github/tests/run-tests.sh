@@ -45,6 +45,18 @@ check_absent() { # name  forbidden-substring  actual-output
     fi
 }
 
+# data_rules_none CONFIG-DIR: a confirmed herdr-graph-engineering rule file with answer none in that
+# XDG_CONFIG_HOME, as its setup writes it. Before the data rules are set no ingest lane and no monitor
+# read of an outside system runs, so the sections that run those presets need one.
+data_rules_none() {
+    local f="$1/herdr-graph/data-rules.yaml" h
+    mkdir -p "$1/herdr-graph" && chmod 700 "$1/herdr-graph"
+    printf 'version: 1\nanswer: none\norchestrator: blind\n' >"$f"
+    h="$(yq -o=json '.' "$f" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T00:00:00Z", "via": "terminal", "words": "none", "hash": strenv(H)}' "$f"
+    chmod 600 "$f"
+}
+
 for section in "$HERE"/section-*.sh; do
     # shellcheck source=/dev/null
     source "$section"
