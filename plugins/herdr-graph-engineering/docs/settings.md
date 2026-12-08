@@ -116,7 +116,7 @@ While it is on, a merged pull request of a lane runs `self-update.sh` once. This
 - A run with nothing to do changes nothing.
 - Later checks try a failed update again, three times in all.
 
-A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` with no uncommitted or untracked file. Else the update skips it, and nothing installs from it. The `SKIP checkout` line says why and gives the `git` command to update it by hand. It never stashes, resets or merges.
+A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` and `git merge --ff-only` accepts the update. An uncommitted change to a file the update does not touch stays as it is. Else the update skips it, and nothing installs from it. The `SKIP checkout` line says why, with git's own reason, and gives the `git` command to update it by hand. It never stashes, resets or merges.
 
 | Client | How it is updated | How it was checked |
 | --- | --- | --- |
