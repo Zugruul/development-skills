@@ -167,6 +167,8 @@ W_HLOG="$XDG_STATE_HOME/herdr-graph/hooks.log"
 check "a failed hook is logged with its exit code" "fails exit 3 delivered c/investigate blocked" "$(wwait "$W_HLOG" 'fails exit'; cat "$W_HLOG" 2>/dev/null)"
 check "a hook past its timeout is stopped and logged" "hangs timeout 1s delivered c/investigate blocked" "$(wwait "$W_HLOG" 'hangs timeout'; cat "$W_HLOG" 2>/dev/null)"
 check_absent "a hook that succeeds is not logged" " rec " "$(cat "$W_HLOG" 2>/dev/null)"
+# on a failure, the logged line (exit code or timeout) says why the hook failed
+grep -F " rec " "$W_HLOG" 2>/dev/null | sed "s/^/     hooks.log: /"
 check "events.sh hook log prints it" "fails exit 3" "$(ws events hook log)"
 out="$(ws events hook remove --name hangs)"; rc=$?
 check_rc "hook remove" 0 "$rc"
