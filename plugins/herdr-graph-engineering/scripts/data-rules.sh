@@ -134,20 +134,28 @@ def runners: {uv: ["run"], pipx: ["run"], bun: ["x", "run"], direnv: ["exec"], o
 # also with a folder (/usr/bin/env), their options and the values of the options that take one, a
 # number or a duration after a wrapper (timeout 10, chrt 5), a taskset mask, the lock file of flock,
 # the user of su before -c, and a runner with its subcommand
-def lead($c): if length == 0 then . else .[0] as $w | ($w | sub("^.*/"; "")) as $b
-  | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .[1:] | lead($c)
-    elif ($w | startswith("-")) then (if any((wrapopts[$c] // [])[]; . == $w) then .[2:] else .[1:] end) | lead($c)
-    elif $c == "su" and any(.[1:][]; . == "-c" or startswith("--command")) then .[1:] | lead("su1")
-    elif any(wrappers[]; . == $b) then .[1:] | lead($b)
-    elif runners[$b] != null and ((.[1] // "") as $s | any(runners[$b][]; . == $s)) then .[2:] | lead(if $b == "direnv" or $b == "aws-vault" then "pos" else "" end)
-    elif $c == "flock" or $c == "pos" then .[1:] | lead("")
-    elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .[1:] | lead("")
-    elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .[1:] | lead($c)
-    else . end end;
+def leadx($c; $s): if length == 0 then [., $s] else .[0] as $w | ($w | sub("^.*/"; "")) as $b
+  | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .[1:] | leadx($c; $s)
+    elif ($w | startswith("-")) then (if any((wrapopts[$c] // [])[]; . == $w) then .[2:] else .[1:] end) | leadx($c; $s)
+    elif $c == "su" and any(.[1:][]; . == "-c" or startswith("--command")) then .[1:] | leadx("su1"; $s)
+    elif any(wrappers[]; . == $b) then .[1:] | leadx($b; $s + [$b])
+    elif runners[$b] != null and ((.[1] // "") as $sc | any(runners[$b][]; . == $sc)) then .[2:] | leadx(if $b == "direnv" or $b == "aws-vault" then "pos" else "" end; $s)
+    elif $c == "flock" or $c == "pos" then .[1:] | leadx(""; $s)
+    elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .[1:] | leadx(""; $s)
+    elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .[1:] | leadx($c; $s)
+    else [., $s] end end;
+def lead($c): leadx($c; []) | .[0];
+def cmdparts($text):
+  $text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
+  | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"'\\\\]+|[\"'"'"'\\\\]+$"; "")];
 def cmdwords($text):
-  [$text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
-   | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"'\\\\]+|[\"'"'"'\\\\]+$"; "")] | lead("")
+  [cmdparts($text) | lead("")
    | .[0] // empty | ascii_downcase | sub("^(?<p>@?[^@]+)@.*$"; "\(.p)") | if startswith("@") then . else sub("^.*/"; "") end];
+# a part runs a pty wrapper: one of the wrappers lead() skips, or its command word, is a pty wrapper,
+# or the command word is an interpreter and the part names a pty library
+def ptyhit($text): any(cmdparts($text) | . as $p | leadx(""; []) | (.[1] + [(.[0][0] // "") | sub("^.*/"; "")]) as $ws
+  | any($ws[]; IN("script", "expect", "unbuffer", "empty", "zpty", "socat", "ptyexec"))
+    or (($ws[-1] | test("^(python[0-9.]*|perl|ruby|node)$")) and any($p[]; test("(^|[^A-Za-z0-9_-])(pty|pexpect|ptyprocess)($|[^A-Za-z0-9_-])"))); .);
 def hits($t; $text): cmdwords($text) as $w
   | [$t | to_entries[] | select(any(.value.hosts[]; hosthit($text; .)) or any(.value.commands[]; . as $c | $w | index([$c | ascii_downcase]) != null)) | .key];
 def words: ascii_downcase | gsub("[^a-z0-9]+"; "_") | "_" + . + "_";
@@ -1039,26 +1047,14 @@ dr_is_rule_file() {
 # like the user's terminal to the script, so it could type the line); setup anywhere after it is
 # denied; mark or declare anywhere after it is denied unless its own part of the call (split at
 # | ; & and $( ) carries --words after data-rules.
-# text -> 0 when a part of it runs a pty wrapper: its command word (past env assignments and sudo,
-# env, exec, nohup, time, command) is script, expect, unbuffer, empty, zpty, socat or ptyexec, or an
-# interpreter (python, perl, ruby, node) whose part names pty, pexpect or ptyprocess
+# text -> 0 when a part of it runs a pty wrapper (ptyhit in DR_MATCH_LIB): behind every prefix that
+# "The command word" skips, script, expect, unbuffer, empty, zpty, socat or ptyexec, or an interpreter
+# (python, perl, ruby, node) whose part names pty, pexpect or ptyprocess. When jq cannot answer, it
+# counts as a pty wrapper (the guard denies more, never less).
 dr_pty_call() {
-    local seg w i ws
-    # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
-    while IFS= read -r seg; do
-        read -r -a ws <<<"$seg" || true
-        i=0
-        while [ "$i" -lt "${#ws[@]}" ]; do
-            case "${ws[$i]}" in *=* | sudo | */sudo | env | */env | exec | nohup | */nohup | time | command | -*) i=$((i + 1)) ;; *) break ;; esac
-        done
-        [ "$i" -lt "${#ws[@]}" ] || continue
-        w="${ws[$i]##*/}"
-        case "$w" in
-            script | expect | unbuffer | empty | zpty | socat | ptyexec) return 0 ;;
-            python* | perl | ruby | node) [[ "$seg" =~ (^|[^A-Za-z0-9_-])(pty|pexpect|ptyprocess)($|[^A-Za-z0-9_-]) ]] && return 0 ;;
-        esac
-    done < <(printf '%s\n' "$1" | tr '|;&`()$' '\n\n\n\n\n\n\n')
-    return 1
+    local r
+    r="$(jq -rn --arg text "$1" "$DR_MATCH_LIB"' ptyhit($text)' 2>/dev/null)" || return 0
+    [ "$r" != false ]
 }
 
 dr_guard_writes() {
