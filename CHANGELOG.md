@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.11 — 2026-12-08
+
+- fix(herdr-graph-engineering): the test suite runs on macOS with bash 3.2, jq 1.7 and BSD tools (#884) (`e16f128c`)
+
 ### v0.110.10 — 2026-12-08
 
 - fix(herdr-graph-engineering): four manual steps of every lane (gh hint, hotfix pr node, review retry, closed panes) (#883) (`23ba9b2f`)
@@ -1117,6 +1121,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### Unreleased — 2026-12-08
+
+- fix(herdr-graph-engineering): the test suite runs on macOS with bash 3.2, jq 1.7 and BSD tools (#884) (`e16f128c`)
 
 ### v0.9.1 — 2026-12-08
 
