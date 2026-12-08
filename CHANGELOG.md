@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.9 — 2026-12-08
+
+- fix(herdr-graph-engineering): close, merge and start gaps of hotfix and fast lanes (#882) (`9e803571`)
+
 ### v0.110.8 — 2026-12-08
 
 - refactor(herdr-graph-engineering): split the panel model into data and terminal cells (#876) (`1137b483`)
