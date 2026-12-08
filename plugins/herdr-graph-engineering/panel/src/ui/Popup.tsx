@@ -12,7 +12,7 @@ import {laneKey} from '../model/derive.js';
 import {LinesView} from './LinesView.js';
 import {fit} from '../model/derive.js';
 import {seg, type Line} from '../model/lines.js';
-import type {Heading} from '../model/markdown.js';
+import type {RenderedHeading} from '../model/markdown-cells.js';
 import {theme} from './theme.js';
 
 interface Props {
@@ -26,7 +26,7 @@ interface Props {
   /** The snapshot as shown, for the stats popup. */
   readonly snap: ViewSnapshot;
   /** The report tab's headings, for the outline. */
-  readonly headings?: readonly Heading[];
+  readonly headings?: readonly RenderedHeading[];
   /** Real paths (source/real-paths.ts): an approval question's options show only for its listed plan file. */
   readonly real?: ReadonlyMap<string, string>;
   /** The link target under the mouse pointer (PanelState.hoverLink): a link in the popup's lines shows the hover style. */
@@ -34,7 +34,7 @@ interface Props {
 }
 
 /** One line a heading, indented by level; the cursor's line has › and is inverse. */
-function outlineLines(headings: readonly Heading[], cursor: number, width: number): Line[] {
+function outlineLines(headings: readonly RenderedHeading[], cursor: number, width: number): Line[] {
   return headings.map((h, i): Line => {
     const text = fit(`${'  '.repeat(Math.min(h.level - 1, 4))}${h.text}`, Math.max(1, width - 2));
     return i === cursor ? [{text: `› ${text}`, inverse: true}] : [seg(`  ${text}`, h.level <= 2 ? 'cyan' : undefined)];

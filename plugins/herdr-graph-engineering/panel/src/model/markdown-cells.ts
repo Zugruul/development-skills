@@ -1,19 +1,25 @@
 // A report file as terminal lines (panel UX plan, PR 2, decision D1: an own parser, a port of the
-// removed scripts/src/doctext.sh rules). Pure: text and a width in, Line[] and the headings out.
+// removed scripts/src/doctext.sh rules). Pure: text and a width in, Line[] and the headings out: the
+// blocks of model/markdown.ts parseMarkdown, laid out at the width.
 // The shown text is cleaned before layout (control, direction and zero-width characters go; a wide
 // character becomes □, so one character is one column); a link keeps its destination as written.
 // Nothing in a file is run, followed or fetched: a link only carries what a click would open. A
 // construct this parser does not know shows as plain text, never dropped. The syntax rules (block
-// and inline patterns, link targets) and the headings' shape are data: model/markdown.ts.
+// and inline patterns, link targets) and the parse into blocks are data: model/markdown.ts.
 
 import {platform} from '../platform/index.js';
 import {lineText, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {mermaidLines} from './mermaid-cells.js';
-import {blank, cells, cleanText, FENCE, HEADING, INLINE, isPane, isPath, isUrl, ITEM, MAX_DOC_LINES, PANE_LINK, QUOTE, RULE, startsBlock, TABLE_SEP, trimPath, type Heading} from './markdown.js';
+import {cleanText, INLINE, isPane, isPath, isUrl, markdownLines, MAX_DOC_LINES, PANE_LINK, parseBlocks, trimPath, type Heading, type MdBlock} from './markdown.js';
+
+/** A heading as rendered: its text as shown (inline markup applied, cleaned) and its line in the rendered lines. */
+export interface RenderedHeading extends Heading {
+  readonly line: number;
+}
 
 export interface Rendered {
   readonly lines: readonly Line[];
-  readonly headings: readonly Heading[];
+  readonly headings: readonly RenderedHeading[];
 }
 
 // ---- inline: **bold**, *italic*, `code`, links, bare URLs and absolute paths ----
@@ -201,7 +207,7 @@ function chunks(s: string, w: number): string[] {
 interface Ctx {
   readonly dir: string;
   readonly out: Line[];
-  readonly headings: Heading[];
+  readonly headings: RenderedHeading[];
   /** At most this many lines are rendered. */
   readonly max: number;
   /** The file line of the block or item being rendered. */
@@ -212,8 +218,8 @@ interface Ctx {
   readonly mermaid: 'draw' | 'source';
 }
 
-/** Renders the lines of a block sequence at `width`, each output line after `prefix`. */
-function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonly Seg[] = [], top = false): void {
+/** Renders a block sequence at `width`, each output line after `prefix`; `top`: the file's own blocks. */
+function blocks(src: readonly MdBlock[], width: number, ctx: Ctx, prefix: readonly Seg[] = [], top = false): void {
   const w = Math.max(4, width);
   let section = '';
   let bar: Seg | null = null;
@@ -232,129 +238,91 @@ function blocks(src: readonly string[], width: number, ctx: Ctx, prefix: readonl
   const gap = (): void => {
     if (ctx.out.length > start) push([]);
   };
-  let i = 0;
-  while (i < src.length && ctx.cutAt < 0) {
-    const line = src[i] ?? '';
-    if (blank(line)) { i += 1; continue; }
-    if (top) ctx.at = i;
+  for (let k = 0; k < src.length && ctx.cutAt < 0; k += 1) {
+    const b = src[k] as MdBlock;
+    if (top) ctx.at = b.line;
 
-    const fence = FENCE.exec(line);
-    if (fence) {
-      const mark = fence[1] ?? '```';
-      const body: string[] = [];
-      const close = new RegExp(`^ {0,3}${mark[0] === '`' ? '`' : '~'}{${mark.length},}\\s*$`);
-      i += 1;
-      while (i < src.length && !close.test(src[i] ?? '')) body.push(src[i++] ?? '');
-      i += 1;
+    if (b.kind === 'fence') {
       gap();
-      const lang = cleanText(fence[2] ?? '');
-      if (lang === 'mermaid' && ctx.mermaid !== 'source') {
+      if (b.lang === 'mermaid' && ctx.mermaid !== 'source') {
         // a diagram drawn as boxes (model/mermaid-cells.ts); v shows its source
-        const drawn = mermaidLines(body.join('\n'), inner());
+        const drawn = mermaidLines(b.lines.join('\n'), inner());
         if (!lineText(drawn[0] ?? []).startsWith('┌─ mermaid')) push([seg('mermaid (v: source)', 'dim')]);
         for (const l of drawn) push(l);
         continue;
       }
-      const label = lang === 'mermaid' ? 'mermaid (source; v draws it)' : lang;
+      const label = b.lang === 'mermaid' ? 'mermaid (source; v draws it)' : b.lang;
       const cw = Math.max(1, inner() - 4);
       const head = label ? `┌─ ${label.slice(0, Math.max(0, inner() - 6))} ` : '┌';
       push([seg(head + '─'.repeat(Math.max(0, inner() - head.length - 1)) + '┐', 'grey')]);
-      for (const b of body) for (const c of chunks(cleanText(b), cw)) push([seg('│ ', 'grey'), seg(c.padEnd(cw)), seg(' │', 'grey')]);
+      for (const l of b.lines) for (const c of chunks(cleanText(l), cw)) push([seg('│ ', 'grey'), seg(c.padEnd(cw)), seg(' │', 'grey')]);
       push([seg(`└${'─'.repeat(Math.max(0, inner() - 2))}┘`, 'grey')]);
       continue;
     }
 
-    const h = HEADING.exec(line);
-    if (h) {
-      i += 1;
-      const level = (h[1] ?? '#').length;
-      const raw = h[2] ?? '';
+    if (b.kind === 'heading') {
       // parse the inline markup first: a link destination stays as written (no marker is removed from it)
-      const style: Style = level === 1 ? {} : level === 2 ? {bold: true, color: 'cyan'} : {bold: true};
-      const segs = inline(raw, style, ctx.dir);
+      const style: Style = b.level === 1 ? {} : b.level === 2 ? {bold: true, color: 'cyan'} : {bold: true};
+      const segs = inline(b.text, style, ctx.dir);
       const title = segs.map((s) => s.text).join('');
       gap(); // the blank line before a heading belongs to the section above
-      if (top && level <= 2) {
-        section = level === 2 ? title.trim().toLowerCase() : '';
+      if (top && b.level <= 2) {
+        section = b.level === 2 ? title.trim().toLowerCase() : '';
         const c = PLAN_BAR.get(section);
         bar = c ? seg('▎ ', c) : null;
       }
-      ctx.headings.push({line: ctx.out.length, level, text: title});
-      if (level === 1) {
+      ctx.headings.push({block: k, line: ctx.out.length, level: b.level, text: title});
+      if (b.level === 1) {
         // inverse and bold; a link keeps its target (the colour goes, so the inverse reads the same)
         for (const l of wrap(segs.map(({color: _c, ...s}) => ({...s, bold: true, inverse: true})), inner())) push(l);
       } else {
         for (const l of wrap(segs.map((s) => ({...s, bold: true})), inner())) push(l);
-        if (level === 2) push([seg('─'.repeat(Math.min(inner(), 60)), 'dim')]);
+        if (b.level === 2) push([seg('─'.repeat(Math.min(inner(), 60)), 'dim')]);
       }
       continue;
     }
 
-    if (RULE.test(line)) {
-      i += 1;
+    if (b.kind === 'rule') {
       gap();
       push([seg('─'.repeat(inner()), 'dim')]);
       continue;
     }
 
-    if (QUOTE.test(line)) {
-      const body: string[] = [];
-      while (i < src.length && !blank(src[i]) && (QUOTE.test(src[i] ?? '') || !startsBlock(src[i] ?? ''))) {
-        const q = QUOTE.exec(src[i] ?? '');
-        body.push(q ? q[1] ?? '' : src[i] ?? '');
-        i += 1;
-      }
+    if (b.kind === 'quote') {
       gap();
       const start = ctx.out.length;
-      blocks(body, inner() - 2, ctx, [...prefix, ...(bar ? [bar] : []), seg('│ ', 'grey')]);
+      blocks(b.blocks, inner() - 2, ctx, [...prefix, ...(bar ? [bar] : []), seg('│ ', 'grey')]);
       // a quote's own blank lines keep the bar
-      for (let k = start; k < ctx.out.length; k += 1) if ((ctx.out[k] ?? []).length === 0) ctx.out[k] = [...prefix, seg('│', 'grey')];
+      for (let q = start; q < ctx.out.length; q += 1) if ((ctx.out[q] ?? []).length === 0) ctx.out[q] = [...prefix, seg('│', 'grey')];
       continue;
     }
 
-    if (ITEM.test(line)) {
+    if (b.kind === 'list') {
       gap();
-      while (i < src.length && ctx.cutAt < 0) {
-        const m = ITEM.exec(src[i] ?? '');
-        if (!m) break;
-        if (top) ctx.at = i;
-        const indent = (m[1] ?? '').length;
-        let body = m[3] ?? '';
-        i += 1;
-        // continuation lines: indented further, not a new item or block
-        while (i < src.length && !blank(src[i]) && !ITEM.test(src[i] ?? '') && !startsBlock(src[i] ?? '') && /^\s+/.test(src[i] ?? '')) body += ` ${(src[i++] ?? '').trim()}`;
-        const pad = ' '.repeat(Math.min(Math.floor(indent / 2) * 2, Math.floor(inner() / 3)));
-        let mark = /\d/.test(m[2] ?? '') ? (m[2] ?? '') : '•';
-        const task = /^\[([ xX])\]\s+/.exec(body);
-        if (task) { mark = task[1] === ' ' ? '☐' : '☑'; body = body.slice(task[0].length); }
+      for (let n = 0; n < b.items.length && ctx.cutAt < 0; n += 1) {
+        const it = b.items[n] as (typeof b.items)[number];
+        if (top) ctx.at = it.line;
+        const pad = ' '.repeat(Math.min(Math.floor(it.indent / 2) * 2, Math.floor(inner() / 3)));
+        const mark = it.task ? (it.task === 'open' ? '☐' : '☑') : /\d/.test(it.marker) ? it.marker : '•';
         const lead = `${pad}${mark} `;
-        for (const l of wrap([seg(lead, mark === '•' ? 'grey' : undefined), ...inline(body, {}, ctx.dir)], inner(), lead.length)) push(l);
-        while (i < src.length && blank(src[i]) && ITEM.test(src[i + 1] ?? '') && /^\s/.test(src[i + 1] ?? '')) i += 1;
+        for (const l of wrap([seg(lead, mark === '•' ? 'grey' : undefined), ...inline(it.text, {}, ctx.dir)], inner(), lead.length)) push(l);
       }
       continue;
     }
 
-    if (line.includes('|') && (src[i + 1] ?? '').includes('-') && TABLE_SEP.test(src[i + 1] ?? '')) {
-      const head = cells(line);
-      i += 2;
-      const rows: string[][] = [];
-      while (i < src.length && !blank(src[i]) && (src[i] ?? '').includes('|')) rows.push(cells(src[i++] ?? ''));
+    if (b.kind === 'table') {
       gap();
-      table(head, rows, inner(), ctx.dir).forEach(push);
+      table(b.head, b.rows, inner(), ctx.dir).forEach(push);
       continue;
     }
 
-    // a paragraph: lines up to a blank line or another block
-    const para: string[] = [line.trim()];
-    i += 1;
-    while (i < src.length && !blank(src[i]) && !startsBlock(src[i] ?? '') && !((src[i] ?? '').includes('|') && TABLE_SEP.test(src[i + 1] ?? ''))) para.push((src[i++] ?? '').trim());
     gap();
-    for (const l of wrap(inline(para.join(' '), {}, ctx.dir), inner())) push(l);
+    for (const l of wrap(inline(b.text, {}, ctx.dir), inner())) push(l);
   }
 }
 
 /** A table with box lines; a table wider than the width becomes one block of "header: value" lines a row. */
-function table(head: readonly string[], rows: readonly string[][], width: number, dir: string): Line[] {
+function table(head: readonly string[], rows: readonly (readonly string[])[], width: number, dir: string): Line[] {
   const n = Math.max(head.length, ...rows.map((r) => r.length));
   const cell = (r: readonly string[], c: number): Seg[] => inline(r[c] ?? '', {}, dir);
   const widths = Array.from({length: n}, (_, c) => Math.max(1, segLen(cell(head, c)), ...rows.map((r) => segLen(cell(r, c)))));
@@ -385,10 +353,9 @@ function table(head: readonly string[], rows: readonly string[][], width: number
 
 /** A Markdown text as lines of `width` columns, and its headings. `dir` is the file's folder (relative links). */
 export function renderMarkdown(text: string, width: number, opt: {readonly dir?: string; readonly maxLines?: number; readonly mermaid?: 'draw' | 'source'} = {}): Rendered {
-  // only line ends and tabs change here: the shown text is cleaned where it is laid out
-  const src = text.replace(/\r\n?/g, '\n').replace(/\t/g, '    ').split('\n');
+  const src = markdownLines(text);
   const ctx: Ctx = {dir: opt.dir ?? '/', out: [], headings: [], max: opt.maxLines ?? MAX_DOC_LINES, at: 0, cutAt: -1, mermaid: opt.mermaid ?? 'draw'};
-  blocks(src, width, ctx, [], true);
+  blocks(parseBlocks(src), width, ctx, [], true);
   if (ctx.cutAt < 0) return {lines: ctx.out, headings: ctx.headings};
   // rendering stops at the limit: the rest is counted in lines of the file
   const more = src.length - ctx.cutAt - (src.at(-1) === '' ? 1 : 0);

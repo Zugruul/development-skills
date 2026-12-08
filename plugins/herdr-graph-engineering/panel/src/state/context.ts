@@ -6,7 +6,7 @@
 import {alertLines, alertsFor} from '../model/alerts.js';
 import {detailLines, reportView} from '../model/detail-lines.js';
 import {selectedNode} from '../model/flow.js';
-import type {Heading} from '../model/markdown.js';
+import type {RenderedHeading} from '../model/markdown-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
@@ -75,7 +75,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
   const nodeFiles = lane && shownNode && inp.filesOf ? inp.filesOf(lane, shownNode) : NO_FILES;
   let detail: Extent = NO_EXTENT;
-  let headings: readonly Heading[] = [];
+  let headings: readonly RenderedHeading[] = [];
   const report = inp.report ?? null;
   if (state.mode === 'detail' && lane && layout.detail) {
     const d = layout.detail;

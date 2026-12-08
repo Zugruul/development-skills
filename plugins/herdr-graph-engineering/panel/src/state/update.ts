@@ -162,9 +162,9 @@ export interface Context {
   /** The orchestrator needs, for [start] on a session need; and the snapshot's now. */
   readonly needs?: readonly OrchestratorNeed[];
   readonly now?: string;
-  /** The report tab's shown file as read (source/report-reader.ts), and its headings in tab lines. */
+  /** The report tab's shown file as read (source/report-reader.ts), and its headings at their scroll lines. */
   readonly report?: ReportDoc | null;
-  readonly headings?: readonly Heading[];
+  readonly headings?: readonly HeadingAt[];
   /** The notification log as read (the observability tab's events sub-tab). */
   readonly events?: ReportDoc | null;
   /** Real paths of the plan files and report files of lanes with an approval question (source/real-paths.ts). */
@@ -180,6 +180,11 @@ export interface Context {
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
    * cursor moves with ↑ ↓, and the detail does not scroll to it). */
   readonly map?: MapDrawing;
+}
+
+/** A heading of the shown report file and where the front end shows it: a scroll line of the detail (Context.detail). */
+export interface HeadingAt extends Heading {
+  readonly line: number;
 }
 
 export interface Extent {
