@@ -119,20 +119,29 @@ def esc: gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
 def hosthit($text; $h): ($text | ascii_downcase) | test("(^|[^a-z0-9-])" + ($h | ascii_downcase | esc) + "($|[^a-z0-9-])");
 def wrappers: ["sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs", "then", "do", "else", "if", "while", "until", "!",
   "bash", "sh", "zsh", "dash", "ksh", "timeout", "watch", "npx", "npm", "pnpm", "yarn", "bunx", "dlx", "stdbuf", "unbuffer", "script", "flock",
-  "ionice", "chrt", "caffeinate", "eval", "su"];
+  "ionice", "chrt", "caffeinate", "eval", "su", "setsid", "taskset", "strace", "ltrace", "parallel", "busybox", "pnpx", "uvx", "corepack"];
 def wrapopts: {sudo: ["-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-D"], doas: ["-u", "-C"], env: ["-u", "-C", "--unset", "--chdir"],
   timeout: ["-s", "-k", "--signal", "--kill-after"], nice: ["-n", "--adjustment"], ionice: ["-c", "-n", "-p", "--class", "--classdata"],
   xargs: ["-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"], bash: ["-o", "-O"], sh: ["-o"], zsh: ["-o"], dash: ["-o"], ksh: ["-o"],
   npx: ["-p", "--package"], npm: ["-p", "--package"], flock: ["-w", "-E", "--timeout", "--conflict-exit-code"], watch: ["-n", "--interval"],
-  stdbuf: ["-i", "-o", "-e"], su: ["-s", "-g", "-G", "--shell", "--group"]};
+  stdbuf: ["-i", "-o", "-e"], su: ["-s", "-g", "-G", "--shell", "--group"], su1: ["-s", "-g", "-G", "--shell", "--group"], exec: ["-a"],
+  taskset: ["-c", "--cpu-list", "-p", "--pid"], strace: ["-e", "-o", "-p", "-s", "-u", "-P", "-I", "-b", "-X", "-a", "-E"],
+  ltrace: ["-e", "-o", "-p", "-s", "-u", "-n", "-a", "-E"], parallel: ["-j", "-S", "--jobs"]};
+# a runner and its subcommand run the next word (uv run X); direnv and aws-vault take one more word
+def runners: {uv: ["run"], pipx: ["run"], bun: ["x", "run"], direnv: ["exec"], op: ["run"], doppler: ["run"], mise: ["exec", "x"],
+  asdf: ["exec"], "aws-vault": ["exec"]};
 # the words before the command word: env assignments, wrappers (a shell with -c runs its argument),
-# their options and the values of the options that take one, a number or a duration after a wrapper
-# (timeout 10, chrt 5), and the lock file of flock
-def lead($c): if length == 0 then . else .[0] as $w
+# also with a folder (/usr/bin/env), their options and the values of the options that take one, a
+# number or a duration after a wrapper (timeout 10, chrt 5), a taskset mask, the lock file of flock,
+# the user of su before -c, and a runner with its subcommand
+def lead($c): if length == 0 then . else .[0] as $w | ($w | sub("^.*/"; "")) as $b
   | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .[1:] | lead($c)
     elif ($w | startswith("-")) then (if any((wrapopts[$c] // [])[]; . == $w) then .[2:] else .[1:] end) | lead($c)
-    elif any(wrappers[]; . == $w) then .[1:] | lead($w)
-    elif $c == "flock" then .[1:] | lead("")
+    elif $c == "su" and any(.[1:][]; . == "-c" or startswith("--command")) then .[1:] | lead("su1")
+    elif any(wrappers[]; . == $b) then .[1:] | lead($b)
+    elif runners[$b] != null and ((.[1] // "") as $s | any(runners[$b][]; . == $s)) then .[2:] | lead(if $b == "direnv" or $b == "aws-vault" then "pos" else "" end)
+    elif $c == "flock" or $c == "pos" then .[1:] | lead("")
+    elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .[1:] | lead("")
     elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .[1:] | lead($c)
     else . end end;
 def cmdwords($text):

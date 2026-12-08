@@ -177,9 +177,9 @@ In state `none` and `protected` these reads run. Phase 5 matches monitor reads t
 `check --reach` and the tool guard (rule 4) match a marked command by the command word of each part of the text. The parts are split at `|`, `;`, `&`, a new line, `$(`, a backtick and brackets. In each part, these words before the command word are skipped:
 
 - env assignments (`FOO=1`);
-- wrappers: `sudo`, `doas`, `env`, `command`, `builtin`, `exec`, `time`, `nohup`, `nice`, `xargs`, `timeout`, `watch`, `stdbuf`, `unbuffer`, `script`, `flock`, `ionice`, `chrt`, `caffeinate`, `eval`, `su`, the shells `bash`, `sh`, `zsh`, `dash` and `ksh` (so `bash -c 'jira ...'` and Codex's `["bash", "-lc", "..."]` match the command they run), and the package runners `npx`, `npm`, `pnpm`, `yarn`, `bunx` and `dlx`;
+- wrappers, also with a folder (`/usr/bin/env`, `/bin/bash -lc`): `sudo`, `doas`, `env`, `command`, `builtin`, `exec`, `time`, `nohup`, `nice`, `xargs`, `timeout`, `watch`, `stdbuf`, `unbuffer`, `script`, `flock`, `ionice`, `chrt`, `caffeinate`, `eval`, `su`, `setsid`, `taskset`, `strace`, `ltrace`, `parallel`, `busybox`, `corepack`, the shells `bash`, `sh`, `zsh`, `dash` and `ksh` (so `bash -c 'jira ...'` and Codex's `["bash", "-lc", "..."]` match the command they run), the package runners `npx`, `pnpx`, `uvx`, `npm`, `pnpm`, `yarn`, `bunx` and `dlx`, and a runner with its subcommand: `uv run`, `pipx run`, `bun x`, `bun run`, `op run`, `doppler run`, `mise exec`, `asdf exec`, `direnv exec <dir>` and `aws-vault exec <profile>`;
 - options, and the value of an option that takes one (`sudo -u bob`, `timeout -s KILL`, `nice -n 5`, `bash -o pipefail`, `npx -p pkg`);
-- a number or a duration after a wrapper (`timeout 10`, `chrt 5`), and the lock file of `flock`.
+- a number or a duration after a wrapper (`timeout 10`, `chrt 5`), the mask of `taskset`, the lock file of `flock`, and the user of `su` before `-c` (`su -l bob -c ...`).
 
 The command word is then compared without its folder (`/usr/local/bin/sentry-cli`). A scoped package keeps its scope and loses its version (`@sentry/cli@2` is `@sentry/cli`). A vendor name that is only an argument does not match: `echo jira` and `ps aux | grep jira` run.
 
