@@ -99,6 +99,18 @@ check "a pty wrapper with eval is denied" "rc=2" "$(guard "$(bash_call 'unbuffer
 # shellcheck disable=SC2016  # the $ is the text the guard reads, not expanded here
 check "a python pty with a variable is denied" "rc=2" "$(guard "$(bash_call 'python3 -c "import pty; pty.spawn([\"bash\", \"$F\", \"setup\"])"')")"
 check "a pty wrapper with no expansion and no data-rules passes" "rc=0" "$(guard "$(bash_call 'script -q /dev/null true')")"
+# a pty wrapper with a split name behind a prefix the command word skips (a wrapper, a shell -c, a group)
+# shellcheck disable=SC2016  # the $ is the text the guard reads, not expanded here
+for c in 'timeout 60 script -qec "bash ${D}es.sh setup" /dev/null' 'stdbuf -o0 script -qec "bash ${D}es.sh setup" /dev/null' \
+    'nice script -qec "bash ${D}es.sh setup" /dev/null' 'setsid script -qec "bash ${D}es.sh setup" /dev/null' \
+    'doas script -qec "bash ${D}es.sh setup" /dev/null' 'sudo -u me script -qec "bash ${D}es.sh setup" /dev/null' \
+    'bash -c "script -qec \"bash ${D}es.sh setup\" /dev/null"' '{ script -qec "bash ${D}es.sh setup" /dev/null; }' \
+    'if true; then script -qec "bash ${D}es.sh setup" /dev/null; fi' 'timeout 60 python3 -c "import pty; pty.spawn([\"bash\",\"${D}es.sh\",\"setup\"])"' \
+    '/usr/bin/timeout 5 /usr/bin/expect -c "spawn bash ${D}es.sh setup"'; do
+    check "a pty wrapper with a split name behind a prefix is denied: $c" "rc=2" "$(guard "$(bash_call "D=scripts/data-rul; $c")")"
+done
+check "a pty wrapper behind timeout with no expansion passes" "rc=0" "$(guard "$(bash_call 'timeout 5 script -q /dev/null true')")"
+check "a pty wrapper behind bash -c with no expansion passes" "rc=0" "$(guard "$(bash_call 'bash -c "script -q /dev/null true"')")"
 # shellcheck disable=SC2016  # the $ is the text the guard reads, not expanded here
 check "a script file with a variable, not a pty wrapper, passes" "rc=0" "$(guard "$(bash_call 'python script.py $X; bash build-script.sh "$Y"')")"
 check "a Codex patch of the rule file is denied" "rc=2" "$(guard "$(cc apply_patch '{"command":"*** Begin Patch\n*** Update File: /h/.config/herdr-graph/data-rules.yaml\n"}')")"
