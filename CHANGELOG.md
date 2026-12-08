@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.2 — 2026-12-08
+
+- fix(herdr-graph-engineering): a data rules name with an empty, . or .. part is refused, not given a weaker mark (#873) (`dce25393`)
+
 ### v0.110.1 — 2026-12-08
 
 - refactor(herdr-graph-engineering): a platform interface for the panel model (#864) (`846422cf`)
