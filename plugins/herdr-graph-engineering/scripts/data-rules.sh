@@ -133,14 +133,15 @@ def wrapopts: {sudo: ["-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-D"], doa
   pipx: ["--spec", "--python"], "aws-vault": ["-d", "--duration", "--region"], op: ["--env-file", "--account"],
   mise: ["-C", "--cd", "-E", "--env"], poetry: ["-C", "--directory", "-P", "--project"], pdm: ["-p", "--project"], hatch: ["-e", "--env"],
   pixi: ["-e", "--environment", "--manifest-path"], devbox: ["-c", "--config"], bundle: ["--gemfile"]};
-# a runner and its subcommand run the next word (uv run X), past the options of the runner and their values;
+# a runner and its subcommand run the next word (uv run X), past the options of the runner and their values,
+# before and after the subcommand (poetry -C dir run X);
 # direnv and aws-vault take one more word
 def runners: {uv: ["run"], pipx: ["run"], bun: ["x", "run"], direnv: ["exec"], op: ["run"], doppler: ["run"], mise: ["exec", "x"],
   asdf: ["exec"], "aws-vault": ["exec"], poetry: ["run"], pdm: ["run"], hatch: ["run"], pixi: ["run"], devbox: ["run"], bundle: ["exec"]};
 # the words before the command word: env assignments, wrappers (a shell with -c runs its argument),
 # also with a folder (/usr/bin/env), their options and the values of the options that take one, a
 # number or a duration after a wrapper (timeout 10, chrt 5), a taskset mask, the lock file of flock,
-# the user of su before -c, and a runner with its subcommand. After a wrapper or a runner, the words
+# the user of su before -c, and a runner with its own options and its subcommand. After a wrapper or a runner, the words
 # after its first -- are a command too (doppler run --opt v -- X): the guard takes both readings, so it
 # denies more, never less.
 # readings($p): one pass over the words $p of a part, left to right. Each reading is a walker {c: the
@@ -153,12 +154,17 @@ def readings($p):
   | ([range(0; $n) | select($p[.] == "-c" or ($p[.] | startswith("--command")))] | max // -1) as $lc
   | def step($i):
       $p[$i] as $w | ($w | sub("^.*/"; "")) as $b | .c as $c
-      | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .at = $i + 1
+      | if ($c | startswith("rpre:")) then $c[5:] as $r
+          # before the subcommand of runner $r: its own options and their values, then the subcommand;
+          # another word makes the runner the command word
+          | if ($w | startswith("-")) then .at = $i + (if any((wrapopts[$r] // [])[]; . == $w) then 2 else 1 end)
+            elif any(runners[$r][]; . == $w) then {c: (if $r == "direnv" or $r == "aws-vault" then "pos:" + $r else $r end), s, at: ($i + 1), spawn: true}
+            else {done: .rw, s} end
+        elif ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .at = $i + 1
         elif ($w | startswith("-")) then .at = $i + (if any((wrapopts[$c] // [])[]; . == $w) then 2 else 1 end)
         elif $c == "su" and $lc > $i then .c = "su1" | .at = $i + 1
         elif any(wrappers[]; . == $b) then {c: $b, s: (.s + [$b]), at: ($i + 1), spawn: true}
-        elif runners[$b] != null and (($p[$i + 1] // "") as $sc | any(runners[$b][]; . == $sc))
-          then {c: (if $b == "direnv" or $b == "aws-vault" then "pos:" + $b else $b end), s, at: ($i + 2), spawn: true}
+        elif runners[$b] != null then {c: ("rpre:" + $b), s, at: ($i + 1), rw: $w}
         elif ($c | startswith("pos:")) then .c = $c[4:] | .at = $i + 1
         elif $c == "flock" then .c = "" | .at = $i + 1
         elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .c = "" | .at = $i + 1
@@ -168,10 +174,10 @@ def readings($p):
       (if $p[$i] == "--" and .pend then .act += [{c: "", s: [], at: ($i + 1)}] | .pend = false else . end)
       | [.act[] | select(.at == $i) | step($i)] as $r
       | .act = ([.act[] | select(.at != $i)] + [$r[] | select(has("done") | not) | del(.spawn)]
-                | group_by([.c, .at]) | map(.[0] + {s: ([.[].s[]] | unique)}))
+                | group_by([.c, .at, .rw]) | map(.[0] + {s: ([.[].s[]] | unique)}))
       | .out += [$r[] | select(has("done")) | [.done, .s]]
       | .pend = (.pend or any($r[]; .spawn == true)))
-  | (.out + [.act[] | [null, .s]]) | unique | .[];
+  | (.out + [.act[] | [(if (.c | startswith("rpre:")) then .rw else null end), .s]]) | unique | .[];
 def cmdparts($text):
   $text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
   | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"'\\\\]+|[\"'"'"'\\\\]+$"; "")];
