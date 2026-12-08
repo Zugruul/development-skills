@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.10 — 2026-12-08
+
+- fix(herdr-graph-engineering): four manual steps of every lane (gh hint, hotfix pr node, review retry, closed panes) (#883) (`23ba9b2f`)
+
 ### v0.110.9 — 2026-12-08
 
 - fix(herdr-graph-engineering): close, merge and start gaps of hotfix and fast lanes (#882) (`9e803571`)
