@@ -29,7 +29,7 @@ O_CLAIM="$O_REPO/.git/herdr-graph/claims/o/investigate.json"
 oc_claim() { jq -r "$1" "$O_CLAIM" 2>/dev/null || echo gone; }
 
 out="$(drive "" '{}')"
-check "outside herdr it adds no hooks" "HOOKS " "$out"
+check "outside herdr it adds only the data rules guard" "HOOKS tool.execute.before" "$out"
 check_absent "none at all" "event" "$out"
 check "it exports one plugin function, as OpenCode loads every export" "EXPORTS HerdrGraphEngineering" "$out"
 

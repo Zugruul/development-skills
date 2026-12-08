@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# section-datarulesguard.sh -- sourced by run-tests.sh; do not run standalone.
+# Data rules, phase 2: the tool guard (data-rules.sh guard), rules 3, 4 and 5: an MCP tool of a marked
+# vendor, a Bash or web call that holds a marked host or command, and a write to the rule file, for
+# every session. Claude Code and Codex hook JSON on stdin (exit 2 denies), and the OpenCode plugin
+# (tool.execute.before) under node.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+echo "== data rules: the tool guard =="
+
+G_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+G_CFG="$G_TMP/config"
+G_FILE="$G_CFG/herdr-graph/data-rules.yaml"
+mkdir -p "$G_CFG"
+# guard JSON [env assignments...]: the guard with that hook input; prints its stderr, then "rc=N"
+guard() {
+    local in="$1" out rc
+    shift
+    out="$(printf '%s' "$in" | env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE XDG_CONFIG_HOME="$G_CFG" HOME="$G_TMP" "$@" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
+    printf '%s\nrc=%s\n' "$out" "$rc"
+}
+cc() { jq -cn --arg t "$1" --argjson i "${2:-{\}}" '{session_id: "s1", hook_event_name: "PreToolUse", tool_name: $t, tool_input: $i}'; }
+bash_call() { cc Bash "$(jq -cn --arg c "$1" '{command: $c}')"; }
+g_confirm() { # confirmed.hash for the file as it stands
+    local h
+    h="$(yq -o=json '.' "$G_FILE" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T09:12:44Z", "via": "terminal", "words": "test", "hash": strenv(H)}' "$G_FILE"
+    chmod 600 "$G_FILE"
+}
+
+echo "-- state missing: the built-in vendors count as marked with every tag, for every session"
+for t in mcp__datadog__query_metrics mcp__claude_ai_Atlassian__getJiraIssue mcp__clickup__get_task mcp__sentry__list_issues; do
+    out="$(guard "$(cc "$t")")"
+    check "missing: $t is denied" "rc=2" "$out"
+done
+out="$(guard "$(cc mcp__datadog__query_metrics)")"
+check "the deny message says it is the data rules" "DENIED by data rules" "$out"
+check "the deny message names the vendor and its tags" "datadog data (phi, pii and baa)" "$out"
+check "the deny message says what to do" "Set the data rules first: /herdr-graph-engineering:data-rules" "$out"
+check "missing: curl to a Datadog host is denied" "rc=2" "$(guard "$(bash_call "curl -s https://api.datadoghq.com/api/v1/slo")")"
+check "missing: a built-in vendor command is denied" "rc=2" "$(guard "$(bash_call "cd x && datadog-ci slo get")")"
+check "missing: a vendor command after env and sudo is denied" "rc=2" "$(guard "$(bash_call "FOO=1 sudo /usr/bin/sentry-cli issues list")")"
+check "missing: WebFetch of a Sentry host is denied" "rc=2" "$(guard "$(cc WebFetch '{"url":"https://acme.sentry.io/issues/","prompt":"x"}')")"
+check "missing: WebSearch for a vendor host is denied" "rc=2" "$(guard "$(cc WebSearch '{"query":"site:acme.atlassian.net PAY-1"}')")"
+check "missing: a repository command passes" "rc=0" "$(guard "$(bash_call "git status && ls")")"
+check "missing: a vendor name as a word, not a command, passes" "rc=0" "$(guard "$(bash_call "echo jira; grep -r datadog .")")"
+check "missing: a WebSearch with a vendor word and no host passes" "rc=0" "$(guard "$(cc WebSearch '{"query":"jira api docs"}')")"
+check "missing: another MCP server passes" "rc=0" "$(guard "$(cc mcp__github__get_issue)")"
+check "missing: a Read passes" "rc=0" "$(guard "$(cc Read '{"file_path":"/etc/hosts"}')")"
+check "missing: a host that only ends like a vendor's passes" "rc=0" "$(guard "$(bash_call "curl https://notsentry.io/x")")"
+check "missing: a profile in the environment covers nothing" "rc=2" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-enterprise)"
+
+echo "-- rule 5: a write to the rule file, in every state"
+check "Write of the rule file is denied" "rc=2" "$(guard "$(cc Write "$(jq -cn --arg p "$G_FILE" '{file_path: $p, content: "x"}')")")"
+check "the message says it is the rule file" "the data rules file" "$(guard "$(cc Edit "$(jq -cn --arg p "$G_FILE" '{file_path: $p, old_string: "a", new_string: "b"}')")")"
+check "Edit of the rule file is denied" "rc=2" "$(guard "$(cc Edit '{"file_path":"~/.config/herdr-graph/data-rules.yaml","old_string":"a","new_string":"b"}')")"
+check "a Bash edit of the rule file is denied" "rc=2" "$(guard "$(bash_call "sed -i s/none/protected/ ~/.config/herdr-graph/data-rules.yaml")")"
+check "an agent's setup is denied (a terminal of the user's only)" "rc=2" "$(guard "$(bash_call "script -qec 'bash scripts/data-rules.sh setup' /dev/null")")"
+check "an agent's weakening declare with no --words is denied" "rc=2" "$(guard "$(bash_call "bash scripts/data-rules.sh declare --source l --reads none --cmd x")")"
+check "a stricter change with the user's --words passes" "rc=0" "$(guard "$(bash_call "bash scripts/data-rules.sh mark --vendor x --tags pii --words 'the user said so'")")"
+check "status passes" "rc=0" "$(guard "$(bash_call "bash scripts/data-rules.sh status")")"
+check "a Codex patch of the rule file is denied" "rc=2" "$(guard "$(cc apply_patch '{"command":"*** Begin Patch\n*** Update File: /h/.config/herdr-graph/data-rules.yaml\n"}')")"
+check "Write of another file passes" "rc=0" "$(guard "$(cc Write '{"file_path":"/tmp/notes.md","content":"x"}')")"
+
+echo "-- state none: only the user's marks count"
+data_rules_none "$G_CFG"
+check "none: an unmarked vendor's MCP tool passes" "rc=0" "$(guard "$(cc mcp__datadog__query_metrics)")"
+check "none: curl to an unmarked vendor host passes" "rc=0" "$(guard "$(bash_call "curl https://api.datadoghq.com/x")")"
+check "none: Write of the rule file is still denied" "rc=2" "$(guard "$(cc Write "$(jq -cn --arg p "$G_FILE" '{file_path: $p, content: "x"}')")")"
+
+echo "-- state protected: a marked vendor needs a verified profile that covers its tags"
+cat >"$G_FILE" <<'EOF'
+version: 1
+answer: protected
+orchestrator: blind
+profiles:
+  claude-default: {kind: claude, env: {}, verify: {check: claude-auth, org_id: org-team}, may_handle: []}
+  claude-enterprise: {kind: claude, env: {CLAUDE_CONFIG_DIR: "~/.claude-enterprise"}, verify: {check: claude-auth, org_id: org-ent}, may_handle: [baa]}
+marks:
+  sources: {jira/acme: [phi]}
+  vendors:
+    datadog: {tags: [baa], match: {hosts: [datadoghq.com], mcp: [datadog], commands: [datadog-ci]}}
+    acmelogs: {tags: [pii], match: {hosts: [logs.acme.example], mcp: [acme-logs]}}
+EOF
+g_confirm
+printf '{"result": "VERIFIED", "profile": "claude-enterprise"}\n' >"$G_TMP/verify-ent.json"
+printf '{"result": "MISMATCH", "profile": "claude-enterprise"}\n' >"$G_TMP/verify-bad.json"
+check "protected: no profile, a marked vendor is denied" "rc=2" "$(guard "$(cc mcp__datadog__query)")"
+check "protected: the message names the session's profile" "this session runs on no verified profile" "$(guard "$(cc mcp__datadog__query)")"
+check "protected: a named profile with no verify file is denied" "rc=2" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-enterprise)"
+check "protected: a verify file that says MISMATCH is denied" "rc=2" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-bad.json")"
+check "protected: a verified profile that covers the tags passes" "rc=0" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-ent.json")"
+check "protected: a verify file of another profile is denied" "rc=2" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-default HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-ent.json")"
+check "protected: a verified profile is denied a tag it does not cover" "rc=2" "$(guard "$(cc mcp__acme-logs__search)" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-ent.json")"
+check "protected: a vendor's own host is matched" "rc=2" "$(guard "$(bash_call "curl https://logs.acme.example/q")")"
+check "protected: a marked source instance marks its built-in slug" "rc=2" "$(guard "$(cc mcp__atlassian__getJiraIssue)")"
+check "protected: an unmarked built-in vendor passes" "rc=0" "$(guard "$(cc mcp__sentry__list_issues)")"
+yq -i '.marks.vendors.sentry = {"tags": ["pii"]}' "$G_FILE"
+check "unconfirmed: the built-in list and the file's marks deny" "rc=2" "$(guard "$(cc mcp__sentry__list_issues)")"
+check "unconfirmed: a verified profile covers nothing" "rc=2" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-ent.json")"
+rm -f "$G_FILE"
+
+echo "-- Codex: a shell call as an argument list"
+check "codex: a shell call with a vendor host is denied" "rc=2" "$(guard "$(cc shell '{"command":["bash","-lc","curl https://acme.sentry.io/api/0/"]}')")"
+check "codex: a plain shell call passes" "rc=0" "$(guard "$(cc shell '{"command":["bash","-lc","ls"]}')")"
+
+echo "-- bad input fails closed for a call that may reach a vendor"
+out="$(printf 'not json' | XDG_CONFIG_HOME="$G_CFG" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
+check_rc "input that is not JSON is denied" 2 "$rc"
+
+echo "-- hooks: Claude Code and Codex"
+H="$(cat "$PLUGIN/hooks/hooks.json")"
+check "hooks.json runs the guard before tool calls" 'data-rules.sh\" guard' "$H"
+check "the guard's matcher covers MCP tools" 'mcp__' "$(jq -r '.hooks.PreToolUse[] | select(.hooks[].command | contains("guard")) | .matcher' <<<"$H")"
+check "the guard's matcher covers Bash and the web tools" "WebFetch" "$(jq -r '.hooks.PreToolUse[] | select(.hooks[].command | contains("guard")) | .matcher' <<<"$H")"
+check "the guard's matcher covers file writes" "Write" "$(jq -r '.hooks.PreToolUse[] | select(.hooks[].command | contains("guard")) | .matcher' <<<"$H")"
+
+echo "-- OpenCode: tool.execute.before"
+if ! command -v node >/dev/null 2>&1; then
+    check "node is on PATH, to test the OpenCode adapter" "yes" "no"
+else
+    og() { (cd "$G_TMP" && env -u HERDR_GRAPH_PROFILE XDG_CONFIG_HOME="$G_CFG" HOME="$G_TMP" HERDR_PANE_ID="$1" node "$FIX/opencode-driver.mjs" "$PLUGIN/opencode/herdr-graph.js" "$2" 2>&1); }
+    steps='{"steps": [{"tool": {"name": "atlassian_getJiraIssue", "args": {"issueKey": "PAY-1"}}}, {"tool": {"name": "bash", "args": {"command": "curl https://acme.sentry.io/x"}}}, {"tool": {"name": "read", "args": {"filePath": "/etc/hosts"}}}, {"tool": {"name": "webfetch", "args": {"url": "https://api.datadoghq.com/x"}}}]}'
+    out="$(og "" "$steps")"
+    check "opencode outside herdr: a vendor MCP tool is denied" "TOOL atlassian_getJiraIssue denied: DENIED by data rules" "$out"
+    check "opencode: a bash call to a vendor host is denied" "TOOL bash denied" "$out"
+    check "opencode: a read passes" "TOOL read allowed" "$out"
+    check "opencode: webfetch of a vendor host is denied" "TOOL webfetch denied" "$out"
+    out="$(og w1:p2 "$steps")"
+    check "opencode in a herdr pane: the same guard" "TOOL atlassian_getJiraIssue denied" "$out"
+    check "opencode in a herdr pane: a read passes" "TOOL read allowed" "$out"
+fi
+
+rm -rf "${G_TMP:?}"
