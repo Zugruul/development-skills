@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.111.0 — 2026-12-08
+
+- feat(herdr-graph-engineering): data rules phase 2, setup with the typed line, the block before setup and the tool guard (#879) (`9112ab35`)
+
 ### v0.110.12 — 2026-12-08
 
 - fix(herdr-graph-engineering): push section in briefs of lanes with an open pull request (#885) (`beb5da63`)
