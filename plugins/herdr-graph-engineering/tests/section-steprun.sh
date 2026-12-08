@@ -50,9 +50,11 @@ check "a running process" "NOT MET process $spid runs" "$(cond "{\"process_gone\
 kill "$spid" 2>/dev/null; wait "$spid" 2>/dev/null
 check "a process that ended" "MET process $spid is gone" "$(cond "{\"process_gone\": $spid}")"
 check "a port nothing listens on" "NOT MET port 127.0.0.1:1 does not answer" "$(cond '{"port": 1}')"
-# a process name longer than the 15 characters the kernel keeps (comm): it still counts as running
+# a process name longer than the 15 characters the kernel keeps (comm): it still counts as running.
+# The copy keeps argv[0] "sleep": a multicall coreutils (uutils, as on Ubuntu 26.04) picks the tool
+# by argv[0] and exits at once under an unknown name, while comm comes from the file name.
 cp "$(command -v sleep)" "$R_TMP/a-very-long-downloader-name"
-"$R_TMP/a-very-long-downloader-name" 30 & lpid=$!
+(exec -a sleep "$R_TMP/a-very-long-downloader-name" 30) & lpid=$!
 check "a running process with a name longer than 15 characters" "NOT MET process a-very-long-downloader-name runs" "$(cond '{"process_gone": "a-very-long-downloader-name"}')"
 kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null
 check "and gone once it ended" "MET process a-very-long-downloader-name is gone" "$(cond '{"process_gone": "a-very-long-downloader-name"}')"
