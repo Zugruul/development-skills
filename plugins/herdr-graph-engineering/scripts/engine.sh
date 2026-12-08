@@ -3034,7 +3034,10 @@ start_node() {
         else
             ost0="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
             case "$ost0" in idle | done)
-                dres="$(verify_wait "$(lane_dir "$r")/protected/verify/$name.json" "$oprof")" || dwhy="its profile $oprof is not verified ($dres)" ;;
+                # VERIFIED: recorded on its entry, so the sweep of the next tick keeps it
+                if dres="$(verify_wait "$(lane_dir "$r")/protected/verify/$name.json" "$oprof")"; then
+                    [ -z "$oent" ] || lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$oent" --verified >/dev/null
+                else dwhy="its profile $oprof is not verified ($dres)"; fi ;;
             esac
         fi
         if [ -n "$dwhy" ]; then
