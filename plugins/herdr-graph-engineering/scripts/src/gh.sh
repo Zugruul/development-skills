@@ -25,7 +25,7 @@
 # 60 s doubled per limited answer in a row, at most 15 min. Nothing retries: the caller gets the
 # error, and the next call before that time does not run. A call that succeeds clears the count.
 # A call that does not run (budget or backoff) exits 76 and prints "GitHub calls wait: <why>" on stderr.
-# gh's stdout and stderr pass through unchanged; callers keep stderr in their stored error
+# gh's stdout and stderr pass through, stdout without gh's "hint:" block (gh_out_clean); callers keep stderr in their stored error
 # (gh_read below), never in /dev/null.
 # bash 3.2 (macOS), Linux and WSL.
 
@@ -211,6 +211,31 @@ gh_call_log() {
     printf '%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$caller" "$args" >>"$(gh_state_dir)/calls.log" 2>/dev/null || true
 }
 
+# gh_out_clean FILE: gh's stdout without the text block gh adds after the answer ("hint: ... gh
+# event listen ...": no setting turns it off), so a caller's JSON (or --jq value) parses. The block
+# goes from its "hint:" line to the end, with the blank lines before it. Then stdout that starts as
+# JSON but still does not parse whole keeps only the JSON values before the text after them.
+gh_out_clean() {
+    local c j
+    if grep -q 'gh event listen' "$1" 2>/dev/null; then
+        awk '{ l[NR] = $0 }
+            END {
+                cut = NR + 1
+                for (i = 1; i <= NR && cut > NR; i++) if (l[i] ~ /^[ \t]*[Hh]int:/)
+                    for (k = i; k <= NR; k++) if (index(l[k], "gh event listen")) { cut = i; break }
+                e = cut - 1
+                if (cut <= NR) while (e > 0 && l[e] ~ /^[ \t\r]*$/) e--
+                for (i = 1; i <= e; i++) print l[i]
+            }' "$1" >"$1.c" 2>/dev/null && mv "$1.c" "$1"
+    fi
+    c="$(tr -d ' \t\r\n' <"$1" 2>/dev/null | head -c 1)"
+    case "$c" in '{' | '[') ;; *) return 0 ;; esac
+    command -v jq >/dev/null 2>&1 || return 0
+    ! jq empty "$1" >/dev/null 2>&1 || return 0
+    j="$(jq -c . "$1" 2>/dev/null)"
+    [ -z "$j" ] || printf '%s\n' "$j" >"$1"
+}
+
 # gh_call ARGS...: gh ARGS through the guard, the budget and the backoff (see above)
 gh_call() {
     local why of ef rc
@@ -235,6 +260,7 @@ gh_call() {
     fi
     "${GRAPH_GH:-gh}" "$@" >"$of" 2>"$ef"
     rc=$?
+    gh_out_clean "$of"
     cat "$of"
     cat "$ef" >&2
     gh_after "$rc" "$of" "$ef"

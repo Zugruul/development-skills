@@ -24,8 +24,14 @@
 #                      exceeded", exit 1 (its content, when a number, is the retry-after header)
 #   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
 #                      equals it, else 200 with that ETag
+#   $GH_STUB_DIR/gh-hint  printed on stdout after every answer, as gh adds its "hint: ... gh event listen" block
 set -u
 d="${GH_STUB_DIR:?GH_STUB_DIR is not set}"
+if [ -f "$d/gh-hint" ] && [ -z "${GH_STUB_HINTED:-}" ]; then
+    GH_STUB_HINTED=1 "$0" "$@"; rc=$?
+    cat "$d/gh-hint"
+    exit "$rc"
+fi
 printf '%s\n' "$*" >>"$d/gh.log"
 [ -f "$d/gh-fail" ] && exit 1
 if [ "${1:-} ${2:-}" = "api -i" ]; then
