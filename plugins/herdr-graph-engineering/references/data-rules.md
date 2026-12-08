@@ -2,8 +2,8 @@
 
 The data rules of a computer say which agent profiles may handle protected data, and which sources and vendors hold it. A source is where an ingest (intake) lane reads items, for example ClickUp or Jira. A vendor is a system a monitor or an agent reads, for example Datadog or Sentry.
 
-- Script: `scripts/data-rules.sh`. Tests: `tests/section-datarules.sh`.
-- This release is phase 1: **read only**. The script reads the rule file and prints its state. It never writes the file. Setup with the typed confirmation, the block before setup and the tool guard come in later phases (see "Phases").
+- Script: `scripts/data-rules.sh`. Skill: `skills/data-rules/SKILL.md`. Tests: `tests/section-datarules.sh`, `section-datarulessetup.sh`, `section-datarulesblock.sh`, `section-datarulesguard.sh`, `section-datarulesstart.sh`.
+- This release is phase 2: the setup with the typed line, weakening changes, `mark` and `declare`, the block of ingest lanes and outside reads before setup, the state at the orchestrator's start, and the first rules of the tool guard. Agent profiles at agent start, ingest marks, monitor marks and the other guards come in later phases (see "Phases").
 - The tags are `phi`, `pii` and `baa`. `baa` means: only an agent covered by a Business Associate Agreement may read it.
 
 ## The rule file
@@ -89,8 +89,8 @@ The script ships a fixed list, `BUILTIN_VENDORS`. A user never edits it. A chang
 
 | Name | hosts | mcp | commands |
 | --- | --- | --- | --- |
-| datadog | `datadoghq.com`, `datadoghq.eu`, `ddog-gov.com` | `datadog` | `datadog-ci`, `dog` |
-| sentry | `sentry.io` | `sentry` | `sentry-cli` |
+| datadog | `datadoghq.com`, `datadoghq.eu`, `ddog-gov.com` | `datadog` | `datadog-ci`, `dog`, `@datadog/datadog-ci` |
+| sentry | `sentry.io` | `sentry` | `sentry-cli`, `@sentry/cli` |
 | clickup | `api.clickup.com`, `app.clickup.com` | `clickup` | none |
 | jira | `atlassian.net`, `atlassian.com` | `atlassian`, `jira` | `jira`, `acli` |
 
@@ -101,17 +101,109 @@ In `missing` and `unconfirmed`, each entry counts as a marked source and a marke
 `confirmed.hash` is `sha256:` and the hex SHA-256 of the canonical content: the file as JSON, without the `confirmed` block, with sorted keys, on one line, with its newline (`yq -o=json . FILE | jq -S -c 'del(.confirmed)'`). Each `status` and `check` compares it.
 
 - The hash detects a hand edit that did not compute the hash again: that edit gives `unconfirmed`.
-- The hash has no secret. A process of the same user can compute it again and write it, so the hash is no barrier against an agent. No command of the script prints it: only the setup of phase 2 writes it, after the typed line.
-- The barrier is the tool guard of phase 2: it denies every session a write to the rule file.
+- The hash has no secret. A process of the same user can compute it again and write it, so the hash is no barrier against an agent. No command of the script prints it: only a confirmed change (setup, mark, declare) writes it.
+- The barrier is the tool guard: it denies every session a write to the rule file.
 
 ### Declarations are keyed by content
 
 A declaration lets data out: a command source that reads no marked system, a probe that reaches no vendor, or the numbers a marked vendor may show. Each entry holds the SHA-256 of the command or read that the user confirmed:
 
-- `declared.sources.<lane>` and `declared.probes.<lane>/<probe>`: `reads` (`none` or a marked name) and `cmd_sha256`.
+- `declared.sources.<lane>` and `declared.probes.<lane>/<probe>`: `reads` (`none` or a marked name) and `cmd_sha256`. `declare` refuses `--reads` with a name that has no mark (`NOT MARKED`, exit 2): such an entry lets data out like `none`, so use `--reads none`.
 - `declared.releases.<lane>/<feeder>`: `vendor`, `labels` and `read_sha256`.
 
 An entry applies only when the current command or read has the same hash. A new lane or probe with an old name and another command gets no old declaration: `UNDECLARED SOURCE`, `UNDECLARED PROBE` or `UNDECLARED RELEASE`, exit 6. An entry with no hash never applies, and `status` prints a `WARNING` for it. `data-rules.sh hash --read TEXT` prints the hash of a command. No declaration applies in `missing` or `unconfirmed`.
+
+## Setup, in a terminal
+
+`data-rules.sh setup` (or the skill `/herdr-graph-engineering:data-rules`, which gives the command) is a dialog. It runs only when its stdin is a terminal: a Herdr popup pane, or the user's own terminal. The typed text goes straight to the script, with no model between. With no terminal it prints `NOT A TERMINAL` and saves nothing (exit 6). The tool guard also denies an agent's setup. The script cannot tell a pty that an agent starts (`script`, `expect`, `unbuffer`) from the user's terminal, so the tool guard is the barrier there: it denies every shell call that runs `data-rules` under a pty wrapper, and every `setup` call (next sections). A spelling with no literal name `data-rules` is not seen (see "Limits" under "The tool guard").
+
+```
+Data rules for this computer.
+This setting is for this computer only. It is not in any repository.
+
+Do you handle PHI or PII, or must some tasks use a specific agent because of a BAA?
+Type yes or no: no
+
+You answered: no. No agent on this computer may handle PHI or PII.
+To confirm, type: none
+> none
+Saved. Data rules: none.
+```
+
+The answer yes lists the profiles found on this computer (`profiles --detect`) and the file's other profiles, numbered. `add` adds one that is not in the list (name, kind, the environment that selects it, the value its verify check compares). The user types the numbers of the profiles that may handle protected data, then the tags (`phi`, `pii`, `baa` or `all`). The dialog prints a summary and the line to type, for example `I confirm: claude-enterprise and opencode-amazon-bedrock may handle phi, pii and baa data.`. Then it asks for the marked sources (clickup, jira, github, other) and vendors (datadog, sentry, other); a built-in vendor gets its `hosts`, `mcp` and `commands`. The marks get the same tags.
+
+- A wrong typed line saves nothing: `The text is not the same. Nothing is saved. Try again.`
+- The profiles are saved right after the typed line, before the mark questions. If the input ends during those questions, setup prints `No input. The profiles are saved; no source or vendor is marked by this setup. Run data-rules.sh mark to mark them.` (exit 6). Before the typed line, the end of the input saves nothing.
+- The file is written with mode 600, in a folder with mode 700, with `confirmed` (`at`, `via: terminal`, `words`, `hash`). After the write the script reads the file back: it must have the state it wrote.
+- Setup keeps the file's marks (they only add) and its profiles. It keeps the declarations only of confirmed rules: a declaration in a file that is `missing` or `unconfirmed` is not confirmed by this dialog, so it is dropped.
+- A profile entry holds no key. Keys come only from the environment of the client.
+
+## Weakening changes
+
+A change of confirmed rules is **weakening** when it is one of these (`data-rules.sh weakening --new JSON` lists them):
+
+- a change of `answer`, or `orchestrator` from `strict` to `blind`;
+- a new tag in a profile's `may_handle` (a new allowed profile too);
+- a change of `kind`, `env`, `args` or `verify` of a profile that may handle a tag;
+- a mark removed, a tag removed from a mark, or a `match` entry removed from a vendor;
+- a `declared.sources` or `declared.probes` entry that reads `none` or a system with no mark (new, or with a new command), or that reads a system with fewer tags than before;
+- a new `declared.releases` entry, a new label in it, or a change of its `vendor` or read.
+
+Every change of rules that are not confirmed (`missing`, `unconfirmed`) counts as weakening.
+
+`mark` and `declare` change confirmed rules (in `missing` or `unconfirmed` they print `NOT CONFIRMED` and exit 3: run the setup first). A weakening change prints `WEAKENING <change>` lines and needs the typed line in a terminal, for example `I confirm: remove the mark of vendor datadog.` or `I confirm: ingest-notes reads none.`. A stricter change (a new mark, a profile with fewer tags, a declaration that reads a marked system) needs no typed line in a terminal.
+
+### Changes from a chat (`--words`)
+
+With no terminal, a stricter change needs `--words "<the user's words>"`. The script records them with `via: chat`.
+
+- A weakening change with `--words` is refused: `WEAKENING ...`, exit 6, nothing saved.
+- With no terminal and no `--words`: `NO WORDS`, exit 6.
+- While AFK is on in any session of this user: `AFK`, exit 6. The change waits for the user.
+- `setup --words` is refused: the setup runs only in a terminal.
+
+## The block before setup
+
+In state `missing` and `unconfirmed`:
+
+- **Ingest lanes.** `ingest.sh new`, `fetch` and `start` print `DATA RULES NOT SET (state S)` and exit 6. The engine's `tick` writes `WAIT <lane> data rules not set (state S)` and fetches and starts nothing.
+- **Monitor reads and feeders.** Each probe (`monitor.sh probe`), each `cmd` target and each feeder asks `data-rules.sh check --reach READ` before it reads. It is refused for an `mcp:` read; an `http:` or `page:` read of a host that is not this computer (`localhost`, `127.x.x.x`, `::1`); and a `cmd:` read whose command word (see "The command word" below) is a command of a built-in vendor, or whose text holds a vendor host or a URL of an outside host. `file:`, `lane:`, `pr:`, `panel:` and `graph:` reads run.
+- **Agent calls.** The tool guard denies every session the built-in vendors (next section).
+
+In state `none` and `protected` these reads run. Phase 5 matches monitor reads to the marked vendors.
+
+### The command word
+
+`check --reach` and the tool guard (rule 4) match a marked command by the command word of each part of the text. The parts are split at `|`, `;`, `&`, a new line, `$(`, a backtick and brackets. In each part, these words before the command word are skipped:
+
+- env assignments (`FOO=1`);
+- wrappers, also with a folder (`/usr/bin/env`, `/bin/bash -lc`): `sudo`, `doas`, `env`, `command`, `builtin`, `exec`, `time`, `nohup`, `nice`, `xargs`, `timeout`, `watch`, `stdbuf`, `unbuffer`, `script`, `flock`, `ionice`, `chrt`, `caffeinate`, `eval`, `su`, `setsid`, `taskset`, `strace`, `ltrace`, `parallel`, `busybox`, `corepack`, `chronic`, `unshare`, `firejail`, `dotenv`, the shells `bash`, `sh`, `zsh`, `dash` and `ksh` (so `bash -c 'jira ...'` and Codex's `["bash", "-lc", "..."]` match the command they run), the package runners `npx`, `pnpx`, `uvx`, `npm`, `pnpm`, `yarn`, `bunx` and `dlx`, and a runner with its subcommand: `uv run`, `pipx run`, `bun x`, `bun run`, `op run`, `doppler run`, `mise exec`, `asdf exec`, `poetry run`, `pdm run`, `hatch run`, `pixi run`, `devbox run`, `bundle exec`, `direnv exec <dir>` and `aws-vault exec <profile>`;
+- options, and the value of an option that takes one (`sudo -u bob`, `timeout -s KILL`, `nice -n 5`, `bash -o pipefail`, `npx -p pkg`, `doppler run -p proj`, `uv run --with x`, `pipx run --spec x`); a runner's options count before and after its subcommand (`poetry -C dir run`, `hatch -e x run`, `uv --directory d run`);
+- after a wrapper or a runner, the words up to its first `--`: the word after `--` is a command word too (`doppler run --any-option v -- sentry-cli`), and the guard matches both readings. It reads the words of a part once, left to right, so the work grows with the number of words, also for many `nice --` pairs;
+- a number or a duration after a wrapper (`timeout 10`, `chrt 5`), the mask of `taskset`, the lock file of `flock`, and the user of `su` before `-c` (`su -l bob -c ...`).
+
+The command word is then compared without its folder (`/usr/local/bin/sentry-cli`). A scoped package keeps its scope and loses its version (`@sentry/cli@2` is `@sentry/cli`). A vendor name that is only an argument does not match: `echo jira` and `ps aux | grep jira` run. A wrapper or a runner that is not in this list is not seen: its own name is the command word (`foo-runner sentry-cli` runs).
+
+## The tool guard
+
+`data-rules.sh guard [--client claude|codex|opencode]` reads the hook JSON of one tool call on stdin (`tool_name`, `tool_input`). It denies with exit 2 and `DENIED by data rules: <why>` on stderr; else it exits 0 and prints nothing. It runs in every session of every client where the plugin is installed, also outside Herdr.
+
+| Rule | It denies |
+| --- | --- |
+| 3 | an MCP tool of a marked vendor: `mcp__<server>__<tool>` (Claude Code, Codex), `<server>_<tool>` (OpenCode), when a word of the server is one of the vendor's `mcp` names (`mcp__claude_ai_Atlassian__getJiraIssue` matches `atlassian`) |
+| 4 | a shell call (`Bash`, Codex `shell`) whose text holds a marked host, or whose command word is a marked command (see "The command word"); a web call (`WebFetch`, `WebSearch`, OpenCode `webfetch`) whose input holds a marked host |
+| 5 | a write to the rule file: a write tool (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch`, OpenCode `write`) whose target path is named `data-rules.yaml` or resolves to the rule file, in any case (a disk that ignores case, as on macOS and Windows drives, takes `DATA-RULES.yaml` for the rule file), also as a Windows path with backslashes (`C:\Users\me\.config\herdr-graph\data-rules.yaml`) and in the name forms Win32 opens as the same file (a trailing dot or space, `::$DATA`) (its `file_path`, `filePath`, `path` or `notebook_path`, and a patch's `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines; the text it writes does not count), or a shell call whose text names `data-rules.yaml` (a read or a `grep` too: use the client's own read and search tools for those); and a shell call that names `data-rules` (`.sh` optional), read with its quotes and backslashes removed: every such call under a pty wrapper (`script`, `expect`, `unbuffer`, `socat ... pty`, a Python `pty`), the word `setup` anywhere after it, and `mark` or `declare` anywhere after it unless their own part of the call (split at `|`, `;`, `&` and `$(`) holds `--words` after `data-rules` |
+
+- The marks it checks: in `none` and `protected` the confirmed marks; in `missing` and `unconfirmed` every built-in vendor with every tag, plus the file's marks. A marked source whose first part is a built-in name (`jira/acme`) marks that built-in vendor's hosts, MCP servers and commands: a call cannot tell instances apart.
+- What the session may reach: a call passes only when the session's profile covers every tag of the vendor. The session's profile is `HERDR_GRAPH_PROFILE`, and it counts only in state `protected`, for a profile with a known verify check, when the file `HERDR_GRAPH_VERIFY_FILE` holds `{"result": "VERIFIED", "profile": "<the same name>"}`. The started agent writes that file in its own verify check (phase 3). Until then no session covers a tag, so every marked vendor is denied.
+- The message names the session's profile, the vendor and the tags: `DENIED by data rules: this session runs on no verified profile. It may not reach datadog data (phi, pii and baa). ...`
+- Input that is not JSON is denied. A call the guard cannot read in 8 s (each of its two parses, under `timeout` or `gtimeout` when one is on the PATH) is denied: a hook that runs past the client's limit (20 s) lets the call run. With no `jq` or `yq`, a call that may reach a vendor or the rule file is denied.
+- Hooks: Claude Code and Codex run it as a `PreToolUse` hook (`hooks/hooks.json`, matcher `Bash|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__.*|shell|exec_command|local_shell|unified_exec|apply_patch|web_search`). Codex runs it only after the user trusts the hooks. OpenCode runs it in `tool.execute.before` (`opencode/herdr-graph.js`), which throws to stop the tool.
+- Limits: the guard is a hook, not a wall of the operating system. A script an agent writes and runs can still reach a vendor. The same holds for the typed line: a pty that an agent starts looks like a terminal to `data-rules.sh`, so the guard's pty and `setup` rules are what stop an agent from typing it; a spelling of the call that does not hold the literal name `data-rules` (a script the agent writes first, a link, a name built by `printf`) is not seen, also in one call. A pty wrapper (`script`, `expect`, `unbuffer`, `socat`, a Python `pty`) with a variable, a command substitution or `eval` is denied, because the guard cannot read the name in it. The pty wrapper counts behind every word that "The command word" skips (`timeout 60 script`, `sudo -u me script`, `bash -c "script ..."`, `{ script ...; }`, `then script`). What remains is a pty wrapper with no expansion that runs a link or a script by another name. A vendor command behind a wrapper or a runner that is not in "The command word", with no `--` before the command, is not matched. A vendor reached through a proxy host or a renamed MCP server is not matched: add the name to its `match`. It reads the rule file of the session's own environment (`XDG_CONFIG_HOME`, else `HOME`): a client started with another one reads another file. Phase 3 starts lane agents with the engine's.
+
+## The state at the orchestrator's start
+
+`start.sh` and the orchestrator's SessionStart hook run `data-rules.sh needs --session S`. It prints `DATA RULES <state>`. In `missing` and `unconfirmed` the line also says what to do, for example `DATA RULES missing: Set the data rules for this computer. Run: /herdr-graph-engineering:data-rules`, and it adds one NEEDS YOU item, `Set the data rules`, with the skill as its prompt (once). When the rules are set, the item goes.
 
 ## Commands
 
@@ -122,6 +214,14 @@ data-rules.sh check --profile P --tags T
 data-rules.sh check --source NAME | --vendor NAME
 data-rules.sh check --declared sources|probes|releases --key K --read TEXT
 data-rules.sh hash --read TEXT
+data-rules.sh check --reach READ
+data-rules.sh setup
+data-rules.sh mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W]
+data-rules.sh declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W]
+data-rules.sh declare --release M/F --vendor V --labels a,b --read TEXT [--words W]
+data-rules.sh weakening --new JSON
+data-rules.sh guard [--client claude|codex|opencode]
+data-rules.sh needs --session S
 ```
 
 | Command | Prints | Exit |
@@ -134,6 +234,13 @@ data-rules.sh hash --read TEXT
 | `check --vendor NAME` | `MARK vendor NAME <tags or none>`. A name adds the marks of every name it is under, as for `--source` | 0, or 2 for a bad `NAME`, as for `--source` |
 | `check --declared KIND --key K --read TEXT` | `DECLARED ...` or `UNDECLARED SOURCE/PROBE/RELEASE K: <reason>` | 0 declared, 6 undeclared |
 | `hash --read TEXT` | the hex SHA-256 of `TEXT`. `hash` with no `--read` is a usage error: no command prints the file hash | 0, or 2 with no `--read` |
+| `check --reach READ` | `REACH ALLOWED READ: ...` or `REACH DENIED READ: <why>. Set the data rules first: ...` (section "The block before setup") | 0 allowed, 6 denied |
+| `setup` | the dialog (section "Setup, in a terminal") | 0 saved, 6 nothing saved (`NOT A TERMINAL`, a wrong typed line, the end of the input) |
+| `mark` | adds a mark (union of tags; a built-in vendor gets its match), or removes one (`--remove`, weakening). `Saved.`, or `NO MARK` when there is none to remove | 0, 2 usage, 3 `NOT CONFIRMED`, 6 nothing saved |
+| `declare` | a declaration with the SHA-256 of `--cmd` or `--read`. `reads none` and a release are weakening | 0, 2 usage, 3 `NOT CONFIRMED`, 6 nothing saved |
+| `weakening --new JSON` | one line per weakening change from the confirmed rules to JSON; nothing when there is none | 0, 2 usage |
+| `guard` | nothing, or `DENIED by data rules: ...` on stderr (section "The tool guard") | 0 allowed, 2 denied |
+| `needs --session S` | `DATA RULES <state>[: what to do]`; the NEEDS YOU item (section "The state at the orchestrator's start") | 0 |
 
 `check` answers one question per call. A flag given twice, the flags of two questions (`--profile`/`--tags`, `--source`, `--vendor`, `--declared`/`--key`/`--read`), or `--tags`, `--key` or `--read` without its question, exits 2 and prints no `ALLOWED`, `MARK` or `DECLARED` line.
 
@@ -167,12 +274,12 @@ PROFILE opencode-amazon-bedrock | opencode | provider Amazon Bedrock | logged in
 
 The plan builds the data rules in small pull requests:
 
-1. **Rule file and status (read only).** This release: `status`, `profiles --detect`, `check`, `hash --read`, the four states, the content hash, the built-in list, declarations keyed by content.
-2. **Setup with the typed confirmation.** `setup` (a terminal dialog, typed line), weakening changes, `declare` (it writes `cmd_sha256` or `read_sha256` of the command it declares), the skill, the state at orchestrator start, the block of ingest lanes and outside-vendor reads before setup, and the first rules of the tool guard.
+1. **Rule file and status (read only).** Released: `status`, `profiles --detect`, `check`, `hash --read`, the four states, the content hash, the built-in list, declarations keyed by content.
+2. **Setup with the typed confirmation.** This release: `setup` (a terminal dialog, typed line), weakening changes, `declare` (it writes `cmd_sha256` or `read_sha256` of the command it declares), the skill, the state at orchestrator start, the block of ingest lanes and outside-vendor reads before setup, and the first rules of the tool guard.
 3. **Profiles at agent start.** `kind.sh --data`, the started agent verifies its own profile.
 4. **Ingest marks.** Marked sources, the `protected/` folder, no item title outside it.
 5. **Monitor marks.** Vendor match in probes and feeders, numbers releases with fixed labels.
 6. **Tool guard and leak guards.**
 7. **(Later) repository marks**, which can only add.
 
-The rule file follows `XDG_CONFIG_HOME`, and `HOME` when `XDG_CONFIG_HOME` is not set. So the engine (phase 3) starts agents with the engine's own `XDG_CONFIG_HOME` and `HOME`, and the tool guard (phase 2) reads the rule file of the engine's `XDG_CONFIG_HOME` and `HOME`, not the one of the calling process.
+The rule file follows `XDG_CONFIG_HOME`, and `HOME` when `XDG_CONFIG_HOME` is not set. The tool guard reads the rule file of the session's own environment. So the engine (phase 3) starts agents with the engine's own `XDG_CONFIG_HOME` and `HOME`: then every lane agent's guard reads the engine's rule file.

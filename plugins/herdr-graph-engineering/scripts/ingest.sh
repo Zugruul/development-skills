@@ -251,6 +251,7 @@ check_set() { # KEY VALUE: dies on a bad one
 do_new() {
     local p kv k v s d lname root ldir clash
     [ -n "$source" ] && [ -n "$command" ] || usage "ingest.sh new --source SLUG --command CMD [--instance SLUG] [--scope TEXT] [--query Q] [--preset NAME] [--lane NAME] [--set KEY=VALUE]..."
+    rules_set || die "DATA RULES NOT SET (state $RULES_STATE): $RULES_WHY" 6
     p="$(ingest_slug_problem "$source")"; [ -z "$p" ] || die "BAD SLUG $source: $p" 2
     [ -n "$instance" ] || instance="$(ingest_slug "$scope")"
     [ -n "$instance" ] || die "no instance: give --instance, or --scope to derive it from" 2
@@ -704,10 +705,22 @@ proposal_read() {
     return 0
 }
 
+# rules_set: 0 when the data rules are set (none or protected). An ingest lane reads an outside system:
+# while the rules are missing or unconfirmed, no lane is made, no fetch runs and no item starts.
+# Sets RULES_STATE.
+rules_set() {
+    RULES_STATE="$(bash "$HERE/data-rules.sh" status --json 2>/dev/null | jq -r '.state // "missing"' 2>/dev/null)"
+    case "$RULES_STATE" in none | protected) return 0 ;; esac
+    RULES_STATE="${RULES_STATE:-missing}"
+    return 1
+}
+RULES_WHY="no ingest lane reads its source until the data rules of this computer are set. Set the data rules first: /herdr-graph-engineering:data-rules"
+
 # --- commands --------------------------------------------------------------------------------
 
 do_fetch() {
     [ -n "$lane" ] || usage "ingest.sh fetch --lane L"
+    rules_set || die "DATA RULES NOT SET (state $RULES_STATE): $RULES_WHY" 6
     ing_open "$lane"; NOW="$(ingest_now)"
     lock_in "$(ingest_root "$repo")"
     [ -f "$IDIR/status.json" ] || write_status
@@ -728,6 +741,7 @@ do_tick() {
     [ -f "$IDIR/status.json" ] || write_status
     reconcile
     if [ "$LSTATE" != monitoring ]; then write_status; printf 'WAIT %s stopped (%s)\n' "$lane" "$LSTATE"; return 0; fi
+    if ! rules_set; then write_status; printf 'WAIT %s data rules not set (state %s): %s\n' "$lane" "$RULES_STATE" "$RULES_WHY"; return 0; fi
     drop_claimed
     # the answered proposal
     if proposal_read; then
@@ -792,6 +806,7 @@ do_tick() {
 do_start() {
     local it ow
     [ -n "$lane" ] || usage "ingest.sh start --lane L [--item ID]"
+    rules_set || die "DATA RULES NOT SET (state $RULES_STATE): $RULES_WHY" 6
     ing_open "$lane"; NOW="$(ingest_now)"
     [ "$LSTATE" = monitoring ] || die "STOPPED: lane $lane is $LSTATE" 6
     lock_in "$(ingest_root "$repo")"

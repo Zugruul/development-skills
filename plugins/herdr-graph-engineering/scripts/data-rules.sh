@@ -2,8 +2,10 @@
 # shellcheck source-path=SCRIPTDIR
 # shellcheck disable=SC2016  # single quotes: jq programs
 # data-rules.sh -- the data rules of this computer: which agent profiles may handle PHI, PII or
-# BAA-only data, and which sources and vendors hold it (references/data-rules.md). Read only: this
-# release never writes the rule file (setup and the typed confirmation come in a later phase).
+# BAA-only data, and which sources and vendors hold it (references/data-rules.md). It writes the rule file only through
+# setup (a terminal dialog with a typed line), mark and declare: each weakening change needs the
+# typed line in a terminal; a stricter one needs no typed line, or the user's --words with no
+# terminal (recorded via chat, never under AFK).
 # Usage:
 #   data-rules.sh status [--json]
 #       the state of this computer's rules: missing | unconfirmed | none | protected, the file, the
@@ -27,22 +29,54 @@
 #       RELEASE K: <reason> (exit 6)
 #   data-rules.sh hash --read TEXT
 #       the hex sha256 of TEXT, as a declaration stores it. No command prints the hash of the rule
-#       file: confirmed.hash is written only by the setup of a later phase (dr_content_hash).
+#       file: confirmed.hash is written only after a confirmed change (dr_write).
+#   data-rules.sh setup
+#       the dialog, in a terminal only (NOT A TERMINAL, 6 elsewhere): the answer no, confirmed by
+#       typing none; or yes: the allowed profiles and their tags, confirmed by a typed line, then the
+#       marked sources and vendors
+#   data-rules.sh mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W]
+#       adds a mark (stricter), or removes one (weakening: the typed line in a terminal)
+#   data-rules.sh declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W]
+#   data-rules.sh declare --release M/F --vendor V --labels a,b --read TEXT [--words W]
+#       a declaration keyed by the hash of CMD or TEXT; reads none and a release are weakening
+#   data-rules.sh weakening --new JSON
+#       the weakening changes from the confirmed rules to JSON, one line each (none: no line)
+#   data-rules.sh check --reach READ
+#       REACH ALLOWED|DENIED READ: ... for a monitor read (cmd:, http:, mcp:, page:, ...): while the rules
+#       are missing or unconfirmed, a read of an outside system is denied (exit 6)
+#   data-rules.sh needs --session S
+#       DATA RULES <state>[: what to do]: the line start.sh and the SessionStart hook print; in state
+#       missing or unconfirmed one NEEDS YOU item "Set the data rules" (once), removed once they are set
+#   data-rules.sh guard [--client claude|codex|opencode]
+#       the tool guard of every session: the hook JSON on stdin ({tool_name, tool_input}). Exit 2 with
+#       DENIED by data rules: ... on stderr for an MCP tool, a shell call or a web call that reaches a
+#       marked vendor the session's verified profile does not cover, and for a write to the rule file;
+#       else exit 0 and no output
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
 # XDG_CONFIG_HOME is not set, as for the other user files of the plugin; there is no other path and
 # no other variable. A client started with another XDG_CONFIG_HOME, or another HOME, reads another
 # rule file.
-# Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles), 6 denied or
-# undeclared (check).
+# Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles, mark, declare), 6
+# denied or undeclared (check), or nothing saved (setup, mark, declare).
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
+# shellcheck source=src/afk.sh
+. "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S"
+# the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
+# vendor or the rule file (fail closed), and lets the others run
+if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
+    case "$(cat)" in *'"mcp__'* | *'"Bash"'* | *'"bash"'* | *'"shell"'* | *'"WebFetch"'* | *'"WebSearch"'* | *'"webfetch"'* | *'"websearch"'* | *data-rules.yaml*)
+        printf 'DENIED by data rules: the guard needs jq and yq, and one is missing. Install both: the plugin needs them.\n' >&2; exit 2 ;;
+    esac
+    exit 0
+fi
 require_tools jq yq
 
 # The tags a mark and a profile's may_handle use, in the order they print.
@@ -53,11 +87,117 @@ DR_CHECKS='["claude-auth","claude-bedrock","claude-vertex","codex-login","openco
 # BUILTIN_VENDORS: the systems the setup offers. While the rules are missing or unconfirmed, each one
 # counts as marked with every tag, as a source and as a vendor. Changed only by a plugin PR.
 BUILTIN_VENDORS='{
-  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog"]},
-  "sentry":  {"hosts": ["sentry.io"], "mcp": ["sentry"], "commands": ["sentry-cli"]},
+  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog", "@datadog/datadog-ci"]},
+  "sentry":  {"hosts": ["sentry.io"], "mcp": ["sentry"], "commands": ["sentry-cli", "@sentry/cli"]},
   "clickup": {"hosts": ["api.clickup.com", "app.clickup.com"], "mcp": ["clickup"], "commands": []},
   "jira":    {"hosts": ["atlassian.net", "atlassian.com"], "mcp": ["atlassian", "jira"], "commands": ["jira", "acli"]}
 }'
+
+# The jq functions that match a read or a tool call to the marked systems (check --reach, guard).
+#   table($s; $d; $b): {name: {tags, hosts, mcp, commands}} from the status JSON $s, the file $d and
+#     BUILTIN_VENDORS $b: each marked vendor with its match and the built-in match of its name; each
+#     marked source whose first part is a built-in name, with that built-in match (a source instance
+#     gives its tags to the whole slug: a call cannot tell instances apart).
+#   hits($t; $text): the names whose host is in TEXT, or whose command is the command word of a
+#     part of TEXT (after | ; & && || $( `, past the words readings() skips: references/data-rules.md,
+#     "The command word").
+#   mcphits($t; $tool): the names one of whose MCP server names is a word of the tool's server
+#     (mcp__<server>__<tool>, or <server>_<tool> and <server>.<tool> as OpenCode and Codex name them).
+#   urlhosts($text): the hosts of the http(s) URLs in TEXT. loopback: the host is this computer.
+DR_MATCH_LIB='
+def lst: if type == "array" then . else [] end;
+def table($s; $d; $b):
+  (reduce ((($s.marks.vendors // {}) | to_entries[] | select((.value | lst | length) > 0)
+            | .key as $n | {n: $n, tags: .value, m: (((($d // {}).marks.vendors // {})[$n] // {}).match // {}), bm: ($b[$n | split("/")[0]] // {})}),
+           (($s.marks.sources // {}) | to_entries[] | select((.value | lst | length) > 0)
+            | (.key | split("/")[0]) as $n | select($b[$n] != null) | {n: $n, tags: .value, m: {}, bm: $b[$n]}))
+     as $e ({}; .[$e.n] = {tags: (((.[$e.n].tags // []) + $e.tags) | unique),
+                           hosts: (((.[$e.n].hosts // []) + ($e.m.hosts | lst) + ($e.bm.hosts | lst)) | unique),
+                           mcp: (((.[$e.n].mcp // []) + ($e.m.mcp | lst) + ($e.bm.mcp | lst)) | unique),
+                           commands: (((.[$e.n].commands // []) + ($e.m.commands | lst) + ($e.bm.commands | lst)) | unique)}));
+def esc: gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
+def hosthit($text; $h): ($text | ascii_downcase) | test("(^|[^a-z0-9-])" + ($h | ascii_downcase | esc) + "($|[^a-z0-9-])");
+def wrappers: ["sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs", "then", "do", "else", "if", "while", "until", "!",
+  "bash", "sh", "zsh", "dash", "ksh", "timeout", "watch", "npx", "npm", "pnpm", "yarn", "bunx", "dlx", "stdbuf", "unbuffer", "script", "flock",
+  "ionice", "chrt", "caffeinate", "eval", "su", "setsid", "taskset", "strace", "ltrace", "parallel", "busybox", "pnpx", "uvx", "corepack",
+  "chronic", "unshare", "firejail", "dotenv"];
+def wrapopts: {sudo: ["-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-D"], doas: ["-u", "-C"], env: ["-u", "-C", "--unset", "--chdir"],
+  timeout: ["-s", "-k", "--signal", "--kill-after"], nice: ["-n", "--adjustment"], ionice: ["-c", "-n", "-p", "--class", "--classdata"],
+  xargs: ["-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"], bash: ["-o", "-O"], sh: ["-o"], zsh: ["-o"], dash: ["-o"], ksh: ["-o"],
+  npx: ["-p", "--package"], npm: ["-p", "--package"], flock: ["-w", "-E", "--timeout", "--conflict-exit-code"], watch: ["-n", "--interval"],
+  stdbuf: ["-i", "-o", "-e"], su: ["-s", "-g", "-G", "--shell", "--group"], su1: ["-s", "-g", "-G", "--shell", "--group"], exec: ["-a"],
+  taskset: ["-c", "--cpu-list", "-p", "--pid"], strace: ["-e", "-o", "-p", "-s", "-u", "-P", "-I", "-b", "-X", "-a", "-E"],
+  ltrace: ["-e", "-o", "-p", "-s", "-u", "-n", "-a", "-E"], parallel: ["-j", "-S", "--jobs"], dotenv: ["-e", "-c", "-v"],
+  unshare: ["-S", "-G", "--setuid", "--setgid", "-w", "--wd"], firejail: ["--profile"],
+  doppler: ["-p", "--project", "-c", "--config", "--token"], uv: ["--with", "--python", "-p", "--from", "--project", "--directory", "--package"],
+  pipx: ["--spec", "--python"], "aws-vault": ["-d", "--duration", "--region"], op: ["--env-file", "--account"],
+  mise: ["-C", "--cd", "-E", "--env"], poetry: ["-C", "--directory", "-P", "--project"], pdm: ["-p", "--project"], hatch: ["-e", "--env"],
+  pixi: ["-e", "--environment", "--manifest-path"], devbox: ["-c", "--config"], bundle: ["--gemfile"]};
+# a runner and its subcommand run the next word (uv run X), past the options of the runner and their values,
+# before and after the subcommand (poetry -C dir run X);
+# direnv and aws-vault take one more word
+def runners: {uv: ["run"], pipx: ["run"], bun: ["x", "run"], direnv: ["exec"], op: ["run"], doppler: ["run"], mise: ["exec", "x"],
+  asdf: ["exec"], "aws-vault": ["exec"], poetry: ["run"], pdm: ["run"], hatch: ["run"], pixi: ["run"], devbox: ["run"], bundle: ["exec"]};
+# the words before the command word: env assignments, wrappers (a shell with -c runs its argument),
+# also with a folder (/usr/bin/env), their options and the values of the options that take one, a
+# number or a duration after a wrapper (timeout 10, chrt 5), a taskset mask, the lock file of flock,
+# the user of su before -c, and a runner with its own options and its subcommand. After a wrapper or a runner, the words
+# after its first -- are a command too (doppler run --opt v -- X): the guard takes both readings, so it
+# denies more, never less.
+# readings($p): one pass over the words $p of a part, left to right. Each reading is a walker {c: the
+# context (the wrapper or runner before), s: the wrappers skipped, at: the index of its next word}.
+# Walkers at the same word in the same context go on as one (their s joined), and a new walker starts
+# after the first -- that follows a wrapper or a runner, so the work is linear in the words. Output:
+# [the command word or null, the wrappers skipped], once for each reading.
+def readings($p):
+  ($p | length) as $n
+  | ([range(0; $n) | select($p[.] == "-c" or ($p[.] | startswith("--command")))] | max // -1) as $lc
+  | def step($i):
+      $p[$i] as $w | ($w | sub("^.*/"; "")) as $b | .c as $c
+      | if ($c | startswith("rpre:")) then $c[5:] as $r
+          # before the subcommand of runner $r: its own options and their values, then the subcommand;
+          # another word makes the runner the command word
+          | if ($w | startswith("-")) then .at = $i + (if any((wrapopts[$r] // [])[]; . == $w) then 2 else 1 end)
+            elif any(runners[$r][]; . == $w) then {c: (if $r == "direnv" or $r == "aws-vault" then "pos:" + $r else $r end), s, at: ($i + 1), spawn: true}
+            else {done: .rw, s} end
+        elif ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .at = $i + 1
+        elif ($w | startswith("-")) then .at = $i + (if any((wrapopts[$c] // [])[]; . == $w) then 2 else 1 end)
+        elif $c == "su" and $lc > $i then .c = "su1" | .at = $i + 1
+        elif any(wrappers[]; . == $b) then {c: $b, s: (.s + [$b]), at: ($i + 1), spawn: true}
+        elif runners[$b] != null then {c: ("rpre:" + $b), s, at: ($i + 1), rw: $w}
+        elif ($c | startswith("pos:")) then .c = $c[4:] | .at = $i + 1
+        elif $c == "flock" then .c = "" | .at = $i + 1
+        elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .c = "" | .at = $i + 1
+        elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .at = $i + 1
+        else {done: $w, s} end;
+  reduce range(0; $n) as $i ({act: [{c: "", s: [], at: 0}], out: [], pend: false};
+      (if $p[$i] == "--" and .pend then .act += [{c: "", s: [], at: ($i + 1)}] | .pend = false else . end)
+      | [.act[] | select(.at == $i) | step($i)] as $r
+      | .act = ([.act[] | select(.at != $i)] + [$r[] | select(has("done") | not) | del(.spawn)]
+                | group_by([.c, .at, .rw]) | map(.[0] + {s: ([.[].s[]] | unique)}))
+      | .out += [$r[] | select(has("done")) | [.done, .s]]
+      | .pend = (.pend or any($r[]; .spawn == true)))
+  | (.out + [.act[] | [(if (.c | startswith("rpre:")) then .rw else null end), .s]]) | unique | .[];
+def cmdparts($text):
+  $text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
+  | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"'\\\\]+|[\"'"'"'\\\\]+$"; "")];
+def cmdwords($text):
+  [cmdparts($text) | readings(.)
+   | .[0] // empty | ascii_downcase | sub("^(?<p>@?[^@]+)@.*$"; "\(.p)") | if startswith("@") then . else sub("^.*/"; "") end];
+# a part runs a pty wrapper: one of the wrappers readings() skips, or its command word, is a pty wrapper,
+# or the command word is an interpreter and the part names a pty library
+def ptyhit($text): any(cmdparts($text) | . as $p | readings($p) | (.[1] + [(.[0] // "") | sub("^.*/"; "")]) as $ws
+  | any($ws[]; IN("script", "expect", "unbuffer", "empty", "zpty", "socat", "ptyexec"))
+    or (($ws[-1] | test("^(python[0-9.]*|perl|ruby|node)$")) and any($p[]; test("(^|[^A-Za-z0-9_-])(pty|pexpect|ptyprocess)($|[^A-Za-z0-9_-])"))); .);
+def hits($t; $text): cmdwords($text) as $w
+  | [$t | to_entries[] | select(any(.value.hosts[]; hosthit($text; .)) or any(.value.commands[]; . as $c | $w | index([$c | ascii_downcase]) != null)) | .key];
+def words: ascii_downcase | gsub("[^a-z0-9]+"; "_") | "_" + . + "_";
+def mcphits($t; $tool): ($tool | if test("^mcp__") then (split("__")[1] // "") else (split(".")[0] | split("_") | .[:-1] | join("_")) end) as $srv
+  | ($tool | if test("^mcp__") then $srv else (split(".")[0]) end | words) as $sw
+  | [$t | to_entries[] | select(any(.value.mcp[]; . as $m | $sw | contains($m | words))) | .key];
+def urlhosts($text): [$text | match("[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\s\"'"'"'@]*@)?(\\[[^\\]]*\\]|[^/?#:\\s\"'"'"']+)"; "g") | .captures[1].string | ascii_downcase] | unique;
+def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0\\.0\\.0\\.0)$");
+'
 
 dr_file() { printf '%s/herdr-graph/data-rules.yaml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
 # shellcheck disable=SC2088  # the ~ is printed as text, never expanded
@@ -238,7 +378,7 @@ cmd_check() {
         # answer to one question would drop the other with no word)
         case "$1" in
             --profile | --tags) mode=profile ;; --source) mode=source ;; --vendor) mode=vendor ;;
-            --declared | --key | --read) mode=declared ;; *) usage "$USAGE" ;;
+            --declared | --key | --read) mode=declared ;; --reach) mode=reach ;; *) usage "$USAGE" ;;
         esac
         case "$seen" in *" $1 "*) usage "$USAGE (one question per check: $1 is given twice)" ;; esac
         seen="$seen$1 "
@@ -251,15 +391,36 @@ cmd_check() {
             --declared) need_value "$1" $#; dkind="$2"; shift 2 ;;
             --key) need_value "$1" $#; key="$2"; shift 2 ;;
             --read) need_value "$1" $#; read="$2"; readset=1; shift 2 ;;
+            --reach) need_value "$1" $#; read="$2"; shift 2 ;;
             *) usage "$USAGE" ;;
         esac
     done
-    case "$modes" in " " | " profile " | " source " | " vendor " | " declared ") ;;
-        *) usage "$USAGE (one question per check: --profile/--tags, --source, --vendor or --declared/--key/--read)" ;; esac
+    case "$modes" in " " | " profile " | " source " | " vendor " | " declared " | " reach ") ;;
+        *) usage "$USAGE (one question per check: --profile/--tags, --source, --vendor, --declared/--key/--read or --reach)" ;; esac
     case "$seen" in *" --tags "*) case "$seen" in *" --profile "*) ;; *) usage "$USAGE" ;; esac ;; esac
     case "$modes" in " declared ") case "$seen" in *" --declared "*) ;; *) usage "$USAGE" ;; esac ;; esac
     dr_load
     j="$(dr_status_json)" || die "could not build the status" 1
+    if [ "$modes" = " reach " ]; then
+        [ -n "$read" ] || usage "$USAGE"
+        jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --arg r "$read" "$DR_MATCH_LIB"'
+            ($r | sub("^\\s+"; "")) as $r
+            | ($r | capture("^(?<k>[a-z]+):\\s*(?<a>.*)$") // {k: "", a: $r}) as $p
+            | if $s.state == "none" or $s.state == "protected" then "REACH ALLOWED \($r): the data rules are set (state \($s.state))"
+              else table($s; $d; $b) as $t
+                | (if $p.k == "mcp" then ["an MCP read reaches an outside system"]
+                   elif $p.k == "http" or $p.k == "page" then [urlhosts($p.a)[] | select(loopback | not) | "it reaches the outside host \(.)"]
+                   elif $p.k == "cmd" then
+                     ([hits($t; $p.a)[] | "it reaches \(.)"]
+                      + [urlhosts($p.a)[] | select(loopback | not) | "it reaches the outside host \(.)"])
+                   elif ($p.k | IN("file", "lane", "pr", "panel", "graph")) then []
+                   else ["an unknown read kind"] end) as $why
+                | if ($why | length) == 0 then "REACH ALLOWED \($r): it reads no outside system"
+                  else "REACH DENIED \($r): the data rules are not set (state \($s.state)) and \($why | unique | join("; ")). Set the data rules first: /herdr-graph-engineering:data-rules" end
+              end' |
+            { IFS= read -r line; printf '%s\n' "$line"; case "$line" in "REACH ALLOWED"*) ;; *) (exit 6) ;; esac; }
+        return
+    fi
     if [ "$modes" = " profile " ]; then
         [ -n "$profile" ] && [ "$tagsset" = 1 ] || usage "$USAGE"
         tags="$(dr_parse_tags "$tags")" || exit 2
@@ -327,10 +488,14 @@ elif (.apiProvider // "firstParty") != "firstParty" then "provider \(.apiProvide
 else ([(.orgName // .organizationName // null), (.subscriptionType // null | if . then "(\(.))" else null end)] | map(select(.)) | join(" ")) as $o
   | ([(if $o == "" then "logged in (\(.authMethod // "unknown"))" else $o end), (.email // empty)] | join(", ")) end'
 
-dr_claude_account() { # env assignments... -> the account text of that Claude login
-    local out
-    out="$(env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX "$@" claude auth status --json 2>/dev/null </dev/null)"
-    jq -r "$DR_CLAUDE_ACCOUNT_JQ" <<<"$out" 2>/dev/null | head -1 | grep . || echo "status unknown"
+dr_claude_json() { # env assignments... -> the `claude auth status --json` answer of that Claude login
+    env -u CLAUDE_CONFIG_DIR -u CLAUDE_CODE_USE_BEDROCK -u CLAUDE_CODE_USE_VERTEX "$@" claude auth status --json 2>/dev/null </dev/null
+}
+dr_claude_account() { # auth status JSON -> the account text of that Claude login
+    jq -r "$DR_CLAUDE_ACCOUNT_JQ" <<<"$1" 2>/dev/null | head -1 | grep . || echo "status unknown"
+}
+dr_claude_org() { # auth status JSON -> its organization id, "" when it shows none
+    jq -r '.orgId // .organizationId // .org_id // ""' <<<"$1" 2>/dev/null | head -1
 }
 
 dr_codex_account() { # codex home -> the login text, never a key
@@ -348,18 +513,35 @@ dr_codex_account() { # codex home -> the login text, never a key
 # DR_SEEN: the profile names printed so far. A name printed before gets -2, -3, ... so that each
 # name tells one profile apart (setup writes the profile the user picks by name).
 DR_SEEN=" "
-dr_row() { # name kind selector account
-    local n="$1" i=2
+# DR_DETECTED: the profiles found, a JSON list of {name, kind, selector, account, profile}, where
+# profile is the entry setup writes to the rule file. DR_QUIET=1: collect only, print no line.
+DR_DETECTED='[]' DR_QUIET=0
+dr_row() { # name kind selector account profile-entry-JSON
+    local n="$1" i=2 acct
     while case "$DR_SEEN" in *" $n "*) true ;; *) false ;; esac; do n="$1-$i"; i=$((i + 1)); done
     DR_SEEN="$DR_SEEN$n "
-    printf "PROFILE %s | %s | %s | %s\n" "$n" "$2" "$3" "$(printf "%s" "$4" | dr_mask)"
+    acct="$(printf "%s" "$4" | dr_mask)"
+    DR_DETECTED="$(jq -c --arg n "$n" --arg k "$2" --arg s "$3" --arg a "$acct" --argjson p "${5:-null}" \
+        '. + [{name: $n, kind: $k, selector: $s, account: $a, profile: $p}]' <<<"$DR_DETECTED")"
+    [ "$DR_QUIET" = 1 ] || printf "PROFILE %s | %s | %s | %s\n" "$n" "$2" "$3" "$acct"
+}
+dr_entry() { # kind env-JSON verify-JSON [args-JSON] -> a profile entry
+    jq -cn --arg k "$1" --argjson e "$2" --argjson v "$3" --argjson a "${4:-[]}" \
+        '{kind: $k, env: $e} + (if ($a | length) > 0 then {args: $a} else {} end) + {verify: ($v | with_entries(select(.value != ""))), may_handle: []}'
+}
+dr_claude_row() { # name selector env-JSON env assignments... : one Claude row from its auth status
+    local n="$1" sel="$2" e="$3" j
+    shift 3
+    j="$(run_limit 20 dr_claude_json "$@")"
+    dr_row "$n" claude "$sel" "$(dr_claude_account "$j")" \
+        "$(dr_entry claude "$e" "$(jq -cn --arg o "$(dr_claude_org "$j")" '{check: "claude-auth", org_id: $o}')")"
 }
 
 dr_detect_claude() {
-    local d n sel
+    local d n sel e v
     command -v claude >/dev/null 2>&1 || return 0
     if [ -f "$HOME/.claude.json" ] || [ -d "$HOME/.claude" ]; then
-        dr_row claude-default claude "normal login (~/.claude.json)" "$(run_limit 20 dr_claude_account)"
+        dr_claude_row claude-default "normal login (~/.claude.json)" '{}'
     fi
     for d in "$HOME"/.claude-*; do
         [ -f "$d/.claude.json" ] || continue
@@ -368,30 +550,36 @@ dr_detect_claude() {
         n="$(printf '%s' "$n" | tr 'A-Z_' 'a-z-')"
         # the names of the normal login and the shell's env rows stay theirs: the folder gets claude-dir-
         case "$n" in default | env | bedrock | vertex) n="dir-$n" ;; esac
-        dr_row "claude-$n" claude "CLAUDE_CONFIG_DIR=$(dr_tilde "$d")" "$(run_limit 20 dr_claude_account CLAUDE_CONFIG_DIR="$d")"
+        dr_claude_row "claude-$n" "CLAUDE_CONFIG_DIR=$(dr_tilde "$d")" "$(jq -cn --arg d "$(dr_tilde "$d")" '{CLAUDE_CONFIG_DIR: $d}')" CLAUDE_CONFIG_DIR="$d"
     done
     if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ -d "$CLAUDE_CONFIG_DIR" ]; then
         case "$CLAUDE_CONFIG_DIR" in "$HOME"/.claude-* | "$HOME/.claude") ;; *)
-            dr_row claude-env claude "CLAUDE_CONFIG_DIR=$(dr_tilde "$CLAUDE_CONFIG_DIR")" "$(run_limit 20 dr_claude_account CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR")" ;;
+            dr_claude_row claude-env "CLAUDE_CONFIG_DIR=$(dr_tilde "$CLAUDE_CONFIG_DIR")" \
+                "$(jq -cn --arg d "$(dr_tilde "$CLAUDE_CONFIG_DIR")" '{CLAUDE_CONFIG_DIR: $d}')" CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" ;;
         esac
     fi
     if [ "${CLAUDE_CODE_USE_BEDROCK:-}" = 1 ]; then
         sel="CLAUDE_CODE_USE_BEDROCK=1${AWS_PROFILE:+ AWS_PROFILE=$AWS_PROFILE}${AWS_REGION:+ AWS_REGION=$AWS_REGION}"
-        dr_row claude-bedrock claude "$sel" "$(run_limit 20 dr_claude_account CLAUDE_CODE_USE_BEDROCK=1)"
+        e="$(jq -cn --arg p "${AWS_PROFILE:-}" --arg r "${AWS_REGION:-}" '{CLAUDE_CODE_USE_BEDROCK: "1", AWS_PROFILE: $p, AWS_REGION: $r} | with_entries(select(.value != ""))')"
+        v="$(jq -cn --arg p "${AWS_PROFILE:-}" --arg r "${AWS_REGION:-}" '{check: "claude-bedrock", aws_profile: $p, region: $r}')"
+        dr_row claude-bedrock claude "$sel" "$(dr_claude_account "$(run_limit 20 dr_claude_json CLAUDE_CODE_USE_BEDROCK=1)")" "$(dr_entry claude "$e" "$v")"
     fi
     if [ "${CLAUDE_CODE_USE_VERTEX:-}" = 1 ]; then
         sel="CLAUDE_CODE_USE_VERTEX=1${ANTHROPIC_VERTEX_PROJECT_ID:+ ANTHROPIC_VERTEX_PROJECT_ID=$ANTHROPIC_VERTEX_PROJECT_ID}${CLOUD_ML_REGION:+ CLOUD_ML_REGION=$CLOUD_ML_REGION}"
-        dr_row claude-vertex claude "$sel" "$(run_limit 20 dr_claude_account CLAUDE_CODE_USE_VERTEX=1)"
+        e="$(jq -cn --arg p "${ANTHROPIC_VERTEX_PROJECT_ID:-}" --arg r "${CLOUD_ML_REGION:-}" '{CLAUDE_CODE_USE_VERTEX: "1", ANTHROPIC_VERTEX_PROJECT_ID: $p, CLOUD_ML_REGION: $r} | with_entries(select(.value != ""))')"
+        v="$(jq -cn --arg p "${ANTHROPIC_VERTEX_PROJECT_ID:-}" --arg r "${CLOUD_ML_REGION:-}" '{check: "claude-vertex", project: $p, region: $r}')"
+        dr_row claude-vertex claude "$sel" "$(dr_claude_account "$(run_limit 20 dr_claude_json CLAUDE_CODE_USE_VERTEX=1)")" "$(dr_entry claude "$e" "$v")"
     fi
 }
 
 dr_detect_codex() {
-    local home acct f n names=" "
+    local home acct f n names=" " e
     command -v codex >/dev/null 2>&1 || return 0
     home="${CODEX_HOME:-$HOME/.codex}"
     [ -d "$home" ] || return 0
     acct="$(run_limit 20 dr_codex_account "$home")"
-    dr_row codex codex "CODEX_HOME=$(dr_tilde "$home")" "$acct"
+    e="$(jq -cn --arg h "$(dr_tilde "$home")" '{CODEX_HOME: $h}')"
+    dr_row codex codex "CODEX_HOME=$(dr_tilde "$home")" "$acct" "$(dr_entry codex "$e" '{"check":"codex-login"}')"
     # --profile NAME: $CODEX_HOME/NAME.config.toml (the current Codex), [profiles.NAME] in config.toml (older)
     for f in "$home"/*.config.toml; do
         [ -f "$f" ] || continue
@@ -403,7 +591,8 @@ dr_detect_codex() {
     fi
     for n in $(tr ' ' '\n' <<<"$names" | sort -u); do
         case "$n" in '' | *[!A-Za-z0-9_-]*) continue ;; esac
-        dr_row "codex-$(printf '%s' "$n" | tr 'A-Z_' 'a-z-')" codex "CODEX_HOME=$(dr_tilde "$home") --profile $n" "$acct"
+        dr_row "codex-$(printf '%s' "$n" | tr 'A-Z_' 'a-z-')" codex "CODEX_HOME=$(dr_tilde "$home") --profile $n" "$acct" \
+            "$(dr_entry codex "$e" '{"check":"codex-login"}' "$(jq -cn --arg n "$n" '["--profile", $n]')")"
     done
 }
 
@@ -416,10 +605,11 @@ dr_detect_opencode() {
         [ -n "$name" ] || continue
         slug="$(printf '%s' "$name" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
         [ -n "$slug" ] || continue
-        dr_row "opencode-$slug" opencode "provider $name" "logged in"
+        dr_row "opencode-$slug" opencode "provider $name" "logged in" \
+            "$(dr_entry opencode '{}' "$(jq -cn --arg p "$slug" '{check: "opencode-provider", provider: $p}')")"
         found=1
     done < <(printf '%s\n' "$out" | grep -F '●' | sed -e "s/${esc}\[90m.*\$//" -e "s/${esc}\[[0-9;]*m//g" -e 's/^.*●[[:space:]]*//' -e 's/[[:space:]]*$//')
-    [ "$found" = 1 ] || dr_row opencode opencode "no provider" "not logged in"
+    [ "$found" = 1 ] || dr_row opencode opencode "no provider" "not logged in" "$(dr_entry opencode '{}' '{"check":"opencode-provider"}')"
 }
 
 cmd_profiles() {
@@ -438,7 +628,603 @@ cmd_profiles() {
     jq -r --arg state "$DR_STATE" "$DR_PROFILE_LINES_JQ" <<<"$j"
 }
 
+# ---- writes: setup, mark, declare (phase 2) ----
+
+DR_NAME_RE='^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$'
+dr_tty() { [ -t 0 ]; }
+
+# The weakening changes from the confirmed rules $old to $new, one line each (references/data-rules.md,
+# "Weakening changes"). $old null: the rules are not confirmed, so every change is one.
+DR_WEAK_JQ='
+def obj: if type == "object" then . else {} end;
+def lst: if type == "array" then . else [] end;
+def marked($d; $x): ((($d.marks.vendors // {})[$x] // {}) | obj | .tags | lst) + ((($d.marks.sources // {})[$x]) | lst) | unique;
+if $old == null then "the rules are not confirmed (state \($state)): every change needs the typed line" else
+  (if $old.answer != $new.answer then "answer \($old.answer) to \($new.answer)" else empty end),
+  (if ($old.orchestrator // "blind") == "strict" and ($new.orchestrator // "blind") != "strict" then "orchestrator strict to blind" else empty end),
+  (($new.profiles // {}) | obj | to_entries[] | .key as $n | (.value | obj) as $p | ((($old.profiles // {})[$n]) // null) as $o
+    | ((($p.may_handle | lst) - (($o // {}) | obj | .may_handle | lst)) as $add
+        | if ($add | length) > 0 then "profile \($n) may now handle \($add | join(","))" else empty end),
+      (if $o != null and ((($p.may_handle | lst) | length) > 0 or ((($o | obj).may_handle | lst) | length) > 0)
+          and ([$p.kind, $p.env, $p.args, $p.verify] != [($o | obj).kind, ($o | obj).env, ($o | obj).args, ($o | obj).verify])
+       then "profile \($n): kind, env, args or verify changed" else empty end)),
+  (($old.marks.sources // {}) | obj | to_entries[] | .key as $n
+    | ((.value | lst) - ((($new.marks.sources // {})[$n]) | lst)) as $rm
+    | if ($rm | length) > 0 then "source \($n) loses \($rm | join(","))" else empty end),
+  (($old.marks.vendors // {}) | obj | to_entries[] | .key as $n | (.value | obj) as $ov | ((($new.marks.vendors // {})[$n]) | obj) as $nv
+    | (((($ov.tags | lst) - ($nv.tags | lst))) as $rm | if ($rm | length) > 0 then "vendor \($n) loses \($rm | join(","))" else empty end),
+      (("hosts", "mcp", "commands") as $k | ((($ov.match | obj)[$k] | lst) - (($nv.match | obj)[$k] | lst)) as $rm
+        | if ($rm | length) > 0 then "vendor \($n): match.\($k) loses \($rm | join(","))" else empty end)),
+  (("sources", "probes") as $k | (($new.declared // {}) | obj | .[$k] | obj) | to_entries[] | .key as $key | (.value | obj) as $e
+    | (((($old.declared // {}) | obj | .[$k] | obj)[$key]) // null) as $o
+    # an entry that reads none or a system with no mark lets the data out the same way
+    | ($e.reads == "none" or (marked($new; $e.reads) | length) == 0) as $out
+    | ($o != null and (($o | obj).reads == "none" or (marked($old; ($o | obj).reads) | length) == 0)) as $oout
+    | if $out and ($o == null or ($oout | not) or ($o | obj).cmd_sha256 != $e.cmd_sha256)
+      then (if $e.reads == "none" then "declared \($k) \($key) reads none" else "declared \($k) \($key) reads \($e.reads), which has no mark" end)
+      elif $o != null and ($o | obj).reads != $e.reads and ((marked($old; ($o | obj).reads) - marked($new; $e.reads)) | length) > 0
+      then "declared \($k) \($key) reads \($e.reads), with fewer tags than \(($o | obj).reads)"
+      else empty end),
+  ((($new.declared // {}) | obj | .releases | obj) | to_entries[] | .key as $key | (.value | obj) as $e
+    | (((($old.declared // {}) | obj | .releases | obj)[$key]) // null) as $o
+    | if $o == null then "declared releases \($key) is new"
+      elif ($o | obj).vendor != $e.vendor or ($o | obj).read_sha256 != $e.read_sha256 then "declared releases \($key): vendor or read changed"
+      elif ((($e.labels | lst) - (($o | obj).labels | lst)) | length) > 0 then "declared releases \($key) has new labels \((($e.labels | lst) - (($o | obj).labels | lst)) | join(","))"
+      else empty end)
+end'
+
+dr_weak_list() { # new-JSON -> the weakening changes from the confirmed rules (dr_load first)
+    local old=null
+    case "$DR_STATE" in none | protected) old="$DR_DOC" ;; esac
+    jq -rn --argjson old "$old" --argjson new "$1" --arg state "$DR_STATE" "$DR_WEAK_JQ"
+}
+
+dr_afk_on() { # 0 when AFK is on in any session of this user
+    local f
+    for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        [ "$(afk_json "$(path_base "$f" .yaml)" | jq -r '.state')" != on ] || return 0
+    done
+    return 1
+}
+
+dr_write() { # new-JSON via words: writes the rule file, confirmed with the content hash; mode 600
+    local doc="$1" f dir tmp h want
+    f="$(dr_file)" dir="${f%/*}"
+    if ! mkdir -p "$dir" || ! chmod 700 "$dir"; then die "could not make $(dr_tilde "$dir")" 1; fi
+    doc="$(jq -c 'del(.confirmed) | .version = 1' <<<"$doc")"
+    h="$(dr_content_hash "$doc")"
+    doc="$(jq -c --arg at "$(now)" --arg via "$2" --arg w "$3" --arg h "$h" \
+        '{version, answer, orchestrator: (.orchestrator // "blind"), confirmed: {at: $at, via: $via, words: $w, hash: $h}} + del(.version, .answer, .orchestrator)' <<<"$doc")"
+    tmp="$(mktemp "$dir/.data-rules.XXXXXX")" || die "could not write in $(dr_tilde "$dir")" 1
+    chmod 600 "$tmp"
+    if ! yq -P '.' <<<"$doc" >"$tmp" 2>/dev/null || ! mv -f "$tmp" "$f"; then rm -f "$tmp"; die "could not write $(dr_tilde "$f")" 1; fi
+    want="$(jq -r '.answer' <<<"$doc")"
+    dr_load
+    [ "$DR_STATE" = "$want" ] || die "the saved rules read back as state $DR_STATE ($DR_REASON), not $want" 1
+}
+
+dr_ask() { # prompt -> DR_LINE, the line typed; the end of the input saves nothing more (DR_SAVED: setup saved the profiles)
+    printf '%s' "$1"
+    IFS= read -r DR_LINE && return 0
+    if [ "${DR_SAVED:-0}" = 1 ]; then
+        printf '\nNo input. The profiles are saved; no source or vendor is marked by this setup. Run data-rules.sh mark to mark them.\n'
+    else
+        printf '\nNo input. Nothing is saved.\n'
+    fi
+    exit 6
+}
+
+dr_need_confirmed() { # dr_load first: the rules must be confirmed before a change of them
+    case "$DR_STATE" in none | protected) return 0 ;; esac
+    printf 'NOT CONFIRMED: the data rules are not confirmed (state %s: %s). Run the setup in a terminal first: bash %s/data-rules.sh setup\n' "$DR_STATE" "$DR_REASON" "$HERE"
+    exit 3
+}
+
+# dr_commit NEW LINE WORDS SUMMARY: save NEW. A weakening change needs LINE typed in a terminal. A
+# stricter change needs no typed line in a terminal; with no terminal it needs WORDS (the user's
+# words, recorded via chat), never under AFK. WORDS with a weakening change is refused.
+dr_commit() {
+    local new="$1" line="$2" words="$3" summary="$4" reasons
+    reasons="$(dr_weak_list "$new")" || die "could not compare the rules" 1
+    if [ -n "$reasons" ]; then
+        printf '%s\n' "$reasons" | sed 's/^/WEAKENING /'
+        if [ -n "$words" ] || ! dr_tty; then
+            printf 'A weakening change needs the typed line in a terminal: run this command in a terminal, without --words. Nothing is saved.\n'
+            exit 6
+        fi
+        printf 'To confirm, type this line exactly:\n%s\n' "$line"
+        dr_ask "> "
+        [ "$DR_LINE" = "$line" ] || { printf 'The text is not the same. Nothing is saved. Try again.\n'; exit 6; }
+        dr_write "$new" terminal "$line"
+    elif [ -z "$words" ] && dr_tty; then
+        dr_write "$new" terminal "a stricter change in a terminal: $summary"
+    else
+        [ -n "$words" ] || { printf 'NO WORDS: with no terminal, give --words with the user'"'"'s own words for this change (%s). Nothing is saved.\n' "$summary"; exit 6; }
+        ! dr_afk_on || { printf 'AFK: a change of the data rules through the chat waits for the user; AFK is on. Nothing is saved.\n'; exit 6; }
+        dr_write "$new" chat "$words"
+    fi
+    printf 'Saved.\n'
+}
+
+dr_and() { # words... -> "a", "a and b", "a, b and c"
+    case $# in 0) ;; 1) printf '%s' "$1" ;; *)
+        local out="" i=1
+        for w in "$@"; do
+            if [ "$i" -eq 1 ]; then out="$w"; elif [ "$i" -eq $# ]; then out="$out and $w"; else out="$out, $w"; fi
+            i=$((i + 1))
+        done
+        printf '%s' "$out" ;;
+    esac
+}
+dr_tag_words() { # tags JSON -> "phi, pii and baa"
+    local t
+    # shellcheck disable=SC2046  # the tags are single words
+    t="$(jq -r --argjson o "$DR_TAGS" '(. as $tt | [$o[] | select(. as $x | $tt | index($x))]) | .[]' <<<"$1" | tr '\n' ' ')"
+    # shellcheck disable=SC2086
+    dr_and $t
+}
+dr_tags_of_text() { # "phi pii", "phi,pii" or "all" -> the tags JSON; status 1 when a word is no tag
+    local t out="[]"
+    case "$1" in all | ALL) printf '%s\n' "$DR_TAGS"; return 0 ;; esac
+    for t in $(printf '%s' "$1" | tr ',' ' '); do
+        case "$t" in phi | pii | baa) out="$(jq -c --arg t "$t" '. + [$t] | unique' <<<"$out")" ;; *) return 1 ;; esac
+    done
+    [ "$out" != "[]" ] || return 1
+    printf '%s\n' "$out"
+}
+
+cmd_weakening() { # weakening --new JSON: the weakening changes from the confirmed rules to JSON
+    [ $# -eq 2 ] && [ "$1" = --new ] || usage "$USAGE"
+    jq -e 'type == "object"' >/dev/null 2>&1 <<<"$2" || usage "$USAGE (--new is the rules as one JSON object)"
+    dr_load
+    dr_weak_list "$2"
+}
+
+cmd_mark() {
+    local kind="" name="" tags="" tagsset=0 remove=0 words="" hosts="[]" mcps="[]" cmds="[]" new line cur b
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source | --vendor) need_value "$1" $#; [ -z "$kind" ] || usage "$USAGE (one mark per call)"; kind="${1#--}" name="$2"; shift 2 ;;
+            --tags) need_value "$1" $#; tags="$2"; tagsset=1; shift 2 ;;
+            --host) need_value "$1" $#; hosts="$(jq -c --arg v "$2" '. + [$v]' <<<"$hosts")"; shift 2 ;;
+            --mcp) need_value "$1" $#; mcps="$(jq -c --arg v "$2" '. + [$v]' <<<"$mcps")"; shift 2 ;;
+            --command) need_value "$1" $#; cmds="$(jq -c --arg v "$2" '. + [$v]' <<<"$cmds")"; shift 2 ;;
+            --remove) remove=1; shift ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$kind" ] || usage "$USAGE"
+    [[ "$name" =~ $DR_NAME_RE ]] || usage "$USAGE (the name '$name' is not lower-case letters, digits and . _ - in parts split by /, each part starting with a letter or digit)"
+    if [ "$remove" = 1 ]; then
+        [ "$tagsset" = 0 ] && [ "$hosts$mcps$cmds" = "[][][]" ] || usage "$USAGE (--remove takes no --tags, --host, --mcp or --command)"
+    else
+        [ "$tagsset" = 1 ] || usage "$USAGE (a mark needs --tags)"
+        tags="$(dr_parse_tags "$tags")" || exit 2
+        [ "$tags" != "[]" ] || usage "$USAGE (a mark needs a tag)"
+        [ "$kind" = vendor ] || [ "$hosts$mcps$cmds" = "[][][]" ] || usage "$USAGE (--host, --mcp and --command are for a vendor)"
+    fi
+    dr_load
+    dr_need_confirmed
+    if [ "$remove" = 1 ]; then
+        cur="$(jq -c --arg k "${kind}s" --arg n "$name" '(.marks // {})[$k][$n] // null' <<<"$DR_DOC")"
+        [ "$cur" != null ] || { printf 'NO MARK %s %s: nothing to remove\n' "$kind" "$name"; return 0; }
+        new="$(jq -c --arg k "${kind}s" --arg n "$name" 'del(.marks[$k][$n])' <<<"$DR_DOC")"
+        line="I confirm: remove the mark of $kind $name."
+        dr_commit "$new" "$line" "$words" "remove the mark of $kind $name"
+        return
+    fi
+    if [ "$kind" = source ]; then
+        new="$(jq -c --arg n "$name" --argjson t "$tags" --argjson o "$DR_TAGS" \
+            '.marks.sources[$n] = ((.marks.sources[$n] // []) + $t | unique | (. as $tt | [$o[] | select(. as $x | $tt | index($x))]))' <<<"$DR_DOC")"
+    else
+        b="$(jq -c --arg n "$name" '.[$n] // {}' <<<"$BUILTIN_VENDORS")"
+        new="$(jq -c --arg n "$name" --argjson t "$tags" --argjson o "$DR_TAGS" --argjson b "$b" --argjson h "$hosts" --argjson m "$mcps" --argjson c "$cmds" '
+            (.marks.vendors[$n] // {}) as $v
+            | .marks.vendors[$n] = {tags: (($v.tags // []) + $t | unique | (. as $tt | [$o[] | select(. as $x | $tt | index($x))])),
+                match: ({hosts: ((($v.match.hosts // []) + ($b.hosts // []) + $h) | unique), mcp: ((($v.match.mcp // []) + ($b.mcp // []) + $m) | unique),
+                         commands: ((($v.match.commands // []) + ($b.commands // []) + $c) | unique)} | with_entries(select((.value | length) > 0)))}' <<<"$DR_DOC")"
+    fi
+    dr_commit "$new" "I confirm: mark $kind $name $(dr_tag_words "$tags")." "$words" "mark $kind $name $(jq -r 'join(",")' <<<"$tags")"
+}
+
+cmd_declare() {
+    local kind="" key="" reads="" cmd="" cmdset=0 vendor="" labels="" read="" readset=0 words="" entry line new
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source | --probe | --release) need_value "$1" $#; [ -z "$kind" ] || usage "$USAGE (one declaration per call)"
+                case "$1" in --source) kind=sources ;; --probe) kind=probes ;; --release) kind=releases ;; esac
+                key="$2"; shift 2 ;;
+            --reads) need_value "$1" $#; reads="$2"; shift 2 ;;
+            --cmd) need_value "$1" $#; cmd="$2"; cmdset=1; shift 2 ;;
+            --vendor) need_value "$1" $#; vendor="$2"; shift 2 ;;
+            --labels) need_value "$1" $#; labels="$2"; shift 2 ;;
+            --read) need_value "$1" $#; read="$2"; readset=1; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$kind" ] || usage "$USAGE"
+    [[ "$key" =~ $DR_NAME_RE ]] || usage "$USAGE (the key '$key' is not lower-case letters, digits and . _ - in parts split by /)"
+    if [ "$kind" = releases ]; then
+        [ -n "$vendor" ] && [ -n "$labels" ] && [ "$readset" = 1 ] && [ -z "$reads" ] && [ "$cmdset" = 0 ] || usage "$USAGE (a release needs --vendor, --labels and --read)"
+        [[ "$vendor" =~ $DR_NAME_RE ]] || usage "$USAGE (the vendor '$vendor' is not a name)"
+        labels="$(printf '%s' "$labels" | jq -Rc 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0)) | unique')"
+        [ "$labels" != "[]" ] || usage "$USAGE (--labels gives no label)"
+        entry="$(jq -cn --arg v "$vendor" --argjson l "$labels" --arg h "$(printf '%s' "$read" | dr_sha)" '{vendor: $v, labels: $l, read_sha256: $h}')"
+        line="I confirm: $key may show $vendor numbers labelled $(jq -r 'join(", ")' <<<"$labels")."
+    else
+        [ -n "$reads" ] && [ "$cmdset" = 1 ] && [ -z "$vendor$labels" ] && [ "$readset" = 0 ] || usage "$USAGE (a source or probe needs --reads and --cmd)"
+        [ "$reads" = none ] || [[ "$reads" =~ $DR_NAME_RE ]] || usage "$USAGE (--reads is none or a name)"
+        entry="$(jq -cn --arg r "$reads" --arg h "$(printf '%s' "$cmd" | dr_sha)" '{reads: $r, cmd_sha256: $h}')"
+        line="I confirm: $key reads $reads."
+    fi
+    dr_load
+    dr_need_confirmed
+    if [ "$kind" != releases ] && [ "$reads" != none ] \
+        && jq -e --arg n "$reads" '(((.marks.vendors // {})[$n] // {}).tags // []) + ((.marks.sources // {})[$n] // []) | length == 0' >/dev/null <<<"$DR_DOC"; then
+        printf 'NOT MARKED: %s has no mark in the data rules, so a declaration that reads it lets data out like --reads none. Use --reads none (a weakening change: the typed line in a terminal), or mark %s first. Nothing is saved.\n' "$reads" "$reads"
+        exit 2
+    fi
+    new="$(jq -c --arg k "$kind" --arg key "$key" --argjson e "$entry" '.declared[$k][$key] = $e' <<<"$DR_DOC")"
+    dr_commit "$new" "$line" "$words" "declare $kind $key"
+}
+
+# ---- setup: the terminal dialog ----
+
+dr_profile_add() { # the add dialog: appends one profile to DR_LIST (a JSON list of {name, label, profile})
+    local n k e="{}" kv chk extra v
+    dr_ask "Name of the new profile (lower-case letters, digits and -): "; n="$DR_LINE"
+    [[ "$n" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { printf 'That is not a profile name. No profile is added.\n'; return 0; }
+    jq -e --arg n "$n" 'any(.[]; .name == $n)' >/dev/null <<<"$DR_LIST" && { printf 'The list has %s already. No profile is added.\n' "$n"; return 0; }
+    dr_ask "Kind (claude, codex or opencode): "; k="$DR_LINE"
+    case "$k" in claude | codex | opencode) ;; *) printf 'That is not a kind. No profile is added.\n'; return 0 ;; esac
+    dr_ask "Environment that selects it, as KEY=VALUE separated by spaces, or none: "
+    if [ "$DR_LINE" != none ] && [ -n "$DR_LINE" ]; then
+        for kv in $DR_LINE; do
+            case "$kv" in [A-Z_]*=*) e="$(jq -c --arg k "${kv%%=*}" --arg v "${kv#*=}" '.[$k] = $v' <<<"$e")" ;;
+                *) printf 'That is not KEY=VALUE: %s. No profile is added.\n' "$kv"; return 0 ;; esac
+        done
+        ! looks_secret "$DR_LINE" || { printf 'That looks like a secret. Keys come only from the environment, never from this file. No profile is added.\n'; return 0; }
+    fi
+    case "$k" in claude) chk=claude-auth extra=org_id ;; codex) chk=codex-login extra="" ;; opencode) chk=opencode-provider extra=provider ;; esac
+    v="$(jq -cn --arg c "$chk" '{check: $c}')"
+    if [ -n "$extra" ]; then
+        dr_ask "The $extra its verify check compares: "
+        v="$(jq -c --arg k "$extra" --arg x "$DR_LINE" '.[$k] = $x' <<<"$v")"
+    fi
+    DR_LIST="$(jq -c --arg n "$n" --arg k "$k" --argjson p "$(dr_entry "$k" "$e" "$v")" '. + [{name: $n, label: "\($k), added by you", profile: $p}]' <<<"$DR_LIST")"
+}
+
+dr_print_list() {
+    jq -r 'to_entries[] | "  \(.key + 1)  \(.value.name)  \(.value.label)"' <<<"$DR_LIST"
+}
+
+cmd_setup() {
+    local base kept st new line tags picks n ok i w names others marks
+    case "${1:-}" in
+        '') ;;
+        --words) printf 'NOT A TERMINAL: setup runs only in a terminal, where the typed text goes to the script with no model between. A chat can only make the rules stricter: data-rules.sh mark or declare with --words. Nothing is saved.\n'; exit 6 ;;
+        *) usage "$USAGE" ;;
+    esac
+    dr_tty || { printf 'NOT A TERMINAL: setup runs only in a terminal (a Herdr popup pane or your own terminal): bash %s/data-rules.sh setup. Nothing is saved.\n' "$HERE"; exit 6; }
+    dr_load
+    st="$DR_STATE"
+    # what the new rules keep: marks (they only add), profiles, the orchestrator mode; declarations
+    # only from confirmed rules (a hand-added one is not confirmed by this dialog)
+    base="$(jq -c --arg st "$st" '(. // {}) | {version: 1, orchestrator: (.orchestrator // "blind"), profiles: (.profiles // {}), marks: (.marks // {})}
+        + (if $st == "none" or $st == "protected" then {declared: (.declared // {})} else {} end)' <<<"$DR_DOC")"
+    kept="$(jq -r 'if (.declared // {} | [.[]? | objects | keys[]] | length) > 0 then "kept" else "" end' <<<"$DR_DOC" 2>/dev/null)"
+    printf 'Data rules for this computer.\nThis setting is for this computer only. It is not in any repository.\n'
+    [ -z "$kept" ] || case "$st" in none | protected) ;; *) printf 'The declarations of the file are not confirmed, so they are not kept: declare them again.\n' ;; esac
+    printf '\nDo you handle PHI or PII, or must some tasks use a specific agent because of a BAA?\n'
+    while :; do
+        dr_ask "Type yes or no: "
+        case "$DR_LINE" in yes | no) break ;; esac
+    done
+    if [ "$DR_LINE" = no ]; then
+        printf '\nYou answered: no. No agent on this computer may handle PHI or PII.\n'
+        dr_ask "To confirm, type: none
+> "
+        [ "$DR_LINE" = none ] || { printf 'The text is not the same. Nothing is saved. Try again.\n'; exit 6; }
+        new="$(jq -c '.answer = "none" | .profiles |= map_values(.may_handle = [])' <<<"$base")"
+        dr_write "$new" terminal none
+        printf 'Saved. Data rules: none.\n'
+        return 0
+    fi
+    # the profiles: the ones found on this computer, then the file's others
+    DR_QUIET=1
+    dr_detect_claude; dr_detect_codex; dr_detect_opencode
+    DR_LIST="$(jq -c --argjson d "$DR_DETECTED" '(.profiles // {}) as $f
+        | [$d[] | select(.profile != null) | {name, label: "\(.kind), \(.selector), account: \(.account)", profile: ($f[.name] // .profile)}] as $l
+        | $l + [$f | to_entries[] | select(.key as $k | $l | all(.name != $k)) | {name: .key, label: "\(.value.kind), from the rule file", profile: .value}]' <<<"$base")"
+    printf '\nI found these agent profiles on this computer:\n'
+    dr_print_list
+    printf 'To add a profile that is not in the list, type: add\n\n'
+    i=0
+    while :; do
+        i=$((i + 1)); [ "$i" -le 10 ] || { printf 'No answer. Nothing is saved.\n'; exit 6; }
+        dr_ask "Which profiles may handle protected data? Type the numbers, for example 2 3: "
+        if [ "$DR_LINE" = add ]; then dr_profile_add; dr_print_list; continue; fi
+        n="$(jq 'length' <<<"$DR_LIST")" picks="[]" ok=1
+        for w in $(printf '%s' "$DR_LINE" | tr ',' ' '); do
+            case "$w" in '' | *[!0-9]*) ok=0 ;; *) if [ "$w" -ge 1 ] && [ "$w" -le "$n" ]; then picks="$(jq -c --argjson i "$((w - 1))" '. + [$i] | unique' <<<"$picks")"; else ok=0; fi ;; esac
+        done
+        [ "$ok" = 1 ] && [ "$picks" != "[]" ] && break
+        printf 'Type numbers from the list, or add.\n'
+    done
+    i=0
+    while :; do
+        i=$((i + 1)); [ "$i" -le 10 ] || { printf 'No answer. Nothing is saved.\n'; exit 6; }
+        dr_ask "Which kinds of data may they handle? Type phi, pii, baa, or all: "
+        tags="$(dr_tags_of_text "$DR_LINE")" && break
+        printf 'Type phi, pii, baa, or all.\n'
+    done
+    names="$(jq -r --argjson p "$picks" '[to_entries[] | select(.key as $k | $p | index($k)) | .value.name] | .[]' <<<"$DR_LIST" | tr '\n' ' ')"
+    others="$(jq -r --argjson p "$picks" '[to_entries[] | select(.key as $k | $p | index($k) | not) | .value.name] | join(", ")' <<<"$DR_LIST")"
+    printf '\nSummary:\n'
+    # shellcheck disable=SC2086  # profile names are single words
+    printf '  May handle %s data: %s.\n' "$(dr_tag_words "$tags")" "$(printf '%s' "$names" | sed 's/ $//; s/ /, /g')"
+    [ -z "$others" ] || printf '  May not handle protected data: %s.\n' "$others"
+    printf '  Tasks from a protected source or vendor start only on the allowed profiles.\n  If no allowed profile can start, the task waits and asks you.\n\n'
+    # shellcheck disable=SC2086
+    line="I confirm: $(dr_and $names) may handle $(dr_tag_words "$tags") data."
+    printf 'To confirm, type this line exactly:\n%s\n' "$line"
+    dr_ask "> "
+    [ "$DR_LINE" = "$line" ] || { printf 'The text is not the same. Nothing is saved. Try again.\n'; exit 6; }
+    new="$(jq -c --argjson l "$DR_LIST" --argjson p "$picks" --argjson t "$tags" \
+        '.answer = "protected" | .profiles = ($l | to_entries | map({key: .value.name, value: (.value.profile + {may_handle: (if (.key as $k | $p | index($k)) then $t else [] end)})}) | from_entries)' <<<"$base")"
+    dr_write "$new" terminal "$line"
+    DR_SAVED=1
+    printf 'Saved.\n\nNext: mark your protected sources and vendors.\n'
+    marks="$DR_DOC"
+    dr_setup_marks source "clickup, jira, github, other, none" " clickup jira github "
+    dr_setup_marks vendor "datadog, sentry, other, none" " datadog sentry "
+    if [ "$marks" != "$DR_DOC" ]; then dr_write "$marks" terminal "$line"; fi
+    printf 'Saved. Run "data-rules.sh status" to see the rules.\n'
+}
+
+dr_setup_marks() { # kind offer known: asks for the marked names; adds them to $marks with $tags
+    local kind="$1" w n h m b i=0 ok
+    while :; do
+        i=$((i + 1)); [ "$i" -le 10 ] || return 0
+        if [ "$kind" = source ]; then dr_ask "Which sources have protected data? ($2): "; else dr_ask "Which vendors have protected data? ($2): "; fi
+        ok=1
+        for w in $(printf '%s' "$DR_LINE" | tr ',' ' '); do case "$3 other none " in *" $w "*) ;; *) ok=0 ;; esac; done
+        [ "$ok" = 1 ] && break
+        printf 'Type names from the list, other, or none.\n'
+    done
+    for w in $(printf '%s' "$DR_LINE" | tr ',' ' '); do
+        n="$w" h="[]" m="[]"
+        case "$w" in none) continue ;; other)
+            dr_ask "Name of the other $kind: "; n="$DR_LINE"
+            [[ "$n" =~ $DR_NAME_RE ]] || { printf 'That is not a name (lower-case letters, digits and . _ -). It is not marked.\n'; continue; }
+            if [ "$kind" = vendor ]; then
+                dr_ask "Hosts of $n, separated by spaces: "; h="$(printf '%s' "$DR_LINE" | jq -Rc 'split(" ") | map(select(length > 0))')"
+                dr_ask "MCP server names of $n, separated by spaces, or none: "
+                [ "$DR_LINE" = none ] || m="$(printf '%s' "$DR_LINE" | jq -Rc 'split(" ") | map(select(length > 0))')"
+            fi ;;
+        esac
+        if [ "$kind" = source ]; then
+            marks="$(jq -c --arg n "$n" --argjson t "$tags" '.marks.sources[$n] = ((.marks.sources[$n] // []) + $t | unique)' <<<"$marks")"
+        else
+            b="$(jq -c --arg n "$n" '.[$n] // {}' <<<"$BUILTIN_VENDORS")"
+            marks="$(jq -c --arg n "$n" --argjson t "$tags" --argjson b "$b" --argjson h "$h" --argjson m "$m" '(.marks.vendors[$n] // {}) as $v
+                | .marks.vendors[$n] = {tags: (($v.tags // []) + $t | unique),
+                    match: ({hosts: ((($v.match.hosts // []) + ($b.hosts // []) + $h) | unique), mcp: ((($v.match.mcp // []) + ($b.mcp // []) + $m) | unique),
+                             commands: ((($v.match.commands // []) + ($b.commands // [])) | unique)} | with_entries(select((.value | length) > 0)))}' <<<"$marks")"
+        fi
+    done
+}
+
+# ---- guard: the tool guard of every session (rules 3, 4 and 5 of references/data-rules.md) ----
+
+# The hook input -> {kind, text, tool, paths}: kind write, shell, web, mcp or other; paths, the files a
+# write tool names (file_path, filePath, path, notebook_path, and a patch's Add File, Update File,
+# Delete File and Move to lines). OpenCode names its MCP
+# tools <server>_<tool>: any tool not in its own list counts as MCP there.
+DR_GUARD_CLASSIFY_JQ='
+(.tool_name // .tool // "") as $t | (.tool_input // .args // {}) as $i | ($t | ascii_downcase) as $l
+| {tool: $t,
+   kind: (if ($l | test("^(write|edit|multiedit|notebookedit|apply_patch|patch|str_replace_editor|create_file)$")) then "write"
+          elif ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$")) then "shell"
+          elif ($l | test("^(webfetch|websearch|web_search|web_fetch|fetch)$")) then "web"
+          elif ($l | startswith("mcp__")) then "mcp"
+          elif $client == "opencode" and ($l | test("^(read|glob|grep|list|todowrite|todoread|task|question|skill|lsp|invalid|multiedit|codesearch)$") | not) then "mcp"
+          else "other" end),
+   text: (if ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$"))
+          then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end),
+   paths: ([$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings]
+           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string])}'
+
+dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
+    printf 'DENIED by data rules: %s\n' "$1" >&2
+    exit 2
+}
+
+dr_session_covers() { # the tags the session's verified profile covers, as JSON ("[]" when none)
+    local p="${HERDR_GRAPH_PROFILE:-}" vf="${HERDR_GRAPH_VERIFY_FILE:-}" v=""
+    [ "$DR_STATE" = protected ] && [ -n "$p" ] && [ -n "$vf" ] && [ -f "$vf" ] || { echo '[]'; return; }
+    # the started agent's own verify check writes this file (phase 3): {"result": "VERIFIED", "profile": P}
+    v="$(jq -r 'select(.result == "VERIFIED") | .profile // ""' "$vf" 2>/dev/null)"
+    [ "$v" = "$p" ] || { echo '[]'; return; }
+    jq -c --arg p "$p" '[.profiles[] | select(.name == $p and .allowed) | .may_handle[]]' <<<"$1"
+}
+
+dr_resolve() { # path -> the path with each link followed, in a real folder (old macOS has no readlink -f)
+    local p="$1" n=0 l d
+    while [ -L "$p" ] && [ "$n" -lt 40 ]; do
+        l="$(readlink "$p")" || return 1
+        case "$l" in /*) p="$l" ;; *) p="$(dirname "$p")/$l" ;; esac
+        n=$((n + 1))
+    done
+    # a folder that does not exist yet keeps the path as written
+    d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || d="$(dirname "$p")"
+    printf '%s/%s\n' "$d" "${p##*/}"
+}
+dr_lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+# path -> its file name in lower case, in the form Win32 opens: no trailing dots or spaces, no ::$DATA
+dr_base() {
+    local n
+    n="$(dr_lower "${1##*/}")"
+    n="${n%::\$data}"
+    while [[ "$n" == *[.\ ] ]]; do n="${n%?}"; done
+    printf '%s\n' "$n"
+}
+# path -> 0 when it is the rule file: by its name, also after its links, or its real path. In any
+# case: on a disk that ignores case (macOS, Windows drives) DATA-RULES.yaml is the rule file. A
+# Windows path (C:\Users\me\...) counts with its backslashes read as /.
+dr_is_rule_file() {
+    local p="$1" a
+    p="${p//\\//}"
+    if command -v cygpath >/dev/null 2>&1; then p="$(cygpath -u "$p" 2>/dev/null || printf '%s' "$p")"; fi
+    case "$p" in \~/*) p="$HOME/${p#\~/}" ;; esac
+    case "$(dr_base "$p")" in data-rules.yaml) return 0 ;; esac
+    a="$(dr_resolve "$p")" || return 1
+    case "$(dr_base "$a")" in data-rules.yaml) return 0 ;; esac
+    [ "$(dr_lower "$a")" = "$(dr_lower "$(dr_resolve "$(dr_file)")")" ]
+}
+
+# jq ARGS... under a time limit of DR_PARSE_LIMIT seconds (timeout or gtimeout, when one is on the
+# PATH): the guard parses a call twice (the pty rule, then rule 4), so both end before the 20 s hook
+# limit. A jq that ends at the limit fails, and the guard denies the call: a hook that times out lets
+# the call run.
+DR_PARSE_LIMIT=8
+dr_parse_jq() {
+    if command -v timeout >/dev/null 2>&1; then timeout "$DR_PARSE_LIMIT" jq "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$DR_PARSE_LIMIT" jq "$@"
+    else jq "$@"; fi
+}
+
+# Rule 5 for a shell call that runs data-rules.sh (references/data-rules.md, "The tool guard"), on the
+# text without quotes and backslashes: under a pty wrapper it is denied in every case (a pty looks
+# like the user's terminal to the script, so it could type the line); setup anywhere after it is
+# denied; mark or declare anywhere after it is denied unless its own part of the call (split at
+# | ; & and $( ) carries --words after data-rules.
+# text -> 0 when a part of it runs a pty wrapper (ptyhit in DR_MATCH_LIB): behind every prefix that
+# "The command word" skips, script, expect, unbuffer, empty, zpty, socat or ptyexec, or an interpreter
+# (python, perl, ruby, node) whose part names pty, pexpect or ptyprocess. When jq cannot answer, the call
+# is denied (the guard denies more, never less).
+dr_pty_call() {
+    local r
+    r="$(dr_parse_jq -rn --arg text "$1" "$DR_MATCH_LIB"' ptyhit($text)' 2>/dev/null)" \
+        || dr_deny "the guard could not read this call in time, so it may not run."
+    [ "$r" != false ]
+}
+
+dr_guard_writes() {
+    local norm seg rest seen=0 b='[^A-Za-z0-9_-]'
+    local dr='(^|[^A-Za-z0-9_.-])data-rules(\.sh)?($|[^A-Za-z0-9_.-])'
+    norm="$(printf '%s' "$1" | tr -d "'\"\\\\")"
+    if ! [[ "$norm" =~ $dr ]]; then
+        # no literal name: the guard cannot read a name built by the shell, so a pty wrapper with a
+        # variable, a command substitution or eval may be data-rules.sh under another spelling
+        if dr_pty_call "$norm" && { [[ "$norm" == *'$'* ]] || [[ "$norm" == *'`'* ]] || [[ "$norm" =~ (^|$b)eval($|$b) ]]; }; then
+            dr_deny "a pty wrapper with a variable, a command substitution or eval may not run: the guard cannot see whether it runs data-rules.sh, and only the user types its confirmation."
+        fi
+        return 0
+    fi
+    if [[ "$norm" =~ (^|$b)(script|expect|unbuffer|empty|zpty|socat|pty|openpty|forkpty|ptyprocess|pexpect)($|$b) ]]; then
+        dr_deny "data-rules.sh under a pty wrapper may not run: a pty looks like the user's terminal, and only the user types the confirmation."
+    fi
+    if [[ "$norm" =~ data-rules(\.sh)?([^A-Za-z0-9_.-]|[^A-Za-z0-9_.-].*$b)setup($|$b) ]]; then
+        dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
+    fi
+    # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
+    while IFS= read -r seg; do
+        rest="$seg"
+        if [[ "$seg" =~ $dr ]]; then seen=1; rest="${seg#*data-rules}"; fi
+        [ "$seen" = 1 ] || continue
+        if [[ "$rest" =~ (^|$b)(mark|declare)($|$b) ]] && ! [[ "$rest" =~ (^|[[:space:]])--words([[:space:]]|=|$) ]]; then
+            dr_deny "an agent changes the data rules only with the user's own words (--words), and only to make them stricter."
+        fi
+    done < <(printf '%s\n' "$norm" | tr '|;&`()$' '\n\n\n\n\n\n\n')
+}
+
+cmd_guard() {
+    local client=claude in c kind text tool j covers verdict who p msg
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --client) need_value "$1" $#; client="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    in="$(cat)"
+    c="$(jq -c --arg client "$client" "$DR_GUARD_CLASSIFY_JQ" <<<"$in" 2>/dev/null)" || c=""
+    [ -n "$c" ] || dr_deny "the guard could not read this tool call, so it may not run."
+    kind="$(jq -r '.kind' <<<"$c")"
+    [ "$kind" != other ] || exit 0
+    text="$(jq -r '.text' <<<"$c")" tool="$(jq -r '.tool' <<<"$c")"
+    # rule 5: no session writes the rule file; setup is the user's, in a terminal. A write tool counts
+    # by the paths it writes (the file's name, or a path that resolves to the rule file), never by
+    # its text; a shell call counts by its text (also a read that names the file).
+    msg="this is a write to the data rules file. Only the user changes it, with data-rules.sh setup, mark or declare in a terminal."
+    if [ "$kind" = write ]; then
+        while IFS= read -r p; do
+            [ -z "$p" ] || ! dr_is_rule_file "$p" || dr_deny "$msg"
+        done < <(jq -r '.paths[]' <<<"$c")
+    elif [ "$kind" = shell ]; then
+        case "$(dr_lower "$text")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+    fi
+    [ "$kind" != shell ] || dr_guard_writes "$text"
+    dr_load
+    j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
+    covers="$(dr_session_covers "$j")"
+    verdict="$(dr_parse_jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson cv "$covers" --arg kind "$kind" --arg text "$text" --arg tool "$tool" --argjson o "$DR_TAGS" "$DR_MATCH_LIB"'
+        table($s; $d; $b) as $t
+        | (if $kind == "mcp" then mcphits($t; $tool)
+           elif $kind == "shell" then hits($t; $text)
+           elif $kind == "web" then [$t | to_entries[] | select(any(.value.hosts[]; hosthit($text; .))) | .key]
+           else [] end) as $h
+        | [$h[] as $n | {n: $n, need: ($t[$n].tags - $cv)} | select((.need | length) > 0)
+           | "\(.n) data (\(. as $x | [$o[] | select(. as $g | $x.need | index($g))] | if length == 1 then .[0] elif length == 2 then "\(.[0]) and \(.[1])" else "\(.[:-1] | join(", ")) and \(.[-1])" end))"]
+        | join("; ")' 2>/dev/null)" || dr_deny "the guard could not check this call against the data rules."
+    [ -n "$verdict" ] || exit 0
+    who="${HERDR_GRAPH_PROFILE:-}"
+    if [ -n "$who" ] && [ "$covers" != "[]" ]; then who="the profile $who"; elif [ -n "$who" ]; then who="no verified profile (it names $who)"; else who="no verified profile"; fi
+    case "$DR_STATE" in
+        missing | unconfirmed)
+            dr_deny "this session runs on $who. It may not reach $verdict. The data rules of this computer are not set (state $DR_STATE), so every built-in vendor counts as marked. Set the data rules first: /herdr-graph-engineering:data-rules" ;;
+        *) dr_deny "this session runs on $who. It may not reach $verdict. An agent on an allowed profile reads it." ;;
+    esac
+}
+
+# needs --session S: the state line for the orchestrator (start.sh, the SessionStart hook). In state
+# missing or unconfirmed it adds one NEEDS YOU item "Set the data rules" (once); once the rules are
+# set, it removes that item.
+cmd_needs() {
+    local s="" have line text
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --session) need_value "$1" $#; s="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$s" ] || usage "$USAGE"
+    dr_load
+    have="$(session_json "$s" | jq -r '[(.needs // [])[] | select((.title // "") == "Set the data rules") | .id] | first // ""' 2>/dev/null)"
+    case "$DR_STATE" in
+        none | protected)
+            printf 'DATA RULES %s\n' "$DR_STATE"
+            [ -z "$have" ] || bash "$HERE/session.sh" del --session "$s" --list needs --id "$have" >/dev/null 2>&1 || true
+            return 0 ;;
+        unconfirmed) [ "$DR_REASON_CODE" = never ] && line="The data rules were never confirmed. Confirm them." || line="The data rules changed. Confirm them again." ;;
+        *) line="Set the data rules for this computer." ;;
+    esac
+    printf 'DATA RULES %s: %s Run: /herdr-graph-engineering:data-rules\n' "$DR_STATE" "$line"
+    text="$line Until then no ingest lane, no monitor read of an outside system and no agent call to a built-in vendor (Datadog, Sentry, ClickUp, Jira) runs. Type the command below; the setup itself runs in a terminal."
+    [ -n "$have" ] || bash "$HERE/session.sh" add --session "$s" --list needs --title "Set the data rules" --text "$text" \
+        --prompt "/herdr-graph-engineering:data-rules" >/dev/null 2>&1 || true
+}
+
 case "${1:-}" in
+    needs) shift; cmd_needs "$@" ;;
+    guard) shift; cmd_guard "$@" ;;
+    setup) shift; cmd_setup "$@" ;;
+    mark) shift; cmd_mark "$@" ;;
+    declare) shift; cmd_declare "$@" ;;
+    weakening) shift; cmd_weakening "$@" ;;
     status) shift; cmd_status "$@" ;;
     profiles) shift; cmd_profiles "$@" ;;
     check) shift; cmd_check "$@" ;;

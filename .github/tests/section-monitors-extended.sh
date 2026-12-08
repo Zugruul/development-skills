@@ -14,6 +14,7 @@ git init -q -b main "$X_REPO" && git -C "$X_REPO" -c user.name=t -c user.email=t
 X_HG="$REPO/plugins/herdr-graph-engineering"
 X_ME="$REPO/plugins/monitors-extended"
 X_BIN="$X_TMP/bin" && mkdir -p "$X_BIN" "$X_TMP/home" "$X_TMP/config" "$X_TMP/a b"
+data_rules_none "$X_TMP/config"
 for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$X_BIN/$k"; chmod +x "$X_BIN/$k"; done
 printf '#!/bin/sh\necho "              total        used        free"\necho "Mem:          15000        6000        9000"\n' >"$X_BIN/free"
 printf '#!/bin/sh\necho "10:00  up 1 day, load averages: 1.50 1.40 1.30"\n' >"$X_BIN/uptime"

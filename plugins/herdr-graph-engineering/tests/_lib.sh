@@ -122,6 +122,18 @@ plugin_docs() { # the plugin's human docs: the quick start README.md and every r
     cat "$PLUGIN/README.md" "$PLUGIN"/docs/*.md
 }
 
+# data_rules_none CONFIG-DIR: a confirmed rule file with answer none in that XDG_CONFIG_HOME, as the
+# setup writes it (a test fixture): the sections that read outside systems (ingest, monitor reads,
+# feeders) run on a computer whose data rules are set (references/data-rules.md)
+data_rules_none() {
+    local f="$1/herdr-graph/data-rules.yaml" h
+    mkdir -p "$1/herdr-graph" && chmod 700 "$1/herdr-graph"
+    printf 'version: 1\nanswer: none\norchestrator: blind\n' >"$f"
+    h="$(yq -o=json '.' "$f" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T00:00:00Z", "via": "terminal", "words": "none", "hash": strenv(H)}' "$f"
+    chmod 600 "$f"
+}
+
 # touch_at EPOCH FILE...: sets the files' times to EPOCH seconds; GNU touch -d @EPOCH, else BSD
 # (macOS) touch -t from date -r (both local time)
 touch_at() {

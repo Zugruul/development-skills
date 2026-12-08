@@ -152,6 +152,12 @@ $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-
     fi
     snap="$(session_dir)/$name.resume.md"
     text="$(fresh_or_stale "$snap" "$deadline" --session "${name:-graph}")"
+    # the data rules of this computer: the state line, and its NEEDS YOU item while they are not set
+    if [ "$hook" = session-start ]; then
+        drline="$(bash "$HERE/data-rules.sh" needs --session "${name:-graph}" 2>/dev/null | head -1)"
+        case "$drline" in "DATA RULES none" | "DATA RULES protected" | "") ;; *) text="$drline${text:+
+$text}" ;; esac
+    fi
     [ "$hook" = session-start ] && [ -n "$text" ] &&
         jq -n --arg c "$text" --arg m "$(settings_block "$name")" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
     exit 0
