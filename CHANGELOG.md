@@ -61,6 +61,34 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-08
+
+- fix(herdr-graph-engineering): main's CI red after #875 (steprun, coalesce, feeders, loopowner) (#881) (`d80f8857`)
+
+### v0.110.7 — 2026-12-08
+
+- fix(herdr-graph-engineering): the engine loop hands over only to an installed Herdr copy, never a development checkout (#880) (`b8391225`)
+
+### v0.110.6 — 2026-12-08
+
+- fix(herdr-graph-engineering): the orchestrator resumes after an automatic /reload-plugins (#878) (`85884b8b`)
+
+### v0.110.5 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update fast-forwards a checkout with uncommitted changes the update does not touch (#877) (`eab5899e`)
+
+### v0.110.4 — 2026-12-08
+
+- fix: make main's CI green (shellcheck, epoch, README path, coalesce gap, macOS and Ubuntu 26.04 tests) (#875) (`005039fd`)
+
+### v0.110.3 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update types /reload-plugins into each idle Claude Code orchestrator (#874) (`3810adb2`)
+
+### v0.110.2 — 2026-12-08
+
+- fix(herdr-graph-engineering): a data rules name with an empty, . or .. part is refused, not given a weaker mark (#873) (`dce25393`)
+
 ### v0.110.1 — 2026-12-08
 
 - refactor(herdr-graph-engineering): a platform interface for the panel model (#864) (`846422cf`)
@@ -1080,6 +1108,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.9.1 — 2026-12-08
+
+- fix: make main's CI green (shellcheck, epoch, README path, coalesce gap, macOS and Ubuntu 26.04 tests) (#875) (`005039fd`)
 
 ### v0.9.0 — 2026-12-07
 

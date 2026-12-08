@@ -59,7 +59,8 @@ lowait 30 'test -n "$(lolive "$S1")"'
 p1="$(lolive "$S1")"
 check "the loop of copy a runs" "$A/scripts" "$(locode "$S1")"
 rm -rf "${A:?}"
-lowait 30 'test -z "$(lolive "$S1")"'
+# the loop removes loop.pid first, then frees loop.lock and writes loop.log: wait for its process
+lowait 30 'test -z "$(lolive "$S1")" && ! kill -0 "${p1:-0}" 2>/dev/null'
 check "its copy removed: the loop ends" "gone" "$(kill -0 "${p1:-0}" 2>/dev/null && echo alive || echo gone)"
 check "and frees loop.lock" "free" "$([ -d "$S1/herdr-graph/loop.lock" ] && echo held || echo free)"
 check "and says why in loop.log" "its copy is gone" "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
@@ -172,6 +173,56 @@ lowait 30 'test "$(kill -0 "${pw:-0}" 2>/dev/null && echo alive || echo gone)" =
 check "the worktree copy's loop has ended" "gone" "$(kill -0 "${pw:-0}" 2>/dev/null && echo alive || echo gone)"
 lokill "$R10"
 git -C "$LO_REPO" worktree remove --force "$LO_TMP/wt" 2>/dev/null
+
+echo "== loopowner: the loop runs only from an installed Herdr copy, never a development checkout (F30) =="
+# Herdr's plugin folder (copy_installed) under the test's own XDG_CONFIG_HOME; the dev copy is elsewhere
+HI="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations/hge-test/1-0/checkout/herdr-graph-engineering"
+DV="$LO_TMP/dev/herdr-graph-engineering"
+locopy "$HI" 0.5.0
+locopy "$DV" 0.5.0
+R11="$LO_TMP/run11" S11="$LO_TMP/st11"
+mkdir -p "$R11" "$S11"
+# the incident: the checkout is first in `copies`, and both copies have the same version
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R11" "$S11" "$DV/scripts" tick --no-gh >/dev/null
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R11" "$S11" "$HI/scripts" tick --no-gh >/dev/null
+check "the checkout is the first copy known" "$DV/scripts" "$(head -n 1 "$S11/herdr-graph/copies" 2>/dev/null)"
+loe "$R11" "$S11" "$DV/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S11")" = "$HI/scripts"'
+check "same version: the checkout's --ensure starts the loop of the installed copy" "$HI/scripts" "$(locode "$S11")"
+# the restart after a merge, from the checkout's copy (self-update.sh): a tie goes to the installed copy
+printf '%s\n' "$DV/scripts" >"$S11/herdr-graph/loop.restart"
+lowait 30 'test ! -e "$S11/herdr-graph/loop.restart" && test -n "$(lolive "$S11")"'
+sleep 2
+check "same version: a restart that names the checkout runs the installed copy" "$HI/scripts" "$(locode "$S11")"
+# the checkout gets ahead (an edit, a branch with a bump): still the installed copy
+locopy "$DV" 0.6.0
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R11" "$S11" "$DV/scripts" tick --no-gh >/dev/null
+check "a newer checkout's tick asks no hand-over" "absent" "$([ -e "$S11/herdr-graph/loop.restart" ] && echo present || echo absent)"
+check "a newer checkout's --ensure asks no hand-over" "LOOP RUNNING" "$(loe "$R11" "$S11" "$DV/scripts" loop --ensure)"
+printf '%s\n' "$DV/scripts" >"$S11/herdr-graph/loop.restart"
+lowait 30 'test ! -e "$S11/herdr-graph/loop.restart" && test -n "$(lolive "$S11")"'
+sleep 2
+check "checkout newer: the loop still runs the installed copy" "$HI/scripts" "$(locode "$S11")"
+check "and its loop never started from the checkout" "absent" "$(grep -q "loop started from $DV/scripts" "$S11/herdr-graph/loop.log" 2>/dev/null && echo present || echo absent)"
+lokill "$R11"
+
+R12="$LO_TMP/run12" S12="$LO_TMP/st12"
+mkdir -p "$R12" "$S12"
+# no installed copy known: the checkout's own loop runs and keeps running
+loe "$R12" "$S12" "$DV/scripts" loop --ensure >/dev/null
+lowait 30 'test "$(locode "$S12")" = "$DV/scripts"'
+pd="$(lolive "$S12")"
+sleep 3
+check "no installed copy: the checkout's loop keeps its own copy" "$DV/scripts" "$(locode "$S12")"
+check "and stays alive" "alive" "$(kill -0 "${pd:-0}" 2>/dev/null && echo alive || echo gone)"
+# an installed copy (older) becomes known: the checkout's loop hands over at its next owner check
+locopy "$HI" 0.4.0
+HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R12" "$S12" "$HI/scripts" tick --no-gh >/dev/null
+lowait 30 'test "$(locode "$S12")" = "$HI/scripts"'
+check "a loop of the checkout hands over to the installed copy at its owner check" "$HI/scripts" "$(locode "$S12")"
+check "and says why in loop.log" "it runs from a copy Herdr did not install ($DV/scripts); hand over to $HI/scripts" "$(cat "$S12/herdr-graph/loop.log" 2>/dev/null)"
+lokill "$R12"
+rm -rf "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations/hge-test"
 
 echo "== loopowner: a child that exits 127 makes the loop back off =="
 D="$LO_TMP/d/herdr-graph-engineering"

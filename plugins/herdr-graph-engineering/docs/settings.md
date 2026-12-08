@@ -16,7 +16,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 | `auto-done` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator disposes of the agent of a finished, ready lane without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator removes the worktree of a DONE lane without asking, when every removal check holds (CLOSED). Off by default |
 | `force-close-lane` | Force-closes one lane from any state, also working, paused, with open questions or with running agents. It runs only on your explicit word, after one confirm question. It disposes of the lane's agents (also working ones), closes its tabs, withdraws its open questions, records your words and moves the lane to CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay. A checkout with changes stays (`KEPT`). See `references/closing.md`, "Force close" |
-| `auto-update` | `on`, `off` or `status`, for the session or one repository. While it is on, a merge in the repository that the installed plugins come from updates them at once. Off by default |
+| `auto-update` | `on`, `off` or `status`, for the session or one repository. While it is on, a merge in the repository that the installed plugins come from updates them at once and types `/reload-plugins` into each idle Claude Code orchestrator, then wakes it. Off by default |
 | `auto-compact` | `on [percentage]`, `off` or `status`. It compacts the orchestrator's chat by itself at a share of its context. 40% is recommended; the orchestrator asks once at its start. It writes only the local settings of the folder that the orchestrator starts in, after a backup. Lane agents keep the default. Off by default |
 | `ignore-ci-gates` | `on`, `off` or `status`, for the repositories, the session or one lane. While it is on, a failed or running GitHub CI check does not stop auto-merge (`src/ci.sh`). The local gate stays the gate. A check that GitHub itself requires still makes GitHub refuse the merge. A committed `.herdr-graph/settings.yaml` may set `ignore-ci`, `gate` and `gate-policy` for a repository. The plugin ignores any other key in that file |
 | `preferred-agents` | Directives, `status` or `clear`, for the session, one repository or one lane; the narrowest scope that holds one wins. It limits which agent kinds run which scenario: a default list and overrides per role group (`impl`, `review`, `plan`, `investigate`, `monitor`), `second-opinion`, a role or `<lane type> lanes`. Examples: `claude only`, `claude except review`, `claude; review: codex`, `claude; second-opinion: any other`. Default: every installed kind. Every pick obeys it (`kind.sh`); when it leaves a review only the implementer's kind, a fresh agent of that kind runs it and the lane notes `kind diversity off` ([Agents](agents.md#preferred-agents)) |
@@ -116,7 +116,7 @@ While it is on, a merged pull request of a lane runs `self-update.sh` once. This
 - A run with nothing to do changes nothing.
 - Later checks try a failed update again, three times in all.
 
-A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` with no uncommitted or untracked file. Else the update skips it, and nothing installs from it.
+A local checkout that a client reads is fast-forwarded to `origin/main` only when it is on `main` and `git merge --ff-only` accepts the update. An uncommitted change to a file the update does not touch stays as it is. Else the update skips it, and nothing installs from it. The `SKIP checkout` line says why, with git's own reason, and gives the `git` command to update it by hand. It never stashes, resets or merges.
 
 | Client | How it is updated | How it was checked |
 | --- | --- | --- |
@@ -125,4 +125,11 @@ A local checkout that a client reads is fast-forwarded to `origin/main` only whe
 | OpenCode | Its links follow the fast-forwarded checkout. `install-skills.sh opencode --global` runs again for new skills and plugins. A project install (without `--global`): run the installer again by hand | The real installer on a throwaway checkout and config folder. OpenCode itself: not run |
 | Herdr | A GitHub install: `herdr plugin update ID --yes`, tried two times. A linked plugin follows its checkout. When the version of the graph plugin changed, the update toggles its panel two times | Stub test. Herdr 0.9.5 with isolated folders: `plugin list --json` for a linked plugin. A GitHub install: not run |
 
-The report names each version change. After a change, restart the orchestrator chat to load new skills and hooks. Claude Code can use `/reload-plugins`. Codex asks you to trust changed hooks.
+The report names each version change. After a change, `self-update.sh` writes `reload.want` (the update) to the session folder. On each pass, `notify.sh` types `/reload-plugins` into every Claude Code orchestrator:
+
+- only when the orchestrator is idle or done and its input box is empty; a busy one gets it at a later pass;
+- once per update: the session's events file records it before the send, so two passes never send it twice.
+
+`/reload-plugins` is a client command: it starts no turn. So a detached wait follows it, 60 s at most (`HERDR_GRAPH_RELOAD_WAIT`). When the pane shows `Reloaded:` and the orchestrator is idle with an empty input box, `notify.sh` sends one wake prompt: `graph: plugins reloaded after an update. Resume: ...`. When the wait ends first, the wake still goes and says that the reload was not confirmed. The wake follows the same rules as the reload: idle with an empty input box, once per update. A wake the wait could not send goes at a later pass.
+
+Codex and OpenCode chats are not reloaded automatically. For them the `RESTART:` line says to start a new chat. Codex asks you to trust changed hooks.

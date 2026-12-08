@@ -60,6 +60,7 @@ BUILTIN_VENDORS='{
 }'
 
 dr_file() { printf '%s/herdr-graph/data-rules.yaml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
+# shellcheck disable=SC2088  # the ~ is printed as text, never expanded
 dr_tilde() { # path -> the path with ~ for the home folder
     case "$1" in "$HOME"/*) printf '~/%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "$1" ;; esac
 }
@@ -74,7 +75,7 @@ DR_VALIDATE_JQ='
 def tagsok($w): if type != "array" then "\($w): the tags are a list"
     else .[] | select((type != "string") or ((. as $t | $tags | index($t)) == null)) | "\($w): unknown tag \(.)" end;
 def textlist($w): if type != "array" or any(.[]; type != "string") then "\($w) is a list of text" else empty end;
-def namesok($w): keys[] | select(test("^[a-z0-9][a-z0-9._/-]*$") | not) | "\($w) name \(.) is not lower-case letters, digits and . _ / -";
+def namesok($w): keys[] | select(test("^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$") | not) | "\($w) name \(.) is not lower-case letters, digits and . _ - in parts split by /, each part starting with a letter or digit";
 if type != "object" then "the file is not a map of keys"
 elif .version != 1 then "unknown version \(.version)"
 else
@@ -271,15 +272,15 @@ cmd_check() {
             elif (.profiles[] | select(.name == $p) | .check_known | not) then "DENIED \($p): its verify check \(.profiles[] | select(.name == $p) | .check) is unknown"
             elif (need | length) > 0 then "DENIED \($p): it may not handle \(need | join(","))"
             else "ALLOWED \($p): it may handle \($want | join(","))" end' <<<"$j" |
-            { IFS= read -r line; printf '%s\n' "$line"; case "$line" in ALLOWED*) exit 0 ;; *) exit 6 ;; esac; }
+            ( IFS= read -r line; printf '%s\n' "$line"; case "$line" in ALLOWED*) exit 0 ;; *) exit 6 ;; esac )
         return
     fi
     if [ "$modes" = " source " ] || [ "$modes" = " vendor " ]; then
         # a name not in the form of the file's names would get no mark: the open answer, so a usage error
-        local n re='^[a-z0-9][a-z0-9._/-]*$'
+        local n re='^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$'
         local kind=source
         n="$source"; [ "$modes" = " source " ] || { kind=vendor n="$vendor"; }
-        [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ / -)"
+        [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ - in parts split by /, each part starting with a letter or digit)"
         # a name adds the marks of every name it is under: for a/b/c, the marks of a, a/b and a/b/c
         jq -r --arg k "$kind" --arg n "$n" --argjson tags "$DR_TAGS" '(.marks[$k + "s"]) as $m
             | ($n | split("/")) as $p
@@ -302,7 +303,7 @@ cmd_check() {
               elif (if $k == "releases" then $e.entry.read_sha256 else $e.entry.cmd_sha256 end) != $h then "UNDECLARED \($w) \($key): the read is not the command it was confirmed for; confirm it again"
               elif $k == "releases" then "DECLARED releases \($key) vendor \($e.entry.vendor) labels \($e.entry.labels | join(","))"
               else "DECLARED \($k) \($key) reads \($e.entry.reads)" end' <<<"$j" |
-            { IFS= read -r line; printf '%s\n' "$line"; case "$line" in DECLARED*) exit 0 ;; *) exit 6 ;; esac; }
+            ( IFS= read -r line; printf '%s\n' "$line"; case "$line" in DECLARED*) exit 0 ;; *) exit 6 ;; esac )
         return
     fi
     usage "$USAGE"
