@@ -81,7 +81,7 @@ export interface PanelState {
   readonly pointer: PointerShape;
   /** The report tab's selected file (#730's file cursor: , and . move it, Enter opens it). */
   readonly fileCursor: number;
-  /** The first action of an action bar too narrow for all its buttons (model/targets.ts actionButtons). */
+  /** The first action of an action bar too narrow for all its buttons (model/targets-cells.ts actionButtons). */
   readonly actionOffset: number;
   /** The graph tab's view: its map (the default) or the time view (t); the boxes and the selected node follow either. */
   readonly graphView: GraphView;

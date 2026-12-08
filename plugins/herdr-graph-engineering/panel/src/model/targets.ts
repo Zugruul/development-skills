@@ -56,36 +56,11 @@ export function markedLabel(label: string, keys: readonly string[], pending: Mar
   return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
 }
 
-type ActionForm = 'long' | 'short' | 'tight';
+/** The forms of the action buttons: "[f focus]", "[f]" and the bare key "f", each with its mark. */
+export type ActionForm = 'long' | 'short' | 'tight';
 
-const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
-
-/**
- * The action bar as drawn on the detail's last row, from the real detail width: the buttons that
- * apply to the lane, and only those, in the widest form that fits with every mark: "[f focus …]",
- * then "[f …]", then the bare key and mark "f…". When even that does not fit, the bar scrolls: a
- * window of buttons from `offset` with a "‹" (offset - 1) and "›" (offset + 1) step at its ends, so
- * every action is reachable by click at any width.
- */
-export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER, offset = 0): Button[] {
-  const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
-  const fit = forms.find((b) => barCells(b) <= width);
-  if (fit) return fit;
-  const all = forms[2] as Button[];
-  const start = Math.max(0, Math.min(offset, all.length - 1));
-  const out: Button[] = [];
-  if (start > 0) out.push({text: '‹', intent: {type: 'actionStep', delta: -1}});
-  const room = (n: number): number => width - barCells([...out, ...all.slice(start, start + n)]);
-  let n = 0;
-  // as many buttons as fit, keeping a column and its space for "›" while more follow
-  while (start + n < all.length && room(n + 1) >= (start + n + 1 < all.length ? 2 : 0)) n += 1;
-  if (n === 0) n = 1;
-  out.push(...all.slice(start, start + n));
-  if (start + n < all.length) out.push({text: '›', intent: {type: 'actionStep', delta: 1}});
-  return out;
-}
-
-function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, form: ActionForm): Button[] {
+/** The buttons that apply to the lane, in one form, in bar order (model/targets-cells.ts actionButtons fits them to a width). */
+export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, form: ActionForm): Button[] {
   const marked = (label: string, keys: readonly string[], p: Marks, o: Outcomes): string => {
     if (form === 'long') return markedLabel(label, keys, p, o);
     const k = label.split(' ')[0] ?? label;

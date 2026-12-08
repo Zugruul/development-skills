@@ -128,13 +128,3 @@ export function laneEvents(text: string, lane: Lane): EventLine[] {
   }
   return out.reverse();
 }
-
-// ---- charts ----
-
-const SPARK = '▁▂▃▄▅▆▇█';
-
-/** A sparkline of values; null is an unknown cell (▒). */
-export function spark(values: readonly (number | null)[]): string {
-  const max = Math.max(0, ...values.map((v) => v ?? 0));
-  return values.map((v) => (v === null ? '▒' : v === 0 || max === 0 ? SPARK[0] : SPARK[Math.max(1, Math.round((v / max) * (SPARK.length - 1)))])).join('');
-}

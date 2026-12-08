@@ -1,7 +1,8 @@
 // What a click hits, from the same models the views draw: the tab bar segments, the report tab's file
 // line and links, the popups' boxes and buttons, the status line's chips, and the buttons with their
-// columns. Pure: state and layout in, a target or null out. The button and link lists themselves (what
-// each button does, its label and mark) are data: model/targets.ts.
+// columns; and the action bar fitted to the detail's width. Pure: state and layout in, a target or
+// null out. The button and link lists themselves (what each button does, its label and mark) are
+// data: model/targets.ts.
 
 import {wrap} from './derive.js';
 import {factsStatus} from './facts.js';
@@ -21,7 +22,7 @@ import {obsSegments, observeLines} from './observe-cells.js';
 import type {ReportDoc} from './report-doc.js';
 import type {NodeFile} from './node-file.js';
 import {bannerLines, CHOICES_LEFT, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
-import {actionButtons, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
+import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
 
 export {CHOICES_LEFT};
 
@@ -34,6 +35,36 @@ type Marks = ReadonlyMap<string, unknown>;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
+
+// ---- the action bar ----
+
+const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
+
+/**
+ * The action bar as drawn on the detail's last row, from the real detail width: the buttons that
+ * apply to the lane, and only those, in the widest form that fits with every mark: "[f focus …]",
+ * then "[f …]", then the bare key and mark "f…". When even that does not fit, the bar scrolls: a
+ * window of buttons from `offset` with a "‹" (offset - 1) and "›" (offset + 1) step at its ends, so
+ * every action is reachable by click at any width.
+ */
+export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER, offset = 0): Button[] {
+  const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
+  const fit = forms.find((b) => barCells(b) <= width);
+  if (fit) return fit;
+  const all = forms[2] as Button[];
+  const start = Math.max(0, Math.min(offset, all.length - 1));
+  const out: Button[] = [];
+  if (start > 0) out.push({text: '‹', intent: {type: 'actionStep', delta: -1}});
+  const room = (n: number): number => width - barCells([...out, ...all.slice(start, start + n)]);
+  let n = 0;
+  // as many buttons as fit, keeping a column and its space for "›" while more follow
+  while (start + n < all.length && room(n + 1) >= (start + n + 1 < all.length ? 2 : 0)) n += 1;
+  if (n === 0) n = 1;
+  out.push(...all.slice(start, start + n));
+  if (start + n < all.length) out.push({text: '›', intent: {type: 'actionStep', delta: 1}});
+  return out;
+}
+
 
 /** One clickable span of a pane line: columns from (inclusive) to (exclusive). */
 export interface Target {

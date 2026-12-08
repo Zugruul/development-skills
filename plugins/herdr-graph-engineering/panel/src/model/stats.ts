@@ -80,6 +80,8 @@ export interface StatLine {
   readonly failed?: boolean;
   readonly notes: readonly string[];
   readonly detail?: readonly string[];
+  /** Counts per bucket (the hourly runs): the cells draw them as a sparkline before the value; null is unknown. */
+  readonly counts?: readonly (number | null)[];
 }
 
 const TOO_OLD = 'n/a: engine too old';
@@ -126,8 +128,6 @@ function checkVerdict(c: Check): 'failed' | 'pending' | 'ok' {
   return up(c.state) === 'SUCCESS' ? 'ok' : 'pending';
 }
 
-const SPARK = '▁▂▃▄▅▆▇█';
-
 /**
  * The runs started in each of the last 12 hours, over all lanes, aligned to the
  * newest hour any lane's view has: a lane whose view is older does not cover its
@@ -156,15 +156,6 @@ export function hourlyBuckets(lanes: readonly Lane[]): {readonly hourStart: numb
     }
   }
   return {hourStart: top, counts, lanes: have.length};
-}
-
-function sparkline(counts: readonly (number | null)[]): string {
-  const max = Math.max(0, ...counts.map((c) => c ?? 0));
-  return counts.map((c) => {
-    if (c === null) return '▒';
-    if (c === 0 || max === 0) return SPARK[0];
-    return SPARK[Math.max(1, Math.round((c / max) * (SPARK.length - 1)))];
-  }).join('');
 }
 
 export function statItems(snap: ViewSnapshot): StatLine[] {
@@ -261,7 +252,8 @@ export function statItems(snap: ViewSnapshot): StatLine[] {
   const b = hourlyBuckets(lanes);
   items.push({
     label: 'node runs started an hour, last 12 h',
-    value: b ? `${sparkline(b.counts)} ${b.counts.reduce<number>((n, c) => n + (c ?? 0), 0)}${b.lanes < total ? ` (${b.lanes} of ${total} lanes)` : ''}` : TOO_OLD,
+    value: b ? `${b.counts.reduce<number>((n, c) => n + (c ?? 0), 0)}${b.lanes < total ? ` (${b.lanes} of ${total} lanes)` : ''}` : TOO_OLD,
+    ...(b ? {counts: b.counts} : {}),
     notes: b ? [`from ${hhmm(b.hourStart - 11 * 3600)} to now, every run in the lane histories`,
       ...(b.counts.some((c) => c === null) ? ['▒ an hour that a lane\'s view does not cover, or splits at a clock change'] : [])] : [],
   });

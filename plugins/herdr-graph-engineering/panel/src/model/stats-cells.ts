@@ -3,6 +3,7 @@
 
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {SECTION_COLOR} from './tones.js';
+import {spark} from './observe-cells.js';
 import type {Section, ViewSnapshot} from './types.js';
 import {hhmm, isoOf, oldestAsk, plural, statItems} from './stats.js';
 
@@ -63,7 +64,7 @@ export function statsLines(snap: ViewSnapshot, width: number): Line[] {
   const labelW = Math.min(38, Math.max(12, Math.floor(width * 0.55)));
   for (const it of statItems(snap)) {
     out.push([]);
-    out.push(...fitSegs([seg(`${it.label} `.padEnd(labelW), 'fg', true), seg(it.value, it.failed ? 'red' : (it.value.startsWith('n/a') ? 'amber' : 'fg'))], width, 2));
+    out.push(...fitSegs([seg(`${it.label} `.padEnd(labelW), 'fg', true), seg(it.counts ? `${spark(it.counts)} ${it.value}` : it.value, it.failed ? 'red' : (it.value.startsWith('n/a') ? 'amber' : 'fg'))], width, 2));
     for (const d of it.detail ?? []) out.push(...fitSegs([seg(`  ${d}`, 'grey')], width, 4));
     for (const n of it.notes) out.push(...fitSegs([seg(`  ${n}`, 'dim')], width, 4));
   }

@@ -9,7 +9,15 @@ import {clockText, hhmm, median} from './stats.js';
 import {timeLines} from './time-lines.js';
 import {costsLines} from './costs-cells.js';
 import type {Lane} from './types.js';
-import {AUDIT_FILTERS, auditEntries, laneEvents, ms, OBS_TABS, plural, runCoverage, runSeconds, runsOldest, spark, TOO_OLD, whoDecided, type AuditFilter, type ObsTab} from './observe.js';
+import {AUDIT_FILTERS, auditEntries, laneEvents, ms, OBS_TABS, plural, runCoverage, runSeconds, runsOldest, TOO_OLD, whoDecided, type AuditFilter, type ObsTab} from './observe.js';
+
+const SPARK = '▁▂▃▄▅▆▇█';
+
+/** A sparkline of values, one cell each; null is an unknown cell (▒). */
+export function spark(values: readonly (number | null)[]): string {
+  const max = Math.max(0, ...values.map((v) => v ?? 0));
+  return values.map((v) => (v === null ? '▒' : v === 0 || max === 0 ? SPARK[0] : SPARK[Math.max(1, Math.round((v / max) * (SPARK.length - 1)))])).join('');
+}
 
 /** One cell group of the sub-tab row: its exact text, the sub-tab a click shows, whether it is shown now. */
 export interface ObsSegment {
