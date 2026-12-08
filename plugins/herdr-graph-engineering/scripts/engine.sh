@@ -3037,7 +3037,7 @@ env_url() {
 
 # start_ready REPO FILE: for an open lane, start what is ready (E.5) or print who must act
 start_ready() {
-    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly afkn
+    local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly afkn iref
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     # a claim whose starter died is cleared (the stale rule of E.9)
@@ -3158,7 +3158,21 @@ start_ready() {
             if out="$(env -u HERDR_GRAPH_IN_TICK bash "$HERE/gate.sh" --repo "$r" --lane "$n" --node "$node" --pane "$pane" --detach 2>&1)"; then
                 printf 'DID %s gate %s started\n' "$n" "$node"; MOVED=1
             else printf 'DO %s gate %s; why: gate.sh: %s\n' "$n" "$node" "$(head -1 <<<"$out")"; fi ;;
-        pr) printf 'DO %s pr %s: push the lane branch, open or update its draft pull request, then record the node (references/running.md, pr node)\n' "$n" "$node" ;;
+        pr)
+            # the implementer it needs passed with "<head> <pull request url>" (recorded by hand, by
+            # report.sh or by the engine): the pr node is recorded from it when that evidence still holds
+            iref="$(jq -r --arg k "$node" '. as $l | [($l.graph[$k].needs // [])[] | $l.nodes[.] // {}
+                | select(.status == "done" and (.result // "") == "pass" and ((.ref // "") | test("^[0-9a-f]{7,40} https?://")))
+                | .ref][0] // ""' <<<"$lj")"
+            if [ -n "$iref" ] && out="$(impl_evidence "$r" "$lj" "$iref")"; then
+                if [ -z "${sess:-}" ]; then sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"; fi
+                if record_node "$r" "$n" "$sess" "$node" "$out" "the implementer pushed $(cut -d' ' -f1 <<<"$iref") and opened it"; then
+                    lane_sh set --repo "$r" --lane "$n" --key pr --value "$out" >/dev/null 2>&1
+                    printf 'DID %s recorded %s pass %s\n' "$n" "$node" "$out"; MOVED=1 again=1
+                    continue
+                fi
+            fi
+            printf 'DO %s pr %s: push the lane branch, open or update its draft pull request, then record the node (references/running.md, pr node)\n' "$n" "$node" ;;
         human)
             if grep -qx "$node" <<<"$afk"; then printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node"
             else printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"; fi ;;
@@ -3243,9 +3257,10 @@ start_step() {
 # node, a DO line for lane.sh retry); else, for an agent node, one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
 # again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices).
-# A review round that its post step has not posted yet gets no route: the post goes first.
+# A review round that its post step has not posted yet gets no route: the post goes first. Once it
+# is posted, an agent node's changes go back to its retry target in this tick (retry_changes).
 fail_route() {
-    local r="$1" f="$2" lj n node to rev agent ref other edge gate atmax out why retried=0
+    local r="$1" f="$2" lj n node to rev agent ref other edge gate atmax out why sess retried=0
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     while IFS=$'\x1f' read -r node to rev agent ref other gate atmax; do
@@ -3264,6 +3279,15 @@ fail_route() {
             else
                 printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s); why: %s\n' "$n" "$node" "$n" "$node" "$to" "$(head -1 <<<"$out")"
             fi
+        elif [ -n "$to" ] && [ "$gate" = changes ] && [ "$atmax" = no ]; then
+            # a review that asked for changes, its round posted (retry_held is null): back to its retry
+            # target in this tick, with the round limit of retry_changes, never a DO line to type by hand
+            [ -n "${sess:-}" ] || sess="$(lane_session "" "$LF_OWNER")"
+            out="$(retry_changes "$r" "$n" "$node" "$lj" "$ref" "$sess")"
+            case "$out" in
+            DID\ *) printf "%s\n" "$out"; MOVED=1 retried=1 ;;
+            *) printf "DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s); why: %s\n" "$n" "$node" "$n" "$node" "$to" "$(head -1 <<<"${out#WAIT }")" ;;
+            esac
         elif [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
         elif [ -z "$agent" ]; then
@@ -3283,7 +3307,7 @@ fail_route() {
         | ($l.graph[$k].retry // {}) as $rt
         | (if ($rt.on // $got) == $got then ($rt.to // "") else "" end) as $to
         | (if ($rt.to // "") != "" and $to == "" then $rt.on else "" end) as $other
-        | (if (($l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "") or ($l.graph[$k].run // null) != null) and $s.status == "failed" then "gate" else "" end) as $gate
+        | (if (($l.graph[$k].gate != null and ($l.graph[$k].agent // "") == "") or ($l.graph[$k].run // null) != null) and $s.status == "failed" then "gate" elif $got == "changes" and ($l.graph[$k].agent // "") != "" then "changes" else "" end) as $gate
         | (if ($rt.max // null) != null and ($l.nodes[$to].retries // 0) >= $rt.max then "yes" else "no" end) as $atmax
         | [$k, $to, $rev, ($l.graph[$k].agent // ""), ($s.ref // ""), $other, $gate, $atmax] | join("\u001f")' <<<"$lj")
     # the retry target is ready now: started in this same tick

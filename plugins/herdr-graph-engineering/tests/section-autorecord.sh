@@ -122,6 +122,23 @@ A_OUT="$(ax engine tick --repo "$A_REPO" --no-gh 2>&1)"
 check_rc "one DID line" 1 "$(grep -c '^DID pv recorded plan' <<<"$A_OUT")"
 check_rc "one history line" 1 "$(yq -r '.history[]' "$A_DIR/pv.yaml" | grep -c 'plan done pass')"
 
+echo "== auto-record: an implementer pass recorded by hand still records the hotfix pr node =="
+# note 374: the orchestrator (or report.sh) recorded impl, so auto_record never saw it; merge.sh then refused "nodes not passed: pr"
+afacts 7:ok 8:up 9:dt 10:ot 11:bg 12:hd
+alane hd claude-hd
+ax lane node --repo "$A_REPO" --lane hd --node impl --status "done" --result pass --ref "$(ahead hd) $A_URL/12" >/dev/null
+ax engine tick --repo "$A_REPO" --no-gh >/dev/null 2>&1
+check "the pr node is recorded from the impl pass" "done pass $A_URL/12" "$(ax lane show --repo "$A_REPO" --lane hd --json | jq -r '"\(.nodes.pr.status) \(.nodes.pr.result) \(.nodes.pr.ref)"')"
+check "the lane holds its pull request" "$A_URL/12" "$(yq -r .pr "$A_DIR/hd.yaml")"
+check_absent "no DO line for the pr node" "DO hd pr pr" "$(ax engine tick --repo "$A_REPO" --no-gh 2>&1)"
+# a head not pushed: the evidence fails, the pr node waits with its DO line
+afacts 7:ok 8:up 9:dt 10:ot 11:bg 12:hd 13:hu
+alane hu claude-hu
+git -C "$A_TMP/wt-hu" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix: more"
+ax lane node --repo "$A_REPO" --lane hu --node impl --status "done" --result pass --ref "$(ahead hu) $A_URL/13" >/dev/null
+check "a head not pushed leaves the pr node to the orchestrator" "DO hu pr pr" "$(ax engine tick --repo "$A_REPO" --no-gh 2>&1)"
+check "the pr node is not done" "waiting" "$(yq -r '.nodes.pr.status // "waiting"' "$A_DIR/hu.yaml")"
+
 echo "== auto-record: a tick acts for its time budget, then leaves the lanes for the next run =="
 # every yq call is slow here, so one lane takes more than the budget of 1 s
 mkdir -p "$A_TMP/slow"

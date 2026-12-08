@@ -81,11 +81,21 @@ draft="$(jq -r '.facts.pr | if type == "object" and has("isDraft") then .isDraft
 # the post step's run began at <epoch>-<pid> (lane.sh node --status running)
 since="$(jq -r --arg n "$node" '(.nodes[$n].run // "") | split("-")[0] | tonumber? // 0' <<<"$lj")"
 
-get() { gh_call "$@" 2>&1; }
+# stdout alone is the JSON (gh_call keeps only the JSON before a text block such as gh's hint);
+# stderr is printed only with a failure, for its message
+get() {
+    local o e rc
+    e="$(mktemp "${TMPDIR:-/tmp}/herdr-post-check.XXXXXX")" || return 1
+    o="$(gh_call "$@" 2>"$e")"; rc=$?
+    [ "$rc" -eq 0 ] || cat "$e"
+    rm -f "$e"
+    printf "%s\n" "$o"
+    return "$rc"
+}
 # every page of a list, as one array (--paginate prints one array per page)
 list() {
     local o
-    o="$(gh_call api "$1" --paginate 2>&1)" || { printf '%s\n' "$o"; return 1; }
+    o="$(get api "$1" --paginate)" || { printf "%s\n" "$o"; return 1; }
     jq -cs 'add // []' <<<"$o" 2>/dev/null || { printf '%s\n' "$o"; return 1; }
 }
 bad=""
