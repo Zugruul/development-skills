@@ -59,7 +59,8 @@ lowait 30 'test -n "$(lolive "$S1")"'
 p1="$(lolive "$S1")"
 check "the loop of copy a runs" "$A/scripts" "$(locode "$S1")"
 rm -rf "${A:?}"
-lowait 30 'test -z "$(lolive "$S1")"'
+# the loop removes loop.pid first, then frees loop.lock and writes loop.log: wait for its process
+lowait 30 'test -z "$(lolive "$S1")" && ! kill -0 "${p1:-0}" 2>/dev/null'
 check "its copy removed: the loop ends" "gone" "$(kill -0 "${p1:-0}" 2>/dev/null && echo alive || echo gone)"
 check "and frees loop.lock" "free" "$([ -d "$S1/herdr-graph/loop.lock" ] && echo held || echo free)"
 check "and says why in loop.log" "its copy is gone" "$(cat "$S1/herdr-graph/loop.log" 2>/dev/null)"
