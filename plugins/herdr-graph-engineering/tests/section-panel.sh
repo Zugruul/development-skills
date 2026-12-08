@@ -141,7 +141,7 @@ pgd() { local s="$1"; shift; (cd "${PGD_CWD:-$PREPO}" && env -u HERDR_PANE_ID -u
 PCOMMON="$(git -C "$PREPO" rev-parse --path-format=absolute --git-common-dir)"
 # work w1:p1 | graph panel w1:p2 in one tab of W columns; the graph panel at ratio R0 of the outer split
 dlay() { # W R0 [extra state json]
-    pst "$(jq -cn --argjson w "$1" --argjson r "$2" --argjson x "${3:-{\}}" '{lay: {W: $w, r0: $r, r1: null, work: "w1:p1", graph: "w1:p2", data: null},
+    pst "$(jq -cn --argjson w "$1" --argjson r "$2" --argjson x "${3:-"{}"}" '{lay: {W: $w, r0: $r, r1: null, work: "w1:p1", graph: "w1:p2", data: null},
         pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"}]} * $x')"
 }
 widths() { HERDR_STUB_DIR="$P_TMP" "$FIX/stub-herdr/herdr" pane layout | jq -c '[.result.layout.panes[].rect.width]'; }
@@ -246,7 +246,7 @@ drec() { # lines of: tab pane terminal placement graph lane
     done
 }
 dstale() { # W [extra state json]: the restored layout with a stale Data shell w1:p7
-    pst "$(jq -cn --argjson w "$1" --argjson x "${2:-{\}}" '{lay: {W: $w, r0: 0.3846154, r1: 0.375, work: "w1:p1", graph: "w1:p2", data: "w1:p7"},
+    pst "$(jq -cn --argjson w "$1" --argjson x "${2:-"{}"}" '{lay: {W: $w, r0: 0.3846154, r1: 0.375, work: "w1:p1", graph: "w1:p2", data: "w1:p7"},
         data_pane_id: "w1:p6", plugin_close_fail: ["w1:p7"],
         agents: {g: {name: "graph", pane_id: "w1:p1", tab_id: "w1:t1", workspace_id: "w1", agent: "claude", agent_status: "idle"}},
         pane_list: [{pane_id: "w1:p1", tab_id: "w1:t1"}, {pane_id: "w1:p2", tab_id: "w1:t1", terminal_title_stripped: "herdr-graph-panel"},
@@ -515,7 +515,7 @@ echo "== panel: the view contract =="
 VC_SCHEMA="$PLUGIN/references/view.schema.json"
 vc() { jq -r --slurpfile s "$2" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" "${@:3}" 2>&1; }
 vcs() { local d="$1"; shift; vc "$d" "$VC_SCHEMA" "$@"; }
-check_rc "view contract: the document is there" 0 "$([ -f "$PLUGIN/references/view-contract.md" ]; echo $?)"
+check_rc "view contract: the document is there" 0 "$([ -f "$PLUGIN/references/view-contract.md" ] && echo 0 || echo 1)"
 check_rc "view contract: the schema parses and defines view, viewPanel, viewRepos and the stream files" 0 \
     "$(jq -e '."$defs" | (.view and .viewPanel and .viewRepos and .streamMeta and .streamState and .streamRecord)' "$VC_SCHEMA" >/dev/null 2>&1; echo $?)"
 for f in view.json view-panel.json view-repos.json meta.json state.json active.jsonl view_version; do
@@ -523,6 +523,7 @@ for f in view.json view-panel.json view-repos.json meta.json state.json active.j
 done
 # the checker itself, on a small schema of its own
 VC_T="$P_TMP/vc-check.json"
+# shellcheck disable=SC2016  # a literal JSON schema: $defs is its key
 printf '%s' '{"$defs":{"top":{"type":"object","required":["n","k"],"properties":{"n":{"type":"integer"},"k":{"enum":["a","b"]},
   "c":{"const":1},"l":{"type":"array","items":{"$ref":"#/$defs/item"}},"o":{"anyOf":[{"type":"string"},{"type":"null"}]},
   "x":{"type":"object","additionalProperties":false},"m":{"type":"object","additionalProperties":{"type":"number"}}}},
