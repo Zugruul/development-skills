@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# setsid -- a stand-in for util-linux setsid(1), for the test suite only: run-tests.sh puts it on
+# PATH when the system has no setsid (macOS). setsid COMMAND [ARG ...]: runs COMMAND in a new
+# session (so in a process group of its own); a process group leader, which cannot start a
+# session, forks first, as setsid(1) does. perl is part of macOS.
+set -u
+[ $# -gt 0 ] || { echo "setsid: no command" >&2; exit 1; }
+exec perl -e 'use POSIX ();
+    if (!defined POSIX::setsid()) { my $p = fork(); die "setsid: fork: $!\n" unless defined $p; exit 0 if $p; POSIX::setsid() or die "setsid: $!\n" }
+    exec { $ARGV[0] } @ARGV or die "setsid: $ARGV[0]: $!\n"' -- "$@"

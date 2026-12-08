@@ -683,7 +683,11 @@ probe_one() {
         '' | raw)
             if [ -n "$pvalue" ]; then val="$pvalue"
             elif [ -z "$val" ] && [ -n "$PROBE_SAVED" ]; then val="$(jq -r .sha256 <<<"$PROBE_SAVED")"
-            elif [ -z "$val" ]; then val="$(printf '%s' "$txt" | sed -e 's/[[:space:]]*$//' | tail -c 500)"; fi
+            elif [ -z "$val" ]; then
+                # without the blanks around it: BSD wc -l (macOS) prints "       3"
+                val="$(printf '%s' "$txt" | sed -e 's/[[:space:]]*$//' | tail -c 500)"
+                val="${val#"${val%%[![:space:]]*}"}"
+            fi
             cnt="$(printf '%s\n' "$txt" | grep -c .)" ;;
         *) probe_line "$s" "" error "unknown parse $parse: exit, regex:, jq:, json:, text: or judge"; return ;;
     esac

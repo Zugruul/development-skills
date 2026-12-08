@@ -280,7 +280,7 @@ scan_line() { # line, number
             if is_denied "$lower"; then
                 leak deny "$n" "$tok"
             else
-                for part in ${lower//[^a-z0-9]/ }; do
+                for part in ${lower//[^abcdefghijklmnopqrstuvwxyz0123456789]/ }; do
                     is_denied "$part" && { leak deny "$n" "$tok"; break; }
                 done
             fi

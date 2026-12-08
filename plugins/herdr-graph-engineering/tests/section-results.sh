@@ -108,7 +108,7 @@ check "a result file of an old run is ignored" "finished fail screen-ref" "$(vdr
 vst "$(vagent idle 'working on it')"
 jq -cn --arg r "$(( ${run%%-*} - 600 ))-1" '{node: "investigate", run: $r, result: "pass", ref: "retry-ref", final: true}' >"$V_TMP/w-out.md.result.json"
 check "a result file with an older run id of this node, written during the live run, counts (item 32)" "finished pass retry-ref" "$(vdrift)"
-touch -d "@$(( ${run%%-*} - 60 ))" "$V_TMP/w-out.md.result.json"
+touch_at "$(( ${run%%-*} - 60 ))" "$V_TMP/w-out.md.result.json"
 check "the same file written before the live run started is ignored" "stopped: claude-w" "$(vdrift)"
 vst "$(vagent idle 'NODE investigate RESULT: fail screen-ref')"
 echo '{broken' >"$V_TMP/w-out.md.result.json"

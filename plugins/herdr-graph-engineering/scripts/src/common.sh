@@ -312,12 +312,12 @@ json_cache_key() { # folder
     local f="$1/.key" key="" new
     JSON_CACHE_KEY="" JSON_CACHE_KEY_DIR="$1"
     if [ ! -e "$f" ] && [ ! -L "$f" ]; then
-        new="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null)" && new="${new//[!0-9a-f]/}"
+        new="$(od -An -tx1 -N16 /dev/urandom 2>/dev/null)" && new="${new//[!0123456789abcdef]/}"
         [ "${#new}" -ne 32 ] || (umask 077 && set -C && printf '%s' "$new" >"$f") 2>/dev/null
     fi
     [ -f "$f" ] && [ ! -L "$f" ] || return 1
     { [ -f /dev/fd/0 ] && [ -O /dev/fd/0 ] && IFS= read -r key; } <"$f" 2>/dev/null
-    case "$key" in *[!0-9a-f]*) return 1 ;; esac
+    case "$key" in *[!0123456789abcdef]*) return 1 ;; esac
     [ "${#key}" -eq 32 ] || return 1
     JSON_CACHE_KEY="$key"
 }
@@ -394,7 +394,7 @@ LANE_TYPE_JQ='def lane_type: if (.pattern_from // "plugin") == "plugin" then .pa
 resolve() {
     local kind="$1" name="$2" repo="${3:-}" ext="yaml" p
     [ "$kind" = roles ] && ext="md"
-    case "$name" in '' | *[!a-z0-9-]*) return 1 ;; esac
+    case "$name" in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) return 1 ;; esac
     for p in "${repo:+$repo/.herdr-graph/$kind/$name.$ext}|repo" \
         "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/$kind/$name.$ext|user" \
         "$PLUGIN_ROOT/$kind/$name.$ext|plugin"; do

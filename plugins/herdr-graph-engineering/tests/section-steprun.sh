@@ -38,7 +38,9 @@ check "a missing file" "NOT MET file b.bin does not exist" "$(cond '{"file": "b.
 check_rc "exit 1 when not met" 1 "$(bash "$PLUGIN/scripts/step.sh" cond --dir "$R_WORK" --json '{"file": "b.bin"}' >/dev/null 2>&1; echo $?)"
 check "a file smaller than size_min" "NOT MET file a.bin has 5 bytes, less than 6" "$(cond '{"file": "a.bin", "size_min": 6}')"
 sha="$(printf 'hello' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)"
-check "a file with its sha256" "MET file a.bin" "$(cond "{\"file\": \"a.bin\", \"sha256\": \"$sha\"}")"
+# the condition in a variable first: bash 3.2 brace-expands "{a, b}" in a "$( )" that is a command's argument
+r_c="{\"file\": \"a.bin\", \"sha256\": \"$sha\"}"
+check "a file with its sha256" "MET file a.bin" "$(cond "$r_c")"
 check "a file with another sha256" "NOT MET file a.bin has another sha256" "$(cond '{"file": "a.bin", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}')"
 mkdir -p "$R_WORK/config" && printf '{"trellis": "installing", "a": {"b": 2}}' >"$R_WORK/config/c.json"
 check "a json key not equal yet" "NOT MET config/c.json: trellis is installing, not ready" "$(cond '{"json": "config/c.json", "key": "trellis", "equals": "ready"}')"
@@ -53,16 +55,24 @@ check "a port nothing listens on" "NOT MET port 127.0.0.1:1 does not answer" "$(
 # a process name longer than the 15 characters the kernel keeps (comm): it still counts as running.
 # On Linux a script with a #! line gets its comm from its own file name, so no copy of a binary is
 # needed: a multicall coreutils (uutils, as on Ubuntu 26.04) exits at once under an unknown name,
-# with argv[0] set to sleep too. Elsewhere (macOS) a copy of sleep, which is a plain binary there.
+# with argv[0] set to sleep too. Elsewhere (macOS) a copy of a binary: macOS kills a copy of an Apple
+# (platform) binary such as sleep at its start (137), so the copy is of the first tool that runs from
+# there, sleep or yq (a Homebrew one), each kept running 30 s.
 if [ "$(uname -s)" = Linux ]; then
     printf '#!/bin/sh\nwhile :; do sleep 1; done\n' >"$R_TMP/a-very-long-downloader-name"
     chmod +x "$R_TMP/a-very-long-downloader-name"
     "$R_TMP/a-very-long-downloader-name" & lpid=$!
 else
-    cp "$(command -v sleep)" "$R_TMP/a-very-long-downloader-name"
-    (exec -a sleep "$R_TMP/a-very-long-downloader-name" 30) & lpid=$!
+    for r_t in sleep yq jq; do
+        rm -f "${R_TMP:?}/a-very-long-downloader-name"  # a new file: macOS keeps the code signature of one written over
+        cp "$(command -v "$r_t")" "$R_TMP/a-very-long-downloader-name" 2>/dev/null || continue
+        ( "$R_TMP/a-very-long-downloader-name" </dev/null >/dev/null 2>&1 ) 2>/dev/null
+        [ $? -lt 126 ] && break
+    done
+    if [ "$r_t" = sleep ]; then "$R_TMP/a-very-long-downloader-name" 30 & lpid=$!
+    else "$R_TMP/a-very-long-downloader-name" . < <(sleep 30) >/dev/null 2>&1 & lpid=$!; fi
 fi
-sleep 0.3
+sleep 1
 check "a running process with a name longer than 15 characters" "NOT MET process a-very-long-downloader-name runs" "$(cond '{"process_gone": "a-very-long-downloader-name"}')"
 kill "$lpid" 2>/dev/null; wait "$lpid" 2>/dev/null
 check "and gone once it ended" "MET process a-very-long-downloader-name is gone" "$(cond '{"process_gone": "a-very-long-downloader-name"}')"
