@@ -1,7 +1,7 @@
 // What a click hits, from the same models the views draw: the tab bar segments, the report
 // tab's file line and links, and the buttons. Pure: state and layout in, a target or null out.
 
-import {isAbsolute, join} from 'node:path';
+import {platform} from '../platform/index.js';
 import {wrap} from './derive.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
@@ -103,7 +103,7 @@ export function reportFiles(lane: Lane): ReportFile[] {
   for (const n of lane.nodes) {
     const ref = n.ref.trim();
     if (!ref || /^[a-z]+:\/\//i.test(ref) || /\s/.test(ref) || !/[/.]/.test(ref)) continue;
-    const path = isAbsolute(ref) ? ref : join(lane.root, ref);
+    const path = platform().isAbsolute(ref) ? ref : platform().pathJoin(lane.root, ref);
     if (seen.has(path)) continue;
     seen.add(path);
     out.push({node: n.node, path});

@@ -10,6 +10,7 @@ import {nodeMark} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {STATUS_COLOR} from './tones.js';
 import type {GraphNode} from './types.js';
+import {platform} from '../platform/index.js';
 
 /** At most this many nodes and bytes are drawn (the limits of the removed src/graphview.sh). */
 export const MAX_NODES = 30;
@@ -835,7 +836,7 @@ export function mermaidLines(src: string, width: number): Line[] {
 function mermaidUncached(src: string, width: number): Line[] {
   const body = src.replace(/\r\n?/g, '\n').replace(/\n+$/, '').split('\n');
   const frame = (why: string): Line[] => codeFrame(`mermaid ${why}`, body, width);
-  if (Buffer.byteLength(src) > MAX_BYTES) return frame(`(over ${MAX_BYTES / 1024} KiB: source)`);
+  if (platform().utf8Bytes(src) > MAX_BYTES) return frame(`(over ${MAX_BYTES / 1024} KiB: source)`);
   const first = body.find((l) => l.trim() && !l.trim().startsWith('%%') && l.trim() !== '---')?.trim() ?? '';
   const type = /^[A-Za-z][\w-]*/.exec(first)?.[0] ?? '';
   if (!type) return frame('(empty)');
