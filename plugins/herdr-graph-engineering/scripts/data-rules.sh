@@ -1258,7 +1258,7 @@ cmd_guard() {
     # its text; a shell call counts by its text (also a read that names the file).
     msg="this is a write to the data rules file. Only the user changes it, with data-rules.sh setup, mark or declare in a terminal."
     # the session's verify file: only the session's own verify check (data-rules.sh verify --self) writes it
-    local vf="${HERDR_GRAPH_VERIFY_FILE:-}" vmsg="this is a write to the verify file of this session. Only its own verify check writes it."
+    local vf="${HERDR_GRAPH_VERIFY_FILE:-}" vmsg="this call names the verify file of this session, or runs a verify check. Only its own verify check writes that file; read it with the client's read tool."
     if [ "$kind" = write ]; then
         while IFS= read -r p; do
             [ -z "$p" ] || ! dr_is_rule_file "$p" || dr_deny "$msg"
@@ -1271,12 +1271,16 @@ cmd_guard() {
         if [ "$r5" != "$text" ] && dr_pty_call "$(printf '%s' "$r5" | tr -d "'\"\\\\")"; then r5="$text"; fi
         [ -z "$vf" ] || case "$text" in *"$vf"* | *"${vf##*/}"*) dr_deny "$vmsg" ;; esac
         # the other spellings of it, read with quotes and backslashes removed: its variable, its folder
-        # (protected/verify, also with backslashes) and a new verify check (data-rules with verify after it)
+        # (protected/verify, also with backslashes) and a new verify check: a part of the call (split at
+        # |, ;, &, a new line, $(, a backtick and brackets) where data-rules has verify as its next word
         if [ -n "$vf" ]; then
-            local vt vre='data-rules.*(^|[^a-z0-9_-])verify($|[^a-z0-9_-])'
+            local vt vseg vre='(^|[^a-z0-9_.-])data-rules(\.sh)?[[:space:]]+verify($|[^a-z0-9_-])'
             vt="$(dr_lower "$(printf '%s' "$text" | tr -d "'\"\\\\")")"
             case "$vt" in *herdr_graph_verify_file* | *protected/verify* | *protectedverify*) dr_deny "$vmsg" ;; esac
-            [[ ! "$vt" =~ $vre ]] || dr_deny "$vmsg"
+            # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
+            while IFS= read -r vseg; do
+                [[ ! "$vseg" =~ $vre ]] || dr_deny "$vmsg"
+            done < <(printf '%s\n' "$vt" | tr '|;&`()$' '\n\n\n\n\n\n\n')
         fi
         case "$(dr_lower "$r5")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
         dr_guard_writes "$r5"
