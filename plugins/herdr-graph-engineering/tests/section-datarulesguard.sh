@@ -49,6 +49,19 @@ done
 check "missing: a Codex shell array with a vendor command is denied" "rc=2" "$(guard "$(cc shell '{"command":["bash","-lc","sentry-cli info"]}')")"
 check "missing: ps aux | grep jira passes" "rc=0" "$(guard "$(bash_call "ps aux | grep jira")")"
 check "missing: bash -c with a vendor word as an argument passes" "rc=0" "$(guard "$(bash_call "bash -c 'echo jira'")")"
+# a wrapper with a folder, and runners outside the first list
+for c in "/usr/bin/env sentry-cli info" "/bin/sh -c \"sentry-cli info\"" "/usr/bin/sudo sentry-cli info" "/usr/bin/timeout 5 sentry-cli info" \
+    "/usr/bin/sudo -u bob sentry-cli info" "setsid sentry-cli info" "uvx sentry-cli info" "pnpx @sentry/cli info" "bun x @sentry/cli info" \
+    "pipx run sentry-cli info" "uv run sentry-cli info" "op run -- sentry-cli info" "doppler run -- sentry-cli info" "mise exec -- sentry-cli info" \
+    "asdf exec sentry-cli info" "aws-vault exec prod -- sentry-cli info" "direnv exec . sentry-cli info" "taskset -c 0 sentry-cli info" \
+    "taskset 0x1 sentry-cli info" "strace -f sentry-cli info" "ltrace sentry-cli info" "parallel sentry-cli ::: info" \
+    "busybox sh -c 'sentry-cli info'" "exec -a x sentry-cli info" "su -l bob -c 'sentry-cli info'" "su bob -c 'sentry-cli info'" "corepack pnpm dlx @sentry/cli info"; do
+    check "missing: $c is denied" "rc=2" "$(guard "$(bash_call "$c")")"
+done
+check "missing: a Codex shell array with /bin/zsh is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/zsh","-lc","sentry-cli info"]}')")"
+check "missing: a Codex shell array with /bin/bash is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/bash","-lc","jira issue list"]}')")"
+check "missing: /usr/bin/env git status passes" "rc=0" "$(guard "$(bash_call "/usr/bin/env git status")")"
+check "missing: uv run pytest passes" "rc=0" "$(guard "$(bash_call "uv run pytest -k jira")")"
 check "missing: a vendor name as a word, not a command, passes" "rc=0" "$(guard "$(bash_call "echo jira; grep -r datadog .")")"
 check "missing: a WebSearch with a vendor word and no host passes" "rc=0" "$(guard "$(cc WebSearch '{"query":"jira api docs"}')")"
 check "missing: another MCP server passes" "rc=0" "$(guard "$(cc mcp__github__get_issue)")"

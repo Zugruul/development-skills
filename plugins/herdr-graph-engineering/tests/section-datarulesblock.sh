@@ -26,6 +26,12 @@ for r in "mcp: datadog.query_metrics" "http: https://api.example.com/health" "pa
 done
 check "the refusal says what to do" "Set the data rules first: /herdr-graph-engineering:data-rules" "$(reach "mcp: sentry.list_issues")"
 check "the refusal names the vendor" "it reaches datadog" "$(reach "cmd: datadog-ci slo get x")"
+for r in "cmd:/bin/bash -lc 'sentry-cli info'" "cmd:/usr/bin/env sentry-cli info"; do
+    out="$(reach "$r")"; rc=$?
+    check "missing: $r is refused" "REACH DENIED" "$out"
+    check_rc "missing: $r exits 6" 6 "$rc"
+done
+check "missing: cmd: /usr/bin/env git status runs" "REACH ALLOWED" "$(reach "cmd: /usr/bin/env git status")"
 # a vendor command behind a shell interpreter, a common prefix or a package runner, and the value of an option
 for r in "cmd: bash -c 'sentry-cli info'" "cmd: sh -c \"jira issue list\"" "cmd: zsh -lc 'cd x && datadog-ci slo get'" "cmd: timeout 10 sentry-cli info" \
     "cmd: timeout -s KILL 10 sentry-cli info" "cmd: watch -n 5 sentry-cli info" "cmd: npx @sentry/cli info" "cmd: npx -y @datadog/datadog-ci@2 slo get" \
