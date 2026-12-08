@@ -61,6 +61,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.5 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update fast-forwards a checkout with uncommitted changes the update does not touch (#877) (`eab5899e`)
+
+### v0.110.4 — 2026-12-08
+
+- fix: make main's CI green (shellcheck, epoch, README path, coalesce gap, macOS and Ubuntu 26.04 tests) (#875) (`005039fd`)
+
+### v0.110.3 — 2026-12-08
+
+- fix(herdr-graph-engineering): auto-update types /reload-plugins into each idle Claude Code orchestrator (#874) (`3810adb2`)
+
 ### v0.110.2 — 2026-12-08
 
 - fix(herdr-graph-engineering): a data rules name with an empty, . or .. part is refused, not given a weaker mark (#873) (`dce25393`)
@@ -1084,6 +1096,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.9.1 — 2026-12-08
+
+- fix: make main's CI green (shellcheck, epoch, README path, coalesce gap, macOS and Ubuntu 26.04 tests) (#875) (`005039fd`)
 
 ### v0.9.0 — 2026-12-07
 

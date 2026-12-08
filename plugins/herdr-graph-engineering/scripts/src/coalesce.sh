@@ -60,13 +60,16 @@ coalesce() { # [--gap S] name cmd...
 }
 
 # coalesce_wait LAST GAP: sleep until GAP seconds after the time in LAST (at most GAP; none when GAP
-# is 0 or LAST is missing). Builtins and one date.
+# is 0 or LAST is missing). Builtins and one date. LAST and now are whole seconds, cut down: the
+# run really ended up to 1 s after LAST, and now is up to 1 s later than it reads, so the wait is
+# one second more than the difference (else the real gap could be almost 1 s short of GAP). A LAST
+# in the future (a wall-clock jump) waits GAP.
 coalesce_wait() {
-    local t="" w
+    local t="" w now
     [ "$2" -gt 0 ] || return 0
     { read -r t <"$1"; } 2>/dev/null
     case "$t" in '' | *[!0-9]*) return 0 ;; esac
-    w=$((t + $2 - $(date +%s)))
-    [ "$w" -le "$2" ] || w="$2"
+    now="$(date +%s)"
+    if [ "$t" -gt "$now" ]; then w="$2"; else w=$((t + $2 + 1 - now)); fi
     [ "$w" -le 0 ] || sleep "$w"
 }

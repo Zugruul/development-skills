@@ -84,21 +84,28 @@ echo "== coalesce: a minimum gap between runs (coalesce --gap S), kept across ho
 # each run's start time, to the tenth of a second (the gap is whole seconds)
 grun() { (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap "$1" t bash -c 'date +%s.%N | cut -c1-12 >>"$1"' _ "$C_RUNS"); }
 gapof() { awk 'NR == 1 {a = $1} NR == 2 {b = $1} END {printf "%d\n", (b - a) * 10}' "$C_RUNS"; }
+# a spy for sleep on PATH: "no wait" is no sleep call, whatever the speed of the runner
+C_SPY="$C_TMP/spy-bin" C_SLEPT="$C_TMP/slept"
+mkdir -p "$C_SPY"
+printf "#!/usr/bin/env bash\necho \"\$*\" >>\"%s\"\nexec \"%s\" \"\$@\"\n" "$C_SLEPT" "$(command -v sleep)" >"$C_SPY/sleep"
+chmod +x "$C_SPY/sleep"
+slept() { if [ -s "$C_SLEPT" ]; then tr "\n" " " <"$C_SLEPT"; else echo none; fi; }
 C_LAST="$C_TMP/herdr-graph/coalesce/t.last"
 reset
 grun 2
 check_eq "a run records when it ended" "yes" "$([ -s "$C_LAST" ] && echo yes || echo no)"
-grun 2
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; grun 2)
 check_eq "two runs" "2" "$(runs)"
+check_eq "the wait is a sleep the spy sees (so no sleep below means no wait)" "yes" "$([ "$(slept)" != none ] && echo yes || echo no)"
 check_eq "the next holder waits for the gap: 2 s or more between the runs" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
 reset
 echo $(($(date +%s) - 60)) >"$C_LAST"
-t0=$SECONDS; grun 2
-check_eq "a last run older than the gap: no wait" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; grun 2)
+check_eq "a last run older than the gap: no wait (no sleep)" "none" "$(slept)"
 reset
 date +%s >"$C_LAST"
-t0=$SECONDS; crun
-check_eq "no --gap: no wait, as before" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; crun)
+check_eq "no --gap: no wait, as before (no sleep)" "none" "$(slept)"
 rm -f "$C_RUNS"
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t bash -c 'echo "${COALESCE_GAP:-none}" >>"$1"' _ "$C_RUNS")
 check_eq "the gap is an argument: it does not reach the command's environment" "none" "$(cat "$C_RUNS")"
@@ -137,8 +144,9 @@ rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 t0=$SECONDS; sig w1:p1; sig w1:p1
 check_eq "the default gap is a few seconds (5): the second look waits" "yes" "$([ $((SECONDS - t0)) -ge 4 ] && [ $((SECONDS - t0)) -le 7 ] && echo yes || echo no)"
 rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
-t0=$SECONDS; sig w1:p1 0; sig w1:p1 0
-check_eq "HERDR_GRAPH_SIGNAL_GAP=0: no wait" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; sig w1:p1 0; sig w1:p1 0)
+check_eq "HERDR_GRAPH_SIGNAL_GAP=0: two passes" "2" "$(runs)"
+check_eq "HERDR_GRAPH_SIGNAL_GAP=0: no wait (no sleep)" "none" "$(slept)"
 # notify.sh signal itself: the lanes' pass (a session with no pane: the pass reads nothing)
 rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 nsig() { (export XDG_STATE_HOME="$C_TMP/ns" HERDR_GRAPH_SIGNAL_GAP=2; mkdir -p "$C_TMP/ns"; bash "$PLUGIN/scripts/notify.sh" signal >/dev/null 2>&1); }
