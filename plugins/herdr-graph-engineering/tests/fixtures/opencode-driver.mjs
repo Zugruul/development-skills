@@ -3,7 +3,8 @@
 // client: "CALL <method> <session> <json body>".
 // Usage: node opencode-driver.mjs PLUGIN_FILE SCRIPT_JSON
 // SCRIPT_JSON: {sessions: {id: {parentID?, last?}}, steps: [{event} | {chat: {session, text}}
-//   | {compacting: id} | {waitCall: ms}]}
+//   | {compacting: id} | {waitCall: ms} | {tool: {name, args, session}}]}
+// A tool step calls tool.execute.before and prints "TOOL <name> allowed" or "TOOL <name> denied: <message>".
 import { pathToFileURL } from "node:url"
 
 const [file, scriptJson] = process.argv.slice(2)
@@ -46,6 +47,13 @@ for (const step of script.steps ?? []) {
     const output = { message: { id: "msg_1", sessionID: step.chat.session }, parts: [{ type: "text", text: step.chat.text }] }
     await hooks["chat.message"]?.({ sessionID: step.chat.session, agent: "build" }, output)
     console.log(`PARTS ${JSON.stringify(output.parts)}`)
+  } else if (step.tool) {
+    try {
+      await hooks["tool.execute.before"]?.({ tool: step.tool.name, sessionID: step.tool.session ?? "ses_main", callID: "call_1" }, { args: step.tool.args ?? {} })
+      console.log(`TOOL ${step.tool.name} allowed`)
+    } catch (e) {
+      console.log(`TOOL ${step.tool.name} denied: ${e.message}`)
+    }
   } else if (step.compacting) await hooks["experimental.session.compacting"]?.({ sessionID: step.compacting }, { context: [] })
   else if (step.waitCall) {
     const before = calls

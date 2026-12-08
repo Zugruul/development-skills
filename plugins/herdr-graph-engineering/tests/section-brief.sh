@@ -94,4 +94,8 @@ for rf in "$PLUGIN"/roles/*.md; do
 done
 # shellcheck disable=SC2016
 check "the brief format tells agents to guard every rm path" 'rm -rf "${DIR:?}/' "$(cat "$PLUGIN/references/brief-format.md")"
+for rf in "$PLUGIN"/roles/*.md; do
+    check "role ${rf##*/}: scratch files and test output go to a temporary folder, never into the worktree" "Write scratch files, test output and captures to a temporary folder" "$(cat "$rf")"
+done
+check "the brief format tells agents to keep temporary files out of the worktree" "never into the worktree" "$(cat "$PLUGIN/references/brief-format.md")"
 rm -rf "$B_TMP"

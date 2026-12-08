@@ -11,6 +11,8 @@
 #                   --from-start: the logged ones first. --count N: stop after N (exit 0).
 #                   --timeout S: stop after S seconds (exit 1 when fewer than --count, or none,
 #                   matched)
+#                   HERDR_GRAPH_EVENTS_WATCH_READY=FILE: FILE is written once the starting point is
+#                   taken, so a caller can write the next event without a race
 #   events.sh hook add --name NAME --command CMD [filters] [--timeout S]
 #                   run CMD for each new event that matches (hook-run.sh): detached, with the
 #                   event's JSON line on stdin and its fields in HERDR_GRAPH_EVENT_* variables,
@@ -110,6 +112,8 @@ watch)
         off="$(size_of "$LOG")"
     fi
     off="${off:-0}"
+    # the starting point is taken: a caller that writes the next event (a test) waits for this file
+    [ -z "${HERDR_GRAPH_EVENTS_WATCH_READY:-}" ] || : >"$HERDR_GRAPH_EVENTS_WATCH_READY"
     # no log yet: wait for it quietly, and say so once
     [ -f "$LOG" ] || echo "no events logged yet" >&2
     while :; do

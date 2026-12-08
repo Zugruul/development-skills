@@ -121,3 +121,29 @@ fixture_posted() { # lane-file node: a post step's verified post, as post-check.
 plugin_docs() { # the plugin's human docs: the quick start README.md and every reference page under docs/
     cat "$PLUGIN/README.md" "$PLUGIN"/docs/*.md
 }
+
+# data_rules_none CONFIG-DIR: a confirmed rule file with answer none in that XDG_CONFIG_HOME, as the
+# setup writes it (a test fixture): the sections that read outside systems (ingest, monitor reads,
+# feeders) run on a computer whose data rules are set (references/data-rules.md)
+data_rules_none() {
+    local f="$1/herdr-graph/data-rules.yaml" h
+    mkdir -p "$1/herdr-graph" && chmod 700 "$1/herdr-graph"
+    printf 'version: 1\nanswer: none\norchestrator: blind\n' >"$f"
+    h="$(yq -o=json '.' "$f" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T00:00:00Z", "via": "terminal", "words": "none", "hash": strenv(H)}' "$f"
+    chmod 600 "$f"
+}
+
+# touch_at EPOCH FILE...: sets the files' times to EPOCH seconds; GNU touch -d @EPOCH, else BSD
+# (macOS) touch -t from date -r (both local time)
+touch_at() {
+    local e="$1"
+    shift
+    touch -d "@$e" "$@" 2>/dev/null || touch -t "$(date -r "$e" +%Y%m%d%H%M.%S)" "$@"
+}
+
+# utc_at EPOCH [FORMAT]: EPOCH seconds as UTC text (default 2026-01-02T03:04:05Z); GNU date -d @EPOCH,
+# else BSD (macOS) date -r
+utc_at() {
+    date -u -d "@$1" "+${2:-%Y-%m-%dT%H:%M:%SZ}" 2>/dev/null || date -u -r "$1" "+${2:-%Y-%m-%dT%H:%M:%SZ}"
+}

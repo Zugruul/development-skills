@@ -76,8 +76,11 @@ for os in linux macos; do
             "$(probes_of "$j" | jq -c '[.[] | select(has("save") and (.save | type) != "boolean") | .name]')"
         s="$(jq -c '.streams' <<<"$j")"
         check_rc "render $p ($os): at most 7 streams" 0 "$(jq 'length > 7 | if . then 1 else 0 end' <<<"$s")"
+        # the count in a variable first: bash 3.2 brace-expands the "{0,63}" of the program inside a
+        # "$( )" that is a command's argument
+        bad="$(jq '[.[] | select((.id | test("^[a-z0-9][a-z0-9_-]{0,63}$") | not) or ((.kind as $k | ["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"] | index($k)) == null))] | length' <<<"$s")"
         check_rc "render $p ($os): stream ids and kinds the data streams accept" 0 \
-            "$(jq '[.[] | select((.id | test("^[a-z0-9][a-z0-9_-]{0,63}$") | not) or ((.kind as $k | ["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"] | index($k)) == null))] | length' <<<"$s")"
+            "$bad"
         check "render $p ($os): an alerts stream" '"alerts"' "$s"
     done
 done
@@ -178,8 +181,9 @@ printf '#!/bin/sh\necho 7\n' >"$ME_BIN/nproc" && chmod +x "$ME_BIN/nproc"
 check "auto: cpus from nproc" '"test":"< 7"' "$(probes_of "$(pr render plugin-health --os linux)" | jq -c '.[] | select(.name == "load1")')"
 printf '#!/bin/sh\necho Darwin\n' >"$ME_BIN/uname" && chmod +x "$ME_BIN/uname"
 check "auto: the OS from uname (Darwin is macos)" "cmd: uptime" "$(read_of "$(pr render plugin-perf)" load1)"
-rm -f "$ME_BIN/uname"
+printf '#!/bin/sh\necho Linux\n' >"$ME_BIN/uname" && chmod +x "$ME_BIN/uname"
 check "auto: the OS from uname (Linux)" "cmd: cat /proc/loadavg" "$(read_of "$(pr render plugin-perf)" load1)"
+rm -f "$ME_BIN/uname"
 check "--set cpus overrides auto" '"test":"< 3"' "$(probes_of "$(pr render plugin-health --os linux --set cpus=3)" | jq -c '.[] | select(.name == "load1")')"
 j="$(pr render plugin-perf --os linux)"
 check_absent "auto: no disk probe without herdr's plugin folder" "disk-" "$(probes_of "$j" | jq -c '[.[].name]')"

@@ -16,6 +16,8 @@ P_REPO="$P_TMP/repo"
 git init -q -b main "$P_REPO" && git -C "$P_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 P_DIR="$P_REPO/.git/herdr-graph"
 P_BIN="$P_TMP/bin" && mkdir -p "$P_BIN"
+# a computer whose data rules are set: before setup no read of an outside system runs (section-datarulesblock.sh)
+data_rules_none "$P_TMP/config"
 # a stub curl: the body, then the status line monitor.sh asks for with -w; the URL path picks the case
 cat >"$P_BIN/curl" <<'EOF'
 #!/bin/sh
@@ -468,6 +470,10 @@ check "a failed read inside a pipe is an error" "error" "$(ps_ monitor probe --r
 check "grep that cannot read its file is an error" "error" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: grep -c x /nonexistent-monitor-review' --test '== 0' 2>&1 | jq -r .state)"
 check "parse exit tests the exit code on purpose" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat /nonexistent-monitor-review' --parse exit --test '!= 0' 2>&1 | jq -r .state)"
 check "grep with no match is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: grep -c NOPE app.log' --test '== 0' 2>&1 | jq -r .state)"
+# BSD wc -l (macOS) pads its count with spaces ("       0"): the value is the text without them
+printf '       3\n' >"$P_REPO/padded.txt"
+check_eq "a raw value has no leading spaces (BSD wc -l pads its count)" "3 ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat padded.txt' --test '== 3' 2>&1 | jq -r '"\(.value) \(.state)"')"
+rm -f "$P_REPO/padded.txt"
 check "grep with no match inside a pipe is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat app.log | grep NOPE | wc -l' --test '== 0' 2>&1 | jq -r .state)"
 
 echo "== probe: the session monitor's own health target passes the guard, nothing else of bash =="

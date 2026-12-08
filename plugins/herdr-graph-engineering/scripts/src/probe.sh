@@ -531,6 +531,14 @@ probe_panel_rows() {
     printf '%s' "$n"
 }
 
+# probe_reach READ: the data rules (data-rules.sh check --reach): while they are missing or unconfirmed, a
+# read of an outside system (mcp:, http: or page: of an outside host, a cmd: of a built-in vendor's
+# command or host, or of an outside URL) is refused. Prints the REACH line; exit 0 allowed, 6 refused.
+probe_reach() {
+    bash "$PROBE_SCRIPTS/data-rules.sh" check --reach "$1" 2>&1 | head -1 | probe_mask
+    return "${PIPESTATUS[0]}"
+}
+
 # probe_guard CMD REPO [no-approvals]: the verdict, printed with secrets masked; exit 0 ALLOWED, 6 REFUSED,
 # 7 NEEDS APPROVAL
 probe_guard() {

@@ -32,7 +32,7 @@ A condition (`until`, `check`) is a map with exactly one of these keys:
 | `file` | The file exists. | `size_min` (bytes), `sha256` (64 hex characters) |
 | `json` | The JSON file has `key` equal to `equals`. | `key`, `equals` (both required) |
 | `port` | A TCP port (`N` on 127.0.0.1, or `"host:port"`) accepts a connection. | |
-| `process_gone` | No process with that pid or exact name runs. The system keeps a name cut to 15 characters (Linux) or 16 (macOS), so a longer name is matched by its first 15 or 16 characters: another process with the same start counts as running. For an exact match use a pid or a `cmd` condition. | |
+| `process_gone` | No process with that pid or exact name runs. The system keeps a name cut to 15 characters (Linux) or 16 (older macOS; a recent macOS matches up to 32), so a longer name is matched by its full name, its first 32 characters and its first 15 (Linux) or 16 (macOS): another process with the same start counts as running. For an exact match use a pid or a `cmd` condition. | |
 | `cmd` | The command exits 0 in the step folder. | `shell: bash \| powershell` |
 
 A condition runs inside the engine tick, so it must be quick. A `cmd` or `port` condition has a time limit of 10 s (`HERDR_GRAPH_COND_TIMEOUT`): past it, it is not met (`NOT MET ... took more than N s`), and a wait step past its own `timeout` fails. Put a long check in a command step.

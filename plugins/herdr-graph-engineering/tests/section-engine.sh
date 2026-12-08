@@ -123,8 +123,7 @@ M_DIR="$M_REPO/.git/herdr-graph"
 mkdir -p "$M_DIR/closed" "$E_TMP/mstub"
 # old shapes (fc0de3d1): no state; status open|done|closed; cleanup; merged_early
 old() { # name status cleanup nodes-json [extra-json]
-    local x="${5:-}"; [ -n "$x" ] || x="{}" # an inline {} default: bash 3.2 keeps its backslash
-    jq -cn --arg l "$1" --arg s "$2" --arg c "$3" --argjson n "$4" --argjson x "$x" '
+    jq -cn --arg l "$1" --arg s "$2" --arg c "$3" --argjson n "$4" --argjson x "${5:-"{}"}" '
         {lane: $l, repo: "/x", idea: "x", status: $s, pattern: "pair", pattern_from: "plugin", gate: "true", branch: "b-\($l)",
          created: "2026-01-01T00:00:00Z", graph: {impl: {agent: "implementer"}, tests: {gate: "true", needs: ["impl"]}, review: {agent: "reviewer", needs: ["tests"]}},
          nodes: $n, question: "", questions: [], history: ["2026-01-01T00:00:00Z lane created"],

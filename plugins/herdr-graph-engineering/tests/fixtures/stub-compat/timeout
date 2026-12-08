@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# timeout -- a stand-in for GNU timeout(1), for the test suite only: run-tests.sh puts it on PATH
+# when the system has no timeout (macOS). timeout [-s SIG] [-k D] [--foreground] [--preserve-status]
+# DURATION COMMAND [ARG ...]: runs COMMAND; past DURATION (seconds, or with an s, m, h or d suffix)
+# sends it SIG (TERM) and exits 124. COMMAND keeps this process's standard input.
+set -u
+sig=TERM
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -s | --signal) sig="${2:?timeout: -s needs a signal}"; shift 2 ;;
+        --signal=*) sig="${1#*=}"; shift ;;
+        -k | --kill-after) shift 2 ;;
+        --kill-after=* | --foreground | --preserve-status | -v | --verbose) shift ;;
+        --) shift; break ;;
+        *) break ;;
+    esac
+done
+d="${1:?timeout: missing duration}"
+shift
+[ $# -gt 0 ] || { echo "timeout: missing command" >&2; exit 125; }
+case "$d" in
+    *s) d="${d%s}" ;;
+    *m) d=$((${d%m} * 60)) ;;
+    *h) d=$((${d%h} * 3600)) ;;
+    *d) d=$((${d%d} * 86400)) ;;
+esac
+case "$d" in '' | *[!0123456789.]*) echo "timeout: invalid time interval '$1'" >&2; exit 125 ;; esac
+sig="${sig#SIG}"
+mark="$(mktemp "${TMPDIR:-/tmp}/timeout.XXXXXX")" || exit 125
+rm -f "$mark"
+# an explicit <&0: a background command without job control would read /dev/null
+"$@" <&0 &
+c=$!
+( sleep "$d" & s=$!; trap 'kill "$s" 2>/dev/null; exit 0' TERM; wait "$s"
+  if kill -0 "$c" 2>/dev/null; then : >"$mark"; kill -s "$sig" "$c" 2>/dev/null; fi ) &
+w=$!
+wait "$c" 2>/dev/null
+rc=$?
+kill "$w" 2>/dev/null
+wait "$w" 2>/dev/null
+if [ -e "$mark" ]; then rm -f "$mark"; exit 124; fi
+exit "$rc"

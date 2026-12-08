@@ -55,7 +55,7 @@ ks lane new --repo "$K_REPO" --lane mn --pattern monitor --idea x --input target
 printf '# check log\n' >"$K_TMP/mn.md"
 ks lane node --repo "$K_REPO" --lane mn --node monitor --status running --agent claude-mn-monitor --output "$K_TMP/mn.md" >/dev/null 2>&1
 kwait
-touch -d "@$(( $(date +%s) + K_SKEW ))" "$K_TMP/mn.md"
+touch_at "$(( $(date +%s) + K_SKEW ))" "$K_TMP/mn.md"
 out="$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
 check_absent "a check line within the limit: not stuck, however old the run" "DO mn stuck" "$out"
 # the last check line falls back past the limit (the engine's clock is the test skew ahead)
@@ -69,7 +69,7 @@ check "still no check line: the user is asked" "ASK mn stuck in monitoring" "$(k
 qid="$(kl mn '[.questions[] | select(.kind == "stuck" and .answer == null) | .id][0]')"
 ks lane answer --repo "$K_REPO" --lane mn --id "$qid" --text "it waits for a long CI run" >/dev/null 2>&1
 # the answer at the engine's clock (the test skew)
-yq -i "(.questions[] | select(.id == $qid) | .answered_at) = \"$(date -u -d "@$(( $(date +%s) + K_SKEW ))" +%Y-%m-%dT%H:%M:%SZ)\"" "$K_DIR/mn.yaml"
+yq -i "(.questions[] | select(.id == $qid) | .answered_at) = \"$(utc_at "$(( $(date +%s) + K_SKEW ))")\"" "$K_DIR/mn.yaml"
 out="$(ks engine tick --repo "$K_REPO" --lane mn 2>&1)"
 check_absent "right after the answer: no recovery" "DO mn stuck" "$out"
 check_absent "and no question again" "ASK mn stuck" "$out"

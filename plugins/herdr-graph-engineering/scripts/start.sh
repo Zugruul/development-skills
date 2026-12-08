@@ -45,6 +45,8 @@ set_key orchestrator "$name"
 [ -z "$scratch" ] || set_key scratch "$scratch"
 printf 'STARTED %s (agent %s, pane %s)\n' "$session" "$name" "$HERDR_PANE_ID"
 afk_line "$session"
+# the data rules of this computer: before setup, no ingest lane and no outside read runs (data-rules.sh)
+bash "$HERE/data-rules.sh" needs --session "$session" 2>/dev/null | head -1
 bash "$HERE/session.sh" automerge status --session "$session"
 # the tools the installed plugins need (socat for the ui-design hub): never stops the start
 bash "$HERE/preflight.sh" --session "$session"

@@ -130,7 +130,7 @@ cond_limit() {
 
 # cond_check COND-JSON DIR -> exit 0 met; prints MET/NOT MET with what
 cond_check() {
-    local c="$1" d="$2" p v k e host port pid name short sh lim
+    local c="$1" d="$2" p v k e host port pid name short pn sh lim
     lim="$(cond_limit)"
     cd "$d" 2>/dev/null || { echo "NOT MET folder $d does not exist"; return 1; }
     if p="$(jq -er '.file // empty' <<<"$c")"; then
@@ -162,13 +162,16 @@ cond_check() {
     elif v="$(jq -er '.process_gone // empty | tostring' <<<"$c")"; then
         case "$v" in
             *[!0-9]*) name="$v"
-                # the system keeps a process name cut to 15 characters (Linux comm) or 16 (macOS
-                # p_comm), and pgrep -x matches nothing for a longer pattern: match the cut name
+                # the system keeps a process name cut to 15 characters (Linux comm); macOS's pgrep
+                # matches the full name on recent systems (up to 32 characters) and the 16 of p_comm
+                # on older ones, and pgrep -x matches nothing for a longer pattern: each form is tried
                 short="$name"
                 if [ "$(uname -s)" = Darwin ]; then short="${name:0:16}"; else short="${name:0:15}"; fi
                 # shellcheck disable=SC2009  # no pgrep here: ps is the fallback
                 if command -v pgrep >/dev/null 2>&1; then
-                    pgrep -x "$short" >/dev/null 2>&1 && { echo "NOT MET process $name runs"; return 1; }
+                    for pn in "$name" "${name:0:32}" "$short"; do
+                        pgrep -x "$pn" >/dev/null 2>&1 && { echo "NOT MET process $name runs"; return 1; }
+                    done
                 elif ps -A -o comm= 2>/dev/null | awk -v a="$name" -v b="$short" '{ sub(/.*\//, "") } $0 == a || $0 == b { f = 1 } END { exit !f }'; then
                     echo "NOT MET process $name runs"; return 1
                 fi

@@ -46,8 +46,9 @@ sm_read() { sm_probes "$1" | jq -r --arg n "$2" '.[] | select(.name == $n) | .re
 sm_names() { sm_probes "$1" | jq -c '[.[].name]'; }
 # sm_run READ: the read (without cmd:) with the stub tools first on PATH and /proc from the fixtures
 sm_run() {
-    local r="${1#cmd: }"
-    r="${r//\'\/proc\//\'$SM_ROOT/proc/}"
+    local r="${1#cmd: }" q="'"
+    # the quote through a variable: bash 3.2 keeps the backslash of \' in the replacement
+    r="${r//${q}\/proc\//${q}$SM_ROOT/proc/}"
     PATH="$SM_TOOLS:$FIX/stub-ps:$PATH" PS_STUB_FILE="$SM_TMP/ps.tsv" bash -c "$r" 2>&1
 }
 printf '1\t0\tS\t01:00\t30.0\t0.1\t100\tinit\n2\t1\tS\t01:00\t50.0\t0.1\t100\tnode x\n' >"$SM_TMP/ps.tsv"

@@ -307,7 +307,8 @@ do_check() {
             cmd)
                 # a cmd target is a probe: the read-only guard first, the per-probe limit, masked
                 printf '== cmd %s ==\n' "$(mask_text "$v")"
-                if out="$(probe_guard "$v" "$repo")"; then
+                if ! out="$(probe_reach "cmd: $v")"; then printf '  | %s\n' "$out"
+                elif out="$(probe_guard "$v" "$repo")"; then
                     tf="$(mktemp "${TMPDIR:-/tmp}/monitor-cmd.XXXXXX")" || continue
                     probe_limited 60 "$tf" bash -c "$v"
                     [ $? -ne 124 ] || printf 'TIMEOUT after 60s\n' >>"$tf"
@@ -570,6 +571,8 @@ probe_one() {
     elif [ -n "$url" ] && why="$(url_forbidden "$url" "$repo")"; then why="a production target ($why)"
     else why=""; fi
     if [ -n "$why" ] && [ -z "$pok" ]; then probe_line "$s" "" refused "$why: it needs the user's words (production_ok, or --production-ok)"; return; fi
+    # the data rules: before setup, no read of an outside system (src/probe.sh probe_reach)
+    case "$kind" in cmd | http | mcp | page) out="$(probe_reach "$kind: $arg")" || { probe_line "$s" "" refused "$out"; return; } ;; esac
     # what the agent saw: mcp:, page: and judge take it, never a read of monitor.sh's own
     case "$kind" in mcp | page) mustrun=0 ;; esac
     [ "$parse" != judge ] || mustrun=0
@@ -683,7 +686,11 @@ probe_one() {
         '' | raw)
             if [ -n "$pvalue" ]; then val="$pvalue"
             elif [ -z "$val" ] && [ -n "$PROBE_SAVED" ]; then val="$(jq -r .sha256 <<<"$PROBE_SAVED")"
-            elif [ -z "$val" ]; then val="$(printf '%s' "$txt" | sed -e 's/[[:space:]]*$//' | tail -c 500)"; fi
+            elif [ -z "$val" ]; then
+                # without the blanks around it: BSD wc -l (macOS) prints "       3"
+                val="$(printf '%s' "$txt" | sed -e 's/[[:space:]]*$//' | tail -c 500)"
+                val="${val#"${val%%[![:space:]]*}"}"
+            fi
             cnt="$(printf '%s\n' "$txt" | grep -c .)" ;;
         *) probe_line "$s" "" error "unknown parse $parse: exit, regex:, jq:, json:, text: or judge"; return ;;
     esac

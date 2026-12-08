@@ -52,6 +52,14 @@ The plugin folder is also a Herdr plugin: events, the push that wakes the orches
 
 What differs per client (hooks, the waiter, questions, compaction) and what was tested: [Clients and requirements](docs/clients.md).
 
+Data rules (PHI, PII, BAA): the tool guard, `data-rules.sh guard`, runs before a tool call in every session of every client, also outside Herdr. It denies a call to a marked vendor and a write to the rule file ([Data rules](references/data-rules.md#the-tool-guard)).
+
+- Claude Code: a `PreToolUse` hook in `hooks/hooks.json`.
+- Codex: the same `PreToolUse` hook, after you trust the hooks (`/hooks`). Until then the guard does not run in Codex. Where Codex sends no MCP or web tool call to the hook, the guard sees only its shell calls: run protected work in Claude Code or OpenCode there.
+- OpenCode: `tool.execute.before` in `opencode/herdr-graph.js`, the same script. OpenCode names an MCP tool `<server>_<tool>`, so the guard treats every tool that is not one of OpenCode's own as an MCP tool.
+
+The guard is a hook, not a wall of the operating system: a script an agent writes and runs can still reach a vendor.
+
 Data streams: a monitor lane pushes numbers, logs and tables with `monitor.sh push`, a bash command. Monitors in Claude Code, Codex and OpenCode use it the same way. `monitor.sh streams` lists the data. See [Data streams](references/monitor.md#data-streams-the-data-pane). A stream can also be fed by a background feeder (`feeder.sh`): one guarded read every few seconds, started by the engine while the lane watches, so a chart such as memory moves in real time and keeps moving when the agent stops; the agent's check then only confirms that the feeder runs and is fresh. See [Feeders](references/monitor.md#feeders-two-feed-modes).
 
 The data pane shows the streams. It is a Herdr pane, as the graph panel is, so it works the same for Claude Code, Codex and OpenCode lanes:
@@ -149,7 +157,8 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Start or stop a monitor's stream feeders | `bash scripts/feeder.sh start\|stop --monitor <lane>` |
 | Feed work from a source as ongoing work runs out (an ingest lane) | `bash scripts/ingest.sh new --source <slug> --scope <scope> --command <adapter> --gate <approved gate>` ([Ingest lanes](references/ingest.md)) |
 | See an ingest lane's buffer, or start, skip, stop or close | `bash scripts/ingest.sh status\|items\|start\|skip\|stop\|close --lane <lane>`, or `/herdr-graph-engineering:ingest` |
-| See this computer's data rules (PHI, PII, BAA) and the agent profiles found on it | `bash scripts/data-rules.sh status`, `bash scripts/data-rules.sh profiles --detect` ([Data rules](references/data-rules.md)) |
+| Set up this computer's data rules (PHI, PII, BAA), in a terminal | `/herdr-graph-engineering:data-rules`, or `bash scripts/data-rules.sh setup` in a terminal ([Data rules](references/data-rules.md)) |
+| See this computer's data rules and the agent profiles found on it | `bash scripts/data-rules.sh status`, `bash scripts/data-rules.sh profiles --detect` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 

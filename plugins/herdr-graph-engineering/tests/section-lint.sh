@@ -6,7 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== lint: frontmatter / scripts / patterns / roles / standalone =="
 
-for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note; do
+for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note data-rules; do
     f="$PLUGIN/skills/$skill/SKILL.md"
     head="$(sed -n '2,/^---$/p' "$f" 2>/dev/null)"
     check "$skill: frontmatter name matches its directory" "name: $skill" "$head"
@@ -15,7 +15,7 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
-check_rc "every skill directory is covered above" 19 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+check_rc "every skill directory is covered above" 20 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
 ig="$(cat "$PLUGIN/skills/ingest/SKILL.md" 2>/dev/null)"
 check "ingest: starts a lane through ingest.sh new" 'bash "../../scripts/ingest.sh" new' "$ig"
 check "ingest: renders a preset of monitors-extended when it is installed" "preset.sh ingest-render" "$ig"
@@ -209,6 +209,57 @@ sp="$(bash -c 'unset BASHPID; . "$1/scripts/src/common.sh"; ( self_pid; sh -c "e
 check_eq "without BASHPID, self_pid in a subshell is that subshell's pid" "$(cat "$LINT_SP" 2>/dev/null)" "${sp%% *}"
 check "and not the top shell's" "differs" "$([ -n "${sp%% *}" ] && [ "${sp%% *}" != "${sp##* }" ] && echo differs || echo "same: $sp")"
 rm -f "$LINT_SP"
+# bash 3.2 matches a range in a glob (a case pattern, [[ == ]], ${x//...}) by the locale's
+# collation: under en_US.UTF-8, [a-z] is "a A b B ... z" and takes upper case too, [a-f] takes
+# A to E. A glob class meant for lower case or hex spells its letters out; a regex (=~, grep, sed,
+# jq) is not affected.
+globrange() { grep -noE '(\*\[!|\$\{[A-Za-z_][A-Za-z0-9_]*//?\[[!^]?)[^]]*\]' "$@" | awk '{ m = $0; sub(/^([^:]*:)?[0-9]+:/, "", m) } m ~ /[a-z]-[a-z]/ && m !~ /A-Z|A-F/ { print; f = 1 } END { exit !f }'; }
+# shellcheck disable=SC2016
+for s in 'case "$s" in *[!a-z0-9-]*) x ;; esac' 'k="${k//[!0-9a-f]/}"' 'for p in ${lower//[^a-z0-9]/ }; do' '[[ $s == *[!a-z]* ]]'; do
+    check_rc "the glob range check refuses: $s" 0 "$(globrange <<<"$s" >/dev/null; echo $?)"
+done
+# shellcheck disable=SC2016
+for s in 'case "$s" in *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) x ;; esac' 'k="${k//[^A-Za-z0-9._-]/_}"' "sed -E 's/[^a-z]+//'" '[[ $s =~ ^[a-z]+$ ]]'; do
+    check_rc "the glob range check allows: $s" 1 "$(globrange <<<"$s" >/dev/null; echo $?)"
+done
+found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do globrange /dev/null "$f"; done)"
+check_eq "no lower-case or hex range in a bash glob (bash 3.2 collates it with upper case)" "" "$found"
+LINT_GR="$(bash -c 'case Bad in *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo refused ;; *) echo accepted ;; esac')"
+check_eq "a spelled-out lower-case class refuses upper case on this bash" "refused" "$LINT_GR"
+# jq 1.7 (the macOS /usr/bin/jq) has no trim, ltrim or rtrim builtin (jq 1.7.1 and later do): a
+# program that calls one defines it
+found="$(grep -rlE '(\||\(|;|map\() *(trim|ltrim|rtrim)' "$PLUGIN/scripts" | while IFS= read -r f; do
+    for w in trim ltrim rtrim; do
+        ! grep -qE "(\\||\\(|;|map\\() *$w([^a-z_]|\$)" "$f" || grep -qE "def $w:" "$f" || echo "$f: $w"
+    done
+done)"
+check_eq "a jq program that calls trim, ltrim or rtrim defines it (jq 1.7 has none)" "" "$found"
+# jq 1.7 reads "reduce ... (...) as \$v" as a syntax error (jq 1.8 allows it): written
+# "(reduce ... (...)) as \$v", the same program works on both
+jqreduceas() { perl -0777 -ne 'while (/\b(reduce|foreach)\b(?:[^()]|(\((?:[^()]++|(?2))*\)))*?\bas\s+\$\w+\s*(\((?:[^()]++|(?3))*\))\s*as\s+[\$\[\{]/g) { print "$ARGV:", (substr($_, 0, $-[0]) =~ tr/\n//) + 1, "\n" }' "$@"; }
+# shellcheck disable=SC2016
+check_eq "the jq reduce check finds a bare reduce bound with as" "-:1" "$(printf '%s\n' 'reduce .[] as $x (0; . + $x) as $n | $n' | jqreduceas -)"
+# shellcheck disable=SC2016
+check_eq "the jq reduce check allows a parenthesized one" "" "$(printf '%s\n' '(reduce .[] as $x (0; . + $x)) as $n | $n' | jqreduceas -)"
+found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do jqreduceas "$f"; done)"
+check_eq "no jq reduce or foreach bound with as without parentheses (jq 1.7)" "" "$found"
+# bash 3.2 brace-expands a double-quoted "{a, b}" inside a "$( ... )" that is a command's argument
+# (check x "$(f "{\"a\": 1, \"b\": 2}")" passes f two words, "a": 1 and "b": 2); in an assignment
+# (x="$( ... )") it does not, so the text goes into a variable first
+braceinsub() { perl -0777 -ne 'my $t = $_; $t =~ s/^[ \t]*#[^\n]*$//mg; while ($t =~ /"\$\(((?:[^()]|\((?1)\))*)\)"/g) { my $in = $1; my $pre = substr($t, 0, $-[0]); $in =~ s/\$(\((?:[^()]++|(?1))*\))/X/g; next if $pre =~ /(?:^|[\s;(])[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=$/ || $pre =~ /\n[ \t]*#[^\n]*$/; while ($in =~ /"((?:[^"\\]|\\.)*)"/g) { if ($1 =~ /(?<!\\)\{[^{}]*,[^{}]*(?<!\\)\}/) { print "$ARGV:", ($pre =~ tr/\n//) + 1, "\n"; last } } }' "$@"; }
+# shellcheck disable=SC2016
+check_eq "the brace check finds a brace list in a \$( ) command argument" "-:1" "$(printf '%s\n' 'check x "$(f "{\"a\": 1, \"b\": $y}")"' | braceinsub -)"
+# shellcheck disable=SC2016
+check_eq "the brace check allows an assignment and single quotes" "" "$(printf '%s\n' 'x="$(f "{\"a\": 1, \"b\": 2}")"' 'check x "$(f '"'"'{"a": 1, "b": 2}'"'"')"' | braceinsub -)"
+# a double-quoted brace list inside a single-quoted program is expanded too; a nested $( ) is not
+# shellcheck disable=SC2016
+LINT_BR='check x "$(jq '\''test("^[a-z]{0,63}$")'\'' <<<"$s")"'
+check_eq "the brace check finds a double-quoted brace list inside a single-quoted program" "-:1" "$(braceinsub - <<<"$LINT_BR")"
+# shellcheck disable=SC2016
+LINT_BR='sw "$(jq --argjson l "$(jq -c '\''{a, b}'\'' <<<"$x")" .)"'
+check_eq "the brace check allows a single-quoted program in a nested \$( )" "" "$(braceinsub - <<<"$LINT_BR")"
+found="$(find "$PLUGIN/scripts" "$PLUGIN/tests" -type f -name '*.sh' -not -name section-lint.sh -not -path '*/node_modules/*' -print0 | while IFS= read -r -d '' f; do braceinsub "$f"; done)"
+check_eq "no brace list in a double-quoted string of a \$( ) command argument (bash 3.2)" "" "$found"
 
 echo "== lint: the fast pattern =="
 fast="$PLUGIN/patterns/fast.yaml"

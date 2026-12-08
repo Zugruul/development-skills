@@ -15,6 +15,8 @@ git init -q -b main "$I_REPO" && git -C "$I_REPO" -c user.name=t -c user.email=t
 I_DIR="$I_REPO/.git/herdr-graph"
 I_ING="$I_DIR/ingest"
 I_BIN="$I_TMP/bin" && mkdir -p "$I_BIN"
+# a computer whose data rules are set: before setup no ingest lane reads its source (section-datarulesblock.sh)
+data_rules_none "$I_TMP/config"
 for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$I_BIN/$k"; chmod +x "$I_BIN/$k"; done
 printf '{"agents": {}}' >"$I_TMP/state.json"
 # the stub adapter: prints the JSON lines of $I_TMP/items-<instance>.jsonl; exit code from $I_TMP/rc-<instance>

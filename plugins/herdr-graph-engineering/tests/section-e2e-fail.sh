@@ -37,8 +37,8 @@ check "changes: recorded by the engine" "DID x-rev recorded review changes" "$ou
 check "changes: the post step posts the round first" "STARTED x-rev review-post" "$out"
 check "changes: no retry before the post" "done" "$(e2e_l x-rev .nodes.impl.status)"
 out="$(e2e_finish x-rev review-post pass)"
-check "changes: after the post the tick names the retry" "DO x-rev retry review: lane.sh retry --lane x-rev --node review (reruns impl)" "$out"
-e2e lane retry --repo "$E_REPO" --lane x-rev --node review >/dev/null 2>&1
+check_absent "changes: after the post no retry is left for the orchestrator" "DO x-rev retry review" "$out"
+check "changes: the tick retries by itself" "review asked for changes, retry impl" "$(e2e_l x-rev '.history | join("\n")')"
 check "changes: the worker runs again" "running" "$(e2e_l x-rev .nodes.impl.status)"
 check "changes: the same agent, with the findings" "## Findings" "$(jq -r '.agents["claude-x-rev-impl"].last_prompt // ""' "$E_TMP/state.json")"
 t="$(e2e_drive x-rev)"
