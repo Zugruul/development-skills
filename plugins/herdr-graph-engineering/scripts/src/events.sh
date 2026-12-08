@@ -718,6 +718,32 @@ push() { # session
     state_change "$s" '.last_push = $now | .draft_told = false' --argjson now "$(clock)"
 }
 
+# After a self-update (self-update.sh writes reload_file): type /reload-plugins into the session's
+# Claude Code orchestrator, once per update, only while it is idle or done with an empty input box.
+# A busy one gets it at a later pass. The update is claimed under the state lock before the send,
+# so two passes never send it twice; a failed send gives the claim back. Another client kind is
+# marked done: the self-update report tells the user what to do there.
+reload_file() { printf '%s/reload.want\n' "$(session_dir)"; }
+reload_push() { # session
+    local s="$1" want agent kind status name old
+    want="$(cat "$(reload_file)" 2>/dev/null)" || return 0
+    [ -n "$want" ] || return 0
+    [ "$(state_read "$s" | jq -r '.reloaded // ""')" != "$want" ] || return 0
+    agent="$(orchestrator_agent "$s")" || return 0
+    kind="$(jq -r '.agent // ""' <<<"$agent")" status="$(jq -r '.agent_status // "unknown"' <<<"$agent")" name="$(jq -r .name <<<"$agent")"
+    if [ "$kind" = claude ]; then
+        case "$status" in idle | done) ;; *) return 0 ;; esac
+        box_empty "$(orchestrator_screen "$name")" claude || return 0
+    fi
+    state_lock "$s" || return 0
+    old="$(state_read "$s")"
+    if [ "$(jq -r '.reloaded // ""' <<<"$old")" = "$want" ]; then state_unlock; return 0; fi
+    state_write "$s" "$(jq -c --arg v "$want" '.reloaded = $v' <<<"$old")"
+    state_unlock
+    [ "$kind" = claude ] || return 0
+    hx agent prompt "$name" "/reload-plugins" >/dev/null 2>&1 || state_change "$s" '.reloaded = ""'
+}
+
 list_events() { # session
     state_read "$1" | jq -r --argjson now "$(clock)" '
         (if .notifications == "off" then "Herdr notifications are off: reminders do not reach you (set [notifications] in Herdr'"'"'s config)." else empty end),
