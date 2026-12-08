@@ -40,9 +40,7 @@ const cut = (l: Line, w: number): Line => {
   }
   return out;
 };
-
 const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
-
 const noPoints = (): Line[] => [[seg('no points in this window', 'dim')]];
 
 /** Merges neighbouring cells of one colour into one segment. */

@@ -1,6 +1,10 @@
 // The overview strip and the stats popup drawn in terminal cells: their lines, segments and tones.
 // The numbers (medians, today's counts, the slow node, the hourly buckets) are data: model/stats.ts.
-  import {fitSegs, seg, type Line, type Seg} from './lines.js'; import {SECTION_COLOR} from './tones.js'; import type {Section, ViewSnapshot} from './types.js'; import {hhmm, isoOf, oldestAsk, plural, statItems} from './stats.js';
+
+import {fitSegs, seg, type Line, type Seg} from './lines.js';
+import {SECTION_COLOR} from './tones.js';
+import type {Section, ViewSnapshot} from './types.js';
+import {hhmm, isoOf, oldestAsk, plural, statItems} from './stats.js';
 
 // ---- the overview strip ----
 

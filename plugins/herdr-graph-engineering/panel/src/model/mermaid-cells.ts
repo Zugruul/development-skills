@@ -1,13 +1,17 @@
 // Mermaid diagrams drawn in terminal cells: the boxes, the lines between them and the frames of a
 // flowchart, a sequence diagram as text, the other types as a code frame, and the lane graph's boxes.
 // The parse and the layers (model/mermaid.ts) are data.
-  import {cleanText} from './clean.js'; import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js'; import {STATUS_COLOR} from './tones.js'; import type {GraphNode} from './types.js'; import {platform} from '../platform/index.js'; import {graphLayers, laneGraph, MAX_BYTES, MAX_NODES, parseFlowchart, type Dir, type EdgeStyle, type End, type GEdge, type Graph, type Shape} from './mermaid.js';
+
+import {cleanText} from './clean.js';
+import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
+import {STATUS_COLOR} from './tones.js';
+import type {GraphNode} from './types.js';
+import {platform} from '../platform/index.js';
+import {graphLayers, laneGraph, MAX_BYTES, MAX_NODES, parseFlowchart, type Dir, type EdgeStyle, type End, type GEdge, type Graph, type Shape} from './mermaid.js';
 
 /** Columns of text in a box, and its lines; a longer label wraps, then ends in …. */
 const TEXT_MAX = 24;
-
 const TEXT_LINES = 3;
-
 const EDGE_LABEL_MAX = 20;
 
 // ---- layout ----
@@ -61,7 +65,6 @@ const fitText = (s: string, n: number): string => (s.length <= n ? s : `${s.slic
 
 /** The marks of a link's ends: at its start (pointing back) and at its end. */
 const START_MARK: Readonly<Record<End, string>> = {none: '', arrow: '◀', cross: '✕', circle: '○'};
-
 const END_MARK: Readonly<Record<End, string>> = {none: '', arrow: '▶', cross: '✕', circle: '○'};
 
 /** A link as one symbol for a note or the list: → for a plain link, else its line and both ends (◀┄✕). */
@@ -81,23 +84,17 @@ const SIDES: Readonly<Record<Shape, readonly [string, string, string, string, st
 
 // bits of a line cell: the neighbours it joins
 const U = 1;
-
 const D = 2;
-
 const L = 4;
-
 const R = 8;
-
 const SOLID: Readonly<Record<number, string>> = {
   [U]: '│', [D]: '│', [U | D]: '│', [L]: '─', [R]: '─', [L | R]: '─', [D | R]: '┌', [D | L]: '┐', [U | R]: '└', [U | L]: '┘',
   [U | D | R]: '├', [U | D | L]: '┤', [D | L | R]: '┬', [U | L | R]: '┴', [U | D | L | R]: '┼',
 };
-
 const THICK: Readonly<Record<number, string>> = {
   [U]: '┃', [D]: '┃', [U | D]: '┃', [L]: '━', [R]: '━', [L | R]: '━', [D | R]: '┏', [D | L]: '┓', [U | R]: '┗', [U | L]: '┛',
   [U | D | R]: '┣', [U | D | L]: '┫', [D | L | R]: '┳', [U | L | R]: '┻', [U | D | L | R]: '╋',
 };
-
 const RANK: Readonly<Record<EdgeStyle, number>> = {solid: 0, dotted: 1, thick: 2};
 
 /** A grid of cells with an offset, so a frame may start left of the first box; cropped at the end. */
@@ -556,7 +553,6 @@ function sequenceLines(src: string, width: number): Line[] {
 }
 
 const cache = new Map<string, Line[]>();
-
 const CACHE_MAX = 64;
 
 /**
