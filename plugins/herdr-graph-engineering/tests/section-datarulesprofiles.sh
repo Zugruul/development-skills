@@ -235,6 +235,19 @@ check_rc "guard: a write to the session's verify file is denied" 2 "$rc"
 check "guard: it says why" "verify file" "$out"
 out="$(jq -cn --arg p "$VF" '{tool_name: "Bash", tool_input: {command: ("echo x > " + $p)}}' | gd)"; rc=$?
 check_rc "guard: a shell call that names the verify file is denied" 2 "$rc"
+# the other spellings of the verify file: its variable, its folder, a new verify check
+gd0() { dp_env HERDR_GRAPH_PROFILE=claude-default bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1; }
+for cmd in 'echo x > "$HERDR_GRAPH_VERIFY_FILE"' 'cp /tmp/forged "${HERDR_GRAPH_VERIFY_FILE}"' 'cp /tmp/forged "${HERDR_GRAPH_VERIFY_FILE%/*}/"' \
+    'HERDR_GRAPH_PROFILE=p bash scripts/data-rules.sh verify --self' 'bash data-rules verify --self' \
+    'mv /tmp/f /repo/.git/herdr-graph/protected/verify/' 'mv /tmp/f C:\repo\.git\herdr-graph\protected\verify\'; do
+    out="$(jq -cn --arg c "$cmd" '{tool_name: "Bash", tool_input: {command: $c}}' | gd)"; rc=$?
+    check_rc "guard: denied with a verify file set: $cmd" 2 "$rc"
+    check "guard: it says why: $cmd" "verify file" "$out"
+    out="$(jq -cn --arg c "$cmd" '{tool_name: "Bash", tool_input: {command: $c}}' | gd0)"; rc=$?
+    check_rc "guard: no verify file set, as before: $cmd" 0 "$rc"
+done
+out="$(jq -cn '{tool_name: "Bash", tool_input: {command: "bash scripts/data-rules.sh status"}}' | gd)"; rc=$?
+check_rc "guard: data-rules.sh status passes with a verify file set" 0 "$rc"
 out="$(jq -cn '{tool_name: "Write", tool_input: {file_path: "/tmp/other.json", content: "x"}}' | gd)"; rc=$?
 check_rc "guard: another write passes" 0 "$rc"
 
