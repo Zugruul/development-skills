@@ -364,6 +364,12 @@ path_base() { # path [suffix] -> its last part, without the suffix (basename)
     [ -z "${2:-}" ] || [ "$b" = "$2" ] || b="${b%"$2"}"
     printf '%s\n' "$b"
 }
+# cksum_dot: cksum of stdin, its fields joined by dots ("cksum | tr ' ' ."), without the tr
+cksum_dot() {
+    local s
+    s="$(cksum)"
+    printf '%s\n' "${s// /.}"
+}
 path_dir_name() { # path -> the last part of its folder (basename of dirname)
     local p="${1%/}"
     case "$p" in */*) p="${p%/*}" ;; *) p=. ;; esac

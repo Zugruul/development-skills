@@ -81,8 +81,8 @@ while IFS= read -r line; do
     case "$seen" in *" $name "*) continue ;; esac
     hit="$(while IFS= read -r d; do
         case "$key" in
-            */) case "$d" in "$key"*) printf '%s\n' "$d"; break ;; esac ;;
-            *) [ "$d" = "$key" ] && { printf '%s\n' "$d"; break; } ;;
+            (*/) case "$d" in ("$key"*) printf '%s\n' "$d"; break ;; esac ;;
+            (*) [ "$d" = "$key" ] && { printf '%s\n' "$d"; break; } ;;
         esac
     done <<<"$deps")"
     if [ -n "$hit" ]; then

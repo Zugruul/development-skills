@@ -72,7 +72,7 @@ checks: |
   - user-procs: a rise of {user_procs_jump} or more since the last check is a finding.
   - disk-N: the size in KB of each tracked folder; growth faster than {disk_growth_mb_day} MB a day is a finding.
   - A process whose own command line starts with bash -c is hidden by the own-line filter.
-  - The check's log line (roles/monitor.md, "Each check") gives its state, then the top process RSS (MB) and CPU (%), load1/{cpus}, user processes, zombies and the new findings with their ids and symptoms, then the report path.
+  - The check's log line (roles/monitor.md, "Each check") gives its state, then the top process RSS (MB) and CPU (%), load1/{cpus}, user processes, zombies and the new findings with their ids and symptoms, then the report path. The feeders push rss, cpu, load, mem and top-procs: do not push them again.
 findings: |
   - A process above {cpu_pct} % CPU for {cpu_checks} checks (tier user).
   - RSS above {rss_mb} MB or growing {growth_checks} checks; raise it again only past the last raised value plus {rss_rise_mb} MB (tier user).
@@ -81,12 +81,53 @@ findings: |
   - User processes up by {user_procs_jump} between two checks (tier user).
   - A tracked folder growing faster than {disk_growth_mb_day} MB a day (tier user).
 streams:
-  - {id: rss, kind: line, title: Process memory, unit: MB, from: procs-rss; one series for each top process}
-  - {id: cpu, kind: line, title: Process CPU, unit: "%", from: procs-cpu; one series for each top process}
-  - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series}
-  - {id: mem, kind: gauge, title: Host memory used, unit: MB, from: mem, needs: mem}
-  - {id: disk, kind: line, title: Folder sizes, unit: MB, from: disk-N; one series for each folder, needs: disk-1}
-  - {id: top-procs, kind: table, title: Top processes, unit: "", from: "procs-cpu as a table: pid, cpu, rss, command"}
-  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+  # mode: a stream with a feeder below is pushed by a background feeder (herdr-graph-engineering
+  # feeder.sh), every few seconds; any other stream by the agent at each check. writeback: what the
+  # agent's check writes for it: none (a feeder stream: only a dead or silent feeder is a finding),
+  # summary (a value in the check's summary line) or finding (raised findings)
+  - {id: rss, kind: line, title: Process memory, unit: MB, from: "one series per script name (engine.sh, panel.mjs, ...; else the command's name): the summed RSS of its processes", writeback: none}
+  - {id: cpu, kind: line, title: Process CPU, unit: "%", from: "one series per script name: the summed CPU of its processes", writeback: none}
+  - {id: load, kind: line, title: Load and CPUs, unit: load, from: load1 and cpus as two series, writeback: none}
+  - {id: mem, kind: gauge, title: Host memory used, unit: MB, from: mem, needs: mem, writeback: none}
+  - {id: disk, kind: line, title: Folder sizes, unit: MB, from: disk-N; one series for each folder, needs: disk-1, writeback: summary}
+  - {id: top-procs, kind: table, title: Top processes, unit: "", from: "a ps snapshot as a table: pid, cpu, rss, command", writeback: none}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
+# feeders: cheap numeric reads with no judgement, pushed every few seconds by a background process;
+# the agent's probes above still raise the findings on its own cadence. disk stays with the agent: du
+# is a costly read of a slow value.
+feeders:
+  - stream: rss
+    every: 10
+    as: lines
+    read: |-
+      cmd: ps {ps} -o rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | awk '{n = $2; for (i = 2; i <= NF; i++) if (($i ~ /[.]sh$/) + ($i ~ /[.]mjs$/)) {n = $i; break}; sub(/.*\//, "", n); gsub(/[^A-Za-z0-9_.-]/, "-", n); s[n] += $1} END {for (k in s) printf "%s=%.1f ", k, s[k] / 1024; print ""}'
+  - stream: cpu
+    every: 10
+    as: lines
+    read: |-
+      cmd: ps {ps} -o pcpu=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | awk '{n = $2; for (i = 2; i <= NF; i++) if (($i ~ /[.]sh$/) + ($i ~ /[.]mjs$/)) {n = $i; break}; sub(/.*\//, "", n); gsub(/[^A-Za-z0-9_.-]/, "-", n); s[n] += $1} END {for (k in s) printf "%s=%.1f ", k, s[k]; print ""}'
+  - stream: load
+    os: linux
+    every: 10
+    as: lines
+    read: |-
+      cmd: cat '/proc/loadavg' | awk '{print "load1=" $1 " cpus={cpus}"}'
+  - stream: load
+    os: macos
+    every: 10
+    as: lines
+    read: |-
+      cmd: uptime | awk '{for (i = 1; i < NF; i++) if ($i ~ /^averages?:$/) {v = $(i + 1); sub(/,$/, "", v); print "load1=" v " cpus={cpus}"}}'
+  - stream: mem
+    os: linux
+    every: 30
+    as: json
+    read: |-
+      cmd: free -m | awk '/^Mem:/ {printf "{\"t\":\"gauge\",\"v\":%d,\"max\":%d,\"label\":\"MB used\"}\n", $3, $2}'
+  - stream: top-procs
+    every: 30
+    as: json
+    read: |-
+      cmd: ps {ps} -o pid=,pcpu=,rss=,args= | grep -E -e '{process_regex}' | grep -v -e grep -e 'bash -c' | sort -k2 -nr | head -n 15 | cut -c1-200 | jq -Rsc '{t: "table", cols: ["pid", "cpu %", "rss MB", "command"], rows: [split("\n")[] | select(length > 0) | capture("^\\s*(?<p>[0-9]+)\\s+(?<c>\\S+)\\s+(?<r>[0-9]+)\\s+(?<a>.*)$") | [.p, .c, ((.r | tonumber) / 1024 | floor | tostring), .a]]}'
 approvals:
   - {cmd: vm_stat, os: macos, when: macos_mem}

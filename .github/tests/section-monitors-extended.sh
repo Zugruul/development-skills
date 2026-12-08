@@ -2,7 +2,7 @@
 # section-monitors-extended.sh -- sourced by run-tests.sh; do not run standalone.
 # The monitors-extended presets against the real monitor of herdr-graph-engineering. This lives at
 # repository level because a plugin's own tests never reach into another plugin.
-# P2: every rendered read and target passes monitor.sh guard (ALLOWED), or is listed in the preset's
+# P2: every rendered read, feeder read and target passes monitor.sh guard (ALLOWED), or is listed in the preset's
 # approvals (NEEDS APPROVAL), with the default values and the edge values of each option type.
 # P4: each rendered probes file runs whole through monitor.sh probe on a scratch monitor lane: one
 # line per probe, no error, a free tick lock is ok, an unapproved panel: probe needs approval and
@@ -45,7 +45,9 @@ x_guard() { # LABEL RENDER-JSON
             "NEEDS APPROVAL"*) check "P2 $1: needs approval only when listed: ${r:0:50}" "$r" "$approvals" ;;
             *) check "P2 $1: allowed: ${r:0:70}" "ALLOWED" "$v" ;;
         esac
-    done < <(jq -r '.inputs.targets' <<<"$j"; jq -r '.probes' <<<"$j" | yq -r '.probes[].read')
+    done < <(jq -r '.inputs.targets' <<<"$j"; jq -r '.probes' <<<"$j" | yq -r '.probes[].read'
+        # the feeders' cmd: reads pass the same guard (a graph: health read runs no command)
+        jq -r '.probes' <<<"$j" | yq -r '(.feeders // [])[] | .read | select(test("^cmd:"))')
 }
 for os in linux macos; do
     for p in plugin-health plugin-panel-truth plugin-perf; do x_guard "$p ($os)" "$(xp render "$p" --os "$os")"; done
@@ -100,6 +102,10 @@ x_p4() { # REPO PRESET...
         check_absent "P4 $p ($r): no probe in state error" '"state":"error"' "$out"
         check_rc "P4 $p ($r): no probe with a test fails on a healthy host" 0 "$(grep '"test"' <<<"$out" | grep -c '"state":"fail"')"
         [ "$rc" = 2 ] && check_rc "P4 $p ($r): no exit 2" 0 "$rc"
+        # the rendered feeders: feeder.sh accepts each declaration (none starts here)
+        fl="$(xh feeder list --monitor "$lane" --repo "$r" 2>&1)"; frc=$?
+        check_rc "P4 $p ($r): feeder.sh list accepts every rendered feeder" 0 "$frc"
+        check_rc "P4 $p ($r): one line per rendered feeder" "$(jq '.feeders | length' <<<"$j")" "$(grep -c '^{' <<<"$fl")"
         case "$p" in
             plugin-health)
                 check "P4 plugin-health: a free tick lock is ok and empty" '"state":"ok"' "$(grep '"probe":"tick-lock"' <<<"$out")"
