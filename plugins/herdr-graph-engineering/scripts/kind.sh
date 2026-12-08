@@ -181,7 +181,7 @@ standing() { # -> the session's standing kind for the role, or nothing
 }
 
 list="$(candidates)"
-diversity=""
+diversity="" ddiv=""
 # the data rules: the lane's mark and --data; with a mark, only kinds with an allowed profile
 [ -z "$lfile" ] || data="$data,$(yq -r '(.data.tags // []) | join(",")' "$lfile" 2>/dev/null)"
 dtags="$(printf '%s' "$data" | tr ' ' ',' | tr ',' '\n' | grep -E '^(phi|pii|baa)$' | sort -u | paste -sd, -)"
@@ -198,7 +198,7 @@ if [ -n "$dtags" ] && [ -n "$list" ]; then
     [ -n "$dkinds" ] || die "NO ALLOWED PROFILE: no installed kind has a profile that may handle $dtags ($dwhy)" 6
     list="$(awk -F '\t' -v ok="$dkinds " 'index(" " ok, " " $1 " ")' <<<"$list")"
     if [ -n "$not" ] && [ "$(cut -f1 <<<"$list")" = "$not" ]; then
-        diversity="DIVERSITY-OFF: the data rules allow only $not profiles for $dtags; a fresh $not agent runs this $role, so kind diversity is off"
+        ddiv=1 diversity="DIVERSITY-OFF: the data rules allow only $not profiles for $dtags; a fresh $not agent runs this $role, so kind diversity is off"
     fi
 fi
 data_ok() { # kind -> 0 when the data rules let it run this pick
@@ -265,7 +265,9 @@ else
     fi
 fi
 prefs_lines
-[ -z "$not" ] || [ "$pick" != "$not" ] || [ -n "$dtags" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
+# the data rules' DIVERSITY-OFF (the only allowed kind) replaces SAME-KIND; a same-model pick on
+# marked work that another allowed kind could run keeps it
+[ -z "$not" ] || [ "$pick" != "$not" ] || [ -n "$ddiv" ] || echo "SAME-KIND: $pick is also the implementer's kind; the report must say this review was same-model"
 
 args=""
 # claude: the lane settings (no idle compaction, no autocompact override; see src/common.sh).
