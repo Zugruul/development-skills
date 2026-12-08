@@ -867,6 +867,7 @@ act() { # repo file
         if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
+        feeders_step "$r" "$n" "$lj"
         case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
         stuck "$r" "$f" "$st" ;;
     merged)
@@ -899,6 +900,8 @@ act() { # repo file
         # a done monitor lane: a stuck question belongs to the watch, which ended (nothing is written
         # when none is open); every other question stays open, under NEEDS YOU
         case "$(jq -r '.pattern // ""' <<<"$lj")" in monitor | ingest) lane_sh withdraw --repo "$r" --lane "$n" --kind stuck >/dev/null 2>&1 || true ;; esac
+        # its stream feeders end with the watch (a feeder also ends itself within one interval)
+        [ ! -d "$(lane_dir "$r")/feeders/$n" ] || bash "$HERE/feeder.sh" stop --repo "$r" --monitor "$n" >/dev/null 2>&1 || true
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || return 0
         action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
@@ -1122,6 +1125,23 @@ ingest_act() {
         { printf 'DO %s ingest; why: ingest.sh tick failed: %s\n' "$2" "$(tail -1 <<<"$out")"; return 0; }
     [ -z "$out" ] || printf '%s\n' "$out" | grep -E '^(DID|WAIT|DO) '
     return 0
+}
+
+# feeders_step REPO LANE LANE-JSON: the stream feeders of a watching monitor lane (feeder.sh,
+# references/monitor.md "Feeders"). Only a lane whose probes file declares feeders:, or that has a
+# feeder folder (a feeder no longer declared is stopped), costs a call: feeder.sh ensure starts
+# what does not run and restarts a changed declaration, without waiting for the new process.
+feeders_step() {
+    local r="$1" n="$2" pf d top
+    d="$(lane_dir "$r")"
+    pf="$(jq -r '.inputs.probes // ""' <<<"$3")"
+    case "$pf" in
+        '' | none) pf="$d/reports/$n-probes.yaml" ;;
+        /*) ;;
+        *) top="$(git -C "$r" rev-parse --show-toplevel 2>/dev/null)"; pf="${top:-$r}/$pf" ;;
+    esac
+    { [ -f "$pf" ] && grep -q '^feeders:' "$pf" 2>/dev/null; } || [ -d "$d/feeders/$n" ] || return 0
+    bash "$HERE/feeder.sh" ensure --no-wait --repo "$r" --monitor "$n" >/dev/null 2>&1 || true
 }
 
 # monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until), or that
@@ -3768,10 +3788,44 @@ unsure_entries() {
         | if .status == "creating" then "creation not confirmed: \(.kind) started \(.at)" else "\(.kind) \(.name // .workspace // .tab // "?") not confirmed (old lane file, unconfirmed)" end] | join("; ")' <<<"$1"
 }
 
+# records_whole REPO: git's worktree records (<common dir>/worktrees/<name>) that still hold git's own
+# gitdir and HEAD files, one per line: <name><TAB><checkout> (the checkout from the gitdir file)
+records_whole() {
+    local c d g
+    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    for d in "$c"/worktrees/*; do
+        [ -f "$d/gitdir" ] && [ -f "$d/HEAD" ] || continue
+        g=""; IFS= read -r g <"$d/gitdir" || true
+        printf '%s\t%s\n' "${d##*/}" "${g%/.git}"
+    done
+    return 0
+}
+# records_harmed REPO LANE OWN BEFORE: after a worktree removal, every other record that held git's
+# files before it (BEFORE: records_whole), lost them and whose checkout is still there (its record folder
+# when no checkout is known) is said (stderr) and noted. A record whose checkout is gone was removed
+# normally (a close of another lane at the same time, the user), also when its folder stays with another
+# tool's files: nothing is said. Nothing is deleted or pruned here:
+# such a record may belong to a live worktree, and its leftover files (another tool's) are not ours.
+records_harmed() {
+    local r="$1" n="$2" own="$3" c name co now lost=""
+    c="$(git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    now="$(records_whole "$r" | cut -f1)"
+    while IFS=$'\t' read -r name co; do
+        [ -n "$name" ] && [ "$name" != "$own" ] || continue
+        grep -Fxq -- "$name" <<<"$now" && continue
+        if [ -n "$co" ]; then [ -e "$co" ] || continue; else [ -d "$c/worktrees/$name" ] || continue; fi
+        lost="$lost${lost:+, }$name"
+    done <<<"$4"
+    [ -n "$lost" ] || return 0
+    local msg="OTHER WORKTREE RECORD DAMAGED: $lost lost git's own files during the removal of this lane's worktree; this close deleted nothing there; never run git worktree prune (it deletes those records); to repair one, see docs/lane-end.md (a damaged worktree record)"
+    printf '%s\n' "$msg" >&2
+    lane_sh note --repo "$r" --lane "$n" --text "$msg" >/dev/null
+}
+
 # release_owned REPO LANE FILE: release every owned entry by its exact id, in order: agents, tabs,
 # workspace and worktree. Sets $fails ("" when every entry is released, not ours or found absent).
 release_owned() {
-    local r="$1" n="$2" f="$3" lj ent kind e out tab ws path wl gl listed inlist why
+    local r="$1" n="$2" f="$3" lj ent kind e out tab ws path wl gl listed inlist why own_rec recs rm_rc
     lj="$(read_json "$f")"
     fails=""
     while IFS=$'\t' read -r ent kind; do
@@ -3829,7 +3883,13 @@ release_owned() {
 }KEPT $path: $why"; continue
                 fi
                 if [ -n "$why" ]; then fails="$fails${fails:+; }worktree kept: $why ($path)"; continue; fi
-                if ! out="$(hx worktree remove --workspace "$ws" 2>&1)"; then
+                # the lane's own record, found by its checkout path (a broken .git file cannot hide it)
+                recs="$(records_whole "$r")"
+                own_rec="$(awk -F'\t' -v p="$path" '$2 == p { print $1; exit }' <<<"$recs")"
+                [ -n "$own_rec" ] || { own_rec="$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null)" own_rec="${own_rec##*/}"; }
+                rm_rc=0; out="$(hx worktree remove --workspace "$ws" 2>&1)" || rm_rc=1
+                records_harmed "$r" "$n" "$own_rec" "$recs"
+                if [ "$rm_rc" -ne 0 ]; then
                     if [ -e "$path" ]; then fails="$fails${fails:+; }worktree $path: $(head -1 <<<"$out")"; continue; fi
                     # the checkout is gone; git could not delete .git/worktrees/<name> because another
                     # tool left files there. Those files are not ours: the folder is left as it is

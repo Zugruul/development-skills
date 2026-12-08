@@ -11,7 +11,8 @@
 #   preset.sh render NAME [--repo DIR] [--lane L] [--os linux|macos|wsl|windows] [--set KEY=VALUE ...]
 #                                                one JSON object: lane, idea, inputs (targets,
 #                                                interval, until, source: the preset file), probes (YAML text), probes_file,
-#                                                streams, approvals, source
+#                                                streams (each with its mode, feeder or agent, and
+#                                                its writeback), feeders, approvals, source
 #   preset.sh ingest-list [--repo DIR]           the ingest presets: NAME<TAB>SOURCE<TAB>SUMMARY
 #   preset.sh ingest-show NAME [--repo DIR]      SOURCE <source> <path>, then the file
 #   preset.sh ingest-render NAME --scope S [--query Q] [--source SLUG] [--instance I] [--lane L]
@@ -123,6 +124,7 @@ check_json() {
       def among($l): . as $x | any($l[]; . == $x);
       (.options // []) as $o
       | ($o | map({(.key | tostring): (.type // "")}) | add // {}) as $types
+      | [(.streams // [])[]? | .id] as $sids
       | [
           (if (.name | slug) then empty else "name: a lowercase slug of at most 24 characters" end),
           (if ((.summary // "") | length) > 0 then empty else "summary: missing" end),
@@ -155,6 +157,19 @@ check_json() {
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
           ((.streams // [])[]? | select((.id // "" | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
           ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),
+          ((.streams // [])[]? | select(.writeback != null and (.writeback | among(["none","summary","finding"]) | not)) | "streams: \(.id): writeback is none, summary or finding"),
+          ((.streams // [])[]? | select(.agent_series != null and ((.agent_series | type) != "array" or any(.agent_series[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))) | "streams: \(.id): agent_series is a list of series ids (the probes whose series the agent pushes)"),
+          ((.feeders // []) | if type == "array" then empty else "feeders: a list" end),
+          ((.feeders // [])[]? | select((.stream // "") as $s | any($sids[]; . == $s) | not) | "feeders: \(.stream): no stream of that id (a feeder feeds one stream of streams:)"),
+          ((.feeders // [])[]? | select((.read // "") | (test("^(cmd|file): ") or test("^graph: health$")) | not) | "feeders: \(.stream): read is cmd:, file: or graph: health"),
+          ((.feeders // [])[]? | select((.parse // "") | (. == "" or startswith("jq:") or startswith("regex:")) | not) | "feeders: \(.stream): parse is jq:PATH or regex:RE"),
+          ((.feeders // [])[]? | select((.as // "value") | among(["value","lines","json"]) | not) | "feeders: \(.stream): as is value, lines or json"),
+          ((.feeders // [])[]? | select(.after != null and (.as // "value") != "json") | "feeders: \(.stream): after needs as: json (it keeps the key of the last pushed record)"),
+          ((.feeders // [])[]? | select(.after != null and ((.after | tostring | test("^(\\.[A-Za-z_][A-Za-z0-9_]*)+$")) | not)) | "feeders: \(.stream): after is a jq path (.key or .a.b)"),
+          ((.feeders // [])[]? | select(((.every // 10) | type) != "number" or .every < 5 or .every > 3600) | "feeders: \(.stream): every is a number of seconds, 5 to 3600"),
+          ((.feeders // [])[]? | select(.os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "feeders: \(.stream): os is linux, macos, wsl or windows, or a list of them"),
+          ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
+          ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
 }
@@ -434,7 +449,22 @@ render)
          | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
       | [ (.streams // [])[] | select(keep)
           | select(if .needs then (.needs as $n | any($probes[]; .name == $n)) else true end)
-          | del(.os, .when, .unless, .needs) | with_entries(.value |= (tostring | fill($m))) ] as $streams
+          # agent_series: the series the agent pushes to a stream a feeder also feeds, kept only when
+          # their probe is rendered (win-mem exists on WSL and Windows)
+          | (if .agent_series then .agent_series |= [.[] | . as $a | select(any($probes[]; .name == $a))] else . end)
+          | (if (.agent_series // []) == [] then del(.agent_series) else . end)
+          | del(.os, .when, .unless, .needs) | with_entries(if .key == "agent_series" then . else .value |= (tostring | fill($m)) end) ] as $streams0
+      # feeders (herdr-graph-engineering feeder.sh): a background read for one kept stream; the
+      # kind, title and unit of the stream fill what the feeder leaves out
+      | [ (.feeders // [])[] | select(keep) | del(.os, .when, .unless)
+          | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
+          | .stream as $s | ([$streams0[] | select(.id == $s)][0]) as $st | select($st != null)
+          | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders
+      # mode: feeder (a feeder pushes every series), mixed (a feeder and the agent: agent_series), agent
+      | [ $streams0[] | .id as $id
+          | (if any($feeders[]; .stream == $id) then (if .agent_series then "mixed" else "feeder" end) else "agent" end) as $mode
+          | (if $mode == "agent" then del(.agent_series) else . end)
+          | .mode = $mode | .writeback = (if $mode == "mixed" then "summary" else (.writeback // (if $mode == "feeder" then "none" else "summary" end)) end) ] as $streams
       | ((.checks // "") | fill($m)) as $checks
       | ((.findings // "") | fill($m)) as $findings
       | {
@@ -447,15 +477,20 @@ render)
             source: $path
           },
           probes_file: ($gcd + "/herdr-graph/reports/" + $lane + "-probes.yaml"),
-          probes: {probes: $probes},
+          probes: ({probes: $probes} + (if ($feeders | length) > 0 then {feeders: $feeders} else {} end)),
           streams: $streams,
+          feeders: $feeders,
           approvals: $approvals,
           idea: ("Monitor preset \(.name) (monitors-extended): \(.summary)\n\n"
             + "Each check:\n\($checks)\n"
             + "Findings (each with the symptom, the evidence: ps lines, times from date -u, numbers; the suspected cause, the action, the tier, the confidence and the undo):\n\($findings)\n"
             + "Re-raise: a routed finding is raised again only when its value passes the last raised value plus its bar, never for small rises. A TELL from the orchestrator that says do not re-raise holds until the condition it names changes.\n\n"
-            + "Data streams (monitor.sh push --monitor \($lane) --stream ID --kind KIND); push one alert record to the alerts stream for each raised finding:\n"
-            + ([$streams[] | "- \(.id) (\(.kind)\(if (.unit // "") != "" then ", " + .unit else "" end)): \(.title), from \(.from)"] | join("\n"))
+            + "Data streams (monitor.sh push --monitor \($lane) --stream ID --kind KIND); push one alert record to the alerts stream for each raised finding. Each stream names its mode (feeder: a background feeder pushes its series, never push them yourself; mixed: a feeder pushes the series it names, you push only the series named for you; agent: you push it at each check) and its write-back (none, summary, finding):\n"
+            + ([$streams[] | . as $x | ([$feeders[] | select(.stream == $x.id)][0]) as $f
+                | "- \(.id) (\(.kind)\(if (.unit // "") != "" then ", " + .unit else "" end)): \(.title), from \(.from); "
+                  + (if $x.mode == "mixed" then "mode mixed: a feeder pushes series \($f.series // "its series") every \($f.every // 10) s; you push series \($x.agent_series | join(", "))"
+                     elif $f != null then "mode feeder, every \($f.every // 10) s" else "mode agent" end) + ", write-back \(.writeback)"] | join("\n"))
+            + (if ($feeders | length) > 0 then "\n\nFeeders: the engine starts them while the lane watches. At each check run feeder.sh check --monitor \($lane) --repo REPO --restart first: a dead, silent or refused feeder is a finding (tier safe); while every feeder is ok, write nothing about the feeder streams. A check where every feeder is ok, no probe failed and no finding is new writes its one summary line and no narrative." else "" end)
             + (if ($approvals | length) > 0 then "\n\nApprovals the user gives once: " + ($approvals | join(", ")) else "" end))
         }' <<<"$j")" || die "render failed for $path" 1
     probes_yaml="$(jq '.probes' <<<"$out" | yq -P '.' -)" || die "render failed: the probes YAML" 1

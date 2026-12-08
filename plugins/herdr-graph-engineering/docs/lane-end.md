@@ -54,3 +54,19 @@ Git keeps a record folder for each worktree: `<git common dir>/worktrees/<name>/
 - Cleanup never runs that command. It never runs `git worktree prune`.
 - A later prune by you, `git gc` or a different command can delete that folder with its contents.
 - If the checkout still exists, or git still lists the worktree, the removal fails as before.
+
+### A damaged worktree record
+
+A close checks the records of the other worktrees before and after its own removal. A record that loses git's own files (`gitdir`, `HEAD`) in that time is said in one `OTHER WORKTREE RECORD DAMAGED` line, on stderr and in the lane's notes. A record whose checkout is gone was removed normally (by a close of another lane at the same time, or by you): it is not reported, also when its folder stays with the files of a different tool. The lane's own record is found by its checkout path. The close deletes and prunes nothing there: the record can belong to a live worktree, and the files left in it belong to a different tool.
+
+- In such a checkout, git says `fatal: gitfile does not point to a valid repository`.
+- Never run `git worktree prune` then: it deletes these records, also the record of a live worktree.
+- `git worktree repair` alone does not repair the record.
+
+To repair the record of one checkout, with `<repo>` the main checkout, `<name>` the record folder and `<branch>` the checkout's branch:
+
+1. `git -C <repo> worktree repair <checkout>` (it writes `gitdir` again).
+2. `printf 'ref: refs/heads/<branch>\n' > <repo>/.git/worktrees/<name>/HEAD`
+3. `printf '../..\n' > <repo>/.git/worktrees/<name>/commondir`
+4. `git -C <checkout> reset -q` (it makes the index again; the files of the checkout stay as they are).
+5. `git -C <checkout> status` shows the branch again.

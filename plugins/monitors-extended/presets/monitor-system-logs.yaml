@@ -142,8 +142,8 @@ findings: |
   - In the investigate window: one finding that sums it up, the top providers with their counts and the critical events (tier user).
   - A reader that was ok and now is n/a (tier safe).
 streams:
-  - {id: log, kind: log, title: System log events, unit: "", from: "journal, syslog, unified-log, winevent and their -investigate reads: one record per event: level, src=provider or unit, msg, labels channel and id"}
-  - {id: counts, kind: table, title: Events by provider and level, unit: "", from: "journal, syslog, unified-log, winevent: counts by provider and level of each check's new events, and of the investigate window at its first read"}
-  - {id: events, kind: line, title: Events per check, unit: events, from: "journal, syslog, unified-log, winevent: the new records of each check, one series per reader"}
-  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding}
+  - {id: log, kind: log, title: System log events, unit: "", from: "journal, syslog, unified-log, winevent and their -investigate reads: one record per event: level, src=provider or unit, msg, labels channel and id", writeback: summary}
+  - {id: counts, kind: table, title: Events by provider and level, unit: "", from: "journal, syslog, unified-log, winevent: counts by provider and level of each check's new events, and of the investigate window at its first read", writeback: summary}
+  - {id: events, kind: line, title: Events per check, unit: events, from: "journal, syslog, unified-log, winevent: the new records of each check, one series per reader", writeback: summary}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
 approvals: []

@@ -118,7 +118,7 @@ out="$(merged_in)"
 check "it protects its round" "WAIT qa held for queue head qb" "$out"
 check_absent "and this sweep says nothing for it" "WAIT qb" "$out"
 
-git -C "$Q_REPO" worktree prune 2>/dev/null
+scratch_prune "$Q_REPO" 2>/dev/null
 rm -rf "$Q_TMP"
 if [ -n "$Q_CONFIG_OLD" ]; then export XDG_CONFIG_HOME="$Q_CONFIG_OLD"; else unset XDG_CONFIG_HOME; fi
 unset -f qs qg qlane qnode qall qpr qsweep qplaces qat merged_in
