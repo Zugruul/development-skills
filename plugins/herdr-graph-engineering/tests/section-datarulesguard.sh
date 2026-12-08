@@ -42,6 +42,13 @@ check "missing: a vendor command after env and sudo is denied" "rc=2" "$(guard "
 check "missing: WebFetch of a Sentry host is denied" "rc=2" "$(guard "$(cc WebFetch '{"url":"https://acme.sentry.io/issues/","prompt":"x"}')")"
 check "missing: WebSearch for a vendor host is denied" "rc=2" "$(guard "$(cc WebSearch '{"query":"site:acme.atlassian.net PAY-1"}')")"
 check "missing: a repository command passes" "rc=0" "$(guard "$(bash_call "git status && ls")")"
+for c in "bash -c 'sentry-cli info'" "sh -c \"jira issue list\"" "timeout 10 sentry-cli info" "watch sentry-cli info" "npx @sentry/cli info" \
+    "nice -n 5 sentry-cli info" "sudo -u bob sentry-cli info" "script -qec 'sentry-cli info' /dev/null"; do
+    check "missing: $c is denied" "rc=2" "$(guard "$(bash_call "$c")")"
+done
+check "missing: a Codex shell array with a vendor command is denied" "rc=2" "$(guard "$(cc shell '{"command":["bash","-lc","sentry-cli info"]}')")"
+check "missing: ps aux | grep jira passes" "rc=0" "$(guard "$(bash_call "ps aux | grep jira")")"
+check "missing: bash -c with a vendor word as an argument passes" "rc=0" "$(guard "$(bash_call "bash -c 'echo jira'")")"
 check "missing: a vendor name as a word, not a command, passes" "rc=0" "$(guard "$(bash_call "echo jira; grep -r datadog .")")"
 check "missing: a WebSearch with a vendor word and no host passes" "rc=0" "$(guard "$(cc WebSearch '{"query":"jira api docs"}')")"
 check "missing: another MCP server passes" "rc=0" "$(guard "$(cc mcp__github__get_issue)")"

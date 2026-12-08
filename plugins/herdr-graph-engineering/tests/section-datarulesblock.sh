@@ -26,6 +26,15 @@ for r in "mcp: datadog.query_metrics" "http: https://api.example.com/health" "pa
 done
 check "the refusal says what to do" "Set the data rules first: /herdr-graph-engineering:data-rules" "$(reach "mcp: sentry.list_issues")"
 check "the refusal names the vendor" "it reaches datadog" "$(reach "cmd: datadog-ci slo get x")"
+# a vendor command behind a shell interpreter, a common prefix or a package runner, and the value of an option
+for r in "cmd: bash -c 'sentry-cli info'" "cmd: sh -c \"jira issue list\"" "cmd: zsh -lc 'cd x && datadog-ci slo get'" "cmd: timeout 10 sentry-cli info" \
+    "cmd: timeout -s KILL 10 sentry-cli info" "cmd: watch -n 5 sentry-cli info" "cmd: npx @sentry/cli info" "cmd: npx -y @datadog/datadog-ci@2 slo get" \
+    "cmd: nice -n 5 sentry-cli info" "cmd: sudo -u bob sentry-cli info" "cmd: env -u X jira issue list" "cmd: stdbuf -oL sentry-cli info" \
+    "cmd: flock /tmp/l sentry-cli info" "cmd: ionice -c 2 -n 7 sentry-cli info" "cmd: pnpm dlx @sentry/cli info" "cmd: bash -o pipefail -c 'sentry-cli info'"; do
+    out="$(reach "$r")"; rc=$?
+    check "missing: $r is refused" "REACH DENIED" "$out"
+    check_rc "missing: $r exits 6" 6 "$rc"
+done
 for r in "cmd: ps aux" "cmd: ps aux | grep jira" "cmd: echo jira" "http: http://localhost:8080/health" "http: http://127.0.0.1/x" "file: README.md" "graph: health" "lane: x"; do
     out="$(reach "$r")"; rc=$?
     check "missing: $r runs" "REACH ALLOWED" "$out"
