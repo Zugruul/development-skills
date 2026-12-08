@@ -243,3 +243,9 @@ test('renderMarkdown: a heading keeps its line in the rendered lines and its blo
   const r = renderMarkdown('intro\n\n# One\n\ntext\n\n## Two', 60);
   assert.deepEqual(r.headings.map((h) => [h.block, h.line, h.level, h.text]), [[1, 2, 1, 'One'], [3, 6, 2, 'Two']]);
 });
+
+test('renderMarkdown: a heading inside a quote keeps the index of its top-level block', () => {
+  const src = '# Top\n\npara\n\n> # In quote\n> text\n\n## Two\n';
+  assert.deepEqual(parseMarkdown(src).map((b) => b.kind), ['heading', 'paragraph', 'quote', 'heading']);
+  assert.deepEqual(renderMarkdown(src, 60).headings.map((h) => [h.block, h.text]), [[0, 'Top'], [2, 'In quote'], [3, 'Two']]);
+});
