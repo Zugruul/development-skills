@@ -50,6 +50,10 @@
 #       With tags: the first allowed profile of the kind that may handle every tag (state
 #       protected), else NO ALLOWED PROFILE <kind> for <tags>: <why> (exit 6). With none: the kind's
 #       default profile (no env, no args), else NO PROFILE <kind> (exit 0)
+#   data-rules.sh verify --self
+#       the started agent's own check (its SessionStart hook; the OpenCode plugin at load): with
+#       HERDR_GRAPH_PROFILE and HERDR_GRAPH_VERIFY_FILE set, it runs the profile's verify check in its
+#       own env and writes VERIFIED, MISMATCH or UNKNOWN to that file. Prints nothing; exit 0
 #   data-rules.sh needs --session S
 #       DATA RULES <state>[: what to do]: the line start.sh and the SessionStart hook print; in state
 #       missing or unconfirmed one NEEDS YOU item "Set the data rules" (once), removed once they are set
@@ -74,7 +78,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1166,12 +1170,16 @@ cmd_guard() {
     # by the paths it writes (the file's name, or a path that resolves to the rule file), never by
     # its text; a shell call counts by its text (also a read that names the file).
     msg="this is a write to the data rules file. Only the user changes it, with data-rules.sh setup, mark or declare in a terminal."
+    # the session's verify file: only the session's own verify check (data-rules.sh verify --self) writes it
+    local vf="${HERDR_GRAPH_VERIFY_FILE:-}" vmsg="this is a write to the verify file of this session. Only its own verify check writes it."
     if [ "$kind" = write ]; then
         while IFS= read -r p; do
             [ -z "$p" ] || ! dr_is_rule_file "$p" || dr_deny "$msg"
+            [ -z "$p" ] || [ -z "$vf" ] || [ "$(dr_lower "$(dr_resolve "$p")")" != "$(dr_lower "$(dr_resolve "$vf")")" ] || dr_deny "$vmsg"
         done < <(jq -r '.paths[]' <<<"$c")
     elif [ "$kind" = shell ]; then
         case "$(dr_lower "$text")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+        [ -z "$vf" ] || case "$text" in *"$vf"* | *"${vf##*/}"*) dr_deny "$vmsg" ;; esac
     fi
     [ "$kind" != shell ] || dr_guard_writes "$text"
     dr_load
@@ -1286,6 +1294,116 @@ cmd_pick() {
     exit 6
 }
 
+# ---- verify --self: the started agent checks its own profile (phase 3) ----
+
+# The variables that select the account of a kind: one the profile does not set must be unset in
+# the agent (a shell start file may export it).
+dr_selectors() {
+    case "$1" in
+        claude) echo "CLAUDE_CONFIG_DIR CLAUDE_CODE_USE_BEDROCK CLAUDE_CODE_USE_VERTEX AWS_PROFILE AWS_REGION ANTHROPIC_VERTEX_PROJECT_ID CLOUD_ML_REGION" ;;
+        codex) echo "CODEX_HOME" ;;
+        opencode) echo "OPENCODE_CONFIG AWS_PROFILE" ;;
+    esac
+}
+
+# dr_verify_check NAME ENTRY-JSON -> "RESULT<TAB>reason": the profile's check in this process's env
+dr_verify_check() {
+    local n="$1" e="$2" kind chk k v want have j out prov
+    kind="$(jq -r '.kind' <<<"$e")" chk="$(jq -r '.verify.check' <<<"$e")"
+    # the env of the profile, expanded as pick gives it, must be the agent's env
+    while IFS=$'\t' read -r k v; do
+        [ -n "$k" ] || continue
+        want="$(dr_expand "$v")" || { printf 'UNKNOWN\tenv %s of %s cannot be expanded\n' "$k" "$n"; return; }
+        have="${!k:-}"
+        [ "$have" = "$want" ] || { printf 'MISMATCH\tenv %s is %s, not %s (a shell start file may change it)\n' "$k" "${have:-unset}" "$want"; return; }
+    done < <(jq -r '(.env // {}) | to_entries[] | [.key, .value] | @tsv' <<<"$e")
+    for k in $(dr_selectors "$kind"); do
+        jq -e --arg k "$k" '(.env // {}) | has($k)' >/dev/null <<<"$e" && continue
+        [ -z "${!k:-}" ] || { printf 'MISMATCH\tenv %s is set (%s), and profile %s does not set it\n' "$k" "${!k}" "$n"; return; }
+    done
+    case "$chk" in
+        claude-auth | claude-bedrock | claude-vertex)
+            [ -z "${ANTHROPIC_API_KEY:-}" ] || { printf 'MISMATCH\tANTHROPIC_API_KEY is set: it overrides the login of the profile\n'; return; }
+            j="$(run_limit 20 claude auth status --json 2>/dev/null </dev/null)"
+            jq -e 'type == "object"' >/dev/null 2>&1 <<<"$j" || { printf 'UNKNOWN\tclaude auth status --json gave no answer\n'; return; } ;;
+    esac
+    case "$chk" in
+        claude-auth)
+            want="$(jq -r '.verify.org_id // ""' <<<"$e")"
+            [ -n "$want" ] || { printf 'UNKNOWN\tprofile %s names no org_id to compare\n' "$n"; return; }
+            [ "$(jq -r '.loggedIn' <<<"$j")" = true ] || { printf 'MISMATCH\tclaude is not logged in\n'; return; }
+            have="$(jq -r '.apiProvider // "firstParty"' <<<"$j")"
+            [ "$have" = firstParty ] || { printf 'MISMATCH\tclaude runs on provider %s, not the login\n' "$have"; return; }
+            have="$(dr_claude_org "$j")"
+            [ -n "$have" ] || { printf 'UNKNOWN\tclaude auth status shows no organization id\n'; return; }
+            [ "$have" = "$want" ] || { printf 'MISMATCH\tclaude is logged in to organization %s, not %s\n' "$have" "$want"; return; }
+            printf 'VERIFIED\torganization %s\n' "$have" ;;
+        claude-bedrock | claude-vertex)
+            local flag pv rv pk rk prv
+            if [ "$chk" = claude-bedrock ]; then flag=CLAUDE_CODE_USE_BEDROCK pk=AWS_PROFILE rk=AWS_REGION pv=aws_profile rv=region prv=bedrock
+            else flag=CLAUDE_CODE_USE_VERTEX pk=ANTHROPIC_VERTEX_PROJECT_ID rk=CLOUD_ML_REGION pv=project rv=region prv=vertex; fi
+            [ "${!flag:-}" = 1 ] || { printf 'MISMATCH\t%s is not 1\n' "$flag"; return; }
+            want="$(jq -r --arg x "$pv" '.verify[$x] // ""' <<<"$e")"
+            [ -z "$want" ] || [ "${!pk:-}" = "$want" ] || { printf 'MISMATCH\t%s is %s, not %s\n' "$pk" "${!pk:-unset}" "$want"; return; }
+            want="$(jq -r --arg x "$rv" '.verify[$x] // ""' <<<"$e")"
+            [ -z "$want" ] || [ "${!rk:-}" = "$want" ] || { printf 'MISMATCH\t%s is %s, not %s\n' "$rk" "${!rk:-unset}" "$want"; return; }
+            have="$(jq -r '.apiProvider // ""' <<<"$j")"
+            [ "$have" = "$prv" ] || { printf 'MISMATCH\tclaude runs on provider %s, not %s\n' "${have:-unknown}" "$prv"; return; }
+            printf 'VERIFIED\tprovider %s\n' "$prv" ;;
+        codex-login)
+            out="$(run_limit 20 codex login status 2>&1 </dev/null | grep -v '^WARNING')"
+            case "$out" in
+                *"Not logged in"*) printf 'MISMATCH\tcodex is not logged in\n' ;;
+                *"Logged in"*) printf 'VERIFIED\tcodex is logged in\n' ;;
+                *) printf 'UNKNOWN\tcodex login status gave no answer\n' ;;
+            esac ;;
+        opencode-provider)
+            prov="$(jq -r '.verify.provider // ""' <<<"$e")"
+            [ -n "$prov" ] || { printf 'UNKNOWN\tprofile %s names no provider\n' "$n"; return; }
+            local esc
+            esc="$(printf '\033')"
+            out="$(run_limit 30 opencode providers list 2>/dev/null </dev/null)"
+            [ -n "$out" ] || { printf 'UNKNOWN\topencode providers list gave no answer\n'; return; }
+            if printf '%s\n' "$out" | grep -F '●' | sed -e "s/${esc}\[90m.*\$//" -e "s/${esc}\[[0-9;]*m//g" -e 's/^.*●[[:space:]]*//' -e 's/[[:space:]]*$//' |
+                tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-\n' | grep -qx -- "$prov"; then
+                printf 'VERIFIED\tprovider %s is logged in\n' "$prov"
+            else
+                printf 'MISMATCH\tprovider %s is not logged in in opencode\n' "$prov"
+            fi ;;
+        *) printf 'UNKNOWN\tverify check %s is unknown\n' "$chk" ;;
+    esac
+}
+
+# verify --self: the SessionStart hook of a lane agent (Claude Code, Codex) and the OpenCode plugin's
+# load. With HERDR_GRAPH_PROFILE and HERDR_GRAPH_VERIFY_FILE (the engine sets both at start), it runs
+# the profile's verify check in this process's env and writes {result, profile, check, reason, at}
+# to the verify file (mode 600): VERIFIED, MISMATCH or UNKNOWN. It prints nothing (a hook's stdout
+# reaches the chat) and always exits 0; outside a lane agent it does nothing.
+cmd_verify() {
+    local p="${HERDR_GRAPH_PROFILE:-}" vf="${HERDR_GRAPH_VERIFY_FILE:-}" e="" r res why chk="" dir tmp
+    [ "${1:-}" = --self ] && [ $# -eq 1 ] || usage "$USAGE"
+    [ -n "$p" ] && [ -n "$vf" ] || return 0
+    dr_load
+    if [ "$DR_STATE" != protected ]; then res=UNKNOWN why="the data rules are not set (state $DR_STATE)"
+    else
+        e="$(jq -c --arg p "$p" '(.profiles // {})[$p] // empty' <<<"$DR_DOC")"
+        if [ -z "$e" ]; then res=UNKNOWN why="profile $p is not in the data rules"
+        else
+            chk="$(jq -r '.verify.check' <<<"$e")"
+            r="$(dr_verify_check "$p" "$e")"
+            res="${r%%$'\t'*}" why="${r#*$'\t'}"
+        fi
+    fi
+    dir="$(dirname "$vf")"
+    mkdir -p "$dir" 2>/dev/null && chmod 700 "$dir" 2>/dev/null
+    tmp="$(mktemp "$dir/.verify.XXXXXX" 2>/dev/null)" || return 0
+    chmod 600 "$tmp"
+    jq -cn --arg r "$res" --arg p "$p" --arg c "$chk" --arg w "$why" --arg at "$(now)" \
+        '{result: $r, profile: $p, check: $c, reason: $w, at: $at}' >"$tmp" 2>/dev/null || { rm -f "$tmp"; return 0; }
+    mv -f "$tmp" "$vf" 2>/dev/null || rm -f "$tmp"
+    return 0
+}
+
 # needs --session S: the state line for the orchestrator (start.sh, the SessionStart hook). In state
 # missing or unconfirmed it adds one NEEDS YOU item "Set the data rules" (once); once the rules are
 # set, it removes that item.
@@ -1317,6 +1435,7 @@ cmd_needs() {
 case "${1:-}" in
     needs) shift; cmd_needs "$@" ;;
     pick) shift; cmd_pick "$@" ;;
+    verify) shift; cmd_verify "$@" ;;
     guard) shift; cmd_guard "$@" ;;
     setup) shift; cmd_setup "$@" ;;
     mark) shift; cmd_mark "$@" ;;

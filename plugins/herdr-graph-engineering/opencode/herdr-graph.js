@@ -13,6 +13,7 @@
 //   session.created                   SessionStart (startup)          resume.sh --hook session-start
 //   session.compacted                 SessionStart (compact)          resume.sh --hook session-start
 //   tool.execute.before               PreToolUse (data rules guard)   data-rules.sh guard --client opencode
+//   (plugin load, with a profile)     SessionStart (data rules)       data-rules.sh verify --self
 //
 // The data rules guard runs in every session, also outside Herdr: it denies a call to a marked vendor
 // and a write to the rule file (references/data-rules.md). It throws, so OpenCode does not run the
@@ -48,6 +49,19 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
       })
       if (res.code === 2) throw new Error(res.stderr.trim() || "DENIED by data rules")
     },
+  }
+  // a lane agent the engine started with a data rules profile checks it in its own env, once, at
+  // load (the SessionStart hook of Claude Code and Codex): the script writes only its verify file
+  if (process.env.HERDR_GRAPH_PROFILE && process.env.HERDR_GRAPH_VERIFY_FILE) {
+    await new Promise((resolve) => {
+      const child = spawn("bash", [join(scripts, "data-rules.sh"), "verify", "--self"], {
+        cwd: directory || process.cwd(),
+        env: process.env,
+        stdio: ["ignore", "ignore", "ignore"],
+      })
+      child.on("error", () => resolve())
+      child.on("close", () => resolve())
+    })
   }
   if (!process.env.HERDR_PANE_ID) return guard
 

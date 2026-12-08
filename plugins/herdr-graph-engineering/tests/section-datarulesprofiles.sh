@@ -194,6 +194,7 @@ out="$(dp_env bash "$PLUGIN/scripts/data-rules.sh" verify --self </dev/null 2>&1
 check_rc "verify --self outside a lane agent: exit 0" 0 "$rc"
 check_eq "verify --self outside a lane agent: no output" "" "$out"
 check_eq "claude: the profile's env and org: VERIFIED, nothing on stdout" "|VERIFIED|claude-enterprise" "$(vs claude-enterprise CLAUDE_CONFIG_DIR="$DP_HOME/.claude-enterprise")"
+# shellcheck disable=SC2012  # the mode letters of one file
 check_eq "the verify file is mode 600" "-rw-------" "$(ls -l "$VF" | cut -c1-10)"
 check "the verify file names the check" '"check":"claude-auth"' "$(jq -c . "$VF")"
 mkdir -p "$DP_HOME/.claude-other"; cp "$DP_STUB/claude-.claude-enterprise.json" "$DP_STUB/claude-.claude-other.json"
