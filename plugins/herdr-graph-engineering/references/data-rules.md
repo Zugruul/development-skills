@@ -89,8 +89,8 @@ The script ships a fixed list, `BUILTIN_VENDORS`. A user never edits it. A chang
 
 | Name | hosts | mcp | commands |
 | --- | --- | --- | --- |
-| datadog | `datadoghq.com`, `datadoghq.eu`, `ddog-gov.com` | `datadog` | `datadog-ci`, `dog` |
-| sentry | `sentry.io` | `sentry` | `sentry-cli` |
+| datadog | `datadoghq.com`, `datadoghq.eu`, `ddog-gov.com` | `datadog` | `datadog-ci`, `dog`, `@datadog/datadog-ci` |
+| sentry | `sentry.io` | `sentry` | `sentry-cli`, `@sentry/cli` |
 | clickup | `api.clickup.com`, `app.clickup.com` | `clickup` | none |
 | jira | `atlassian.net`, `atlassian.com` | `atlassian`, `jira` | `jira`, `acli` |
 
@@ -166,10 +166,21 @@ With no terminal, a stricter change needs `--words "<the user's words>"`. The sc
 In state `missing` and `unconfirmed`:
 
 - **Ingest lanes.** `ingest.sh new`, `fetch` and `start` print `DATA RULES NOT SET (state S)` and exit 6. The engine's `tick` writes `WAIT <lane> data rules not set (state S)` and fetches and starts nothing.
-- **Monitor reads and feeders.** Each probe (`monitor.sh probe`), each `cmd` target and each feeder asks `data-rules.sh check --reach READ` before it reads. It is refused for an `mcp:` read; an `http:` or `page:` read of a host that is not this computer (`localhost`, `127.x.x.x`, `::1`); and a `cmd:` read whose command word (after `|`, `;`, `&&`, `$(`, env assignments, `sudo`, `env`, ...) is a command of a built-in vendor, or whose text holds a vendor host or a URL of an outside host. `file:`, `lane:`, `pr:`, `panel:` and `graph:` reads run.
+- **Monitor reads and feeders.** Each probe (`monitor.sh probe`), each `cmd` target and each feeder asks `data-rules.sh check --reach READ` before it reads. It is refused for an `mcp:` read; an `http:` or `page:` read of a host that is not this computer (`localhost`, `127.x.x.x`, `::1`); and a `cmd:` read whose command word (see "The command word" below) is a command of a built-in vendor, or whose text holds a vendor host or a URL of an outside host. `file:`, `lane:`, `pr:`, `panel:` and `graph:` reads run.
 - **Agent calls.** The tool guard denies every session the built-in vendors (next section).
 
 In state `none` and `protected` these reads run. Phase 5 matches monitor reads to the marked vendors.
+
+### The command word
+
+`check --reach` and the tool guard (rule 4) match a marked command by the command word of each part of the text. The parts are split at `|`, `;`, `&`, a new line, `$(`, a backtick and brackets. In each part, these words before the command word are skipped:
+
+- env assignments (`FOO=1`);
+- wrappers: `sudo`, `doas`, `env`, `command`, `builtin`, `exec`, `time`, `nohup`, `nice`, `xargs`, `timeout`, `watch`, `stdbuf`, `unbuffer`, `script`, `flock`, `ionice`, `chrt`, `caffeinate`, the shells `bash`, `sh`, `zsh`, `dash` and `ksh` (so `bash -c 'jira ...'` and Codex's `["bash", "-lc", "..."]` match the command they run), and the package runners `npx`, `npm`, `pnpm`, `yarn`, `bunx` and `dlx`;
+- options, and the value of an option that takes one (`sudo -u bob`, `timeout -s KILL`, `nice -n 5`, `bash -o pipefail`, `npx -p pkg`);
+- a number or a duration after a wrapper (`timeout 10`, `chrt 5`), and the lock file of `flock`.
+
+The command word is then compared without its folder (`/usr/local/bin/sentry-cli`). A scoped package keeps its scope and loses its version (`@sentry/cli@2` is `@sentry/cli`). A vendor name that is only an argument does not match: `echo jira` and `ps aux | grep jira` run.
 
 ## The tool guard
 
@@ -178,7 +189,7 @@ In state `none` and `protected` these reads run. Phase 5 matches monitor reads t
 | Rule | It denies |
 | --- | --- |
 | 3 | an MCP tool of a marked vendor: `mcp__<server>__<tool>` (Claude Code, Codex), `<server>_<tool>` (OpenCode), when a word of the server is one of the vendor's `mcp` names (`mcp__claude_ai_Atlassian__getJiraIssue` matches `atlassian`) |
-| 4 | a shell call (`Bash`, Codex `shell`) whose text holds a marked host, or whose command word is a marked command; a web call (`WebFetch`, `WebSearch`, OpenCode `webfetch`) whose input holds a marked host |
+| 4 | a shell call (`Bash`, Codex `shell`) whose text holds a marked host, or whose command word is a marked command (see "The command word"); a web call (`WebFetch`, `WebSearch`, OpenCode `webfetch`) whose input holds a marked host |
 | 5 | a write to the rule file: a write tool (`Write`, `Edit`, `MultiEdit`, `NotebookEdit`, `apply_patch`, OpenCode `write`) whose target path is named `data-rules.yaml` or resolves to the rule file (its `file_path`, `filePath`, `path` or `notebook_path`, and a patch's `*** Add File:`, `*** Update File:`, `*** Delete File:` and `*** Move to:` lines; the text it writes does not count), or a shell call whose text names `data-rules.yaml` (a read or a `grep` too: use the client's own read and search tools for those); an agent's `data-rules.sh setup`, and an agent's `mark` or `declare` without `--words` |
 
 - The marks it checks: in `none` and `protected` the confirmed marks; in `missing` and `unconfirmed` every built-in vendor with every tag, plus the file's marks. A marked source whose first part is a built-in name (`jira/acme`) marks that built-in vendor's hosts, MCP servers and commands: a call cannot tell instances apart.

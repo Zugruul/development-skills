@@ -87,8 +87,8 @@ DR_CHECKS='["claude-auth","claude-bedrock","claude-vertex","codex-login","openco
 # BUILTIN_VENDORS: the systems the setup offers. While the rules are missing or unconfirmed, each one
 # counts as marked with every tag, as a source and as a vendor. Changed only by a plugin PR.
 BUILTIN_VENDORS='{
-  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog"]},
-  "sentry":  {"hosts": ["sentry.io"], "mcp": ["sentry"], "commands": ["sentry-cli"]},
+  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog", "@datadog/datadog-ci"]},
+  "sentry":  {"hosts": ["sentry.io"], "mcp": ["sentry"], "commands": ["sentry-cli", "@sentry/cli"]},
   "clickup": {"hosts": ["api.clickup.com", "app.clickup.com"], "mcp": ["clickup"], "commands": []},
   "jira":    {"hosts": ["atlassian.net", "atlassian.com"], "mcp": ["atlassian", "jira"], "commands": ["jira", "acli"]}
 }'
@@ -99,7 +99,8 @@ BUILTIN_VENDORS='{
 #     marked source whose first part is a built-in name, with that built-in match (a source instance
 #     gives its tags to the whole slug: a call cannot tell instances apart).
 #   hits($t; $text): the names whose host is in TEXT, or whose command is the command word of a
-#     part of TEXT (after | ; & && || $( ` and before env assignments, sudo, env, command, ...).
+#     part of TEXT (after | ; & && || $( `, past the words lead() skips: references/data-rules.md,
+#     "The command word").
 #   mcphits($t; $tool): the names one of whose MCP server names is a word of the tool's server
 #     (mcp__<server>__<tool>, or <server>_<tool> and <server>.<tool> as OpenCode and Codex name them).
 #   urlhosts($text): the hosts of the http(s) URLs in TEXT. loopback: the host is this computer.
@@ -116,12 +117,28 @@ def table($s; $d; $b):
                            commands: (((.[$e.n].commands // []) + ($e.m.commands | lst) + ($e.bm.commands | lst)) | unique)}));
 def esc: gsub("(?<c>[.*+?^${}()|\\[\\]\\\\/-])"; "\\\(.c)");
 def hosthit($text; $h): ($text | ascii_downcase) | test("(^|[^a-z0-9-])" + ($h | ascii_downcase | esc) + "($|[^a-z0-9-])");
-def wrappers: ["sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs", "then", "do", "else", "if", "while", "until", "!"];
+def wrappers: ["sudo", "doas", "env", "command", "builtin", "exec", "time", "nohup", "nice", "xargs", "then", "do", "else", "if", "while", "until", "!",
+  "bash", "sh", "zsh", "dash", "ksh", "timeout", "watch", "npx", "npm", "pnpm", "yarn", "bunx", "dlx", "stdbuf", "unbuffer", "script", "flock",
+  "ionice", "chrt", "caffeinate"];
+def wrapopts: {sudo: ["-u", "-g", "-p", "-C", "-h", "-U", "-r", "-t", "-D"], doas: ["-u", "-C"], env: ["-u", "-C", "--unset", "--chdir"],
+  timeout: ["-s", "-k", "--signal", "--kill-after"], nice: ["-n", "--adjustment"], ionice: ["-c", "-n", "-p", "--class", "--classdata"],
+  xargs: ["-I", "-n", "-P", "-L", "-s", "-d", "-E", "-a"], bash: ["-o", "-O"], sh: ["-o"], zsh: ["-o"], dash: ["-o"], ksh: ["-o"],
+  npx: ["-p", "--package"], npm: ["-p", "--package"], flock: ["-w", "-E", "--timeout", "--conflict-exit-code"], watch: ["-n", "--interval"],
+  stdbuf: ["-i", "-o", "-e"]};
+# the words before the command word: env assignments, wrappers (a shell with -c runs its argument),
+# their options and the values of the options that take one, a number or a duration after a wrapper
+# (timeout 10, chrt 5), and the lock file of flock
+def lead($c): if length == 0 then . else .[0] as $w
+  | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .[1:] | lead($c)
+    elif ($w | startswith("-")) then (if any((wrapopts[$c] // [])[]; . == $w) then .[2:] else .[1:] end) | lead($c)
+    elif any(wrappers[]; . == $w) then .[1:] | lead($w)
+    elif $c == "flock" then .[1:] | lead("")
+    elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .[1:] | lead($c)
+    else . end end;
 def cmdwords($text):
   [$text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
-   | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"']+|[\"'"'"']+$"; "")]
-   | until((length == 0) or ((.[0] | test("^[A-Za-z_][A-Za-z0-9_]*=") | not) and (.[0] as $w | wrappers | any(.[]; . == $w) | not) and (.[0] | startswith("-") | not)); .[1:])
-   | .[0] // empty | sub("^.*/"; "") | ascii_downcase];
+   | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"'\\\\]+|[\"'"'"'\\\\]+$"; "")] | lead("")
+   | .[0] // empty | ascii_downcase | sub("^(?<p>@?[^@]+)@.*$"; "\(.p)") | if startswith("@") then . else sub("^.*/"; "") end];
 def hits($t; $text): cmdwords($text) as $w
   | [$t | to_entries[] | select(any(.value.hosts[]; hosthit($text; .)) or any(.value.commands[]; . as $c | $w | index([$c | ascii_downcase]) != null)) | .key];
 def words: ascii_downcase | gsub("[^a-z0-9]+"; "_") | "_" + . + "_";
