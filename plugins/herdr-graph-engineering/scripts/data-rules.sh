@@ -1030,11 +1030,40 @@ dr_is_rule_file() {
 # like the user's terminal to the script, so it could type the line); setup anywhere after it is
 # denied; mark or declare anywhere after it is denied unless its own part of the call (split at
 # | ; & and $( ) carries --words after data-rules.
+# text -> 0 when a part of it runs a pty wrapper: its command word (past env assignments and sudo,
+# env, exec, nohup, time, command) is script, expect, unbuffer, empty, zpty, socat or ptyexec, or an
+# interpreter (python, perl, ruby, node) whose part names pty, pexpect or ptyprocess
+dr_pty_call() {
+    local seg w i ws
+    # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
+    while IFS= read -r seg; do
+        read -r -a ws <<<"$seg" || true
+        i=0
+        while [ "$i" -lt "${#ws[@]}" ]; do
+            case "${ws[$i]}" in *=* | sudo | */sudo | env | */env | exec | nohup | */nohup | time | command | -*) i=$((i + 1)) ;; *) break ;; esac
+        done
+        [ "$i" -lt "${#ws[@]}" ] || continue
+        w="${ws[$i]##*/}"
+        case "$w" in
+            script | expect | unbuffer | empty | zpty | socat | ptyexec) return 0 ;;
+            python* | perl | ruby | node) [[ "$seg" =~ (^|[^A-Za-z0-9_-])(pty|pexpect|ptyprocess)($|[^A-Za-z0-9_-]) ]] && return 0 ;;
+        esac
+    done < <(printf '%s\n' "$1" | tr '|;&`()$' '\n\n\n\n\n\n\n')
+    return 1
+}
+
 dr_guard_writes() {
     local norm seg rest seen=0 b='[^A-Za-z0-9_-]'
     local dr='(^|[^A-Za-z0-9_.-])data-rules(\.sh)?($|[^A-Za-z0-9_.-])'
     norm="$(printf '%s' "$1" | tr -d "'\"\\\\")"
-    [[ "$norm" =~ $dr ]] || return 0
+    if ! [[ "$norm" =~ $dr ]]; then
+        # no literal name: the guard cannot read a name built by the shell, so a pty wrapper with a
+        # variable, a command substitution or eval may be data-rules.sh under another spelling
+        if dr_pty_call "$norm" && { [[ "$norm" == *'$'* ]] || [[ "$norm" == *'`'* ]] || [[ "$norm" =~ (^|$b)eval($|$b) ]]; }; then
+            dr_deny "a pty wrapper with a variable, a command substitution or eval may not run: the guard cannot see whether it runs data-rules.sh, and only the user types its confirmation."
+        fi
+        return 0
+    fi
     if [[ "$norm" =~ (^|$b)(script|expect|unbuffer|empty|zpty|socat|pty|openpty|forkpty|ptyprocess|pexpect)($|$b) ]]; then
         dr_deny "data-rules.sh under a pty wrapper may not run: a pty looks like the user's terminal, and only the user types the confirmation."
     fi
