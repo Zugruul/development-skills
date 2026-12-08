@@ -38,7 +38,9 @@ check "a missing file" "NOT MET file b.bin does not exist" "$(cond '{"file": "b.
 check_rc "exit 1 when not met" 1 "$(bash "$PLUGIN/scripts/step.sh" cond --dir "$R_WORK" --json '{"file": "b.bin"}' >/dev/null 2>&1; echo $?)"
 check "a file smaller than size_min" "NOT MET file a.bin has 5 bytes, less than 6" "$(cond '{"file": "a.bin", "size_min": 6}')"
 sha="$(printf 'hello' | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)"
-check "a file with its sha256" "MET file a.bin" "$(cond "{\"file\": \"a.bin\", \"sha256\": \"$sha\"}")"
+# the condition in a variable first: bash 3.2 brace-expands "{a, b}" in a "$( )" that is a command's argument
+r_c="{\"file\": \"a.bin\", \"sha256\": \"$sha\"}"
+check "a file with its sha256" "MET file a.bin" "$(cond "$r_c")"
 check "a file with another sha256" "NOT MET file a.bin has another sha256" "$(cond '{"file": "a.bin", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}')"
 mkdir -p "$R_WORK/config" && printf '{"trellis": "installing", "a": {"b": 2}}' >"$R_WORK/config/c.json"
 check "a json key not equal yet" "NOT MET config/c.json: trellis is installing, not ready" "$(cond '{"json": "config/c.json", "key": "trellis", "equals": "ready"}')"

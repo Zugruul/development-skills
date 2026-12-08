@@ -11,6 +11,7 @@ W_REPO="$W_TMP/repo"
 git init -q -b main "$W_REPO" && git -C "$W_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 W_DIR="$W_REPO/.git/herdr-graph"
 export XDG_CONFIG_HOME="$W_TMP/config"
+# shellcheck disable=SC2030  # ow sets PATH for its own subshell only, on purpose
 ow() { local s="$1"; shift; (cd "$W_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP" HERDR_GRAPH_RESTORE_WAIT=1 NO_COLOR=1 && gh_run "$s" "$@"); }
 wl() { if [ -f "$W_DIR/$1.yaml" ]; then yq -r "$2" "$W_DIR/$1.yaml"; else yq -r "$2" "$W_DIR/closed/$1.yaml"; fi; }
 wst() { printf '%s' "$1" >"$W_TMP/state.json"; : >"$W_TMP/calls.log"; }
@@ -249,7 +250,8 @@ wsl() { # lane: a done lane that owns workspace w-<lane>
     ow lane own --repo "$W_REPO" --lane "$1" --kind workspace --id x --workspace "w-$1" >/dev/null
 }
 wsp() { # workspace extra-jq: the workspace listed, with its root tab, then the extra state
-    wst "$(jq -cn --arg w "$1" "{workspaces: [{workspace_id: \$w}], pane_list: [{pane_id: \"\(\$w):p1\", tab_id: \"\(\$w):t1\", workspace_id: \$w}]} | ${2:-.}")"
+    # the program in single quotes: bash 3.2 brace-expands a double-quoted "{a, b}" in a "$( )" argument
+    wst "$(jq -cn --arg w "$1" '{workspaces: [{workspace_id: $w}], pane_list: [{pane_id: "\($w):p1", tab_id: "\($w):t1", workspace_id: $w}]} | '"${2:-.}")"
 }
 wsl es; wsp w-es
 out="$(ow engine close --repo "$W_REPO" --lane es --yes 2>&1)"; rc=$?
@@ -339,6 +341,7 @@ git -C "$W_REPO" worktree add -q "$W_TMP/wt-ot" -b "feat/ot-wt"
 wst "$(jq -cn --arg p "$W_TMP/wt-ot" --arg r "$W_REPO" '{workspaces: [{workspace_id: "w-ot", worktree: {checkout_path: $p, repo_root: $r}}]}')"
 out="$(ow engine close --repo "$W_REPO" --lane ot --yes 2>&1)"
 check "a plain close finishes" "CLOSED ot" "$out"
+# shellcheck disable=SC2012  # two fixed names
 check "the other worktree's record keeps git's files" "HEAD gitdir" "$(cd "$BYR" && ls HEAD gitdir | tr '\n' ' ')"
 check "and git still knows that worktree" "ok" "$(git -C "$W_TMP/wt-by" status --porcelain >/dev/null 2>&1 && echo ok)"
 check_absent "nothing is said about it" "DAMAGED" "$out"
@@ -376,7 +379,9 @@ check_absent "and the lane notes no damage there" "DAMAGED" "$(wl nq '.history |
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-cw" -b feat/cw-wt
 CWR="$(git -C "$W_TMP/wt-cw" rev-parse --path-format=absolute --git-dir)"
 printf '{"worktree_remove": "leftover", "checkouts": {"w-none": ""}}' >"$W_TMP/state.json"
+# shellcheck disable=SC2031  # this subshell sets its own PATH
 (cd "$W_TMP/wt-cw" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$W_TMP" herdr worktree remove --workspace w-none >/dev/null 2>&1)
+# shellcheck disable=SC2012  # two fixed names
 check "stub herdr: a leftover removal without a checkout leaves the current worktree's record" "HEAD gitdir" "$(cd "$CWR" && ls HEAD gitdir 2>/dev/null | tr '\n' ' ')"
 
 echo "== owned: worktree safety (M9) =="
