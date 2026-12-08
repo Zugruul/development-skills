@@ -164,9 +164,9 @@ BEGIN {
   }
 }
 {
-  # ./model/x.ts:from '../state/y.js'
+  # ./model/x.ts:from '../state/y.js', also import("./y.js") (either quote)
   c = index($0, ":"); f = substr($0, 3, c - 3)
-  q = $0; sub(/^[^']*'/, "", q); sub(/'$/, "", q)
+  q = $0; sub(/^[^'"]*['"]/, "", q); sub(/['"]$/, "", q)
   d = f; sub(/[^\/]*$/, "", d)
   t = norm(d q); sub(/\.js$/, "", t)
   if ((t ".ts") in exists) t = t ".ts"; else if ((t ".tsx") in exists) t = t ".tsx"
@@ -198,7 +198,7 @@ k_split() {
     local list
     list="$(mktemp)"
     (cd "$1" && find . -type f \( -name '*.ts' -o -name '*.tsx' \) | sed 's|^\./||' | sort) >"$list"
-    (cd "$1" && grep -rHoE "(from|import) '\.\.?/[^']+'" --include='*.ts' --include='*.tsx' .) | awk -v list="$list" -v kinds="$2" "$K_SPLIT_AWK"
+    (cd "$1" && grep -rHoE "(from|import)[[:space:]]*\(?[[:space:]]*['\"]\.\.?/[^'\"]+['\"]" --include='*.ts' --include='*.tsx' .) | awk -v list="$list" -v kinds="$2" "$K_SPLIT_AWK"
     rm -f "$list"
 }
 # the check itself, on a small tree: a type import through another data module counts; an unlisted
