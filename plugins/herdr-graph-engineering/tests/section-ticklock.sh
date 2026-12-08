@@ -253,6 +253,9 @@ rm -f "$D5/.tick-again" "$D5/.tick-again-all"
 
 S_REPO="$K_TMP/srepo" S_STATE="$K_TMP/sstate"
 git init -q -b main "$S_REPO" && git -C "$S_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+# the engine names lane files by the real path (on macOS the temp folder /var/... is /private/var/...):
+# .tick-next below must hold the same names, so the repository path is the real one
+S_REPO="$(cd "$S_REPO" && pwd -P)"
 st() { (cd "$S_REPO" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT XDG_STATE_HOME="$S_STATE" HERDR_SESSION=ticklock-test HERDR_GRAPH_SESSION=ticklock-test HERDR_GRAPH_NO_LOOP_ENSURE=1 GRAPH_GH=/nonexistent PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$K_TMP" bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
 printf '{}' >"$K_TMP/state.json"
 st lane new --repo "$S_REPO" --lane a --pattern investigate --idea x >/dev/null 2>&1
