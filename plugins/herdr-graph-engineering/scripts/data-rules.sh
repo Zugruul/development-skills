@@ -1275,7 +1275,23 @@ cmd_guard() {
         # |, ;, &, a new line, $(, a backtick and brackets) where data-rules has verify as its next word
         if [ -n "$vf" ]; then
             local vt vseg vre='(^|[^a-z0-9_.-])data-rules(\.sh)?[[:space:]]+verify($|[^a-z0-9_-])'
-            vt="$(dr_lower "$(printf '%s' "$text" | tr -d "'\"\\\\")")"
+            # a line continuation (a backslash before a new line) is joined first, as the shell does
+            local nl=$'\n'
+            vt="${text//\\$nl/}"
+            vt="$(dr_lower "$(printf '%s' "$vt" | tr -d "'\"\\\\")")"
+            # fail closed, in a part split at |, ;, & and a new line: the words verify --self (the only
+            # form of a verify check), or the word verify after a variable (a word that starts with $)
+            # or the end of a command substitution (a backtick, or a ) in a part with $(): either may
+            # name the script
+            local vself='(^|[[:space:]])verify[[:space:]]+--self($|[^a-z0-9_-])'
+            local vsub='(^|[[:space:]])(\$[^[:space:]]*|[^[:space:]]*`)[[:space:]]+verify($|[^a-z0-9_.-])'
+            local vpar='\)[[:space:]]+verify($|[^a-z0-9_.-])'
+            # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
+            while IFS= read -r vseg; do
+                [[ ! "$vseg" =~ $vself ]] || dr_deny "$vmsg"
+                [[ ! "$vseg" =~ $vsub ]] || dr_deny "$vmsg"
+                case "$vseg" in *'$('*) [[ ! "$vseg" =~ $vpar ]] || dr_deny "$vmsg" ;; esac
+            done < <(printf '%s\n' "$vt" | tr '|;&' '\n\n\n')
             case "$vt" in *herdr_graph_verify_file* | *protected/verify* | *protectedverify*) dr_deny "$vmsg" ;; esac
             # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
             while IFS= read -r vseg; do
