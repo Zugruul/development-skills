@@ -1015,7 +1015,7 @@ dr_resolve() { # path -> the path with each link followed, in a real folder (old
 }
 dr_is_rule_file() { # path -> 0 when it is the rule file: by its name, also after its links, or its real path
     local p="$1" a
-    case "$p" in "~/"*) p="$HOME/${p#"~/"}" ;; esac
+    case "$p" in \~/*) p="$HOME/${p#\~/}" ;; esac
     case "${p##*/}" in data-rules.yaml) return 0 ;; esac
     a="$(dr_resolve "$p")" || return 1
     case "${a##*/}" in data-rules.yaml) return 0 ;; esac
@@ -1038,6 +1038,7 @@ dr_guard_writes() {
     if [[ "$norm" =~ data-rules(\.sh)?([^A-Za-z0-9_.-]|[^A-Za-z0-9_.-].*$b)setup($|$b) ]]; then
         dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
     fi
+    # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
     while IFS= read -r seg; do
         rest="$seg"
         if [[ "$seg" =~ $dr ]]; then seen=1; rest="${seg#*data-rules}"; fi
