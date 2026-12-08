@@ -36,8 +36,8 @@ out="$(XDG_STATE_HOME="$K_TMP/fresh" bash -c 'HERE="$1/scripts"; . "$HERE/src/co
 check "state_read gives the default state" '{"swept_at":0,"open":{}}' "$out"
 # no script takes a {} default that way: engine.sh why, merge.sh can_land, self-update.sh state_change
 # shellcheck disable=SC2016
-out="$(grep -rnF ':-{\}}' "$PLUGIN/scripts" | grep -v "^[^:]*:[0-9]*: *#" | sed "s#^$PLUGIN/##")"
-check "no \${x:-{\\}} default left in the scripts" "[]" "[$out]"
+out="$(grep -rnF ':-{\}}' "$PLUGIN/scripts" "$PLUGIN/tests" | grep -v "^[^:]*:[0-9]*: *#" | grep -vF "grep -rnF" | sed "s#^$PLUGIN/##")"
+check "no \${x:-{\\}} default left in the scripts or the test helpers" "[]" "[$out]"
 
 echo "== ack: an acknowledged event is quiet =="
 klane a; klane z
