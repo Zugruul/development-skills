@@ -20,6 +20,8 @@ de() { local s="$1"; shift; (cd "$D_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_I
     PATH="$FIX/stub-herdr:$D_BIN:$PATH" HERDR_STUB_DIR="$D_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 \
     HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/$s.sh" "$@"); }
 dl() { yq -r "$2" "$D_DIR/$1.yaml"; }
+# dq: lane.sh as the engine's own write (HERDR_GRAPH_IN_TICK): no tick starts a node before the test does
+dq() { (cd "$D_REPO" && env HOME="$D_HOME" XDG_CONFIG_HOME="$D_CFG" PATH="$FIX/stub-herdr:$D_BIN:$PATH" HERDR_STUB_DIR="$D_TMP" HERDR_GRAPH_IN_TICK=1 HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/lane.sh" "$@"); }
 dst() { printf '%s' "$1" >"$D_TMP/state.json"; : >"$D_TMP/calls.log"; }
 dst '{}'
 d_confirm() {
@@ -55,25 +57,25 @@ dlane() { # lane [lane.sh new args]: a lane whose checkout the engine owns (work
 
 echo "-- lane.sh mark: a lane's mark, add only"
 dlane m1
-out="$(de lane mark --repo "$D_REPO" --lane m1 --tags pii --from "monitor read datadog" 2>&1)"; rc=$?
+out="$(dq mark --repo "$D_REPO" --lane m1 --tags pii --from "monitor read datadog" 2>&1)"; rc=$?
 check_rc "mark: exit 0" 0 "$rc"
 check "mark: it says what the lane's mark is now" "MARKED m1 pii" "$out"
 check_eq "mark: the lane file holds the tags" "pii" "$(dl m1 '.data.tags | join(",")')"
 check "mark: and where the mark came from" "monitor read datadog" "$(dl m1 '.data.from | join(";")')"
-de lane mark --repo "$D_REPO" --lane m1 --tags phi --from user >/dev/null 2>&1
+dq mark --repo "$D_REPO" --lane m1 --tags phi --from user >/dev/null 2>&1
 check_eq "mark: a second mark adds its tags (union, in tag order)" "phi,pii" "$(dl m1 '.data.tags | join(",")')"
-out="$(de lane mark --repo "$D_REPO" --lane m1 --tags pci 2>&1)"; rc=$?
+out="$(dq mark --repo "$D_REPO" --lane m1 --tags pci 2>&1)"; rc=$?
 check_rc "mark: an unknown tag is a usage error" 2 "$rc"
-out="$(de lane mark --repo "$D_REPO" --lane m1 --tags none 2>&1)"; rc=$?
+out="$(dq mark --repo "$D_REPO" --lane m1 --tags none 2>&1)"; rc=$?
 check_rc "mark: no tag (none) is refused: a mark is never removed" 2 "$rc"
 check_eq "mark: the mark stays" "phi,pii" "$(dl m1 '.data.tags | join(",")')"
 
 echo "-- lane.sh own: the profile of an owned agent"
-e="$(de lane own --repo "$D_REPO" --lane m1 --kind agent --intent --id claude-m1-impl | awk '/^ENTRY/ {print $2}')"
-de lane own --repo "$D_REPO" --lane m1 --kind agent --entry "$e" --id claude-m1-impl --pane w-m1:p12 --profile claude-enterprise >/dev/null
+e="$(dq own --repo "$D_REPO" --lane m1 --kind agent --intent --id claude-m1-impl | awk '/^ENTRY/ {print $2}')"
+dq own --repo "$D_REPO" --lane m1 --kind agent --entry "$e" --id claude-m1-impl --pane w-m1:p12 --profile claude-enterprise >/dev/null
 check_eq "own --profile: the entry records the profile" "claude-enterprise" "$(dl m1 ".owned[] | select(.n == $e) | .profile")"
 check_eq "own: not verified yet" "null" "$(dl m1 ".owned[] | select(.n == $e) | .verified_at")"
-de lane own --repo "$D_REPO" --lane m1 --kind agent --entry "$e" --verified >/dev/null
+dq own --repo "$D_REPO" --lane m1 --kind agent --entry "$e" --verified >/dev/null
 check "own --verified: the entry records when its profile was verified" "T" "$(dl m1 ".owned[] | select(.n == $e) | .verified_at")"
 
 echo "-- dispose.sh --data-rules: an agent the data rules no longer allow, also a working one"
@@ -100,9 +102,9 @@ esac
 STUB
 chmod +x "$D_BIN/claude"
 export HERDR_STUB_ON_START="bash '$PLUGIN/scripts/data-rules.sh' verify --self"
-needs() { de session show --session dr-test --json 2>/dev/null | jq -r --arg t "$1" '[(.needs // [])[] | select(.title | startswith($t))] | length'; }
+needs() { de session show --session graph --json 2>/dev/null | jq -r --arg t "$1" '[(.needs // [])[] | select(.title | startswith($t))] | length'; }
 dlane p1
-de lane mark --repo "$D_REPO" --lane p1 --tags pii >/dev/null
+dq mark --repo "$D_REPO" --lane p1 --tags pii >/dev/null
 dst '{}'
 out="$(de engine start --repo "$D_REPO" --lane p1 --node impl 2>&1)"; rc=$?
 check_rc "marked lane: the node starts" 0 "$rc"
@@ -118,7 +120,7 @@ check "the brief is sent after VERIFIED" "build the p1 thing" "$(jq -r '.agents[
 
 echo "-- a shell start file changes the profile's env: MISMATCH, the agent goes, the node waits"
 dlane p2
-de lane mark --repo "$D_REPO" --lane p2 --tags pii >/dev/null
+dq mark --repo "$D_REPO" --lane p2 --tags pii >/dev/null
 dst "$(jq -cn --arg d "$D_HOME/.claude-other" '{shell_env: {CLAUDE_CONFIG_DIR: $d}}')"
 out="$(HERDR_GRAPH_VERIFY_WAIT=5 de engine start --repo "$D_REPO" --lane p2 --node impl 2>&1)"; rc=$?
 check_rc "mismatch: the start fails" 1 "$rc"
@@ -133,7 +135,7 @@ check_absent "mismatch: the tick does not start it again" "agent start claude-p2
 
 echo "-- no verify file in time: the node waits"
 dlane p3
-de lane mark --repo "$D_REPO" --lane p3 --tags pii >/dev/null
+dq mark --repo "$D_REPO" --lane p3 --tags pii >/dev/null
 dst '{}'
 out="$(HERDR_STUB_ON_START="" HERDR_GRAPH_VERIFY_WAIT=1 de engine start --repo "$D_REPO" --lane p3 --node impl 2>&1)"; rc=$?
 check_rc "no verify file: the start fails" 1 "$rc"
@@ -142,7 +144,7 @@ check "no verify file: the agent is disposed of" "pane close" "$(cat "$D_TMP/cal
 
 echo "-- no allowed profile: NEEDS YOU, no agent"
 dlane p4
-de lane mark --repo "$D_REPO" --lane p4 --tags pii >/dev/null
+dq mark --repo "$D_REPO" --lane p4 --tags pii >/dev/null
 yq -i '.answer = "none"' "$D_FILE"; d_confirm
 dst '{}'
 out="$(de engine start --repo "$D_REPO" --lane p4 --node impl 2>&1)"; rc=$?
@@ -165,7 +167,7 @@ check_eq "no mark: the owned agent records it" "claude-default" "$(dl u1 '.owned
 echo "-- a mark added to a running lane: an agent whose profile does not cover it is stopped"
 jq -c '.agents["claude-u1-impl"].agent_status = "working"' "$D_TMP/state.json" >"$D_TMP/s2" && mv "$D_TMP/s2" "$D_TMP/state.json"
 : >"$D_TMP/calls.log"
-de lane mark --repo "$D_REPO" --lane u1 --tags phi --from "test" >/dev/null
+dq mark --repo "$D_REPO" --lane u1 --tags phi --from "test" >/dev/null
 out="$(de engine tick --repo "$D_REPO" 2>&1)"
 check "mark on a running lane: the working agent is stopped" "pane close w-u1:" "$(cat "$D_TMP/calls.log")"
 check "mark on a running lane: the tick says why" "data rules" "$(grep '^DID u1' <<<"$out")"
@@ -175,8 +177,8 @@ echo "-- reuse: a node that runs again keeps its agent only on a covering, verif
 dlane r1
 dst '{}'
 HERDR_STUB_ON_START="" de engine start --repo "$D_REPO" --lane r1 --node impl >/dev/null 2>&1
-de lane node --repo "$D_REPO" --lane r1 --node impl --status waiting >/dev/null 2>&1
-de lane mark --repo "$D_REPO" --lane r1 --tags pii >/dev/null
+dq node --repo "$D_REPO" --lane r1 --node impl --status waiting >/dev/null 2>&1
+dq mark --repo "$D_REPO" --lane r1 --tags pii >/dev/null
 : >"$D_TMP/calls.log"
 out="$(de engine start --repo "$D_REPO" --lane r1 --node impl 2>&1)"; rc=$?
 check "reuse: the old agent (profile claude-default) is disposed of" "pane close" "$(cat "$D_TMP/calls.log")"
@@ -186,7 +188,7 @@ check "reuse: it says why" "data rules" "$out"
 
 echo "-- adopt: an agent with the node's name that the lane does not own has no profile: a fresh one starts"
 dlane a1
-de lane mark --repo "$D_REPO" --lane a1 --tags pii >/dev/null
+dq mark --repo "$D_REPO" --lane a1 --tags pii >/dev/null
 dst "$(jq -cn --arg d "$D_REPO" '{agents: {"claude-a1-impl": {name: "claude-a1-impl", pane_id: "w-a1:p5", agent: "claude", agent_status: "idle", cwd: $d}}}')"
 out="$(de engine start --repo "$D_REPO" --lane a1 --node impl 2>&1)"
 check "adopt: the agent with no profile is disposed of" "pane close w-a1:p5" "$(cat "$D_TMP/calls.log")"
