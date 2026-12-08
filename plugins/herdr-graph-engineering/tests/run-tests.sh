@@ -12,16 +12,17 @@
 #       A section also starts only while the host's 1-minute load average is under L (default
 #       the CPU count; HERDR_GRAPH_TEST_MAX_LOAD, 0 is off); one always runs, so other work on
 #       the host slows the run instead of timing its sections out. The second line names L.
-#       Each section has a hard time limit of S seconds
-#       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
-#       FAIL line ("FAIL <section>: timed out after S s"). Each section's output is printed whole
-#       when it ends, then one line "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10
-#       slowest sections and the wall time. Exits nonzero if any check failed.
+#       Each section has a hard time limit of S seconds (HERDR_GRAPH_TEST_TIMEOUT; default 900, or
+#       900 for each 5 ms the host takes to start a process, at most 3600: the run names it):
+#       past it, its processes are stopped and it is one FAIL line ("FAIL <section>: timed out
+#       after S s"). Each section's output is printed whole when it ends, then one line
+#       "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10 slowest sections and the wall
+#       time. Exits nonzero if any check failed.
 #   run-tests.sh --one SECTION-FILE
 #       Runs one section in this process (what each parallel job runs). Sets HERE/PLUGIN/FIX,
 #       sources _lib.sh (check/check_rc/check_absent) and the section.
-#   run-tests.sh --load
-#       Prints the host's 1-minute load average, as the runner reads it.
+#   run-tests.sh --load | --spawn-ms
+#       Prints the host's 1-minute load average, or the time it takes to start a process (ms).
 #
 # Hermetic: a stub `herdr` on PATH stands in for the real one, so the suite never touches a live
 # Herdr session and passes where herdr is not installed. The suite reads nothing outside
@@ -129,19 +130,27 @@ runner_load() {
 }
 [ "${1:-}" != --load ] || { runner_load; exit 0; }
 
+# spawn_ms: the host's time to start a process, in whole milliseconds (the mean of 40 starts of sh,
+# timed by perl); 0 when it cannot be measured. A macOS host with an endpoint agent that checks each
+# exec takes 15 ms and more, a Linux host 1 or 2: the suite starts tens of thousands of processes
+spawn_ms() {
+    perl -MTime::HiRes=time -e 'my $t = time; system("/bin/sh", "-c", ":") for 1 .. 40; printf "%d\n", (time - $t) * 1000 / 40' 2>/dev/null || echo 0
+}
+[ "${1:-}" != --spawn-ms ] || { spawn_ms; exit 0; }
+
 # the user's real state folder, before the --one run below points HOME and XDG_STATE_HOME at a
 # scratch folder: every script refuses it while the suite runs (src/testguard.sh, Item 5)
 export HERDR_GRAPH_TEST_REAL_STATE="${HERDR_GRAPH_TEST_REAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph}"
 
 if [ "${1:-}" != --one ]; then
-    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard=""
+    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard="" limit_given="${HERDR_GRAPH_TEST_TIMEOUT:+1}"
     want=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
-            --timeout) limit="${2:?--timeout needs seconds}"; shift 2 ;;
+            --timeout) limit="${2:?--timeout needs seconds}" limit_given=1; shift 2 ;;
             --shard) shard="${2:?--shard needs I/N}"; shift 2 ;;
-            -h | --help) sed -n '2,31p' "${BASH_SOURCE[0]}"; exit 0 ;;
+            -h | --help) sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) want+=("$1"); shift ;;
         esac
     done
@@ -234,9 +243,20 @@ if [ "${1:-}" != --one ]; then
         done
         echo "$held"
     }
+    # the time limit: as given (--timeout, HERDR_GRAPH_TEST_TIMEOUT), else 900 s for each 5 ms the host
+    # takes to start a process (spawn_ms), at least once and at most 4 times: the sections start
+    # processes by the thousand, and a slow start is no slow section
+    limit_why=""
+    if [ -z "$limit_given" ]; then
+        sms="${HERDR_GRAPH_TEST_SPAWN_MS:-$(spawn_ms)}"
+        case "$sms" in '' | *[!0-9]*) sms=0 ;; esac
+        lf=$(( (sms + 4) / 5 )); [ "$lf" -ge 1 ] || lf=1; [ "$lf" -le 4 ] || lf=4
+        [ "$lf" -eq 1 ] || { limit=$((900 * lf)); limit_why="900 s x $lf: this host starts a process in $sms ms"; }
+    fi
     others="$(pool_sweep own)" swept="$(ms)"
     echo "run-tests: ${#sections[@]} sections, up to $jobs at a time (host pool of $jobs, $others held by other runs)"
     [ "$max_load" = 0 ] || echo "run-tests: a section starts only while the load average is under $max_load (HERDR_GRAPH_TEST_MAX_LOAD); it is $(runner_load) now"
+    [ -z "$limit_why" ] || echo "run-tests: a section may take $limit s ($limit_why; --timeout or HERDR_GRAPH_TEST_TIMEOUT sets it)"
     load_at=0 load_low=1
     # load_ok: the load is under L (always, with L 0 or no load to read); read at most once a second
     load_ok() {
