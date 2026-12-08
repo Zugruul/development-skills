@@ -330,6 +330,23 @@ check_rc "the checkout is still there after the failure: no close" 6 "$rc"
 check "it says the removal failed" "Directory not empty" "$out"
 check "the lane stays done" "done" "$(wl uk .state)"
 
+echo "== owned: the close deletes reviewr/ in the lane's own record before the removal, nothing else =="
+# reviewr (the Herdr plugin persiyanov.reviewr) writes .git/worktrees/<name>/reviewr/; git then fails
+# with "Directory not empty" (stub mode reviewr_busy)
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-rvo" -b feat/rvo-wt
+RVO="$(git -C "$W_TMP/wt-rvo" rev-parse --path-format=absolute --git-dir)"
+mkdir -p "$RVO/reviewr/index-1"
+wtl rv
+git -C "$W_REPO" worktree add -q "$W_TMP/wt-rv" -b feat/rv-wt
+RVR="$(git -C "$W_TMP/wt-rv" rev-parse --path-format=absolute --git-dir)"
+mkdir -p "$RVR/reviewr/index-1"
+wst "$(jq -cn --arg p "$W_TMP/wt-rv" --arg r "$W_REPO" '{workspaces: [{workspace_id: "w-rv", worktree: {checkout_path: $p, repo_root: $r}}], worktree_remove: "reviewr_busy"}')"
+out="$(ow engine close --repo "$W_REPO" --lane rv --yes 2>&1)"
+check "a close whose own record holds reviewr/ finishes" "CLOSED rv" "$out"
+check "the checkout and its record are gone" "0" "$([ -e "$W_TMP/wt-rv" ] || [ -d "$RVR" ] && echo 1 || echo 0)"
+check "another worktree's reviewr/ stays" "1" "$([ -d "$RVO/reviewr/index-1" ] && echo 1 || echo 0)"
+check "and that worktree keeps git's files" "ok" "$(git -C "$W_TMP/wt-rvo" status --porcelain >/dev/null 2>&1 && echo ok)"
+
 echo "== owned: a close never harms another worktree's git record, and says when one was harmed =="
 # another live worktree whose record also holds another tool's folder (as reviewr leaves)
 git -C "$W_REPO" worktree add -q "$W_TMP/wt-by" -b feat/by-wt

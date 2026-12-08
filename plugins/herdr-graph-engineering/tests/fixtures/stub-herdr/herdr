@@ -251,9 +251,16 @@ case "$cmd" in
         # the folder during the removal. These modes imitate what such a failure leaves:
         #   leftover: checkout and git's own record files are gone; gone_listed: only the checkout
         #   is gone, git still lists it; unlisted_kept: git no longer lists it, the checkout stays.
+        #   reviewr_busy: as ok, but fails while the record still holds reviewr/
+        #   (the plugin persiyanov.reviewr writing into it), touching nothing.
         mode="$(st | jq -r '.worktree_remove // "ok"')"
         case "$mode" in
             ok) ;;
+            reviewr_busy)
+                co="$(st | jq -r --arg w "$(opt --workspace "$@")" '[(.workspaces // [])[] | select(.workspace_id == $w) | .worktree.checkout_path // empty][0] // empty')"
+                admin=""; case "$co" in "$d"/?*) admin="$(git -C "$co" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || admin="" ;; esac
+                case "$admin" in "$d"/*/.git/worktrees/?*) [ ! -d "$admin/reviewr" ] ||
+                    fail worktree_remove_failed "error: failed to delete '.git/worktrees/${admin##*/}': Directory not empty" ;; esac ;;
             leftover | gone_listed | unlisted_kept)
                 co="$(st | jq -r --arg w "$(opt --workspace "$@")" '.checkouts[$w] // ""')"
                 # only a checkout inside the state folder: `git -C ""` is the current folder, and from a

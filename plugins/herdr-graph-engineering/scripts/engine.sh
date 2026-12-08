@@ -919,14 +919,22 @@ act() { # repo file
         case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor | ingest) why="" ;; esac
         # the last close question, answered yes (its answer starts with yes, ok, sure or close) while the
         # lane is done (answered since it became done, so a restored lane never closes on an old yes): the
-        # engine closes on that answer, once; a close that stops asks again with the reason, so the
-        # answered question is never tried again silently. Words after the yes are kept as a lane note
-        # (the closed lane file holds it) and said as a DO line.
-        local cq cqid cqa
+        # engine closes on that answer, once; a close that stops is noted with the reason and the lane
+        # waits: the first close question stays, no new one is raised while one is open or answered.
+        # Words after the yes are kept as a lane note (the closed lane file holds it) and said as a DO line.
+        local cq cqid cqa cqheld
+        # a close question held: open, or answered while the lane is done (never one the close withdrew)
+        cqheld="$(jq -r '(.state_since // "") as $since | any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true
+            and (.answer == null or (.answered_at // "") >= $since))' <<<"$lj")"
         cq="$(jq -r '(.state_since // "") as $since | [(.questions // [])[] | select(.kind == "close" and (.withdrawn // false) != true)][-1] // {}
             | select(.answer != null and (.answered_at // "") >= $since and ((.answer | tostring) | test("^\\s*(yes|y|ok|okay|sure|close)([^a-z]|$)"; "i"))) | "\(.id)\t\(.answer | tostring | gsub("[\t\n]"; " "))"' <<<"$lj")"
         if [ -n "$cq" ]; then
             cqid="${cq%%$'\t'*}" cqa="${cq#*$'\t'}"
+            # that yes was tried once and its close stopped: wait for the user, never a retry each tick
+            if jq -e --arg t "the close you said yes to (question $cqid) stopped" 'any((.notes // [])[]; (.text // "") | startswith($t))' >/dev/null 2>&1 <<<"$lj"; then
+                printf 'WAIT %s the close you said yes to (question %s) stopped; next: the user\n' "$n" "$cqid"
+                return 0
+            fi
             case "$(sed -E 's/^[[:space:]]*(yes|y|ok|okay|sure|close)[^[:alpha:]]*//I' <<<"$cqa")" in
                 ?*) lane_sh note --repo "$r" --lane "$n" --text "the close answer also says: $cqa" >/dev/null
                     printf 'DO %s the close answer also says: %s\n' "$n" "$cqa" ;;
@@ -935,8 +943,13 @@ act() { # repo file
                 printf 'DID %s %s on the user'"'"'s answer to question %s: %s\n' "$n" "$out" "$cqid" "$cqa"; MOVED=1
             else
                 printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
-                lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n: the close you said yes to stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
+                lane_sh note --repo "$r" --lane "$n" --text "the close you said yes to (question $cqid) stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix (engine.sh close --yes), or keep it" >/dev/null
             fi
+            return 0
+        fi
+        # a close question answered (not yes) while the lane is done: the user's answer stands; wait
+        if [ -n "$why" ] && [ "$cqheld" = true ] && ! jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj"; then
+            printf 'WAIT %s its close question is answered; next: the user\n' "$n"
             return 0
         fi
         case "$why" in
@@ -950,7 +963,7 @@ act() { # repo file
                 printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
                 # one question with the reason, under NEEDS YOU (a dirty checkout keeps only its removal);
                 # never a silent retry each tick
-                jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj" ||
+                [ "$cqheld" = true ] ||
                     lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n $([ "$why" = close-on-merge ] && echo merged || echo "is done ($why on)"), but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
             fi ;;
         *)
@@ -3842,6 +3855,18 @@ records_harmed() {
     lane_sh note --repo "$r" --lane "$n" --text "$msg" >/dev/null
 }
 
+# reviewr_clear REPO RECORD: before the lane's worktree removal, delete only the reviewr/ folder that the
+# Herdr plugin persiyanov.reviewr writes into the lane's own record .git/worktrees/RECORD/ (git cannot
+# delete that record while reviewr writes into it: "Directory not empty"). Nothing else in that record,
+# never another record, never git worktree prune.
+reviewr_clear() {
+    local c
+    case "$2" in "" | . | .. | */*) return 0 ;; esac
+    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    [ -n "$c" ] && [ -d "$c/worktrees/$2/reviewr" ] || return 0
+    rm -rf "${c:?}/worktrees/${2:?}/reviewr"
+}
+
 # release_owned REPO LANE FILE: release every owned entry by its exact id, in order: agents, tabs,
 # workspace and worktree. Sets $fails ("" when every entry is released, not ours or found absent).
 release_owned() {
@@ -3907,6 +3932,7 @@ release_owned() {
                 recs="$(records_whole "$r")"
                 own_rec="$(awk -F'\t' -v p="$path" '$2 == p { print $1; exit }' <<<"$recs")"
                 [ -n "$own_rec" ] || { own_rec="$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null)" own_rec="${own_rec##*/}"; }
+                reviewr_clear "$r" "$own_rec"
                 rm_rc=0; out="$(hx worktree remove --workspace "$ws" 2>&1)" || rm_rc=1
                 records_harmed "$r" "$n" "$own_rec" "$recs"
                 if [ "$rm_rc" -ne 0 ]; then
