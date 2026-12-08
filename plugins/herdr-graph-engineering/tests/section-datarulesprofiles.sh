@@ -108,6 +108,19 @@ yq -i '.profiles.claude-enterprise.env.CLAUDE_CONFIG_DIR = "$WORK/.claude"' "$DP
 out="$(dpr pick --kind claude --tags phi)"; rc=$?
 check_rc "pick: a variable other than HOME in an env value: no profile" 6 "$rc"
 check "pick: it names the variable rule" "a variable other than \$HOME" "$out"
+# shellcheck disable=SC2016,SC2088  # the values are text for the rule file
+for v in '$HOMEBREW/x' '$HOME_DIR/x' '~other/x' '~other'; do
+    V="$v" yq -i '.profiles.claude-enterprise.env.CLAUDE_CONFIG_DIR = strenv(V)' "$DP_FILE"; dp_confirm
+    out="$(dpr pick --kind claude --tags phi)"; rc=$?
+    check_rc "pick: $v is not \$HOME: no profile" 6 "$rc"
+    check "pick: $v: it names the variable rule" "a variable other than \$HOME" "$out"
+done
+# shellcheck disable=SC2016  # the values are text for the rule file
+for v in '$HOME/x' '${HOME}/x' '$HOME' 'a:$HOME:b'; do
+    V="$v" yq -i '.profiles.claude-enterprise.env.CLAUDE_CONFIG_DIR = strenv(V)' "$DP_FILE"; dp_confirm
+    want="${v//\$\{HOME\}/$DP_HOME}"; want="${want//\$HOME/$DP_HOME}"
+    check "pick: $v expands" "ENV CLAUDE_CONFIG_DIR=$want" "$(dpr pick --kind claude --tags phi)"
+done
 dp_rules
 yq -i '.profiles.claude-enterprise.env.ANTHROPIC_API_KEY = "x"' "$DP_FILE"; dp_confirm
 out="$(dpr pick --kind claude --tags phi)"; rc=$?
