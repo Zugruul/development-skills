@@ -1,6 +1,7 @@
-// Writes text captures of the mock (captures/<name>.ansi and .txt) for the plan page.
-// Run: FORCE_COLOR=3 npm run capture
+// Writes text captures of the mock (<dir>/<name>.ansi and .txt) for the plan page.
+// Run: FORCE_COLOR=3 npm run capture [-- --in-tree]; the folder rule is in capture-dir.ts.
 import {mkdirSync, writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
 import type {Effects} from '../src/source/effects.js';
@@ -8,6 +9,7 @@ import {mockEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import type {PanelState} from '../src/state/update.js';
 import {App} from '../src/ui/App.js';
+import {captureDir} from './capture-dir.js';
 
 const wait = (): Promise<void> => new Promise((r) => setTimeout(r, 20));
 const RATE = 'L/work/example-app#rate-limit';
@@ -42,15 +44,16 @@ const SHOTS: readonly Shot[] = [
 ];
 
 const effects: Effects = mockEffects;
-mkdirSync('captures', {recursive: true});
+const DIR = captureDir(process.argv.slice(2), process.env, process.cwd());
+mkdirSync(DIR, {recursive: true});
 for (const shot of SHOTS) {
   const app = render(<App source={new MockSource({...FIXTURE, problems: shot.problems ?? [], lanes: shot.longQuestion ? FIXTURE.lanes.map((l) => (l.lane === 'checkout-retry' ? {...l, question: LONG_Q} : l)) : FIXTURE.lanes})} effects={effects} size={{columns: shot.columns, rows: shot.rows}} initial={shot.initial} mouse={false} />);
   await wait();
   for (const k of shot.keys ?? []) { app.stdin.write(k); await wait(); }
   await wait();
   const frame = app.lastFrame() ?? '';
-  writeFileSync(`captures/${shot.name}.ansi`, frame);
-  writeFileSync(`captures/${shot.name}.txt`, frame.replace(/\x1b\[[0-9;]*m/g, ''));
+  writeFileSync(join(DIR, `${shot.name}.ansi`), frame);
+  writeFileSync(join(DIR, `${shot.name}.txt`), frame.replace(/\x1b\[[0-9;]*m/g, ''));
   app.unmount();
 }
-console.log(`wrote ${SHOTS.length} captures`);
+console.log(`wrote ${SHOTS.length} captures to ${DIR}`);

@@ -268,5 +268,7 @@ npm test            # node --test: model, state, store, input, render, FileSourc
 npm run build && node bench/pty-bench.mjs --rounds 40 > bench/results.json   # input and view.json change to terminal output, in a PTY
 node bench/pty-bench.mjs --files-only --rounds 10   # only the view.json rows (tests/section-panel-ink.sh checks their targets)
 npm run build && node bench/data-bench.mjs [--base /mnt/f/...] [--monitors 8] [--streams 32] [--seconds 20]   # the data pane: poll cost per lane, RSS and CPU (watch, poll-only)
-FORCE_COLOR=3 npm run capture   # text captures in captures/
+FORCE_COLOR=3 npm run capture   # text captures in $TMPDIR/herdr-graph/captures/<checkout>/
 ```
+
+`npm run capture` writes to a temporary folder, `$TMPDIR/herdr-graph/captures/<checkout folder>/` (the system temporary directory when `TMPDIR` is unset), so a lane's worktree keeps no ignored leftovers and its close can remove it. `CAPTURE_DIR=<dir>` picks another folder. To put the captures in a pull request, write them into the worktree: `npm run capture -- --in-tree` writes `panel/captures/`.

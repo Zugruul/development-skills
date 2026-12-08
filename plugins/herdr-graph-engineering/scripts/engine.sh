@@ -99,7 +99,7 @@
 #       BACKOFF until T and exits 4) and then a tick. Call it after a RESULT, a push or a new pull
 #       request, and before asking the user to merge.
 #   engine.sh why --lane L [--repo DIR]   one line: shown, since, reason, what holds it
-#   engine.sh start --lane L --node N [--kind K] [--repo DIR]   start one agent node (E.5), the same code
+#   engine.sh start --lane L --node N [--kind K] [--repo DIR] [--force]   start one agent node (E.5), the same code
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
@@ -109,6 +109,8 @@
 #       (prune.sh, setting prune, on by default).
 #       STARTED <lane> <node> <agent> | WAIT | DO (exit 1;
 #       the tick does not start that node again until a start from the chat clears it)
+#       A node whose needs have not all passed (done) is refused, naming each open need and its state
+#       (NOT STARTED: <lane> <node> needs plan (waiting), ...; exit 6), unless --force.
 #       An agent of the node's name that the lane does not own is first recorded as the lane's, then
 #       adopted (DID <lane> adopted ...) when its cwd is the lane checkout and its kind the node's,
 #       else disposed of (dispose.sh --superseded: never a working or blocked one, that is a WAIT)
@@ -267,7 +269,7 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
+USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh] [--repo DIR] [--lane L] | start --lane L --node N [--kind K] [--repo DIR] [--force] | release --lane L [--repo DIR] | merged --lane L [--repo DIR] | tick [--lane L] [--repo DIR]... [--no-gh] [--wait] [--act] | migrate [--repo DIR]... | pause|resume --lane L [--repo DIR] [--text WHY] | done --lane L --yes --text WHY [--repo DIR] [--question ID] | close --lane L [--repo DIR] [--yes] [--question ID] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"
 # always the newest installed copy of the plugin: a fix that merged and was installed (self-update.sh)
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
@@ -919,14 +921,22 @@ act() { # repo file
         case "$(jq -r '.pattern // ""' <<<"$lj")" in investigate | monitor | ingest) why="" ;; esac
         # the last close question, answered yes (its answer starts with yes, ok, sure or close) while the
         # lane is done (answered since it became done, so a restored lane never closes on an old yes): the
-        # engine closes on that answer, once; a close that stops asks again with the reason, so the
-        # answered question is never tried again silently. Words after the yes are kept as a lane note
-        # (the closed lane file holds it) and said as a DO line.
-        local cq cqid cqa
+        # engine closes on that answer, once; a close that stops is noted with the reason and the lane
+        # waits: the first close question stays, no new one is raised while one is open or answered.
+        # Words after the yes are kept as a lane note (the closed lane file holds it) and said as a DO line.
+        local cq cqid cqa cqheld
+        # a close question held: open, or answered while the lane is done (never one the close withdrew)
+        cqheld="$(jq -r '(.state_since // "") as $since | any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true
+            and (.answer == null or (.answered_at // "") >= $since))' <<<"$lj")"
         cq="$(jq -r '(.state_since // "") as $since | [(.questions // [])[] | select(.kind == "close" and (.withdrawn // false) != true)][-1] // {}
             | select(.answer != null and (.answered_at // "") >= $since and ((.answer | tostring) | test("^\\s*(yes|y|ok|okay|sure|close)([^a-z]|$)"; "i"))) | "\(.id)\t\(.answer | tostring | gsub("[\t\n]"; " "))"' <<<"$lj")"
         if [ -n "$cq" ]; then
             cqid="${cq%%$'\t'*}" cqa="${cq#*$'\t'}"
+            # that yes was tried once and its close stopped: wait for the user, never a retry each tick
+            if jq -e --arg t "the close you said yes to (question $cqid) stopped" 'any((.notes // [])[]; (.text // "") | startswith($t))' >/dev/null 2>&1 <<<"$lj"; then
+                printf 'WAIT %s the close you said yes to (question %s) stopped; next: the user\n' "$n" "$cqid"
+                return 0
+            fi
             case "$(sed -E 's/^[[:space:]]*(yes|y|ok|okay|sure|close)[^[:alpha:]]*//I' <<<"$cqa")" in
                 ?*) lane_sh note --repo "$r" --lane "$n" --text "the close answer also says: $cqa" >/dev/null
                     printf 'DO %s the close answer also says: %s\n' "$n" "$cqa" ;;
@@ -935,8 +945,13 @@ act() { # repo file
                 printf 'DID %s %s on the user'"'"'s answer to question %s: %s\n' "$n" "$out" "$cqid" "$cqa"; MOVED=1
             else
                 printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
-                lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n: the close you said yes to stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
+                lane_sh note --repo "$r" --lane "$n" --text "the close you said yes to (question $cqid) stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix (engine.sh close --yes), or keep it" >/dev/null
             fi
+            return 0
+        fi
+        # a close question answered (not yes) while the lane is done: the user's answer stands; wait
+        if [ -n "$why" ] && [ "$cqheld" = true ] && ! jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj"; then
+            printf 'WAIT %s its close question is answered; next: the user\n' "$n"
             return 0
         fi
         case "$why" in
@@ -950,7 +965,7 @@ act() { # repo file
                 printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
                 # one question with the reason, under NEEDS YOU (a dirty checkout keeps only its removal);
                 # never a silent retry each tick
-                jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj" ||
+                [ "$cqheld" = true ] ||
                     lane_sh ask --repo "$r" --lane "$n" --kind close --text "Lane $n $([ "$why" = close-on-merge ] && echo merged || echo "is done ($why on)"), but its close stopped: $(head -1 <<<"$out" | sed 's/^NOT CLOSED: //'). Close it after the fix, or keep it?" >/dev/null
             fi ;;
         *)
@@ -2933,6 +2948,10 @@ start_node() {
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
         case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
                 release_claim "its agent $name waits on the folder trust dialog in pane $mine"
+                # a standing answer covers the dialog: answered here, the brief goes on the next start
+                local sess_t trtext
+                sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
+                if [ "$ost" = blocked ] && [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$mine" "$trtext"; then return 0; fi
                 printf 'WAIT %s %s waits on the folder trust dialog in pane %s; next: the user answers it there (NEEDS YOU)\n' "$n" "$name" "$mine"; return 0
             fi
             release_claim "its agent $name is $ost, on a turn the engine did not start; it starts when the agent is idle"; printf 'WAIT %s the previous agent %s is %s; next: the next tick\n' "$n" "$name" "$ost"; return 0 ;; esac
@@ -2960,6 +2979,13 @@ start_node() {
             # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
             # the pane; the next start sends the brief once the agent is past the dialog
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+            # a standing answer covers the dialog (every node kind): answered here, no NEEDS YOU item
+            local sess_t trtext
+            sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
+            if [ -n "$trtext" ] && trust_apply "$n" "$node" "$name" "$pane" "$trtext"; then
+                lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --wait-reason "the folder trust dialog of its agent $name was answered with a standing answer" --trust "$name" --pane "$pane" >/dev/null
+                return 0
+            fi
             # the item's id is kept with the node (.trust.need): the start past the dialog removes it
             local trneed
             trneed="$(bash "$HERE/session.sh" add --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" --list needs \
@@ -3842,6 +3868,43 @@ records_harmed() {
     lane_sh note --repo "$r" --lane "$n" --text "$msg" >/dev/null
 }
 
+# trust_standing SESSION REPO: the session's standing answer to the folder trust dialog for REPO's
+# checkouts (lane worktrees and clones), empty when there is none: a standing entry whose text names
+# trust, with no repository or this one, or a line of <scratch>/graph-dialogs that names trust and
+# this repository's folder name.
+trust_standing() {
+    local sj sc base
+    sj="$(session_json "$1")"
+    base="${2%/}" base="${base##*/}"
+    jq -r --arg r "${2%/}" '[(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and (((.repo // "") | rtrimstr("/")) as $x | $x == "" or $x == $r)) | .text][0] // empty' <<<"$sj" 2>/dev/null | grep . && return 0
+    sc="$(jq -r '.scratch // ""' <<<"$sj" 2>/dev/null)"
+    [ -n "$sc" ] && [ -n "$base" ] && [ -s "$sc/graph-dialogs" ] || return 0
+    grep -i 'trust' "$sc/graph-dialogs" | grep -F -- "$base" | head -1
+    return 0
+}
+# trust_apply LANE NODE AGENT PANE TEXT: answers the folder trust dialog of AGENT in PANE with the
+# standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code and Codex) and
+# records it; the next start sends the brief once the agent is past the dialog.
+trust_apply() {
+    hx pane send-keys "$4" enter >/dev/null 2>&1 || return 1
+    bash "$HERE/decide.sh" add --by engine --session "$sess_t" --class startup-answer --lane "$1" --repo "$r" \
+        --what "answered the folder trust dialog of $3 (node $2, pane $4)" --why "a standing answer covers it" --source "$5" \
+        --reversible no >/dev/null 2>&1 || true
+    printf 'DID %s answered the folder trust dialog of %s in pane %s with the standing answer: %s\n' "$1" "$3" "$4" "$5"
+}
+
+# reviewr_clear REPO RECORD: before the lane's worktree removal, delete only the reviewr/ folder that the
+# Herdr plugin persiyanov.reviewr writes into the lane's own record .git/worktrees/RECORD/ (git cannot
+# delete that record while reviewr writes into it: "Directory not empty"). Nothing else in that record,
+# never another record, never git worktree prune.
+reviewr_clear() {
+    local c
+    case "$2" in "" | . | .. | */*) return 0 ;; esac
+    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    [ -n "$c" ] && [ -d "$c/worktrees/$2/reviewr" ] || return 0
+    rm -rf "${c:?}/worktrees/${2:?}/reviewr"
+}
+
 # release_owned REPO LANE FILE: release every owned entry by its exact id, in order: agents, tabs,
 # workspace and worktree. Sets $fails ("" when every entry is released, not ours or found absent).
 release_owned() {
@@ -3907,6 +3970,7 @@ release_owned() {
                 recs="$(records_whole "$r")"
                 own_rec="$(awk -F'\t' -v p="$path" '$2 == p { print $1; exit }' <<<"$recs")"
                 [ -n "$own_rec" ] || { own_rec="$(git -C "$path" rev-parse --path-format=absolute --git-dir 2>/dev/null)" own_rec="${own_rec##*/}"; }
+                reviewr_clear "$r" "$own_rec"
                 rm_rc=0; out="$(hx worktree remove --workspace "$ws" 2>&1)" || rm_rc=1
                 records_harmed "$r" "$n" "$own_rec" "$recs"
                 if [ "$rm_rc" -ne 0 ]; then
@@ -4134,10 +4198,17 @@ ticktime) ticktime_report ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
 close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; close_lane ;;
 start)
-    [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR]"
+    [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR] [--force]"
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
     [ -f "$(lane_file "$r" "$lane")" ] || die "NO LANE: $lane" 6
+    # a node whose needs have not passed (done, as ready.sh counts them) never starts by hand, unless --force
+    if [ "$force" -eq 0 ]; then
+        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" '. as $l | [($l.graph[$n].needs // [])[]
+            | select(($l.nodes[.].status // "waiting") != "done") | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
+            die "could not read lane $lane" 1
+        [ -z "$open" ] || die "NOT STARTED: $lane $node needs $open, not passed yet; start it once they pass, or with --force" 6
+    fi
     start_node "$r" "$lane" "$node" "$kindopt" ;;
 release)
     # every owned entry by its exact id, whatever the state (lane.sh close calls it)

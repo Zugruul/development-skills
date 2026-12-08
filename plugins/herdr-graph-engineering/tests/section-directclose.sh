@@ -151,7 +151,7 @@ qid="$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)][0].i
 dc lane answer --repo "$DC_REPO" --lane qn --id "$qid" --text "keep it for now" >/dev/null 2>&1
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
 check "an answer that is no yes closes nothing" "open" "$(dcopen qn)"
-# a yes whose close stops: one new question with the reason, never a silent retry
+# a yes whose close stops: the reason is noted, the first question stays, no new question, no retry
 dcdone qs
 dc lane own --repo "$DC_REPO" --lane qs --kind tab --intent --workspace w1 >/dev/null
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
@@ -159,9 +159,13 @@ qid="$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)][0].i
 dc lane answer --repo "$DC_REPO" --lane qs --id "$qid" --text "yes" >/dev/null 2>&1
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
 dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+out="$(dc engine tick --repo "$DC_REPO" --no-gh 2>&1)"
 check "the stopped close stays open" "open" "$(dcopen qs)"
-check "the user is asked once, with the reason" "1|Lane qs: the close you said yes to stopped: creation not confirmed: tab" \
-    "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)] | "\(length)|\(.[0].text)"' "$DC_DIR/qs.yaml")"
+check "one close question on the lane, the answered one; none raised again" "1|0" \
+    "$(yq -r '[.questions[] | select(.kind == "close")] | "\(length)|\([.[] | select(.answer == null)] | length)"' "$DC_DIR/qs.yaml")"
+check "the reason is noted once" "1|the close you said yes to (question $qid) stopped: creation not confirmed: tab" \
+    "$(yq -r '[.notes[] | select(.text | test("^the close you said yes to"))] | "\(length)|\(.[0].text)"' "$DC_DIR/qs.yaml")"
+check "a later tick waits for the user" "WAIT qs the close you said yes to (question $qid) stopped" "$out"
 
 echo "== directclose: an auto-close that stops asks the user once, with the reason (done-close) =="
 dc lane new --repo "$DC_REPO" --lane ac --pattern adopt --idea x >/dev/null 2>&1
@@ -173,6 +177,14 @@ dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
 check "the lane stays done" "open" "$(dcopen ac)"
 check "one close question with the reason" "1|Lane ac is done (auto-close on), but its close stopped: creation not confirmed: tab" \
     "$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)] | "\(length)|\(.[0].text)"' "$DC_DIR/ac.yaml")"
+# answered (not yes): the answer stands, no new close question on later ticks (questions #1, #2, #3)
+qid="$(yq -r '[.questions[] | select(.kind == "close" and .answer == null)][0].id' "$DC_DIR/ac.yaml")"
+dc lane answer --repo "$DC_REPO" --lane ac --id "$qid" --text "keep it for now" >/dev/null 2>&1
+dc engine tick --repo "$DC_REPO" --no-gh >/dev/null 2>&1
+out="$(dc engine tick --repo "$DC_REPO" --no-gh 2>&1)"
+check "an answered close question is not raised again" "1|0" \
+    "$(yq -r '[.questions[] | select(.kind == "close")] | "\(length)|\([.[] | select(.answer == null)] | length)"' "$DC_DIR/ac.yaml")"
+check "the tick waits for the user" "WAIT ac its close question is answered" "$out"
 dc session autoclose off --repo "$DC_REPO" --lane ac >/dev/null 2>&1
 
 rm -rf "$DC_TMP"
