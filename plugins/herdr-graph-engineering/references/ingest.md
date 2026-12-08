@@ -7,6 +7,7 @@ An ingest lane is a persistent lane, like a monitor lane. It keeps a buffer of u
 - Its open state is `monitoring` (`src/state.sh`, `monitor_lane`). It moves only between MONITORING, DONE and CLOSED, never merged.
 - It never ends or closes by itself, also with auto-close on. The user stops it (`ingest.sh stop`) and closes it (`engine.sh close`).
 - Writeback upstream (comments, labels) is off and not built. Each source needs the user's permission first.
+- Until the data rules of this computer are set, no ingest lane is made, fetches or starts an item: `DATA RULES NOT SET`, and the tick waits ([Data rules](data-rules.md#the-block-before-setup)).
 
 ## Start one
 
