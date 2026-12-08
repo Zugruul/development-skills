@@ -9,19 +9,29 @@
 #       HERDR_GRAPH_TEST_JOBS, else max(2, CPUs / 2). N is a pool for the whole host: each section
 #       takes a token first (${XDG_CACHE_HOME:-~/.cache}/herdr-graph/test-pool, HERDR_GRAPH_TEST_POOL),
 #       so runs that overlap share N; a dead run's tokens are freed. The first line names N.
-#       Each section has a hard time limit of S seconds
-#       (default 900; HERDR_GRAPH_TEST_TIMEOUT): past it, its processes are stopped and it is one
-#       FAIL line ("FAIL <section>: timed out after S s"). Each section's output is printed whole
-#       when it ends, then one line "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10
-#       slowest sections and the wall time. Exits nonzero if any check failed.
+#       A section also starts only while the host's 1-minute load average is under L (default
+#       the CPU count; HERDR_GRAPH_TEST_MAX_LOAD, 0 is off); one always runs, so other work on
+#       the host slows the run instead of timing its sections out. The second line names L.
+#       Each section has a hard time limit of S seconds (HERDR_GRAPH_TEST_TIMEOUT; default 900, or
+#       900 for each 5 ms the host takes to start a process, at most 3600: the run names it):
+#       past it, its processes are stopped and it is one FAIL line ("FAIL <section>: timed out
+#       after S s"). Each section's output is printed whole when it ends, then one line
+#       "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10 slowest sections and the wall
+#       time. Exits nonzero if any check failed.
 #   run-tests.sh --one SECTION-FILE
 #       Runs one section in this process (what each parallel job runs). Sets HERE/PLUGIN/FIX,
 #       sources _lib.sh (check/check_rc/check_absent) and the section.
+#   run-tests.sh --load | --spawn-ms
+#       Prints the host's 1-minute load average, or the time it takes to start a process (ms).
 #
 # Hermetic: a stub `herdr` on PATH stands in for the real one, so the suite never touches a live
 # Herdr session and passes where herdr is not installed. The suite reads nothing outside
 # plugins/herdr-graph-engineering. Bash 3.2: no wait -n, no associative arrays.
+# Linux and macOS alike: TMPDIR and every mktemp path are resolved (macOS's /var/folders/... is a
+# link into /private/var, and the scripts print resolved paths), and where the system has no
+# timeout or setsid (macOS), the stand-ins in fixtures/stub-compat are on each section's PATH.
 set -uo pipefail
+if TMPDIR="$(cd "${TMPDIR:-/tmp}" 2>/dev/null && pwd -P)"; then export TMPDIR; else unset TMPDIR; fi
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC2034  # PLUGIN is used by the section-*.sh files
 PLUGIN="$(cd "$HERE/.." && pwd)"
@@ -107,19 +117,40 @@ ms() {
     else printf '%s000\n' "$(date +%s)"; fi
 }
 
+# runner_load: the host's 1-minute load average: the first number of HERDR_GRAPH_TEST_LOADAVG (a
+# test's file), else /proc/loadavg (Linux), else sysctl vm.loadavg ("{ 1.50 1.20 1.00 }", macOS),
+# else uptime; nothing when none can be read
+runner_load() {
+    local f="${HERDR_GRAPH_TEST_LOADAVG:-/proc/loadavg}" l=""
+    if [ -r "$f" ]; then l="$(awk '{ print $1; exit }' "$f" 2>/dev/null)"
+    elif l="$(sysctl -n vm.loadavg 2>/dev/null)" && [ -n "$l" ]; then l="$(awk '{ gsub(/[{}]/, ""); print $1; exit }' <<<"$l")"
+    else l="$(uptime 2>/dev/null | sed -n 's/.*load averages*: *\([0-9.]*\).*/\1/p')"; fi
+    case "$l" in '' | *[!0123456789.]*) return 0 ;; esac
+    printf '%s\n' "$l"
+}
+[ "${1:-}" != --load ] || { runner_load; exit 0; }
+
+# spawn_ms: the host's time to start a process, in whole milliseconds (the mean of 40 starts of sh,
+# timed by perl); 0 when it cannot be measured. A macOS host with an endpoint agent that checks each
+# exec takes 15 ms and more, a Linux host 1 or 2: the suite starts tens of thousands of processes
+spawn_ms() {
+    perl -MTime::HiRes=time -e 'my $t = time; system("/bin/sh", "-c", ":") for 1 .. 40; printf "%d\n", (time - $t) * 1000 / 40' 2>/dev/null || echo 0
+}
+[ "${1:-}" != --spawn-ms ] || { spawn_ms; exit 0; }
+
 # the user's real state folder, before the --one run below points HOME and XDG_STATE_HOME at a
 # scratch folder: every script refuses it while the suite runs (src/testguard.sh, Item 5)
 export HERDR_GRAPH_TEST_REAL_STATE="${HERDR_GRAPH_TEST_REAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph}"
 
 if [ "${1:-}" != --one ]; then
-    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard=""
+    jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard="" limit_given="${HERDR_GRAPH_TEST_TIMEOUT:+1}"
     want=()
     while [ $# -gt 0 ]; do
         case "$1" in
             --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
-            --timeout) limit="${2:?--timeout needs seconds}"; shift 2 ;;
+            --timeout) limit="${2:?--timeout needs seconds}" limit_given=1; shift 2 ;;
             --shard) shard="${2:?--shard needs I/N}"; shift 2 ;;
-            -h | --help) sed -n '2,22p' "${BASH_SOURCE[0]}"; exit 0 ;;
+            -h | --help) sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) want+=("$1"); shift ;;
         esac
     done
@@ -160,11 +191,16 @@ if [ "${1:-}" != --one ]; then
     # slot.K -> PID in the pool folder (ln -s is atomic), K from 1 to the run's N, so the runs together
     # never hold more than N. A token whose pid is dead or no longer a run-tests.sh (a killed run, a
     # reused pid) is stale: a run removes it before it waits.
+    cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+    case "$cpus" in '' | *[!0-9]*) cpus=4 ;; esac
     if [ -z "$jobs" ]; then
-        cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-        case "$cpus" in '' | *[!0-9]*) cpus=4 ;; esac
         jobs=$((cpus / 2)); [ "$jobs" -ge 2 ] || jobs=2
     fi
+    # the load bound L: a section starts only while the 1-minute load average is under L (one always
+    # runs); the default is the CPU count, 0 is off
+    max_load="${HERDR_GRAPH_TEST_MAX_LOAD:-$cpus}"
+    case "$max_load" in '' | *[!0-9.]* | *.*.*) echo "FAIL HERDR_GRAPH_TEST_MAX_LOAD=$max_load: give a number (0 is off)"; exit 2 ;; esac
+    [ "$(awk -v m="$max_load" 'BEGIN { print (m + 0 > 0) ? "on" : "off" }')" = on ] || max_load=0
     case "$jobs" in '' | *[!0-9]* | 0) echo "FAIL --jobs $jobs: give a number of 1 or more"; exit 2 ;; esac
     POOL="${HERDR_GRAPH_TEST_POOL:-${XDG_CACHE_HOME:-$HOME/.cache}/herdr-graph/test-pool}"
     mkdir -p "$POOL" 2>/dev/null || POOL=""
@@ -207,8 +243,33 @@ if [ "${1:-}" != --one ]; then
         done
         echo "$held"
     }
+    # the time limit: as given (--timeout, HERDR_GRAPH_TEST_TIMEOUT), else 900 s for each 5 ms the host
+    # takes to start a process (spawn_ms), at least once and at most 4 times: the sections start
+    # processes by the thousand, and a slow start is no slow section
+    limit_why=""
+    if [ -z "$limit_given" ]; then
+        sms="${HERDR_GRAPH_TEST_SPAWN_MS:-$(spawn_ms)}"
+        case "$sms" in '' | *[!0-9]*) sms=0 ;; esac
+        lf=$(( (sms + 4) / 5 )); [ "$lf" -ge 1 ] || lf=1; [ "$lf" -le 4 ] || lf=4
+        [ "$lf" -eq 1 ] || { limit=$((900 * lf)); limit_why="900 s x $lf: this host starts a process in $sms ms"; }
+    fi
     others="$(pool_sweep own)" swept="$(ms)"
     echo "run-tests: ${#sections[@]} sections, up to $jobs at a time (host pool of $jobs, $others held by other runs)"
+    [ "$max_load" = 0 ] || echo "run-tests: a section starts only while the load average is under $max_load (HERDR_GRAPH_TEST_MAX_LOAD); it is $(runner_load) now"
+    [ -z "$limit_why" ] || echo "run-tests: a section may take $limit s ($limit_why; --timeout or HERDR_GRAPH_TEST_TIMEOUT sets it)"
+    load_at=0 load_low=1
+    # load_ok: the load is under L (always, with L 0 or no load to read); read at most once a second
+    load_ok() {
+        local now l
+        [ "$max_load" != 0 ] || return 0
+        now="$(ms)"
+        if [ $((now - load_at)) -ge 1000 ]; then
+            load_at=$now load_low=1
+            l="$(runner_load)"
+            [ -z "$l" ] || awk -v l="$l" -v m="$max_load" 'BEGIN { exit !(l + 0 < m + 0) }' || load_low=0
+        fi
+        [ "$load_low" = 1 ]
+    }
     RUN="$(mktemp -d)"
     pids=() names=() starts=() marks=() groups=() slots=()
     # shellcheck disable=SC2329  # the EXIT trap calls it
@@ -251,6 +312,8 @@ if [ "${1:-}" != --one ]; then
     while [ "$next" -lt "$total" ] || [ "$running" -gt 0 ]; do
         while [ "$running" -lt "$jobs" ] && [ "$next" -lt "$total" ]; do
             [ "$next" -lt "$first_alone" ] || [ "$running" -eq 0 ] || break
+            # the host's load at or past L: no new section while one runs
+            [ "$running" -eq 0 ] || load_ok || break
             # a token of the host pool first: none free, then stale ones are swept (at most every 2 s) and
             # the run waits for one
             if ! pool_take; then
@@ -306,7 +369,7 @@ fi
 section="${2:?--one needs a section file}"
 # Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
 # (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
-TEST_STATE="$(mktemp -d)"
+TEST_STATE="$(mktemp -d)" && TEST_STATE="$(cd "$TEST_STATE" && pwd -P)"
 # every process the section starts carries this mark; at exit the ones still alive (a timer loop, a
 # detached gate) are stopped, so none of them outlives the scratch it was given. A parallel run
 # gives the mark (its own folder per section), so it can stop them too when the section times out.
@@ -373,6 +436,22 @@ export HERDR_GRAPH_LANE_BUDGET="${HERDR_GRAPH_LANE_BUDGET:-300}" HERDR_GRAPH_TIC
 mkdir -p "$TEST_STATE/agents"
 for k in claude codex opencode; do printf '#!/bin/sh\nexit 0\n' >"$TEST_STATE/agents/$k"; chmod +x "$TEST_STATE/agents/$k"; done
 SUITE_PATH="$SUITE_PATH:$TEST_STATE/agents"
+# macOS has no timeout and no setsid: the stand-ins of fixtures/stub-compat, only for a tool the system lacks
+for t in timeout setsid; do
+    command -v "$t" >/dev/null 2>&1 && continue
+    mkdir -p "$TEST_STATE/compat" && ln -s "$FIX/stub-compat/$t" "$TEST_STATE/compat/$t"
+done
+[ ! -d "$TEST_STATE/compat" ] || SUITE_PATH="$SUITE_PATH:$TEST_STATE/compat"
+# macOS's mktemp gives /var/folders/..., a link into /private/var, whatever TMPDIR says: there the
+# stand-in, first on PATH, prints the resolved path the scripts print (pwd -P, git rev-parse)
+mt="$(mktemp -d)" && {
+    if [ "$(cd "$mt" && pwd -P)" != "$mt" ]; then
+        mkdir -p "$TEST_STATE/compat-first" && ln -s "$FIX/stub-compat/mktemp" "$TEST_STATE/compat-first/mktemp"
+        HERDR_GRAPH_TEST_MKTEMP="$(command -v mktemp)"; export HERDR_GRAPH_TEST_MKTEMP
+        SUITE_PATH="$TEST_STATE/compat-first:$SUITE_PATH"
+    fi
+    rmdir "$mt"
+}
 export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH

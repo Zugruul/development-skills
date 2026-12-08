@@ -256,5 +256,17 @@ check "AFK and auto-merge on: a second opinion decides" "DO h2 second-opinion ok
 check "never a question" "0" "$(el h2 '.questions | length')"
 es session afk off >/dev/null 2>&1
 
+echo "== start: a node whose needs have not passed is refused, unless --force =="
+est '{}'
+elane nd preview
+out="$(es engine start --repo "$E_REPO" --lane nd --node impl 2>&1)"; rc=$?
+check_rc "impl before approve passed: refused" 6 "$rc"
+check "it names the open need and its state" "NOT STARTED: nd impl needs approve (waiting), not passed yet" "$out"
+check_absent "no agent starts" "agent start" "$(cat "$E_TMP/calls.log")"
+check "the node stays waiting" "waiting" "$(el nd '.nodes.impl.status // "waiting"')"
+out="$(es engine start --repo "$E_REPO" --lane nd --node impl --force 2>&1)"; rc=$?
+check "--force starts it anyway" "STARTED nd impl claude-nd-impl" "$out"
+check "plan needs nothing: it starts" "STARTED nd plan" "$(es engine start --repo "$E_REPO" --lane nd --node plan 2>&1)"
+
 rm -rf "$E_TMP"
 unset -f es el est elane

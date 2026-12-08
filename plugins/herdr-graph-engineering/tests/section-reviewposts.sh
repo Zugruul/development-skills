@@ -183,12 +183,13 @@ check "a reply with another body is refused" "POST BAD: the body of reply 7 is n
 rpapi COMMENTED "$RP_HEAD" "$summary" '. + [{id: 14, user: {login: "me"}, path: "a.sh", line: 4, body: "more", in_reply_to_id: 3, created_at: $new, pull_request_review_id: 101, html_url: ($pr + "#discussion_r14")}]'
 check "a reply not in the posting file is refused" "POST BAD: reply 14 is not in the posting file" "$(rpcheck --reply 7 --reply 14)"
 # a malformed or incomplete posting file is refused before any comparison (round 2, class 1)
-rpvar() { sed "$1" "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md"; }
+# BSD sed (macOS) wants a ; before a closing } and 'a\' with a new line: each script here works in both
+rpvar() { sed "$1" "$RP_TMP/posting2.md" >"$RP_TMP/posting3.md" || { echo "FAIL rpvar: sed refused the script: $1"; fails=$((fails + 1)); }; }
 rpcheck3() { rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary.md" --posting "$RP_TMP/posting3.md" "$@"; }
 rpapi COMMENTED "$RP_HEAD" "$summary"
-rpvar '/^## Findings$/,/^## Unconfirmed$/{/^## Unconfirmed$/!d}'
+rpvar '/^## Findings$/,/^## Unconfirmed$/{/^## Unconfirmed$/!d;}'
 check "a posting file without its Findings section is refused" "POST BAD: the posting file has no ## Findings section" "$(rpcheck3 --reply 7)"
-rpvar '/^## Replies$/,/^## Findings$/{/^## Findings$/!d}'
+rpvar '/^## Replies$/,/^## Findings$/{/^## Findings$/!d;}'
 check "a posting file without its Replies section is refused" "POST BAD: the posting file has no ## Replies section" "$(rpcheck3 --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "$summary" '[.[] | select(.id != 11)]'
 rpvar 's/^- Where: `a.sh`, lines 3-4.*/- Where: a.sh:3-4/'
@@ -198,11 +199,12 @@ check "a missing Where line is refused" 'POST BAD: finding "Unquoted path breaks
 rpapi COMMENTED "$RP_HEAD" "$summary"
 rpvar 's/^\*\*🟡 Minor.*//; s/^Fix: add a test for the empty list in t.sh.$//'
 check "a finding without a comment body is refused" 'POST BAD: finding "No test for the empty list" has no comment body' "$(rpcheck3 --reply 7)"
-rpvar '/^## Findings$/a stray text'
+rpvar '/^## Findings$/a\
+stray text'
 check "text outside a finding is refused" "POST BAD: the ## Findings section holds text outside a ### item" "$(rpcheck3 --reply 7)"
 rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
-rpvar '/^Verdict: /{n;d}'
+rpvar '/^Verdict: /{n;d;}'
 check "a reply without its text is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
 # the verdict and the reply text on one line ("Verdict: <text>", Addition 7): the text after the
 # verdict word is the reply. The review is an approval here, so nothing is recorded: only the reply
@@ -249,8 +251,11 @@ check_absent "nothing is recorded while it is bad" "pullrequestreview" "$(rpl pc
 # a good post, with another reviewer's earlier approval at the same head;
 # and many earlier review rounds: the comments are over 128 KiB, more than one argument may be on Linux
 rpapi COMMENTED "$RP_HEAD" "$summary" '. + [range(300) | {id: (1000 + .), user: {login: "bot"}, path: "a.sh", line: 1, body: ("x" * 600), created_at: $old, pull_request_review_id: 1}]' '. + [{id: 96, user: {login: "bot"}, state: "APPROVED", commit_id: $h, submitted_at: $old}, {id: 95, user: {login: "me"}, state: "APPROVED", commit_id: $h, submitted_at: $old}]'
+# gh adds a "hint: ... gh event listen" block after the JSON on stdout (no setting turns it off): post-check.sh still parses
+printf '\nhint: if you need to wait for a review or a check, use gh event listen instead of polling\n  gh event listen --repo o/r\n' >"$RP_TMP/gh-hint"
 : >"$RP_TMP/gh.log"
 out="$(rpcheck --reply 7)"
+rm -f "$RP_TMP/gh-hint"
 check "the comments are over 128 KiB" "yes" "$([ "$(wc -c <"$RP_TMP/gh-api.json")" -gt 131072 ] && echo yes)"
 check "a good post passes" "POST OK pc review-post $RP_PR#pullrequestreview-99 (2 inline, 1 replies)" "$out"
 check_absent "the same account's approval from before the post is not this post's" "review 95" "$out"
@@ -263,9 +268,11 @@ check "the reviewed head" "$RP_HEAD" "$(rpl pc '.nodes["review-post"].posted.hea
 check "and the summary file" "$RP_TMP/summary.md" "$(rpl pc '.nodes["review-post"].posted.summary')"
 check "post-check.sh posts nothing itself" "0" "$(grep -cE -- '-X (POST|PUT|PATCH|DELETE)|--method' "$RP_TMP/gh.log")"
 rpn --lane pc --node review-post --status "done" --result pass --ref "$RP_PR#pullrequestreview-99"
-check "then the post step is done" "done pass" "$(rpl pc '"\(.nodes["review-post"].status) \(.nodes["review-post"].result)"')"
-check "the tick now routes the retry" "DO pc retry review" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
-check "lane.sh retry reruns the implementer" "RETRY pc impl 1" "$(rp lane retry --repo "$RP_REPO" --lane pc --node review)"
+# the write of the post step runs the tick (engine.sh, #698): the retry fires by itself, the orchestrator types nothing
+check "the post step was done" "review-post done pass" "$(rpl pc '.history | join("\n")')"
+check "then the tick retried by itself" "review asked for changes, retry impl" "$(rpl pc '.history | join("\n")')"
+check_absent "no retry left for the orchestrator to type" "DO pc retry review" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
+check "the implementer runs again" "1" "$(rpl pc '.nodes.impl.retries')"
 check "and resets the post step for the next round" "waiting" "$(rpl pc '.nodes["review-post"].status')"
 check "the earlier round's post stays in its history" "1" "$(rpl pc '.nodes["review-post"].posts | length')"
 

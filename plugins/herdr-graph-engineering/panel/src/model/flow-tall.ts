@@ -10,7 +10,8 @@
 
 import {duration, fit, seconds} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {viewSwitch, checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, roundMark, STATUS_MARK, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {viewSwitch, roundMark, STATUS_MARK} from './flow-cells.js';
 import {SECTION_COLOR} from './tones.js';
 import type {FlowCheck, Lane, Section, StateSpan} from './types.js';
 

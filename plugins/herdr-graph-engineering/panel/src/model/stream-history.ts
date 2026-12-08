@@ -17,7 +17,7 @@ export const LINE_MAX = 4096;
 
 export const KINDS = ['line', 'bar', 'spark', 'scatter', 'heatmap', 'gauge', 'log', 'trace', 'table', 'kv', 'md', 'progress', 'alert', 'frame'] as const;
 export type StreamKind = (typeof KINDS)[number];
-/** The kinds this pane draws as text (slice S2); the chart kinds are drawn by model/charts.ts (S3). */
+/** The kinds this pane draws as text (slice S2); the chart kinds are drawn by model/charts-cells.ts (S3). */
 export const TEXT_KINDS: readonly StreamKind[] = ['kv', 'table', 'log', 'md', 'progress', 'alert'];
 
 const STATE_TYPES = new Set(['table', 'kv', 'bar', 'gauge', 'progress', 'md', 'frame']);

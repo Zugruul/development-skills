@@ -1,17 +1,18 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
-import {statsLines} from '../model/stats.js';
-import {roundsPopup, whyLines} from '../model/flow.js';
+import {statsLines} from '../model/stats-cells.js';
+import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
-import {confirmLines, popupButtons, popupChoiceRows} from '../model/targets.js';
+import {popupButtons} from '../model/targets.js';
+import {confirmLines, popupChoiceRows} from '../model/targets-cells.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';
 import {LinesView} from './LinesView.js';
 import {fit} from '../model/derive.js';
 import {seg, type Line} from '../model/lines.js';
-import type {Heading} from '../model/markdown.js';
+import type {RenderedHeading} from '../model/markdown-cells.js';
 import {theme} from './theme.js';
 
 interface Props {
@@ -25,7 +26,7 @@ interface Props {
   /** The snapshot as shown, for the stats popup. */
   readonly snap: ViewSnapshot;
   /** The report tab's headings, for the outline. */
-  readonly headings?: readonly Heading[];
+  readonly headings?: readonly RenderedHeading[];
   /** Real paths (source/real-paths.ts): an approval question's options show only for its listed plan file. */
   readonly real?: ReadonlyMap<string, string>;
   /** The link target under the mouse pointer (PanelState.hoverLink): a link in the popup's lines shows the hover style. */
@@ -33,7 +34,7 @@ interface Props {
 }
 
 /** One line a heading, indented by level; the cursor's line has › and is inverse. */
-function outlineLines(headings: readonly Heading[], cursor: number, width: number): Line[] {
+function outlineLines(headings: readonly RenderedHeading[], cursor: number, width: number): Line[] {
   return headings.map((h, i): Line => {
     const text = fit(`${'  '.repeat(Math.min(h.level - 1, 4))}${h.text}`, Math.max(1, width - 2));
     return i === cursor ? [{text: `› ${text}`, inverse: true}] : [seg(`  ${text}`, h.level <= 2 ? 'cyan' : undefined)];
@@ -57,7 +58,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
-  // (model/targets.ts popupBox tests clicks against the same lines)
+  // (model/targets-cells.ts popupBox tests clicks against the same lines)
   const choiceRows = lane ? popupChoiceRows(popup, new Map([[laneKey(lane), lane]]), real, columns) : [];
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"

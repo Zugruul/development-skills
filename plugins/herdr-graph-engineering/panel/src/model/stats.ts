@@ -6,9 +6,7 @@
 
 import {duration, seconds, waitsForUser} from './derive.js';
 import {factsStatus} from './facts.js';
-import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {SECTION_COLOR} from './tones.js';
-import type {Check, GraphNode, Lane, Section, ViewSnapshot} from './types.js';
+import type {Check, GraphNode, Lane, ViewSnapshot} from './types.js';
 
 /** The median of a list, or null under 3 values (too few to mean anything). */
 export function median(values: readonly number[]): number | null {
@@ -51,18 +49,10 @@ export function hhmm(t: string | number): string {
   return clockText(typeof t === 'number' ? t * 1000 : t, false);
 }
 
-const isoOf = (epochS: number): string => new Date(epochS * 1000).toISOString();
-
-// ---- the overview strip ----
-
-/** The sections the strip counts, with a long and a short label; finished lanes are not counted. */
-const STRIP: readonly (readonly [Section, string, string])[] = [
-  ['needs', 'needs', 'need'], ['monitoring', 'monitoring', 'mon'], ['ingestion', 'ingest', 'ing'], ['paused', 'paused', 'pause'], ['planning', 'plan', 'plan'], ['working', 'work', 'work'],
-  ['reviewing', 'review', 'rev'], ['landable', 'land', 'land'], ['queued', 'queued', 'q'],
-];
+export const isoOf = (epochS: number): string => new Date(epochS * 1000).toISOString();
 
 /** The oldest open question that waits for the user: its age, and * when it was never put to the user (its at time). */
-function oldestAsk(lanes: readonly Lane[], now: string): {age: string; never: boolean} | null {
+export function oldestAsk(lanes: readonly Lane[], now: string): {age: string; never: boolean} | null {
   let best: {t: number; never: boolean} | null = null;
   for (const l of lanes) {
     // what NEEDS YOU does not show, the strip does not count: a finished lane waits for no answer
@@ -80,58 +70,22 @@ function oldestAsk(lanes: readonly Lane[], now: string): {age: string; never: bo
   return {age: duration(new Date(best.t).toISOString(), now) || '0m', never: best.never};
 }
 
-/**
- * The strip above the list: coloured counts of the open sections and the oldest
- * open ask. Both describe the current state of the lanes in view, so they are
- * complete for them. It shortens to fit: short labels, then bare counts, then no ask.
- */
-export function overviewLine(snap: ViewSnapshot, width: number): Line {
-  const counts = STRIP.map(([s, long, short]) => ({s, long, short, n: snap.lanes.filter((l) => l.section === s).length})).filter((c) => c.n > 0);
-  if (!counts.length) return [seg('nothing open', 'grey')];
-  const ask = oldestAsk(snap.lanes, snap.now);
-  const askText = (short: boolean): string => (ask ? `${short ? 'ask' : 'oldest ask'} ${ask.age}${ask.never ? '*' : ''}` : '');
-  const build = (labels: 'long' | 'short' | 'bare', askForm: 'long' | 'short' | 'none'): Seg[] => {
-    const out: Seg[] = [];
-    counts.forEach((c, i) => {
-      const gap = i === 0 ? '' : labels === 'long' ? '  ' : ' ';
-      const label = labels === 'long' ? ` ${c.n} ${c.long}` : labels === 'short' ? `${c.n} ${c.short}` : `${c.n}`;
-      out.push(seg(`${gap}●`, SECTION_COLOR[c.s]), seg(label, labels === 'bare' ? SECTION_COLOR[c.s] : 'grey'));
-    });
-    const a = askForm === 'none' ? '' : askText(askForm === 'short');
-    if (a) out.push(seg(labels === 'long' ? '  ·  ' : ' · ', 'dim'), seg(a, 'amber'));
-    return out;
-  };
-  const tries: readonly (readonly ['long' | 'short' | 'bare', 'long' | 'short' | 'none'])[] = [
-    ['long', 'long'], ['short', 'long'], ['short', 'short'], ['bare', 'short'], ['bare', 'none'],
-  ];
-  for (const [labels, askForm] of tries) {
-    const segs = build(labels, askForm);
-    if (segs.reduce((n, s) => n + s.text.length, 0) <= width) return segs;
-  }
-  // even bare counts are too wide: as many as fit
-  const out: Seg[] = [];
-  let used = 0;
-  for (const s of build('bare', 'none')) {
-    if (used + s.text.length > width) break;
-    out.push(s);
-    used += s.text.length;
-  }
-  return out;
-}
-
 // ---- the stats popup ----
 
 /** One stats line: its label (as on screen), the value, and dim lines under it (source, coverage, detail). */
-interface StatLine {
+export interface StatLine {
   readonly label: string;
   readonly value: string;
-  readonly color?: ColorName;
+  /** A failed check: the value shows red. */
+  readonly failed?: boolean;
   readonly notes: readonly string[];
   readonly detail?: readonly string[];
+  /** Counts per bucket (the hourly runs): the cells draw them as a sparkline before the value; null is unknown. */
+  readonly counts?: readonly (number | null)[];
 }
 
 const TOO_OLD = 'n/a: engine too old';
-const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
+export const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** Lanes split by what their view.json says about today: counted (today's window), from an earlier day, or no field. */
 function todayLanes(lanes: readonly Lane[], has: (l: Lane) => boolean): {counted: Lane[]; older: number; missing: number} {
@@ -174,8 +128,6 @@ function checkVerdict(c: Check): 'failed' | 'pending' | 'ok' {
   return up(c.state) === 'SUCCESS' ? 'ok' : 'pending';
 }
 
-const SPARK = '▁▂▃▄▅▆▇█';
-
 /**
  * The runs started in each of the last 12 hours, over all lanes, aligned to the
  * newest hour any lane's view has: a lane whose view is older does not cover its
@@ -206,16 +158,7 @@ export function hourlyBuckets(lanes: readonly Lane[]): {readonly hourStart: numb
   return {hourStart: top, counts, lanes: have.length};
 }
 
-function sparkline(counts: readonly (number | null)[]): string {
-  const max = Math.max(0, ...counts.map((c) => c ?? 0));
-  return counts.map((c) => {
-    if (c === null) return '▒';
-    if (c === 0 || max === 0) return SPARK[0];
-    return SPARK[Math.max(1, Math.round((c / max) * (SPARK.length - 1)))];
-  }).join('');
-}
-
-function statItems(snap: ViewSnapshot): StatLine[] {
+export function statItems(snap: ViewSnapshot): StatLine[] {
   const lanes = snap.lanes;
   const total = lanes.length;
   const nowMs = Date.parse(snap.now);
@@ -299,7 +242,7 @@ function statItems(snap: ViewSnapshot): StatLine[] {
   items.push({
     label: 'failed checks',
     value: `${failed.length}`,
-    color: failed.length ? 'red' : undefined,
+    failed: failed.length > 0,
     notes: [`pull request checks of the GitHub facts cache, ${factsStatus(lanes, snap.now)}`,
       ...(pending ? [`${plural(pending, 'pending check')} not counted`] : [])],
     detail: failed.slice(0, 5).concat(failed.length > 5 ? [`+${failed.length - 5} more`] : []),
@@ -309,28 +252,12 @@ function statItems(snap: ViewSnapshot): StatLine[] {
   const b = hourlyBuckets(lanes);
   items.push({
     label: 'node runs started an hour, last 12 h',
-    value: b ? `${sparkline(b.counts)} ${b.counts.reduce<number>((n, c) => n + (c ?? 0), 0)}${b.lanes < total ? ` (${b.lanes} of ${total} lanes)` : ''}` : TOO_OLD,
+    value: b ? `${b.counts.reduce<number>((n, c) => n + (c ?? 0), 0)}${b.lanes < total ? ` (${b.lanes} of ${total} lanes)` : ''}` : TOO_OLD,
+    ...(b ? {counts: b.counts} : {}),
     notes: b ? [`from ${hhmm(b.hourStart - 11 * 3600)} to now, every run in the lane histories`,
       ...(b.counts.some((c) => c === null) ? ['▒ an hour that a lane\'s view does not cover, or splits at a clock change'] : [])] : [],
   });
   return items;
-}
-
-/** The stats popup's lines: the coverage on top, then each line with its source and coverage under it. */
-export function statsLines(snap: ViewSnapshot, width: number): Line[] {
-  const out: Line[] = [];
-  const top = Math.max(0, ...snap.lanes.map((l) => l.stats_window?.hour_start ?? 0));
-  const stale = top > 0 && Date.parse(snap.now) / 1000 - top >= 3600;
-  out.push(...fitSegs([seg(`lanes in view; a cleared lane is gone (${plural(snap.lanes.length, 'lane')})`, 'grey'),
-    ...(stale ? [seg(`  as of ${hhmm(snap.writtenAt || isoOf(top))}`, 'amber')] : [])], width, 2));
-  const labelW = Math.min(38, Math.max(12, Math.floor(width * 0.55)));
-  for (const it of statItems(snap)) {
-    out.push([]);
-    out.push(...fitSegs([seg(`${it.label} `.padEnd(labelW), 'fg', true), seg(it.value, it.color ?? (it.value.startsWith('n/a') ? 'amber' : 'fg'))], width, 2));
-    for (const d of it.detail ?? []) out.push(...fitSegs([seg(`  ${d}`, 'grey')], width, 4));
-    for (const n of it.notes) out.push(...fitSegs([seg(`  ${n}`, 'dim')], width, 4));
-  }
-  return out;
 }
 
 // ---- the slow-node mark ----

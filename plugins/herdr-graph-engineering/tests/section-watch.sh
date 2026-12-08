@@ -76,10 +76,16 @@ check_rc "--from-start replays them; --count stops it" 0 "$rc"
 check "the first" "opened a/investigate finished-pass abc1111" "$(cat "$W_TMP/w1.out")"
 check "the second" "opened a/investigate finished-pass abc2222" "$(cat "$W_TMP/w1.out")"
 check "exactly --count lines" "2" "$(wc -l <"$W_TMP/w1.out" | tr -d ' ')"
-ws events watch --lane b --reason blocked --count 1 --timeout 20 >"$W_TMP/w2.out" &
-wpid=$!
-sleep 1
+# the event is written once the watch has taken its starting point (HERDR_GRAPH_EVENTS_WATCH_READY),
+# not after a fixed time: a loaded host can start the watch later than that
+wready() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }
+# the lane and its agent first (no event yet: reconcile logs it); 60 s is only the most the watch
+# waits for the event (it ends at once with it): a loaded host can take 20 s for one reconcile
 wlane b; wagent b blocked ''
+HERDR_GRAPH_EVENTS_WATCH_READY="$W_TMP/ready-w2" ws events watch --lane b --reason blocked --count 1 --timeout 60 >"$W_TMP/w2.out" &
+wpid=$!
+wready "$W_TMP/ready-w2"
+check "the watch says when it has taken its starting point" "ready" "$([ -e "$W_TMP/ready-w2" ] && echo ready || echo "not ready after 30 s")"
 wat 2000600
 wait "$wpid"; rc=$?
 check_rc "a new event that matches ends the watch" 0 "$rc"
@@ -124,9 +130,9 @@ rm -f "$W_TMP/race.sh"
 # watch: lines written between a poll and a rotation are read from events.jsonl.1
 W_X="$(jq -c '.lane = "rotx" | .kind = "opened"' <<<"$(tail -1 "$W_LOG.1")")"
 printf '%s\n' "$W_X" >>"$W_LOG"
-ws events watch --json --kind opened --count 2 --timeout 10 >"$W_TMP/wr.out" &
+HERDR_GRAPH_EVENTS_WATCH_READY="$W_TMP/ready-wr" ws events watch --json --kind opened --count 2 --timeout 10 >"$W_TMP/wr.out" &
 wpid=$!
-sleep 1
+wready "$W_TMP/ready-wr"
 printf '%s\n' "$(jq -c '.lane = "rotx2"' <<<"$W_X")" >>"$W_LOG"
 mv -f "$W_LOG" "$W_LOG.1"
 printf '%s\n' '{"session":"graph","kind":"opened","lane":"roty"}' >"$W_LOG"
@@ -167,6 +173,8 @@ W_HLOG="$XDG_STATE_HOME/herdr-graph/hooks.log"
 check "a failed hook is logged with its exit code" "fails exit 3 delivered c/investigate blocked" "$(wwait "$W_HLOG" 'fails exit'; cat "$W_HLOG" 2>/dev/null)"
 check "a hook past its timeout is stopped and logged" "hangs timeout 1s delivered c/investigate blocked" "$(wwait "$W_HLOG" 'hangs timeout'; cat "$W_HLOG" 2>/dev/null)"
 check_absent "a hook that succeeds is not logged" " rec " "$(cat "$W_HLOG" 2>/dev/null)"
+# on a failure, the logged line (exit code or timeout) says why the hook failed
+grep -F " rec " "$W_HLOG" 2>/dev/null | sed "s/^/     hooks.log: /"
 check "events.sh hook log prints it" "fails exit 3" "$(ws events hook log)"
 out="$(ws events hook remove --name hangs)"; rc=$?
 check_rc "hook remove" 0 "$rc"
@@ -204,4 +212,4 @@ check_eq "and says so" "no events logged yet" "$(cat "$W_TMP/nolog.err")"
 
 rm -rf "$W_TMP"
 export XDG_STATE_HOME="$W_STATE_OLD"
-unset -f ws wsm wagent wlane wat
+unset -f ws wsm wagent wlane wat wready

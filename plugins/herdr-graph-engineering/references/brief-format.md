@@ -16,6 +16,8 @@ How the graph orchestrator writes the first prompt of every agent node. It is a 
 
 Every brief carries the role's rule on deletions: guard every `rm` path, `rm -rf "${DIR:?}/x"` or a full literal path, never a bare variable that may be empty. A path built from an empty variable starts at the root, and the agent's client stops on a permission prompt for it.
 
+Every brief also carries the role's rule on temporary files: scratch files, test output and captures go to a temporary folder (the system temporary directory or the agent's scratchpad), never into the worktree. An ignored leftover in the worktree is not build output, so the lane's close keeps the worktree.
+
 Optional sections, added only when they have content, under `## Brief` or as their own `##` heading after it:
 
 - **Inputs**: what earlier nodes produced (report or draft paths, commit ids), never pasted transcripts.

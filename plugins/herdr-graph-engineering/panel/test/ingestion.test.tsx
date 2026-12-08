@@ -7,13 +7,14 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
-import {bufferTone, fedText, ingestHead, ingestLine, ingestOrder} from '../src/model/ingest.js';
+import {bufferTone, fedText, ingestOrder} from '../src/model/ingest.js';
+import {ingestHead, ingestLine} from '../src/model/ingest-cells.js';
 import {buildRows, type Row} from '../src/model/rows.js';
-import {actionButtons, confirmLines} from '../src/model/targets.js';
+import {actionButtons, confirmLines} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mockEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const NOW = '2026-12-05T15:05:00Z';
 const ING = (lane: string, source: string, more: Record<string, unknown> = {}, facts: Record<string, unknown> = {}) => ({

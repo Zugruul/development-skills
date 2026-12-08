@@ -19,7 +19,7 @@ INGEST_PRESETS="plugin-ingest-github-issues plugin-ingest-jira plugin-ingest-cli
 ingest_slug_problem() {
     local s="$1" w
     [ -n "$s" ] || { echo "empty"; return 0; }
-    case "$s" in *[!a-z0-9-]*) echo "lowercase a-z, 0-9 and - only"; return 0 ;; esac
+    case "$s" in *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) echo "lowercase a-z, 0-9 and - only"; return 0 ;; esac
     case "$s" in -* | *-) echo "no dash at the start or end"; return 0 ;; esac
     [ "${#s}" -le 48 ] || { echo "at most 48 characters (${#s})"; return 0; }
     for w in $INGEST_RESERVED; do [ "$s" != "$w" ] || { echo "reserved (index, archive and tmp are)"; return 0; }; done

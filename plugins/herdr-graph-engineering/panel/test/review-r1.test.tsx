@@ -9,11 +9,11 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {buildRows} from '../src/model/rows.js';
 import {startMessage} from '../src/model/start-message.js';
-import {actionButtons, tabSegments, targetAt} from '../src/model/targets.js';
+import {actionButtons, tabSegments, targetAt} from '../src/model/targets-cells.js';
 import type {Lane, OrchestratorNeed, Question, ViewSnapshot} from '../src/model/types.js';
 import {answerPrompt} from '../src/source/effects.js';
 import {DETAIL_TABS} from '../src/state/intent.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const base = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;
 const q = (id: number, node: string, extra: Partial<Question> = {}): Question => ({id, node, kind: 'decision', asked_at: '2026-11-30T21:31:00Z', title: `Q${id}?`, text: `Question ${id}?`, ...extra});

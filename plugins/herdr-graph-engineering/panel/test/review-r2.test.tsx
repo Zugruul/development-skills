@@ -10,9 +10,9 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {panelLayout} from '../src/model/layout.js';
 import {buildRows} from '../src/model/rows.js';
-import {actionButtons} from '../src/model/targets.js';
+import {actionButtons} from '../src/model/targets-cells.js';
 import type {Lane, LiveAsk, Question, ViewSnapshot} from '../src/model/types.js';
-import {INITIAL, NO_EXTENT, update, type Context} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context} from '../src/state/hit.js';
 
 const base = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;
 const NOW = Date.parse(FIXTURE.now);

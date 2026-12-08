@@ -13,7 +13,7 @@ import {lineText, type Line} from '../src/model/lines.js';
 import {buildRows} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 import {KEY_HELP, keyToIntent} from '../src/input/keys.js';
-import {chosenNode, INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/update.js';
+import {chosenNode, INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 
 const text = (lines: readonly Line[]): string[] => lines.map(lineText);
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;

@@ -133,3 +133,17 @@ data_rules_none() {
     H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T00:00:00Z", "via": "terminal", "words": "none", "hash": strenv(H)}' "$f"
     chmod 600 "$f"
 }
+
+# touch_at EPOCH FILE...: sets the files' times to EPOCH seconds; GNU touch -d @EPOCH, else BSD
+# (macOS) touch -t from date -r (both local time)
+touch_at() {
+    local e="$1"
+    shift
+    touch -d "@$e" "$@" 2>/dev/null || touch -t "$(date -r "$e" +%Y%m%d%H%M.%S)" "$@"
+}
+
+# utc_at EPOCH [FORMAT]: EPOCH seconds as UTC text (default 2026-01-02T03:04:05Z); GNU date -d @EPOCH,
+# else BSD (macOS) date -r
+utc_at() {
+    date -u -d "@$1" "+${2:-%Y-%m-%dT%H:%M:%SZ}" 2>/dev/null || date -u -r "$1" "+${2:-%Y-%m-%dT%H:%M:%SZ}"
+}

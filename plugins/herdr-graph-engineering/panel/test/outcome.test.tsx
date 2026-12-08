@@ -11,7 +11,7 @@ import type {Lane} from '../src/model/types.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {createStore} from '../src/state/store.js';
-import {effectTarget, INITIAL, NO_EXTENT, type Context, type Effect, type PanelState} from '../src/state/update.js';
+import {effectTarget, INITIAL, NO_EXTENT, type Context, type Effect, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');

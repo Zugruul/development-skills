@@ -61,6 +61,31 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.11 — 2026-12-08
+
+- fix(herdr-graph-engineering): the test suite runs on macOS with bash 3.2, jq 1.7 and BSD tools (#884) (`e16f128c`)
+
+### v0.110.10 — 2026-12-08
+
+- fix(herdr-graph-engineering): four manual steps of every lane (gh hint, hotfix pr node, review retry, closed panes) (#883) (`23ba9b2f`)
+
+### v0.110.9 — 2026-12-08
+
+- fix(herdr-graph-engineering): close, merge and start gaps of hotfix and fast lanes (#882) (`9e803571`)
+
+### v0.110.8 — 2026-12-08
+
+- refactor(herdr-graph-engineering): split the panel model into data and terminal cells (#876) (`1137b483`)
+- fix(herdr-graph-engineering): main's CI red after #875 (steprun, coalesce, feeders, loopowner) (#881) (`d80f8857`)
+
+### v0.110.7 — 2026-12-08
+
+- fix(herdr-graph-engineering): the engine loop hands over only to an installed Herdr copy, never a development checkout (#880) (`b8391225`)
+
+### v0.110.6 — 2026-12-08
+
+- fix(herdr-graph-engineering): the orchestrator resumes after an automatic /reload-plugins (#878) (`85884b8b`)
+
 ### v0.110.5 — 2026-12-08
 
 - fix(herdr-graph-engineering): auto-update fast-forwards a checkout with uncommitted changes the update does not touch (#877) (`eab5899e`)
@@ -1096,6 +1121,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### Unreleased — 2026-12-08
+
+- fix(herdr-graph-engineering): the test suite runs on macOS with bash 3.2, jq 1.7 and BSD tools (#884) (`e16f128c`)
 
 ### v0.9.1 — 2026-12-08
 

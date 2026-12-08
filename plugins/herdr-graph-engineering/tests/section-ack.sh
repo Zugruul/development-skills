@@ -38,6 +38,10 @@ check "state_read gives the default state" '{"swept_at":0,"open":{}}' "$out"
 # shellcheck disable=SC2016
 out="$(grep -rnF ':-{\}}' "$PLUGIN/scripts" | grep -v "^[^:]*:[0-9]*: *#" | sed "s#^$PLUGIN/##")"
 check "no \${x:-{\\}} default left in the scripts" "[]" "[$out]"
+# nor a test (section-panel.sh's layouts and section-engine.sh's lanes took {\} on macOS); this file names it
+# shellcheck disable=SC2016
+out="$(grep -rnF ':-{\}}' "$PLUGIN/tests" --include='*.sh' | grep -v "^[^:]*section-ack\.sh:" | grep -v "^[^:]*:[0-9]*: *#" | sed "s#^$PLUGIN/##")"
+check "no \${x:-{\\}} default left in the tests" "[]" "[$out]"
 
 echo "== ack: an acknowledged event is quiet =="
 klane a; klane z

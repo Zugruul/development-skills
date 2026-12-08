@@ -21,7 +21,7 @@ import {keyToIntent} from '../src/input/keys.js';
 import type {Effects} from '../src/source/effects.js';
 import {nodeFiles} from '../src/source/node-files.js';
 import type {ViewSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/update.js';
+import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\]8;;[^\x07]*\x07/g, '').replace(/\x1b\[[0-9;]*m/g, '');
