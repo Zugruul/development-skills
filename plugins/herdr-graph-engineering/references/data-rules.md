@@ -108,7 +108,7 @@ In `missing` and `unconfirmed`, each entry counts as a marked source and a marke
 
 A declaration lets data out: a command source that reads no marked system, a probe that reaches no vendor, or the numbers a marked vendor may show. Each entry holds the SHA-256 of the command or read that the user confirmed:
 
-- `declared.sources.<lane>` and `declared.probes.<lane>/<probe>`: `reads` (`none` or a marked name) and `cmd_sha256`.
+- `declared.sources.<lane>` and `declared.probes.<lane>/<probe>`: `reads` (`none` or a marked name) and `cmd_sha256`. `declare` refuses `--reads` with a name that has no mark (`NOT MARKED`, exit 2): such an entry lets data out like `none`, so use `--reads none`.
 - `declared.releases.<lane>/<feeder>`: `vendor`, `labels` and `read_sha256`.
 
 An entry applies only when the current command or read has the same hash. A new lane or probe with an old name and another command gets no old declaration: `UNDECLARED SOURCE`, `UNDECLARED PROBE` or `UNDECLARED RELEASE`, exit 6. An entry with no hash never applies, and `status` prints a `WARNING` for it. `data-rules.sh hash --read TEXT` prints the hash of a command. No declaration applies in `missing` or `unconfirmed`.
@@ -145,7 +145,7 @@ A change of confirmed rules is **weakening** when it is one of these (`data-rule
 - a new tag in a profile's `may_handle` (a new allowed profile too);
 - a change of `kind`, `env`, `args` or `verify` of a profile that may handle a tag;
 - a mark removed, a tag removed from a mark, or a `match` entry removed from a vendor;
-- a `declared.sources` or `declared.probes` entry that reads `none` (new, or with a new command), or that reads a system with fewer tags than before;
+- a `declared.sources` or `declared.probes` entry that reads `none` or a system with no mark (new, or with a new command), or that reads a system with fewer tags than before;
 - a new `declared.releases` entry, a new label in it, or a change of its `vendor` or read.
 
 Every change of rules that are not confirmed (`missing`, `unconfirmed`) counts as weakening.

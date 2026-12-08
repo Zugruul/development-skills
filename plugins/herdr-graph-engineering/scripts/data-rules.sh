@@ -607,8 +607,11 @@ if $old == null then "the rules are not confirmed (state \($state)): every chang
         | if ($rm | length) > 0 then "vendor \($n): match.\($k) loses \($rm | join(","))" else empty end)),
   (("sources", "probes") as $k | (($new.declared // {}) | obj | .[$k] | obj) | to_entries[] | .key as $key | (.value | obj) as $e
     | (((($old.declared // {}) | obj | .[$k] | obj)[$key]) // null) as $o
-    | if $e.reads == "none" and ($o == null or ($o | obj).reads != "none" or ($o | obj).cmd_sha256 != $e.cmd_sha256)
-      then "declared \($k) \($key) reads none"
+    # an entry that reads none or a system with no mark lets the data out the same way
+    | ($e.reads == "none" or (marked($new; $e.reads) | length) == 0) as $out
+    | ($o != null and (($o | obj).reads == "none" or (marked($old; ($o | obj).reads) | length) == 0)) as $oout
+    | if $out and ($o == null or ($oout | not) or ($o | obj).cmd_sha256 != $e.cmd_sha256)
+      then (if $e.reads == "none" then "declared \($k) \($key) reads none" else "declared \($k) \($key) reads \($e.reads), which has no mark" end)
       elif $o != null and ($o | obj).reads != $e.reads and ((marked($old; ($o | obj).reads) - marked($new; $e.reads)) | length) > 0
       then "declared \($k) \($key) reads \($e.reads), with fewer tags than \(($o | obj).reads)"
       else empty end),
@@ -803,6 +806,11 @@ cmd_declare() {
     fi
     dr_load
     dr_need_confirmed
+    if [ "$kind" != releases ] && [ "$reads" != none ] \
+        && jq -e --arg n "$reads" '(((.marks.vendors // {})[$n] // {}).tags // []) + ((.marks.sources // {})[$n] // []) | length == 0' >/dev/null <<<"$DR_DOC"; then
+        printf 'NOT MARKED: %s has no mark in the data rules, so a declaration that reads it lets data out like --reads none. Use --reads none (a weakening change: the typed line in a terminal), or mark %s first. Nothing is saved.\n' "$reads" "$reads"
+        exit 2
+    fi
     new="$(jq -c --arg k "$kind" --arg key "$key" --argjson e "$entry" '.declared[$k][$key] = $e' <<<"$DR_DOC")"
     dr_commit "$new" "$line" "$words" "declare $kind $key"
 }

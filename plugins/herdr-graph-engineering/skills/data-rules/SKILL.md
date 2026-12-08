@@ -29,7 +29,7 @@ A weakening change of confirmed rules (remove a mark, declare a source that read
 
 ## A stricter change from this chat
 
-A change that only makes the rules stricter (a new mark, a declaration that reads a marked system) can run from this chat with the user's own words: `bash "../../scripts/data-rules.sh" mark --vendor NAME --tags T --words "<the user's words>"` or `declare --source L --reads NAME --cmd CMD --words "<the user's words>"`. The words are recorded `via: chat`.
+A change that only makes the rules stricter (a new mark, a declaration that reads a marked system; a name with no mark is refused with `NOT MARKED`) can run from this chat with the user's own words: `bash "../../scripts/data-rules.sh" mark --vendor NAME --tags T --words "<the user's words>"` or `declare --source L --reads NAME --cmd CMD --words "<the user's words>"`. The words are recorded `via: chat`.
 
 - Only the user's words: never write `--words` from your own reasoning.
 - Never under AFK: the script refuses it (`AFK`). The change waits for the user.
