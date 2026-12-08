@@ -233,6 +233,53 @@ out="$(ds declare --source ingest-z --reads clickup --cmd x --words w)"; rc=$?
 check "declare with no rules is refused" "NOT CONFIRMED" "$out"
 check_rc "declare with no rules exits 3" 3 "$rc"
 
+echo "-- the chat setup: only the answer none, with the user's words"
+rm -f "$DS_FILE"
+out="$(ds setup --words "the user: none")"; rc=$?
+check "chat setup: --words without --none is refused" "WEAKENING" "$out"
+check_rc "chat setup: --words without --none exits 6" 6 "$rc"
+check_rc "chat setup: --words without --none writes no file" 1 "$([ -e "$DS_FILE" ] && echo 0 || echo 1)"
+out="$(ds setup --none)"; rc=$?
+check "chat setup: --none without --words is refused" "NO WORDS" "$out"
+check_rc "chat setup: --none without --words exits 6" 6 "$rc"
+out="$(ds setup --none --words "w" --profile claude-enterprise)"; rc=$?
+check_rc "chat setup: a profile to allow is no option (usage, exit 2)" 2 "$rc"
+check_rc "chat setup: the refused calls write no file" 1 "$([ -e "$DS_FILE" ] && echo 0 || echo 1)"
+out="$(ds setup --none --words "the user: none")"; rc=$?
+check "chat setup none with no file: saved" "Saved. Data rules: none." "$out"
+check_rc "chat setup none with no file exits 0" 0 "$rc"
+check_eq "chat setup none: the state is none" "none" "$(ds_state)"
+check_eq "chat setup none: recorded via chat" "chat" "$(yq -r '.confirmed.via' "$DS_FILE")"
+check_eq "chat setup none: the user's words are recorded" "the user: none" "$(yq -r '.confirmed.words' "$DS_FILE")"
+check_eq "chat setup none: no profile may handle a tag" "0" "$(yq -o=json '.profiles // {}' "$DS_FILE" | jq '[.[].may_handle[]?] | length')"
+# shellcheck disable=SC2012
+check "chat setup none: the file is mode 600" "-rw-------" "$(ls -ln "$DS_FILE" | cut -c1-10)"
+echo "-- the chat setup over confirmed rules keeps their marks and declarations"
+cp "$DS_TMP/confirmed.yaml" "$DS_FILE"
+check_eq "the fixture is protected again" "protected" "$(ds_state)"
+A64="$(printf '%064d' 0 | tr 0 a)" yq -i '.declared.sources["ingest-y"] = {"reads": "clickup", "cmd_sha256": strenv(A64)}' "$DS_FILE"
+h="$(yq -o=json '.' "$DS_FILE" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+H="sha256:$h" yq -i '.confirmed.hash = strenv(H)' "$DS_FILE"
+check_eq "the fixture with a declaration is protected" "protected" "$(ds_state)"
+mkdir -p "$DS_TMP/state/herdr-graph/sessions"
+printf 'afk:\n  state: "on"\n  since: "2026-12-08T00:00:00Z"\n  tiers: [1]\n  lanes: []\n' >"$DS_TMP/state/herdr-graph/sessions/graph.yaml"
+DS_SUM="$(cksum <"$DS_FILE")"
+out="$(ds setup --none --words "the user: none")"; rc=$?
+check "chat setup under AFK is refused" "AFK" "$out"
+check_rc "chat setup under AFK exits 6" 6 "$rc"
+check_eq "chat setup under AFK leaves the file" "$DS_SUM" "$(cksum <"$DS_FILE")"
+rm -f "$DS_TMP/state/herdr-graph/sessions/graph.yaml"
+out="$(ds setup --none --words "the user: none")"; rc=$?
+check "chat setup none over protected rules: saved" "Saved. Data rules: none." "$out"
+check_eq "chat setup none over protected rules: the state is none" "none" "$(ds_state)"
+check "the user's source mark stays" "MARK source clickup baa" "$(ds check --source clickup)"
+check "the user's vendor mark stays" "MARK vendor datadog baa" "$(ds check --vendor datadog)"
+check_eq "the vendor match stays" "datadoghq.com" "$(yq -r '.marks.vendors.datadog.match.hosts[0]' "$DS_FILE")"
+check_eq "the declaration stays" "clickup" "$(yq -r '.declared.sources["ingest-y"].reads' "$DS_FILE")"
+check_eq "the allowed profile may handle nothing now" "0" "$(yq -r '.profiles["claude-enterprise"].may_handle | length' "$DS_FILE")"
+check_eq "the orchestrator mode stays" "strict" "$(yq -r '.orchestrator' "$DS_FILE")"
+rm -f "$DS_FILE"
+
 echo "-- usage"
 out="$(ds mark --vendor Datadog --tags pii --words w)"; rc=$?
 check_rc "a mark name with upper case: usage, exit 2" 2 "$rc"
