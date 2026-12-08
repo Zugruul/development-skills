@@ -6,6 +6,7 @@
 
 import {wrap} from './derive.js';
 import {factsStatus} from './facts.js';
+import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
@@ -400,13 +401,13 @@ const CHIPS: readonly {readonly text: string; readonly intent: Intent}[] = [
   {text: '[n next]', intent: {type: 'nextNeeds'}},
 ];
 
-/** The status line, left to right: needs, alerts, filter, the view stamp and facts age, then the chips. */
+/** The status line, left to right: needs, alerts, filter, the view stamp (local time, as every time the panel draws: clockText) and facts age, then the chips. */
 export function statusParts(f: StatusFacts): StatusPart[] {
   const parts: StatusPart[] = [];
   if (f.needs > 0) parts.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
   if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
   if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
-  parts.push({text: `view ${f.writtenAt.slice(11, 19)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
+  parts.push({text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
   CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent}));
   return parts;
 }

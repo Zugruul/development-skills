@@ -511,7 +511,13 @@ jq -c '.pane_list[0].viewport_rows = 88 | .panes["w8:p6K"] = {bare_lines: 79, li
 : >"$P_TMP/calls.log"
 check "a tall panel is read whole: its first row is there" "true" "$(ps_ monitor probe --repo "$P_REPO" --read panel: --parse "text:PANEL TOP ROW" 2>&1 | jq -r .value)"
 check "the read asks for the pane's viewport_rows" "pane read w8:p6K --lines 88" "$(cat "$P_TMP/calls.log")"
-jq -c 'del(.pane_list[0].viewport_rows)' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+# real herdr gives the viewport under scroll, beside the scrollback: a read of more lines than the
+# viewport takes scrollback rows (old frame tops) into the screen file
+jq -c '.pane_list[0] |= (del(.viewport_rows) + {scroll: {viewport_rows: 77, max_offset_from_bottom: 22, offset_from_bottom: 0}})' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+: >"$P_TMP/calls.log"
+pp >/dev/null
+check "the read asks for scroll.viewport_rows, never the scrollback" "pane read w8:p6K --lines 77" "$(cat "$P_TMP/calls.log")"
+jq -c 'del(.pane_list[0].viewport_rows, .pane_list[0].scroll)' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
 : >"$P_TMP/calls.log"
 pp >/dev/null
 check "no viewport_rows in pane list: the read asks for 200 lines" "pane read w8:p6K --lines 200" "$(cat "$P_TMP/calls.log")"

@@ -252,3 +252,41 @@ test('a monitor row shows its stream count (view.json monitor.streams)', () => {
   const none = monitorLine(parseView(JSON.stringify([MON])).lanes[0] as Lane, true, 100, NOW);
   assert.doesNotMatch(none.text, /▤/, 'no streams: no count');
 });
+
+// F5: a view whose row facts are missing (the engine's row-facts step failed) still has the status
+// summary of the monitor's status file (open_findings, updated): the row shows those, never 0 and "-"
+test('a monitor with only the status summary shows its open findings and last check', () => {
+  const summaryOnly = {...MON, monitor: {ok: 14, fail: 0, error: 0, stages: {panel: 'ok'}, open_findings: 3, routed: 0, updated: '2026-12-04T00:13:20Z'}};
+  const lane = parseView(JSON.stringify([summaryOnly])).lanes[0] as Lane;
+  assert.equal(lane.monitor?.findings_open, 3);
+  assert.equal(lane.monitor?.last_check, '2026-12-04T00:13:20Z');
+  const line = monitorLine(lane, true, 90, NOW).text;
+  const c = monitorCols(90);
+  const at = 4 + c.name;
+  assert.equal(line.slice(at, at + c.check).trim(), '00:13', line);
+  assert.equal(line.slice(at + c.check, at + c.check + c.find).trim(), '3', line);
+});
+
+test('the row facts win over the status summary when both are there', () => {
+  const both = {...MON, monitor: {...MON.monitor, open_findings: 5, updated: '2026-12-04T00:19:00Z'}};
+  const lane = parseView(JSON.stringify([both])).lanes[0] as Lane;
+  assert.equal(lane.monitor?.findings_open, 1);
+  assert.equal(lane.monitor?.last_check, '2026-12-04T00:12:00Z');
+});
+
+// F7: a monitor whose agent failed carries it in attention; its row in MONITORING shows it, folded
+// or not, as an ingest lane shows its error (a folded row with no mark hid three failed monitors)
+test('a folded monitor row shows its attention (an agent that failed)', () => {
+  const failed = {...MON, attention: ['monitor: claude-watch-monitor failed: server_error']};
+  const rows = ctxFor(INITIAL, snapOf([failed])).rows;
+  const at = laneLine(rows, 'watch-staging');
+  assert.equal((rows[at] as Extract<Row, {kind: 'lane'}>).folded, true, 'MONITORING starts folded');
+  const next = rows[at + 1];
+  assert.equal(next?.kind, 'attention', texts(rows));
+  assert.match('text' in (next ?? {}) ? (next as {text: string}).text : '', /claude-watch-monitor failed: server_error/);
+});
+
+test('a monitor with no attention has no attention row', () => {
+  const rows = ctxFor(INITIAL, snapOf([MON])).rows;
+  assert.equal(rows.some((r) => r.kind === 'attention'), false);
+});

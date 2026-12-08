@@ -57,10 +57,24 @@ data_rules_none() {
     chmod 600 "$f"
 }
 
+# bash 3.2 (macOS /bin/bash) has no command_not_found_handle: there each section's stderr is kept
+# and bash's own "<name>: command not found" lines of this shell and its $(...) count instead
+SEC_ERR="$(mktemp)"
 for section in "$HERE"/section-*.sh; do
-    # shellcheck source=/dev/null
-    source "$section"
+    if [ "${BASH_VERSINFO[0]}" -ge 4 ]; then
+        # shellcheck source=/dev/null
+        source "$section"
+    else
+        # shellcheck source=/dev/null
+        source "$section" 2>"$SEC_ERR"
+        cat "$SEC_ERR" >&2
+        sed -n "s/^.*: line [0-9]*: \([^:]*\): command not found$/\1/p" "$SEC_ERR" | while IFS= read -r c; do
+            echo "FAIL command not found: $c" >&2
+            echo "$c" >>"$CNF_LOG"
+        done
+    fi
 done
+rm -f "$SEC_ERR"
 
 fails=$((fails + $(wc -l <"$CNF_LOG" | tr -d " ")))
 rm -f "$CNF_LOG"

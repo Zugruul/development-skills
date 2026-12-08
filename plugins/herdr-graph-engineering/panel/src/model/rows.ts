@@ -211,6 +211,13 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     }
     return rows;
   }
+  // a monitor in its group: its attention (an agent that failed or is gone) in red, folded or not, as
+  // an ingest lane's error: its one-line row has no room for it, and a folded row would hide it
+  if (l.section === 'monitoring' && l.monitor) {
+    for (const [i, a] of l.attention.entries()) {
+      wrap(a, w - 2).forEach((p, j) => rows.push({kind: 'attention', id: `L${key}${ID_SEP}a${i}${j ? `:${j}` : ''}`, key, text: p, first: j === 0}));
+    }
+  }
   if (folded) return rows;
   // a monitor in its group (one line, model/monitor.ts): unfolded, what it watches, the file it is based on (a file link) and its last line
   if (l.section === 'monitoring' && l.monitor) {
