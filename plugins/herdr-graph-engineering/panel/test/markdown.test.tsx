@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {lineText, type Line} from '../src/model/lines.js';
-import {cleanText, MAX_DOC_LINES} from '../src/model/markdown.js';
+import {cleanText, MAX_DOC_LINES, parseMarkdown} from '../src/model/markdown.js';
 import {renderMarkdown} from '../src/model/markdown-cells.js';
 
 const text = (lines: readonly Line[]): string[] => lines.map(lineText);
@@ -221,4 +221,25 @@ test('a linked table header is clickable when the table fits and when it is narr
   assert.ok(opensOf(narrow.lines).includes('/tmp/my_file.md'), 'narrow table header has the target');
   assert.ok(!text(narrow.lines).join('\n').includes(']('), 'no raw Markdown in the narrow header');
   assert.match(text(narrow.lines).join('\n'), /report: one/, 'narrow row reads header: value');
+});
+
+test('parseMarkdown: the blocks as data, with no width: a heading, a task item, a fence and a table', () => {
+  const md = ['## Plan *now*', '', '- [x] done', '  more', '1. two', '', '```mermaid', 'flowchart LR', '  A --> B', '```', '', '| a | b |', '| --- | --- |', '| 1 | 2 |', '', '---', '> quoted', '', '<details>'].join('\n');
+  assert.deepEqual(parseMarkdown(md), [
+    {kind: 'heading', line: 0, level: 2, text: 'Plan *now*'},
+    {kind: 'list', line: 2, items: [
+      {line: 2, indent: 0, marker: '-', task: 'done', text: 'done more'},
+      {line: 4, indent: 0, marker: '1.', task: null, text: 'two'},
+    ]},
+    {kind: 'fence', line: 6, lang: 'mermaid', lines: ['flowchart LR', '  A --> B']},
+    {kind: 'table', line: 11, head: ['a', 'b'], rows: [['1', '2']]},
+    {kind: 'rule', line: 15},
+    {kind: 'quote', line: 16, blocks: [{kind: 'paragraph', line: 0, text: 'quoted'}]},
+    {kind: 'paragraph', line: 18, text: '<details>'},
+  ]);
+});
+
+test('renderMarkdown: a heading keeps its line in the rendered lines and its block in the parsed blocks', () => {
+  const r = renderMarkdown('intro\n\n# One\n\ntext\n\n## Two', 60);
+  assert.deepEqual(r.headings.map((h) => [h.block, h.line, h.level, h.text]), [[1, 2, 1, 'One'], [3, 6, 2, 'Two']]);
 });
