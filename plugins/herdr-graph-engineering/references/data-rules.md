@@ -297,7 +297,7 @@ A lane has a mark, `.data: {tags, from}`, with tags from `phi`, `pii` and `baa`.
 | no tags | `PROFILE <name>` of the kind's default profile (no env, no args), else `NO PROFILE <kind>` | 0 |
 
 - It takes the first matching profile in the order of the file.
-- It expands a leading `~` and every `$HOME` or `${HOME}` in an env value. Herdr does not expand them. A value with any other variable, a command or a line break is refused: the script never guesses.
+- It expands a leading `~` (alone or as `~/`) and every `$HOME` or `${HOME}` in an env value. Herdr does not expand them. A value with any other variable (also `$HOMEBREW` or `$HOME_DIR`, which are not `$HOME`), another user's `~user`, a command or a line break is refused: the script never guesses.
 - Keys come only from the environment. A profile whose env holds a key that names a key, a secret, a token, a password or a credential, or a value that looks like a key, is refused.
 - An env key that the engine sets itself (`HERDR_GRAPH_PROFILE`, `HERDR_GRAPH_VERIFY_FILE`, `XDG_CONFIG_HOME`, `HOME`) is refused. An arg with a space is refused.
 - An OpenCode profile whose model (`-m provider/model`) is of another provider than `verify.provider` is refused.

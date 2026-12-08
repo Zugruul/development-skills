@@ -1310,15 +1310,19 @@ DR_SECRET_KEY_RE='(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL)'
 # The keys the engine sets itself on every start.
 DR_RESERVED_KEYS=" HERDR_GRAPH_PROFILE HERDR_GRAPH_VERIFY_FILE XDG_CONFIG_HOME HOME "
 
-dr_expand() { # env value -> the value with a leading ~ and every $HOME / ${HOME} expanded; status 1
+dr_expand() { # env value -> the value with a leading ~ or ~/ and every $HOME / ${HOME} expanded; status 1
     # when it holds another variable, a command substitution or a line break (the script never guesses)
-    local v="$1"
+    local v="$1" out="" re='^\$HOME([^A-Za-z0-9_]|$)'
     # shellcheck disable=SC2088  # the ~ is matched as text here
-    case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#\~/}" ;; esac
+    case "$v" in "~") v="$HOME" ;; "~/"*) v="$HOME/${v#\~/}" ;; "~"*) return 1 ;; esac
     v="${v//\$\{HOME\}/$HOME}"
-    v="${v//\$HOME/$HOME}"
-    case "$v" in *'$'* | *'`'* | *$'\n'*) return 1 ;; esac
-    printf '%s\n' "$v"
+    # $HOME only as a whole name: $HOMEBREW or $HOME_DIR stays a variable, so it is refused below
+    while [ -n "$v" ]; do
+        if [[ "$v" =~ $re ]]; then out="$out$HOME" v="${v:5}"
+        else out="$out${v:0:1}" v="${v:1}"; fi
+    done
+    case "$out" in *'$'* | *'`'* | *$'\n'*) return 1 ;; esac
+    printf '%s\n' "$out"
 }
 
 # dr_profile_lines NAME ENTRY-JSON -> PROFILE, ENV and ARG lines of a profile that may start, else
