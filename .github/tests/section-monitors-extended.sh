@@ -46,7 +46,7 @@ x_guard() { # LABEL RENDER-JSON
             *) check "P2 $1: allowed: ${r:0:70}" "ALLOWED" "$v" ;;
         esac
     done < <(jq -r '.inputs.targets' <<<"$j"; jq -r '.probes' <<<"$j" | yq -r '.probes[].read'
-        # the feeders' cmd: reads pass the same guard (a graph: health read runs no command)
+        # the cmd: reads of the feeders pass the same guard (a graph: health read runs no command)
         jq -r '.probes' <<<"$j" | yq -r '(.feeders // [])[] | .read | select(test("^cmd:"))')
 }
 for os in linux macos; do

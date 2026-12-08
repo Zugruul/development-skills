@@ -1636,7 +1636,7 @@ closed_unsettled() {
             [ -f "$f" ] || continue
             n="${f##*/}"
             [ -z "$lane" ] || [ "${n%.yaml}" = "$lane" ] || continue
-            case "$same" in *$'\n'"$f"$'\n'*) continue ;; esac
+            case "$same" in (*$'\n'"$f"$'\n'*) continue ;; esac
             if j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ]; then printf '{"f":%s,"j":%s}\n' "$(json_text "$f")" "$j"
             else printf '{"f":%s,"bad":true}\n' "$(json_text "$f")"; fi
         done | jq -r "$MIGRATE_JQ"'select(.bad or (.j | settled | not)) | .f' 2>/dev/null)" ||
@@ -3591,7 +3591,7 @@ closed_spaces() {
                 jq -Rc 'split("\t") | {n: .[0], s: (.[1] // "")}'
             for f in "$d"/closed/*.yaml; do
                 [ -f "$f" ] || continue
-                case "$paths" in *$'\n'"$f"$'\n'*) continue ;; esac
+                case "$paths" in (*$'\n'"$f"$'\n'*) continue ;; esac
                 n="${f##*/}"; n="${n%.yaml}"
                 j="$(read_json "$f" 2>/dev/null)" && [ -n "$j" ] || continue
                 printf '{"n":%s,"j":%s}\n' "$(json_text "$n")" "$j"
@@ -3945,7 +3945,7 @@ tick)
     copies_note
     loop_ensure_for_facts
     tick ;;
-loop) loop "$(case "$text" in ensure) echo 1 ;; start) echo start ;; *) echo 0 ;; esac)" ;;
+loop) loop "$(case "$text" in (ensure) echo 1 ;; (start) echo start ;; (*) echo 0 ;; esac)" ;;
 facts)
     # the GitHub facts cache (ghfacts.sh). --refresh: fetch now (at most once per 15 s per
     # repository, never during backoff: BACKOFF until T, exit 4), then tick those repositories

@@ -43,7 +43,7 @@ all="$(for d in "${repo:+$repo/.herdr-graph/patterns}" "${XDG_CONFIG_HOME:-$HOME
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
         n="${f##*/}"; n="${n%.yaml}"
-        case "$n" in '' | *[!a-z0-9-]*) continue ;; esac
+        case "$n" in ('' | *[!a-z0-9-]*) continue ;; esac
         printf '%s\n' "$n"
     done
 done | sort -u)"
