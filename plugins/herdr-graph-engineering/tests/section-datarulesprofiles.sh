@@ -264,6 +264,18 @@ for cmd in 'echo x > "$HERDR_GRAPH_VERIFY_FILE"' 'cp /tmp/forged "${HERDR_GRAPH_
     out="$(jq -cn --arg c "$cmd" '{tool_name: "Bash", tool_input: {command: $c}}' | gd0)"; rc=$?
     check_rc "guard: no verify file set, as before: $cmd" 0 "$rc"
 done
+# a verify check is data-rules with verify as its next word, in its own part of the call
+for cmd in "bash data-rules.sh 'verify' --self" 'x; data-rules verify' 'echo $(data-rules.sh verify --self)'; do
+    out="$(jq -cn --arg c "$cmd" '{tool_name: "Bash", tool_input: {command: $c}}' | gd)"; rc=$?
+    check_rc "guard: a verify check is denied: $cmd" 2 "$rc"
+    check "guard: it says why: $cmd" "runs a verify check" "$out"
+done
+# reads, greps and commit messages that only mention data-rules and verify pass
+for cmd in 'git commit -m "fix(data-rules): verify the profile"' 'git log -- scripts/data-rules.sh | grep verify' \
+    'sed -n 300,360p references/data-rules.md | grep -n verify' 'grep -n verify scripts/data-rules.sh'; do
+    out="$(jq -cn --arg c "$cmd" '{tool_name: "Bash", tool_input: {command: $c}}' | gd)"; rc=$?
+    check_rc "guard: passes with a verify file set: $cmd" 0 "$rc"
+done
 out="$(jq -cn '{tool_name: "Bash", tool_input: {command: "bash scripts/data-rules.sh status"}}' | gd)"; rc=$?
 check_rc "guard: data-rules.sh status passes with a verify file set" 0 "$rc"
 out="$(jq -cn '{tool_name: "Write", tool_input: {file_path: "/tmp/other.json", content: "x"}}' | gd)"; rc=$?
