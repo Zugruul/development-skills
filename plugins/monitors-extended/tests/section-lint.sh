@@ -63,3 +63,16 @@ check_rc "public text: no finding id, home path or date" 0 "${#pub}"
 if git -C "$PLUGIN" rev-parse --git-dir >/dev/null 2>&1; then
     check "stub ps is committed executable (mode 100755)" "100755 " "$(git -C "$PLUGIN" ls-files -s tests/fixtures/stub-ps/ps)"
 fi
+
+# bash 3.2 (the macOS /bin/bash) brace-expands a double-quoted "{a, b}" inside a "$( ... )" that is a
+# command's argument, also one inside a single-quoted program (a jq regex's {0,63}); not in an
+# assignment (x="$( ... )") and not in a nested $( ): the text goes into a variable first
+braceinsub() { perl -0777 -ne 'my $t = $_; $t =~ s/^[ \t]*#[^\n]*$//mg; while ($t =~ /"\$\(((?:[^()]|\((?1)\))*)\)"/g) { my $in = $1; my $pre = substr($t, 0, $-[0]); $in =~ s/\$(\((?:[^()]++|(?1))*\))/X/g; next if $pre =~ /(?:^|[\s;(])[A-Za-z_][A-Za-z0-9_]*(?:\[[^]]*\])?\+?=$/ || $pre =~ /\n[ \t]*#[^\n]*$/; while ($in =~ /"((?:[^"\\]|\\.)*)"/g) { if ($1 =~ /(?<!\\)\{[^{}]*,[^{}]*(?<!\\)\}/) { print "$ARGV:", ($pre =~ tr/\n//) + 1, "\n"; last } } }' "$@"; }
+# shellcheck disable=SC2016
+ME_BR='check x "$(jq '\''test("^[a-z]{0,63}$")'\'' <<<"$s")"'
+check_eq "the brace check finds a brace list in a \$( ) command argument" "-:1" "$(braceinsub - <<<"$ME_BR")"
+# shellcheck disable=SC2016
+ME_BR='x="$(jq '\''test("^[a-z]{0,63}$")'\'' <<<"$s")"'
+check_eq "the brace check allows an assignment" "" "$(braceinsub - <<<"$ME_BR")"
+found="$(find "$PLUGIN/scripts" "$PLUGIN/tests" -type f -name '*.sh' -not -name section-lint.sh -print0 | while IFS= read -r -d '' f; do braceinsub "$f"; done)"
+check_eq "no brace list in a double-quoted string of a \$( ) command argument (bash 3.2)" "" "$found"
