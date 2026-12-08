@@ -654,9 +654,15 @@ dr_write() { # new-JSON via words: writes the rule file, confirmed with the cont
     [ "$DR_STATE" = "$want" ] || die "the saved rules read back as state $DR_STATE ($DR_REASON), not $want" 1
 }
 
-dr_ask() { # prompt -> DR_LINE, the line typed; the end of the input saves nothing
+dr_ask() { # prompt -> DR_LINE, the line typed; the end of the input saves nothing more (DR_SAVED: setup saved the profiles)
     printf '%s' "$1"
-    IFS= read -r DR_LINE || { printf '\nNo input. Nothing is saved.\n'; exit 6; }
+    IFS= read -r DR_LINE && return 0
+    if [ "${DR_SAVED:-0}" = 1 ]; then
+        printf '\nNo input. The profiles are saved; no source or vendor is marked by this setup. Run data-rules.sh mark to mark them.\n'
+    else
+        printf '\nNo input. Nothing is saved.\n'
+    fi
+    exit 6
 }
 
 dr_need_confirmed() { # dr_load first: the rules must be confirmed before a change of them
@@ -920,6 +926,7 @@ cmd_setup() {
     new="$(jq -c --argjson l "$DR_LIST" --argjson p "$picks" --argjson t "$tags" \
         '.answer = "protected" | .profiles = ($l | to_entries | map({key: .value.name, value: (.value.profile + {may_handle: (if (.key as $k | $p | index($k)) then $t else [] end)})}) | from_entries)' <<<"$base")"
     dr_write "$new" terminal "$line"
+    DR_SAVED=1
     printf 'Saved.\n\nNext: mark your protected sources and vendors.\n'
     marks="$DR_DOC"
     dr_setup_marks source "clickup, jira, github, other, none" " clickup jira github "
