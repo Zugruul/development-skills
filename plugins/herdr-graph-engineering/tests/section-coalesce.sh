@@ -113,8 +113,9 @@ reset
 date +%s >"$C_LAST"
 grun 3 & C_G=$!
 sleep 0.5
-t0=$SECONDS; grun 3; grun 3
-check_eq "events during the wait leave at once" "yes" "$([ $((SECONDS - t0)) -le 1 ] && echo yes || echo no)"
+# the sleep spy, not the wall time: a slow runner takes seconds to start the two callers
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; grun 3; grun 3)
+check_eq "events during the wait leave at once (no sleep)" "none" "$(slept)"
 wait "$C_G"
 check_eq "and fold into the waiting run: one run for three events" "1" "$(runs)"
 reset
@@ -142,8 +143,10 @@ check_eq "the orchestrator's look: two passes" "2" "$(runs)"
 check_eq "the second 2 s or more after the first (HERDR_GRAPH_SIGNAL_GAP=2)" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
 check_eq "the look's command gets no COALESCE_GAP in its environment" "none" "$(cat "$C_TMP/spy.env" 2>/dev/null)"
 rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
-t0=$SECONDS; sig w1:p1; sig w1:p1
-check_eq "the default gap is a few seconds (5): the second look waits" "yes" "$([ $((SECONDS - t0)) -ge 4 ] && [ $((SECONDS - t0)) -le 7 ] && echo yes || echo no)"
+# the real gap between the passes for the lower bound, the sleep spy for the upper one (a slow
+# runner stretches the wall time, never the sleep the code asks for: at most the gap + 1 s)
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; sig w1:p1; sig w1:p1)
+check_eq "the default gap is a few seconds (5): the second look waits" "yes" "$([ "$(gapof)" -ge 40 ] && [ "$(slept)" != none ] && awk "{for (i = 1; i <= NF; i++) if (\$i > 6) exit 1}" <<<"$(slept)" && echo yes || echo "no: gap $(gapof)/10 s, slept $(slept)")"
 rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; sig w1:p1 0; sig w1:p1 0)
 check_eq "HERDR_GRAPH_SIGNAL_GAP=0: two passes" "2" "$(runs)"
