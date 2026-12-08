@@ -25,6 +25,7 @@ import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
+import {platform} from '../platform/index.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -261,7 +262,7 @@ function closedButton(state: PanelState, button: ClosedButton, ctx: Context): [P
   const targets = closedTargets(lanes, ctx.panelTab ?? '', facts);
   if (!targets.length) return [{...done, message: NO_ORCHESTRATOR}, null];
   const message = closedMessage(request, ctx.now ?? new Date().toISOString(), lanes, facts);
-  if (Buffer.byteLength(message, 'utf8') > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
+  if (platform().utf8Bytes(message) > MESSAGE_MAX) return [{...done, message: 'request too large; not sent'}, null];
   return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes, facts)}];
 }
 

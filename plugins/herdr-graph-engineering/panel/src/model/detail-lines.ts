@@ -8,7 +8,7 @@ import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
-import {basename, dirname} from 'node:path';
+import {platform} from '../platform/index.js';
 import {cleanText, linkSegs, MAX_DOC_LINES, renderMarkdown, type Rendered} from './markdown.js';
 import type {ReportDoc} from './report-doc.js';
 import {reportFiles, type ReportFile} from './targets.js';
@@ -255,7 +255,7 @@ export function bytes(n: number): string {
   return `${(n / KIB ** 3).toFixed(1)} GiB`;
 }
 
-const isMarkdown = (path: string): boolean => /\.(md|markdown|mdx)$/i.test(path) || !/\.[a-z0-9]{1,8}$/i.test(basename(path));
+const isMarkdown = (path: string): boolean => /\.(md|markdown|mdx)$/i.test(path) || !/\.[a-z0-9]{1,8}$/i.test(platform().basename(path));
 
 /** A text that is not Markdown: each line as it is, cut into pieces of the width. */
 function plainLines(text: string, width: number): Line[] {
@@ -278,7 +278,7 @@ function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number, source =
   const key = `${width}:${source ? 'source' : 'draw'}`;
   const hit = byWidth.get(key);
   if (hit) return hit;
-  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
+  const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: platform().dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
   const lines = doc.cut ? [...r.lines, [seg(`… cut at ${bytes(REPORT_MAX)} of ${bytes(doc.size)}; Enter opens the whole file`, 'dim')]] : r.lines;
   const out = {lines, headings: r.headings};
   byWidth.set(key, out);
@@ -335,7 +335,7 @@ function fileView(lane: Lane, width: number, cursor: number, doc: ReportDoc | nu
   const at = Math.max(0, Math.min(cursor, files.length - 1));
   const file = files[at] as ReportFile;
   const head: Line[] = [fileLine(files, at, width), []];
-  const name = basename(file.path);
+  const name = platform().basename(file.path);
   if (!doc || doc.path !== file.path || doc.state === 'reading') return {lines: [...head, [seg(`reading ${name} …`, 'grey')]], headings: []};
   if (doc.state === 'error') return {lines: [...head, ...fitSegs([seg(`could not read ${name}: ${doc.reason}`, 'red')], width, 2)], headings: []};
   const body = docBody(doc, width, source);

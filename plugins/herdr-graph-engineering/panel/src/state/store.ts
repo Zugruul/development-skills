@@ -10,6 +10,7 @@ import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
 import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/rows.js';
+import {platform} from '../platform/index.js';
 
 export interface StoreOptions {
   /** How long a ✓ mark stays (2 s). */
@@ -48,7 +49,7 @@ export function createStore(
     state = next;
     // a new arm: its timer disarms it after ARM_MS unless a second press or another key came first
     const armed = next.armed;
-    if (armed && armed !== was) setTimeout(() => store.dispatch({type: 'disarm', seq: armed.seq}), options.armMs ?? ARM_MS).unref?.();
+    if (armed && armed !== was) platform().later(options.armMs ?? ARM_MS, () => store.dispatch({type: 'disarm', seq: armed.seq}));
     for (const l of listeners) l();
   };
 
@@ -69,13 +70,13 @@ export function createStore(
         set(settle(state, effect, outcome));
         if (outcome.ok) {
           // the ✓ mark goes after a while; a ✗ stays until the next action on the target
-          setTimeout(() => {
+          platform().later(options.markMs ?? 2000, () => {
             const o = state.outcomes.get(key);
             if (!o?.ok) return;
             const next = new Map(state.outcomes);
             next.delete(key);
             set({...state, outcomes: next});
-          }, options.markMs ?? 2000).unref?.();
+          });
         }
       });
     running = running.then(() => done);

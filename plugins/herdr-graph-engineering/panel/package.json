@@ -11,8 +11,8 @@
     "start": "npm run build && node dist/panel.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && npm run build:test && node --test --test-timeout=60000 dist-test/*.test.mjs",
-    "build:test": "esbuild test/*.test.tsx --bundle --platform=node --format=esm --target=node20 --outdir=dist-test --out-extension:.js=.mjs --packages=external --log-level=warning",
-    "capture": "esbuild test/capture.tsx --bundle --platform=node --format=esm --target=node20 --outfile=dist-test/capture.mjs --packages=external --log-level=warning && node dist-test/capture.mjs"
+    "build:test": "esbuild test/*.test.tsx --inject:src/platform/install-node.ts --bundle --platform=node --format=esm --target=node20 --outdir=dist-test --out-extension:.js=.mjs --packages=external --log-level=warning",
+    "capture": "esbuild test/capture.tsx --inject:src/platform/install-node.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist-test/capture.mjs --packages=external --log-level=warning && node dist-test/capture.mjs"
   },
   "dependencies": {
     "asciichart": "1.5.25",
