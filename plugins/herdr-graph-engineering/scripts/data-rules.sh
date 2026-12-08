@@ -1013,13 +1013,16 @@ dr_resolve() { # path -> the path with each link followed, in a real folder (old
     d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || d="$(dirname "$p")"
     printf '%s/%s\n' "$d" "${p##*/}"
 }
-dr_is_rule_file() { # path -> 0 when it is the rule file: by its name, also after its links, or its real path
+dr_lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+# path -> 0 when it is the rule file: by its name, also after its links, or its real path. In any
+# case: on a disk that ignores case (macOS, Windows drives) DATA-RULES.yaml is the rule file.
+dr_is_rule_file() {
     local p="$1" a
     case "$p" in \~/*) p="$HOME/${p#\~/}" ;; esac
-    case "${p##*/}" in data-rules.yaml) return 0 ;; esac
+    case "$(dr_lower "${p##*/}")" in data-rules.yaml) return 0 ;; esac
     a="$(dr_resolve "$p")" || return 1
-    case "${a##*/}" in data-rules.yaml) return 0 ;; esac
-    [ "$a" = "$(dr_resolve "$(dr_file)")" ]
+    case "$(dr_lower "${a##*/}")" in data-rules.yaml) return 0 ;; esac
+    [ "$(dr_lower "$a")" = "$(dr_lower "$(dr_resolve "$(dr_file)")")" ]
 }
 
 # Rule 5 for a shell call that runs data-rules.sh (references/data-rules.md, "The tool guard"), on the
