@@ -186,6 +186,27 @@ check "reuse: a fresh agent starts" "agent start claude-r1-impl" "$(cat "$D_TMP/
 check "reuse: on the allowed profile" "--env HERDR_GRAPH_PROFILE=claude-enterprise" "$(grep 'tab create' "$D_TMP/calls.log")"
 check "reuse: it says why" "data rules" "$out"
 
+
+echo "-- reuse past the folder trust dialog: the reuse path verifies, records it, and the tick keeps the agent"
+dlane t1
+dq mark --repo "$D_REPO" --lane t1 --tags pii >/dev/null
+dst '{"start": "not_ready"}'
+out="$(de engine start --repo "$D_REPO" --lane t1 --node impl 2>&1)"
+check "trust: the agent waits on its folder trust dialog" "WAIT t1 claude-t1-impl waits on the folder trust dialog" "$out"
+# the agent passes the dialog: its session start runs its own check in the pane's env, then it is idle
+(penv="$(jq -r '[(.pane_list // [])[] | select(.env.HERDR_GRAPH_PROFILE != null)][-1].env | to_entries[] | "\(.key)=\(.value)"' "$D_TMP/state.json")"
+    while IFS= read -r kv; do [ -z "$kv" ] || export "${kv?}"; done <<<"$penv"
+    PATH="$D_BIN:$PATH" bash "$PLUGIN/scripts/data-rules.sh" verify --self) >/dev/null 2>&1
+jq -c '.start = "ok" | .agents["claude-t1-impl"].agent_status = "idle" | .agents["claude-t1-impl"].screen = ""' "$D_TMP/state.json" >"$D_TMP/s2" && mv "$D_TMP/s2" "$D_TMP/state.json"
+: >"$D_TMP/calls.log"
+out="$(de engine start --repo "$D_REPO" --lane t1 --node impl 2>&1)"
+check "trust: the next start sends the brief" "STARTED t1 impl claude-t1-impl" "$out"
+check "trust: the reuse path records the verification" "T" "$(dl t1 '.owned[] | select(.kind == "agent") | .verified_at')"
+de engine tick --repo "$D_REPO" >/dev/null 2>&1
+check_absent "trust: the tick does not stop the verified agent" "pane close" "$(cat "$D_TMP/calls.log")"
+check_eq "trust: the node still runs" "running" "$(dl t1 .nodes.impl.status)"
+check_eq "trust: one goal" "1" "$(dl t1 '[(.goals // [])[] | select(.node == "impl")] | length')"
+
 echo "-- adopt: an agent with the node's name that the lane does not own has no profile: a fresh one starts"
 dlane a1
 dq mark --repo "$D_REPO" --lane a1 --tags pii >/dev/null
