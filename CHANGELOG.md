@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.111.1 — 2026-12-08
+
+- fix(herdr-graph-engineering): the data rules answer none may come from a chat question (#886) (`3a388c28`)
+
 ### v0.111.0 — 2026-12-08
 
 - feat(herdr-graph-engineering): data rules phase 2, setup with the typed line, the block before setup and the tool guard (#879) (`9112ab35`)
