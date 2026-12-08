@@ -99,7 +99,7 @@ BUILTIN_VENDORS='{
 #     marked source whose first part is a built-in name, with that built-in match (a source instance
 #     gives its tags to the whole slug: a call cannot tell instances apart).
 #   hits($t; $text): the names whose host is in TEXT, or whose command is the command word of a
-#     part of TEXT (after | ; & && || $( `, past the words lead() skips: references/data-rules.md,
+#     part of TEXT (after | ; & && || $( `, past the words readings() skips: references/data-rules.md,
 #     "The command word").
 #   mcphits($t; $tool): the names one of whose MCP server names is a word of the tool's server
 #     (mcp__<server>__<tool>, or <server>_<tool> and <server>.<tool> as OpenCode and Codex name them).
@@ -140,33 +140,47 @@ def runners: {uv: ["run"], pipx: ["run"], bun: ["x", "run"], direnv: ["exec"], o
 # the words before the command word: env assignments, wrappers (a shell with -c runs its argument),
 # also with a folder (/usr/bin/env), their options and the values of the options that take one, a
 # number or a duration after a wrapper (timeout 10, chrt 5), a taskset mask, the lock file of flock,
-# the user of su before -c, and a runner with its subcommand. Output: [the words from the command word
-# on, the wrappers skipped]; a part can give more than one (afterdd).
-def leadx($c; $s):
-  # after a wrapper or a runner, the words after its first -- are a command too (doppler run --opt v -- X):
-  # the guard takes both readings, so it denies more, never less
-  def afterdd($s2): index(["--"]) as $i | if $i != null then .[$i + 1:] | leadx(""; $s2) else empty end;
-  if length == 0 then [., $s] else .[0] as $w | ($w | sub("^.*/"; "")) as $b
-  | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .[1:] | leadx($c; $s)
-    elif ($w | startswith("-")) then (if any((wrapopts[$c] // [])[]; . == $w) then .[2:] else .[1:] end) | leadx($c; $s)
-    elif $c == "su" and any(.[1:][]; . == "-c" or startswith("--command")) then .[1:] | leadx("su1"; $s)
-    elif any(wrappers[]; . == $b) then .[1:] | (leadx($b; $s + [$b]), afterdd($s + [$b]))
-    elif runners[$b] != null and ((.[1] // "") as $sc | any(runners[$b][]; . == $sc)) then .[2:] | (leadx(if $b == "direnv" or $b == "aws-vault" then "pos:" + $b else $b end; $s), afterdd($s))
-    elif ($c | startswith("pos:")) then .[1:] | leadx($c[4:]; $s)
-    elif $c == "flock" then .[1:] | leadx(""; $s)
-    elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .[1:] | leadx(""; $s)
-    elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .[1:] | leadx($c; $s)
-    else [., $s] end end;
-def lead($c): leadx($c; []) | .[0];
+# the user of su before -c, and a runner with its subcommand. After a wrapper or a runner, the words
+# after its first -- are a command too (doppler run --opt v -- X): the guard takes both readings, so it
+# denies more, never less.
+# readings($p): one pass over the words $p of a part, left to right. Each reading is a walker {c: the
+# context (the wrapper or runner before), s: the wrappers skipped, at: the index of its next word}.
+# Walkers at the same word in the same context go on as one (their s joined), and a new walker starts
+# after the first -- that follows a wrapper or a runner, so the work is linear in the words. Output:
+# [the command word or null, the wrappers skipped], once for each reading.
+def readings($p):
+  ($p | length) as $n
+  | ([range(0; $n) | select($p[.] == "-c" or ($p[.] | startswith("--command")))] | max // -1) as $lc
+  | def step($i):
+      $p[$i] as $w | ($w | sub("^.*/"; "")) as $b | .c as $c
+      | if ($w | test("^[A-Za-z_][A-Za-z0-9_]*=")) then .at = $i + 1
+        elif ($w | startswith("-")) then .at = $i + (if any((wrapopts[$c] // [])[]; . == $w) then 2 else 1 end)
+        elif $c == "su" and $lc > $i then .c = "su1" | .at = $i + 1
+        elif any(wrappers[]; . == $b) then {c: $b, s: (.s + [$b]), at: ($i + 1), spawn: true}
+        elif runners[$b] != null and (($p[$i + 1] // "") as $sc | any(runners[$b][]; . == $sc))
+          then {c: (if $b == "direnv" or $b == "aws-vault" then "pos:" + $b else $b end), s, at: ($i + 2), spawn: true}
+        elif ($c | startswith("pos:")) then .c = $c[4:] | .at = $i + 1
+        elif $c == "flock" then .c = "" | .at = $i + 1
+        elif $c == "taskset" and ($w | test("^(0x[0-9a-fA-F]+|[0-9a-fA-F,-]+)$")) then .c = "" | .at = $i + 1
+        elif $c != "" and ($w | test("^[0-9]+(\\.[0-9]+)?[smhd]?$")) then .at = $i + 1
+        else {done: $w, s} end;
+  reduce range(0; $n) as $i ({act: [{c: "", s: [], at: 0}], out: [], pend: false};
+      (if $p[$i] == "--" and .pend then .act += [{c: "", s: [], at: ($i + 1)}] | .pend = false else . end)
+      | [.act[] | select(.at == $i) | step($i)] as $r
+      | .act = ([.act[] | select(.at != $i)] + [$r[] | select(has("done") | not) | del(.spawn)]
+                | group_by([.c, .at]) | map(.[0] + {s: ([.[].s[]] | unique)}))
+      | .out += [$r[] | select(has("done")) | [.done, .s]]
+      | .pend = (.pend or any($r[]; .spawn == true)))
+  | (.out + [.act[] | [null, .s]]) | unique | .[];
 def cmdparts($text):
   $text | gsub("\\$\\(|`|\\(|\\)|\\{|\\}"; ";") | splits("[|;&\n]+")
   | [splits("\\s+") | select(length > 0) | gsub("^[\"'"'"'\\\\]+|[\"'"'"'\\\\]+$"; "")];
 def cmdwords($text):
-  [cmdparts($text) | lead("")
+  [cmdparts($text) | readings(.)
    | .[0] // empty | ascii_downcase | sub("^(?<p>@?[^@]+)@.*$"; "\(.p)") | if startswith("@") then . else sub("^.*/"; "") end];
-# a part runs a pty wrapper: one of the wrappers lead() skips, or its command word, is a pty wrapper,
+# a part runs a pty wrapper: one of the wrappers readings() skips, or its command word, is a pty wrapper,
 # or the command word is an interpreter and the part names a pty library
-def ptyhit($text): any(cmdparts($text) | . as $p | leadx(""; []) | (.[1] + [(.[0][0] // "") | sub("^.*/"; "")]) as $ws
+def ptyhit($text): any(cmdparts($text) | . as $p | readings($p) | (.[1] + [(.[0] // "") | sub("^.*/"; "")]) as $ws
   | any($ws[]; IN("script", "expect", "unbuffer", "empty", "zpty", "socat", "ptyexec"))
     or (($ws[-1] | test("^(python[0-9.]*|perl|ruby|node)$")) and any($p[]; test("(^|[^A-Za-z0-9_-])(pty|pexpect|ptyprocess)($|[^A-Za-z0-9_-])"))); .);
 def hits($t; $text): cmdwords($text) as $w
@@ -1066,6 +1080,17 @@ dr_is_rule_file() {
     [ "$(dr_lower "$a")" = "$(dr_lower "$(dr_resolve "$(dr_file)")")" ]
 }
 
+# jq ARGS... under a time limit of DR_PARSE_LIMIT seconds (timeout or gtimeout, when one is on the
+# PATH): the guard parses a call twice (the pty rule, then rule 4), so both end before the 20 s hook
+# limit. A jq that ends at the limit fails, and the guard denies the call: a hook that times out lets
+# the call run.
+DR_PARSE_LIMIT=8
+dr_parse_jq() {
+    if command -v timeout >/dev/null 2>&1; then timeout "$DR_PARSE_LIMIT" jq "$@"
+    elif command -v gtimeout >/dev/null 2>&1; then gtimeout "$DR_PARSE_LIMIT" jq "$@"
+    else jq "$@"; fi
+}
+
 # Rule 5 for a shell call that runs data-rules.sh (references/data-rules.md, "The tool guard"), on the
 # text without quotes and backslashes: under a pty wrapper it is denied in every case (a pty looks
 # like the user's terminal to the script, so it could type the line); setup anywhere after it is
@@ -1073,11 +1098,12 @@ dr_is_rule_file() {
 # | ; & and $( ) carries --words after data-rules.
 # text -> 0 when a part of it runs a pty wrapper (ptyhit in DR_MATCH_LIB): behind every prefix that
 # "The command word" skips, script, expect, unbuffer, empty, zpty, socat or ptyexec, or an interpreter
-# (python, perl, ruby, node) whose part names pty, pexpect or ptyprocess. When jq cannot answer, it
-# counts as a pty wrapper (the guard denies more, never less).
+# (python, perl, ruby, node) whose part names pty, pexpect or ptyprocess. When jq cannot answer, the call
+# is denied (the guard denies more, never less).
 dr_pty_call() {
     local r
-    r="$(jq -rn --arg text "$1" "$DR_MATCH_LIB"' ptyhit($text)' 2>/dev/null)" || return 0
+    r="$(dr_parse_jq -rn --arg text "$1" "$DR_MATCH_LIB"' ptyhit($text)' 2>/dev/null)" \
+        || dr_deny "the guard could not read this call in time, so it may not run."
     [ "$r" != false ]
 }
 
@@ -1139,7 +1165,7 @@ cmd_guard() {
     dr_load
     j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
     covers="$(dr_session_covers "$j")"
-    verdict="$(jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson cv "$covers" --arg kind "$kind" --arg text "$text" --arg tool "$tool" --argjson o "$DR_TAGS" "$DR_MATCH_LIB"'
+    verdict="$(dr_parse_jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson cv "$covers" --arg kind "$kind" --arg text "$text" --arg tool "$tool" --argjson o "$DR_TAGS" "$DR_MATCH_LIB"'
         table($s; $d; $b) as $t
         | (if $kind == "mcp" then mcphits($t; $tool)
            elif $kind == "shell" then hits($t; $text)
