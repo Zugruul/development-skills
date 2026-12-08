@@ -350,7 +350,14 @@ The tool guard denies a write to the session's own verify file (a write tool who
 
 ### Second opinions
 
-An AFK second opinion for a marked lane picks its kind with `kind.sh --scenario second-opinion --lane L` (the lane's mark counts). Start it on the profile that `kind.sh` prints: `herdr tab create --env` for each `ENV` line, `HERDR_GRAPH_PROFILE` and `HERDR_GRAPH_VERIFY_FILE`, then wait for `VERIFIED` before you give it the question. `NO ALLOWED PROFILE`: no second opinion, and the decision waits for the user.
+An AFK second opinion for a marked lane picks its kind with `kind.sh --scenario second-opinion --lane L` (the lane's mark counts). Start it on the profile that `kind.sh` prints, with the same steps as the engine:
+
+1. Set the verify file: `HERDR_GRAPH_VERIFY_FILE=<git common dir>/herdr-graph/protected/verify/<agent name>.json`. Make the folder with mode 700 when it is missing, and remove that file before `herdr tab create`: an old file of an earlier agent must never count.
+2. Run `herdr tab create --env` for each `ENV` line, `HERDR_GRAPH_PROFILE=<the PROFILE kind.sh printed>` and `HERDR_GRAPH_VERIFY_FILE`, then start the agent.
+3. Wait for the file: `scripts/wait.sh --timeout 30 --file <that file>`.
+4. Give the agent the question only when the file holds `"result": "VERIFIED"` and `"profile": "<the PROFILE kind.sh printed>"`. Any other result, another profile or no file: stop the agent, and the decision waits for the user.
+
+`NO ALLOWED PROFILE`: no second opinion, and the decision waits for the user.
 
 ## Phases
 
