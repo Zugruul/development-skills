@@ -168,7 +168,7 @@ EOF
 out="$(fd ensure --monitor mon 2>&1)"
 check "ensure restarts a feeder whose declaration changed" "RESTARTED rss pid" "$out"
 pid2="$(cut -d' ' -f1 "$FD_DIR/feeders/mon/rss.pid")"
-[ "$pid1" != "$pid2" ]; check_rc "a new process" 0 $?
+rc=0; [ "$pid1" != "$pid2" ] || rc=1; check_rc "a new process" 0 "$rc"
 out="$(fd ensure --monitor mon 2>&1)"
 check_eq "ensure is quiet when every feeder runs" "" "$out"
 lane_done "$FD_DIR/mon.yaml"
@@ -221,7 +221,7 @@ yq -i 'del(.paused)' "$FD_DIR/mon.yaml"
 echo "== feeders: two starters at once =="
 fd stop --monitor mon >/dev/null 2>&1
 rm -f "$FD_DIR/feeders/mon/once.pid"
-for i in 1 2 3; do
+for _ in 1 2 3; do
     (cd "$FD_REPO" && exec env HERDR_GRAPH_FEEDER_MIN=1 setsid bash "$FD_SCRIPTS/feeder.sh" run --monitor mon --stream once --repo "$FD_REPO") </dev/null >/dev/null 2>&1 &
 done
 sleep 3
