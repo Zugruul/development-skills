@@ -938,7 +938,9 @@ dr_setup_marks() { # kind offer known: asks for the marked names; adds them to $
 
 # ---- guard: the tool guard of every session (rules 3, 4 and 5 of references/data-rules.md) ----
 
-# The hook input -> {kind, text, tool}: kind write, shell, web, mcp or other. OpenCode names its MCP
+# The hook input -> {kind, text, tool, paths}: kind write, shell, web, mcp or other; paths, the files a
+# write tool names (file_path, filePath, path, notebook_path, and a patch's Add File, Update File,
+# Delete File and Move to lines). OpenCode names its MCP
 # tools <server>_<tool>: any tool not in its own list counts as MCP there.
 DR_GUARD_CLASSIFY_JQ='
 (.tool_name // .tool // "") as $t | (.tool_input // .args // {}) as $i | ($t | ascii_downcase) as $l
@@ -950,7 +952,9 @@ DR_GUARD_CLASSIFY_JQ='
           elif $client == "opencode" and ($l | test("^(read|glob|grep|list|todowrite|todoread|task|question|skill|lsp|invalid|multiedit|codesearch)$") | not) then "mcp"
           else "other" end),
    text: (if ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$"))
-          then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end)}'
+          then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end),
+   paths: ([$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings]
+           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?) *$"; "g") | .captures[1].string])}'
 
 dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
     printf 'DENIED by data rules: %s\n' "$1" >&2
@@ -966,8 +970,28 @@ dr_session_covers() { # the tags the session's verified profile covers, as JSON 
     jq -c --arg p "$p" '[.profiles[] | select(.name == $p and .allowed) | .may_handle[]]' <<<"$1"
 }
 
+dr_resolve() { # path -> the path with each link followed, in a real folder (old macOS has no readlink -f)
+    local p="$1" n=0 l d
+    while [ -L "$p" ] && [ "$n" -lt 40 ]; do
+        l="$(readlink "$p")" || return 1
+        case "$l" in /*) p="$l" ;; *) p="$(dirname "$p")/$l" ;; esac
+        n=$((n + 1))
+    done
+    # a folder that does not exist yet keeps the path as written
+    d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || d="$(dirname "$p")"
+    printf '%s/%s\n' "$d" "${p##*/}"
+}
+dr_is_rule_file() { # path -> 0 when it is the rule file: by its name, also after its links, or its real path
+    local p="$1" a
+    case "$p" in "~/"*) p="$HOME/${p#"~/"}" ;; esac
+    case "${p##*/}" in data-rules.yaml) return 0 ;; esac
+    a="$(dr_resolve "$p")" || return 1
+    case "${a##*/}" in data-rules.yaml) return 0 ;; esac
+    [ "$a" = "$(dr_resolve "$(dr_file)")" ]
+}
+
 cmd_guard() {
-    local client=claude in c kind text tool j covers verdict who
+    local client=claude in c kind text tool j covers verdict who p msg
     while [ $# -gt 0 ]; do
         case "$1" in
             --client) need_value "$1" $#; client="$2"; shift 2 ;;
@@ -980,10 +1004,17 @@ cmd_guard() {
     kind="$(jq -r '.kind' <<<"$c")"
     [ "$kind" != other ] || exit 0
     text="$(jq -r '.text' <<<"$c")" tool="$(jq -r '.tool' <<<"$c")"
-    # rule 5: no session writes the rule file; setup is the user's, in a terminal
-    case "$kind" in write | shell)
-        case "$text" in *data-rules.yaml*) dr_deny "this is a write to the data rules file. Only the user changes it, with data-rules.sh setup, mark or declare in a terminal." ;; esac ;;
-    esac
+    # rule 5: no session writes the rule file; setup is the user's, in a terminal. A write tool counts
+    # by the paths it writes (the file's name, or a path that resolves to the rule file), never by
+    # its text; a shell call counts by its text (also a read that names the file).
+    msg="this is a write to the data rules file. Only the user changes it, with data-rules.sh setup, mark or declare in a terminal."
+    if [ "$kind" = write ]; then
+        while IFS= read -r p; do
+            [ -z "$p" ] || ! dr_is_rule_file "$p" || dr_deny "$msg"
+        done < <(jq -r '.paths[]' <<<"$c")
+    elif [ "$kind" = shell ]; then
+        case "$text" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+    fi
     if [ "$kind" = shell ]; then
         if [[ "$text" =~ data-rules(\.sh)?[\"\']?[[:space:]]+setup ]]; then
             dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
