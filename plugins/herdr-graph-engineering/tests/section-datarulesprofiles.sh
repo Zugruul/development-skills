@@ -254,6 +254,7 @@ out="$(jq -cn --arg p "$VF" '{tool_name: "Bash", tool_input: {command: ("echo x 
 check_rc "guard: a shell call that names the verify file is denied" 2 "$rc"
 # the other spellings of the verify file: its variable, its folder, a new verify check
 gd0() { dp_env HERDR_GRAPH_PROFILE=claude-default bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1; }
+# shellcheck disable=SC1003  # a Windows path: the backslashes are literal text
 for cmd in 'echo x > "$HERDR_GRAPH_VERIFY_FILE"' 'cp /tmp/forged "${HERDR_GRAPH_VERIFY_FILE}"' 'cp /tmp/forged "${HERDR_GRAPH_VERIFY_FILE%/*}/"' \
     'HERDR_GRAPH_PROFILE=p bash scripts/data-rules.sh verify --self' 'bash data-rules verify --self' \
     'mv /tmp/f /repo/.git/herdr-graph/protected/verify/' 'mv /tmp/f C:\repo\.git\herdr-graph\protected\verify\'; do
