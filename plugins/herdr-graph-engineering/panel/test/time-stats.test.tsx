@@ -10,7 +10,7 @@ import {laneKey} from '../src/model/derive.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText, type Line} from '../src/model/lines.js';
-import {hourlyBuckets, median, slowNode} from '../src/model/stats.js';
+import {hourlyBuckets, median, slowNode, statItems} from '../src/model/stats.js';
 import {overviewLine, statsLines} from '../src/model/stats-cells.js';
 import {timeLines} from '../src/model/time-lines.js';
 import type {GraphNode, Lane, ViewSnapshot} from '../src/model/types.js';
@@ -181,6 +181,15 @@ test('stats popup: the sparkline aligns lanes by their hour; a lane whose view i
   assert.match(t, /▒/, 'the newest hour of the older lane is unknown');
   const stale = snapOf([entry('a')], '2026-06-15T16:10:00Z');
   assert.match(text(statsLines({...stale, writtenAt: NOW}, 80)), /as of 14:30/);
+});
+
+test('the hourly runs item is data: it carries the bucket counts, and its value holds no sparkline glyph', () => {
+  const older = {...WIN, hour_start: WIN.hour_start - 3600, day_start: WIN.day_start};
+  const snap = snapOf([entry('a'), entry('b', {stats_window: older, runs_hourly: Array(12).fill(1)})]);
+  const it = statItems(snap).find((i) => i.label === 'node runs started an hour, last 12 h');
+  assert.deepEqual(it?.counts, hourlyBuckets(snap.lanes)?.counts);
+  assert.doesNotMatch(it?.value ?? '', /[▁▂▃▄▅▆▇█▒]/);
+  assert.match(text(statsLines(snap, 80)), /[▁▂▃▄▅▆▇█]+▒ \d+/, 'the cells draw the sparkline before the total');
 });
 
 test('stats popup: views on both sides of a 30-minute clock change: a bucket that straddles two hours with runs leaves both hours unknown, never a guess', () => {

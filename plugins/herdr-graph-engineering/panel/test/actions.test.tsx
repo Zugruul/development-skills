@@ -8,8 +8,8 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {buildRows} from '../src/model/rows.js';
-import {actionButtons, popupButtons} from '../src/model/targets.js';
-import {targetAt} from '../src/model/targets-cells.js';
+import {actionList, popupButtons} from '../src/model/targets.js';
+import {actionButtons, targetAt} from '../src/model/targets-cells.js';
 import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
@@ -34,6 +34,14 @@ test('buttons that apply, and only those: answer with a question, focus with a l
   assert.deepEqual(actionButtons(lane('sync-timeouts'), false, none, none).map((b) => b.text), ['[x move to closed]']);
   assert.deepEqual(actionButtons(lane('old-a'), false, none, none).map((b) => b.text), ['[o PR]', '[x move to closed]']);
   assert.deepEqual(actionButtons(lane('dark-mode-tokens'), false, none, none).map((b) => b.text), []);
+});
+
+test('the action list is data in each form, with no width; the bar of the cells fits it to the columns', () => {
+  const texts = (form: 'long' | 'short' | 'tight'): string[] => actionList(lane('checkout-retry'), false, none, none, form).map((b) => b.text);
+  assert.deepEqual(texts('long'), ['[a answer]', '[f focus]', '[o PR]']);
+  assert.deepEqual(texts('short'), ['[a]', '[f]', '[o]']);
+  assert.deepEqual(texts('tight'), ['a', 'f', 'o']);
+  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 11).map((b) => b.text), ['[a]', '[f]', '[o]'], 'the short form fits 11 columns');
 });
 
 test('x reads as moving the lane to CLOSED, never as closing the detail; the rounds popup over it says Esc back', () => {
