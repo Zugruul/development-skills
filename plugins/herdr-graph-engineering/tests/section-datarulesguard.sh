@@ -69,6 +69,21 @@ done
 for c in "poetry run pytest" "doppler run -p proj -- make" "uv run --with x pytest -- -x"; do
     check "missing: $c passes" "rc=0" "$(guard "$(bash_call "$c")")"
 done
+# many "<wrapper> --" pairs: the parse stays linear in the words, well under the 20 s hook limit
+pairs=""; for _ in $(seq 40); do pairs+="nice -- "; done
+t0=$SECONDS; out="$(guard "$(bash_call "${pairs}sentry-cli info")")"; t1=$SECONDS
+check "missing: 40 nice -- pairs before a vendor command are denied" "rc=2" "$out"
+check "missing: 40 nice -- pairs take less than 5 s" "yes" "$([ $((t1 - t0)) -lt 5 ] && echo yes || echo "no ($((t1 - t0)) s)")"
+t0=$SECONDS
+# shellcheck disable=SC2016  # the $ is the text the guard reads, not expanded here
+out="$(guard "$(bash_call 'D=scripts/data-rul; '"$pairs"'script -qec "bash ${D}es.sh setup" /dev/null')")"; t1=$SECONDS
+check "40 nice -- pairs before a pty wrapper with a split name are denied" "rc=2" "$out"
+check "40 nice -- pairs before a pty wrapper take less than 5 s" "yes" "$([ $((t1 - t0)) -lt 5 ] && echo yes || echo "no ($((t1 - t0)) s)")"
+# a parse that ends at the time limit is denied (fails closed): a timeout that always ends at its limit
+mkdir -p "$G_TMP/slowbin"
+printf '#!/bin/sh\nexit 124\n' >"$G_TMP/slowbin/timeout"; cp "$G_TMP/slowbin/timeout" "$G_TMP/slowbin/gtimeout"
+chmod +x "$G_TMP/slowbin/timeout" "$G_TMP/slowbin/gtimeout"
+check "missing: a parse that ends at the time limit is denied" "rc=2" "$(guard "$(bash_call "git status")" PATH="$G_TMP/slowbin:$PATH")"
 check "missing: a Codex shell array with /bin/zsh is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/zsh","-lc","sentry-cli info"]}')")"
 check "missing: a Codex shell array with /bin/bash is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/bash","-lc","jira issue list"]}')")"
 check "missing: /usr/bin/env git status passes" "rc=0" "$(guard "$(bash_call "/usr/bin/env git status")")"
