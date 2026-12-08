@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.110.7 — 2026-12-08
+
+- fix(herdr-graph-engineering): the engine loop hands over only to an installed Herdr copy, never a development checkout (#880) (`b8391225`)
+
 ### v0.110.6 — 2026-12-08
 
 - fix(herdr-graph-engineering): the orchestrator resumes after an automatic /reload-plugins (#878) (`85884b8b`)
