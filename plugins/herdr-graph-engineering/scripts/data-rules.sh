@@ -1044,14 +1044,25 @@ dr_resolve() { # path -> the path with each link followed, in a real folder (old
     printf '%s/%s\n' "$d" "${p##*/}"
 }
 dr_lower() { printf '%s\n' "$1" | tr '[:upper:]' '[:lower:]'; }
+# path -> its file name in lower case, in the form Win32 opens: no trailing dots or spaces, no ::$DATA
+dr_base() {
+    local n
+    n="$(dr_lower "${1##*/}")"
+    n="${n%::\$data}"
+    while [[ "$n" == *[.\ ] ]]; do n="${n%?}"; done
+    printf '%s\n' "$n"
+}
 # path -> 0 when it is the rule file: by its name, also after its links, or its real path. In any
-# case: on a disk that ignores case (macOS, Windows drives) DATA-RULES.yaml is the rule file.
+# case: on a disk that ignores case (macOS, Windows drives) DATA-RULES.yaml is the rule file. A
+# Windows path (C:\Users\me\...) counts with its backslashes read as /.
 dr_is_rule_file() {
     local p="$1" a
+    p="${p//\\//}"
+    if command -v cygpath >/dev/null 2>&1; then p="$(cygpath -u "$p" 2>/dev/null || printf '%s' "$p")"; fi
     case "$p" in \~/*) p="$HOME/${p#\~/}" ;; esac
-    case "$(dr_lower "${p##*/}")" in data-rules.yaml) return 0 ;; esac
+    case "$(dr_base "$p")" in data-rules.yaml) return 0 ;; esac
     a="$(dr_resolve "$p")" || return 1
-    case "$(dr_lower "${a##*/}")" in data-rules.yaml) return 0 ;; esac
+    case "$(dr_base "$a")" in data-rules.yaml) return 0 ;; esac
     [ "$(dr_lower "$a")" = "$(dr_lower "$(dr_resolve "$(dr_file)")")" ]
 }
 
