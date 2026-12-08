@@ -149,6 +149,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Start or stop a monitor's stream feeders | `bash scripts/feeder.sh start\|stop --monitor <lane>` |
 | Feed work from a source as ongoing work runs out (an ingest lane) | `bash scripts/ingest.sh new --source <slug> --scope <scope> --command <adapter> --gate <approved gate>` ([Ingest lanes](references/ingest.md)) |
 | See an ingest lane's buffer, or start, skip, stop or close | `bash scripts/ingest.sh status\|items\|start\|skip\|stop\|close --lane <lane>`, or `/herdr-graph-engineering:ingest` |
+| See this computer's data rules (PHI, PII, BAA) and the agent profiles found on it | `bash scripts/data-rules.sh status`, `bash scripts/data-rules.sh profiles --detect` ([Data rules](references/data-rules.md)) |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 
