@@ -34,6 +34,10 @@
 #       the dialog, in a terminal only (NOT A TERMINAL, 6 elsewhere): the answer no, confirmed by
 #       typing none; or yes: the allowed profiles and their tags, confirmed by a typed line, then the
 #       marked sources and vendors
+#   data-rules.sh setup --none --words W
+#       the answer none from a chat, with the user's words (recorded via chat, never under AFK): no
+#       profile may handle a tag; marks and confirmed declarations are kept. --words without --none
+#       is refused (WEAKENING, 6): a setup that lets a profile handle protected data is terminal only
 #   data-rules.sh mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W]
 #       adds a mark (stricter), or removes one (weakening: the typed line in a terminal)
 #   data-rules.sh declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W]
@@ -78,7 +82,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -911,20 +915,57 @@ dr_print_list() {
     jq -r 'to_entries[] | "  \(.key + 1)  \(.value.name)  \(.value.label)"' <<<"$DR_LIST"
 }
 
-cmd_setup() {
-    local base kept st new line tags picks n ok i w names others marks
-    case "${1:-}" in
-        '') ;;
-        --words) printf 'NOT A TERMINAL: setup runs only in a terminal, where the typed text goes to the script with no model between. A chat can only make the rules stricter: data-rules.sh mark or declare with --words. Nothing is saved.\n'; exit 6 ;;
-        *) usage "$USAGE" ;;
+dr_setup_base() { # dr_load first: what new rules keep: marks (they only add), profiles, the orchestrator
+    # mode; declarations only from confirmed rules (a hand-added one is not confirmed by the setup)
+    jq -c --arg st "$DR_STATE" '(. // {}) | {version: 1, orchestrator: (.orchestrator // "blind"), profiles: (.profiles // {}), marks: (.marks // {})}
+        + (if $st == "none" or $st == "protected" then {declared: (.declared // {})} else {} end)' <<<"$DR_DOC"
+}
+
+# setup --none --words W: the answer none from a chat (the strictest rules: no profile may handle a
+# tag), with the user's words, recorded via chat; never under AFK. Over confirmed rules it keeps
+# every mark and declaration: a change that drops one is refused.
+dr_setup_none() {
+    local words="$1" new lost
+    [ -n "$words" ] || { printf 'NO WORDS: the chat setup needs --words with the user'"'"'s own answer (none). Nothing is saved.\n'; exit 6; }
+    ! dr_afk_on || { printf 'AFK: a change of the data rules through the chat waits for the user; AFK is on. Nothing is saved.\n'; exit 6; }
+    dr_load
+    case "$DR_STATE" in none | protected) ;; *)
+        [ "$(jq -r '[(. // {}).declared // {} | .[]? | objects | keys[]] | length' <<<"$DR_DOC" 2>/dev/null)" = 0 ] \
+            || printf 'The declarations of the file are not confirmed, so they are not kept: declare them again.\n' ;;
     esac
-    dr_tty || { printf 'NOT A TERMINAL: setup runs only in a terminal (a Herdr popup pane or your own terminal): bash %s/data-rules.sh setup. Nothing is saved.\n' "$HERE"; exit 6; }
+    new="$(dr_setup_base | jq -c '.answer = "none" | .profiles |= map_values(.may_handle = [])')" || die "could not read the rules" 1
+    case "$DR_STATE" in none | protected)
+        # a change of answer to none is stricter; any other weakening change (a mark or a declaration lost) is not
+        lost="$(dr_weak_list "$new" | grep -v '^answer ')" || true
+        if [ -n "$lost" ]; then
+            printf '%s\n' "$lost" | sed 's/^/WEAKENING /'
+            printf 'The chat setup may not drop a mark or a declaration. Nothing is saved.\n'
+            exit 6
+        fi ;;
+    esac
+    dr_write "$new" chat "$words"
+    printf 'Saved. Data rules: none.\n'
+}
+
+cmd_setup() {
+    local base kept st new line tags picks n ok i w names others marks none=0 words="" wset=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --none) none=1; shift ;;
+            --words) need_value "$1" $#; words="$2"; wset=1; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    if [ "$none" = 1 ]; then dr_setup_none "$words"; return 0; fi
+    if [ "$wset" = 1 ]; then
+        printf 'WEAKENING a setup from a chat that may let a profile handle protected data\n'
+        printf 'A chat answers the setup only with none: data-rules.sh setup --none --words W. A setup that lets any profile handle protected data runs only in a terminal: bash %s/data-rules.sh setup. Nothing is saved.\n' "$HERE"
+        exit 6
+    fi
+    dr_tty || { printf 'NOT A TERMINAL: setup runs only in a terminal (a Herdr popup pane or your own terminal): bash %s/data-rules.sh setup. The answer none may come from a chat: setup --none --words W. Nothing is saved.\n' "$HERE"; exit 6; }
     dr_load
     st="$DR_STATE"
-    # what the new rules keep: marks (they only add), profiles, the orchestrator mode; declarations
-    # only from confirmed rules (a hand-added one is not confirmed by this dialog)
-    base="$(jq -c --arg st "$st" '(. // {}) | {version: 1, orchestrator: (.orchestrator // "blind"), profiles: (.profiles // {}), marks: (.marks // {})}
-        + (if $st == "none" or $st == "protected" then {declared: (.declared // {})} else {} end)' <<<"$DR_DOC")"
+    base="$(dr_setup_base)"
     kept="$(jq -r 'if (.declared // {} | [.[]? | objects | keys[]] | length) > 0 then "kept" else "" end' <<<"$DR_DOC" 2>/dev/null)"
     printf 'Data rules for this computer.\nThis setting is for this computer only. It is not in any repository.\n'
     [ -z "$kept" ] || case "$st" in none | protected) ;; *) printf 'The declarations of the file are not confirmed, so they are not kept: declare them again.\n' ;; esac
@@ -1123,6 +1164,52 @@ dr_pty_call() {
     [ "$r" != false ]
 }
 
+# norm -> 0 when the call is the chat setup of the answer none: no variable, command substitution or
+# eval, and each part (split at | ; & and brackets) that holds the word setup runs data-rules with
+# setup, --none and --words after it. The pty rule runs before this.
+dr_chat_setup() {
+    local seg rest found=0 b='[^A-Za-z0-9_-]' s='(^|[[:space:]])' e='([[:space:]]|$)'
+    local dr='(^|[^A-Za-z0-9_.-])data-rules(\.sh)?($|[^A-Za-z0-9_.-])'
+    case "$1" in *'$'* | *'`'*) return 1 ;; esac
+    ! [[ "$1" =~ (^|$b)eval($|$b) ]] || return 1
+    # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
+    while IFS= read -r seg; do
+        [[ "$seg" =~ (^|$b)setup($|$b) ]] || continue
+        [[ "$seg" =~ $dr ]] || return 1
+        rest="${seg#*data-rules}"
+        [[ "$rest" =~ ${s}setup$e ]] && [[ "$rest" =~ ${s}--none$e ]] && [[ "$rest" =~ ${s}--words$e ]] || return 1
+        found=1
+    done < <(printf '%s\n' "$1" | tr '|;&(){}' '\n\n\n\n\n\n\n')
+    [ "$found" = 1 ]
+}
+
+# text -> the text without the bodies of quoted heredocs (<<'D' or <<"D": no expansion) that a line
+# of its own, cat >FILE, cat >>FILE or tee [-a] FILE, writes to a file: that body is text, not a call.
+# A heredoc with no end line, or any other heredoc, stays as it is.
+dr_strip_heredocs() {
+    local line out="" d="" f='[A-Za-z0-9_./~+@%:,=-]+' h r1 r2 r3 x
+    h="<<-?[[:space:]]*('[A-Za-z_][A-Za-z0-9_]*'|\"[A-Za-z_][A-Za-z0-9_]*\")"
+    r1="^[[:space:]]*cat[[:space:]]*>>?[[:space:]]*${f}[[:space:]]*${h}[[:space:]]*\$"
+    r2="^[[:space:]]*cat[[:space:]]*${h}[[:space:]]*>>?[[:space:]]*${f}[[:space:]]*\$"
+    r3="^[[:space:]]*tee[[:space:]]+(-a[[:space:]]+)?${f}[[:space:]]*${h}[[:space:]]*(>[[:space:]]*/dev/null[[:space:]]*)?\$"
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ -n "$d" ]; then
+            x="$line"
+            while [[ "$x" == $'\t'* ]]; do x="${x#?}"; done
+            [ "$x" != "$d" ] || { d=""; out="$out$line"$'\n'; }
+            continue
+        fi
+        out="$out$line"$'\n'
+        if [[ "$line" =~ $r1 ]] || [[ "$line" =~ $r2 ]] || [[ "$line" =~ $r3 ]]; then
+            d="${line#*<<}" d="${d#-}"
+            while [[ "$d" == [[:space:]]* ]]; do d="${d#?}"; done
+            d="${d#?}" d="${d%%[\'\"]*}"
+        fi
+    done <<<"$1"
+    # no end line: the body may be a call after all
+    if [ -n "$d" ]; then printf '%s' "$1"; else printf '%s' "${out%$'\n'}"; fi
+}
+
 dr_guard_writes() {
     local norm seg rest seen=0 b='[^A-Za-z0-9_-]'
     local dr='(^|[^A-Za-z0-9_.-])data-rules(\.sh)?($|[^A-Za-z0-9_.-])'
@@ -1138,8 +1225,8 @@ dr_guard_writes() {
     if [[ "$norm" =~ (^|$b)(script|expect|unbuffer|empty|zpty|socat|pty|openpty|forkpty|ptyprocess|pexpect)($|$b) ]]; then
         dr_deny "data-rules.sh under a pty wrapper may not run: a pty looks like the user's terminal, and only the user types the confirmation."
     fi
-    if [[ "$norm" =~ data-rules(\.sh)?([^A-Za-z0-9_.-]|[^A-Za-z0-9_.-].*$b)setup($|$b) ]]; then
-        dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent."
+    if [[ "$norm" =~ data-rules(\.sh)?([^A-Za-z0-9_.-]|[^A-Za-z0-9_.-].*$b)setup($|$b) ]] && ! dr_chat_setup "$norm"; then
+        dr_deny "the setup of the data rules runs in the user's own terminal, never through an agent. Only the answer none may come from the chat: data-rules.sh setup --none --words \"<the user's words>\"."
     fi
     # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
     while IFS= read -r seg; do
@@ -1153,7 +1240,7 @@ dr_guard_writes() {
 }
 
 cmd_guard() {
-    local client=claude in c kind text tool j covers verdict who p msg
+    local client=claude in c kind text tool j covers verdict who p msg r5
     while [ $# -gt 0 ]; do
         case "$1" in
             --client) need_value "$1" $#; client="$2"; shift 2 ;;
@@ -1178,10 +1265,14 @@ cmd_guard() {
             [ -z "$p" ] || [ -z "$vf" ] || [ "$(dr_lower "$(dr_resolve "$p")")" != "$(dr_lower "$(dr_resolve "$vf")")" ] || dr_deny "$vmsg"
         done < <(jq -r '.paths[]' <<<"$c")
     elif [ "$kind" = shell ]; then
-        case "$(dr_lower "$text")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+        # rule 5 reads a quoted heredoc that cat or tee writes to a file as text; with a pty wrapper
+        # anywhere in the call it reads the whole call
+        r5="$(dr_strip_heredocs "$text")"
+        if [ "$r5" != "$text" ] && dr_pty_call "$(printf '%s' "$r5" | tr -d "'\"\\\\")"; then r5="$text"; fi
         [ -z "$vf" ] || case "$text" in *"$vf"* | *"${vf##*/}"*) dr_deny "$vmsg" ;; esac
+        case "$(dr_lower "$r5")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+        dr_guard_writes "$r5"
     fi
-    [ "$kind" != shell ] || dr_guard_writes "$text"
     dr_load
     j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
     covers="$(dr_session_covers "$j")"
