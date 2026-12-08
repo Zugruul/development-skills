@@ -2156,8 +2156,17 @@ loop_lock() {
 # hands over. Equal versions keep the running loop. A copy in a linked git worktree (a lane's
 # checkout: its .git is a file that names a worktrees folder) is never recorded or chosen: its
 # branch may hold a bumped version or code not merged yet (copy_linked). Only an installed copy and
-# the primary checkout count.
+# the primary checkout count. An installed Herdr copy (copy_installed) always wins over every other
+# copy, whatever the versions: a branch switch or an edit in a development checkout must never change
+# the running loop's code (F30). The others count only when no installed Herdr copy is known.
 LOOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
+
+# copy_installed DIR: 0 when DIR is in Herdr's own plugin folder (where `herdr plugin list --json`
+# puts each managed_path), so a copy Herdr installed and updates, not a development checkout
+copy_installed() {
+    case "$1" in "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/"*) return 0 ;; esac
+    return 1
+}
 
 # copy_linked DIR: 0 when DIR is inside a linked git worktree: the nearest .git above it is a file
 # whose gitdir names a worktrees folder (builtins only; a submodule's .git file names modules)
@@ -2194,10 +2203,11 @@ copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/de
 # loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
 # (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
 # (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
+# An installed Herdr copy (copy_installed) wins over any other copy, also an older one or a tie.
 # A copy in a linked worktree (copy_linked) and a copy without engine.sh do not count; with none
 # left, it prints nothing. Missing copies are dropped from `copies`.
 loop_newest() {
-    local best="" bestv="" c n v seen=$'\n' gone=0
+    local best="" bestv="" inst="" instv="" c n v seen=$'\n' gone=0
     while IFS= read -r c; do
         [ -n "$c" ] || continue
         if [ ! -f "$c/engine.sh" ]; then gone=1; continue; fi
@@ -2209,7 +2219,9 @@ loop_newest() {
             [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
             v="$(copy_version "$c")"
             [ -n "$v" ] || continue
-            if [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
+            if copy_installed "$c"; then
+                if [ -z "$inst" ] || version_gt "$v" "$instv"; then inst="$c" instv="$v"; fi
+            elif [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
         done
     done < <(printf '%s\n' "$@" "$HERE"; cat "$LOOP_STATE_DIR/copies" 2>/dev/null)
     if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
@@ -2217,6 +2229,7 @@ loop_newest() {
             mv "$LOOP_STATE_DIR/copies.$$" "$LOOP_STATE_DIR/copies" 2>/dev/null
         rm -f "$LOOP_STATE_DIR/copies.$$"
     fi
+    [ -z "$inst" ] || best="$inst"
     printf '%s' "$best"
     [ -z "$best" ] || printf '\n'
 }
@@ -2296,6 +2309,11 @@ loop_owner_ok() {
         LOOP_HANDOVER="$t"
         return 1
     fi
+    if [ -n "$t" ] && [ "$t" != "$HERE" ] && copy_installed "$t" && ! copy_installed "$HERE"; then
+        loop_log "it runs from a copy Herdr did not install ($HERE); hand over to $t"
+        LOOP_HANDOVER="$t"
+        return 1
+    fi
     if [ -n "$t" ] && [ "$t" != "$HERE" ] && version_gt "$(copy_version "$t")" "$LOOP_V"; then
         loop_log "a newer copy is known ($t, version $(copy_version "$t")); hand over"
         LOOP_HANDOVER="$t"
@@ -2315,6 +2333,8 @@ loop_handover_ask() {
         printf "%s\n" "$HERE" >"$LOOP_STATE_DIR/loop.restart" 2>/dev/null
         return 0
     fi
+    # a copy Herdr did not install never asks a loop of an installed Herdr copy to hand over (F30)
+    if [ -n "$code" ] && copy_installed "$code" && ! copy_installed "$HERE"; then return 0; fi
     { read -r lv <"$LOOP_STATE_DIR/loop.version"; } 2>/dev/null
     [ -n "$lv" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] || return 0
     mine="$(copy_version "$HERE")"
@@ -2455,7 +2475,7 @@ loop() {
             code=""
             { read -r code <"$LOOP_STATE/loop.code"; } 2>/dev/null
             tv="$(copy_version "$target")"
-            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { copy_linked "$code" && ! copy_linked "$target"; } || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
+            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { copy_linked "$code" && ! copy_linked "$target"; } || { copy_installed "$target" && ! copy_installed "$code"; } || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
                 printf '%s\n' "$target" >"$LOOP_STATE/loop.restart"
                 echo "LOOP RUNNING ${p:-?}: asked it to hand over to $target (version $tv)"
                 return 0
