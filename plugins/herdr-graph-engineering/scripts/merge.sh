@@ -312,13 +312,13 @@ bump_checkout() {
     bwt="$wt"
     [ -n "$wt_broken" ] || return 0
     if [ -z "$tmp_wt" ]; then
-        mkdir -p "${TMPDIR:-/tmp}/herdr-graph" && tmp_wt="$(mktemp -d "${TMPDIR:-/tmp}/herdr-graph/merge-bump.XXXXXX")" ||
-            no "the lane's checkout $wt is broken and no temporary folder could be made for the bump" "tell the user"
+        { mkdir -p "${TMPDIR:-/tmp}/herdr-graph" && tmp_wt="$(mktemp -d "${TMPDIR:-/tmp}/herdr-graph/merge-bump.XXXXXX")"; } ||
+            no "the lane's checkout of $branch is broken and no temporary folder could be made for the bump" "tell the user"
         trap tmp_wt_remove EXIT
         # bump-at-merge.sh needs a branch: a temporary one, deleted with the worktree
         tmp_br="herdr-graph-merge-bump/${tmp_wt##*.}"
         git -C "$repo" worktree add -q -b "$tmp_br" "$tmp_wt" "$head" >/dev/null 2>&1 ||
-            no "the lane's checkout $wt is broken and a temporary worktree of $branch could not be made" "tell the user"
+            no "the lane's checkout of $branch is broken and a temporary worktree of it could not be made" "tell the user"
     fi
     bwt="$tmp_wt"
 }
