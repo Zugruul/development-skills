@@ -130,7 +130,7 @@ data-rules.sh hash --read TEXT
 | `profiles` | the profiles of the file, one `PROFILE` line each, in the words of `status` | 0, or 3 when the file is missing or invalid |
 | `profiles --detect` | the agent profiles found on this computer (next section) | 0 |
 | `check --profile P --tags T` | `ALLOWED P: ...` or `DENIED P: <reason>`. `T` is a list of `phi`, `pii`, `baa`, or `none` | 0 allowed, 6 denied, 2 for an unknown tag or a list that gives no tag (for example `,`) |
-| `check --source NAME` | `MARK source NAME <tags or none>`. A name adds the marks of every name it is under: `a/b/c` adds the marks of `a` and `a/b` | 0, or 2 when `NAME` is not lower-case letters, digits and `. _ / -` (the form of the file's names) |
+| `check --source NAME` | `MARK source NAME <tags or none>`. A name adds the marks of every name it is under: `a/b/c` adds the marks of `a` and `a/b` | 0, or 2 when `NAME` is not lower-case letters, digits and `. _ -`, in parts split by `/`, each part starting with a letter or digit (the form of the file's names) |
 | `check --vendor NAME` | `MARK vendor NAME <tags or none>`. A name adds the marks of every name it is under, as for `--source` | 0, or 2 for a bad `NAME`, as for `--source` |
 | `check --declared KIND --key K --read TEXT` | `DECLARED ...` or `UNDECLARED SOURCE/PROBE/RELEASE K: <reason>` | 0 declared, 6 undeclared |
 | `hash --read TEXT` | the hex SHA-256 of `TEXT`. `hash` with no `--read` is a usage error: no command prints the file hash | 0, or 2 with no `--read` |

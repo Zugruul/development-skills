@@ -74,7 +74,7 @@ DR_VALIDATE_JQ='
 def tagsok($w): if type != "array" then "\($w): the tags are a list"
     else .[] | select((type != "string") or ((. as $t | $tags | index($t)) == null)) | "\($w): unknown tag \(.)" end;
 def textlist($w): if type != "array" or any(.[]; type != "string") then "\($w) is a list of text" else empty end;
-def namesok($w): keys[] | select(test("^[a-z0-9][a-z0-9._/-]*$") | not) | "\($w) name \(.) is not lower-case letters, digits and . _ / -";
+def namesok($w): keys[] | select(test("^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$") | not) | "\($w) name \(.) is not lower-case letters, digits and . _ - in parts split by /, each part starting with a letter or digit";
 if type != "object" then "the file is not a map of keys"
 elif .version != 1 then "unknown version \(.version)"
 else
@@ -276,10 +276,10 @@ cmd_check() {
     fi
     if [ "$modes" = " source " ] || [ "$modes" = " vendor " ]; then
         # a name not in the form of the file's names would get no mark: the open answer, so a usage error
-        local n re='^[a-z0-9][a-z0-9._/-]*$'
+        local n re='^[a-z0-9][a-z0-9._-]*(/[a-z0-9][a-z0-9._-]*)*$'
         local kind=source
         n="$source"; [ "$modes" = " source " ] || { kind=vendor n="$vendor"; }
-        [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ / -)"
+        [[ "$n" =~ $re ]] || usage "$USAGE (the name '$n' is not lower-case letters, digits and . _ - in parts split by /, each part starting with a letter or digit)"
         # a name adds the marks of every name it is under: for a/b/c, the marks of a, a/b and a/b/c
         jq -r --arg k "$kind" --arg n "$n" --argjson tags "$DR_TAGS" '(.marks[$k + "s"]) as $m
             | ($n | split("/")) as $p

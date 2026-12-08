@@ -94,6 +94,10 @@ printf 'version: 1\nanswer: protected\nprofiles:\n  p: {kind: claude, env: {}, v
 out="$(dr status)"
 check "an unknown tag: missing" "STATE missing" "$out"
 check "the reason names the tag" "unknown tag pci" "$out"
+printf 'version: 1\nanswer: none\nmarks:\n  sources: {jira//acme: [phi]}\n' >"$DR_FILE"
+out="$(dr status)"
+check "a mark name with an empty part: missing" "STATE missing" "$out"
+check "the reason names the bad name" "name jira//acme is not" "$out"
 
 echo "-- state protected"
 cat >"$DR_FILE" <<'EOF'
@@ -332,6 +336,12 @@ check_absent "a tag list with no tag is not ALLOWED" "ALLOWED" "$out"
 out="$(dr check --profile p --tags ' ')"; rc=$?
 check_rc "a tag list of a space: usage, exit 2" 2 "$rc"
 check_rc "a source instance name still checks" 0 "$(dr check --source jira/acme >/dev/null; echo $?)"
+for args in "--source jira//acme" "--source jira/./acme" "--vendor datadog/../x" "--source jira/acme/"; do
+    # shellcheck disable=SC2086  # the words of one test case
+    out="$(dr check $args)"; rc=$?
+    check_rc "check $args: an empty, . or .. part: usage, exit 2" 2 "$rc"
+    check_absent "check $args: no MARK line" "MARK" "$out"
+done
 for args in "--source acme --vendor datadog" "--profile p --tags none --vendor datadog" "--profile p --tags phi --tags none" \
     "--vendor datadog --vendor acme" "--source acme --key k" "--source acme --source b" "--declared sources --key k --key j --read x" \
     "--declared sources --key k --read x --source acme" "--profile p --tags none --read x"; do
