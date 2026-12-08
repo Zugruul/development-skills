@@ -87,7 +87,7 @@ echo "== e2e: investigate and plan: report, done, the user closes them =="
 for p in investigate plan; do
     xe lane new --repo "$X_REPO" --lane "e-$p" --pattern "$p" --idea x >/dev/null
     for node in $(xl "e-$p" '.graph | keys | .[]'); do xdone "e-$p" "$node"; done
-    seen="$(xrun "e-$p")"
+    xrun "e-$p" >/dev/null
     # a report-only lane with no pull request (investigate, plan) never closes by itself (#751)
     check "$p: done, stays done under auto-close" "done" "$(xl "e-$p" .state)"
 done
