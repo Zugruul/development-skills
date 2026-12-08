@@ -351,7 +351,7 @@ cmd_check() {
                 | if ($why | length) == 0 then "REACH ALLOWED \($r): it reads no outside system"
                   else "REACH DENIED \($r): the data rules are not set (state \($s.state)) and \($why | unique | join("; ")). Set the data rules first: /herdr-graph-engineering:data-rules" end
               end' |
-            { IFS= read -r line; printf '%s\n' "$line"; case "$line" in "REACH ALLOWED"*) exit 0 ;; *) exit 6 ;; esac; }
+            { IFS= read -r line; printf '%s\n' "$line"; case "$line" in "REACH ALLOWED"*) ;; *) (exit 6) ;; esac; }
         return
     fi
     if [ "$modes" = " profile " ]; then
@@ -621,7 +621,7 @@ dr_afk_on() { # 0 when AFK is on in any session of this user
 dr_write() { # new-JSON via words: writes the rule file, confirmed with the content hash; mode 600
     local doc="$1" f dir tmp h want
     f="$(dr_file)" dir="${f%/*}"
-    mkdir -p "$dir" && chmod 700 "$dir" || die "could not make $(dr_tilde "$dir")" 1
+    if ! mkdir -p "$dir" || ! chmod 700 "$dir"; then die "could not make $(dr_tilde "$dir")" 1; fi
     doc="$(jq -c 'del(.confirmed) | .version = 1' <<<"$doc")"
     h="$(dr_content_hash "$doc")"
     doc="$(jq -c --arg at "$(now)" --arg via "$2" --arg w "$3" --arg h "$h" \

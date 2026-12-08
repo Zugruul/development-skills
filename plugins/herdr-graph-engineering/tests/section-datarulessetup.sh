@@ -80,7 +80,9 @@ else
     check "answer no asks for the word none" "To confirm, type: none" "$out"
     check "answer no, typed none: saved" "Saved. Data rules: none." "$out"
     check_eq "the state is none" "none" "$(ds_state)"
+    # shellcheck disable=SC2012  # ls -ln shows the mode the same way on Linux and macOS; stat does not
     check "the file is mode 600" "-rw-------" "$(ls -ln "$DS_FILE" | cut -c1-10)"
+    # shellcheck disable=SC2012
     check "the folder is mode 700" "drwx------" "$(ls -lnd "$(dirname "$DS_FILE")" | cut -c1-10)"
     check_eq "recorded via terminal" "terminal" "$(yq -r '.confirmed.via' "$DS_FILE")"
     check_eq "the typed word is recorded" "none" "$(yq -r '.confirmed.words' "$DS_FILE")"
@@ -100,6 +102,7 @@ else
     check_eq "the state is protected" "protected" "$(ds_state)"
     check "the allowed profile may handle the tags" "ALLOWED claude-enterprise" "$(ds check --profile claude-enterprise --tags phi,pii,baa)"
     check "a profile not picked may handle nothing" "DENIED claude-default" "$(ds check --profile claude-default --tags baa)"
+    # shellcheck disable=SC2088  # the file keeps the ~ as text
     check_eq "the Claude folder profile selects its folder" '~/.claude-enterprise' "$(yq -r '.profiles["claude-enterprise"].env.CLAUDE_CONFIG_DIR' "$DS_FILE")"
     check_eq "the Claude profile verifies its org" "org-ent" "$(yq -r '.profiles["claude-enterprise"].verify.org_id' "$DS_FILE")"
     check_eq "the normal login has no CLAUDE_CONFIG_DIR" "{}" "$(yq -o=json -I0 '.profiles["claude-default"].env' "$DS_FILE")"
