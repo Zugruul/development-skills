@@ -249,4 +249,18 @@ if command -v node >/dev/null 2>&1; then
 else
     echo "skip opencode plugin load: node is not installed"
 fi
+
+echo "-- the docs of phase 3"
+REF="$(cat "$PLUGIN/references/data-rules.md")"
+check "reference: a section on agent profiles at start" "## Agent profiles at start" "$REF"
+check "reference: kind.sh --data" "kind.sh --data" "$REF"
+check "reference: the commands list pick" "data-rules.sh pick --kind" "$REF"
+check "reference: the commands list verify --self" "data-rules.sh verify --self" "$REF"
+check "reference: the verify wait and its setting" "HERDR_GRAPH_VERIFY_WAIT" "$REF"
+check "reference: a lane's mark" "lane.sh mark" "$REF"
+check "reference: the NEEDS YOU items" "Profile not verified" "$REF"
+check "reference: phase 3 is this release" "3. **Profiles at agent start.** This release" "$REF"
+check "settings skill: a second opinion of a marked lane runs on an allowed profile" "PROFILE" "$(grep -i 'second opinion' "$PLUGIN/skills/settings/SKILL.md" | grep -i 'data rules')"
+check "README: the verify hook for the three clients" "verify --self" "$(sed -n '/^## Clients/,/^## Start/p' "$PLUGIN/README.md")"
+check "data-rules skill: mark a lane" "lane.sh\" mark" "$(cat "$PLUGIN/skills/data-rules/SKILL.md")"
 rm -rf "${DP_TMP:?}"
