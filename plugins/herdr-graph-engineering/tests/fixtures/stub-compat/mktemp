@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# mktemp -- for the test suite only: run-tests.sh puts it on PATH when the system's mktemp gives a
+# path through a link (macOS: /var/folders/... is a link into /private/var, and mktemp takes its
+# folder from the system, not from TMPDIR). It runs the real mktemp (HERDR_GRAPH_TEST_MKTEMP) and
+# prints each path resolved, as pwd -P and git print it, so a test's expected path is the one the
+# scripts print.
+set -u
+real="${HERDR_GRAPH_TEST_MKTEMP:-/usr/bin/mktemp}"
+out="$("$real" "$@")" || exit $?
+while IFS= read -r p; do
+    if [ -d "$p" ]; then p="$(cd "$p" && pwd -P)"
+    elif [ -d "$(dirname "$p")" ]; then p="$(cd "$(dirname "$p")" && pwd -P)/${p##*/}"; fi
+    printf '%s\n' "$p"
+done <<<"$out"

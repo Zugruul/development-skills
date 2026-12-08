@@ -23,8 +23,9 @@ rm -f "$TJ_CNT/run.$$"
 check "fake section ran" "ok" "ok"
 FAKE
 done
-# tj_run [VAR=VALUE ...] -- [ARGS]: the copy of the runner, with its own pool folder and no inherited job count
-tj_run() { env -u HERDR_GRAPH_TEST_JOBS TJ_CNT="$TJ_CNT" HERDR_GRAPH_TEST_POOL="$TJ_POOL" "$@"; }
+# tj_run [VAR=VALUE ...] -- [ARGS]: the copy of the runner, with its own pool folder, no inherited job
+# count and no load bound (the host's load would change the counts; part 6 tests the bound)
+tj_run() { env -u HERDR_GRAPH_TEST_JOBS HERDR_GRAPH_TEST_MAX_LOAD=0 TJ_CNT="$TJ_CNT" HERDR_GRAPH_TEST_POOL="$TJ_POOL" "$@"; }
 tj_max() { cat "$TJ_CNT"/seen.* 2>/dev/null | sort -n | tail -1; }
 tj_left() { [ -n "$(ls "$TJ_POOL" 2>/dev/null)" ] && ls "$TJ_POOL" || echo none; }
 # tj_wait [-gone] PATH: until PATH exists (with -gone: is gone), 30 s at most, polled every 0.1 s
@@ -138,7 +139,7 @@ out="$(tj_run HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LO
 check "HERDR_GRAPH_TEST_MAX_LOAD=0 turns the bound off" "3" "$(tj_max)"
 check_absent "and the run names no load bound" "load average is under" "$out"
 tj_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-out="$(tj_run bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
+out="$(tj_run env -u HERDR_GRAPH_TEST_MAX_LOAD bash "$TJ_P/tests/run-tests.sh" --jobs 1 fake1 2>&1)"
 check "the default bound is the CPU count" "load average is under $tj_cpus (HERDR_GRAPH_TEST_MAX_LOAD)" "$out"
 # the real load is readable here: /proc/loadavg (Linux) or sysctl vm.loadavg (macOS)
 check "the host's load average is read" "is a number" "$(env -u HERDR_GRAPH_TEST_LOADAVG bash "$PLUGIN/tests/run-tests.sh" --load 2>/dev/null | awk '/^[0-9]+(\.[0-9]+)?$/ { print "is a number"; exit } { print "no number: " $0; exit }')"
@@ -161,6 +162,14 @@ tj_s="$("$TJ_C/setsid" sh -c 'ps -o pgid= -p $$; echo $$' 2>/dev/null | tr -s ' 
 # shellcheck disable=SC2086  # two numbers, split on purpose
 check_eq "the setsid stand-in runs its command as a process group leader" "yes" "$(set -- $tj_s; [ -n "${2:-}" ] && [ "$1" = "$2" ] && echo yes || echo "no: $tj_s")"
 check_rc "and passes its exit code" 4 "$("$TJ_C/setsid" sh -c 'exit 4' >/dev/null 2>&1; echo $?)"
+# the mktemp stand-in (on PATH only where mktemp gives a path through a link) resolves the real one's
+tj_real="${HERDR_GRAPH_TEST_MKTEMP:-$(command -v mktemp)}"
+mkdir -p "$TJ_TMP/real" && ln -s "$TJ_TMP/real" "$TJ_TMP/link"
+printf '#!/bin/sh\nexec "%s" -d "%s/link/t.XXXXXX"\n' "$tj_real" "$TJ_TMP" >"$TJ_TMP/fake-mktemp"; chmod +x "$TJ_TMP/fake-mktemp"
+tj_d="$(HERDR_GRAPH_TEST_MKTEMP="$TJ_TMP/fake-mktemp" "$TJ_C/mktemp" -d)"
+check "the mktemp stand-in prints the folder's resolved path" "$(cd "$TJ_TMP/real" && pwd -P)/t." "$tj_d"
+check_eq "and the folder is made" "yes" "$([ -d "$tj_d" ] && echo yes || echo no)"
+check_rc "it passes a failure of the real mktemp" 1 "$(HERDR_GRAPH_TEST_MKTEMP=false "$TJ_C/mktemp" -d >/dev/null 2>&1; echo $?)"
 
 rm -rf "${TJ_TMP:?}"
 unset -f tj_run tj_max tj_left tj_wait
