@@ -141,6 +141,26 @@ check "it merges in one command" "MERGED nv" "$out"
 check "the bump is pushed first" "0.3.1" "$(git --git-dir="$H_TMP/origin.git" show fix/nv:plugins/demo/.claude-plugin/plugin.json | jq -r .version)"
 check "and the merge is pinned to the pushed head" "--match-head-commit $(git --git-dir="$H_TMP/origin.git" rev-parse fix/nv)" "$(cat "$H_TMP/gh.log")"
 
+echo "== hotfix: a broken lane checkout: head and versions from origin, the bump in a temporary worktree =="
+hlane bw 12 "" nobump
+hd session automerge on --repo "$H_REPO" --lane bw >/dev/null 2>&1
+hpr bw 12 false SUCCESS
+hd fill
+# git keeps only the record's gitdir file: ".git: gitfile does not point to a valid repository"
+BWR="$(git -C "$H_TMP/wt-bw" rev-parse --path-format=absolute --git-dir)"
+find "$BWR" -mindepth 1 -maxdepth 1 ! -name gitdir -exec rm -rf {} +
+check "the checkout is broken" "gitfile does not point to a valid repository" "$(git -C "$H_TMP/wt-bw" status 2>&1)"
+bwgit="$(cat "$H_TMP/wt-bw/.git")"
+out="$(GH_STUB_ORIGIN="$H_TMP/origin.git" HERDR_GRAPH_MERGE_POLL=0 TMPDIR="$H_TMP/tmp" hd merge run --repo "$H_REPO" --lane bw 2>&1)"
+check "it merges from origin/fix/bw" "MERGED bw" "$out"
+check "the bump is pushed to the branch" "0.3.1" "$(git --git-dir="$H_TMP/origin.git" show fix/bw:plugins/demo/.claude-plugin/plugin.json | jq -r .version)"
+check "the merge is pinned to the pushed head" "--match-head-commit $(git --git-dir="$H_TMP/origin.git" rev-parse fix/bw)" "$(cat "$H_TMP/gh.log")"
+check "the user's checkout is not touched" "$bwgit|0" "$(cat "$H_TMP/wt-bw/.git")|$(find "$BWR" -mindepth 1 -maxdepth 1 ! -name gitdir | wc -l | tr -d ' ')"
+check "the temporary worktree is gone" "0" "$(git -C "$H_REPO" worktree list --porcelain | grep -c merge-bump)"
+check_absent "and its temporary branch" "herdr-graph-merge-bump" "$(git -C "$H_REPO" branch --list)"
+check "and its folder" "0" "$(find "$H_TMP/tmp" -mindepth 2 -maxdepth 2 -name 'merge-bump.*' 2>/dev/null | wc -l | tr -d ' ')"
+rm -rf "${H_TMP:?}/wt-bw" "${BWR:?}"
+
 echo "== hotfix: a commit the lane never recorded is not merged =="
 hlane ur 11
 hd session automerge on --repo "$H_REPO" --lane ur >/dev/null 2>&1
