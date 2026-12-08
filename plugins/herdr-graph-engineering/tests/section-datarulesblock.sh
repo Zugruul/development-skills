@@ -31,6 +31,13 @@ for r in "cmd:/bin/bash -lc 'sentry-cli info'" "cmd:/usr/bin/env sentry-cli info
     check "missing: $r is refused" "REACH DENIED" "$out"
     check_rc "missing: $r exits 6" 6 "$rc"
 done
+for r in "cmd: doppler run -p proj -- sentry-cli info" "cmd: uv run --with x sentry-cli info" "cmd: pipx run --spec x sentry-cli info" \
+    "cmd: poetry run sentry-cli info" "cmd: bundle exec sentry-cli info" "cmd: dotenv -- sentry-cli info" "cmd: firejail sentry-cli info"; do
+    out="$(reach "$r")"; rc=$?
+    check "missing: $r is refused" "REACH DENIED" "$out"
+    check_rc "missing: $r exits 6" 6 "$rc"
+done
+check "missing: cmd: poetry run pytest runs" "REACH ALLOWED" "$(reach "cmd: poetry run pytest")"
 check "missing: cmd: /usr/bin/env git status runs" "REACH ALLOWED" "$(reach "cmd: /usr/bin/env git status")"
 # a vendor command behind a shell interpreter, a common prefix or a package runner, and the value of an option
 for r in "cmd: bash -c 'sentry-cli info'" "cmd: sh -c \"jira issue list\"" "cmd: zsh -lc 'cd x && datadog-ci slo get'" "cmd: timeout 10 sentry-cli info" \

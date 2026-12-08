@@ -58,6 +58,17 @@ for c in "/usr/bin/env sentry-cli info" "/bin/sh -c \"sentry-cli info\"" "/usr/b
     "busybox sh -c 'sentry-cli info'" "exec -a x sentry-cli info" "su -l bob -c 'sentry-cli info'" "su bob -c 'sentry-cli info'" "corepack pnpm dlx @sentry/cli info"; do
     check "missing: $c is denied" "rc=2" "$(guard "$(bash_call "$c")")"
 done
+# a runner with an option value before the command, a value before --, and runners and wrappers outside the second list
+for c in "doppler run -p proj -- sentry-cli info" "uv run --with x sentry-cli info" "pipx run --spec x sentry-cli info" \
+    "aws-vault exec prof --duration 1h -- sentry-cli info" "op run --env-file .env -- sentry-cli info" "mise exec -C dir -- sentry-cli info" \
+    "poetry run sentry-cli info" "pdm run sentry-cli info" "hatch run sentry-cli info" "pixi run sentry-cli info" "devbox run sentry-cli info" \
+    "bundle exec sentry-cli info" "dotenv -- sentry-cli info" "dotenv -e .env -- sentry-cli info" "chronic sentry-cli info" "unshare -r sentry-cli info" \
+    "firejail sentry-cli info" "doppler run --unknown-opt v -- sentry-cli info"; do
+    check "missing: $c is denied" "rc=2" "$(guard "$(bash_call "$c")")"
+done
+for c in "poetry run pytest" "doppler run -p proj -- make" "uv run --with x pytest -- -x"; do
+    check "missing: $c passes" "rc=0" "$(guard "$(bash_call "$c")")"
+done
 check "missing: a Codex shell array with /bin/zsh is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/zsh","-lc","sentry-cli info"]}')")"
 check "missing: a Codex shell array with /bin/bash is denied" "rc=2" "$(guard "$(cc shell '{"command":["/bin/bash","-lc","jira issue list"]}')")"
 check "missing: /usr/bin/env git status passes" "rc=0" "$(guard "$(bash_call "/usr/bin/env git status")")"
