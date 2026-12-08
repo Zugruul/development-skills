@@ -6,6 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== monitorrow: the monitor row facts with every jq on PATH =="
 
+# shellcheck disable=SC1091  # sourced at run time from the plugin folder
 MR_PROG="$(. "$PLUGIN/scripts/src/common.sh" && . "$PLUGIN/scripts/src/view.sh" && printf '%s' "${MONITOR_ROW_JQ:-}")"
 check_rc "MONITOR_ROW_JQ is defined" 0 "$([ -n "$MR_PROG" ]; echo $?)"
 MR_IN='{"r":"/r/app","l":"mon","out":"","run":"1796670381-24222","steps":[],"targets":"t1","until":"time 2026-12-14T19:01:01Z","stopped":false,"fo":3,"sn":0,"now":1796670400,"src":"/p/preset.yaml","pf":""}'

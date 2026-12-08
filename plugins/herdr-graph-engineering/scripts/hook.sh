@@ -104,7 +104,8 @@ unasked() { # session
     # the view may still lag a lane.sh asked that just ran (its tick waits behind another tick's
     # lock): each question it gives is checked in the lane file, which lane.sh writes at once
     while IFS=$'\t' read -r root lane id; do
-        [ -n "$id" ] && d="$(lane_dir "$root" 2>/dev/null)" || continue
+        [ -n "$id" ] || continue
+        d="$(lane_dir "$root" 2>/dev/null)" || continue
         yq -e "(has(\"questions\") | not) or (.questions | any_c(.id == $id and .asked_at == null and .answer == null))" "$d/$lane.yaml" >/dev/null 2>&1 || continue
         list="${list:+$list, }$lane #$id"
     done < <(bash "$HERE/status.sh" --json --no-gh --cached 2>/dev/null |

@@ -629,6 +629,7 @@ cmd_failed() {
 # a side file. git runs no helper of the environment (external diff, ssh, askpass, pager) and writes
 # no index. Sets PROBE_RC (the last segment's code, 124 at the limit) and PROBE_FAILED (cmd_failed's
 # reason, empty when the read did not fail). monitor.sh probe and feeder.sh share it.
+# shellcheck disable=SC2034  # PROBE_RC and PROBE_FAILED are read by its callers (monitor.sh, feeder.sh)
 probe_run_cmd() {
     local lim="$1" out="$2" arg="$3" rc codes=()
     PROBE_FAILED=""

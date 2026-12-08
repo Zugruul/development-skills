@@ -247,6 +247,7 @@ check "a lane-scoped run defers its own lane: no full request" "absent" "$([ -e 
 check "but the again flag" "present" "$([ -e "$D5/.tick-again" ] && echo present || echo absent)"
 kl tick_defer "$D5"
 check "a full run defers a lane as a full request" "present" "$([ -e "$D5/.tick-again-all" ] && echo present || echo absent)"
+# shellcheck disable=SC2016  # the literal text grep looks for
 check "the engine defers a lane act only through tick_defer (no unscoped again flag)" "0" "$(grep -c 'lane_dir "$r")/.tick-again"' "$PLUGIN/scripts/engine.sh")"
 rm -f "$D5/.tick-again" "$D5/.tick-again-all"
 
