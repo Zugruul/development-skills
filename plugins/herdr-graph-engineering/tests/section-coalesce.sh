@@ -119,8 +119,9 @@ wait "$C_G"
 check_eq "and fold into the waiting run: one run for three events" "1" "$(runs)"
 reset
 echo "$(($(date +%s) + 3600))" >"$C_LAST"
-t0=$SECONDS; grun 2
-check_eq "a last time in the future (a clock jump) waits no more than the gap" "yes" "$([ $((SECONDS - t0)) -le 3 ] && echo yes || echo no)"
+# the sleep spy, not the wall time: a slow runner adds seconds of its own around the wait
+rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; grun 2)
+check_eq "a last time in the future (a clock jump) waits no more than the gap" "2 " "$(slept)"
 
 echo "== the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP between its passes =="
 C_SC="$C_TMP/scripts-copy"
