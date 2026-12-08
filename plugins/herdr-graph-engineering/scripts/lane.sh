@@ -221,6 +221,13 @@
 #                                                 --id after it (owned), --failed when it failed. Prints ENTRY <n>.
 #                                                 --unconfirmed: an id from an old lane file (migrate), owned only
 #                                                 by the user's answer
+#               [--profile P] (with --id: the data rules profile the agent started with, data-rules.sh
+#               pick) | --entry N --verified (its own verify check said VERIFIED: verified_at)
+#   lane.sh mark --lane L --tags T [--from TEXT]  the lane's data mark (.data: {tags, from}): T is a list of
+#                                                 phi, pii and baa, added to the tags it has (a mark is never
+#                                                 removed while the lane is open). Prints MARKED <lane> <tags>.
+#                                                 engine.sh then stops each agent of the lane whose profile does
+#                                                 not cover the tags, and a node starts only on an allowed profile
 #   lane.sh settle --lane L                       engine.sh, on a verified merge: nodes not done (but those marked
 #                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
@@ -260,13 +267,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]"
+tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
 while [ $# -gt 0 ]; do
@@ -354,6 +362,9 @@ while [ $# -gt 0 ]; do
         --transferred) need_value "$1" $#; transferred="$2"; shift 2 ;;
         --owned-by) need_value "$1" $#; ownedby="$2"; shift 2 ;;
         --not-ours) notours=1; shift ;;
+        --tags) need_value "$1" $#; tags="$2"; shift 2 ;;
+        --profile) need_value "$1" $#; profile="$2"; shift 2 ;;
+        --verified) verified=1; shift ;;
         --intent) intent=1; shift ;;
         --unconfirmed) unconfirmed=1; shift ;;
         --closed) closed=1; shift ;;
@@ -1682,7 +1693,7 @@ claim)
 own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
-    ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" '{name: $a, pane: $p, workspace: $w, path: $d} | with_entries(select(.value != ""))')"
+    ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" --arg pr "$profile" '{name: $a, pane: $p, workspace: $w, path: $d, profile: $pr} | with_entries(select(.value != ""))')"
     if [ -z "$entry" ]; then
         # a new entry: the intent before a create, the ids after it, or an old id (migrate)
         st=owned
@@ -1699,6 +1710,7 @@ own)
         elif [ -n "$released" ]; then new='{status: "released", released_at: $now, how: $t}' t="$released"
         elif [ -n "$transferred" ]; then new='{status: "transferred", by: "user", question: $t}' t="$transferred"
         elif [ "$notours" -eq 1 ]; then new='{status: "not-ours"}' t="not the lane's"
+        elif [ "$verified" -eq 1 ]; then new='{verified_at: $now}' t="profile verified"
         elif [ -n "$ownedby" ]; then new='({status: "owned", owned_by: $t} + $ids)' t="$ownedby"
         elif [ "$ids" != '{}' ]; then new='({status: "owned"} + $ids)' t="created"
         else usage "lane.sh own --lane L --kind K --entry N (--failed T | --released T | --transferred QID | --owned-by T | --not-ours | --id ...)"; fi
@@ -1706,6 +1718,20 @@ own)
             --arg e "$entry" --arg t "$t" --argjson ids "$ids"
         printf 'ENTRY %s\n' "$entry"
     fi ;;
+mark)
+    # the lane's data mark: add only (references/data-rules.md, "Agent profiles at start")
+    need_lane
+    [ -n "$tags" ] || usage "lane.sh mark --lane L --tags T [--from TEXT]"
+    tj="[]"
+    for t in $(printf '%s' "$tags" | tr ',' ' '); do
+        case "$t" in phi | pii | baa) tj="$(jq -c --arg t "$t" '. + [$t]' <<<"$tj")" ;;
+            *) usage "lane.sh mark --lane L --tags T [--from TEXT] (unknown tag $t: the tags are phi, pii and baa; a mark is never removed)" ;; esac
+    done
+    [ "$tj" != "[]" ] || usage "lane.sh mark --lane L --tags T [--from TEXT] (a mark needs a tag)"
+    update '.data = {tags: ((((.data.tags // []) + $t) | unique) as $u | ["phi", "pii", "baa"] | map(select(. as $x | $u | index($x)))),
+                     from: (((.data.from // []) + (if $f != "" then [$f] else [] end)) | unique)}' \
+        "data mark $(jq -r 'join(",")' <<<"$tj")${from:+ from $from}" --argjson t "$tj" --arg f "$from"
+    printf 'MARKED %s %s\n' "$lane" "$(yq -r '.data.tags | join(",")' "$file")" ;;
 settle)
     # engine.sh, when the lane's own pull request merged (E.2): in one update
     need_lane
