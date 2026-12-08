@@ -44,6 +44,9 @@
 #   data-rules.sh check --reach READ
 #       REACH ALLOWED|DENIED READ: ... for a monitor read (cmd:, http:, mcp:, page:, ...): while the rules
 #       are missing or unconfirmed, a read of an outside system is denied (exit 6)
+#   data-rules.sh needs --session S
+#       DATA RULES <state>[: what to do]: the line start.sh and the SessionStart hook print; in state
+#       missing or unconfirmed one NEEDS YOU item "Set the data rules" (once), removed once they are set
 #   data-rules.sh guard [--client claude|codex|opencode]
 #       the tool guard of every session: the hook JSON on stdin ({tool_name, tool_input}). Exit 2 with
 #       DENIED by data rules: ... on stderr for an MCP tool, a shell call or a web call that reaches a
@@ -65,7 +68,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1011,7 +1014,36 @@ cmd_guard() {
     esac
 }
 
+# needs --session S: the state line for the orchestrator (start.sh, the SessionStart hook). In state
+# missing or unconfirmed it adds one NEEDS YOU item "Set the data rules" (once); once the rules are
+# set, it removes that item.
+cmd_needs() {
+    local s="" have line text
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --session) need_value "$1" $#; s="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$s" ] || usage "$USAGE"
+    dr_load
+    have="$(session_json "$s" | jq -r '[(.needs // [])[] | select((.title // "") == "Set the data rules") | .id] | first // ""' 2>/dev/null)"
+    case "$DR_STATE" in
+        none | protected)
+            printf 'DATA RULES %s\n' "$DR_STATE"
+            [ -z "$have" ] || bash "$HERE/session.sh" del --session "$s" --list needs --id "$have" >/dev/null 2>&1 || true
+            return 0 ;;
+        unconfirmed) [ "$DR_REASON_CODE" = never ] && line="The data rules were never confirmed. Confirm them." || line="The data rules changed. Confirm them again." ;;
+        *) line="Set the data rules for this computer." ;;
+    esac
+    printf 'DATA RULES %s: %s Run: /herdr-graph-engineering:data-rules\n' "$DR_STATE" "$line"
+    text="$line Until then no ingest lane, no monitor read of an outside system and no agent call to a built-in vendor (Datadog, Sentry, ClickUp, Jira) runs. Type the command below; the setup itself runs in a terminal."
+    [ -n "$have" ] || bash "$HERE/session.sh" add --session "$s" --list needs --title "Set the data rules" --text "$text" \
+        --prompt "/herdr-graph-engineering:data-rules" >/dev/null 2>&1 || true
+}
+
 case "${1:-}" in
+    needs) shift; cmd_needs "$@" ;;
     guard) shift; cmd_guard "$@" ;;
     setup) shift; cmd_setup "$@" ;;
     mark) shift; cmd_mark "$@" ;;

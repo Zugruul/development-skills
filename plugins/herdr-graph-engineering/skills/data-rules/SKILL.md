@@ -1,0 +1,36 @@
+---
+name: data-rules
+description: Sets up and shows the data rules of this computer for graph engineering - whether agents here may handle PHI, PII or BAA-only data, which agent profiles may, and which sources and vendors hold it; the setup runs in a terminal with a typed confirmation. Use for '/herdr-graph-engineering:data-rules', 'set the data rules', 'we handle PHI', 'no PHI on this computer', 'show the data rules', 'mark Datadog as protected'. Requires jq and yq.
+allowed-tools: Bash
+---
+
+# Data rules
+
+**Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message.
+
+Paths are relative to this `SKILL.md`; the script is `../../scripts/data-rules.sh`. The argument is `$ARGUMENTS`: what the user wants, in their words. The whole reference is `../../references/data-rules.md`.
+
+The data rules are per computer, in the user's config folder, never in a repository. Until they are set, no ingest lane, no monitor read of an outside system and no agent call to a built-in vendor (Datadog, Sentry, ClickUp, Jira) runs.
+
+## Show them
+
+Run `bash "../../scripts/data-rules.sh" status` and give the user its lines as they are: `STATE`, the profiles, the marks, `NEXT`.
+
+## Set them up (the first time, or a weakening change)
+
+The setup is a dialog in a terminal. The typed text goes straight to the script, with no model between. Never run the setup yourself, and never ask the user to type the confirmation in this chat: the tool guard denies an agent's setup.
+
+1. Tell the user, in these words: "The data rules are set in a terminal, not in this chat: never type protected text or the confirmation line here."
+2. Give the command to run in a terminal (a Herdr popup pane, or the user's own terminal): `bash "<the absolute path of ../../scripts>/data-rules.sh" setup`.
+3. Say what the dialog asks: "Do you handle PHI or PII, or must some tasks use a specific agent because of a BAA?" No: the user types `none`. Yes: the user picks the profiles that may handle protected data, the tags (`phi`, `pii`, `baa`), types the confirmation line the dialog shows, then marks the protected sources and vendors.
+4. When the user says it is done, run `status` and show the state.
+
+A weakening change of confirmed rules (remove a mark, declare a source that reads `none`, a numbers release) also needs the typed line in a terminal: give the user the `mark ... --remove` or `declare ...` command to run there.
+
+## A stricter change from this chat
+
+A change that only makes the rules stricter (a new mark, a declaration that reads a marked system) can run from this chat with the user's own words: `bash "../../scripts/data-rules.sh" mark --vendor NAME --tags T --words "<the user's words>"` or `declare --source L --reads NAME --cmd CMD --words "<the user's words>"`. The words are recorded `via: chat`.
+
+- Only the user's words: never write `--words` from your own reasoning.
+- Never under AFK: the script refuses it (`AFK`). The change waits for the user.
+- A weakening change through `--words` is refused (`WEAKENING`): give the terminal command instead.
