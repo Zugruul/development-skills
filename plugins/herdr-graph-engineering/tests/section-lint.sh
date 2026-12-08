@@ -176,6 +176,27 @@ for s in 'cmd ${args[@]+"${args[@]}"}' 'echo "${#a[@]}" "${!a[@]}" "$@"' '# "${a
 done
 found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -r -d '' f; do unguarded /dev/null "$f"; done)"
 check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
+# bash 3.2 matches the parentheses of $( ... ) before it parses the inside: a case pattern without
+# a leading ( closes it early (a syntax error at run time that bash -n never sees); so does a
+# parenthesis or quote in a here-document inside one. tests/bash32-scan.sh finds both.
+scan32() { bash "$HERE/bash32-scan.sh" "$@" 2>&1; }
+LINT32="$(mktemp -d)"
+# shellcheck disable=SC2016
+for s in 'x="$(case "$a" in b) echo 1 ;; esac)"' 'x=$(for n in a; do case $n in *[!a-z]*) continue ;; esac; done)' \
+    'cat <(case a in a) echo x ;; esac)' $'x="$(cat <<E\nit (is)\nE\n)"' 'x="$(echo "$(case a in a) :;; esac)")"'; do
+    printf '%s\n' "$s" >"$LINT32/bad.sh"
+    check_rc "the bash 3.2 scan refuses: $s" 1 "$(scan32 "$LINT32/bad.sh" >/dev/null; echo $?)"
+done
+# shellcheck disable=SC2016
+for s in 'x="$(case "$a" in (b) echo 1 ;; (*) echo 2 ;; esac)"' 'case $a in b) x="$(echo ")")" ;; esac' \
+    $'x=$(cat <<E\nplain\nE\n)' $'cat <<E\nit (is) fine\nE' 'x="$(echo "${a//)/}" $((1 + (2))) "#)" )" # it is a case a) b' \
+    'x="$(jq -r '"'"'.a | if . then "x)" else "y" end'"'"' <<<"$j")"'; do
+    printf '%s\n' "$s" >"$LINT32/good.sh"
+    check_rc "the bash 3.2 scan allows: $s" 0 "$(scan32 "$LINT32/good.sh" >/dev/null; echo $?)"
+done
+rm -rf "${LINT32:?}"
+found="$(find "$PLUGIN/scripts" "$PLUGIN/tests" -type f \( -name '*.sh' -o -name herdr \) -not -path '*/node_modules/*' -print0 | xargs -0 bash "$HERE/bash32-scan.sh" 2>&1)"
+check_eq "no case pattern or here-document that bash 3.2 cuts inside a command substitution" "" "$found"
 # the panel's node test checks the same limit (review-r4.test.tsx); this one runs without node
 orch_bytes="$(wc -c <"$PLUGIN/skills/orchestrate/SKILL.md" | tr -d ' ')"
 check_rc "orchestrate SKILL.md is under 25000 bytes (it is $orch_bytes)" 0 "$([ "$orch_bytes" -lt 25000 ] && echo 0 || echo 1)"
