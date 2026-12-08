@@ -22,7 +22,8 @@
 # The marketplace is the one named by the repository's marketplace.json, and a client's (or herdr's)
 # copy of it counts only when its source is this repository (same git folder, or the same origin
 # owner/name). A local checkout a client reads from is fast-forwarded only when it is on main and
-# clean; else it is skipped and nothing installs from it. A run that has nothing to do changes
+# git merge --ff-only accepts it (an uncommitted change the update does not touch stays); else it
+# is skipped with git's reason and nothing installs from it. A run that has nothing to do changes
 # nothing. A client that is not installed is passed over.
 # After a change: reload.want in the session folder names the update; notify.sh types /reload-plugins
 # into each idle Claude Code orchestrator once for it (src/events.sh reload_push). A checkout that
@@ -257,13 +258,13 @@ versions() { # checkout -> "plugin version" lines
     done
 }
 
-# 2. fast-forward each clean checkout on main; never anything else
+# 2. fast-forward each checkout on main; never anything else
 while IFS= read -r d; do
     [ -n "$d" ] || continue
     br="$(git -C "$d" symbolic-ref --short -q HEAD || echo 'no branch')"
     [ "$br" = main ] || { skip "$d" "it is on $br, not main"; continue; }
-    # untracked files alone do not hold it: --ff-only refuses by itself when one would be overwritten
-    [ -z "$(git -C "$d" status --porcelain --untracked-files=no 2>/dev/null)" ] || { skip "$d" "it has uncommitted changes"; continue; }
+    # uncommitted changes alone do not hold it: --ff-only refuses, and changes nothing, when the
+    # update would overwrite one; it is never stashed, reset or cleaned
     out="$(git -C "$d" fetch -q origin main 2>&1)" || { fail "fetch in $d" "$out"; skipped="$skipped|$d|"; continue; }
     old="$(git -C "$d" rev-parse HEAD)" was="$(versions "$d")"
     out="$(git -C "$d" merge -q --ff-only FETCH_HEAD 2>&1)" || { skip "$d" "main cannot be fast-forwarded to origin/main: $(head -1 <<<"$out")"; continue; }

@@ -212,7 +212,7 @@ Auto-update is **off by default**. A setting persists across sessions and compac
 
 `merge.sh` (after its merge) and `engine.sh tick` (a merge done elsewhere, settled once, also for a DONE lane) run `self-update.sh merged`, once per pull request. It does something only when the repository is the source of an installed marketplace. It sees only the pull requests of lanes. To update by hand, at any time: `bash "../../scripts/self-update.sh" run --repo <dir>` (safe to run twice).
 
-- A local checkout is fast-forwarded only when it is on `main` and clean. On `SKIP checkout`, tell the user why and give the `git` command that line names; never stash, commit, switch or reset there.
+- A local checkout is fast-forwarded only when it is on `main` and `git merge --ff-only` accepts the update (uncommitted changes the update does not touch stay). On `SKIP checkout`, tell the user why and give the `git` command that line names; never stash, commit, switch or reset there.
 - Claude Code: `claude plugin marketplace update`, then `claude plugin update` for each plugin behind. Codex: `codex plugin marketplace upgrade` (a Git marketplace), then `codex plugin add` for each plugin behind. Herdr: `herdr plugin update ID --yes`, tried twice, and the graph panel toggled twice when its plugin changed. OpenCode (and any `./install-skills.sh` install): the installer runs again.
 - Reload: after a change, `notify.sh` types `/reload-plugins` into each Claude Code orchestrator, once per update, only while it is idle with an empty input box; a busy one gets it at a later pass. Codex and OpenCode chats are not reloaded: the `RESTART:` line says so.
 
