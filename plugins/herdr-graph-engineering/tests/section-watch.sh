@@ -76,9 +76,13 @@ check_rc "--from-start replays them; --count stops it" 0 "$rc"
 check "the first" "opened a/investigate finished-pass abc1111" "$(cat "$W_TMP/w1.out")"
 check "the second" "opened a/investigate finished-pass abc2222" "$(cat "$W_TMP/w1.out")"
 check "exactly --count lines" "2" "$(wc -l <"$W_TMP/w1.out" | tr -d ' ')"
-ws events watch --lane b --reason blocked --count 1 --timeout 20 >"$W_TMP/w2.out" &
+# the event is written once the watch has taken its starting point (HERDR_GRAPH_EVENTS_WATCH_READY),
+# not after a fixed time: a loaded host can start the watch later than that
+wready() { local i=0; while [ ! -e "$1" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; }
+HERDR_GRAPH_EVENTS_WATCH_READY="$W_TMP/ready-w2" ws events watch --lane b --reason blocked --count 1 --timeout 20 >"$W_TMP/w2.out" &
 wpid=$!
-sleep 1
+wready "$W_TMP/ready-w2"
+check "the watch says when it has taken its starting point" "ready" "$([ -e "$W_TMP/ready-w2" ] && echo ready || echo "not ready after 30 s")"
 wlane b; wagent b blocked ''
 wat 2000600
 wait "$wpid"; rc=$?
@@ -124,9 +128,9 @@ rm -f "$W_TMP/race.sh"
 # watch: lines written between a poll and a rotation are read from events.jsonl.1
 W_X="$(jq -c '.lane = "rotx" | .kind = "opened"' <<<"$(tail -1 "$W_LOG.1")")"
 printf '%s\n' "$W_X" >>"$W_LOG"
-ws events watch --json --kind opened --count 2 --timeout 10 >"$W_TMP/wr.out" &
+HERDR_GRAPH_EVENTS_WATCH_READY="$W_TMP/ready-wr" ws events watch --json --kind opened --count 2 --timeout 10 >"$W_TMP/wr.out" &
 wpid=$!
-sleep 1
+wready "$W_TMP/ready-wr"
 printf '%s\n' "$(jq -c '.lane = "rotx2"' <<<"$W_X")" >>"$W_LOG"
 mv -f "$W_LOG" "$W_LOG.1"
 printf '%s\n' '{"session":"graph","kind":"opened","lane":"roty"}' >"$W_LOG"
@@ -204,4 +208,4 @@ check_eq "and says so" "no events logged yet" "$(cat "$W_TMP/nolog.err")"
 
 rm -rf "$W_TMP"
 export XDG_STATE_HOME="$W_STATE_OLD"
-unset -f ws wsm wagent wlane wat
+unset -f ws wsm wagent wlane wat wready
