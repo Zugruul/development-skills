@@ -270,6 +270,27 @@ for cmd in "bash data-rules.sh 'verify' --self" 'x; data-rules verify' 'echo $(d
     check_rc "guard: a verify check is denied: $cmd" 2 "$rc"
     check "guard: it says why: $cmd" "runs a verify check" "$out"
 done
+# the class of round 3: a line continuation, a variable or a command substitution for the script
+# path, and the words verify --self (the only form of a verify check) in any part
+VT="$(mktemp -d)"
+printf 'bash scripts/data-rules.sh \\\nverify --self\n' >"$VT/cont"
+printf '%s\n' 'S=scripts/data-rules.sh; HERDR_GRAPH_PROFILE=p bash $S verify --self' >"$VT/var"
+printf '%s\n' 'bash ${S} verify' >"$VT/braces"
+printf '%s\n' '$(echo bash scripts/data-rules.sh) verify' >"$VT/subst"
+printf '%s\n' 'x=`echo scripts/data-rules.sh`; bash `echo $x` verify' >"$VT/backtick"
+printf '%s\n' 'env HERDR_GRAPH_PROFILE=p ./run verify --self' >"$VT/words"
+for f in cont var braces subst backtick words; do
+    out="$(jq -cn --rawfile c "$VT/$f" '{tool_name: "Bash", tool_input: {command: $c}}' | gd)"; rc=$?
+    check_rc "guard: a verify check is denied: $f" 2 "$rc"
+    check "guard: it says why: $f" "runs a verify check" "$out"
+done
+printf '%s\n' 'grep -n verify $F' >"$VT/grepvar"
+printf 'git commit -m "fix: verify" \\\n  -m "body"\n' >"$VT/commitcont"
+for f in grepvar commitcont; do
+    out="$(jq -cn --rawfile c "$VT/$f" '{tool_name: "Bash", tool_input: {command: $c}}' | gd)"; rc=$?
+    check_rc "guard: passes with a verify file set: $f" 0 "$rc"
+done
+rm -rf "${VT:?}"
 # reads, greps and commit messages that only mention data-rules and verify pass
 for cmd in 'git commit -m "fix(data-rules): verify the profile"' 'git log -- scripts/data-rules.sh | grep verify' \
     'sed -n 300,360p references/data-rules.md | grep -n verify' 'grep -n verify scripts/data-rules.sh'; do
