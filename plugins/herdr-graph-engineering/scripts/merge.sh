@@ -62,7 +62,8 @@
 # engine.sh tick settles it", whatever the nodes say. A gate that is ready and was never recorded gets
 # "start gate <node> (gate.sh --detach)" as its next action.
 # run sets an unset version itself: bump-at-merge.sh in the lane's checkout, a push (never forced),
-# then its fresh read waits (HERDR_GRAPH_MERGE_TRIES reads, HERDR_GRAPH_MERGE_POLL s apart) until
+# (a checkout git cannot open: the head and versions from origin/<branch>, the bump in a temporary
+# worktree of it, never in the user's checkout), then its fresh read waits (HERDR_GRAPH_MERGE_TRIES reads, HERDR_GRAPH_MERGE_POLL s apart) until
 # GitHub has that head and says whether it can merge; a cached head older than the pushed branch
 # head is checked on that fresh read. A hotfix lane's last implementer node must hold on the head
 # like a gate (src/owndiff.sh): a commit the lane never recorded is refused.
@@ -283,6 +284,45 @@ settled_stop() {
     no "the pull request is $s" "tell the user"
 }
 
+# A lane checkout that git cannot open (".git: gitfile does not point to a valid repository"; git then
+# lists it detached, so no checkout holds the branch): the head and the versions come from
+# origin/<branch>, and a bump runs in a temporary worktree of that head, never in the user's
+# checkout. lane_checkout sets $wt_broken and $head; bump_checkout sets $bwt, the checkout a bump
+# runs in; the temporary one is removed on exit. Without origin, with no such branch there, or with
+# local commits that origin does not have, nothing changes.
+wt_broken="" bwt="" tmp_wt="" tmp_br=""
+lane_checkout() {
+    local h
+    wt_broken=""
+    [ -n "$wt" ] && [ -z "$(git -C "$wt" rev-parse --git-dir 2>&1 >/dev/null)" ] && return 0
+    git -C "$repo" remote get-url origin >/dev/null 2>&1 || return 0
+    git -C "$repo" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || return 0
+    h="$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$branch")" || return 0
+    # a local branch with commits origin does not have keeps its own head (the push check refuses it)
+    [ -z "$head" ] || git -C "$repo" merge-base --is-ancestor "$head" "$h" 2>/dev/null || return 0
+    wt="" wt_broken=1 head="$h"
+}
+tmp_wt_remove() {
+    [ -n "$tmp_wt" ] || return 0
+    git -C "$repo" worktree remove --force "$tmp_wt" >/dev/null 2>&1 || true
+    rm -rf "${tmp_wt:?}"
+    [ -z "$tmp_br" ] || git -C "$repo" branch -q -D "$tmp_br" >/dev/null 2>&1 || true
+}
+bump_checkout() {
+    bwt="$wt"
+    [ -n "$wt_broken" ] || return 0
+    if [ -z "$tmp_wt" ]; then
+        { mkdir -p "${TMPDIR:-/tmp}/herdr-graph" && tmp_wt="$(mktemp -d "${TMPDIR:-/tmp}/herdr-graph/merge-bump.XXXXXX")"; } ||
+            no "the lane's checkout of $branch is broken and no temporary folder could be made for the bump" "tell the user"
+        trap tmp_wt_remove EXIT
+        # bump-at-merge.sh needs a branch: a temporary one, deleted with the worktree
+        tmp_br="herdr-graph-merge-bump/${tmp_wt##*.}"
+        git -C "$repo" worktree add -q -b "$tmp_br" "$tmp_wt" "$head" >/dev/null 2>&1 ||
+            no "the lane's checkout of $branch is broken and a temporary worktree of it could not be made" "tell the user"
+    fi
+    bwt="$tmp_wt"
+}
+
 [ "$cmd" != run ] || gh_installed || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
@@ -315,7 +355,8 @@ if [ -n "$bypass" ]; then
     fi
     wt="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
     head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branch $branch is not in $repo" "tell the user"
-    [ -n "$wt" ] || no "branch $branch has no checkout: the version bump needs one" "tell the user"
+    lane_checkout
+    [ -n "$wt" ] || [ -n "$wt_broken" ] || no "branch $branch has no checkout: the version bump needs one" "tell the user"
     [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
     gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "try again later"
     pj="$GH_OUT"
@@ -341,13 +382,14 @@ if [ -n "$bypass" ]; then
     plugins="$(changed_plugins "$repo" "$base" "$head")" || no "the branch could not be compared with $base" "tell the user"
     for name in $plugins; do
         version_above "$(version_in "$repo" "$head" "$name")" "$(version_in "$repo" "$base" "$name")" && continue
-        settled_stop "$wt" "$head"
-        out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" ||
+        bump_checkout
+        settled_stop "$bwt" "$head"
+        out="$(bash "$HERE/bump-at-merge.sh" --repo "$bwt" --base "$base" 2>&1)" ||
             no "the version bump refused: $(tail -1 <<<"$out")" "merge $base into the branch, resolve, push"
-        new="$(git -C "$wt" rev-parse HEAD)"
+        new="$(git -C "$bwt" rev-parse HEAD)"
         if [ "$new" != "$head" ]; then
-            settled_stop "$wt" "$head"
-            git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
+            settled_stop "$bwt" "$head"
+            git -C "$bwt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
                 no "bumped at ${new:0:7}, but the push failed" "push the branch (never forced), then run this again"
             head="$new"
         fi
@@ -447,6 +489,7 @@ fi
 
 wt="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 head="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")" || no "branch $branch is not in $repo" "tell the user"
+lane_checkout
 [ -z "$wt" ] || [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
 [ -n "$pj" ] || no "$pj_why" "sweep again later" land
 # the checks of the pull request's own facts: once on the cached facts, and in run once more on
@@ -507,14 +550,15 @@ for name in $plugins; do
     version_above "$ours" "$theirs" && continue
     # run sets the versions itself: bump-at-merge.sh in the lane's checkout, a push (never forced),
     # then the fresh read below waits until GitHub has that head and says whether it can merge
-    if [ "$cmd" = run ] && [ -n "$wt" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-        settled_stop "$wt" "$head"
-        out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" ||
+    if [ "$cmd" = run ] && { [ -n "$wt" ] || [ -n "$wt_broken" ]; } && git -C "$repo" remote get-url origin >/dev/null 2>&1; then
+        bump_checkout
+        settled_stop "$bwt" "$head"
+        out="$(bash "$HERE/bump-at-merge.sh" --repo "$bwt" --base "$base" 2>&1)" ||
             no "plugin $name is at $ours on the branch, not above $theirs on $base, and the version bump refused: $(tail -1 <<<"$out")" "merge $base into the branch, resolve, push"
-        new="$(git -C "$wt" rev-parse HEAD)"
+        new="$(git -C "$bwt" rev-parse HEAD)"
         if [ "$new" != "$head" ]; then
-            settled_stop "$wt" "$head"
-            git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
+            settled_stop "$bwt" "$head"
+            git -C "$bwt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
                 no "bumped at ${new:0:7}, but the push failed" "push the branch (never forced), then run this again" land
             head="$new" pushed=1
         fi
@@ -528,17 +572,18 @@ done
 # the base moved a version. The new head is not merged here: CI has not run on it.
 rebump() {
     local name fork moved="" out new
-    [ -n "$wt" ] && git -C "$repo" remote get-url origin >/dev/null 2>&1 || return 0
+    { [ -n "$wt" ] || [ -n "$wt_broken" ]; } && git -C "$repo" remote get-url origin >/dev/null 2>&1 || return 0
     fork="$(git -C "$repo" merge-base "$base" "$head")" || return 0
     for name in $plugins; do [ "$(version_in "$repo" "$base" "$name")" = "$(version_in "$repo" "$fork" "$name")" ] || moved=1; done
     [ -n "$moved" ] || return 0
     [ "$cmd" = run ] || no "the pull request has a conflict, and $base moved a version" "merge.sh sweep (it re-bumps by itself when only the version lines conflict)"
-    settled_stop "$wt" "$head"
-    out="$(bash "$HERE/bump-at-merge.sh" --repo "$wt" --base "$base" 2>&1)" || return 0
+    bump_checkout
+    settled_stop "$bwt" "$head"
+    out="$(bash "$HERE/bump-at-merge.sh" --repo "$bwt" --base "$base" 2>&1)" || return 0
     [[ "$out" == *"BUMPED "* ]] || return 0
-    new="$(git -C "$wt" rev-parse --short=7 HEAD)"
-    settled_stop "$wt" "$head"
-    git -C "$wt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
+    new="$(git -C "$bwt" rev-parse --short=7 HEAD)"
+    settled_stop "$bwt" "$head"
+    git -C "$bwt" push -q origin "HEAD:refs/heads/$branch" >/dev/null 2>&1 ||
         no "only the version lines conflicted: re-bumped at $new, but the push failed" "push the branch, then sweep again" land
     no "only the version lines conflicted: re-bumped and pushed $new" "sweep again once CI passes" land
 }
