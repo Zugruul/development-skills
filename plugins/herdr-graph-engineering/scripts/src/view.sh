@@ -327,14 +327,35 @@ view_d_on() { [ "${HERDR_GRAPH_VIEW_D:-1}" != 0 ]; }
 view_d_json() { awk 'NR > 1 { sub(/^[^\t]*\t/, ""); printf "%s%s", (NR > 2 ? "," : "["), $0 } END { print (NR > 1 ? "]" : "[]") }' "$1"; }
 
 # view_d_write DIR LINES-FILE: the per-lane view files of lane folder DIR (above), from the lines of
-# view_cache_assemble (mode lines) that view.json was written from
+# view_cache_assemble (mode lines) that view.json was written from. One writer at a time: the tick
+# and engine.sh merged (no tick lock) both write the view. The lock folder view.d/.lock holds the
+# writer's pid; a dead holder's lock is taken over (src/lockid.sh lock_reap). After
+# HERDR_GRAPH_VIEW_D_WAIT tenths of a second (50) of a live holder, this write is left out: the next
+# write compares every lane file with its lines again, so it catches up
 view_d_write() {
-    local d="$1" lines="$2" vd="$1/view.d" w out name seq=0 ix t miss
-    local paths=() rm_list=() f keep=$'\n'
+    local d="$1" lines="$2" vd="$1/view.d" tries=0 wait="${HERDR_GRAPH_VIEW_D_WAIT:-50}"
     view_d_on && [ -s "$lines" ] || return 0
     mkdir -p "$vd" 2>/dev/null || return 0
-    # a work folder an interrupted write left (each write removes its own)
-    find "$vd" -maxdepth 1 -name '.w.*' -mmin +10 -exec rm -rf {} + 2>/dev/null
+    case "$wait" in '' | *[!0-9]*) wait=50 ;; esac
+    while ! mkdir "$vd/.lock" 2>/dev/null; do
+        lock_reap "$vd/.lock" && continue
+        tries=$((tries + 1))
+        [ "$tries" -lt "$wait" ] || return 0
+        sleep 0.1
+    done
+    lock_pid_write "$vd/.lock"
+    view_d_locked "$d" "$lines" "$vd"
+    rm -rf "${vd:?}/.lock"
+    return 0
+}
+
+# view_d_locked DIR LINES-FILE VIEW-D: view_d_write's work, under its lock: the seq, the files and the
+# index read and written by one writer
+view_d_locked() {
+    local d="$1" lines="$2" vd="$3" w out name seq=0 ix t miss
+    local paths=() rm_list=() f keep=$'\n'
+    # a work folder an interrupted write left: under the lock, no other write is using one
+    find "$vd" -maxdepth 1 -name '.w.*' -exec rm -rf {} + 2>/dev/null
     w="$(mktemp -d "$vd/.w.XXXXXX")" || return 0
     ix="$vd/index.json"; [ -f "$ix" ] || ix=/dev/null
     # each lane's file name, after W when its entry was written to the work folder (its text differs
@@ -355,7 +376,8 @@ view_d_write() {
     done <<<"$out"
     # the hash and size of each file written: one cksum; an unchanged file keeps its hash in the index
     t=""
-    [ ${#paths[@]} -eq 0 ] || t="$(cksum ${paths[@]+"${paths[@]}"} | awk '{ n = $3; sub(/.*\//, "", n); print n "\t" $1 "\t" $2 }')"
+    # by bare names from inside the work folder: a lane folder path may hold a space, a file name never
+    [ ${#paths[@]} -eq 0 ] || t="$(cd "$w" && cksum "${paths[@]##*/}" | awk '{ print $3 "\t" $1 "\t" $2 }')"
     if [ -f "$d/view.seq" ]; then read -r seq <"$d/view.seq" 2>/dev/null || seq=0; fi
     case "$seq" in '' | *[!0-9]*) seq=0 ;; esac
     # the index: written only when it changed (seq aside). A file the old index has no hash for (an
