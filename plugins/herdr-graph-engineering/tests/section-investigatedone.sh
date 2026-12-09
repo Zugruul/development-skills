@@ -120,12 +120,13 @@ check "the user item still needs the user, grouped" "1 action item from lane afk
 check_absent "the agent item is not under NEEDS YOU" "scratch check" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv" and (.title | test("action item"))) | .prompts[]')"
 check "under AFK the split suggestion waits under NEEDS YOU" "Split suggestion from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
 check_absent "AFK never splits" "afkinv-item" "$(ls "$I_DIR")"
-check_rc "exactly one follow-up lane" 1 "$(ls "$I_DIR" | grep -c '^afkinv-')"
+check_rc "exactly one follow-up lane" 1 "$(find "$I_DIR" -maxdepth 1 -name 'afkinv-*.yaml' | wc -l | tr -d ' ')"
 ix session afk off >/dev/null
 
 echo "== investigate done: three agent items are one lane; a split is one suggestion, never lanes =="
-mkdir -p "$I_DIR/closed"
-printf 'lane: oldport\nidea: Port the cache\nstate: closed\n' >"$I_DIR/closed/oldport.yaml"
+ix lane new --repo "$I_REPO" --lane oldport --pattern solo --idea "Port the cache" --owner graph --gate true >/dev/null
+ix engine close --lane oldport --repo "$I_REPO" --force --yes --text "the test closes it" >/dev/null 2>&1
+check "the covering lane is closed" "closed" "$(yq -r .state "$I_DIR/closed/oldport.yaml" 2>/dev/null)"
 I_REPORT3="$I_TMP/three-report.md"
 cat >"$I_REPORT3" <<'R3'
 # Three parts
@@ -149,7 +150,7 @@ iclaim three investigate "$I_REPORT3"
 I_OUT="$(ix engine tick --repo "$I_REPO" --lane three --no-gh 2>&1)"
 check "the item a closed lane covers is skipped" "DID three action item skipped: already answered or decided: Port the cache" "$I_OUT"
 check "three agent items: one queued lane" "DID three 3 action items queued as lane three-work (investigate, after user)" "$I_OUT"
-check_rc "exactly one follow-up lane" 1 "$(ls "$I_DIR" | grep -c '^three-')"
+check_rc "exactly one follow-up lane" 1 "$(find "$I_DIR" -maxdepth 1 -name 'three-*.yaml' | wc -l | tr -d ' ')"
 I_BRIEF="$(yq -r '.queue.brief // ""' "$I_DIR/three-work.yaml")"
 check "the brief lists item 1" "1. Add the parser" "$(cat "$I_BRIEF" 2>/dev/null)"
 check "the brief lists item 2" "2. Add the writer" "$(cat "$I_BRIEF" 2>/dev/null)"
