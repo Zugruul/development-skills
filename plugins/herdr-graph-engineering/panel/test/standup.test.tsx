@@ -10,7 +10,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
 import {lineText} from '../src/model/lines.js';
 import {buildRows} from '../src/model/rows.js';
-import {markWrite, pinnedLine, standupBadge, unsharedEntries} from '../src/model/standup.js';
+import {applyStandupShared, markWrite, pinnedLine, reconcileStandupShared, standupBadge, unsharedEntries} from '../src/model/standup.js';
 import {standupLines} from '../src/model/standup-cells.js';
 import {tabSegments, targetAt} from '../src/model/targets-cells.js';
 import type {Lane, Standup} from '../src/model/types.js';
@@ -127,4 +127,55 @@ test('parse-view keeps the standup fields, and drops an entry of an unknown type
   const [l] = parseView(JSON.stringify([raw])).lanes;
   assert.deepEqual(l?.standup?.entries.map((e) => e.type), ['main']);
   assert.equal(l?.standup?.in_progress?.text, 'p');
+});
+
+// the untick bug: the view still shows the old marker until the engine writes view.json again, so a
+// second click on the entry just ticked must read the panel's own record of the write, not the view
+function shownCtx(lane: Lane, state: PanelState): Context {
+  const snap = applyStandupShared({...FIXTURE, lanes: FIXTURE.lanes.map((l) => (l.lane === lane.lane ? lane : l))}, state.standupShared);
+  return ctxFor(snap.lanes.find((l) => l.lane === lane.lane) as Lane, state);
+}
+
+test('untick: a click on the checked first entry unmarks, at once, before the engine writes the view', () => {
+  const lane = withStandup({shared: null});
+  const key = laneKey(lane);
+  const s0: PanelState = {...INITIAL, cursorId: `L${key}`, mode: 'detail', tab: 'standup'};
+  const [s1, tick] = update(s0, {type: 'standupMark', key, id: 1}, shownCtx(lane, s0));
+  assert.deepEqual(tick?.type === 'standupMark' ? tick.write : null, {action: 'mark', id: 1});
+  assert.ok(tick);
+  const done = settle({...s1, pending: new Map(s1.pending).set(effectTarget(tick), tick.type)}, tick, {ok: true, message: 'ok'});
+  // the view has not changed (no engine tick yet): the panel shows entry 1 shared and 2 left
+  const shown = shownCtx(lane, done).lanes.get(key) as Lane;
+  assert.equal(shown.standup?.shared, 1);
+  assert.equal(standupBadge(shown), 2, 'the badge follows the click at once');
+  assert.match(lineText(standupLines(shown, NOW, 100).find((l) => lineText(l).includes('PR #12')) ?? []), /^\[x/);
+  // the second click on entry 1 unticks it: unmark, never mark 1 again
+  const [s2, untick] = update(done, {type: 'standupMark', key, id: 1}, shownCtx(lane, done));
+  assert.deepEqual(untick?.type === 'standupMark' ? untick.write : null, {action: 'unmark'});
+  const after = shownCtx(lane, s2).lanes.get(key) as Lane;
+  assert.equal(unsharedEntries(after).mode, 'A', 'every entry unshared again');
+  assert.equal(standupBadge(after), 3);
+});
+
+test('untick: a checked later entry marks the one before it; a double click writes once', () => {
+  const lane = withStandup({shared: 3});
+  const key = laneKey(lane);
+  const s0: PanelState = {...INITIAL, cursorId: `L${key}`, mode: 'detail', tab: 'standup'};
+  const [s1, first] = update(s0, {type: 'standupMark', key, id: 3}, shownCtx(lane, s0));
+  assert.deepEqual(first?.type === 'standupMark' ? first.write : null, {action: 'mark', id: 2});
+  assert.ok(first);
+  const running = {...s1, pending: new Map(s1.pending).set(effectTarget(first), first.type)};
+  const [, second] = update(running, {type: 'standupMark', key, id: 3}, shownCtx(lane, running));
+  assert.equal(second, null, 'the second click of a double click writes nothing while the first runs');
+  // a failed write puts the view's marker back
+  const failed = settle(running, first, {ok: false, message: 'exit 6'});
+  assert.equal((shownCtx(lane, failed).lanes.get(key) as Lane).standup?.shared, 3);
+});
+
+test('the panel drops its own marker once view.json agrees', () => {
+  const lane = withStandup({shared: null});
+  const map = new Map([[laneKey(lane), {shared: 2, at: 0}]]);
+  const snap = (shared: number | null) => ({...FIXTURE, lanes: [withStandup({shared})]});
+  assert.equal(reconcileStandupShared(map, snap(null)).size, 1, 'kept while the view still differs');
+  assert.equal(reconcileStandupShared(map, snap(2)).size, 0, 'dropped when the view agrees');
 });
