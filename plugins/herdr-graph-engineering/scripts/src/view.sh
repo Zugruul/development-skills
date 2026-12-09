@@ -1001,7 +1001,7 @@ view_build() {
              # count after it (B), or of every entry when never shared (A)
              standup: (($l.standup // {}) as $su | ($su.shared // null) as $m | ($su.entries // []) as $es
                  | {entries: $es, in_progress: ($su.in_progress // null), shared: $m,
-                    unshared: (if $m == null then ($es | length) else ([$es[] | select(.id > $m)] | length) end)}),
+                    unshared: ([$es[] | select((.excluded // false) != true) | select($m == null or .id > $m)] | length)}),
              # the newest time in its history and questions (epoch seconds): the closed-lane cache keeps a
              # quiet lane past a move of the stats window (view_cache_save drops it from the entry)
              _active: ([$hist[] | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]

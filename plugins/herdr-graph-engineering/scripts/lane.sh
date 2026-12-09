@@ -259,7 +259,14 @@
 #                                                 Never main, review, scope or In progress; a lane with a shared marker
 #                                                 is SKIPPED (its ids never move). Prints BACKFILLED L N TYPES or
 #                                                 BACKFILL NOTHING L
-#   lane.sh standup show [--lane L] [--unshared]  read-only: per lane its PR or ticket, A (every entry, never
+#   lane.sh standup exclude|include --lane L --id E   the user's toggle (the panel only): entry E left out of
+#                                                 the standup (A, B, show, the skill, the badge) or back in; it
+#                                                 stays in the lane file. The marker keeps its meaning
+#   lane.sh standup copy [--lane L]               read-only: the standup as a note to paste into Slack (bold title
+#                                                 and sections Done, In progress, In review, Blocked / needs help;
+#                                                 "- " items, "  - " sub-lines; PR links as [#N](url)); the skill
+#                                                 prints it after show
+#   lane.sh standup show [--lane L] [--unshared] [--all]  read-only (--all: the excluded entries too, marked): per lane its PR or ticket, A (every entry, never
 #                                                 shared) or B (the entries after the marker), the In progress line;
 #                                                 without --lane every open lane; --unshared leaves out a lane with
 #                                                 nothing new. What the standup skill prints
@@ -771,7 +778,7 @@ settle_question() { # answer, history text, extra fields (JSON object)
 }
 
 case "$cmd:$sub" in
-show:* | list:* | item:* | transition:* | migrate:* | standup:show) exit_hook() { :; } ;;
+show:* | list:* | item:* | transition:* | migrate:* | standup:show | standup:copy) exit_hook() { :; } ;;
 *) trap 'unlock; exit_hook' EXIT ;;
 esac
 
@@ -1935,6 +1942,20 @@ standup)
         update_locked '.standup.shared = $i' "standup: shared up to entry $id" --argjson i "$id"
         unlock
         printf 'STANDUP %s shared %s\n' "$lane" "$id" ;;
+    exclude | include)
+        # the user's toggle in the panel: an entry left out of the standup (it stays in the file), or back in
+        need_lane
+        [ -n "$id" ] || usage "lane.sh standup $sub --lane L --id E"
+        [[ "$id" =~ ^[0-9]+$ ]] || usage "lane.sh standup $sub --lane L --id E (E: an entry id)"
+        lock "$repo"
+        read_json "$file" | jq -e --argjson i "$id" 'any((.standup.entries // [])[]; .id == $i)' >/dev/null || { unlock; die "NO ENTRY: $id in the standup of lane $lane" 6; }
+        if [ "$sub" = exclude ]; then
+            update_locked '.standup.entries |= map(if .id == $i then .excluded = true else . end)' "standup: entry $id excluded" --argjson i "$id"
+        else
+            update_locked '.standup.entries |= map(if .id == $i then del(.excluded) else . end)' "standup: entry $id included" --argjson i "$id"
+        fi
+        unlock
+        printf 'STANDUP %s %sd %s\n' "$lane" "$sub" "$id" ;;
     unmark)
         need_lane
         update '.standup = ((.standup // {}) | del(.shared))' "standup: shared marker removed"
@@ -2008,11 +2029,28 @@ standup)
             lane=""
         fi
         [ -z "$ctmp" ] || rm -f "$ctmp" ;;
+    copy)
+        # read-only: the note to paste into Slack (the standup skill prints it after show), the user's layout:
+        # a bold title, then each section with something in it (bold), one blank line between sections,
+        # "- <the change>" items and "  - <an update>" sub-lines
+        parts="[]"
+        if [ -n "$lane" ]; then need_lane; files="$file"; else files="$(ls "$dir"/*.yaml 2>/dev/null)"; fi
+        while IFS= read -r f; do
+            [ -n "$f" ] && [ -f "$f" ] || continue
+            lj="$(read_json "$f" 2>/dev/null)" || continue
+            jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
+            parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$lj")" || continue
+        done <<<"$files"
+        jq -r --arg title "Standup, $(date '+%b %-d')" '
+            [["Done", "done"], ["In progress", "progress"], ["In review", "review"], ["Blocked / needs help", "blocked"]] as $sections
+            | . as $p
+            | [$sections[] | . as [$name, $k] | [$p[][$k][]] | select(length > 0) | ["**\($name)**"] + .] as $out
+            | "**\($title)**", ([$out[] | join("\n")] | if length == 0 then "nothing new since the last share" else join("\n\n") end)' <<<"$parts" ;;
     show)
         # read-only: what the standup skill prints, the same in every client
         if [ -n "$lane" ]; then
             need_lane
-            read_json "$file" | jq -r "$STANDUP_JQ"' su_show'
+            read_json "$file" | jq -r --argjson all "$all" "$STANDUP_JQ"' su_show($all == 1)'
         else
             n=0
             for f in "$dir"/*.yaml; do
@@ -2021,12 +2059,12 @@ standup)
                 jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
                 [ "$unshared" -eq 0 ] || jq -e "$STANDUP_JQ"' (su_unshared | length) > 0 or (.standup.in_progress.text // "") != ""' >/dev/null <<<"$lj" || continue
                 [ "$n" -eq 0 ] || echo
-                jq -r "$STANDUP_JQ"' su_show' <<<"$lj"
+                jq -r --argjson all "$all" "$STANDUP_JQ"' su_show($all == 1)' <<<"$lj"
                 n=$((n + 1))
             done
             [ "$n" -gt 0 ] || echo "NO STANDUP: no open lane$([ "$unshared" -eq 0 ] || echo " with anything new since its last share")"
         fi ;;
-    *) usage "lane.sh standup add|progress|mark|unmark|backfill|show [options] (see the header of lane.sh)" ;;
+    *) usage "lane.sh standup add|progress|mark|unmark|exclude|include|backfill|copy|show [options] (see the header of lane.sh)" ;;
     esac ;;
 *) usage "$USAGE" ;;
 esac

@@ -377,7 +377,7 @@
         "entries": {"description": "Every entry, oldest first.", "type": "array", "items": {"$ref": "#/$defs/standupEntry"}},
         "in_progress": {"description": "The pinned In progress line, replaced in place; null when none.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["text"], "properties": {"at": {"$ref": "#/$defs/time"}, "text": {"type": "string"}}}]},
         "shared": {"description": "The id of the newest entry the user marked shared (it and every older one are shared); null when never shared.", "type": ["integer", "null"]},
-        "unshared": {"description": "The entries after shared (B), or every entry when shared is null (A): the badge of the standup tab.", "$ref": "#/$defs/count"}
+        "unshared": {"description": "The entries after shared (B), or every entry when shared is null (A), excluded entries left out: the badge of the standup tab.", "$ref": "#/$defs/count"}
       }
     },
     "standupEntry": {
@@ -393,6 +393,7 @@
         "node": {"type": "string"},
         "reviewer": {"description": "The human reviewer of a review entry.", "type": "string"},
         "ref": {"description": "A link: the pull request, a review, a ticket.", "type": "string"},
+        "excluded": {"description": "The user left this entry out of the standup (lane.sh standup exclude): kept here, left out of unshared, A and B.", "type": "boolean"},
         "backfilled": {"description": "Rebuilt by lane.sh standup backfill from what the lane file recorded before the timeline, at the event's own time.", "type": "boolean"}
       }
     },

@@ -47,10 +47,10 @@ Run the commands of your brief exactly as written. They only read the lane file.
 
 ## Standup
 
-The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write what happened; never copy history, never summarise or rewrite another entry.
+The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write for humans talking to humans: say PR, ticket, change, review; never a tool word (lane, node, gate, worktree, agent, orchestrator). Write what happened; never copy history, never summarise or rewrite another entry.
 - `main`, once, with your first commit: the core approach of the original scope, one line. `standup add --type main --node {node} --text "<the approach>"`.
 - `review`, after you fix a human reviewer's feedback or requested changes: what you changed, naming the reviewer. `standup add --type review --node {node} --reviewer <their login> --text "<what changed>"`. A bot or agent reviewer (a review bot, a review node of this lane) is not a human reviewer: then no review entry.
-- `blocker`, when you stop on something: the reason in words (`--type blocker`). The engine already records that the node is blocked.
+- `blocker`, only when something outside your control stops progress and needs someone or something else: another team, a decision, a broken shared CI or service, an investigation. Say what it waits for, in words (`--type blocker`); the engine already records that the work stopped. A local hiccup you or the user can just fix (Docker not running, a service not started, a stale lock) is not a blocker: fix it, and write no standup entry for it.
 - In progress: one line, replaced in place, when what you work on changes: `standup progress --text "<one line>"`.
 A change that answers review feedback is `review`; a change to what the pull request covers is scope, which the orchestrator records. The shared marker is the user's: never touch it.
 

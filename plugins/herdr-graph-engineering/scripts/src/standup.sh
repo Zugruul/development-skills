@@ -19,8 +19,13 @@ STANDUP_TYPES="started main scope review blocker in_review done"
 STANDUP_JQ='
     def su_entries: (.standup.entries // []);
     # the entries after the shared marker (B), or every entry when the lane was never shared (A)
+    # the entries the standup tells: every entry the user did not exclude (lane.sh standup exclude)
+    def su_live: [su_entries[] | select((.excluded // false) != true)];
     def su_unshared: (.standup.shared // null) as $m
-        | if $m == null then su_entries else [su_entries[] | select(.id > $m)] end;
+        | if $m == null then su_live else [su_live[] | select(.id > $m)] end;
+    # a human label for each type: a standup speaks to humans, in no tool word
+    def su_label: {started: "Started", main: "Approach", scope: "Scope", review: "Review", blocker: "Blocked",
+        in_review: "In review", done: "Done"}[.] // .;
     # append entries (each {type, text, by, node?, reviewer?, ref?}) with the next ids, at $now
     def su_append($es; $now): .standup = ((.standup // {}) as $st
         | ([($st.entries // [])[].id] | max // 0) as $top
@@ -58,17 +63,17 @@ STANDUP_JQ='
             ([ (if $s != "queued" and ($pr != null or any((.nodes // {})[]; (.status // "waiting") | IN("starting", "running", "blocked", "done", "failed"))) then
                  {key: "started", type: "started", text: ($l | su_started_text($pr))} + (if $pr != null then {ref: $pr.url} else {} end)
                else empty end),
-              (if $s == "merged" then {key: "done", type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "merged" end)}
+              (if $s == "merged" then {key: "done", type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)}
                    + (if $pr != null then {ref: $pr.url} else {} end) else empty end),
               ((.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key as $n
                  | ([($l.questions // [])[] | select(.answer == null and .node == $n)] | last) as $q
                  | {key: "blocker:\($n):\($q.id // "-")", type: "blocker", node: $n,
-                    text: "\($n) blocked: \(($q.title // $q.text // "waits for an answer") | split("\n")[0])"}),
+                    text: "blocked: \(($q.title // $q.text // "waits for an answer") | split("\n")[0])"}),
               (if ($hold | startswith("CI check failed")) then {key: "ci:\($pr.headRefOid // $hold)", type: "blocker",
                    text: su_ci_text([($l | su_red | length), ($hold | capture("^CI check failed: (?<c>.*?) [(]PR ")? | .c | split(", ") | length)] | max)}
                    + (if $pr != null then {ref: $pr.url} else {} end) else empty end),
               (if (.paused.until // "") != "" then {key: "paused:\(.paused.at // "")", type: "blocker",
-                   text: "paused until \(.paused.until)\(if (.paused.text // "") != "" then ": \(.paused.text)" else "" end)"} else empty end)
+                   text: "on hold until \(.paused.until) merges\(if (.paused.text // "") != "" then ": \(.paused.text)" else "" end)"} else empty end)
             ] | map(. as $e | select(any($seen[]; . == $e.key) | not))) as $keyed
             # in_review: once per review period (reviewing or landable); back at work ends the period
             | ((.standup.auto.review // false) == true) as $inrev
@@ -116,15 +121,17 @@ STANDUP_JQ='
                | {key: "in_review@\($p.s)", type: "in_review", at: $p.s, text: "in review: waiting on CI or human review\($prn)", open: ($p.e == null)}
                  + (if $pr != null then {ref: $pr.url} else {} end)),
             (if $merged != null and $merged != "" then {key: "done", type: "done", at: $merged,
-                 text: (if $pr != null then "PR #\($pr.number // "?") merged" else "merged" end)} + (if $pr != null then {ref: $pr.url} else {} end)
+                 text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)} + (if $pr != null then {ref: $pr.url} else {} end)
              else empty end),
             ($nq[] | {key: "blocker:\(.node):\(.id)", type: "blocker", node: .node, at: (.at // null),
-                 text: "\(.node) blocked: \((.title // .text // "waits for an answer") | split("\n")[0])"}),
+                 text: "blocked: \((.title // .text // "waits for an answer") | split("\n")[0])"}),
+            # a history line "<node> blocked[ ... - <words>]": the words after " - ", never the node name
             ($h[] | . as $e | (.t | capture("^(?<n>[A-Za-z0-9_.-]+) blocked( |$)")?) as $m
                | select(any($nq[]; .node == $m.n and .at == $e.at) | not)
-               | {key: "blocker:\($m.n):@\($e.at)", type: "blocker", node: $m.n, at: $e.at, text: $e.t}),
+               | {key: "blocker:\($m.n):@\($e.at)", type: "blocker", node: $m.n, at: $e.at,
+                  text: ($e.t | capture(" - (?<w>.+)$")? .w // null | if . == null then "blocked" else "blocked: \(.)" end)}),
             ($h[] | . as $e | (.t | capture("^paused(: (?<w>.*?))? [(]until (?<u>.+) merges[)]$")?) as $m
-               | {key: "paused:\($e.at)", type: "blocker", at: $e.at, text: "paused until \($m.u)\(if ($m.w // "") != "" then ": \($m.w)" else "" end)"}),
+               | {key: "paused:\($e.at)", type: "blocker", at: $e.at, text: "on hold until \($m.u) merges\(if ($m.w // "") != "" then ": \($m.w)" else "" end)"}),
             (if $pr != null and ($pr.state // "") == "OPEN" and ($red | length) > 0 then
                 {key: "ci:\($pr.headRefOid // "-")", type: "blocker", at: ([$red[] | .completedAt // empty] | max),
                  text: su_ci_text($red | length),
@@ -133,15 +140,46 @@ STANDUP_JQ='
           ]
         | map(. as $e | select(any($seen[]; . == $e.key) | not))
         | {add: map(del(.open) | .text |= su_short), review: (if any(.[]; .open == true) and (($l.state // "") | IN("reviewing", "landable")) then true else null end)};
-    # the plain-text timeline of one lane (lane.sh standup show): its name and PR or ticket, A or B,
-    # the In progress line, then the entries oldest first
-    def su_show: . as $l
-        | ((.facts.pr.url // "") | if . != "" then . else ($l.pr // $l.inputs.ticket // $l.inputs.issue // "") end) as $ref
+    # su_copy: one change in the note to paste into Slack (lane.sh standup copy), from the entries the
+    # standup tells (A or B, no excluded entry): {done, progress, review, blocked}, each a list of lines,
+    # "- <the change>" then "  - <an update>". A done change goes to Done, else one with an in_review entry
+    # to In review, else to In progress; the In progress line to In progress; each blocker to Blocked.
+    def su_copy: . as $l
+        | ((.facts.pr // {}) | if (.url // "") != "" then . else null end) as $pr
+        | (if $pr != null then "[#\($pr.number // "?")](\($pr.url))\(if ($pr.title // "") != "" then " \($pr.title | su_short)" else "" end)"
+           elif ($l.inputs.ticket // $l.inputs.issue // "") != "" then ($l.inputs.ticket // $l.inputs.issue)
+           else (($l.idea // "") | su_short) end) as $head
+        | su_unshared as $es
+        | (.standup.in_progress.text // "") as $now
+        | [$es[] | select(.type | IN("main", "scope", "review"))
+           | if .type == "review" and .reviewer then "review from \(.reviewer): \(.text)" else .text end] as $work
+        | [$es[] | select(.type == "blocker") | .text | sub("^blocked: "; "")] as $blocks
+        | any($es[]; .type == "done") as $done
+        | any($es[]; .type == "in_review") as $inrev
+        | any($es[]; .type == "started") as $started
+        | def item($subs): ["- \($head)"] + [$subs[] | "  - \(.)"];
+          {done: (if $done then item($work) else [] end),
+           progress: (if $done then []
+                      elif $inrev then (if $now != "" then item([$now]) else [] end)
+                      elif $now != "" or ($work | length) > 0 or $started then item((if $now != "" then [$now] else [] end) + $work)
+                      else [] end),
+           review: (if ($done | not) and $inrev then item($work) else [] end),
+           blocked: (if ($blocks | length) > 0 then item($blocks) else [] end)};
+    # the plain-text timeline of one change (lane.sh standup show), for humans: its PR (or ticket, or its
+    # own words), not shared yet or new since the last share, the In progress line, then the entries
+    # oldest first with a human label. $all: the excluded entries too, marked
+    def su_show($all): . as $l
+        | ((.facts.pr // {}) | if (.url // "") != "" then . else null end) as $pr
+        | (if $pr != null then "PR #\($pr.number // "?")\(if ($pr.title // "") != "" then ": \($pr.title | su_short)" else "" end)  \($pr.url)"
+           elif ($l.inputs.ticket // $l.inputs.issue // "") != "" then ($l.inputs.ticket // $l.inputs.issue)
+           else (($l.idea // "") | su_short) end) as $head
         | ((.standup.shared // null) == null) as $never
-        | (if $never then su_entries else su_unshared end) as $es
-        | "== \(.lane)\(if $ref != "" then " (\($ref))" else "" end)",
-          (if $never then "A (never shared): every entry" else "B (since the last share): the entries after entry \(.standup.shared)" end),
+        | (if $never then su_live else su_unshared end) as $es
+        | (if $all then [su_entries[] | select((.excluded // false) == true)] else [] end) as $out
+        | "== \($head)",
+          (if $never then "Not shared yet: every update" else "New since the last share" end),
           (if (.standup.in_progress.text // "") != "" then "In progress: \(.standup.in_progress.text)" else "In progress: -" end),
-          (if ($es | length) == 0 then (if $never then "  no entries yet" else "  nothing new since the last share" end)
-           else ($es[] | "  \(.at // "-")  \(.type)\(if .reviewer then " (\(.reviewer))" else "" end): \(.text)\(if .ref then "  \(.ref)" else "" end)") end);
+          (if ($es | length) == 0 then (if $never then "  no updates yet" else "  nothing new since the last share" end)
+           else ($es[] | "  \(.at // "-")  \(.type | su_label)\(if .reviewer then " (\(.reviewer))" else "" end): \(.text)\(if .ref then "  \(.ref)" else "" end)") end),
+          ($out[] | "  \(.at // "-")  \(.type | su_label): \(.text) (excluded)");
 '
