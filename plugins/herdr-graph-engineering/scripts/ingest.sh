@@ -355,10 +355,14 @@ fetch_start() {
             run() { if command -v timeout >/dev/null 2>&1; then timeout "$1" bash -c "$2"; else bash -c "$2"; fi; }
             { { run "$1" "$2" </dev/null; echo "$?" >"$3/arc"; } 2>&1 1>&4 4>&- |
                 bash "$4" sanitize --text --source "$5" ${6:+--reads "$6"} >"$3/err"; } 4>&1 |
-                bash "$4" sanitize --source "$5" ${6:+--reads "$6"} >"$3/out"
+                bash "$4" sanitize --source "$5" ${6:+--reads "$6"} >"$3/out" 2>"$3/san"
             s=$?
             a="$(cat "$3/arc" 2>/dev/null)"; [ -n "$a" ] || a=1
-            if [ "$a" != 0 ]; then s="$a"; elif [ "$s" != 0 ]; then echo "the sanitizer failed (exit $s): nothing of this fetch is kept" >"$3/err"; fi
+            if [ "$a" != 0 ]; then s="$a"
+            elif [ "$s" != 0 ]; then
+                w="$(grep -v "^[[:space:]]*\$" "$3/san" 2>/dev/null | head -1 | cut -c1-160)"
+                echo "the sanitizer failed (exit $s)${w:+: $w}: nothing of this fetch is kept" >"$3/err"; : >"$3/out"
+            fi
             echo "$s" >"$3/rc.tmp" 2>/dev/null && mv -f "$3/rc.tmp" "$3/rc" 2>/dev/null' fetch "$tmo" "$cmdline" "$fd" "$HERE/data-rules.sh" "$ISRC/$IINST" "${SAN_READS:-}" \
         </dev/null >/dev/null 2>&1 &
       echo "$!" >"$fd/pid" )
@@ -405,7 +409,7 @@ fetch() {
 # fetch_collect: a finished fetch is applied: drop, refresh, skip-claimed and buffer. FETCH_LINE: what
 # it did. Returns 1 on a failed fetch (FETCH_ERR: why), 2 while it runs.
 fetch_collect() {
-    local out err rc tmo fd pid since F B known claims plan act p name idslug tslug ts nn=0 nr=0 nd=0 ns=0 nrf=0 fails q
+    local out err rc tmo fd pid since F B known claims plan act p name idslug tslug ts nn=0 nr=0 nd=0 ns=0 nrf=0 ndl=0 fails q
     fd="$(st_get '.fetching.dir // ""')"
     tmo="$(ingest_secs "$(setting fetch-timeout)")"
     out="$fd/out" err="$fd/err"
@@ -448,6 +452,10 @@ fetch_collect() {
         fi
         return 1
     fi
+    # dropped lines are counted, never shown: the sanitizer's DROPPED count, and the lines of out that
+    # are no item with an id and a title (with the rules none, out is the adapter's own output)
+    ndl="$(sed -n 's/^DROPPED: \([0-9][0-9]*\) of .*/\1/p' "$fd/san" 2>/dev/null | head -1)"
+    ndl=$(( ${ndl:-0} + $(jq -R 'select(test("\\S")) | (fromjson? // null) | select((type == "object" and .id != null and .title != null) | not) | 1' "$out" 2>/dev/null | grep -c .) ))
     F="$(jq -cR 'fromjson? // empty | objects | select(.id != null and .title != null)' "$out" | jq -sc --arg s "$ISRC" --arg i "$IINST" --arg e "$(setting epic-expand)" '
         def qid: .qualified_id // "\($s)/\($i):\(.id | tostring)";
         def norm($p): {id: qid, title: (.title | tostring), url: (.url // ""), body: (.body // ""),
@@ -527,8 +535,9 @@ fetch_collect() {
     q="$(st_get '.error.question // ""')"
     [ -z "$q" ] || lsh withdraw --lane "$lane" --id "$q" --reason "the fetch works again" >/dev/null 2>&1 || true
     jq --arg now "$(ingest_iso "$NOW")" '.fails = 0 | .error = null | .last_try = $now | .last_fetch = $now' "$IDIR/status.json" | write_json "$IDIR/status.json"
-    ev fetch-ok "$(jq -cn --argjson n "$nn" --argjson r "$nr" --argjson d "$nd" --argjson s "$ns" '{new: $n, refreshed: $r, dropped: $d, skipped: $s}')"
+    ev fetch-ok "$(jq -cn --argjson n "$nn" --argjson r "$nr" --argjson d "$nd" --argjson s "$ns" --argjson l "$ndl" --argjson f "$nrf" '{new: $n, refreshed: $r, dropped: $d, skipped: $s, lines_dropped: $l, refused: $f}')"
     FETCH_LINE="$nn new, $nr refreshed, $nd dropped, $ns skipped"
+    [ "$ndl" -eq 0 ] || FETCH_LINE="$FETCH_LINE, $ndl line(s) dropped (no JSON item with id and title, or one the sanitizer could not read)"
     [ "$nrf" -eq 0 ] || FETCH_LINE="$FETCH_LINE, $nrf refused (their ids: status.json buffer.refused_ids; skip each and read it at the source)"
     return 0
 }

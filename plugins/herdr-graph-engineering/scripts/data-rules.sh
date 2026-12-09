@@ -1062,7 +1062,15 @@ cmd_sanitize() {
         return
     fi
     keep="$(jq -cn --argjson d "$DR_DOC" --arg n "$name" --arg r "$reads" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB"' keepfor($d; $n; $r)')" || die "could not read the allow-list" 1
-    jq -cR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"' fromjson? | objects | try san($keep; $txt) catch empty'
+    # a dropped line is counted, never echoed: DROPPED on stderr (exit 0) when some lines are items,
+    # NO ITEM LINE (exit 1) when none is, so a broken adapter fails the fetch instead of giving 0 items
+    jq -nrR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"'
+        [inputs | select(test("\\S"))] as $l
+        | [$l[] | (fromjson? // null) | objects | (try (san($keep; $txt) | tojson) catch null) | select(. != null)] as $ok
+        | ($l | length) as $n | ($n - ($ok | length)) as $bad
+        | if $n > 0 and ($ok | length) == 0 then
+            "NO ITEM LINE: \($n) line(s), none of them a JSON object the sanitizer could read (one item each line)\n" | halt_error(1)
+          else $ok[], (if $bad > 0 then "DROPPED: \($bad) of \($n) line(s): no JSON object, or one the sanitizer could not read\n" | halt_error(0) else empty end) end'
 }
 
 # purge --repo DIR --lane L: the stored items of a stopped ingest lane go (ingest.sh purge)
