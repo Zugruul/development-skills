@@ -245,8 +245,8 @@ test('App: the strip sits above the list, m hides it, M opens the stats popup; a
   for (let run = 0; run < 2; run++) {
     const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
     await new Promise((r) => setTimeout(r, 30));
-    const first = strip(app.lastFrame()).split('\n')[0] ?? '';
-    assert.match(first, /● 1 needs/, 'the strip is the first line');
+    const first = strip(app.lastFrame()).split('\n')[1] ?? '';
+    assert.match(first, /● 1 needs/, 'the strip is the line under the top tabs');
     app.stdin.write('M');
     await new Promise((r) => setTimeout(r, 30));
     const popup = strip(app.lastFrame());
@@ -256,7 +256,7 @@ test('App: the strip sits above the list, m hides it, M opens the stats popup; a
     await new Promise((r) => setTimeout(r, 30));
     app.stdin.write('m');
     await new Promise((r) => setTimeout(r, 30));
-    assert.doesNotMatch(strip(app.lastFrame()).split('\n')[0] ?? '', /● 1 needs/, 'm hides it');
+    assert.doesNotMatch(strip(app.lastFrame()).split('\n')[1] ?? '', /● 1 needs/, 'm hides it');
     app.unmount();
   }
   assert.equal(frames[0], frames[1], 'the same numbers after a restart');
