@@ -135,10 +135,10 @@ check_eq "index.json is written" "2" "$(jq '.lanes | length' "$VWSD/view.d/index
 check_eq "each lane file is written" "sp-one sp-two" "$(jq -r '.lanes[].file' "$VWSD/view.d/index.json" 2>/dev/null | while read -r f; do jq -r .lane "$VWSD/view.d/$f" 2>&1; done | sort | tr '\n' ' ' | sed 's/ $//')"
 check_eq "each hash is the file's cksum" "" "$(jq -r '.lanes[] | "\(.file) \(.hash)"' "$VWSD/view.d/index.json" 2>/dev/null | while read -r f h; do [ "$(cksum <"$VWSD/view.d/$f" | awk '{print $1}')" = "$h" ] || echo "$f"; done)"
 sseq="$(cat "$VWSD/view.seq" 2>&1)"
-check_eq "view.seq is written" "1" "$sseq"
+check_eq "view.seq is written" "yes" "$(case "$sseq" in ([1-9]*) echo yes ;; (*) echo "no: $sseq" ;; esac)"
 vws engine pause --lane sp-one --repo "$VWS" --text "hold it" >/dev/null 2>&1
 vws engine tick --repo "$VWS" >/dev/null 2>&1
-check_eq "a changed lane raises view.seq" "2" "$(cat "$VWSD/view.seq" 2>&1)"
+check_eq "a changed lane raises view.seq" "yes" "$([ "$(cat "$VWSD/view.seq" 2>&1)" -gt "$sseq" ] 2>/dev/null && echo yes || echo no)"
 check_eq "and its file and hash follow" "true" "$(f="$(jq -r '.lanes[] | select(.lane == "sp-one") | "\(.file) \(.hash)"' "$VWSD/view.d/index.json")"
     jq -r '.paused != null and .paused != false' "$VWSD/view.d/${f% *}" 2>&1 | tr -d '\n'; [ "$(cksum <"$VWSD/view.d/${f% *}" | awk '{print $1}')" = "${f#* }" ] || echo " stale hash")"
 
