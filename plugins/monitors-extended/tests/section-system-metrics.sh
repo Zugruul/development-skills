@@ -20,7 +20,7 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SM_TOOLS/$1" && chmod +x "$SM_TOOLS/$1
 stub sensors 'printf "coretemp-isa-0000\nPackage id 0:  +52.0°C  (high = +80.0°C)\nCore 0:        +49.0°C\nfan1: 1200 RPM\n"'
 stub vm_stat 'printf "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      100.\nPages active:      300.\nPages inactive:      200.\nPages speculative:      0.\nPages wired down:      200.\nPages occupied by compressor:      200.\n"'
 stub pmset 'printf "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n"'
-stub powershell.exe 'case "$*" in *"Get-Command nvidia-smi.exe"*) printf "tz-tztz0=87.1 gpu0=55.78\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *ThermalZoneInformation*) printf "\\_TZ.TZ0 90.1C\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
+stub powershell.exe 'case "$*" in *"Get-Command nvidia-smi.exe"*) printf "tz-tztz0=87.1 gpu0=55.78\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *PerfOS_Processor*) printf "17.7\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *ThermalZoneInformation*) printf "\\_TZ.TZ0 90.1C\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
 stub nvidia-smi 'printf "0, NVIDIA GeForce RTX 3080, 12, 2048, 10240, 47, 85.50\n"'
 stub nvidia-smi.exe 'printf "0, NVIDIA GeForce RTX 4070, 95, 9000, 12000, 88, 120.00\r\n"'
 stub smartctl 'printf "smartctl 7.4\n=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: PASSED\n"'
@@ -61,6 +61,8 @@ sm_run() {
     PATH="$SM_TOOLS:$FIX/stub-ps:$PATH" PS_STUB_FILE="$SM_TMP/ps.tsv" bash -c "$r" 2>&1
 }
 printf '1\t0\tS\t01:00\t30.0\t0.1\t100\tinit\n2\t1\tS\t01:00\t50.0\t0.1\t100\tnode x\n' >"$SM_TMP/ps.tsv"
+# sm_run_with TOOLS READ: sm_run with another stub tool folder first on PATH
+sm_run_with() { local t="$1"; shift; (SM_TOOLS="$t" sm_run "$@"); }
 
 out="$(sm "$SM_TOOLS" "$SM_ROOT" list 2>&1)"
 check "list: names $SM from the plugin" "$SM	plugin	" "$out"
@@ -146,8 +148,8 @@ check "linux: an option reaches a test" '"test":"< 70"' "$(sm "$SM_TOOLS" "$SM_R
 # --- a missing tool or file gives n/a, never a failure ---
 j="$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os linux)"
 r="$(sm_read "$j" sensors)"
-check "missing tool: sensors renders an n/a read" "cmd: awk 'BEGIN {print \"n/a: sensors is not installed\"}'" "$r"
-check "missing tool: the n/a read prints n/a and exits 0" "n/a: sensors is not installed|0" "$(sm_run "$r")|$?"
+check "missing tool: sensors renders an n/a read" "cmd: awk 'BEGIN {print \"n/a: sensors is not installed (install it, then start the monitor again)\"}'" "$r"
+check "missing tool: the n/a read prints n/a and exits 0" "n/a: sensors is not installed (install it, then start the monitor again)|0" "$(sm_run "$r")|$?"
 check "missing tool: no approval for a tool that is not there" "[]" "$(jq -c '.approvals' <<<"$j")"
 SM_NOTEMP="$SM_TMP/notemp" && mkdir -p "$SM_NOTEMP/sys/class/hwmon/hwmon0" && printf 'AC1\n' >"$SM_NOTEMP/sys/class/hwmon/hwmon0/name"
 check "no temperature: a chip with a name and no temperature file gives n/a" "n/a: the thermal files hold no temperature" "$(sm_run "$(sm_read "$(sm "$SM_NONE" "$SM_NOTEMP" render "$SM" --os linux)" temps)")"
@@ -167,8 +169,10 @@ check "missing tool: macos therm is n/a without pmset" "n/a: pmset is not instal
 # --- wsl: the Linux reads of the VM and the CIM reads of the Windows host ---
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl)"
 for n in cpu-stat mem-used load1 disk temps win-cpu win-mem win-disk win-temps; do check "wsl: a $n probe" "\"$n\"" "$(sm_names "$j")"; done
-check "wsl: win-cpu reads Win32_Processor LoadPercentage" "LoadPercentage" "$(sm_read "$j" win-cpu)"
-check "wsl: win-cpu prints only the number" "12.5" "$(sm_run "$(sm_read "$j" win-cpu)")"
+check "wsl: win-cpu reads the processor performance counter _Total" "Win32_PerfFormattedData_PerfOS_Processor" "$(sm_read "$j" win-cpu)"
+check "wsl: win-cpu reads PercentProcessorTime" "PercentProcessorTime" "$(sm_read "$j" win-cpu)"
+check_absent "wsl: win-cpu does not use LoadPercentage (it reads far above the real total)" "LoadPercentage" "$(sm_read "$j" win-cpu)"
+check "wsl: win-cpu prints only the number" "17.7" "$(sm_run "$(sm_read "$j" win-cpu)")"
 check_absent "wsl: win-cpu prints no carriage return" $'\r' "$(sm_run "$(sm_read "$j" win-cpu)")"
 check "wsl: win-mem reads Win32_OperatingSystem" "Win32_OperatingSystem" "$(sm_read "$j" win-mem)"
 check "wsl: win-mem gives the host memory" "61.2" "$(sm_run "$(sm_read "$j" win-mem)")"
@@ -220,6 +224,49 @@ check "macos: pmset needs an approval" "pmset -g therm" "$(jq -r '.approvals[]' 
 check_absent "macos: no powermetrics (it needs sudo)" "powermetrics" "$(jq -r '.probes' <<<"$j")"
 check "macos: the brief says powermetrics is skipped" "powermetrics" "$(jq -r '.idea' <<<"$j")"
 
+# --- macOS: real output shapes (BSD tools), in English and with the decimal comma of some locales ---
+SM_MAC="$SM_TMP/mac" SM_MACC="$SM_TMP/mac-comma" && mkdir -p "$SM_MAC" "$SM_MACC"
+mstub() { printf '#!/bin/sh\n%s\n' "$3" >"$1/$2" && chmod +x "$1/$2"; }
+mstub "$SM_MAC" uptime 'printf "18:01  up 3 days,  2:04, 2 users, load averages: 2.31 1.97 1.80\n"'
+mstub "$SM_MAC" ps 'printf "  30.0\n  50.0\n   0.0\n"'
+mstub "$SM_MAC" vm_stat 'printf "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                               10000.\nPages active:                             30000.\nPages inactive:                           20000.\nPages speculative:                            0.\nPages throttled:                              0.\nPages wired down:                         20000.\nPages purgeable:                           1234.\n\"Translation faults\":                 123456789.\nFile-backed pages:                        15000.\nAnonymous pages:                          35000.\nPages stored in compressor:               90000.\nPages occupied by compressor:             20000.\n"'
+mstub "$SM_MAC" sysctl 'printf "vm.swapusage: total = 4096.00M  used = 1024.00M  free = 3072.00M  (encrypted)\n"'
+mstub "$SM_MAC" ioreg 'printf "+-o AppleSmartBattery  <class AppleSmartBattery>\n    {\n      \"VirtualTemperature\" = 3100\n      \"Temperature\" = 3012\n    }\n"'
+mstub "$SM_MAC" diskutil 'printf "   Device Identifier:         disk0\n   Solid State:               Yes\n   SMART Status:              Verified\n"'
+mstub "$SM_MAC" pmset 'printf "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\nNote: No CPU power status has been recorded\n"'
+mstub "$SM_MAC" df 'printf "Filesystem     1024-blocks      Used Available Capacity  Mounted on\n/dev/disk3s1s1   971350180  10234567 500000000     3%%    /\ndevfs                  219       219         0   100%%    /dev\n/dev/disk3s5     971350180 400000000 500000000    45%%    /System/Volumes/Data\nmap auto_home            0         0         0   100%%    /System/Volumes/Data/home\n"'
+mstub "$SM_MACC" uptime 'printf "18:01  up 3 days,  2:04, 2 users, load averages: 2,31 1,97 1,80\n"'
+mstub "$SM_MACC" ps 'printf "  30,0\n  50,0\n   0,0\n"'
+mstub "$SM_MACC" sysctl 'printf "vm.swapusage: total = 4096,00M  used = 1024,00M  free = 3072,00M  (encrypted)\n"'
+mstub "$SM_MACC" ioreg 'printf "+-o IOResources\n"'
+mstub "$SM_MACC" diskutil 'printf "   Device Identifier:         disk0\n"'
+j="$(sm "$SM_MAC" "$SM_EMPTY" render "$SM" --os macos --set cpus=4)"
+for n in cpu-busy mem-used swap load1 disk therm soc-temp battery-temp smart-disk0 gpu uptime; do check "macos audit: a $n probe" "\"$n\"" "$(sm_names "$j")"; done
+check "macos audit: cpu-busy from ps" "20.0" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" cpu-busy)")"
+check "macos audit: cpu-busy with the decimal comma" "20.0" "$(sm_run_with "$SM_MACC" "$(sm_read "$j" cpu-busy)")"
+check "macos audit: mem-used from vm_stat (active + wired + compressor over all)" "70.0" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" mem-used)")"
+check "macos audit: swap from sysctl vm.swapusage" "25.0" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" swap)")"
+check "macos audit: swap with the decimal comma" "25.0" "$(sm_run_with "$SM_MACC" "$(sm_read "$j" swap)")"
+check_eq "macos audit: load1 from uptime" "2.31" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" load1)")"
+check_eq "macos audit: load1 with the decimal comma" "2.31" "$(sm_run_with "$SM_MACC" "$(sm_read "$j" load1)")"
+out="$(sm_run_with "$SM_MAC" "$(sm_read "$j" disk)")"
+check "macos audit: disk lists the APFS data volume" "/System/Volumes/Data 45%" "$out"
+check_absent "macos audit: disk skips devfs" "/dev 100%" "$out"
+check_absent "macos audit: disk skips the automounter map" "home 100%" "$out"
+check "macos audit: battery temperature from ioreg, no sudo" "battery 30.1C" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" battery-temp)")"
+check_rc "macos audit: one battery line (VirtualTemperature is not read)" 1 "$(sm_run_with "$SM_MAC" "$(sm_read "$j" battery-temp)" | grep -c battery)"
+check "macos audit: a desktop Mac has no battery temperature" "n/a: no battery temperature (a desktop Mac" "$(sm_run_with "$SM_MACC" "$(sm_read "$j" battery-temp)")"
+check "macos audit: SMART status from diskutil, no sudo" "disk0 SMART Verified" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" smart-disk0)")"
+check "macos audit: no SMART status is n/a" "n/a: diskutil gave no SMART status" "$(sm_run_with "$SM_MACC" "$(sm_read "$j" smart-disk0)")"
+check "macos audit: no CPU or SoC temperature without root, with the reason" "n/a: macOS gives no CPU or SoC temperature without root" "$(sm_run "$(sm_read "$j" soc-temp)")"
+check "macos audit: therm from pmset" "thermal warning level" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" therm)")"
+check "macos audit: uptime" "up 3 days" "$(sm_run_with "$SM_MAC" "$(sm_read "$j" uptime)")"
+for k in ioreg diskutil; do check "macos audit: $k needs an approval" "$k " "$(jq -r '.approvals[]' <<<"$j")"; done
+f="$(jq -r '.feeders[] | select(.stream == "load") | .read' <<<"$j")"
+check "macos audit: the load feeder with the decimal comma" "load1=2.31 cpus=4" "$(sm_run_with "$SM_MACC" "$f")"
+j="$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os macos)"
+check "macos audit: no ioreg tells what to do" "n/a: ioreg is not installed (install it, then start the monitor again)" "$(sm_read "$j" battery-temp)"
+
 # --- the alias monitor-system-health: the same preset under a second name ---
 SH=monitor-system-health
 out="$(sm "$SM_TOOLS" "$SM_ROOT" list 2>&1)"
@@ -238,8 +285,6 @@ check_rc "alias: schema refuses an alias that is no slug" 2 $?
 sm "$SM_TOOLS" "$SM_ROOT" render monitor-system-nothing >/dev/null 2>&1
 check_rc "alias: an unknown name is still no preset" 3 $?
 
-# sm_run_with TOOLS READ: sm_run with another stub tool folder first on PATH
-sm_run_with() { local t="$1"; shift; (SM_TOOLS="$t" sm_run "$@"); }
 
 # --- GPU: nvidia-smi on Linux (WSL too), nvidia-smi.exe on Windows and on WSL as the fallback ---
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux)"
@@ -301,7 +346,8 @@ j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
 r="$(sm_read "$j" win-temps)"
 check "temps: win-temps reads MSAcpi_ThermalZoneTemperature as the fallback" "MSAcpi_ThermalZoneTemperature" "$r"
 ck="${r%%Win32_PerfFormattedData_Counters_ThermalZoneInformation*}" cm="${r%%MSAcpi_ThermalZoneTemperature*}"
-check_rc "temps: the thermal zone counter is the first Windows source, MSAcpi after it" 0 "$([ "${#ck}" -lt "${#cm}" ]; echo $?)"
+ok=1 && [ "${#ck}" -lt "${#cm}" ] && ok=0
+check_rc "temps: the thermal zone counter is the first Windows source, MSAcpi after it" 0 "$ok"
 check "temps: the thermal zone performance counter" "Win32_PerfFormattedData_Counters_ThermalZoneInformation" "$r"
 check "temps: n/a with the reason when every source is empty" '"n/a: no thermal zone answered' "$r"
 check_absent "temps: no driver or tool is installed" "Install-" "$r"

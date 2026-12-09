@@ -48,7 +48,7 @@
 # wsl too (WSL is Linux); os may be one name or a list.
 # when: BOOL-OPTION keeps a probe only when the option is true, unless: BOOL-OPTION only when it is false.
 # A probe's requires: lists tools; when one is not installed at render time, the probe renders as a
-# read that prints "n/a: TOOL is not installed" (no parse, no test, no approval). A probe's files:
+# read that prints "n/a: TOOL is not installed (install it, then start the monitor again)" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
 # A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent)
@@ -440,7 +440,7 @@ render)
         na="" list=""
         # absent: the probe is kept only when none of its tools is installed (a fallback reader)
         for t in $abs; do has_tool "$t" && { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
-        for t in $reqs; do has_tool "$t" || { na="$t is not installed"; break; }; done
+        for t in $reqs; do has_tool "$t" || { na="$t is not installed (install it, then start the monitor again)"; break; }; done
         if [ -z "$na" ] && [ -n "$globs" ]; then
             n=0
             read -r -a pats <<<"$globs"
@@ -453,7 +453,7 @@ render)
                     list="${list:+$list }'$f'" n=$((n + 1))
                 done < <(compgen -G "$root$pat" 2>/dev/null)
             done
-            [ -n "$list" ] || na="no file matches $globs"
+            [ -n "$list" ] || na="no file matches $globs (the files are missing, or this user cannot read them)"
         fi
         if [ -n "$na" ]; then
             pre="$(jq -c --arg i "$i" --arg r "$(na_read "$na")" '.[$i] = {na: $r}' <<<"$pre")"
