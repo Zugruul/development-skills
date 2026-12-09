@@ -96,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -501,8 +501,50 @@ dr_parse_tags() { # text -> the tags as a JSON list; exit 2 on an unknown tag or
     printf '%s\n' "$out"
 }
 
+# check --match READ [--key M/P] [--approved]: the marks a monitor read reaches (phase 5). A read that
+# names a marked vendor's or source's host, MCP server or command, or whose declared.probes entry
+# (M/P, for this command) reads a marked system: MATCH <tags> <names>. Else NO MATCH. --approved (an
+# unknown command the user approved, monitor_allow) with no direct match needs its declared.probes
+# entry while any mark exists: UNDECLARED PROBE (exit 6).
+cmd_check_match() {
+    local read="" readset=0 key="" approved=0 j a h
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --match) need_value "$1" $#; read="$2"; readset=1; shift 2 ;;
+            --key) need_value "$1" $#; key="$2"; shift 2 ;;
+            --approved) approved=1; shift ;;
+            *) usage "$USAGE (check --match READ takes only --key M/P and --approved)" ;;
+        esac
+    done
+    [ "$readset" = 1 ] && [ -n "$read" ] || usage "$USAGE"
+    dr_load
+    j="$(dr_status_json)" || die "could not build the status" 1
+    a="$(printf '%s' "${read#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    h="$(printf '%s' "$a" | dr_sha)"
+    jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson tags "$DR_TAGS" --arg r "$read" --arg a "$a" \
+        --arg key "$key" --arg h "$h" --argjson ap "$approved" "$DR_MATCH_LIB"'
+        table($s; $d; $b) as $t
+        | ($r | sub("^\\s+"; "") | capture("^(?<k>[a-z]+):") // {k: ""}).k as $k
+        | (if $k == "mcp" then mcphits($t; $a)
+           elif $k == "http" or $k == "page" then [$t | to_entries[] | select(any(.value.hosts[]; hosthit($a; .))) | .key]
+           elif $k == "cmd" then hits($t; $a)
+           else [] end) as $direct
+        | ([$s.declared[] | select(.kind == "probes" and .key == $key and .ok and .entry.cmd_sha256 == $h)] | first) as $e
+        | (if $key != "" and $k == "cmd" and $e != null and $e.entry.reads != "none" then [$e.entry.reads] else [] end) as $decl
+        | def tagsof($n): (($s.marks.vendors // {})[$n] // []) + ([($n | split("/")) as $p | range(1; ($p | length) + 1) as $i | ($s.marks.sources // {})[$p[:$i] | join("/")] // [] | .[]]);
+        ([$direct[] | $t[.].tags[]] + [$decl[] | tagsof(.)[]]) as $all
+        | [$tags[] | select(. as $x | $all | index($x))] as $mt
+        | ([$s.marks.sources[], $s.marks.vendors[]] | map(length) | add // 0) as $nmarks
+        | if ($mt | length) > 0 then "MATCH \($mt | join(",")) \(($direct + $decl) | unique | join(","))"
+          elif $ap == 1 and $k == "cmd" and $nmarks > 0 and ($direct | length) == 0 and $e == null then
+            "UNDECLARED PROBE \($key): an approved command that names no marked vendor may still reach one; while the data rules hold marks it needs its entry: data-rules.sh declare --probe \($key) --reads none|<name> --cmd <its command>"
+          else "NO MATCH \($r)" end' |
+        { IFS= read -r line; printf '%s\n' "$line"; case "$line" in UNDECLARED*) (exit 6) ;; esac; }
+}
+
 cmd_check() {
     local profile="" tags="" tagsset=0 source="" vendor="" dkind="" key="" read="" readset=0 j
+    case " $* " in *" --match "*) cmd_check_match "$@"; return ;; esac
     local seen=" " modes=" " mode
     while [ $# -gt 0 ]; do
         # one question per call: a repeated flag, or the flags of two modes, is a usage error (an
@@ -1094,6 +1136,24 @@ cmd_sanitize() {
         | if $n > 0 and ($ok | length) == 0 then
             "NO ITEM LINE: \($n) line(s), none of them a JSON object the sanitizer could read (one item each line)\n" | halt_error(1)
           else $ok[], (if $bad > 0 then "DROPPED: \($bad) of \($n) line(s): no JSON object, or one the sanitizer could not read\n" | halt_error(0) else empty end) end'
+}
+
+# scrub [--json]: the free-text step on every line of stdin, in every state (the text of a marked monitor
+# read, a finding, a stream of a marked lane). --json: each line that is JSON keeps its shape, every
+# string in it through the placeholders; a line that is no JSON is scrubbed as text.
+cmd_scrub() {
+    local json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) json=1; shift ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    if [ "$json" = 1 ]; then
+        jq -rR "$DR_SANITIZE_JQ"' . as $l | (try (fromjson | walk(if type == "string" then scrub([]) else . end) | tojson) catch ($l | scrub([])))'
+    else
+        jq -rR "$DR_SANITIZE_JQ"' scrub([])'
+    fi
 }
 
 # purge --repo DIR --lane L: the stored items of a stopped ingest lane go (ingest.sh purge)
@@ -1835,6 +1895,7 @@ case "${1:-}" in
     hash) shift; cmd_hash "$@" ;;
     keep) shift; cmd_keep "$@" ;;
     sanitize) shift; cmd_sanitize "$@" ;;
+    scrub) shift; cmd_scrub "$@" ;;
     purge) shift; cmd_purge "$@" ;;
     new-lane) shift; cmd_new_lane "$@" ;;
     *) usage "$USAGE" ;;

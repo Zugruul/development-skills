@@ -539,6 +539,41 @@ probe_reach() {
     return "${PIPESTATUS[0]}"
 }
 
+# probe_mark READ KEY LANE REPO: the data rules, phase 5 (data-rules.sh check --match). A read that reaches
+# a marked vendor or source (its host, MCP server or command, or its declared.probes entry KEY) marks
+# the monitor lane LANE before it runs (lane.sh mark, add only). PROBE_TAGS: the tags ("" for no mark).
+# Exit 6 with PROBE_MARK_WHY (masked) when the read may not run: UNDECLARED PROBE, or a mark that the
+# session's profile (HERDR_GRAPH_PROFILE) may not handle (PROTECTED READ). PROBE_NO_PROFILE=1 (a feeder,
+# bash with no model) marks and skips the profile check. Call it in the shell itself, never in $(...).
+# shellcheck disable=SC2034  # PROBE_TAGS and PROBE_MARK_WHY are read by the caller
+probe_mark() {
+    local r="$1" key="$2" lane="$3" repo="$4" a ap="" out tags names
+    PROBE_TAGS="" PROBE_MARK_WHY=""
+    case "$r" in cmd:*)
+        a="$(printf '%s' "${r#*:}" | sed 's/^[[:space:]]*//')"
+        probe_guard_raw "$a" "$repo" 2>/dev/null | grep -q '^ALLOWED (approved)' && ap=--approved ;;
+    esac
+    out="$(bash "$PROBE_SCRIPTS/data-rules.sh" check --match "$r" --key "$key" $ap 2>&1 | head -1)" || { PROBE_MARK_WHY="$(printf '%s\n' "$out" | probe_mask)"; return 6; }
+    case "$out" in MATCH\ *) ;; *) return 0 ;; esac
+    tags="$(cut -d' ' -f2 <<<"$out")" names="$(cut -d' ' -f3 <<<"$out")"
+    PROBE_TAGS="$tags"
+    if [ -n "$lane" ]; then
+        bash "$PROBE_SCRIPTS/lane.sh" mark --repo "$repo" --lane "$lane" --tags "$tags" --from "monitor read ${key#*/}: $names" >/dev/null 2>&1 ||
+            { PROBE_MARK_WHY="$(printf 'PROTECTED READ %s: the lane %s could not be marked %s; the read does not run' "$r" "$lane" "$tags" | probe_mask)"; return 6; }
+    fi
+    [ "${PROBE_NO_PROFILE:-0}" = 1 ] && return 0
+    if [ -z "${HERDR_GRAPH_PROFILE:-}" ]; then out="no profile is set for this session (HERDR_GRAPH_PROFILE)"; false
+    else out="$(bash "$PROBE_SCRIPTS/data-rules.sh" check --profile "$HERDR_GRAPH_PROFILE" --tags "$tags" 2>&1 | head -1)"; fi || {
+        PROBE_MARK_WHY="$(printf 'PROTECTED READ %s: it reaches %s (%s), and this session (profile %s) may not handle it: %s. An agent on an allowed profile reads it.' \
+            "$r" "$names" "$tags" "${HERDR_GRAPH_PROFILE:-none}" "$out" | probe_mask)"
+        return 6
+    }
+    return 0
+}
+
+# probe_scrub: stdin through the placeholders of the data rules (data-rules.sh scrub)
+probe_scrub() { bash "$PROBE_SCRIPTS/data-rules.sh" scrub; }
+
 # probe_guard CMD REPO [no-approvals]: the verdict, printed with secrets masked; exit 0 ALLOWED, 6 REFUSED,
 # 7 NEEDS APPROVAL
 probe_guard() {
