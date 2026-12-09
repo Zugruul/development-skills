@@ -10,14 +10,33 @@
 #                        review (true while the lane's review period has its in_review entry)
 # The types (STANDUP_TYPES): started, in_review, done and the blocker trigger come from the engine;
 # scope from the orchestrator; main, review and the blocker reason in words from the lane's agents.
+# One more type, title (lane.sh standup title, by the orchestrator): the item's human name in the
+# standup summary; the newest one wins, and it is never shown or counted as an entry (su_entries).
+# The engine writes started and done once per own pull request (facts.own_prs, else facts.pr), keyed
+# started:URL and done:URL at the pull request's own createdAt and mergedAt; the old keys started and
+# done count for the first own pull request.
 # No entry is ever made from history, and no script infers, summarises or rewrites an entry's text.
 # shellcheck disable=SC2034  # STANDUP_TYPES and STANDUP_JQ are read by the scripts that source this file
 
 STANDUP_TYPES="started main scope review blocker in_review done"
+# the standup summary looks at most this many days back (su_summary): a constant, not a setting
+STANDUP_SUMMARY_DAYS=14
 
 # shellcheck disable=SC2016
 STANDUP_JQ='
-    def su_entries: (.standup.entries // []);
+    # the entries a standup tells or counts: every entry but the title (the name of the item, su_title)
+    def su_entries: [(.standup.entries // [])[] | select(.type != "title")];
+    # the newest title in words (lane.sh standup title), else null
+    def su_title: ([(.standup.entries // [])[] | select(.type == "title") | .text] | last // null);
+    def su_nz: if . == "" then null else . end;
+    # the own pull requests of the lane, oldest first: facts.own_prs (engine.sh own_pr), else facts.pr for a
+    # lane from before the record. Never facts.mentioned: a PR the lane only names is not its own
+    def su_own_prs: if ((.facts.own_prs // []) | length) > 0 then .facts.own_prs
+        elif (.facts.pr.url // "") != "" then [.facts.pr] else [] end;
+    # the entries a key list has not seen: the key of an entry, or one of its also keys (the old key of the
+    # same event), in $seen
+    def su_unseen($seen): map(. as $e | ([$e.key] + ($e.also // [])) as $ks
+        | select(any($seen[]; . as $k | any($ks[]; . == $k)) | not) | del(.also));
     # the entries after the shared marker (B), or every entry when the lane was never shared (A)
     # the entries the standup tells: every entry the user did not exclude (lane.sh standup exclude)
     def su_live: [su_entries[] | select((.excluded // false) != true)];
@@ -57,15 +76,24 @@ STANDUP_JQ='
         | (.state // "") as $s
         | ((.facts.pr // {}) | if (.url // "") != "" then . else null end) as $pr
         | (if $pr != null then " (PR #\($pr.number // "?"))" else "" end) as $prn
+        | su_own_prs as $own
+        | [$own[] | select((.state // "") == "MERGED")] as $merged
         | if ((.pattern // "") | IN("monitor", "ingest")) or $s == "monitoring" then {add: [], review: null}
           else
-            # started: the pull request of the lane is seen, or a node of the lane ran (work started, no PR yet)
-            ([ (if $s != "queued" and ($pr != null or any((.nodes // {})[]; (.status // "waiting") | IN("starting", "running", "blocked", "done", "failed"))) then
-                 {key: "started", type: "started", text: ($l | su_started_text($pr))} + (if $pr != null then {ref: $pr.url} else {} end)
+            # started: a node of the lane ran (work started, no PR yet); then one per own pull request, at
+            # its createdAt (the old key started counts for the first)
+            ([ (if $s != "queued" and ($own | length) == 0 and any((.nodes // {})[]; (.status // "waiting") | IN("starting", "running", "blocked", "done", "failed")) then
+                 {key: "started", type: "started", text: ($l | su_started_text(null))}
                else empty end),
-              # done: the lane moved to merged, or its PR merged while the lane already shows DONE (a
-              # draft-pr or ready definition of done: target() never moves a done lane again)
-              (if $s == "merged" or ($pr != null and ($pr.state // "") == "MERGED") then {key: "done", type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)}
+              (if $s != "queued" then ($own | to_entries[] | .key as $i | .value as $p
+                 | {key: "started:\($p.url)", also: (if $i == 0 then ["started"] else [] end), type: "started", text: ($l | su_started_text($p)), ref: $p.url}
+                   + (if ($p.createdAt // "") != "" then {at: $p.createdAt} else {} end)) else empty end),
+              # done: one per merged own pull request, at its mergedAt (the old key done counts for the
+              # first); a lane that moved to merged with no merged own PR seen yet: done
+              ($own | to_entries[] | .key as $i | .value as $p | select(($p.state // "") == "MERGED")
+                 | {key: "done:\($p.url)", also: (if $i == 0 then ["done"] else [] end), type: "done", text: "PR #\($p.number // "?") merged", ref: $p.url}
+                   + (if ($p.mergedAt // "") != "" then {at: $p.mergedAt} else {} end)),
+              (if $s == "merged" and ($merged | length) == 0 then {key: "done", also: [$own[] | "done:\(.url)"], type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)}
                    + (if $pr != null then {ref: $pr.url} else {} end) else empty end),
               ((.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key as $n
                  | ([($l.questions // [])[] | select(.answer == null and .node == $n)] | last) as $q
@@ -76,7 +104,7 @@ STANDUP_JQ='
                    + (if $pr != null then {ref: $pr.url} else {} end) else empty end),
               (if (.paused.until // "") != "" then {key: "paused:\(.paused.at // "")", type: "blocker",
                    text: "on hold until \(.paused.until) merges\(if (.paused.text // "") != "" then ": \(.paused.text)" else "" end)"} else empty end)
-            ] | map(. as $e | select(any($seen[]; . == $e.key) | not))) as $keyed
+            ] | su_unseen($seen)) as $keyed
             # in_review: once per review period (reviewing or landable); back at work ends the period
             | ((.standup.auto.review // false) == true) as $inrev
             | if ($s | IN("reviewing", "landable")) and ($inrev | not) then
@@ -96,6 +124,9 @@ STANDUP_JQ='
         | ((.facts.pr // {}) | if (.url // "") != "" then . else null end) as $pr
         | (if $pr != null then (($cache.prs // {})[$pr.url] // {}) else {} end) as $cp
         | (if $pr != null then " (PR #\($pr.number // "?"))" else "" end) as $prn
+        # the first own pull request: the started and done of the lane (a later one has its own, below)
+        | (su_own_prs[0] // $pr) as $p0
+        | (if $p0 != null then (($cache.prs // {})[$p0.url] // {}) else {} end) as $cp0
         | [(.history // [])[] | strings | capture("^(?<at>[0-9]{4}-[^ ]+) (?<t>.*)$")?] as $h
         # started: when the lane left the queue, else when it was made (a lane never queued starts then);
         # never while it is still queued
@@ -111,19 +142,25 @@ STANDUP_JQ='
               else . end)
            | .ps + (if .open != null then [{s: .open, e: null}] else [] end)) as $periods
         | ([$h[] | select((.t | test("^post merged ")) or (.t | test("^state [a-z]+ -> merged(:|$)")))][0].at
-           // (if $pr != null and $pr.state == "MERGED" then ($pr.mergedAt // $cp.mergedAt // null) else null end)) as $merged
+           // (if $p0 != null and $p0.state == "MERGED" then (($p0.mergedAt // "" | su_nz) // $cp0.mergedAt // null) else null end)) as $merged
         | su_red as $red
         | ([(.questions // [])[] | select((.node // "") != "" and (.kind // "") != "close")]) as $nq
         | [ (if $born != null then
-               {key: "started", type: "started", at: $born, text: ($l | su_started_text($pr))}
-               + (if $pr != null then {ref: $pr.url} else {} end)
+               {key: "started", also: [su_own_prs[0:1][] | "started:\(.url)"], type: "started", at: $born, text: ($l | su_started_text($p0))}
+               + (if $p0 != null then {ref: $p0.url} else {} end)
              else empty end),
+            # each later own pull request: its own started and done, at its createdAt and mergedAt
+            (su_own_prs[1:][] | . as $p | (($cache.prs // {})[$p.url] // {}) as $cq
+               | ((if ($p.createdAt // $cq.createdAt // "") != "" then {key: "started:\($p.url)", type: "started", at: ($p.createdAt // $cq.createdAt),
+                      text: ($l | su_started_text($p)), ref: $p.url} else empty end),
+                  (if ($p.state // "") == "MERGED" and ($p.mergedAt // $cq.mergedAt // "") != "" then {key: "done:\($p.url)", type: "done",
+                      at: ($p.mergedAt // $cq.mergedAt), text: "PR #\($p.number // "?") merged", ref: $p.url} else empty end))),
             ($periods[] | . as $p
                | select(any($have[]; .type == "in_review" and (.at // "") >= $p.s and ($p.e == null or (.at // "") < $p.e)) | not)
                | {key: "in_review@\($p.s)", type: "in_review", at: $p.s, text: "in review: waiting on CI or human review\($prn)", open: ($p.e == null)}
                  + (if $pr != null then {ref: $pr.url} else {} end)),
-            (if $merged != null and $merged != "" then {key: "done", type: "done", at: $merged,
-                 text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)} + (if $pr != null then {ref: $pr.url} else {} end)
+            (if $merged != null and $merged != "" then {key: "done", also: [su_own_prs[0:1][] | "done:\(.url)"], type: "done", at: $merged,
+                 text: (if $p0 != null then "PR #\($p0.number // "?") merged" else "change merged" end)} + (if $p0 != null then {ref: $p0.url} else {} end)
              else empty end),
             ($nq[] | {key: "blocker:\(.node):\(.id)", type: "blocker", node: .node, at: (.at // null),
                  text: "blocked: \((.title // .text // "waits for an answer") | split("\n")[0])"}),
@@ -140,7 +177,7 @@ STANDUP_JQ='
                  ref: $pr.url}
              else empty end)
           ]
-        | map(. as $e | select(any($seen[]; . == $e.key) | not))
+        | su_unseen($seen)
         | {add: map(del(.open) | .text |= su_short), review: (if any(.[]; .open == true) and (($l.state // "") | IN("reviewing", "landable")) then true else null end)};
     # su_copy: one change for the note to paste into Slack (lane.sh standup copy), from the entries the
     # standup tells (A or B, no excluded entry). Its ticket: the ticket input, the ingest item, else a
@@ -163,7 +200,7 @@ STANDUP_JQ='
         | (($bt | length) > 0 and ((($newest // {}).type == "blocker") or any((.nodes // {})[]; .status == "blocked") or (.paused.until // "") != "")) as $blocked
         | ([$es[] | select(.type == "in_review")] | last) as $rev
         | {key: ($ticket // ($pr.url // null) // .lane), ticket: $ticket, name: $name,
-           prs: (if $pr != null then [{n: ($pr.number // "?"), url: $pr.url}] else [] end),
+           prs: [su_own_prs[] | {n: (.number // "?"), url}],
            done: any($es[]; .type == "done"),
            next: ($ticket == null and $pr == null),
            show: (($es | length) > 0 or $now != ""),
@@ -214,4 +251,196 @@ STANDUP_JQ='
           (if ($es | length) == 0 then (if $never then "  no updates yet" else "  nothing new since the last share" end)
            else ($es[] | "  \(.at // "-")  \(.type | su_label)\(if .reviewer then " (\(.reviewer))" else "" end): \(.text)\(if .ref then "  \(.ref)" else "" end)") end),
           ($out[] | "  \(.at // "-")  \(.type | su_label): \(.text) (excluded)");
+    # su_name($ticket): a pull request title as a human name, by mechanical rules only: one leading
+    # type(scope)!: prefix and the ticket key left out, su_short, no final full stop, first letter upper
+    # case. No word is invented
+    def su_name($ticket): (. // "") | tostring
+        | sub("^[a-z]+(\\([^)]*\\))?!?: *"; "")
+        | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end)
+        | su_short | sub("[.]$"; "")
+        | (.[0:1] | ascii_upcase) + .[1:];
+    # times: an RFC 3339 UTC text as epoch seconds (null when it is not one), the local day of it
+    # ($off: the local UTC offset in seconds), the epoch of a day at 00:00
+    def su_epoch: (. // "") | tostring | sub("[.][0-9]+Z$"; "Z") | (try fromdateiso8601 catch null);
+    def su_day($off): su_epoch | if . == null then null else (. + $off | strftime("%Y-%m-%d")) end;
+    def su_day_epoch: "\(.)T00:00:00Z" | fromdateiso8601;
+    def su_wday: su_day_epoch | strftime("%a %b %e") | gsub("  +"; " ");
+    # su_sum_lane: one lane, as the standup summary reads it (the lane carries _where: open, closed or
+    # cleared, its folder). Its item key (the su_copy ticket, else its first own PR, else the lane), its
+    # name (a title in words, else su_name of an own PR title, else the first sentence of the idea), its
+    # own PRs, finished or not (state merged, done or closed, or a file in closed/), its status and now line
+    def su_sum_lane: . as $l
+        | su_own_prs as $own
+        | su_entries as $all
+        | [$all[] | select((.excluded // false) != true)] as $es
+        | ([$l.inputs.ticket, $l.inputs.issue, $l.ingest_from.id] | map(select(. != null and . != "") | tostring) | .[0]) as $given
+        | ([($l.branch // "")] + [$own[] | (.title // "")] + [($l.idea // "")] | map([scan("[A-Z][A-Z0-9]+-[0-9]+")]) | flatten | .[0]) as $found
+        | ($given // $found) as $ticket
+        | ([$own[] | select((.title // "") != "")][0]) as $tpr
+        | su_title as $title
+        | (if ($title // "") != "" then {name: ($title | su_short), from: "title"}
+           elif $tpr != null then {name: ($tpr.title | su_name($ticket)), from: "pr"}
+           else {name: (($l.idea // "") | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end) | su_short | sub("[.]$"; "")),
+                 from: "idea"} end) as $nm
+        | ((($l.state // "") | IN("merged", "done", "closed")) or ($l._where // "open") != "open") as $fin
+        | ([($l.history // [])[] | strings | select(test(" lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "") as $closed
+        | (if ($l.state // "") == "done" and ($l.state_since // "") != "" then $l.state_since
+           elif $closed != "" then $closed else (($l.state_since // "") | su_nz) end) as $finat
+        | ([($l.questions // [])[] | select(.answer == null and ((.kind // "") | IN("close", "advice") | not))]) as $openq
+        | ([$es[] | select(.type | IN("blocker", "main", "scope", "review", "in_review", "done", "started"))] | last) as $newest
+        | ([$es[] | select(.type == "blocker")] | last) as $blk
+        | (any(($l.nodes // {})[]; .status == "blocked") or ($l.paused.until // "") != "" or (($newest // {}).type == "blocker")) as $blocked
+        | [$own[] | select((.state // "") | IN("MERGED", "CLOSED") | not)] as $openprs
+        | (if ($openq | length) > 0 then "needs_you"
+           elif $blocked then "blocked"
+           elif (($l.state // "") | IN("reviewing", "landable")) or ($fin and ($openprs | length) > 0) then "in_review"
+           else "in_progress" end) as $status
+        | ($l.standup.in_progress.text // "") as $ip
+        | (($blk.text // "") | sub("^blocked: "; "")) as $bt
+        | (if $status == "needs_you" then (($openq[-1].title // $openq[-1].text // "") | split("\n")[0]) as $q
+               | (if $q != "" then $q elif $bt != "" then $bt else "waits for your answer" end)
+           elif $status == "blocked" then (if $bt != "" then $bt elif $ip != "" then $ip else "waits" end)
+           elif $ip != "" then $ip
+           else ((([$es[] | select(.type == "in_review")] | last) // ([$es[] | select(.type | IN("main", "scope"))] | last) // {}).text // "") end
+          | sub(" [(]PR #[0-9]+[)]$"; "") | su_short) as $now
+        | ([$all[] | select(.type == "started") | .at // empty] | min) as $st0
+        | {lane: $l.lane, where: ($l._where // "open"), created: ($l.created // ""), ticket: $ticket,
+           key: ($ticket // ($own[0].url // null) // $l.lane), name: $nm.name, from: $nm.from, own: $own, fin: $fin, finat: $finat,
+           status: $status, now: $now, start: ($st0 // ([$own[] | (.createdAt // "") | su_nz | select(. != null)] | min) // ($l.created | su_nz)),
+           started_ats: [$all[] | select(.type == "started") | .at // empty],
+           dones: [$all[] | select(.type == "done") | {ref: (.ref // null), at: ((.at // "") | su_nz), excluded: ((.excluded // false) == true)}],
+           has: ((($all | length) > 0 or $ip != "" or ($own | length) > 0) and ($l.state // "") != "queued")};
+    def su_where_rank: {open: 0, closed: 1, cleared: 2}[.] // 3;
+    # su_sum_item: the lanes of one item key, as su_sum_lane gives them: done (every lane finished; with
+    # own PRs, each one merged or closed and at least one merged), abandoned (every lane finished, every
+    # own PR closed unmerged: left out), else going. A done line for each merged own PR (also while the
+    # item is still going), placed by its done entry, else its mergedAt, else the finish time; an
+    # excluded done entry hides its line
+    def su_sum_item($off):
+        (sort_by(.created) | reverse | sort_by(.where | su_where_rank)) as $ls
+        | $ls[0] as $h
+        | ([$ls[].own[]] | unique_by(.url | ascii_downcase) | sort_by([(.createdAt // ""), (.number // 0)])) as $own
+        | all($ls[]; .fin) as $fin
+        | [$own[] | select(.state == "MERGED")] as $merged
+        | [$own[] | select((.state // "") | IN("MERGED", "CLOSED") | not)] as $open
+        | [$ls[].dones[]] as $dones
+        | ([$ls[].finat | select(. != null)] | max) as $finat
+        | (if ($own | length) == 0 then (if $fin then "done" else "going" end)
+           elif $fin and ($open | length) == 0 then (if ($merged | length) > 0 then "done" else "abandoned" end)
+           else "going" end) as $kind
+        | ({needs_you: 0, blocked: 1, in_review: 2, in_progress: 3}) as $rk
+        | ([$ls[] | select(.fin | not)] | if length == 0 then $ls else . end | sort_by($rk[.status]) | .[0]) as $top
+        | {key: $h.key, name: $h.name, from: $h.from, kind: $kind, lanes: [$ls[] | {lane, where}],
+           start: ([$ls[].start | select(. != null)] | min),
+           status: $top.status, now: $top.now,
+           pr: (($open | last) // ($own | last) | if . == null then null else {n: .number, url: .url} end),
+           lines: (if $kind == "abandoned" then []
+                   elif ($own | length) == 0 then
+                       (if $kind != "done" then []
+                        else ($dones | last) as $d
+                          | if ($d.excluded // false) then [] else [{at: ($d.at // $finat), name: $h.name, name_from: $h.from, pr: null}] end end)
+                   else [$merged[] | . as $p
+                       | ([$dones[] | select(((.ref // "") | ascii_downcase) == ($p.url | ascii_downcase))] | last) as $d
+                       | select(($d.excluded // false) | not)
+                       | (($kind == "done" and ($merged | length) == 1) or ($p.title // "") == "") as $own_name
+                       | {at: ($d.at // (($p.mergedAt // "") | su_nz) // $finat),
+                          name: (if $own_name then $h.name else ($p.title | su_name($h.ticket)) end),
+                          name_from: (if $own_name then $h.from else "pr" end),
+                          pr: {n: $p.number, url: $p.url}}] end)};
+    # su_summary($now; $off; $days): the standup summary of a list of lanes (each with _where), the object
+    # of view-standup.json: since (the day of the oldest started change, at most $days back), today (the
+    # local day of $now), still_going (newest start first) and days (newest first, each with its done
+    # lines, newest first). A monitor or ingest lane never counts
+    def su_summary($now; $off; $days):
+        (($now | su_epoch) + $off | strftime("%Y-%m-%d")) as $today
+        | ($today | su_day_epoch) as $t0
+        | [.[] | select((((.pattern // "") | IN("monitor", "ingest")) | not) and (.state // "") != "monitoring") | su_sum_lane | select(.has)] as $ls
+        | ([$ls[].started_ats[] | su_day($off) // empty] | min) as $first
+        | (($t0 - $days * 86400) | strftime("%Y-%m-%d")) as $floor
+        | (if $first == null then $today elif $first < $floor then $floor else $first end) as $since
+        | [$ls | group_by(.key)[] | su_sum_item($off)] as $items
+        | {view_version: 1, since: $since, today: $today,
+           still_going: ([$items[] | select(.kind == "going")] | sort_by(.start // "") | reverse
+               | map((.start | su_day($off)) as $sd
+                   | {key, name, name_from: .from, status, started: $sd,
+                      age_days: (if $sd == null then 0 else ((($t0 - ($sd | su_day_epoch)) / 86400) | floor | if . < 0 then 0 else . end) end),
+                      now, pr, lanes})),
+           days: ([$items[] | . as $i | .lines[] | select(.at != null) | . + {day: (.at | su_day($off)), key: $i.key, lanes: $i.lanes}
+                   | select(.day != null and .day >= $since)]
+               | group_by(.day) | reverse
+               | map({day: .[0].day, done: (sort_by(.at) | reverse | map({key, name, name_from, pr, lanes, at}))}))};
+    def su_glyph: {in_progress: "◐", in_review: "◐", blocked: "■", needs_you: "■"}[.] // "◐";
+    def su_age: if . == 0 then "today" elif . == 1 then "1 day" else "\(.) days" end;
+    def su_dlabel($today): . as $d | ((($today | su_day_epoch) - ($d | su_day_epoch)) / 86400) as $n
+        | if $n == 0 then "Today · \($d | su_wday)" elif $n == 1 then "Yesterday · \($d | su_wday)" else ($d | su_wday) end;
+    def su_status_label: {in_progress: "In progress", in_review: "In review", blocked: "Blocked", needs_you: "Waits for you"}[.] // .;
+    # the plain text of the standup summary (lane.sh standup summary): the blocks of the panel screen
+    def su_summary_text:
+        "Standup since \(.since | su_wday)", "",
+        "Still going (started earlier, not finished)",
+        (if (.still_going | length) == 0 then " nothing" else
+            (.still_going[] | " \(.status | su_glyph) \(.name)  \(.age_days | su_age)",
+                "   \(if (.status | IN("blocked", "needs_you")) then "blocked: " else "" end)\(.now)\(if .pr then "  #\(.pr.n)" else "" end)") end),
+        (.today as $t | .days[] | "", (.day | su_dlabel($t)), (.done[] | " ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)"));
+    # the note to paste into Slack of the same items (lane.sh standup summary --note): Done (the day
+    # blocks), then Working (Still going, one bold status line each)
+    def su_summary_note($title):
+        def head: "- **\(.name)**\(if .pr then ": [#\(.pr.n)](\(.pr.url))" else "" end)";
+        ([.days[].done[] | head]) as $done
+        | ([.still_going[] | head, "  - **\(.status | su_status_label):** \(if .now != "" then .now else "started" end)"]) as $work
+        | ([["Done", $done], ["Working", $work]] | map(select((.[1] | length) > 0))) as $secs
+        | "**\($title)**", "",
+          (if ($secs | length) == 0 then "nothing done or going since \(.since | su_wday)"
+           else ([$secs[] | (["**\(.[0])**"] + .[1]) | join("\n")] | join("\n\n")) end);
 '
+
+# standup_utc_offset: the local UTC offset in seconds (date +%z), for the local days of su_summary
+standup_utc_offset() {
+    local z s h m
+    z="$(date +%z 2>/dev/null)"
+    case "$z" in [+-][0-9][0-9][0-9][0-9]) ;; *) echo 0; return 0 ;; esac
+    s="${z:0:1}" h="${z:1:2}" m="${z:3:2}"
+    echo "$s$((10#$h * 3600 + 10#$m * 60))"
+}
+
+# standup_summary_files DIR: the lane files the standup summary reads, one per line with its folder:
+# "open|closed|cleared<TAB>path". Open and CLOSED lanes, and the cleared ones changed within
+# STANDUP_SUMMARY_DAYS + 1 days (lane.sh clear keeps the file; an older one has nothing to show)
+standup_summary_files() {
+    local d="$1" f
+    for f in "$d"/*.yaml; do [ -f "$f" ] && printf 'open\t%s\n' "$f"; done
+    for f in "$d"/closed/*.yaml; do [ -f "$f" ] && printf 'closed\t%s\n' "$f"; done
+    [ ! -d "$d/closed/cleared" ] || find "$d/closed/cleared" -maxdepth 1 -name '*.yaml' -mtime "-$((STANDUP_SUMMARY_DAYS + 1))" 2>/dev/null |
+        while IFS= read -r f; do printf 'cleared\t%s\n' "$f"; done
+    return 0
+}
+
+# standup_summary DIR NOW: the object of view-standup.json (su_summary) for the lane folder DIR at the
+# time NOW (RFC 3339 UTC), local days by the UTC offset of now. One jq over every lane file
+standup_summary() {
+    local d="$1" t="$2" w f j
+    standup_summary_files "$d" | while IFS=$'\t' read -r w f; do
+        j="$(read_json "$f" 2>/dev/null)" || continue
+        case "$j" in "{"*) printf '{"w":"%s","j":%s}\n' "$w" "$j" ;; esac
+    done | jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$STANDUP_SUMMARY_DAYS" \
+        "$STANDUP_JQ"' map(select(.j | type == "object") | .j + {_where: .w}) | su_summary($now; $off; $days)'
+}
+
+# standup_view_write DIR: view-standup.json beside view.json (the object of su_summary), written only
+# when its content changes. A cheap key first: the local day and each lane file's mtime, size and path
+# (view-standup.key); the same key builds nothing
+standup_view_write() {
+    local d="$1" files key out tmp
+    files="$(standup_summary_files "$d" | cut -f2-)"
+    key="$(date +%Y-%m-%d)
+$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 stat -c '%Y.%s %n' 2>/dev/null ||
+        printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 stat -f '%m.%z %N' 2>/dev/null)"
+    if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
+    out="$(standup_summary "$d" "$(now)")" && [ -n "$out" ] || return 0
+    if [ "$(cat "$d/view-standup.json" 2>/dev/null)" != "$out" ]; then
+        tmp="$(mktemp "$d/view-standup.json.XXXXXX")" || return 0
+        if printf '%s\n' "$out" >"$tmp"; then mv "$tmp" "$d/view-standup.json"; else rm -f "$tmp"; fi
+    fi
+    tmp="$(mktemp "$d/view-standup.key.XXXXXX")" || return 0
+    if printf '%s\n' "$key" >"$tmp"; then mv "$tmp" "$d/view-standup.key"; else rm -f "$tmp"; fi
+}

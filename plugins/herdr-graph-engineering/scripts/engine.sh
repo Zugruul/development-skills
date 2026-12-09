@@ -435,14 +435,20 @@ facts_write() {
     lane_sh facts --repo "$1" --lane "$2" --key "$3" --value "$4" >/dev/null
 }
 
-own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own one is found)
-    local r="$1" f="$2" lj n st pst url branch created out nwo found err="" stale
+# pr_url_key URL: a pull request URL to compare: lower case, http read as https
+pr_url_key() { local u; u="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; printf '%s' "${u/#http:/https:}"; }
+
+own_pr() { # repo file: writes .facts.pr and .facts.own_prs (and the recorded PR when a newer own one is found)
+    local r="$1" f="$2" lj n st pst purl url branch created out nwo found err="" stale
     lj="$(read_json "$f")" || return 0
     # the fields in one jq (a unit separator: read would merge the tabs around an empty field)
-    IFS=$'\x1f' read -r n st pst url branch created < <(jq -r "[.lane, (.state // \"\"), (.facts.pr.state // \"\"), ($PR_JQ), (.branch // \"\"), (.created // \"\")]
+    IFS=$'\x1f' read -r n st pst purl url branch created < <(jq -r "[.lane, (.state // \"\"), (.facts.pr.state // \"\"), (.facts.pr.url // \"\"), ($PR_JQ), (.branch // \"\"), (.created // \"\")]
         | map(tostring | gsub(\"[\\u001f\\n]\"; \" \")) | join(\"\\u001f\")" <<<"$lj" 2>/dev/null)
     [ "$st" != closed ] || return 0
-    [ "$pst" != MERGED ] || return 0
+    # a merged PR is final, while it is still the lane's PR: a newer own PR (the pr node, the
+    # implementer's pass, lane.sh set --key pr) is read like any other (URLs compared in lower case, http
+    # read as https)
+    [ "$pst" != MERGED ] || [ "$(pr_url_key "$purl")" != "$(pr_url_key "$url")" ] || return 0
     nwo="$GH_NWO"
     [ -n "$nwo" ] || err="$NO_FACTS"
     found=""
@@ -483,6 +489,16 @@ own_pr() { # repo file: writes .facts.pr (and the recorded PR when a newer own o
         facts_write "$r" "$n" pr "$(jq -c --arg e "$err" --argjson c "${found:-null}" '($c // .facts.pr // {}) | del(.createdAt, .reviews, .reviewsTotal, .threads, .updatedAt) + {error: $e}' <<<"$lj")" "$f"
     elif [ -n "$found" ]; then
         facts_write "$r" "$n" pr "$(jq -c 'del(.createdAt, .reviews, .reviewsTotal, .threads, .updatedAt)' <<<"$found")" "$f"
+        # facts.own_prs: the checked PR upserted by URL (state, title and mergedAt updated, createdAt kept
+        # from the cache); an earlier own PR is never removed. A lane from before the record starts it
+        # with its recorded facts.pr when that is another PR
+        facts_write "$r" "$n" own_prs "$(jq -c --argjson p "$found" '
+            def k: ascii_downcase | sub("^http:"; "https:");
+            ($p | {number, url, title: (.title // ""), state, createdAt: (.createdAt // null), mergedAt: (.mergedAt // null)}) as $e
+            | (.facts.own_prs // (if (.facts.pr.url // "") != "" and ((.facts.pr.url | k) != ($e.url | k))
+                  then [.facts.pr | {number, url, title: (.title // ""), state, createdAt: (.createdAt // null), mergedAt: (.mergedAt // null)}] else [] end))
+            | if any(.[]; (.url | k) == ($e.url | k)) then map(if (.url | k) == ($e.url | k) then . + ($e | del(.createdAt)) + {createdAt: (.createdAt // $e.createdAt)} else . end)
+              else . + [$e] end' <<<"$lj")" "$f"
         [ "$(jq -r .state <<<"$found")" = MERGED ] || bot_facts "$r" "$f" "$found"
     elif [ -n "$(jq -r '.facts.pr.error // ""' <<<"$lj")" ]; then
         # the facts are read and the lane has no pull request of its own (a review lane, whose
@@ -1702,6 +1718,8 @@ write_view() {
     # the panel's slim view of the same entries; the scripts read view.json
     tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
+    # the standup summary of every lane (src/standup.sh), only when it changes
+    standup_view_write "$d"
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name

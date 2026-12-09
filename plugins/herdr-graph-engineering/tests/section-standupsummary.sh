@@ -90,12 +90,12 @@ ssnew old open "$(jq -cn --argjson p "$(pr 10 MERGED 'feat: old one' 2026-12-09T
 out="$(sssum)"
 check_eq "the file shape" '[1,"2026-12-09"]' "$(jq -c '[.view_version, .today]' <<<"$out")"
 check_eq "since: the oldest started change" '"2026-12-06"' "$(jq -c '.since' <<<"$out")"
-check_eq "still going: newest start first" '["six","three","two"]' "$(jq -c '[.still_going[] | .lanes[0].lane]' <<<"$out")"
+check_eq "still going: newest start first" '["three","six","two"]' "$(jq -c '[.still_going[] | .lanes[0].lane]' <<<"$out")"
 check_eq "a title in words wins" '["Data rules phase 7","title"]' "$(jq -c '.still_going[] | select(.lanes[0].lane == "two") | [.name, .name_from]' <<<"$out")"
 check_eq "blocked: status and its words" '["blocked","waits for your choice on the vendor list",3]' "$(jq -c '.still_going[] | select(.lanes[0].lane == "two") | [.status, .now, .age_days]' <<<"$out")"
 check_eq "a finished lane with an open own PR is in review; (PR #N) left out" '["in_review","in review: waiting on CI or human review",3,"Opencode profiles"]' \
     "$(jq -c '.still_going[] | select(.lanes[0].lane == "three") | [.status, .now, .pr.n, .name]' <<<"$out")"
-check_eq "in progress: the pinned line, the open PR" '["in_progress","fixing the second half",62]' "$(jq -c '.still_going[] | select(.lanes[0].lane == "six") | [.status, .now, .pr.n]' <<<"$out")"
+check_eq "landable: in review, the pinned line, the open PR" '["in_review","fixing the second half",62]' "$(jq -c '.still_going[] | select(.lanes[0].lane == "six") | [.status, .now, .pr.n]' <<<"$out")"
 check_eq "the days, newest first" '["2026-12-09","2026-12-08","2026-12-07"]' "$(jq -c '[.days[].day]' <<<"$out")"
 check_eq "today: the CLOSED lane's merge and the merged lane in the open folder" '[["Ship the parser","pr",1],["Old one","pr",10]]' \
     "$(jq -c '[.days[0].done[] | [.name, .name_from, .pr.n]]' <<<"$out")"
@@ -166,9 +166,33 @@ ss standup auto --lane pp >/dev/null
 check_eq "lane.sh standup auto keeps each entry's own time" '[["started","2026-12-07T11:00:00Z"],["done","2026-12-08T10:00:00Z"]]' \
     "$(ssl pp '[.standup.entries[] | [.type, .at]]')"
 
+bfd() { yq -o=json '.' "$SS_DIR/$1.yaml" | jq -c "$STANDUP_JQ"' su_backfill({}) | [.add[] | [.type, .at, (.ref // "")]]'; }
+ssnew pb open "$(jq -cn --argjson p1 "$(pr 81 MERGED 'feat: one' 2026-12-07T10:00:00Z 2026-12-06T10:00:00Z)" --argjson p2 "$(pr 82 MERGED 'feat: two' 2026-12-08T10:00:00Z 2026-12-07T11:00:00Z)" \
+    '{state: "merged", history: ["2026-12-06T09:00:00Z lane created", "2026-12-07T10:00:00Z state landable -> merged: PR #81 merged"], facts: {pr: $p2, own_prs: [$p1, $p2]}, standup: {entries: [], auto: {keys: []}}}')"
+check_eq "backfill: a later own PR gets its started and done at its own times" \
+    '[["started","2026-12-06T09:00:00Z","https://github.com/o/r/pull/81"],["started","2026-12-07T11:00:00Z","https://github.com/o/r/pull/82"],["done","2026-12-08T10:00:00Z","https://github.com/o/r/pull/82"],["done","2026-12-07T10:00:00Z","https://github.com/o/r/pull/81"]]' "$(bfd pb)"
+yq -i '.standup.auto.keys = ["started:https://github.com/o/r/pull/81", "done:https://github.com/o/r/pull/81"]' "$SS_DIR/pb.yaml"
+check_eq "backfill: the per-PR keys of the first own PR count as started and done" '[["started","2026-12-07T11:00:00Z"],["done","2026-12-08T10:00:00Z"]]' "$(bfd pb | jq -c 'map(.[0:2])')"
+
 echo "== standup summary: the schema of view-standup.json =="
 out="$(sssum)"
 check_eq "the summary validates against \$defs/standupSummary" "" \
     "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" <<<"$out" 2>&1)"
+
+echo "== view-standup.json: the engine writes it, only when it changes =="
+sstick() { (cd "$SS_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$SS_TMP/xs" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SS_TMP" \
+    HERDR_GRAPH_NO_SIGNAL=1 NO_COLOR=1 TZ=UTC bash "$PLUGIN/scripts/engine.sh" tick --repo "$SS_REPO" --no-gh >/dev/null 2>&1); }
+sstick
+check_rc "the tick writes view-standup.json beside view.json" 0 "$([ -f "$SS_DIR/view-standup.json" ]; echo $?)"
+check_eq "it validates against \$defs/standupSummary" "" \
+    "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" "$SS_DIR/view-standup.json" 2>&1)"
+check "it holds a CLOSED lane's merge" '"n":1,' "$(cat "$SS_DIR/view-standup.json")"
+check_eq "view.json: a title entry is not in the lane's entries (tab 6) nor in its unshared count" '[[],1]' \
+    "$(jq -c '.[] | select(.lane == "tka") | .standup | [[.entries[] | select(.type == "title")], .unshared]' "$SS_DIR/view.json")"
+sstick
+touch -t 200001010000 "$SS_DIR/view-standup.json"
+sstick
+check_eq "a tick with no change does not write it again" "2000" "$(date -r "$SS_DIR/view-standup.json" +%Y 2>/dev/null || stat -f %Sm -t %Y "$SS_DIR/view-standup.json")"
+stop_loops 2>/dev/null || true
 
 rm -rf "${SS_TMP:?}"
