@@ -793,17 +793,35 @@ rules_set() {
 }
 RULES_WHY="no ingest lane reads its source until the data rules of this computer are set. Set the data rules first: /herdr-graph-engineering:data-rules"
 
+# builtin_command PRESET: the adapter command a built-in preset ships with, from the ingest-presets
+# folder of monitors-extended beside this plugin (a checkout, or a versioned plugin cache). Only the
+# plugin's own file counts: a preset of the repository or the user may be edited. Nothing when none
+# is found, so the lane is gated (fail closed).
+builtin_command() {
+    local d f
+    for d in "$HERE/../../monitors-extended/ingest-presets" "$HERE"/../../../monitors-extended/*/ingest-presets; do
+        f="$d/$1.yaml"
+        [ -f "$f" ] || continue
+        yq -r '.command // ""' "$f" 2>/dev/null
+        return 0
+    done
+}
+
 # source_gate (ing_open first): a command source on a computer whose rules hold any mark needs its
 # declared.sources entry in the confirmed rules, for this lane and this command: else SOURCE_WHY
-# (UNDECLARED SOURCE ...) and status 1. A command source is every lane but a built-in source with its
-# own preset (github, jira, clickup): the gate keys on the source, so a lane file edited to another
-# preset label is gated too (fail closed). SAN_READS: the marked system the entry reads ("" for none
-# or no entry), so the fetch sanitizes the items as that system's.
+# (UNDECLARED SOURCE ...) and status 1. A command source is every lane but a built-in source (github,
+# jira, clickup) with its own preset that runs that preset's own adapter command, word for word: the
+# gate keys on the source and the command, so a lane file edited to another preset label, or a
+# built-in source with any other command, is gated too (fail closed). SAN_READS: the marked system
+# the entry reads ("" for none or no entry), so the fetch sanitizes the items as that system's.
 source_gate() {
-    local st out pr
+    local st out pr bc
     SAN_READS="" SOURCE_WHY=""
     pr="$(yq -r '.preset // ""' "$LY")"
-    [ "$pr" = plugin-ingest-command ] || [ "$(builtin_preset "$ISRC")" != "$pr" ] || return 0
+    if [ "$pr" != plugin-ingest-command ] && [ "$(builtin_preset "$ISRC")" = "$pr" ]; then
+        bc="$(builtin_command "$pr")"
+        [ -z "$bc" ] || [ "$bc" != "$(yq -r '.command // ""' "$LY")" ] || return 0
+    fi
     st="$(bash "$HERE/data-rules.sh" status --json 2>/dev/null)"
     case "$(jq -r '.state // "missing"' <<<"$st" 2>/dev/null)" in none | protected)
         [ "$(jq -r '[(.marks.sources // {})[], (.marks.vendors // {})[]] | map(length) | add // 0' <<<"$st" 2>/dev/null)" != 0 ] || return 0 ;;
