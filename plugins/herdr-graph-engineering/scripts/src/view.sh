@@ -999,6 +999,11 @@ view_build() {
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
              section: $sec, base_section: $base_sec,
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
+             # the standup timeline (src/standup.sh): the entries, In progress, the shared marker and the
+             # count after it (B), or of every entry when never shared (A)
+             standup: (($l.standup // {}) as $su | ($su.shared // null) as $m | ($su.entries // []) as $es
+                 | {entries: $es, in_progress: ($su.in_progress // null), shared: $m,
+                    unshared: ([$es[] | select((.excluded // false) != true) | select($m == null or .id > $m)] | length)}),
              # the newest time in its history and questions (epoch seconds): the closed-lane cache keeps a
              # quiet lane past a move of the stats window (view_cache_save drops it from the entry)
              _active: ([$hist[] | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
@@ -1167,6 +1172,12 @@ VIEW_SCRIPTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 monitor_source() {
     local r="$1" l="$2" s="$3" pf="$4" n d f hit=""
     if [ -n "$s" ] && [ "$s" != none ] && [ -f "$s" ]; then printf '%s' "$s"; return 0; fi
+    # a plugin file by its stable name (preset.sh render, session-monitor.sh): the file of the copy
+    # that runs, as the name of its lane gives it below
+    case "$s" in
+    plugin:herdr-graph-engineering/scripts/session-monitor.sh) l="monitor-session-" ;;
+    plugin:monitors-extended/presets/?*.yaml) l="${s##*/}" l="monitor-${l%.yaml}" ;;
+    esac
     case "$l" in
     monitor-session-* | session-monitor-*)
         [ ! -f "$VIEW_SCRIPTS/session-monitor.sh" ] || { printf '%s' "$VIEW_SCRIPTS/session-monitor.sh"; return 0; } ;;

@@ -32,8 +32,8 @@ const firstLine = (out: string): string => out.split('\n').map((l) => l.trim()).
 export interface Effects {
   /** Runs one effect; resolves when its command exited, with its outcome. */
   run(effect: Effect): Promise<Outcome>;
-  /** Lines that come later, without a key (a waiting prompt typed at last); returns the unsubscribe. */
-  listen?(report: (message: string) => void): () => void;
+  /** Lines that come later, without a key (a waiting prompt typed at last), with the session whose waiting prompt ended (the line may be empty); returns the unsubscribe. */
+  listen?(report: (message: string, session?: string) => void): () => void;
 }
 
 export const mockEffects: Effects = {
@@ -72,6 +72,10 @@ function mockLine(effect: Effect): string {
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
+      case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
+      case 'standupMark': return effect.write.action === 'mark'
+        ? `mock: lane.sh standup mark --lane ${effect.lane.lane} --id ${effect.write.id}`
+        : `mock: lane.sh standup unmark --lane ${effect.lane.lane}`;
       case 'closedRequest': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (${effect.what})`;
     }
 }
@@ -157,7 +161,7 @@ const fenced = (code: number, out: string): string => (code === 9 ? tail(out) : 
 
 export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
-  const reporters = new Set<(message: string) => void>();
+  const reporters = new Set<(message: string, session?: string) => void>();
   const retrying = new Set<string>();
   /** D7: a failed write of panel-ui.json is said once; the choice still holds in memory. */
   let saveFailed = false;
@@ -218,7 +222,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
       if (!existsSync(mark) || Date.now() > end) { retrying.delete(session); return; }
       void script('notify.sh', ['prompt', '--session', session, '--retry']).then(({code, out}) => {
         const line = lastLine(out);
-        if (code === 0 && line) for (const r of reporters) r(line);
+        // exit 0: the mark changed (typed, dropped with its reason, or gone): the line ends its [waiting]
+        if (code === 0) for (const r of reporters) r(line, session);
         setTimeout(again, opt.retryMs ?? 2000).unref();
       });
     };
@@ -337,6 +342,22 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
           return code === 0 ? ok(`question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`)
             : bad(`could not withdraw question ${target.id} (exit ${code})${tail(out)}`);
+        }
+        case 'standupExclude': {
+          // the user's toggle in the standup tab: lane.sh is the only writer of an entry's exclusion
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('lane.sh', ['standup', effect.exclude ? 'exclude' : 'include', '--repo', root, '--lane', lane, '--id', String(effect.id)]);
+          const what = effect.exclude ? `entry ${effect.id} left out of the standup` : `entry ${effect.id} back in the standup`;
+          return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
+        }
+        case 'standupMark': {
+          // the user's [x] in the standup tab: lane.sh is the only writer of the shared marker
+          const {lane, root} = effect.lane;
+          const {write} = effect;
+          const args = write.action === 'mark' ? ['standup', 'mark', '--repo', root, '--lane', lane, '--id', String(write.id)] : ['standup', 'unmark', '--repo', root, '--lane', lane];
+          const {code, out} = await script('lane.sh', args);
+          const what = write.action === 'mark' ? `shared up to entry ${write.id}` : 'no entry shared';
+          return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
         }
         case 'deleteNote': {
           // the user's own note (the note skill): it leaves NOTES at once

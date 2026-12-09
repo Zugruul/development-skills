@@ -146,10 +146,10 @@ This chat will be compacted. What you would need afterwards that Herdr, git and 
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
-| A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"` (add `--after-merge` for work that can only happen after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones ([closing](../../references/closing.md), close-on-merge) |
-| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3) |
+| A done criterion beyond the pattern's (for example "merged, and the new plugin version runs here") | `lane.sh done-extra --lane L --text "<criterion>"` (`--after-merge`: work only possible after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones ([closing](../../references/closing.md), close-on-merge) |
+| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill) |
 
-Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: the scripts refuse text that looks like one; write where it lives (a variable's name, a file path).
+Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key (the scripts refuse one): write where it lives (a variable's name, a file path).
 
 ## Rules
 
@@ -158,7 +158,7 @@ Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never sto
 3. Retry only through `lane.sh retry`. At the limit, ask.
 4. Every question from an agent and every decision goes to the user at once, labelled with lane and node, TL;DR first (`running.md`, "Question dialogs"): a short question; the agent's exact words and what is checked or only claimed in the preview or details file. Record each ask you relay as you relay it, so it shows under NEEDS YOU: `lane.sh ask --lane L --node N --text "<the ask>"` on a lane you own; for any other agent `session.sh add --list needs --text "<lane>/<node> (<agent>) asks: <the ask>"`, removed with `session.sh del --list needs --id <n>` in the same step as the action. The only exceptions: a standing answer or approval they gave, and what the `settings` skill (`afk`) lets you decide under AFK, recorded with `decide.sh` first; under AFK a panel click gets one dialog for its item, and AFK stays on.
    **Auto-ask** (on by default, AFK off): an `ask-user #N` or `ask-need #N` event is a new NEEDS YOU item: put it to the user at once with AskUserQuestion, as `../../references/auto-ask.md` says.
-   **Data requests** (`NEED DATA:`): the user decides, not AFK (`data-rules.md`)
+   **Data requests** (`NEED DATA`): the user decides, not AFK (`data-rules.md`)
 5. Every lane-file write goes through `lane.sh`. Never edit a lane file by hand, never let a lane's agent touch it.
 6. One writer per lane: never start two agents with write access in the same lane checkout.
 7. A lane never starts another lane.

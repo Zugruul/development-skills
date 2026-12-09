@@ -90,7 +90,7 @@ mkdir -p "$E_STATE/herdr-graph"
 # a dead timer: the loop that lane.sh new's tick started is killed (its loop.lock stays, with a dead
 # pid); a live one holds loop.lock and no second loop starts
 e_live="$(cat "$E_STATE/herdr-graph/loop.lock/pid" 2>/dev/null)"
-[ -z "$e_live" ] || { kill -9 "$e_live"; i=0; while [ "$i" -lt 50 ] && kill -0 "$e_live"; do sleep 0.1; i=$((i + 1)); done; } 2>/dev/null
+[ -z "$e_live" ] || { kill9_tree "$e_live"; i=0; while [ "$i" -lt 50 ] && kill -0 "$e_live"; do sleep 0.1; i=$((i + 1)); done; } 2>/dev/null
 echo 999999 >"$E_STATE/herdr-graph/loop.pid"
 et env HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/engine.sh" tick --repo "$E_REPO" >/dev/null 2>&1
 check "HERDR_GRAPH_NO_LOOP_ENSURE=1 (the test runs): no timer" "999999" "$(cat "$E_STATE/herdr-graph/loop.pid")"
@@ -281,5 +281,7 @@ i=0; while [ "$i" -lt 600 ] && [ -d "$S_DIR/.tick" ]; do sleep 0.1; i=$((i + 1))
 check "and that detached tick frees the lock" "free" "$([ -d "$S_DIR/.tick" ] && echo held || echo free)"
 unset -f st
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "$K_TMP"
 unset -f kl ticker lp wr

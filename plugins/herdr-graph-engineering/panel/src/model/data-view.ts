@@ -564,7 +564,7 @@ export const DATA_KEYS: readonly (readonly [string, string])[] = [
   ['/ L F', 'log: filter text, lowest level, follow on or off'],
   ['g G', 'zoomed log or table: first or last row'],
   ['r', 'reveal the focused protected stream for 5 minutes (r again locks it)'],
-  ['D x', 'close the pane'],
+  ['Esc D x', 'close the pane (Esc first leaves the filter input, a zoomed stream or this help)'],
   ['click', 'a tab: show it; a stream: focus it, then zoom it; a log line: expand or collapse it; [see all]: zoom the log; [report]: open the file'],
   ['wheel', 'scroll the grid by rows, a zoomed log or table by lines'],
   ['?', 'this help'],

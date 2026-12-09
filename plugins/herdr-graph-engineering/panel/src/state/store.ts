@@ -4,12 +4,14 @@
 // run here, never inside a React state updater, so it cannot be lost.
 
 import {reconcile} from '../model/addressed.js';
+import {reconcileStandupShared} from '../model/standup.js';
 import {laneSignature} from '../model/derive.js';
 import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
 import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/row-model.js';
+import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
 
 export interface StoreOptions {
@@ -86,7 +88,8 @@ export function createStore(
   };
 
   // a line that comes later, without a key (a waiting prompt typed at last)
-  effects.listen?.((message) => set({...state, message}));
+  // the session's waiting prompt ended: its [waiting] goes, the line (typed, or why not) is said
+  effects.listen?.((message, session) => set({...state, outcomes: session ? endWaiting(state.outcomes, session) : state.outcomes, ...(message ? {message} : {})}));
 
   const store: Store = {
     getState: () => state,
@@ -109,6 +112,9 @@ export function createStore(
     reconcile(snap) {
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
+      // the panel's own standup marker, until the view agrees
+      const shared = reconcileStandupShared(state.standupShared, snap);
+      if (shared !== state.standupShared) set({...state, standupShared: shared});
       // a refresh keeps an armed CLOSED button while it still acts (whatever the lane count), else disarms it
       if (state.armed && !closedAvailable(snap.lanes, state.armed.button, snap.repos)) set({...state, armed: null});
     },

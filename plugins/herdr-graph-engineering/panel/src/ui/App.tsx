@@ -5,6 +5,7 @@
 import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
+import {applyStandupShared} from '../model/standup.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {itemButtons, reportFiles} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart} from '../model/targets-cells.js';
@@ -110,15 +111,16 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   // the snapshot as shown: addressed NEEDS YOU items hidden until the engine agrees (model/addressed.ts);
   // cached by snapshot, map and a 5 s slot, so the rows cache keeps working
-  const shownCache = useRef<{snap: ViewSnapshot; addressed: PanelState['addressed']; slot: number; shown: ViewSnapshot; lanes: Map<string, Lane>} | null>(null);
+  // and each lane's standup marker as the panel last wrote it, until the view agrees (model/standup.ts)
+  const shownCache = useRef<{snap: ViewSnapshot; addressed: PanelState['addressed']; standupShared: PanelState['standupShared']; slot: number; shown: ViewSnapshot; lanes: Map<string, Lane>} | null>(null);
   const shownFor = useCallback((st: PanelState, inp: Inputs): Inputs => {
-    if (!st.addressed.size) return inp;
+    if (!st.addressed.size && !st.standupShared.size) return inp;
     const now = Date.now();
     const slot = Math.floor(now / 5000);
     let c = shownCache.current;
-    if (!c || c.snap !== inp.snap || c.addressed !== st.addressed || c.slot !== slot) {
-      const shown = applyAddressed(inp.snap, st.addressed, now);
-      c = {snap: inp.snap, addressed: st.addressed, slot, shown, lanes: new Map(shown.lanes.map((l) => [laneKey(l), l]))};
+    if (!c || c.snap !== inp.snap || c.addressed !== st.addressed || c.standupShared !== st.standupShared || c.slot !== slot) {
+      const shown = applyStandupShared(applyAddressed(inp.snap, st.addressed, now), st.standupShared, now);
+      c = {snap: inp.snap, addressed: st.addressed, standupShared: st.standupShared, slot, shown, lanes: new Map(shown.lanes.map((l) => [laneKey(l), l]))};
       shownCache.current = c;
     }
     return {...inp, snap: c.shown, lanes: c.lanes};

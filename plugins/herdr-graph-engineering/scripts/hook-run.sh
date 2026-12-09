@@ -52,7 +52,9 @@ run_one() {
     pid=$!
     set +m
     timed_out="$dir/.$name.$$.timeout"
-    ( sleep "$limit"; : >"$timed_out"; kill -TERM -- "-$pid" 2>/dev/null; sleep 2; kill -KILL -- "-$pid" 2>/dev/null ) >/dev/null 2>&1 &
+    # && after the sleep: kill_tree below stops the sleep before the subshell, and a stopped sleep must
+    # not mark a timeout in that gap (a hook that succeeded was logged "timeout 30s")
+    ( sleep "$limit" && { : >"$timed_out"; kill -TERM -- "-$pid" 2>/dev/null; sleep 2; kill -KILL -- "-$pid" 2>/dev/null; } ) >/dev/null 2>&1 &
     watch=$!
     wait "$pid"; rc=$?
     # the watchdog and its sleep (kill_tree: pgrep, else ps)

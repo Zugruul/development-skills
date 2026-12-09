@@ -32,7 +32,7 @@ function ctxFor(state: PanelState, columns = 100, height = 40): Context {
     layout: panelLayout(columns, height, state.mode, 0, state.zoom), columns, now: FIXTURE.now, peers: FIXTURE.lanes};
 }
 
-test('tab 5: key 5 opens it, the tab bar names it, Tab reaches it, the help names keys 1-5', () => {
+test('tab 5: key 5 opens it, the tab bar names it, Tab reaches it, the help names keys 1-6', () => {
   assert.deepEqual(keyToIntent('5', {} as Key, 'list'), {type: 'tabTo', tab: 'observe'});
   const l = lane('rate-limit');
   const segs = tabSegments(l, 'observe', 200);
@@ -41,7 +41,7 @@ test('tab 5: key 5 opens it, the tab bar names it, Tab reaches it, the help name
   const at: PanelState = {...INITIAL, cursorId: `L${laneKey(l)}`, mode: 'detail', tab: 'info'};
   const [next] = update(at, {type: 'tab', delta: 1}, ctxFor(at));
   assert.equal(next.tab, 'observe');
-  assert.ok(KEY_HELP.some(([k, v]) => k.includes('1-5') && v.includes('observability')));
+  assert.ok(KEY_HELP.some(([k, v]) => k.includes('1-6') && v.includes('observability')));
 });
 
 test('sub-tab row: full names when they fit, shorter forms when narrow; a click on a name shows that sub-tab', () => {

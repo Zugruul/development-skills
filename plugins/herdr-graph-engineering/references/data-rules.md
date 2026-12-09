@@ -68,6 +68,7 @@ Rules of the format:
 
 - A profile name is lower-case letters, digits and `-`. `kind` is `claude`, `codex` or `opencode`. `env` is a map of text values. `args` is a list of text. `verify.check` is required.
 - The verify checks are `claude-auth`, `claude-bedrock`, `claude-vertex`, `codex-login` and `opencode-provider`. A profile with another check is never allowed for a mark.
+- `opencode-provider` needs `verify.provider`: an opencode provider id (`amazon-bedrock`), or `any`: any provider opencode can use. A profile with no provider is never picked. `any` is chosen only in the setup dialog, in a terminal: the line the user types names the profile, `..., opencode-any on any provider.`, and a change of a picked profile to `any` is weakening. An agent, a chat or `--words` cannot set it: a hand edit leaves the rules unconfirmed. With a specific provider, a model in `args` (`-m provider/model`) must be of that provider; with `any`, the model may be of any provider.
 - A tag other than `phi`, `pii` or `baa`, a wrong type or an unknown `version` makes the file invalid. An invalid file counts as `missing`.
 
 ## The four states
@@ -130,7 +131,7 @@ To confirm, type: none
 Saved. Data rules: none.
 ```
 
-The answer yes lists the profiles found on this computer (`profiles --detect`) and the file's other profiles, numbered. `add` adds one that is not in the list (name, kind, the environment that selects it, the value its verify check compares). The user types the numbers of the profiles that may handle protected data, then the tags (`phi`, `pii`, `baa` or `all`). The dialog prints a summary and the line to type, for example `I confirm: claude-enterprise and opencode-amazon-bedrock may handle phi, pii and baa data.`. Then it asks for the marked sources (clickup, jira, github, other) and vendors (datadog, sentry, other); a built-in vendor gets its `hosts`, `mcp` and `commands`. The marks get the same tags.
+The answer yes lists the profiles found on this computer (`profiles --detect`) and the file's other profiles, numbered. `add` adds one that is not in the list (name, kind, the environment that selects it, the value its verify check compares). The user types the numbers of the profiles that may handle protected data, then the tags (`phi`, `pii`, `baa` or `all`). The dialog prints a summary and the line to type, for example `I confirm: claude-enterprise and opencode-amazon-bedrock may handle phi, pii and baa data.`. When a picked profile has provider `any`, the summary says so and the line ends with it: `I confirm: claude-enterprise and opencode-any may handle phi, pii and baa data, opencode-any on any provider.`. `add` for an opencode profile asks for a provider id or `any`. Then it asks for the marked sources (clickup, jira, github, other) and vendors (datadog, sentry, other); a built-in vendor gets its `hosts`, `mcp` and `commands`. The marks get the same tags.
 
 - A wrong typed line saves nothing: `The text is not the same. Nothing is saved. Try again.`
 - The profiles are saved right after the typed line, before the mark questions. If the input ends during those questions, setup prints `No input. The profiles are saved; no source or vendor is marked by this setup. Run data-rules.sh mark to mark them.` (exit 6). Before the typed line, the end of the input saves nothing.
@@ -462,13 +463,15 @@ PROFILE claude-enterprise | claude | CLAUDE_CONFIG_DIR=~/.claude-enterprise | <o
 PROFILE codex | codex | CODEX_HOME=~/.codex | ChatGPT login
 PROFILE codex-work | codex | CODEX_HOME=~/.codex --profile work | ChatGPT login
 PROFILE opencode-amazon-bedrock | opencode | provider Amazon Bedrock | logged in
+PROFILE opencode-google-vertex | opencode | provider google-vertex | credentials from the environment
+PROFILE opencode-any | opencode | any provider | any provider opencode can use
 ```
 
 | Kind | What it finds | How it reads the account |
 | --- | --- | --- |
 | Claude Code | the normal login (`~/.claude.json` or `~/.claude`); each folder `~/.claude-<name>` that holds a `.claude.json`; `CLAUDE_CONFIG_DIR` of the shell; `CLAUDE_CODE_USE_BEDROCK=1` or `CLAUDE_CODE_USE_VERTEX=1` of the shell | `claude auth status --json` in that environment: `loggedIn`, `apiProvider`, `orgName`, `subscriptionType`, `email` |
 | Codex | `CODEX_HOME` (default `~/.codex`); each `$CODEX_HOME/<name>.config.toml` (the form of the current `codex --profile`); each `[profiles.<name>]` of `config.toml` (older Codex) | `codex login status` with that `CODEX_HOME` |
-| OpenCode | each provider of `opencode providers list` | the provider list |
+| OpenCode | each provider of `opencode providers list` (stored logins); each other provider of `opencode models`, but opencode's own free models (credentials from the environment or an SDK, such as Amazon Bedrock through an AWS profile; `AWS_PROFILE` of the shell goes into its env); and `opencode-any`, any provider opencode can use | the provider list, the model list |
 
 - Each name is printed once, so a name tells one profile apart. A folder `~/.claude-<name>` whose name is a fixed one (`default`, `env`, `bedrock`, `vertex`) gets `claude-dir-<name>`. A name that was printed before gets `-2`, `-3` and so on (for example the folders `~/.claude-Work` and `~/.claude-work`, or two OpenCode providers with one slug).
 - It never prints a token. It masks emails (`a***@example.com`) and API keys (`sk-***`).
@@ -536,7 +539,7 @@ The result:
 | `claude-auth` | `claude auth status --json`: logged in, provider `firstParty`, organization id equal to `verify.org_id` | not logged in, another provider, another organization, `ANTHROPIC_API_KEY` set | no answer, no organization id in it, no `org_id` in the profile |
 | `claude-bedrock`, `claude-vertex` | the provider flag is 1, `AWS_PROFILE` and `AWS_REGION` (Vertex: project and region) equal the profile's, and `claude auth status --json` says provider `bedrock` (`vertex`) | another value, another provider, `ANTHROPIC_API_KEY` set | no answer |
 | `codex-login` | `codex login status` says `Logged in` (`Logged in using ChatGPT`), or `API key configured` (an API-key login, codex-cli 0.173) | `Not logged in` | any other answer |
-| `opencode-provider` | `opencode providers list` shows `verify.provider` | another provider only | no answer, no provider in the profile |
+| `opencode-provider` | `opencode providers list` shows `verify.provider` (a stored login); or `opencode models` lists models of it (credentials from the environment or an SDK), and for `amazon-bedrock` the AWS credential chain works (`aws sts get-caller-identity`, its answer dropped). `any`: the same for the provider of the profile's model, else for one provider opencode can use (opencode's own free models do not count) | another provider only; the AWS credential chain fails | no answer, no provider in the profile; the AWS CLI is missing or gives no answer |
 | any other | | | always |
 
 The tool guard denies a write to the session's own verify file (a write tool whose path resolves to it, a shell call that names it). While `HERDR_GRAPH_VERIFY_FILE` is set, it also denies a shell call whose text, read with its quotes and backslashes removed, names the variable `HERDR_GRAPH_VERIFY_FILE` (also `${HERDR_GRAPH_VERIFY_FILE%/*}`), names the verify folder `protected/verify` (also with backslashes), or runs `data-rules` with `verify` as its next word in one part of the call, split at `|`, `;`, `&`, a new line, `$(`, a backtick and brackets (a second verify check with an env the agent chose). It joins line continuations (a backslash before a new line) first. It also denies, in a part split at `|`, `;`, `&` and a new line, the words `verify --self` (the only form of a verify check, also in a commit message), and the word `verify` after a variable (`bash $S verify`) or after the end of a command substitution (`$(echo x) verify`, a backtick): a variable may name the script, so the guard fails closed. A read or a `grep` that names the variable or the folder is denied too: read the file with the client's own read tool. A commit message such as `fix(data-rules): verify the profile` passes. Only the agent's own session start runs that check. The engine removes an old verify file before each start.

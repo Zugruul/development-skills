@@ -267,6 +267,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/tickskip.sh"
 # shellcheck source=src/ticktime.sh
 . "$HERE/src/ticktime.sh"
+# shellcheck source=src/standup.sh
+. "$HERE/src/standup.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -1641,6 +1643,7 @@ reconcile() {
         did="$did${did:+, }settled: PR merged"
         MOVED=1
     fi
+    [ "$c" -eq 1 ] || standup_step "$r" "$f" "$n" "$hold"
     [ "$c" -eq 1 ] || act "$r" "$f"
     [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
     [ "$c" -eq 1 ] || agent_watch "$r" "$d" "$n" "$ve"
@@ -1653,6 +1656,16 @@ reconcile() {
     fi
     if [ -n "$did" ]; then printf 'DID %s state %s\n' "$n" "$did"
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
+}
+
+# standup_step REPO FILE LANE HOLD: the engine's standup entries (src/standup.sh su_due): started, in_review,
+# done and the blocker trigger, each once per event. One jq reads whether anything is due; only then
+# lane.sh standup auto writes, under the lane lock, where it is computed again. HOLD: the CI hold text
+standup_step() {
+    local lj
+    lj="$(read_json "$2" 2>/dev/null)" || return 0
+    jq -e --arg h "$4" "$STANDUP_JQ"' su_due($h) | (.add | length) > 0 or .review != null' >/dev/null 2>&1 <<<"$lj" || return 0
+    lane_sh standup auto --repo "$1" --lane "$3" --text "$4" >/dev/null 2>&1 || true
 }
 
 # view_empty_refused DIR NEW: true (0) when NEW is the empty view "[]", DIR/view.json is not empty, and
@@ -1849,6 +1862,9 @@ tick() {
         memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
+        # a monitor brief names the live-scripts link (live_scripts): this copy runs as the newest one
+        # (newest_scripts), so it moves the link after an update; a readlink when nothing changed
+        [ ! -L "$d/live-scripts" ] || [ "$(readlink "$d/live-scripts")" = "$HERE" ] || live_scripts "$d" "$HERE" >/dev/null
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
         if ! tick_request "$d" "$lane"; then
             w=$SECONDS
@@ -2622,7 +2638,7 @@ loop() {
     [ ! -e "$LOOP_STATE/loop.stop" ] || { echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; }
     loop_lock "$LOOP_STATE" || { echo "LOOP RUNNING"; return 0; }
     LOOP_WHY=""
-    trap 'loop_exit_log $?; loop_unlock "$LOOP_STATE"' EXIT
+    trap 'loop_exit_log $?; run_limit_stop; loop_unlock "$LOOP_STATE"' EXIT
     trap 'LOOP_WHY="signal HUP"; exit 129' HUP
     trap 'LOOP_WHY="signal INT"; exit 130' INT
     trap 'LOOP_WHY="signal TERM"; exit 143' TERM
@@ -3272,9 +3288,13 @@ start_node() {
     [ -n "$base" ] || base="$(git -C "$r" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" base="${base#origin/}"
     [ -n "$base" ] || base=main
     scratch="${TMPDIR:-/tmp}/herdr-graph/${bf##*/}"
+    # a monitor runs for days: its brief names the live-scripts link, which follows updates (live_scripts)
+    local scr
+    scr="$(newest_scripts)"
+    [ "$role" != monitor ] || scr="$(live_scripts "$(lane_dir "$r")" "$scr")"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g" \
+            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$scr|g" \
                 -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
@@ -3894,23 +3914,34 @@ hold_release() {
 # the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
 # nothing unpushed (nothing beyond origin/<branch> or the recorded PR head), no other open lane records the path
 worktree_kept() { # repo lane-json path -> a reason, or nothing
-    local r="$1" lj="$2" wt="$3" head n other br seen
+    local r="$1" lj="$2" wt="$3" head n other br seen st
     [ -d "$wt" ] || return 0
-    [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the checkout has uncommitted changes"; return; }
+    # every read here runs with GIT_NO_LAZY_FETCH=1: in a partial clone a missing object fails at
+    # once instead of a fetch from the promisor remote, one object at a time, without a time limit
+    st="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" status --porcelain 2>&1)" || { echo "cannot read the checkout's status: $(head -1 <<<"$st")"; return; }
+    [ -z "$st" ] || { echo "the checkout has uncommitted changes"; return; }
     ignored_split "$wt"
     [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
-    # pushed: on the branch's remote ref (fetched now), or in the recorded PR head (a remote branch
-    # deleted after the merge); a squash merge leaves the branch's commits off the base
+    # pushed: on the branch's remote ref (fetched now, for at most HERDR_GRAPH_CLOSE_FETCH_LIMIT s), or
+    # in the recorded PR head (a remote branch deleted after the merge); a squash merge leaves the
+    # branch's commits off the base
     br="$(jq -r '.branch // ""' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")" seen=()
-    [ -z "$br" ] || git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" 2>/dev/null || true
-    [ -z "$br" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null || seen+=("refs/remotes/origin/$br")
-    [ -z "$head" ] || ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
+    [ -z "$br" ] || run_limit "${HERDR_GRAPH_CLOSE_FETCH_LIMIT:-30}" git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" </dev/null >/dev/null 2>&1 || true
+    [ -z "$br" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null 2>&1 || seen+=("refs/remotes/origin/$br")
+    [ -z "$head" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
     if [ "${#seen[@]}" -gt 0 ]; then
-        n="$(git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"})"
-    else
-        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>/dev/null || echo 0)"
+        n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"} 2>&1)"
+    elif ! n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>&1)"; then
+        # a branch or remote ref whose commit is not on disk (a partial clone): count against the
+        # refs whose commits are here
+        n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes |
+            awk -v x="refs/heads/$br" '$2 != x { print $1 }' |
+            GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file --batch-check='%(objecttype) %(objectname)' |
+            awk '$1 == "commit" { print "^" $2 }' |
+            GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count --stdin HEAD 2>&1)"
     fi
-    [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
+    case "$n" in '' | *[!0-9]*) echo "cannot count unpushed commits: $(head -1 <<<"$n")"; return ;; esac
+    [ "$n" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
     other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(path_base "$f" .yaml)" != "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" ] || continue
         P="$wt" yq -e '(.owned // [])[] | select(.path == strenv(P) and .status == "owned")' "$f" >/dev/null 2>&1 && path_base "$f" .yaml; done | head -1)"
     [ -z "$other" ] || echo "lane $other records the same checkout"

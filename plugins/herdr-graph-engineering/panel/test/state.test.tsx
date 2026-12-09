@@ -137,11 +137,12 @@ test('detail in a narrow pane: a click on a tab name switches the tab; on a list
   const ctx = ctxFor(open);
   const d = ctx.layout.detail;
   assert.ok(d && ctx.layout.listRows > 0 && d.top > ctx.layout.listRows - 1, 'the list keeps rows above the detail');
-  // the tab bar is the detail's second line: " 1 graph●  2 report  3 act·2  4 info "
+  // the tab bar is the detail's second line: "‹ 1 graph●  rep  act  inf  obs  sta ›"
   const goals = run(open, {type: 'click', line: d.top + 1, col: d.left + 12});
   assert.equal(goals.mode, 'detail');
   assert.equal(goals.tab, 'report');
-  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 31});
+  // on the report tab: "‹ gra  2 report  act  inf  obs  sta ›"
+  const info = run(goals, {type: 'click', line: d.top + 1, col: d.left + 23});
   assert.equal(info.tab, 'info');
   // a click on another lane's row in the list: the detail follows the cursor, on the same tab
   const ctxInfo = ctxFor(info);

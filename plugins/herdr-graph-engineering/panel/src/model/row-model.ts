@@ -87,3 +87,5 @@ export const START_MARK = '[start]';
 
 /** "[send]" in place of [start] on a NEEDS YOU title whose action is a prompt the user sends. */
 export const SEND_MARK = '[send]';
+/** "[waiting]" in place of [send] while its prompt waits for the busy orchestrator; a press cancels it. */
+export const WAITING_MARK = '[waiting]';

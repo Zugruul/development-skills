@@ -773,20 +773,75 @@ dr_detect_codex() {
     done
 }
 
-dr_detect_opencode() {
-    local out name slug found=0 esc
-    command -v opencode >/dev/null 2>&1 || return 0
+# OpenCode providers. `opencode providers list` shows the stored credentials (and, in some versions,
+# the providers it found in the environment). A provider whose credentials come from the environment
+# or an SDK (Amazon Bedrock through an AWS profile, a cloud login) can be missing there, while
+# `opencode models` lists its models. Each command runs for at most 30 s; no credential file is read.
+dr_oc_names() { # the display names of `opencode providers list`, one per line
+    local esc
     esc="$(printf '\033')"
+    printf '%s\n' "$1" | grep -F '●' | sed -e "s/${esc}\[90m.*\$//" -e "s/${esc}\[[0-9;]*m//g" -e 's/^.*●[[:space:]]*//' -e 's/[[:space:]]*$//'
+}
+dr_oc_slug() { printf '%s' "$1" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-'; }
+# the provider ids of `opencode models` (lines provider/model), one per line, without opencode's own
+# free models: they need no login, so they never count as the user's provider
+dr_oc_model_providers() {
+    run_limit 30 opencode models 2>/dev/null </dev/null | sed -n -E 's#^([a-z0-9][a-z0-9._-]*)/[^[:space:]]+[[:space:]]*$#\1#p' | grep -vx opencode | sort -u
+}
+dr_model_arg() { # profile entry JSON -> the model of its -m or --model arg, or nothing
+    jq -r '(.args // []) as $a | [range(0; $a | length) | select($a[.] == "-m" or $a[.] == "--model") | $a[. + 1] // ""][0] // ""' <<<"$1"
+}
+# dr_aws_chain: 0 when the AWS credential chain of this env gives working credentials (aws sts
+# get-caller-identity; its answer names the account, so it is dropped), 1 when it does not, 2 when the
+# AWS CLI is missing or gave no answer in time
+dr_aws_chain() {
+    local rc
+    command -v aws >/dev/null 2>&1 || return 2
+    run_limit 20 aws sts get-caller-identity >/dev/null 2>&1 </dev/null; rc=$?
+    case "$rc" in 0) return 0 ;; 124) return 2 ;; *) return 1 ;; esac
+}
+# dr_oc_provider_result PROVIDER LOGGED-IN MODEL-PROVIDERS -> "RESULT<TAB>reason" for one provider id
+dr_oc_provider_result() {
+    local p="$1"
+    if grep -qx -- "$p" <<<"$2"; then printf 'VERIFIED\tprovider %s is logged in\n' "$p"; return; fi
+    if ! grep -qx -- "$p" <<<"$3"; then printf 'MISMATCH\tprovider %s is not logged in in opencode\n' "$p"; return; fi
+    if [ "$p" = amazon-bedrock ]; then
+        dr_aws_chain
+        case $? in
+            0) printf 'VERIFIED\tprovider %s, credentials from the AWS credential chain\n' "$p" ;;
+            1) printf 'MISMATCH\tprovider %s: the AWS credential chain gives no working credentials (log in with the AWS CLI)\n' "$p" ;;
+            *) printf 'UNKNOWN\tprovider %s: the AWS CLI is missing or gave no answer, so the credential chain is not checked\n' "$p" ;;
+        esac
+        return
+    fi
+    printf 'VERIFIED\tprovider %s has credentials from the environment\n' "$p"
+}
+
+dr_detect_opencode() {
+    local out name slug found=0 seen=" " e='{}' sel=""
+    command -v opencode >/dev/null 2>&1 || return 0
     out="$(run_limit 30 opencode providers list 2>/dev/null </dev/null)"
     while IFS= read -r name; do
         [ -n "$name" ] || continue
-        slug="$(printf '%s' "$name" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
+        slug="$(dr_oc_slug "$name")"
         [ -n "$slug" ] || continue
         dr_row "opencode-$slug" opencode "provider $name" "logged in" \
             "$(dr_entry opencode '{}' "$(jq -cn --arg p "$slug" '{check: "opencode-provider", provider: $p}')")"
-        found=1
-    done < <(printf '%s\n' "$out" | grep -F '●' | sed -e "s/${esc}\[90m.*\$//" -e "s/${esc}\[[0-9;]*m//g" -e 's/^.*●[[:space:]]*//' -e 's/[[:space:]]*$//')
+        seen="$seen$slug " found=1
+    done < <(dr_oc_names "$out")
+    # a provider with credentials from the environment: AWS_PROFILE selects them, so the profile keeps it
+    if [ -n "${AWS_PROFILE:-}" ]; then e="$(jq -cn --arg p "$AWS_PROFILE" '{AWS_PROFILE: $p}')" sel=", AWS_PROFILE=$AWS_PROFILE"; fi
+    while IFS= read -r slug; do
+        [ -n "$slug" ] || continue
+        case "$seen" in *" $slug "*) continue ;; esac
+        dr_row "opencode-$slug" opencode "provider $slug$sel" "credentials from the environment" \
+            "$(dr_entry opencode "$e" "$(jq -cn --arg p "$slug" '{check: "opencode-provider", provider: $p}')")"
+        seen="$seen$slug " found=1
+    done < <(dr_oc_model_providers)
     [ "$found" = 1 ] || dr_row opencode opencode "no provider" "not logged in" "$(dr_entry opencode '{}' '{"check":"opencode-provider"}')"
+    # any provider opencode can use: offered here, chosen only by the user in the setup dialog
+    dr_row opencode-any opencode "any provider$sel" "any provider opencode can use" \
+        "$(dr_entry opencode "$e" '{"check":"opencode-provider","provider":"any"}')"
 }
 
 cmd_profiles() {
@@ -1305,7 +1360,10 @@ dr_profile_add() { # the add dialog: appends one profile to DR_LIST (a JSON list
     fi
     case "$k" in claude) chk=claude-auth extra=org_id ;; codex) chk=codex-login extra="" ;; opencode) chk=opencode-provider extra=provider ;; esac
     v="$(jq -cn --arg c "$chk" '{check: $c}')"
-    if [ -n "$extra" ]; then
+    if [ "$k" = opencode ]; then
+        dr_ask "The provider its verify check compares (an opencode provider id, or any for any provider opencode can use): "
+        v="$(jq -c --arg x "$DR_LINE" '.provider = $x' <<<"$v")"
+    elif [ -n "$extra" ]; then
         dr_ask "The $extra its verify check compares: "
         v="$(jq -c --arg k "$extra" --arg x "$DR_LINE" '.[$k] = $x' <<<"$v")"
     fi
@@ -1349,7 +1407,7 @@ dr_setup_none() {
 }
 
 cmd_setup() {
-    local base kept st new line tags picks n ok i w names others marks none=0 words="" wset=0
+    local base kept st new line tags picks n ok i w names others anys marks none=0 words="" wset=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --none) none=1; shift ;;
@@ -1419,9 +1477,16 @@ cmd_setup() {
     # shellcheck disable=SC2086  # profile names are single words
     printf '  May handle %s data: %s.\n' "$(dr_tag_words "$tags")" "$(printf '%s' "$names" | sed 's/ $//; s/ /, /g')"
     [ -z "$others" ] || printf '  May not handle protected data: %s.\n' "$others"
+    # a profile with provider any runs on whatever provider opencode can use: the typed line names it
+    anys="$(jq -r --argjson p "$picks" '[to_entries[] | select(.key as $k | $p | index($k))
+        | select(.value.profile.kind == "opencode" and .value.profile.verify.provider == "any") | .value.name] | .[]' <<<"$DR_LIST" | tr '\n' ' ')"
+    # shellcheck disable=SC2086
+    [ -z "$anys" ] || printf '  %s may run on any provider opencode can use.\n' "$(dr_and $anys)"
     printf '  Tasks from a protected source or vendor start only on the allowed profiles.\n  If no allowed profile can start, the task waits and asks you.\n\n'
     # shellcheck disable=SC2086
     line="I confirm: $(dr_and $names) may handle $(dr_tag_words "$tags") data."
+    # shellcheck disable=SC2086
+    [ -z "$anys" ] || line="${line%.}, $(dr_and $anys) on any provider."
     printf 'To confirm, type this line exactly:\n%s\n' "$line"
     dr_ask "> "
     [ "$DR_LINE" = "$line" ] || { printf 'The text is not the same. Nothing is saved. Try again.\n'; exit 6; }
@@ -2116,9 +2181,10 @@ dr_profile_lines() {
     done < <(jq -r '(.args // [])[]' <<<"$e")
     if [ "$(jq -r '.verify.check' <<<"$e")" = opencode-provider ]; then
         prov="$(jq -r '.verify.provider // ""' <<<"$e")"
-        a="$(jq -r '(.args // []) as $a | [range(0; $a | length) | select($a[.] == "-m" or $a[.] == "--model") | $a[. + 1] // ""][0] // ""' <<<"$e")"
+        a="$(dr_model_arg "$e")"
         [ -n "$prov" ] || { echo "$n: its verify check names no provider"; return 1; }
-        [ -z "$a" ] || [ "${a%%/*}" = "$prov" ] || { echo "$n: its model $a is of provider ${a%%/*}, not $prov"; return 1; }
+        # provider any (chosen in the setup dialog): every provider opencode can use, so no mismatch
+        [ "$prov" = any ] || [ -z "$a" ] || [ "${a%%/*}" = "$prov" ] || { echo "$n: its model $a is of provider ${a%%/*}, not $prov"; return 1; }
     fi
     printf '%s\n' "$out"
 }
@@ -2236,16 +2302,26 @@ dr_verify_check() {
         opencode-provider)
             prov="$(jq -r '.verify.provider // ""' <<<"$e")"
             [ -n "$prov" ] || { printf 'UNKNOWN\tprofile %s names no provider\n' "$n"; return; }
-            local esc
-            esc="$(printf '\033')"
+            local li mp m p r last=""
             out="$(run_limit 30 opencode providers list 2>/dev/null </dev/null)"
-            [ -n "$out" ] || { printf 'UNKNOWN\topencode providers list gave no answer\n'; return; }
-            if printf '%s\n' "$out" | grep -F '●' | sed -e "s/${esc}\[90m.*\$//" -e "s/${esc}\[[0-9;]*m//g" -e 's/^.*●[[:space:]]*//' -e 's/[[:space:]]*$//' |
-                tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-\n' | grep -qx -- "$prov"; then
-                printf 'VERIFIED\tprovider %s is logged in\n' "$prov"
-            else
-                printf 'MISMATCH\tprovider %s is not logged in in opencode\n' "$prov"
-            fi ;;
+            li="$(dr_oc_names "$out" | while IFS= read -r p; do dr_oc_slug "$p"; echo; done)"
+            # the providers list names the stored logins; the models list adds the providers whose
+            # credentials come from the environment or an SDK
+            if [ "$prov" != any ] && grep -qx -- "$prov" <<<"$li"; then printf 'VERIFIED\tprovider %s is logged in\n' "$prov"; return; fi
+            mp="$(dr_oc_model_providers)"
+            [ -n "$out$mp" ] || { printf 'UNKNOWN\topencode providers list gave no answer\n'; return; }
+            if [ "$prov" != any ]; then dr_oc_provider_result "$prov" "$li" "$mp"; return; fi
+            # any: the provider of the profile's model, else the first provider opencode can use
+            m="$(dr_model_arg "$e")"
+            if [ -n "$m" ]; then dr_oc_provider_result "${m%%/*}" "$li" "$mp"; return; fi
+            while IFS= read -r p; do
+                [ -n "$p" ] || continue
+                r="$(dr_oc_provider_result "$p" "$li" "$mp")"
+                case "$r" in VERIFIED*) printf 'VERIFIED\tany provider: %s\n' "${r#*$'\t'}"; return ;; esac
+                case "$last" in UNKNOWN*) ;; *) last="$r" ;; esac
+            done < <(printf '%s\n%s\n' "$li" "$mp" | sort -u)
+            [ -n "$last" ] || last="MISMATCH"$'\t'"opencode has no provider it can use"
+            printf '%s\n' "$last" ;;
         *) printf 'UNKNOWN\tverify check %s is unknown\n' "$chk" ;;
     esac
 }

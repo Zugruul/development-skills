@@ -15,10 +15,19 @@ fails=0
 # shellcheck source=plugins/monitors-extended/tests/_lib.sh
 source "$HERE/_lib.sh"
 
-for section in "$HERE"/section-*.sh; do
-    # shellcheck source=/dev/null
-    source "$section"
-done
+# run-tests.sh [SECTION ...]: only those sections (section-SECTION.sh), else every section
+if [ "$#" -gt 0 ]; then
+    for name in "$@"; do
+        [ -f "$HERE/section-$name.sh" ] || { echo "no section: $name" >&2; exit 2; }
+        # shellcheck source=/dev/null
+        source "$HERE/section-$name.sh"
+    done
+else
+    for section in "$HERE"/section-*.sh; do
+        # shellcheck source=/dev/null
+        source "$section"
+    done
+fi
 
 echo "---"
 if [[ "$fails" -eq 0 ]]; then

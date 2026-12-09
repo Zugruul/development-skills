@@ -166,4 +166,6 @@ check_eq "notify.sh sweep (Herdr startup): an event, HERDR_GRAPH_EVENT=1" "1" "$
 unset -f genv
 
 unset -f gx glog grefused gclear gidle gcall
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "$G_TMP"

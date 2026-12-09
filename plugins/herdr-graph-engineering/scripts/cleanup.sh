@@ -25,7 +25,7 @@ epoch_guard
 # checkout again (clean, ignored files, pushed, another lane's record) and removes it with herdr
 # worktree remove, never --force (condition 9).
 afk_checks() {
-    local r="$1" n="$2" f lj sess wt head br gd cd n_ahead other agents
+    local r="$1" n="$2" f lj sess wt head br gd cd n_ahead other agents st
     wait_on() { printf 'AFK WAIT %s: %s; the lane waits for the user\n' "$n" "$1"; return 1; }
     [ -n "$n" ] || usage "cleanup.sh run --afk --lane L [--repo DIR]"
     f="$(lane_file "$r" "$n")"
@@ -52,8 +52,9 @@ afk_checks() {
     # 4. no changed or untracked file, no commit beyond the merged head
     head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"
     n_ahead=1
-    [ -z "$head" ] || ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || n_ahead="$(git -C "$wt" rev-list --count HEAD --not "$head" 2>/dev/null || echo 1)"
-    if [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || [ "$n_ahead" != 0 ]; then
+    # no lazy fetch from a partial clone's promisor remote (one object at a time, no time limit)
+    [ -z "$head" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || n_ahead="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not "$head" 2>/dev/null || echo 1)"
+    if ! st="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" status --porcelain 2>/dev/null)" || [ -n "$st" ] || [ "$n_ahead" != 0 ]; then
         wait_on "4. the checkout has no changed or untracked file and no commit beyond its head: it has"; return 1
     fi
     # 5. no ignored file but build output (src/lost.sh)
