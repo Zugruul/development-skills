@@ -444,8 +444,12 @@ render)
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
+    # a plugin preset is recorded by a stable name, never by the path of this versioned install folder,
+    # which names old code, or nothing, after an update (herdr-graph-engineering src/view.sh monitor_source)
+    rpath="$path"
+    [ "$src" != plugin ] || rpath="plugin:monitors-extended/presets/${path##*/}"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" --argjson pre "$pre" --argjson der "$der" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m

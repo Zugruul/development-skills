@@ -48,6 +48,9 @@ printf '{"agents": {"graph": {"name": "graph", "pane_id": "w1:p1", "agent": "cla
 mcx "$PLUGIN/scripts" session set --key pane --value w1:p1 >/dev/null
 mcx "$PLUGIN/scripts" session set --key orchestrator --value graph >/dev/null
 mcx "$PLUGIN/scripts" lane new --repo "$MC_REPO" --lane mon --pattern monitor --idea "watch" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null 2>&1
+# the workspace the engine starts the monitor agent in
+mkdir -p "$MC_TMP/co-mon"
+(cd "$MC_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --lane mon --kind worktree --id x --workspace w-mon --path "$MC_TMP/co-mon" --repo "$MC_REPO" >/dev/null 2>&1)
 mkdir -p "$MC_DIR/reports"
 printf '7\n' >"$MC_TMP/seven"
 cat >"$MC_DIR/reports/mon-probes.yaml" <<EOF
@@ -99,5 +102,13 @@ check_eq "after the next update a tick moves the link to the newest copy" "$MC_N
 mcx "$MC_NEXT/scripts" feeder stop --monitor mon --repo "$MC_REPO" >/dev/null 2>&1
 mcwait 10 '[ -z "$(mcprocs rss)" ]'
 check_eq "and no feeder is left running" "" "$(mcprocs rss)"
+
+echo "== monitorcopy: the panel resolves a plugin file's stable name to the copy that runs =="
+mcsrc() { bash -c '. "$1"; monitor_source "$2" "$3" "$4" ""' _ "$PLUGIN/scripts/src/view.sh" "$MC_REPO" "$@"; }
+check_eq "a preset's stable name: the preset of this checkout" "$(cd "$PLUGIN/../monitors-extended/presets" && pwd -P)/plugin-perf.yaml" \
+    "$(mcsrc my-watch plugin:monitors-extended/presets/plugin-perf.yaml)"
+check_eq "session-monitor.sh's stable name: this copy's script" "$PLUGIN/scripts/session-monitor.sh" \
+    "$(mcsrc my-watch plugin:herdr-graph-engineering/scripts/session-monitor.sh)"
+check "the session monitor records its stable name" '"source=plugin:herdr-graph-engineering/scripts/session-monitor.sh"' "$(cat "$PLUGIN/scripts/session-monitor.sh")"
 
 rm -rf "${MC_TMP:?}" "${MC_BASE:?}"
