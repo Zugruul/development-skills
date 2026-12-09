@@ -157,6 +157,11 @@ check_rc "kind --data: exit 0" 0 "$rc"
 check "kind --data: the kind with an allowed profile" "KIND claude" "$out"
 check "kind --data: it prints the profile" "PROFILE claude-enterprise" "$out"
 check "kind --data: and its env" "ENV CLAUDE_CONFIG_DIR=$DP_HOME/.claude-enterprise" "$out"
+# the tag check is portable: BSD grep -E rejects an empty alternative, which hid unknown tags
+check_absent "kind --data: no grep error" "grep:" "$out"
+out="$(kd --role implementer --data phi,pci)"; rc=$?
+check_rc "kind --data: an unknown tag is a usage error (2)" 2 "$rc"
+check "kind --data: it names the unknown tag" "unknown tag pci" "$out"
 out="$(kd --role implementer --data phi --kind codex)"; rc=$?
 check_rc "kind --data: a chosen kind with no allowed profile is refused" 6 "$rc"
 check "kind --data: NO ALLOWED PROFILE" "NO ALLOWED PROFILE" "$out"

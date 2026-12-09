@@ -185,7 +185,7 @@ diversity="" ddiv=""
 # the data rules: the lane's mark and --data; with a mark, only kinds with an allowed profile
 [ -z "$lfile" ] || data="$data,$(yq -r '(.data.tags // []) | join(",")' "$lfile" 2>/dev/null)"
 dtags="$(printf '%s' "$data" | tr ' ' ',' | tr ',' '\n' | grep -E '^(phi|pii|baa)$' | sort -u | paste -sd, -)"
-bad="$(printf '%s' "$data" | tr ' ' ',' | tr ',' '\n' | grep -vE '^(phi|pii|baa|none|)$' | head -1)"
+bad="$(printf '%s' "$data" | tr ' ' ',' | tr ',' '\n' | grep -vE '^(phi|pii|baa|none)?$' | head -1)"
 [ -z "$bad" ] || die "--data: unknown tag $bad (the tags are phi, pii and baa)" 2
 dr_rules="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/data-rules.yaml"
 dkinds="" dwhy=""
