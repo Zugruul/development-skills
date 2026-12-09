@@ -1995,7 +1995,10 @@ dr_verify_check() {
             case "$out" in
                 *"Not logged in"*) printf 'MISMATCH\tcodex is not logged in\n' ;;
                 *"Logged in"*) printf 'VERIFIED\tcodex is logged in\n' ;;
-                *) printf 'UNKNOWN\tcodex login status gave no answer\n' ;;
+                # codex-cli 0.173 and later: "API key configured - <masked key>" for an API-key login
+                *"API key configured"*) printf 'VERIFIED\tcodex has an API key configured\n' ;;
+                '') printf 'UNKNOWN\tcodex login status gave no answer\n' ;;
+                *) printf 'UNKNOWN\tcodex login status gave an answer this check does not know\n' ;;
             esac ;;
         opencode-provider)
             prov="$(jq -r '.verify.provider // ""' <<<"$e")"

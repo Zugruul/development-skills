@@ -438,7 +438,7 @@ The result:
 | --- | --- | --- | --- |
 | `claude-auth` | `claude auth status --json`: logged in, provider `firstParty`, organization id equal to `verify.org_id` | not logged in, another provider, another organization, `ANTHROPIC_API_KEY` set | no answer, no organization id in it, no `org_id` in the profile |
 | `claude-bedrock`, `claude-vertex` | the provider flag is 1, `AWS_PROFILE` and `AWS_REGION` (Vertex: project and region) equal the profile's, and `claude auth status --json` says provider `bedrock` (`vertex`) | another value, another provider, `ANTHROPIC_API_KEY` set | no answer |
-| `codex-login` | `codex login status` says `Logged in` | `Not logged in` | any other answer |
+| `codex-login` | `codex login status` says `Logged in` (`Logged in using ChatGPT`), or `API key configured` (an API-key login, codex-cli 0.173) | `Not logged in` | any other answer |
 | `opencode-provider` | `opencode providers list` shows `verify.provider` | another provider only | no answer, no provider in the profile |
 | any other | | | always |
 
