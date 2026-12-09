@@ -282,7 +282,7 @@ printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","em
 printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"someone@example.com","orgId":"org-ent","orgName":"Example Ent","subscriptionType":"enterprise"}\n' >"$DR_STUB/claude-.claude-enterprise.json"
 printf '[profiles.work]\nmodel = "x"\n' >"$DR_HOME/.codex/config.toml"
 printf 'model = "y"\n' >"$DR_HOME/.codex/bedrock.config.toml"
-printf 'Logged in using an API key - sk-proj-abcdef1234567890\n' >"$DR_STUB/codex-login.txt"
+printf 'API key configured - sk-proj***-7890\nAuthentication is checked when you send a request.\n' >"$DR_STUB/codex-login.txt"
 printf '\033[0m\n\342\224\214  Credentials \033[90m~/.local/share/opencode/auth.json\n\342\224\202\n\342\227\217  Amazon Bedrock \033[90mapi\n\342\224\202\n\342\224\224  1 credentials\n' >"$DR_STUB/opencode-providers.txt"
 out="$(dr profiles --detect)"; rc=$?
 check_rc "detect exits 0" 0 "$rc"

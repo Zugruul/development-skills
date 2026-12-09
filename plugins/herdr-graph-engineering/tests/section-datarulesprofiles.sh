@@ -231,6 +231,9 @@ check_eq "codex: its CODEX_HOME and a login: VERIFIED" "|VERIFIED|codex-pii" "$(
 check_eq "codex: another CODEX_HOME: MISMATCH" "|MISMATCH|codex-pii" "$(vs codex-pii CODEX_HOME="$DP_HOME/.codex-x")"
 printf 'Not logged in\n' >"$DP_STUB/codex-login.txt"
 check_eq "codex: not logged in: MISMATCH" "|MISMATCH|codex-pii" "$(vs codex-pii CODEX_HOME="$DP_HOME/.codex")"
+# the real answer of codex-cli 0.173 for an API-key login (key masked by codex; a warning line first)
+printf 'WARNING: proceeding, even though we could not create PATH aliases\nAPI key configured - sk-inven***-0000\nAuthentication is checked when you send a request.\n' >"$DP_STUB/codex-login.txt"
+check_eq "codex: an API-key login (codex-cli 0.173 text): VERIFIED" "|VERIFIED|codex-pii" "$(vs codex-pii CODEX_HOME="$DP_HOME/.codex")"
 printf 'Logged in using ChatGPT\n' >"$DP_STUB/codex-login.txt"
 check_eq "opencode: its env and its provider logged in: VERIFIED" "|VERIFIED|opencode-bedrock" "$(vs opencode-bedrock AWS_PROFILE=work AWS_CONFIG_FILE="$DP_HOME/.aws/config")"
 check_eq "opencode: another AWS_PROFILE: MISMATCH" "|MISMATCH|opencode-bedrock" "$(vs opencode-bedrock AWS_PROFILE=play AWS_CONFIG_FILE="$DP_HOME/.aws/config")"
