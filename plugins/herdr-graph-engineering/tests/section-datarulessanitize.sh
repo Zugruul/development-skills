@@ -13,6 +13,8 @@ SZ_XDG="$SZ_TMP/config" SZ_FILE="$SZ_TMP/config/herdr-graph/data-rules.yaml"
 mkdir -p "$SZ_XDG/herdr-graph" "$SZ_TMP/state"
 szr() { env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE HOME="$SZ_TMP" XDG_CONFIG_HOME="$SZ_XDG" XDG_STATE_HOME="$SZ_TMP/state" \
     bash "$PLUGIN/scripts/data-rules.sh" "$@" 2>&1; }
+szo() { env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE HOME="$SZ_TMP" XDG_CONFIG_HOME="$SZ_XDG" XDG_STATE_HOME="$SZ_TMP/state" \
+    bash "$PLUGIN/scripts/data-rules.sh" "$@" 2>/dev/null; } # stdout only
 sz_confirm() {
     local h
     h="$(yq -o=json '.' "$SZ_FILE" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
@@ -90,9 +92,21 @@ out="$(printf '%s\n' "$epic" | szr sanitize --source jira/acme)"
 check_absent "a child is sanitized" "Roewen" "$out"
 check_absent "the epic title is sanitized" "Kettle" "$out"
 check_eq "the child keeps its id" "86c1x2" "$(jq -r '.children[0].id' <<<"$out")"
-out="$(printf 'not json jane.roewen@example.org\n%s\n' "$SZ_ITEM" | szr sanitize --source clickup/team)"
+out="$(printf 'not json jane.roewen@example.org\n%s\n' "$SZ_ITEM" | szo sanitize --source clickup/team)"
 check_absent "a line that is no JSON item is dropped, never passed" "not json" "$out"
 check_eq "the item after it is kept" "1" "$(printf '%s\n' "$out" | grep -c .)"
+out="$(printf 'not json jane.roewen@example.org\n%s\n' "$SZ_ITEM" | szr sanitize --source clickup/team)"
+check "a dropped line is counted on stderr" "DROPPED: 1 of 2 line(s)" "$out"
+check_absent "the count holds no raw value" "jane.roewen" "$out"
+out="$(printf '[%s]\n' "$SZ_ITEM" | szr sanitize --source clickup/team)"; rc=$?
+check_rc "a JSON array (no item line) fails the sanitizer" 1 "$rc"
+check "it says no line held a JSON object" "NO ITEM LINE: 1 line(s)" "$out"
+check_absent "it prints no item and no raw value" "Roewen" "$out"
+out="$(printf '{\n  "id": "86c1x2",\n  "title": "Mrs. Jane Roewen"\n}\n' | szr sanitize --source clickup/team)"; rc=$?
+check_rc "pretty-printed JSON fails the sanitizer too" 1 "$rc"
+check "it counts the lines" "NO ITEM LINE: 4 line(s)" "$out"
+out="$(printf '' | szo sanitize --source clickup/team)"; rc=$?
+check_rc "no input at all is no failure" 0 "$rc"
 out="$(printf '%s\n' "$SZ_ITEM" | szr sanitize --source github/devskills)"
 check_eq "protected: an unmarked source passes unchanged" "$SZ_ITEM" "$out"
 out="$(printf '%s\n' "$SZ_ITEM" | szr sanitize --source cmd-tickets --reads clickup)"
