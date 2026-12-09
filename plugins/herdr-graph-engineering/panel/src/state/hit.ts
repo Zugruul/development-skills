@@ -7,12 +7,15 @@
 
 import {DISMISS_MARK, CARET_COLS, SEND_COLS, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
 import {monitorLine} from '../model/monitor-cells.js';
+import {segAt, standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
+import {windowFor} from '../model/scroll.js';
 import {ingestLine} from '../model/ingest-cells.js';
 import {graphHead, mapHeight} from '../model/detail-lines.js';
 import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Intent} from './intent.js';
+import type {StandupSummary} from '../model/types.js';
 import {
   chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape,
@@ -28,6 +31,10 @@ export interface Context extends DataContext {
   readonly columns?: number;
   /** The status line's chips with their columns (the pane's last line). */
   readonly chips?: readonly Target[];
+  /** The panel draws the top tabs on line 0 (state/context.ts): a click there is theirs. */
+  readonly topTabs?: boolean;
+  /** The standup summary the standup screen draws (view-standup.json), for its click targets. */
+  readonly standupSummary?: StandupSummary;
 }
 
 /** The graph tab's map as the Ink panel draws it (model/flow-cells.ts): the lines above it, then its rows. */
@@ -125,6 +132,12 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
   const chip = ctx.chips?.find((c) => c.line === line && col >= c.from && col < c.to);
   if (chip) return () => update(state, chip.intent, ctx);
+  // the top tabs, the panel's first line
+  if (ctx.topTabs && line === 0) {
+    const tab = segAt(topTabLine(state.screen, ctx.standupSummary, (ctx.columns ?? 80) - 2), col)?.screen;
+    return tab && tab !== state.screen ? () => update(state, {type: 'screen', screen: tab}, ctx) : null;
+  }
+  if (state.screen === 'standup') return standupHit(state, line, col, ctx);
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets-cells.ts)
     const lane = selectedLane(state, ctx);
@@ -152,6 +165,28 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   }
   if (!target || !isSelectable(target)) return null;
   return () => rowClick(state, target, idx, line, col, ctx);
+}
+
+/** A click on the standup screen: an item selects it (a second click opens its lane), #N opens the PR, the last line's buttons act. */
+function standupHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+  const s = ctx.standup;
+  if (!s) return null;
+  const {listTop} = ctx.layout;
+  const width = (ctx.columns ?? 80) - 2;
+  if (line === listTop + ctx.listHeight - 1) {
+    const b = segAt(standupFooterLine(width), col);
+    if (b?.slack) return () => update(state, {type: 'standupNote'}, ctx);
+    if (b?.keys) return () => update(state, {type: 'help'}, ctx);
+    return null;
+  }
+  const r = line - listTop;
+  const win = windowFor(s.total, s.rows);
+  if (r < 0 || r >= win.rows) return null;
+  const first = Math.max(0, Math.min(state.standupScroll, win.max));
+  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor).lines[first + r], col);
+  if (at?.open) { const url = at.open; return () => update(state, {type: 'open', url}, ctx); }
+  if (at?.item !== undefined) { const index = at.item; return () => update(state, {type: 'standupItem', index}, ctx); }
+  return null;
 }
 
 /** A click on a selectable list row: it selects the row; its caret, [start] and [x] act; a second click acts as Enter. */

@@ -1,6 +1,6 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
-import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
+import {alertsPopupLines, answerLines, helpLines, notePopupLines} from '../model/popup-lines.js';
 import {statsLines} from '../model/stats-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
@@ -75,6 +75,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
           <Text bold color={theme.red}>Problems and the last message</Text>
           <LinesView lines={alertsPopupLines(alertsAll, message, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.alerts} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or ! closes</Text>
+        </>
+      )}
+      {popup.kind === 'note' && (
+        <>
+          <Text bold>Standup note: select it and copy it into Slack</Text>
+          <LinesView lines={notePopupLines(popup.text, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.note} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
+          <Text color={theme.dim}>Esc or c closes</Text>
         </>
       )}
       {popup.kind === 'outline' && (

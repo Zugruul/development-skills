@@ -51,7 +51,8 @@ This skill writes nothing: no entry, no In progress line and no shared marker. O
    - It tells only what was not shared yet (every update when nothing was ever shared). The user can exclude an entry they judge unnecessary (the panel's `[-]` toggle; `[+]` puts it back): it stays recorded but never shows here.
 3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. When the user wants another wording, they say it at the standup themselves.
 4. When the user asks for the full timeline (every update with its time), print it with `bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared] [--all]` (`--all`: the excluded entries too, marked).
-5. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
+5. When the user asks for everything since the start (a reminder, day by day), print `bash "../../scripts/lane.sh" standup summary --repo <repository>`; with `--note` it is a Slack note (`**Standup since <Mon D>**`, **Still going**, then one section per day), shown in a ````text```` block as in step 2. The panel's standup screen (`` ` ``) shows the same.
+6. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
 
 `NO STANDUP` means no open lane (or none with anything new, with `--unshared`).
 
@@ -68,5 +69,9 @@ This skill writes nothing: no entry, no In progress line and no shared marker. O
 | `done` | the engine | the lane's pull request merged |
 
 `In progress` is one pinned line, replaced in place (`lane.sh standup progress`).
+
+A lane with several pull requests of its own branch gets one `started` and one `done` per pull request, at its opening and merge times (a pull request only mentioned is not its own).
+
+**The title.** One short name for the change, in words, written once by its implementer at the lane's start (the orchestrator may write it too): `bash "../../scripts/lane.sh" standup title --repo <repository> --lane <lane> --text "<name>"`. It names the change in the standup summary over the PR title; it is no entry of the timeline and never shows in `standup show` or `copy`. A later title replaces it.
 
 **For the orchestrator.** When what a lane's pull request covers changes, record it beside your `lane.sh note --goal`: `bash "../../scripts/lane.sh" standup add --repo <repository> --lane <lane> --type scope --by orchestrator --text "<what it now covers, in words>"`. A blocker's reason, in words, the same way with `--type blocker`. A change that answers review feedback is the lane agent's `review` entry, not scope. Write only what happened, in words for humans (PR, ticket, change, review; never lane, node, gate, worktree, agent or orchestrator): never copy history, never summarise or rewrite an entry. The engine writes `started`, `in_review`, `done` and the blocker trigger itself; the shared marker is the user's.

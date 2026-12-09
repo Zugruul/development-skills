@@ -341,7 +341,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   const choiceRows = placeButtons(choices, tw);
   let content: number;
   switch (p.kind) {
-    case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': case 'note': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
@@ -379,7 +379,7 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
-  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' ? 'close' : null;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' ? 'close' : null;
   const choiceRow = box.choiceLine >= 0 ? box.choiceRows[line - box.choiceLine] : undefined;
   if (choiceRow) {
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);

@@ -317,6 +317,52 @@ export interface Standup {
   readonly unshared: number;
 }
 
+
+/** view-standup.json (src/standup.sh su_summary): the standup summary of every lane of a repository. */
+export type StandupStatus = 'in_progress' | 'in_review' | 'blocked' | 'needs_you';
+export interface StandupPr {
+  readonly n: number;
+  readonly url: string;
+}
+export interface StandupLaneRef {
+  readonly lane: string;
+  /** The lane file's folder only: open, closed or cleared. */
+  readonly where: 'open' | 'closed' | 'cleared';
+}
+/** An item that is not done: two lines on the standup screen. */
+export interface StandupGoing {
+  readonly key: string;
+  readonly name: string;
+  readonly status: StandupStatus;
+  readonly started: string | null;
+  readonly age_days: number;
+  readonly now: string;
+  readonly pr: StandupPr | null;
+  readonly lanes: readonly StandupLaneRef[];
+  /** The repository of the summary it came from. */
+  readonly root: string;
+}
+/** One finished change: one line under its day. */
+export interface StandupDone {
+  readonly key: string;
+  readonly name: string;
+  readonly pr: StandupPr | null;
+  readonly lanes: readonly StandupLaneRef[];
+  readonly at: string;
+  readonly root: string;
+}
+export interface StandupDay {
+  readonly day: string;
+  readonly done: readonly StandupDone[];
+}
+export interface StandupSummary {
+  readonly since: string;
+  readonly today: string;
+  readonly still_going: readonly StandupGoing[];
+  readonly days: readonly StandupDay[];
+  /** The repositories it holds (one summary per lane folder, merged). */
+  readonly roots: readonly string[];
+}
 /** The GitHub facts block of a view.json entry, copied from the facts cache (gh-facts.json). */
 export interface GhFacts {
   readonly fetched_at: string | null;
@@ -563,4 +609,6 @@ export interface ViewSnapshot {
   readonly ghStale?: string;
   /** The repository facts of every lane folder (view-repos.json); missing from an older engine: the lanes' copies. */
   readonly repos?: RepoFacts;
+  /** The standup summary of every lane folder (view-standup.json, merged); undefined: no folder has it yet (an older engine). */
+  readonly standup?: StandupSummary;
 }

@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.116.1 — 2026-12-09
+
+- fix(herdr-graph-engineering): opencode Bedrock check uses the AWS profile of opencode's config (#904) (`edfba9a3`)
+
+### v0.116.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): data requests: protected data fetch on request, anonymized, allowed by the user (#896) (`9ce2916b`)
+
 ### v0.115.1 — 2026-12-09
 
 - fix(herdr-graph-engineering): no lazy fetch hang when closing a lane in a partial clone (#897) (`7f629d87`)

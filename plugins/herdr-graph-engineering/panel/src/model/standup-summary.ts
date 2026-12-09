@@ -1,0 +1,115 @@
+// The standup screen's data (the top tab "standup"): view-standup.json of each lane folder, as the
+// engine wrote it (src/standup.sh su_summary), checked and merged. No file read here: the source
+// (source/file-source.ts) reads the files and gives their text. A front end only lays the summary
+// out: Still going first, then one block per day, newest first. What Enter opens and the day labels
+// are decided here, so every front end does the same.
+
+import type {Lane, StandupDay, StandupDone, StandupGoing, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const STATUSES: readonly StandupStatus[] = ['in_progress', 'in_review', 'blocked', 'needs_you'];
+
+function pr(v: unknown): StandupPr | null {
+  if (!isObject(v) || typeof v['n'] !== 'number' || typeof v['url'] !== 'string') return null;
+  return {n: v['n'], url: v['url']};
+}
+
+function lanes(v: unknown): StandupLaneRef[] {
+  if (!Array.isArray(v)) return [];
+  return v.flatMap((l) => (isObject(l) && typeof l['lane'] === 'string' && (l['where'] === 'open' || l['where'] === 'closed' || l['where'] === 'cleared')
+    ? [{lane: l['lane'], where: l['where']}] : []));
+}
+
+/** One file's text as a summary of repository `root`; null when it is not one (a bad or newer file). */
+export function parseStandupSummary(text: string, root: string): StandupSummary | null {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!isObject(data) || data['view_version'] !== 1 || !DAY.test(str(data['since'])) || !DAY.test(str(data['today']))) return null;
+  const going: StandupGoing[] = (Array.isArray(data['still_going']) ? data['still_going'] : []).flatMap((g): StandupGoing[] => {
+    if (!isObject(g) || typeof g['key'] !== 'string' || typeof g['name'] !== 'string') return [];
+    const status = STATUSES.includes(g['status'] as StandupStatus) ? g['status'] as StandupStatus : 'in_progress';
+    return [{key: g['key'], name: g['name'], status, started: DAY.test(str(g['started'])) ? str(g['started']) : null,
+      age_days: typeof g['age_days'] === 'number' && g['age_days'] >= 0 ? Math.floor(g['age_days']) : 0, now: str(g['now']), pr: pr(g['pr']), lanes: lanes(g['lanes']), root}];
+  });
+  const days: StandupDay[] = (Array.isArray(data['days']) ? data['days'] : []).flatMap((d): StandupDay[] => {
+    if (!isObject(d) || !DAY.test(str(d['day']))) return [];
+    const done: StandupDone[] = (Array.isArray(d['done']) ? d['done'] : []).flatMap((x): StandupDone[] => (
+      isObject(x) && typeof x['key'] === 'string' && typeof x['name'] === 'string'
+        ? [{key: x['key'], name: x['name'], pr: pr(x['pr']), lanes: lanes(x['lanes']), at: str(x['at']), root}] : []));
+    return done.length ? [{day: str(d['day']), done}] : [];
+  });
+  return {since: str(data['since']), today: str(data['today']), still_going: going, days, roots: [root]};
+}
+
+/**
+ * The summaries of several lane folders as one: since the earliest, today the latest, Still going
+ * newest start first, the days newest first with each day's changes newest first. Undefined when
+ * no folder has a summary.
+ */
+export function mergeStandupSummaries(all: readonly (StandupSummary | null)[]): StandupSummary | undefined {
+  const have = all.filter((s): s is StandupSummary => s !== null);
+  if (have.length <= 1) return have[0];
+  const byDay = new Map<string, StandupDone[]>();
+  for (const s of have) for (const d of s.days) byDay.set(d.day, [...(byDay.get(d.day) ?? []), ...d.done]);
+  return {
+    since: have.map((s) => s.since).sort()[0] ?? '',
+    today: have.map((s) => s.today).sort().at(-1) ?? '',
+    still_going: have.flatMap((s) => s.still_going).sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')),
+    days: [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([day, done]) => ({day, done: [...done].sort((a, b) => b.at.localeCompare(a.at))})),
+    roots: have.flatMap((s) => s.roots),
+  };
+}
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** A day (YYYY-MM-DD) as "Wed Dec 9"; the day itself when it is not one. */
+export function weekdayText(day: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  if (!m) return day;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return `${WEEKDAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+/** A day block's label: "Today · Wed Dec 9", "Yesterday · Tue Dec 8", else "Mon Dec 7". */
+export function dayLabel(day: string, today: string): string {
+  const diff = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000);
+  if (diff === 0) return `Today · ${weekdayText(day)}`;
+  if (diff === 1) return `Yesterday · ${weekdayText(day)}`;
+  return weekdayText(day);
+}
+
+/** The age at the right of a Still going item: today, 1 day, N days. */
+export function ageText(days: number): string {
+  return days <= 0 ? 'today' : days === 1 ? '1 day' : `${days} days`;
+}
+
+/** A status as its mark: a half circle while it goes, a square while it is blocked or waits for the user. Never colour alone. */
+export function statusMark(status: StandupStatus): '◐' | '■' {
+  return status === 'blocked' || status === 'needs_you' ? '■' : '◐';
+}
+
+/** The items of the screen in order, each one cursor stop: Still going, then each day's changes. */
+export type StandupItem = {readonly kind: 'going'; readonly item: StandupGoing} | {readonly kind: 'done'; readonly item: StandupDone; readonly day: string};
+export function standupItems(s: StandupSummary | undefined): StandupItem[] {
+  if (!s) return [];
+  return [...s.still_going.map((item): StandupItem => ({kind: 'going', item})),
+    ...s.days.flatMap((d) => d.done.map((item): StandupItem => ({kind: 'done', item, day: d.day})))];
+}
+
+/**
+ * What Enter (or a click) on an item opens: the first of its lanes, in the summary's order (open,
+ * then CLOSED, then cleared), that the control list shows, as its lane key; null when none is shown
+ * (every lane of it was cleared).
+ */
+export function itemLaneKey(item: StandupGoing | StandupDone, shown: ReadonlyMap<string, Lane>): string | null {
+  for (const ref of item.lanes) {
+    for (const [key, l] of shown) if (l.lane === ref.lane && l.root === item.root) return key;
+  }
+  return null;
+}
+
+export const LANE_CLEARED = "this change's lane was cleared";
+export const NEEDS_NEWER_ENGINE = 'the standup summary needs a newer engine';

@@ -47,7 +47,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `check-pattern.sh --name P --repo R` | validate a pattern |
 | `done.sh show / set --level repo\|team\|user --file F [--confirm] / clear` | the definition of done at its levels; a lane copies it once at `lane.sh new` (`--definition FILE\|none` for this lane only); a broken level refuses the lane |
 
-For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:agent`, `herdr:prompt`, `herdr:listen`. Do not repeat what they do. One exception: a brief, follow-up or retry is sent with `brief.sh`, as "Sending" in `../../references/brief-format.md` says, wherever this skill says to prompt or send an agent something.
+For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:agent`, `herdr:prompt`, `herdr:listen`. One exception: a brief, follow-up or retry is sent with `brief.sh`, as "Sending" in `../../references/brief-format.md` says, wherever this skill says to prompt or send an agent something.
 
 ## 1. Pick up where things are
 
@@ -62,7 +62,7 @@ For every Herdr step use the `herdr` plugin's skills: `herdr:worktree`, `herdr:a
 
 **Never ask whether the user is AFK** or about auto-merge at the start: both stay off until the user runs their command.
 
-**Auto-compact.** This chat should compact at **40%** of its context. Check once per session: `bash "../../scripts/autocompact.sh" check`. The check writes nothing. On `OFF` or `UNKNOWN` ask once with AskUserQuestion: "Compact this chat at 40% of its context?", **Compact at 40% (Recommended)** first, then "Keep the default". Only the orchestrator asks it. A write follows only the user's own yes in this chat: run `herdr-graph-engineering:auto-compact on 40`. No answer, a timeout, a dismissed dialog or AFK keep the default and write nothing (AFK: do not ask). Record it as a standing answer (`session.sh add --list standing`). A standing answer only skips the question, never writes. Do not ask it after a compaction, nor when a standing answer holds it.
+**Auto-compact.** This chat should compact at **40%** of its context. Check once per session: `bash "../../scripts/autocompact.sh" check`. On `OFF` or `UNKNOWN` ask once with AskUserQuestion: "Compact this chat at 40% of its context?", **Compact at 40% (Recommended)** first, then "Keep the default". Only the orchestrator asks it. A write follows only the user's own yes in this chat: run `herdr-graph-engineering:auto-compact on 40`. No answer, a timeout, a dismissed dialog or AFK keep the default and write nothing (AFK: do not ask). Record it as a standing answer (`session.sh add --list standing`). A standing answer only skips the question, never writes. Do not ask it after a compaction, nor when a standing answer holds it.
 
 Then ask once whether to turn the **feedback loop** on for this session, as the `herdr-graph-engineering:feedback-loop` skill does: **off by default** (Off is the first option; no answer is off), recorded with `bash "../../scripts/session.sh" set --key feedback --value on|off`. Do not ask when `bash "../../scripts/feedback.sh" state` already shows `on` (the user turned it on with that skill), nor after a compaction: the `RESUME` block's `FEEDBACK LOOP:` line holds the answer.
 
@@ -147,7 +147,7 @@ This chat will be compacted. What you would need afterwards that Herdr, git and 
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
 | A done criterion beyond the pattern's (for example "merged, and the new plugin version runs here") | `lane.sh done-extra --lane L --text "<criterion>"` (`--after-merge`: work only possible after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones ([closing](../../references/closing.md), close-on-merge) |
-| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill) |
+| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill; also `standup title` at lane start) |
 
 Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key (the scripts refuse one): write where it lives (a variable's name, a file path).
 

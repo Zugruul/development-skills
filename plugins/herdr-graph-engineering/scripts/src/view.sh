@@ -1001,7 +1001,7 @@ view_build() {
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
              # the standup timeline (src/standup.sh): the entries, In progress, the shared marker and the
              # count after it (B), or of every entry when never shared (A)
-             standup: (($l.standup // {}) as $su | ($su.shared // null) as $m | ($su.entries // []) as $es
+             standup: (($l.standup // {}) as $su | ($su.shared // null) as $m | [($su.entries // [])[] | select(.type != "title")] as $es
                  | {entries: $es, in_progress: ($su.in_progress // null), shared: $m,
                     unshared: ([$es[] | select((.excluded // false) != true) | select($m == null or .id > $m)] | length)}),
              # the newest time in its history and questions (epoch seconds): the closed-lane cache keeps a
