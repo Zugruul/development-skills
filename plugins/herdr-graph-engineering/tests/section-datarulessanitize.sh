@@ -127,6 +127,27 @@ check_eq "null and nameless labels are left out" '["bug","ui"]' "$(jq -c .labels
 out="$(printf '%s\n' '{"id":"6","title":"t","comments":["one",null,{"body":"two"}]}' | szo sanitize --source clickup/team)"
 check_eq "null comments are left out" '["one","two"]' "$(jq -c .comments <<<"$out")"
 
+echo "-- protected: kept fields that are no free text get the PII check or a shape rule"
+out="$(printf '%s\n' '{"id":"7","title":"Help desk ticket","url":"https://help.example.com/t/7?email=jane@example.org","state":"open"}' | szo sanitize --source clickup/team)"
+check_eq "a link with an email refuses the item" "true" "$(jq -r .refused <<<"$out")"
+check_absent "the refused item holds no email" "jane@example.org" "$out"
+out="$(printf '%s\n' '{"id":"8","title":"t","url":"https://help.example.com/t/8?phone=555-201-7788"}' | szo sanitize --source clickup/team)"
+check_eq "a link with a phone number refuses the item" "true" "$(jq -r .refused <<<"$out")"
+out="$(printf '%s\n' '{"id":"86c1x2","title":"t","url":"https://app.clickup.com/t/9012345678/86c1x2","list_id":"901234567","custom_id":"OPS-1234567"}' | szo sanitize --source clickup/team)"
+check_eq "long numbers in a link path and in id fields stay" "null https://app.clickup.com/t/9012345678/86c1x2 901234567 OPS-1234567" "$(jq -r '"\(.refused) \(.url) \(.list_id) \(.custom_id)"' <<<"$out")"
+out="$(printf '%s\n' '{"id":"9","title":"t","status":{"status":"waiting on Mrs. Jane Roewen","color":"red"}}' | szo sanitize --source clickup/team)"
+check_eq "a kept object with a person in it refuses the item" "true" "$(jq -r .refused <<<"$out")"
+check_absent "that refusal holds no name" "Roewen" "$out"
+out="$(printf '%s\n' '{"id":"10","title":"t","assignees":[{"id":7,"username":"Jane Roewen","email":"jr@example.org"},{"id":8,"username":"jdoe2"}],"assignee":"Jane Roewen"}' | szo sanitize --source clickup/team)"
+check_absent "a display name in username is dropped" "Roewen" "$out"
+check_eq "a handle-shaped username stays" '[{"id":7},{"id":8,"username":"jdoe2"}]' "$(jq -c .assignees <<<"$out")"
+check_eq "a string assignee that is no handle is dropped" "null" "$(jq -c .assignee <<<"$out")"
+out="$(printf '%s\n' '{"id":"11","title":"t","assignee":"jdoe2"}' | szo sanitize --source clickup/team)"
+check_eq "a handle-shaped string assignee stays" '"jdoe2"' "$(jq -c .assignee <<<"$out")"
+out="$(printf '%s\n' '{"id":"jane@example.org","title":"t"}' | szr sanitize --source clickup/team)"; rc=$?
+check_rc "an id that is no id shape is dropped, so a lone such item fails" 1 "$rc"
+check_absent "the dropped id is never shown" "jane@example.org" "$out"
+
 echo "-- protected: a command source that reads a marked vendor is sanitized"
 yq -i '.marks.vendors.helpdesk = {"tags": ["phi"], "match": {"hosts": ["helpdesk.example.com"]}}' "$SZ_FILE"; sz_confirm
 out="$(printf '%s\n' "$SZ_ITEM" | szr sanitize --source cmd-x --reads helpdesk)"
