@@ -1402,16 +1402,18 @@ dr_setup_marks() { # kind offer known: asks for the marked names; adds them to $
 # tools <server>_<tool>: any tool not in its own list counts as MCP there.
 DR_GUARD_CLASSIFY_JQ='
 (.tool_name // .tool // "") as $t | (.tool_input // .args // {}) as $i | ($t | ascii_downcase) as $l
-| {tool: $t,
+| {tool: $t, cwd: (.cwd // .directory // ""),
    kind: (if ($l | test("^(write|edit|multiedit|notebookedit|apply_patch|patch|str_replace_editor|create_file)$")) then "write"
           elif ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$")) then "shell"
           elif ($l | test("^(webfetch|websearch|web_search|web_fetch|fetch)$")) then "web"
           elif ($l | startswith("mcp__")) then "mcp"
+          elif ($l | test("^(read|grep|glob|ls|list|notebookread|view|view_image)$")) then "read"
           elif $client == "opencode" and ($l | test("^(read|glob|grep|list|todowrite|todoread|task|question|skill|lsp|invalid|multiedit|codesearch)$") | not) then "mcp"
           else "other" end),
    text: (if ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$"))
           then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end),
    paths: ([$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings]
+           + (if ($l | test("^(glob|ls|list)$")) then [$i | objects | .pattern | strings] else [] end)
            + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string])}'
 
 dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
@@ -1564,6 +1566,97 @@ dr_guard_writes() {
     done < <(printf '%s\n' "$norm" | tr '|;&`()$' '\n\n\n\n\n\n\n')
 }
 
+# ---- guard rules 1 and 2 (phase 6): the protected folder and the panes of a marked lane ----
+
+# ldir lane -> the lane's data tags, comma separated ("" for no mark or no lane file)
+dr_lane_tags() { [ -f "$1/$2.yaml" ] && yq -r '(.data.tags // []) | join(",")' "$1/$2.yaml" 2>/dev/null; }
+
+# ldir -> the tags of every open lane of the folder with a data mark, comma separated, unique
+dr_marked_tags() {
+    local f
+    for f in "$1"/*.yaml; do
+        [ -f "$f" ] || continue
+        yq -r 'select(((.state // "") | test("^(done|closed)$")) | not) | (.data.tags // [])[]' "$f" 2>/dev/null
+    done | sort -u | paste -sd, -
+}
+
+# ldir path-after-protected -> the tags its lane needs: the lane named by its second part (<lane>,
+# <lane>-<n>.md, <lane>.<ext>), else the tags of every marked lane (a glob, a folder, an unknown name)
+dr_protected_need() {
+    local ld="$1" rest="$2" comp l
+    comp="$(printf '%s' "$rest" | cut -d/ -f2)"
+    case "$comp" in *[!A-Za-z0-9._-]* | '') dr_marked_tags "$ld"; return ;; esac
+    for l in "$comp" "${comp%.*}" "$(printf '%s' "${comp%.*}" | sed -E 's/-[0-9]+$//')"; do
+        [ -n "$l" ] && [ -f "$ld/$l.yaml" ] && { dr_lane_tags "$ld" "$l"; return; }
+    done
+    dr_marked_tags "$ld"
+}
+
+# ldir pane-id -> the tags of the lane that owns the pane (an owned entry or its gate pane), or of every
+# marked lane when the id is no plain id (a variable, a command substitution, nothing)
+dr_pane_need() {
+    local ld="$1" id="$2" f
+    case "$id" in '' | -* | *'$'* | *'`'* | *'*'*) dr_marked_tags "$ld"; return ;; esac
+    for f in "$ld"/*.yaml; do
+        [ -f "$f" ] || continue
+        I="$id" yq -e '([(.owned // [])[] | .pane // ""] + [.gate_pane // ""]) | map(select(. == strenv(I))) | length > 0' "$f" >/dev/null 2>&1 || continue
+        yq -r '(.data.tags // []) | join(",")' "$f" 2>/dev/null
+        return
+    done
+}
+
+# need-tags covers-json -> the tags of need the session does not cover, comma separated
+dr_uncovered() { jq -rn --arg n "$1" --argjson c "$2" '[$n | split(",")[] | select(length > 0) | select(. as $t | $c | index([$t]) | not)] | unique | join(", ")'; }
+
+# kind call-json covers-json who: deny a protected path or pane the session may not handle
+dr_guard_protected() {
+    local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
+    cwd="$(jq -r '.cwd // ""' <<<"$c")"
+    [ -d "$cwd" ] || cwd="$PWD"
+    ld="$( (lane_dir "$cwd") 2>/dev/null)" || ld=""
+    local pre='(^|.*[^A-Za-z0-9_.-])'
+    if [ "$kind" = shell ]; then
+        norm="$(jq -r '.text' <<<"$c" | tr -d "'\"\\\\")"
+        # rule 1: each word that names the protected folder of a lane folder, or protected/<area> alone
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
+        done < <(printf '%s\n' "$norm" | grep -oE '[^[:space:];|&()<>=]*(herdr-graph/+protected|(^|/)protected/+(questions|tmp|ingest|streams|verify))[^[:space:];|&()<>]*' 2>/dev/null)
+        # rule 2: herdr pane read or listen (also through hx.sh) of a pane a marked lane owns
+        [ -n "$ld" ] || return 0
+        # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
+        while IFS= read -r seg; do
+            [[ "$seg" =~ (^|[[:space:]/])(herdr|hx|hx\.sh)[[:space:]]+pane[[:space:]]+(read|listen)($|[[:space:]]+(.*)$) ]] || continue
+            id="$(printf '%s' "${BASH_REMATCH[5]}" | tr ' ' '\n' | grep -v '^-' | head -1)"
+            need="$(dr_pane_need "$ld" "$id")"
+            miss="$(dr_uncovered "$need" "$cv")"
+            [ -z "$miss" ] || dr_deny "this session runs on $who. It may not read the pane ${id:-(an id the guard cannot read)}: a lane marked $miss owns it, or may. An agent on an allowed profile reads it, or the user opens the pane."
+        done < <(printf '%s\n' "$norm" | tr '|;&' '\n\n\n')
+        return 0
+    fi
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        [[ "$p" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$p" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] || continue
+        dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
+    done < <(jq -r '.paths[]' <<<"$c")
+}
+
+# path cwd cwd-lane-dir covers who: rule 1 for one path
+dr_guard_path() {
+    local p="$1" cwd="$2" ld="$3" cv="$4" who="$5" rest pd need miss
+    case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+    if [[ "$p" == *herdr-graph/protected* ]]; then
+        pd="${p%%herdr-graph/protected*}herdr-graph" rest="${p#*herdr-graph/protected}"
+    else
+        pd="$ld" rest="/${p#*protected/}"
+    fi
+    [ -d "$pd" ] || pd="$ld"
+    rest="${rest#/}"
+    need="$( [ -n "$pd" ] && dr_protected_need "$pd" "$rest")"
+    miss="$(dr_uncovered "$need" "$cv")"
+    [ -z "$miss" ] || dr_deny "this session runs on $who. It may not use the protected folder of a lane marked $miss ($p). An agent on an allowed profile reads it."
+}
+
 cmd_guard() {
     local client=claude in c kind text tool j covers verdict who p msg r5
     while [ $# -gt 0 ]; do
@@ -1578,6 +1671,8 @@ cmd_guard() {
     kind="$(jq -r '.kind' <<<"$c")"
     [ "$kind" != other ] || exit 0
     text="$(jq -r '.text' <<<"$c")" tool="$(jq -r '.tool' <<<"$c")"
+    # a read tool matters only for rule 1: one that names no protected folder passes at once
+    [ "$kind" != read ] || jq -e '[.paths[] | select(test("protected(/|$)"))] | length > 0' <<<"$c" >/dev/null 2>&1 || exit 0
     # rule 5: no session writes the rule file; setup is the user's, in a terminal. A write tool counts
     # by the paths it writes (the file's name, or a path that resolves to the rule file), never by
     # its text; a shell call counts by its text (also a read that names the file).
@@ -1629,6 +1724,10 @@ cmd_guard() {
     dr_load
     j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
     covers="$(dr_session_covers "$j")"
+    who="${HERDR_GRAPH_PROFILE:-}"
+    if [ -n "$who" ] && [ "$covers" != "[]" ]; then who="the profile $who"; elif [ -n "$who" ]; then who="no verified profile (it names $who)"; else who="no verified profile"; fi
+    # rules 1 and 2 (phase 6): the protected folder and the panes of a marked lane
+    case "$kind" in read | write | shell) dr_guard_protected "$kind" "$c" "$covers" "$who" ;; esac
     verdict="$(dr_parse_jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson cv "$covers" --arg kind "$kind" --arg text "$text" --arg tool "$tool" --argjson o "$DR_TAGS" "$DR_MATCH_LIB"'
         table($s; $d; $b) as $t
         | (if $kind == "mcp" then mcphits($t; $tool)
@@ -1639,8 +1738,6 @@ cmd_guard() {
            | "\(.n) data (\(. as $x | [$o[] | select(. as $g | $x.need | index($g))] | if length == 1 then .[0] elif length == 2 then "\(.[0]) and \(.[1])" else "\(.[:-1] | join(", ")) and \(.[-1])" end))"]
         | join("; ")' 2>/dev/null)" || dr_deny "the guard could not check this call against the data rules."
     [ -n "$verdict" ] || exit 0
-    who="${HERDR_GRAPH_PROFILE:-}"
-    if [ -n "$who" ] && [ "$covers" != "[]" ]; then who="the profile $who"; elif [ -n "$who" ]; then who="no verified profile (it names $who)"; else who="no verified profile"; fi
     case "$DR_STATE" in
         missing | unconfirmed)
             dr_deny "this session runs on $who. It may not reach $verdict. The data rules of this computer are not set (state $DR_STATE), so every built-in vendor counts as marked. Set the data rules first: /herdr-graph-engineering:data-rules" ;;

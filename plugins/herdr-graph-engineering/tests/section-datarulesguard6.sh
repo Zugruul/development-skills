@@ -106,6 +106,7 @@ check "rule 2: the message names the pane" "pane" "$out"
 check "rule 2: listen too" "rc=2" "$(g6 "$(bash6 "herdr pane listen w1:p7")")"
 check "rule 2: through the plugin's hx wrapper too" "rc=2" "$(g6 "$(bash6 "bash scripts/hx.sh pane read w1:p7")")"
 check "rule 2: an unmarked lane's pane may be read" "rc=0" "$(g6 "$(bash6 "herdr pane read w1:p8")")"
+# shellcheck disable=SC2016  # the $P is the text of the call
 check "rule 2: a pane id from a variable needs every marked lane's tags" "rc=2" "$(g6 "$(bash6 'herdr pane read "$P"')")"
 check "rule 2: a covering profile may read it" "rc=0" "$(g6 "$(bash6 "herdr pane read w1:p7")" "${ENT[@]}")"
 check "rule 2: other herdr calls pass" "rc=0" "$(g6 "$(bash6 "herdr pane list")")"
@@ -113,6 +114,11 @@ check "rule 2: other herdr calls pass" "rc=0" "$(g6 "$(bash6 "herdr pane list")"
 echo "-- no marked lane: nothing is protected"
 yq -i 'del(.data)' "$G6_DIR/secret.yaml"
 check "no mark: the folder may be searched" "rc=0" "$(g6 "$(c6 Grep "$(jq -cn --arg p "$G6_DIR/protected" '{pattern: "x", path: $p}')")")"
+# shellcheck disable=SC2016  # the $P is the text of the call
 check "no mark: a pane id from a variable passes" "rc=0" "$(g6 "$(bash6 'herdr pane read "$P"')")"
+
+echo "-- the hooks send the read tools to the guard"
+m="$(jq -r '.hooks.PreToolUse[] | select(any(.hooks[]; (.command // "") | test("data-rules.sh. guard"))) | .matcher' "$PLUGIN/hooks/hooks.json")"
+for t in Read Grep Glob; do check "hooks: the guard matcher holds $t" "|$t|" "|$m|"; done
 
 rm -rf "${G6_TMP:?}"
