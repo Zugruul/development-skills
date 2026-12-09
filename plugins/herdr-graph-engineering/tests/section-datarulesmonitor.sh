@@ -212,4 +212,5 @@ printf '{"until": %s}\n' "$(( ($(date +%s) - 10) * 1000 ))" >"$DM_STATE/herdr-gr
 out="$(dm monitor probe --repo "$DM_REPO" --read "panel:")"
 check_absent "reveal: an ended reveal does not refuse it" "revealed" "$out"
 
+stop_loops
 rm -rf "${DM_TMP:?}"

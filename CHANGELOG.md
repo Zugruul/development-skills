@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.114.5 — 2026-12-09
+
+- fix(herdr-graph-engineering): portable data tag check in kind.sh (#898) (`3eed0341`)
+
+### v0.114.4 — 2026-12-09
+
+- fix(herdr-graph-engineering): no test process or event outlives or escapes its test (#894) (`fcdf8a6b`)
+
 ### v0.114.3 — 2026-12-09
 
 - fix(herdr-graph-engineering): monitor feeders and briefs follow the live install; cached probe records name their probe (#895) (`faed53ea`)

@@ -48,7 +48,7 @@ check "the request is taken" "absent" "$([ -e "$XDG_STATE_HOME/herdr-graph/loop.
 new_pid="$(cat "$LR_PID" 2>/dev/null)"
 check "the new loop is alive" "alive" "$(kill -0 "${new_pid:-0}" 2>/dev/null && echo alive || echo gone)"
 check "--ensure sees the new loop running" "LOOP RUNNING $new_pid" "$(cd "$LR_REPO" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$LR_TMP" bash "$LR_NEW/scripts/engine.sh" loop --ensure 2>&1)"
-{ [ -z "$new_pid" ] || { kill "$new_pid"; pkill -P "$new_pid"; }; sleep 0.2; } >/dev/null 2>&1
+{ [ -z "$new_pid" ] || kill9_tree "$new_pid"; sleep 0.2; } >/dev/null 2>&1
 
 echo "== looprestart: an older copy's engine.sh runs the newest installed copy at once =="
 rm -f "$LR_PID" "$LR_CODE"
@@ -56,7 +56,7 @@ lrloop "$LR_OLD"
 lrwait "$LR_NEW/scripts"
 check "the loop started from 0.1.0 runs from 0.2.0" "$LR_NEW/scripts" "$(cat "$LR_CODE" 2>/dev/null)"
 new_pid="$(cat "$LR_PID" 2>/dev/null)"
-{ [ -z "$new_pid" ] || { kill "$new_pid"; pkill -P "$new_pid"; }; sleep 0.2; } >/dev/null 2>&1
+{ [ -z "$new_pid" ] || kill9_tree "$new_pid"; sleep 0.2; } >/dev/null 2>&1
 check "an agent's report.sh of an older copy runs the newest one" "$LR_NEW/scripts/report.sh" "$(cd "$LR_REPO" && bash -x "$LR_OLD/scripts/report.sh" --lane x --node y --result pass 2>&1 | grep -m1 'exec bash')"
 
 echo "== looprestart: versions compare without sort -V =="
@@ -110,5 +110,6 @@ for sig in "'exit 130' INT" "'exit 143' TERM" "'exit 129' HUP"; do
     check "run-tests.sh exits through its EXIT trap on $sig" "trap $sig" "$(cat "$HERE/run-tests.sh")"
 done
 
+stop_loops
 rm -rf "${LR_TMP:?}"
 unset -f lrloop lrwait lrcopy lrgone

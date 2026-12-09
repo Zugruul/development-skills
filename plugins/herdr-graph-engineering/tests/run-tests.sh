@@ -111,6 +111,67 @@ left_loops() {
     return 0
 }
 
+# scratch_pids PREFIX...: every process but this one whose command line or working folder lies in
+# one of the PREFIXes (folders a section made: its scratch, its mark), and every descendant of one,
+# as "pid pgid args". A folder already removed matches too: its path stays in the arguments, and in
+# /proc's working folder ("... (deleted)"). The F36 loops were in a group of their own, without a
+# parent and with another test mark: only their paths named them. The working folders come from one
+# ls of /proc (Linux); without /proc only the command lines count.
+scratch_pids() {
+    local cwds=""
+    [ ! -d "$PROC" ] || cwds="$(ls -l "$PROC"/[0-9]*/cwd 2>/dev/null)"
+    ps -A -o pid=,ppid=,pgid=,args= 2>/dev/null | SCRATCH="$(printf '%s\n' "$@")" CWDS="$cwds" awk -v me="$$" '
+        BEGIN {
+            n = split(ENVIRON["SCRATCH"], pre, "\n")
+            m = split(ENVIRON["CWDS"], c, "\n")
+            for (i = 1; i <= m; i++) {
+                k = index(c[i], " -> "); if (!k) continue
+                d = substr(c[i], k + 4) "/"; p = substr(c[i], 1, k - 1); sub(/\/cwd$/, "", p); sub(/.*\//, "", p)
+                for (j = 1; j <= n; j++) if (pre[j] != "" && index(d, pre[j]) == 1) cw[p] = 1
+            }
+        }
+        { pid[NR] = $1; pp[NR] = $2; pg[NR] = $3; line = $0; sub(/^ *[0-9]+ +[0-9]+ +[0-9]+ +/, "", line); arg[NR] = line
+          if ($1 == me) next
+          hit = ($1 in cw)
+          for (j = 1; j <= n; j++) if (pre[j] != "" && index(line, pre[j])) hit = 1
+          if (hit) got[$1] = 1 }
+        END {
+            do { more = 0; for (i = 1; i <= NR; i++) if (!(pid[i] in got) && (pp[i] in got) && pid[i] != me) { got[pid[i]] = 1; more = 1 } } while (more)
+            for (i = 1; i <= NR; i++) if (pid[i] in got) print pid[i] " " pg[i] " " arg[i]
+        }'
+    return 0
+}
+
+# leftovers PREFIX...: what scratch_pids finds, once it is still there after 1 s (a process that
+# was just stopped may still be ending), as "pid pgid args"
+leftovers() {
+    local l i=0
+    l="$(scratch_pids "$@")"
+    while [ -n "$l" ] && [ "$i" -lt 5 ]; do sleep 0.2; l="$(scratch_pids "$@")"; i=$((i + 1)); done
+    printf '%s' "$l"
+}
+
+# stop_leftovers LIST: stops each "pid pgid args" line of LIST: the whole group when its leader is in
+# the list too (a group a test made), else the process; KILL for one still alive after 1 s
+stop_leftovers() {
+    local p g a all="" groups=" " i=0 nl=$'\n'
+    [ -n "$1" ] || return 0
+    while read -r p g a; do
+        all="$all $p"
+        case "$nl$1" in *"$nl$g $g "*) case "$groups" in *" $g "*) ;; *) groups="$groups$g " ;; esac ;; esac
+    done <<<"$1"
+    for g in $groups; do kill -TERM -- "-$g" 2>/dev/null; done
+    for p in $all; do kill "$p" 2>/dev/null; done
+    while [ "$i" -lt 5 ]; do
+        a=""
+        for p in $all; do ! kill -0 "$p" 2>/dev/null || a="$a $p"; done
+        [ -n "$a" ] || return 0
+        sleep 0.2; i=$((i + 1))
+    done
+    for p in $a; do kill -9 "$p" 2>/dev/null; done
+    return 0
+}
+
 # ms: the time in milliseconds (bash 5's EPOCHREALTIME, else whole seconds)
 ms() {
     if [ -n "${EPOCHREALTIME:-}" ]; then local t="${EPOCHREALTIME/[.,]/}"; printf '%s\n' "${t:0:${#t}-3}"
@@ -289,8 +350,10 @@ if [ "${1:-}" != --one ]; then
     trap 'exit 129' HUP
     t0="$(ms)" next=0 running=0 total="${#sections[@]}"
     : >"$RUN/times"
+    # the real state folder must hold nothing of this run at its end: files changed after this stamp are read
+    : >"$RUN/start"
     finish() { # index rc [timed-out]
-        local i="$1" rc="$2" n="${names[$1]}" d nf
+        local i="$1" rc="$2" n="${names[$1]}" d nf sc="" left lp la
         d=$(( $(ms) - starts[i] ))
         cat "$RUN/$n.log"
         nf="$(grep -c '^FAIL' "$RUN/$n.log")"
@@ -300,6 +363,14 @@ if [ "${1:-}" != --one ]; then
         elif [ "$rc" -ne 0 ] && [ "$nf" -eq 0 ]; then
             echo "FAIL $n: exited $rc with no FAIL line"
             nf=1
+        fi
+        # a process whose command line or working folder lies in the section's folders (its mark, its
+        # scratch: run-tests.sh --one writes it to .scratch), even one that left its group: LEFTOVER
+        { read -r sc <"${marks[$i]}/.scratch"; } 2>/dev/null
+        left="$(leftovers "${marks[$i]}/" ${sc:+"$sc/"})"
+        if [ -n "$left" ]; then
+            while read -r lp _ la; do echo "FAIL $n: LEFTOVER $lp $la"; nf=$((nf + 1)); done <<<"$left"
+            stop_leftovers "$left"
         fi
         # whatever the section left behind (a timer loop, a detached gate) is stopped now
         kill_marked "${marks[$i]}" "${groups[$i]}"
@@ -356,6 +427,28 @@ if [ "${1:-}" != --one ]; then
     else
         echo "ok   suite: no engine.sh loop of a test is left running"
     fi
+    # nor any other process of a section's folders (the F36 loops were in no section's group)
+    scratch=("$RUN/")
+    for m in ${marks[@]+"${marks[@]}"}; do sc=""; { read -r sc <"$m/.scratch"; } 2>/dev/null; [ -z "$sc" ] || scratch+=("$sc/"); done
+    left="$(leftovers "${scratch[@]}")"
+    if [ -n "$left" ]; then
+        while read -r lp _ la; do echo "FAIL suite: LEFTOVER $lp $la"; fails=$((fails + 1)); done <<<"$left"
+        stop_leftovers "$left"
+    else
+        echo "ok   suite: no process of a section's folders is left running"
+    fi
+    # no test wrote into the real state folder: no file there changed during the run names its scratch
+    real_hits=""
+    if [ -d "$HERDR_GRAPH_TEST_REAL_STATE" ]; then
+        pats=()
+        for sc in "${scratch[@]}"; do pats+=(-e "$sc"); done
+        real_hits="$(find "$HERDR_GRAPH_TEST_REAL_STATE" -type f -newer "$RUN/start" -exec grep -lF "${pats[@]}" {} + 2>/dev/null)"
+    fi
+    if [ -n "$real_hits" ]; then
+        while IFS= read -r l; do echo "FAIL suite: a test wrote into the real state folder: $l"; fails=$((fails + 1)); done <<<"$real_hits"
+    else
+        echo "ok   suite: the real state folder holds nothing of this run"
+    fi
     echo "---"
     echo "slowest sections:"
     sort -rn "$RUN/times" | head -10 | while IFS=$'\t' read -r d n; do printf '  %6d.%01ds  %s\n' $((d / 1000)) $((d % 1000 / 100)) "$n"; done
@@ -367,6 +460,9 @@ fi
 
 # --one SECTION-FILE: one section, in this process
 section="${2:?--one needs a section file}"
+# a relative path is read from the folder it was given in (the section runs in its scratch folder)
+case "$section" in /*) ;; *) section="$(cd "$(dirname "$section")" 2>/dev/null && pwd)/${section##*/}" ;; esac
+[ -f "$section" ] || { echo "FAIL --one $2: no such section file"; exit 2; }
 # Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
 # (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
 TEST_STATE="$(mktemp -d)" && TEST_STATE="$(cd "$TEST_STATE" && pwd -P)"
@@ -374,6 +470,11 @@ TEST_STATE="$(mktemp -d)" && TEST_STATE="$(cd "$TEST_STATE" && pwd -P)"
 # detached gate) are stopped, so none of them outlives the scratch it was given. A parallel run
 # gives the mark (its own folder per section), so it can stop them too when the section times out.
 export HERDR_GRAPH_TEST_RUN="${HERDR_GRAPH_TEST_RUN:-$TEST_STATE}"
+# every mktemp of the section lies in its scratch too (beside its HOME, both under TMPDIR, as the
+# scripts' in_temp guards expect), so a process of one names the scratch in its arguments; the runner
+# reads the scratch from the mark (.scratch) and stops what is left in it
+export TMPDIR="$TEST_STATE"
+[ "$HERDR_GRAPH_TEST_RUN" = "$TEST_STATE" ] || [ ! -d "$HERDR_GRAPH_TEST_RUN" ] || printf '%s\n' "$TEST_STATE" >"$HERDR_GRAPH_TEST_RUN/.scratch"
 # the runner starts this process as its group's leader: its group is then this section's alone
 SUITE_GROUP=""
 [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" != "$$" ] || SUITE_GROUP=$$
@@ -490,6 +591,15 @@ if [ "$(command -v herdr)" != "$FIX/stub-herdr/herdr" ]; then
 fi
 # shellcheck source=/dev/null
 source "$section"
+
+# every process the section started has ended: one whose command line or working folder lies in its
+# scratch or its mark is a LEFTOVER, stopped here (by its group when it made one) and a FAIL
+cd / || :
+left="$(leftovers "$TEST_STATE/" "$HERDR_GRAPH_TEST_RUN/")"
+if [ -n "$left" ]; then
+    while read -r lp _ la; do echo "FAIL $name: LEFTOVER $lp $la"; fails=$((fails + 1)); done <<<"$left"
+    stop_leftovers "$left"
+fi
 
 echo "---"
 if [[ "$fails" -eq 0 ]]; then

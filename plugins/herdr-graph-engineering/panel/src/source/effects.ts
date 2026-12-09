@@ -72,6 +72,10 @@ function mockLine(effect: Effect): string {
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
+      case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
+      case 'standupMark': return effect.write.action === 'mark'
+        ? `mock: lane.sh standup mark --lane ${effect.lane.lane} --id ${effect.write.id}`
+        : `mock: lane.sh standup unmark --lane ${effect.lane.lane}`;
       case 'closedRequest': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (${effect.what})`;
     }
 }
@@ -338,6 +342,22 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['withdraw', '--repo', lane.root, '--lane', lane.lane, '--id', String(target.id), '--reason', DISMISS_REASON]);
           return code === 0 ? ok(`question ${target.id} of ${lane.lane} withdrawn: ${DISMISS_REASON}`)
             : bad(`could not withdraw question ${target.id} (exit ${code})${tail(out)}`);
+        }
+        case 'standupExclude': {
+          // the user's toggle in the standup tab: lane.sh is the only writer of an entry's exclusion
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('lane.sh', ['standup', effect.exclude ? 'exclude' : 'include', '--repo', root, '--lane', lane, '--id', String(effect.id)]);
+          const what = effect.exclude ? `entry ${effect.id} left out of the standup` : `entry ${effect.id} back in the standup`;
+          return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
+        }
+        case 'standupMark': {
+          // the user's [x] in the standup tab: lane.sh is the only writer of the shared marker
+          const {lane, root} = effect.lane;
+          const {write} = effect;
+          const args = write.action === 'mark' ? ['standup', 'mark', '--repo', root, '--lane', lane, '--id', String(write.id)] : ['standup', 'unmark', '--repo', root, '--lane', lane];
+          const {code, out} = await script('lane.sh', args);
+          const what = write.action === 'mark' ? `shared up to entry ${write.id}` : 'no entry shared';
+          return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
         }
         case 'deleteNote': {
           // the user's own note (the note skill): it leaves NOTES at once

@@ -6,8 +6,8 @@ import type {Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
 
-export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe';
-export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe'];
+export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe' | 'standup';
+export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe', 'standup'];
 
 export type Intent =
   | {readonly type: 'move'; readonly delta: number}
@@ -20,7 +20,7 @@ export type Intent =
   /** Fold (open false) or unfold every lane card of a section; null: the section of the selected row. */
   | {readonly type: 'foldGroup'; readonly section: Section | null; readonly open: boolean}
   | {readonly type: 'tab'; readonly delta: number}
-  /** Show this tab (keys 1-5, a click on its name); from the list it opens the selected lane's detail. */
+  /** Show this tab (keys 1-6, a click on its name); from the list it opens the selected lane's detail. */
   | {readonly type: 'tabTo'; readonly tab: DetailTab}
   | {readonly type: 'answer'}
   | {readonly type: 'goTo'}
@@ -87,5 +87,9 @@ export type Intent =
   | {readonly type: 'auditFilter'; readonly filter: AuditFilter}
   /** X, K, C or a click on a CLOSED header button: the first press arms it ([confirm?]), the second sends. */
   | {readonly type: 'closedButton'; readonly button: ClosedButton}
+  /** A click on the box of standup entry `id` of lane `key` (the standup tab): share up to it, or move the marker back. */
+  | {readonly type: 'standupMark'; readonly key: string; readonly id: number}
+  /** A click on the [-] or [+] toggle of standup entry `id` of lane `key`: leave it out of the standup, or put it back. */
+  | {readonly type: 'standupExclude'; readonly key: string; readonly id: number}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
   | {readonly type: 'disarm'; readonly seq: number};

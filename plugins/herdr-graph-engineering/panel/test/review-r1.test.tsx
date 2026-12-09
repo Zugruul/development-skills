@@ -139,7 +139,7 @@ test('the tab bar fits its width with every tab reachable, around the threshold 
       }
     }
   }
-  const full = tabSegments(CR, 'graph', 60).map((s) => s.text);
+  const full = tabSegments(CR, 'graph', 80).map((s) => s.text);
   assert.deepEqual(full.slice(0, 1), [' 1 graph● '], 'the full bar when it fits');
 });
 
