@@ -64,6 +64,13 @@ async function runData(): Promise<void> {
   const {RepoStreams} = await import('./source/repo-streams.js');
   const {SelectSource, selectDir, dataCloseMode} = await import('./source/select-source.js');
   const {realpathSync} = await import('node:fs');
+  const {writeReveal} = await import('./source/data-reveal.js');
+  // the reveal file of a revealed protected stream (the data rules): written before the screen shows
+  // it, removed when the reveal ends and when the pane exits; a failed write keeps the stream locked
+  const stateDir = process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state');
+  const reveal = (r: {lane: string; stream: string; until: number} | null): void => { writeReveal(stateDir, process.pid, r); };
+  const unreveal = (): void => { try { writeReveal(stateDir, process.pid, null); } catch { /* nothing to remove */ } };
+  process.on('exit', unreveal);
   const watch = !has('--poll-only');
   const mockStreams = has('--mock-streams');
   const {MockStreams} = await import('./source/mock-streams.js');
@@ -91,7 +98,7 @@ async function runData(): Promise<void> {
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
-      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')}
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal}
       onOpen={(url) => (mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph', 'sessions')})).run({type: 'openUrl', url}).then((o) => o.message)} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );

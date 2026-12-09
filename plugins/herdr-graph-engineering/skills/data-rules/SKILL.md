@@ -34,7 +34,7 @@ The setup is a dialog in a terminal. The typed text goes straight to the script,
 3. Say what the dialog asks: "Do you handle PHI or PII, or must some tasks use a specific agent because of a BAA?" No: the user types `none`. Yes: the user picks the profiles that may handle protected data, the tags (`phi`, `pii`, `baa`), types the confirmation line the dialog shows, then marks the protected sources and vendors.
 4. When the user says it is done, run `status` and show the state.
 
-A weakening change of confirmed rules (remove a mark, declare a source that reads `none`, a numbers release) also needs the typed line in a terminal: give the user the `mark ... --remove` or `declare ...` command to run there.
+A weakening change of confirmed rules (remove a mark, declare a source that reads `none`, a numbers release, a sanitizer allow-list that keeps a field more) also needs the typed line in a terminal: give the user the `mark ... --remove`, `declare ...` or `keep ...` command to run there.
 
 ## Mark a lane
 
@@ -47,3 +47,11 @@ A change that only makes the rules stricter (a new mark, a declaration that read
 - Only the user's words: never write `--words` from your own reasoning.
 - Never under AFK: the script refuses it (`AFK`). The change waits for the user.
 - A weakening change through `--words` is refused (`WEAKENING`): give the terminal command instead.
+
+## Ingest items and task text
+
+On a computer that handles protected data, ingest lanes sanitize each item of a marked source before the buffer: the allow-list of the source (`sources.<name>.keep`), typed placeholders such as `[email]`, `[phone]` and `[person]` in the free text, and a refusal of an item that still holds a dropped value. No raw item is stored, so any agent can work from the buffer ([The intake sanitizer](../../references/data-rules.md#the-intake-sanitizer)).
+
+- A narrower allow-list from this chat, with the user's own words: `bash "../../scripts/data-rules.sh" keep --source NAME --fields a,b,c --words "<the user's words>"`. A list with a field more is weakening: give the user the command to run in a terminal, without `--words`.
+- When the user wants to start a lane from task text that may hold protected data, do not ask for the text in this chat. Give the command to run in a terminal: `bash "<the absolute path of ../../scripts>/data-rules.sh" new-lane --repo DIR --lane NAME --gate "<the approved gate>"`. It reads the text, sanitizes it, and makes the lane.
+- After a marked ingest lane stops, the user may remove its stored items: `bash "../../scripts/data-rules.sh" purge --repo DIR --lane L`.

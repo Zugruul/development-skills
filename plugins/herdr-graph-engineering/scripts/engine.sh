@@ -1365,8 +1365,15 @@ action_items() {
     own="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
     rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator" or .value.agent == "task-reporter") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
+    # a marked lane (data rules, phase 6): each item's text goes through the placeholders first
+    local mtags
+    mtags="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
     while IFS=$'\t' read -r who pat kind title why tl; do
         [ -n "$title" ] || continue
+        if [ -n "$mtags" ]; then
+            title="$(printf '%s' "$title" | bash "$HERE/data-rules.sh" scrub)" why="$(printf '%s' "$why" | bash "$HERE/data-rules.sh" scrub)"
+            [ -n "$title" ] || continue
+        fi
         if action_covered "$sess" "$r" "$title"; then
             printf 'DID %s action item skipped: already answered or decided: %s\n' "$n" "$title"; continue
         fi
@@ -1405,6 +1412,9 @@ action_items() {
     # a split is a suggestion to the user, never a decision of the engine (also under AFK)
     while IFS=$'\t' read -r part pwhy; do
         [ -n "$part" ] || continue
+        if [ -n "$mtags" ]; then
+            part="$(printf '%s' "$part" | bash "$HERE/data-rules.sh" scrub)" pwhy="$(printf '%s' "$pwhy" | bash "$HERE/data-rules.sh" scrub)"
+        fi
         c=$((c + 1)); parts="${parts:+$parts; }$part"; whys="${whys:+$whys; }$part${pwhy:+ ($pwhy)}"
     done < <(report_split "$rep")
     if [ "$c" -ge 2 ] && bash "$HERE/session.sh" add --session "$sess" --list needs \

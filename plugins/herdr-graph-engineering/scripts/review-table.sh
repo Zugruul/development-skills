@@ -19,6 +19,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 
 USAGE='review-table.sh --repo R --lane L [--node N]'
+ARGS=("$@")
 repo="" lane="" node=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -34,6 +35,14 @@ require_tools jq yq
 f="$(lane_file "$repo" "$lane" 2>/dev/null)"
 [ -f "$f" ] || f="$(lane_dir "$repo" 2>/dev/null)/closed/$lane.yaml"
 [ -f "$f" ] || die "no lane file for $lane"
+# a marked lane (data rules, phase 6): each finding is "protected finding" with its severity, and the
+# whole block goes through the placeholders before the orchestrator prints it
+prot="$(yq -r '(.data.tags // []) | join(",")' "$f" 2>/dev/null)"
+if [ -n "$prot" ] && [ -z "${REVIEW_TABLE_INNER:-}" ]; then
+    out="$(REVIEW_TABLE_INNER=1 bash "$0" ${ARGS[@]+"${ARGS[@]}"})"; rc=$?
+    printf '%s\n' "$out" | bash "$HERE/data-rules.sh" scrub || { echo "the scrub of a marked lane's summary failed: nothing shown" >&2; exit 1; }
+    exit "$rc"
+fi
 
 report_of() { # node -> its report path
     # a retry's new run names a new output while ref still names the finished report: while the
@@ -102,7 +111,7 @@ else
     fell="fell back: no summary file; the table is parsed from the report's \"### \" and \"Severity:\" lines"
 fi
 
-jq -r --arg repo "$(path_base "$lane_repo")" --arg lane "$lane" --arg node "$node" --arg round "$fallback_round" \
+jq -r --arg prot "$prot" --arg repo "$(path_base "$lane_repo")" --arg lane "$lane" --arg node "$node" --arg round "$fallback_round" \
     --arg head "$fallback_head" --arg verdict "$fallback_verdict" --arg report "$report" --arg next "$next" --arg fell "$fell" '
     def cell: tostring | gsub("\\|"; "\\|") | gsub("\n"; " ");
     def short: if length > 8 then .[0:8] else . end;
@@ -120,9 +129,9 @@ jq -r --arg repo "$(path_base "$lane_repo")" --arg lane "$lane" --arg node "$nod
       "",
       (if ($f | length) == 0 then "No findings."
        else "| # | Severity | Finding |", "| --- | --- | --- |",
-            ($f | to_entries[] | "| \(.value.n // (.key + 1)) | \(.value.severity // "?" | cell) | \(.value.title // "" | cell) |") end),
+            ($f | to_entries[] | "| \(.value.n // (.key + 1)) | \(.value.severity // "?" | cell) | \(if $prot != "" then "protected finding (\($prot))" else (.value.title // "" | cell) end) |") end),
       (if ((.earlier // []) | length) > 0 then
            "", "Earlier rounds:", "", "| # | Finding | Verdict |", "| --- | --- | --- |",
-           (.earlier[] | "| \(.n // "") | \(.title // "" | cell) | \(.verdict // "" | cell) |")
+           (.earlier[] | "| \(.n // "") | \(if $prot != "" then "protected finding (\($prot))" else (.title // "" | cell) end) | \(.verdict // "" | cell) |")
        else empty end),
       (if $fell != "" then "", "(\($fell))" else empty end)' <<<"$summary"

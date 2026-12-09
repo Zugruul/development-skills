@@ -31,16 +31,16 @@ probes:
     stage: view
   # open lanes only, as herdr-graph-engineering counts them: status open (a done or closed lane is not)
   - name: view-lanes
-    read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\") | \"\\(.lane) \\(.state) stuck=\\(.stuck // \"\") \\((.attention // []) | join(\"; \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
+    read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\" and ((.data.tags // []) | length) == 0) | \"\\(.lane) \\(.state) stuck=\\(.stuck // \"\") \\((.attention // []) | join(\"; \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
     stage: view
   - name: view-nodes
-    read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\") | \"\\(.lane) \\([.nodes[]? | \"\\(.node):\\(.status)\"] | join(\" \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
+    read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\" and ((.data.tags // []) | length) == 0) | \"\\(.lane) \\([.nodes[]? | \"\\(.node):\\(.status)\"] | join(\" \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
     stage: view
   - name: view-prs
-    read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\") | select((.prs // []) | length != 0) | \"\\(.lane) \\([.prs[] | \"#\\(.number // \"\") \\(.state // \"\")\"] | join(\" \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
+    read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\" and ((.data.tags // []) | length) == 0) | select((.prs // []) | length != 0) | \"\\(.lane) \\([.prs[] | \"#\\(.number // \"\") \\(.state // \"\")\"] | join(\" \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
     stage: view
   - name: view-monitors
-    read: "cmd: jq -r '.[] | select(.pattern == \"monitor\" and (.status // \"open\") == \"open\") | \"\\(.lane) open_findings=\\(.monitor.open_findings // 0)\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
+    read: "cmd: jq -r '.[] | select(.pattern == \"monitor\" and (.status // \"open\") == \"open\" and ((.data.tags // []) | length) == 0) | \"\\(.lane) open_findings=\\(.monitor.open_findings // 0)\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
     stage: view
   # graph: health (herdr-graph-engineering) gives the view age: no file layout in the probe
   - name: view-age
@@ -53,6 +53,7 @@ checks: |
   - From the screen file: the "view HH:MM · facts Nm" text; each group header with its count; each lane row with its group; blank rows below the content and a first row that is no top header.
   - view-lanes: the open lanes (status open), with state, stuck mark and attention. Find each one in the screen file. When view-lanes prints 20 lines there may be more: read the rest with the same jq read and | tail -n +21 | head -n 20 as an ad-hoc probe.
   - view-nodes: each open lane's node chain with statuses. view-prs: each open lane's pull requests with number and state. view-monitors: each open monitor lane's open finding count.
+  - A marked lane (view.json .data.tags, a data mark of the data rules) is left out of view-lanes, view-nodes, view-prs and view-monitors: its rows are protected. Do not compare its row with the screen, and never copy its text into a finding or the report.
   - view-groups: the lane count in each state of this repository, for the group headers of its open lanes.
   - view-closed-all: the CLOSED lanes of every repository the panel shows (this one and each one of the registry, panel-repos). The panel's CLOSED (N) is that sum, never this repository's closed count alone; CLOSED rows of other repositories are expected. When panel-repos names a repository with lanes whose view.json view-closed-all does not read (registered after the start), count it with an ad-hoc probe of the same jq read on that file.
   - view-age: the view age in s (null when there is no view yet); older than {view_max_min} min while the engine ticks is a finding.

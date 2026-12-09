@@ -63,7 +63,7 @@
         ],
         "PreToolUse": [
             {
-                "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|WebFetch|WebSearch|mcp__.*|shell|exec_command|local_shell|unified_exec|apply_patch|web_search",
+                "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob|LS|NotebookRead|WebFetch|WebSearch|mcp__.*|shell|exec_command|local_shell|unified_exec|apply_patch|web_search",
                 "hooks": [
                     {
                         "type": "command",

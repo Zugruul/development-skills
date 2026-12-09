@@ -6,7 +6,7 @@
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
-  cardAt, cardLogKeyAt, openAt, effectiveTab, gridCols, seeAllCols, toggleExpanded, zoomLogKeyAt, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
+  cardAt, cardLogKeyAt, isLocked, REVEAL_MS, openAt, effectiveTab, gridCols, seeAllCols, toggleExpanded, zoomLogKeyAt, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
@@ -18,6 +18,13 @@ import type {SelectFeed, Selection} from '../source/select-source.js';
 import {SegText} from './LinesView.js';
 import {theme} from './theme.js';
 import {useTermSize, type Size} from './useTermSize.js';
+
+/** A reveal of a protected stream (the data rules, phase 5): the pane tells it so the reveal file is written. */
+export interface Reveal {
+  readonly lane: string;
+  readonly stream: string;
+  readonly until: number;
+}
 
 export interface DataAppProps {
   /** The repository's git common dir (DATA_REPO). */
@@ -35,6 +42,8 @@ export interface DataAppProps {
   readonly mouse?: boolean;
   /** A [report] button: open the file; resolves with the line the footer shows. */
   readonly onOpen?: (path: string) => Promise<string>;
+  /** r revealed a protected stream (a Reveal), or the reveal ended (null): main.tsx writes or removes the reveal file. */
+  readonly onReveal?: (r: Reveal | null) => void;
 }
 
 const INITIAL_VIEW: DataViewState = {tab: 'all', focus: 0, zoom: false, windowMs: Number.POSITIVE_INFINITY, filter: '', minLevel: 'debug', follow: true, rowScroll: 0};
@@ -49,7 +58,7 @@ function Lines({lines}: {readonly lines: readonly Line[]}) {
   );
 }
 
-export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen}: DataAppProps) {
+export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen, onReveal}: DataAppProps) {
   const size = useTermSize(fixedSize);
   const {exit} = useApp();
   // the first repository and tab: the graph panel's selection file when it names a monitor (the Herdr
@@ -114,6 +123,14 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     return () => select.stop();
   }, [select, repo, feed, feedFor]);
 
+  // a reveal ends by itself after REVEAL_MS: the stream locks again and the reveal file goes
+  const revealUntil = view.revealed?.until ?? 0;
+  useEffect(() => {
+    if (!revealUntil) return undefined;
+    const t = setTimeout(() => { setView((s) => ({...s, revealed: undefined})); onReveal?.(null); }, Math.max(0, revealUntil - Date.now()));
+    return () => clearTimeout(t);
+  }, [revealUntil, onReveal]);
+
   const lanes = snap.lanes;
   const tab = effectiveTab(view.tab, lanes);
   const tabs = tabNames(lanes);
@@ -165,6 +182,18 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
       case 'g': setView((s) => ({...s, follow: false, rowScroll: 0})); return;
       case 'G': setView((s) => ({...s, follow: true, rowScroll: Number.MAX_SAFE_INTEGER})); return;
       case '?': setHelp(true); return;
+      case 'r': {
+        // the data rules, phase 5: reveal the focused protected stream for 5 minutes, or lock it again
+        const x = shown[focus];
+        if (!x || x.stream.protection?.cls !== 'protected') return;
+        if (!isLocked(x, v, Date.now())) { setView((s) => ({...s, revealed: undefined})); onReveal?.(null); setMessage('locked again'); return; }
+        const r: Reveal = {lane: x.lane.lane, stream: x.stream.id, until: Date.now() + REVEAL_MS};
+        // the reveal file first: when it cannot be written, the stream stays locked
+        try { onReveal?.(r); } catch { setMessage('the reveal file could not be written: the stream stays locked'); return; }
+        setView((s) => ({...s, revealed: r}));
+        setMessage('revealed for 5 minutes · no panel: probe reads the screen meanwhile');
+        return;
+      }
       case 'D':
       case 'x': setMessage('closing the data pane…'); onClose(); return;
       default:

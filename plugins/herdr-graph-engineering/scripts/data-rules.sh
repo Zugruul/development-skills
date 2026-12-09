@@ -66,6 +66,20 @@
 #       DENIED by data rules: ... on stderr for an MCP tool, a shell call or a web call that reaches a
 #       marked vendor the session's verified profile does not cover, and for a write to the rule file;
 #       else exit 0 and no output
+#   data-rules.sh keep --source NAME (--fields a,b | --reset) [--words W]
+#       the allow-list of the intake sanitizer for a source (sources.<name>.keep); a list that keeps a
+#       field more, or --reset to a wider built-in list, is weakening: the typed line in a terminal
+#   data-rules.sh sanitize --source NAME [--reads NAME]
+#       JSON lines (ingest items) on stdin, sanitized on stdout: for a marked source (or a command
+#       source that reads a marked system) only the allow-list fields stay, the free text gets typed
+#       placeholders ([email], [phone], [person], ...), and an item that still holds a dropped value
+#       is refused (id, state, labels and "[refused by sanitizer]"). Rules none: a pass-through
+#   data-rules.sh sanitize --text [--source NAME] [--own ID]...
+#       free text on stdin, one line at a time, through the placeholders (none: a pass-through)
+#   data-rules.sh purge --repo DIR --lane L
+#       the stored items of a stopped ingest lane go (ingest.sh purge); their ids stay known
+#   data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
+#       a lane from task text on stdin, sanitized first unless the rules are none: NEW LANE NAME: <idea>
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
 # XDG_CONFIG_HOME is not set, as for the other user files of the plugin; there is no other path and
@@ -82,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -213,6 +227,100 @@ def urlhosts($text): [$text | match("[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\s\"'"'"'@
 def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0\\.0\\.0\\.0)$");
 '
 
+# ---- the intake sanitizer (phase 4, references/data-rules.md, "The intake sanitizer") ----
+
+# The built-in allow-lists: the fields an item of a marked source keeps, by the first part of the
+# source name; "*" for any other source. sources.<name>.keep in the rule file replaces them. Changed
+# only by a plugin PR.
+DR_KEEP_BUILTIN='{
+  "*":       ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent"],
+  "clickup": ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "custom_id", "list_id", "folder_id", "space_id"],
+  "jira":    ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "key", "issue_type", "project_key"],
+  "github":  ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "number", "repository"]
+}'
+# The free-text fields: always kept, through the placeholders; never a keep field. children: the
+# items of an epic, each sanitized the same way.
+DR_TEXT_FIELDS='["title", "body", "description", "comments"]'
+
+# keepfor($d; $n; $r): the allow-list of source $n (or, for a command source, the system $r it reads):
+# the rule file's sources.<n>.keep, else that of a name it is under (a/b: a), else of $r, else the
+# built-in list of its first part, else of $r's, else "*". Needs $bk (DR_KEEP_BUILTIN).
+DR_KEEP_LIB='
+def rulekeep($d; $n): first(($n | split("/")) as $p | range(($p | length); 0; -1) as $i
+    | ((($d // {}).sources // {})[$p[:$i] | join("/")] // {}) | if type == "object" then (.keep // empty) else empty end) // null;
+def keepfor($d; $n; $r): rulekeep($d; $n) // (if $r != "" then rulekeep($d; $r) else null end)
+    // $bk[$n | split("/")[0]] // (if $r != "" then $bk[$r | split("/")[0]] else null end) // $bk["*"];
+'
+
+# The sanitizer: scrub($own) puts typed placeholders for PII shapes in a text ($own: the digit runs of
+# the item's own ids, which stay); san($keep; $txt) sanitizes one item: the fields of $keep stay (labels
+# and tags through scrub, assignees as handles), the free-text fields $txt go through scrub, children
+# the same way, every other field is dropped; an item whose sanitized form still holds a value of a
+# dropped field (4 characters or more, case ignored) is refused: id, state, the labels that hold no
+# dropped value, and the title "[refused by sanitizer]".
+IFS= read -r -d '' DR_SANITIZE_JQ <<'JQ' || true
+def lst: if type == "array" then . else [] end;
+def scrub($own): tostring
+  | gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"; "[email]")
+  | gsub("\\b[0-9]{3}-[0-9]{2}-[0-9]{4}\\b"; "[ssn]")
+  | gsub("(?<k>\\b(?:[Dd][Oo][Bb]|[Dd]\\.[Oo]\\.[Bb]\\.?|[Dd]ate of [Bb]irth|[Bb]irth ?[Dd]ate|[Bb]irthday|[Bb]orn(?: on)?)\\s*[:-]?\\s*)(?:[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}|[A-Za-z]{3,9}\\.? [0-9]{1,2},? [0-9]{4}|[0-9]{1,2} [A-Za-z]{3,9}\\.? [0-9]{4})"; "\(.k)[dob]")
+  | gsub("(?:\\+[0-9]{1,3}[\\s.-]?)?(?:\\([0-9]{2,4}\\)\\s?|\\b[0-9]{3}[\\s.-])[0-9]{3}[\\s.-][0-9]{4}\\b"; "[phone]")
+  | gsub("\\+[0-9]{1,3}(?:[\\s.-]?[0-9]{2,4}){2,4}\\b"; "[phone]")
+  | gsub("\\b[0-9]{4}(?:[ -][0-9]{4}){2,3}\\b"; "[number]")
+  | gsub("\\b[0-9]{1,6}\\s+(?:[A-Z][A-Za-z]+\\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Place|Pl|Terrace|Parkway|Pkwy|Highway|Hwy)\\b\\.?"; "[address]")
+  | gsub("(?<n>\\b[0-9]{6,}\\b)"; if (.n as $x | $own | index([$x])) != null then .n else "[number]" end)
+  | gsub("\\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof)\\.?\\s+[A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+)?"; "[person]")
+  | gsub("(?<k>\\b(?:[Pp]atient|[Mm]ember|[Ii]nsured|[Ss]ubscriber|[Gg]uardian|[Cc]lient|[Cc]ustomer|[Cc]ontact|[Rr]eferred by)(?:\\s+[Nn]ame)?\\s*:\\s*|\\b(?:[Pp]atient|[Gg]uardian|[Ii]nsured)\\s+|\\b[Nn]ame\\s*:\\s*)[A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+){0,2}"; "\(.k)[person]");
+def leaves: [.. | scalars | select(type == "string" or type == "number") | tostring | gsub("^\\s+|\\s+$"; "") | select(length > 0)];
+def idkeys: ["id", "qualified_id", "number", "key", "custom_id", "list_id", "folder_id", "space_id", "project_key"];
+def datekeys: ["updated_at", "created_at", "due_date", "start_date", "closed_at"];
+def idshape: tostring | test("^[A-Za-z0-9_.:/#-]+$");
+def hshape: tostring | test("^@?[A-Za-z0-9_.-]+$");
+def dshape: test("^[0-9][0-9TZ:.+/ -]*$");
+def handle: if type == "object" then with_entries(select(.key | IN("id", "username", "login", "handle"))
+      | select(if .key == "id" then (.value | idshape) else (.value | type == "string" and hshape) end))
+    elif type == "string" then (if hshape then . else null end) elif type == "number" then . else null end;
+def ownids: [.[idkeys[]] | select(. != null) | tostring | match("[0-9]{6,}"; "g").string];
+def pathnums: (split("?")[0] | split("#")[0]) | [match("[0-9]{6,}"; "g").string];
+# keptbad($own): a kept field that is no free text, label, tag, child or assignee still holds a PII
+# shape: an id field that is no id shape, a link whose text the placeholders change (the long numbers
+# of its path stay), a date that is no date shape and that they change, any other string they change
+def keptbad($own): to_entries | any(.[]; .key as $kk
+    | select(($kk | IN("title", "body", "description", "comments", "labels", "tags", "children", "assignee", "assignees")) | not)
+    | .value | [.. | (strings, (objects | keys[]))] | any(.[];
+        if ($kk | IN(idkeys[])) then (idshape | not)
+        elif $kk == "url" then (. as $u | scrub($own + ($u | pathnums)) != $u)
+        elif ($kk | IN(datekeys[])) and dshape then false
+        else (. as $s | scrub($own) != $s) end));
+def textval($own): if type == "null" then null
+  elif type == "array" then map(if type == "object" then (.body // .text // .comment // null) else . end | select(. != null) | scrub($own))
+  else scrub($own) end;
+def labelval($own): (if type == "array" then . elif type == "null" then [] else [.] end)
+  | map(if type == "object" then (.name // .label // null) else . end | select(. != null) | scrub($own));
+def san($keep; $txt):
+  . as $o | ($o | ownids) as $own
+  # the id and the qualified id stay as they are, also in a refusal: one that is no id shape drops the item
+  | if any($o.id, $o.qualified_id; . != null and (idshape | not)) then error("an id that is no id shape") else . end
+  | (reduce ($o | to_entries[]) as $e ({};
+      if ($e.key | IN($txt[])) then ($e.value | textval($own)) as $tv | if $tv == null then . else .[$e.key] = $tv end
+      elif $e.key == "children" then .children = [$e.value | lst[] | objects | san($keep; $txt)]
+      elif ($e.key | IN($keep[])) | not then .
+      elif ($e.key | IN("assignee", "assignees")) then .[$e.key] = ($e.value | if type == "array" then map(handle | select(. != null)) else handle end)
+      elif ($e.key | IN("labels", "tags")) then .[$e.key] = ($e.value | labelval($own))
+      else .[$e.key] = $e.value end)) as $k
+  | ([$o | to_entries[] | select((.key | IN($keep[]) or IN($txt[]) or . == "children") | not) | .value | leaves[]]
+     + [$o | to_entries[] | select(.key | IN("assignee", "assignees")) | .value | leaves[]]) as $dropall
+  | ([$k | to_entries[] | select((.key | IN($txt[]) or IN("labels", "tags", "children")) | not) | .value | leaves[] | ascii_downcase]) as $safe
+  | ([$dropall[] | ascii_downcase | select(length >= 4)] | unique - $safe) as $d
+  | ($k | leaves | map(ascii_downcase) | join("\n")) as $hay
+  | if any($d[]; . as $v | $hay | contains($v)) or ($k | keptbad($own)) then
+      {id: $o.id} + (if $o.qualified_id != null then {qualified_id: $o.qualified_id} else {} end)
+      + {state: (($k.state // "open") | if type == "string" and scrub([]) == . then . else "open" end),
+         labels: [$k.labels | lst[] | tostring | select(ascii_downcase as $l | all($d[]; . as $v | $l | contains($v) | not))],
+         title: "[refused by sanitizer]", body: "", sanitized: true, refused: true}
+    else $k + {sanitized: true} end;
+JQ
+
 dr_file() { printf '%s/herdr-graph/data-rules.yaml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
 # shellcheck disable=SC2088  # the ~ is printed as text, never expanded
 dr_tilde() { # path -> the path with ~ for the home folder
@@ -259,6 +367,13 @@ else
             ((.commands // []) | textlist("vendor \($n): match.commands")) end)
         end) end)
   end),
+  ((.sources // {}) | if type != "object" then "sources is a map" else
+    namesok("sources"),
+    (to_entries[] | .key as $n | .value |
+      if type != "object" then "sources.\($n) is a map with keep"
+      elif has("keep") and ((.keep | type) != "array" or any(.keep[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))
+        then "sources.\($n).keep is a list of field names (letters, digits and . _ -)"
+      else empty end) end),
   ((.declared // {}) | if type != "object" then "declared is a map" else
     (to_entries[] | select((.key | IN("sources", "probes", "releases")) | not) | "declared.\(.key) is not sources, probes or releases"),
     (to_entries[] | select(.value != null and (.value | type) != "object") | "declared.\(.key) is a map") end)
@@ -289,6 +404,7 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
       vendors: ((if $unset then ($builtin | map_values($tags)) else {} end) as $b
         | reduce (($b | to_entries[]), ($fv | to_entries[])) as $e ({}; .[$e.key] = order((.[$e.key] // []) + $e.value)))
     },
+    keep: (($d.sources // {}) | to_entries | map(select((.value.keep // null) != null) | {key, value: .value.keep}) | from_entries),
     declared: [($d.declared // {}) | to_entries[] | .key as $k | (.value // {}) | to_entries[]
         | {kind: $k, key: .key, entry: .value,
            ok: (if $k == "releases" then (.value | type) == "object" and (.value | okhash("read_sha256")) and ((.value.vendor // null) | type) == "string" and ((.value.labels // null) | type) == "array"
@@ -366,6 +482,7 @@ cmd_status() {
                 (.vendors | to_entries[] | "MARK vendor \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)")),
             (.declared[] | select(.ok) | (if .kind == "releases" then "DECLARED releases \(.key) vendor \(.entry.vendor) labels \(.entry.labels | join(","))"
                 else "DECLARED \(.kind) \(.key) reads \(.entry.reads)" end) + (if .allowed then "" else " (not in force until the rules are confirmed)" end)),
+            ((.keep // {}) | to_entries[] | "KEEP source \(.key) \(.value | join(","))\($nf)"),
             (.warnings[] | "WARNING \(.)"),
             (if .state == "missing" then "NEXT Set the data rules for this computer. Until then, no ingest lane and no read of an outside vendor starts (references/data-rules.md)."
              elif .reason_code == "never" then "NEXT The data rules were never confirmed. Confirm them."
@@ -384,8 +501,50 @@ dr_parse_tags() { # text -> the tags as a JSON list; exit 2 on an unknown tag or
     printf '%s\n' "$out"
 }
 
+# check --match READ [--key M/P] [--approved]: the marks a monitor read reaches (phase 5). A read that
+# names a marked vendor's or source's host, MCP server or command, or whose declared.probes entry
+# (M/P, for this command) reads a marked system: MATCH <tags> <names>. Else NO MATCH. --approved (an
+# unknown command the user approved, monitor_allow) with no direct match needs its declared.probes
+# entry while any mark exists: UNDECLARED PROBE (exit 6).
+cmd_check_match() {
+    local read="" readset=0 key="" approved=0 j a h
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --match) need_value "$1" $#; read="$2"; readset=1; shift 2 ;;
+            --key) need_value "$1" $#; key="$2"; shift 2 ;;
+            --approved) approved=1; shift ;;
+            *) usage "$USAGE (check --match READ takes only --key M/P and --approved)" ;;
+        esac
+    done
+    [ "$readset" = 1 ] && [ -n "$read" ] || usage "$USAGE"
+    dr_load
+    j="$(dr_status_json)" || die "could not build the status" 1
+    a="$(printf '%s' "${read#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
+    h="$(printf '%s' "$a" | dr_sha)"
+    jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson tags "$DR_TAGS" --arg r "$read" --arg a "$a" \
+        --arg key "$key" --arg h "$h" --argjson ap "$approved" "$DR_MATCH_LIB"'
+        table($s; $d; $b) as $t
+        | ($r | sub("^\\s+"; "") | capture("^(?<k>[a-z]+):") // {k: ""}).k as $k
+        | (if $k == "mcp" then mcphits($t; $a)
+           elif $k == "http" or $k == "page" then [$t | to_entries[] | select(any(.value.hosts[]; hosthit($a; .))) | .key]
+           elif $k == "cmd" then hits($t; $a)
+           else [] end) as $direct
+        | ([$s.declared[] | select(.kind == "probes" and .key == $key and .ok and .entry.cmd_sha256 == $h)] | first) as $e
+        | (if $key != "" and $k == "cmd" and $e != null and $e.entry.reads != "none" then [$e.entry.reads] else [] end) as $decl
+        | def tagsof($n): (($s.marks.vendors // {})[$n] // []) + ([($n | split("/")) as $p | range(1; ($p | length) + 1) as $i | ($s.marks.sources // {})[$p[:$i] | join("/")] // [] | .[]]);
+        ([$direct[] | $t[.].tags[]] + [$decl[] | tagsof(.)[]]) as $all
+        | [$tags[] | select(. as $x | $all | index($x))] as $mt
+        | ([$s.marks.sources[], $s.marks.vendors[]] | map(length) | add // 0) as $nmarks
+        | if ($mt | length) > 0 then "MATCH \($mt | join(",")) \(($direct + $decl) | unique | join(","))"
+          elif $ap == 1 and $k == "cmd" and $nmarks > 0 and ($direct | length) == 0 and $e == null then
+            "UNDECLARED PROBE \($key): an approved command that names no marked vendor may still reach one; while the data rules hold marks it needs its entry: data-rules.sh declare --probe \($key) --reads none|<name> --cmd <its command>"
+          else "NO MATCH \($r)" end' |
+        { IFS= read -r line; printf '%s\n' "$line"; case "$line" in UNDECLARED*) (exit 6) ;; esac; }
+}
+
 cmd_check() {
     local profile="" tags="" tagsset=0 source="" vendor="" dkind="" key="" read="" readset=0 j
+    case " $* " in *" --match "*) cmd_check_match "$@"; return ;; esac
     local seen=" " modes=" " mode
     while [ $# -gt 0 ]; do
         # one question per call: a repeated flag, or the flags of two modes, is a usage error (an
@@ -684,13 +843,17 @@ if $old == null then "the rules are not confirmed (state \($state)): every chang
     | if $o == null then "declared releases \($key) is new"
       elif ($o | obj).vendor != $e.vendor or ($o | obj).read_sha256 != $e.read_sha256 then "declared releases \($key): vendor or read changed"
       elif ((($e.labels | lst) - (($o | obj).labels | lst)) | length) > 0 then "declared releases \($key) has new labels \((($e.labels | lst) - (($o | obj).labels | lst)) | join(","))"
-      else empty end)
+      else empty end),
+  # the allow-list of the sanitizer: a source that keeps a field more lets that field out
+  ([(($old.sources // {}) | obj | keys[]), (($new.sources // {}) | obj | keys[])] | unique[] as $n
+    | (keepfor($new; $n; "") - keepfor($old; $n; "")) as $add
+    | if ($add | length) > 0 then "source \($n) keeps more fields: \($add | join(","))" else empty end)
 end'
 
 dr_weak_list() { # new-JSON -> the weakening changes from the confirmed rules (dr_load first)
     local old=null
     case "$DR_STATE" in none | protected) old="$DR_DOC" ;; esac
-    jq -rn --argjson old "$old" --argjson new "$1" --arg state "$DR_STATE" "$DR_WEAK_JQ"
+    jq -rn --argjson old "$old" --argjson new "$1" --arg state "$DR_STATE" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB$DR_WEAK_JQ"
 }
 
 dr_afk_on() { # 0 when AFK is on in any session of this user
@@ -885,6 +1048,236 @@ cmd_declare() {
     dr_commit "$new" "$line" "$words" "declare $kind $key"
 }
 
+# keep --source NAME (--fields a,b | --reset) [--words W]: the sanitizer's allow-list of a source.
+# A list that keeps a field the old one did not (also --reset to a wider built-in list) is a weakening
+# change: the typed line in a terminal. A narrower list is stricter.
+cmd_keep() {
+    local name="" fields="" fset=0 reset=0 words="" f list="[]" new line
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source) need_value "$1" $#; name="$2"; shift 2 ;;
+            --fields) need_value "$1" $#; fields="$2"; fset=1; shift 2 ;;
+            --reset) reset=1; shift ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [[ "$name" =~ $DR_NAME_RE ]] || usage "$USAGE (the name '$name' is not lower-case letters, digits and . _ - in parts split by /)"
+    [ $((fset + reset)) -eq 1 ] || usage "$USAGE (keep takes --fields or --reset)"
+    if [ "$fset" = 1 ]; then
+        for f in $(printf '%s' "$fields" | tr ',' ' '); do
+            [[ "$f" =~ ^[A-Za-z0-9_.-]+$ ]] || usage "$USAGE (the field '$f' is not a field name: letters, digits and . _ -)"
+            ! jq -e --arg f "$f" 'index([$f]) != null' >/dev/null <<<"$DR_TEXT_FIELDS" || usage "$USAGE ($f is free text: it is always kept, through the placeholders, and is no keep field)"
+            [ "$f" != children ] || usage "$USAGE (children are always sanitized as items, and are no keep field)"
+            list="$(jq -c --arg f "$f" 'if index([$f]) then . else . + [$f] end' <<<"$list")"
+        done
+        [ "$list" != "[]" ] || usage "$USAGE (--fields gives no field)"
+    fi
+    dr_load
+    dr_need_confirmed
+    if [ "$reset" = 1 ]; then
+        new="$(jq -c --arg n "$name" 'del(.sources[$n]) | if (.sources // {}) == {} then del(.sources) else . end' <<<"$DR_DOC")"
+        line="I confirm: source $name keeps the default fields."
+    else
+        new="$(jq -c --arg n "$name" --argjson l "$list" '.sources[$n] = ((.sources[$n] // {}) + {keep: $l})' <<<"$DR_DOC")"
+        line="I confirm: source $name keeps the fields $(jq -r 'join(", ")' <<<"$list")."
+    fi
+    dr_commit "$new" "$line" "$words" "keep of source $name"
+}
+
+# dr_mark_tags NAME [--vendor-too]: the tags of source NAME (and of each name it is under) in force, as
+# JSON (dr_load first). --vendor-too adds the tags of vendor NAME: what a command source is declared to
+# read (--reads) is a marked source or a marked vendor, as declare accepts both.
+dr_mark_tags() {
+    dr_status_json | jq -c --arg n "$1" --arg v "${2:-}" '.marks as $mk | $mk.sources as $m | ($n | split("/")) as $p
+        | [range(1; ($p | length) + 1) as $i | $m[$p[:$i] | join("/")] // [] | .[]]
+          + (if $v == "--vendor-too" then (($mk.vendors // {})[$n] // []) else [] end) | unique'
+}
+
+# sanitize --source NAME [--reads NAME]: JSON lines on stdin, one item each, sanitized on stdout.
+# sanitize --text [--source NAME] [--own ID]...: lines of free text, through the placeholders.
+# State none: a pass-through. State protected: a source with a mark (or the marked system a command
+# source reads) is sanitized, any other passes. Missing or unconfirmed: every source is sanitized
+# (fail closed). A line that is no JSON object is dropped; an item that cannot be sanitized too.
+cmd_sanitize() {
+    local name="" reads="" text=0 own="[]" tags keep o
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source) need_value "$1" $#; name="$2"; shift 2 ;;
+            --reads) need_value "$1" $#; reads="$2"; shift 2 ;;
+            --text) text=1; shift ;;
+            --own) need_value "$1" $#; own="$(jq -c --arg v "$2" '. + [$v] + [$v | match("[0-9]{6,}"; "g").string] | unique' <<<"$own")"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ "$text" = 1 ] || [ -n "$name" ] || usage "$USAGE (sanitize needs --source, or --text)"
+    for o in "$name" "$reads"; do
+        [ -z "$o" ] || [ "$o" = none ] || [[ "$o" =~ $DR_NAME_RE ]] || usage "$USAGE (the name '$o' is not a source name)"
+    done
+    [ "$reads" != none ] || reads=""
+    dr_load
+    case "$DR_STATE" in
+        none) cat; return 0 ;;
+        protected)
+            tags="$(jq -cn --argjson a "$(dr_mark_tags "${name:-none}")" --argjson b "$( [ -n "$reads" ] && dr_mark_tags "$reads" --vendor-too || echo '[]')" '$a + $b | unique')"
+            [ "$tags" != "[]" ] || { cat; return 0; } ;;
+    esac
+    if [ "$text" = 1 ]; then
+        jq -Rr --argjson own "$own" "$DR_SANITIZE_JQ"' scrub($own)'
+        return
+    fi
+    keep="$(jq -cn --argjson d "$DR_DOC" --arg n "$name" --arg r "$reads" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB"' keepfor($d; $n; $r)')" || die "could not read the allow-list" 1
+    # a dropped line is counted, never echoed: DROPPED on stderr (exit 0) when some lines are items,
+    # NO ITEM LINE (exit 1) when none is, so a broken adapter fails the fetch instead of giving 0 items
+    jq -nrR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"'
+        [inputs | select(test("\\S"))] as $l
+        | [$l[] | (fromjson? // null) | objects | (try (san($keep; $txt) | tojson) catch null) | select(. != null)] as $ok
+        | ($l | length) as $n | ($n - ($ok | length)) as $bad
+        | if $n > 0 and ($ok | length) == 0 then
+            "NO ITEM LINE: \($n) line(s), none of them a JSON object the sanitizer could read (one item each line)\n" | halt_error(1)
+          else $ok[], (if $bad > 0 then "DROPPED: \($bad) of \($n) line(s): no JSON object, or one the sanitizer could not read\n" | halt_error(0) else empty end) end'
+}
+
+# scrub [--json]: the free-text step on every line of stdin, in every state (the text of a marked monitor
+# read, a finding, a stream of a marked lane). --json: each line that is JSON keeps its shape, every
+# string in it through the placeholders; a line that is no JSON is scrubbed as text.
+cmd_scrub() {
+    local json=0
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --json) json=1; shift ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    if [ "$json" = 1 ]; then
+        # keys and values, at every depth (walk is bottom up). Two keys that become one placeholder add
+        # their values when both are numbers (a bar category, a series), else the last one stays
+        jq -rR "$DR_SANITIZE_JQ"' def skeys: reduce to_entries[] as $e ({}; ($e.key | scrub([])) as $k
+                | if (.[$k] | type) == "number" and ($e.value | type) == "number" then .[$k] += $e.value else .[$k] = $e.value end);
+            . as $l | (try (fromjson | walk(if type == "string" then scrub([]) elif type == "object" then skeys else . end) | tojson) catch ($l | scrub([])))'
+    else
+        jq -rR "$DR_SANITIZE_JQ"' scrub([])'
+    fi
+}
+
+# ---- leak guards (phase 6): text of a marked lane that leaves for git or GitHub ----
+
+# The trailers a commit may carry with a name and an address: they are exempt from the leak scan.
+DR_TRAILER_RE='(co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|helped-by):[^<\n]*<[^>\n]*>'
+
+# stdin -> one "PROTECTED TEXT line N: <kinds>" line per line with a PII shape (the placeholders of
+# scrub), trailers aside; never the value itself. Exit 3 when there is one, else 0.
+dr_leak_scan() {
+    local out
+    out="$(jq -rnR --arg tr "$DR_TRAILER_RE" "$DR_SANITIZE_JQ"' [inputs] | to_entries[] | (.key + 1) as $n
+        | (.value | gsub($tr; ""; "i")) as $l | ($l | scrub([])) as $s | select($s != $l)
+        | "PROTECTED TEXT line \($n): \([$s | match("\\[[a-z][a-z ]*\\]"; "g") | .string] | unique | join(", ") | if . == "" then "a PII shape" else . end)"')" ||
+        { echo "PROTECTED TEXT: the leak scan could not read the text"; return 3; }
+    [ -z "$out" ] || { printf '%s\n' "$out"; return 3; }
+}
+
+# ldir lane -> 0 and the tags when the lane has a data mark
+dr_lane_marked() { local t; t="$(dr_lane_tags "$1" "$2")"; [ -n "$t" ] && printf '%s\n' "$t"; }
+
+# leak-check --lane L [--repo DIR]: stdin, a text of lane L (a commit message, a pull request body);
+# exit 3 with its PROTECTED TEXT lines when L is marked and the text holds a PII shape
+cmd_leak_check() {
+    local repo="" lane="" ld tags
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE"
+    ld="$(lane_dir "${repo:-$(pwd)}")" || exit 2
+    tags="$(dr_lane_marked "$ld" "$lane")" || { cat >/dev/null; echo "NO MARK $lane"; return 0; }
+    dr_leak_scan || { echo "lane $lane is marked ($tags): write the item id, never its text" >&2; exit 3; }
+    echo "CLEAN $lane ($tags)"
+}
+
+# strict-check [--repo DIR]: orchestrator: strict in the confirmed rules (state protected), and a lane of
+# the repository is marked: exit 6 with STRICT when this chat's verified profile does not cover its tags
+# (start.sh runs it before the session starts). Names no lane.
+cmd_strict_check() {
+    local repo="" ld need j cv miss who
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    dr_load
+    [ "$DR_STATE" = protected ] || return 0
+    [ "$(jq -r '.orchestrator // "blind"' <<<"$DR_DOC")" = strict ] || return 0
+    ld="$( (lane_dir "${repo:-$(pwd)}") 2>/dev/null)" || return 0
+    need="$(dr_marked_tags "$ld")"
+    [ -n "$need" ] || return 0
+    j="$(dr_status_json)" || { echo "STRICT: the data rules could not be read"; exit 6; }
+    cv="$(dr_session_covers "$j")"
+    miss="$(dr_uncovered "$need" "$cv")"
+    [ -n "$miss" ] || return 0
+    who="${HERDR_GRAPH_PROFILE:-}"
+    if [ -n "$who" ]; then who="the profile $who (not verified, or it may not handle $miss)"; else who="no verified profile"; fi
+    echo "STRICT: this chat runs on $who. It may not handle protected data ($miss), and a lane of this repository is marked. Start the orchestrator with an allowed profile (orchestrator: strict in the data rules)."
+    exit 6
+}
+
+# purge --repo DIR --lane L: the stored items of a stopped ingest lane go (ingest.sh purge)
+cmd_purge() {
+    local repo="" lane=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE"
+    exec bash "$HERE/ingest.sh" purge --repo "${repo:-$(pwd)}" --lane "$lane"
+}
+
+# new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]: a lane from task text on stdin (in a
+# terminal: lines up to one that holds only a dot, or the end of the input). Unless the rules are
+# none, the text goes through the placeholders before anything is stored; the idea is its first line.
+cmd_new_lane() {
+    local repo="" lane="" pattern=pair gate="" text="" l san idea tmp out
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
+            --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE (new-lane needs --lane)"
+    if dr_tty; then printf 'Type the task. End with a line that holds only a dot.\n' >&2; fi
+    while IFS= read -r l || [ -n "$l" ]; do
+        if dr_tty && [ "$l" = . ]; then break; fi
+        text="$text$l"$'\n'
+    done
+    [ -n "${text//[[:space:]]/}" ] || usage "$USAGE (new-lane reads the task text on stdin; it got none)"
+    dr_load
+    if [ "$DR_STATE" = none ]; then san="$text"
+    else san="$(printf '%s' "$text" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
+    fi
+    idea="$(printf '%s\n' "$san" | grep -v '^[[:space:]]*$' | head -1 | tr -d '\000-\037' | cut -c1-120)"
+    tmp="$(mktemp -d)" || die "could not make a temporary folder" 1
+    # shellcheck disable=SC2064  # the folder is fixed now
+    trap "rm -rf '${tmp:?}'" EXIT
+    {
+        printf '# Task\n\nThe user typed this task through data-rules.sh new-lane.'
+        [ "$DR_STATE" = none ] || printf ' It was sanitized before it was stored: typed placeholders such as [email], [phone] and [person] stand for personal data.'
+        # one newline before >>> in every state: $(...) strips the last newline, the text of none keeps it
+        printf '\n\n<<<\n%s\n>>>\n' "${san%$'\n'}"
+    } >"$tmp/brief.md"
+    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" ${gate:+--gate "$gate"} 2>&1)" \
+        || die "NOT CREATED: $(head -1 <<<"$out")" 6
+    printf 'NEW LANE %s: %s\n' "$lane" "$idea"
+}
+
 # ---- setup: the terminal dialog ----
 
 dr_profile_add() { # the add dialog: appends one profile to DR_LIST (a JSON list of {name, label, profile})
@@ -1077,17 +1470,23 @@ dr_setup_marks() { # kind offer known: asks for the marked names; adds them to $
 # tools <server>_<tool>: any tool not in its own list counts as MCP there.
 DR_GUARD_CLASSIFY_JQ='
 (.tool_name // .tool // "") as $t | (.tool_input // .args // {}) as $i | ($t | ascii_downcase) as $l
-| {tool: $t,
+| {tool: $t, cwd: (.cwd // .directory // ""),
    kind: (if ($l | test("^(write|edit|multiedit|notebookedit|apply_patch|patch|str_replace_editor|create_file)$")) then "write"
           elif ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$")) then "shell"
           elif ($l | test("^(webfetch|websearch|web_search|web_fetch|fetch)$")) then "web"
           elif ($l | startswith("mcp__")) then "mcp"
+          elif ($l | test("^(read|grep|glob|ls|list|notebookread|view|view_image)$")) then "read"
           elif $client == "opencode" and ($l | test("^(read|glob|grep|list|todowrite|todoread|task|question|skill|lsp|invalid|multiedit|codesearch)$") | not) then "mcp"
           else "other" end),
    text: (if ($l | test("^(bash|shell|exec_command|local_shell|unified_exec|container\\.exec)$"))
           then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end),
    paths: ([$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings]
-           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string])}'
+           + (if ($l | test("^(glob|ls|list)$")) then [$i | objects | .pattern | strings] else [] end)
+           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string]),
+   roots: (if ($l | test("^(glob)$")) then
+             [($i | objects | .path // "" | strings) as $b | ($i | objects | .pattern // "" | strings) as $q
+              | if ($q | startswith("/")) or $b == "" then $q else "\($b)/\($q)" end] + [$i | objects | .path // empty | strings]
+           else [$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings] end | map(select(length > 0)))}'
 
 dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
     printf 'DENIED by data rules: %s\n' "$1" >&2
@@ -1239,6 +1638,301 @@ dr_guard_writes() {
     done < <(printf '%s\n' "$norm" | tr '|;&`()$' '\n\n\n\n\n\n\n')
 }
 
+# ---- guard rules 1 and 2 (phase 6): the protected folder and the panes of a marked lane ----
+
+# ldir lane -> the lane's data tags, comma separated ("" for no mark or no lane file)
+dr_lane_tags() { [ -f "$1/$2.yaml" ] && yq -r '(.data.tags // []) | join(",")' "$1/$2.yaml" 2>/dev/null; }
+
+# ldir -> the tags of every open lane of the folder with a data mark, comma separated, unique
+dr_marked_tags() {
+    local f
+    for f in "$1"/*.yaml; do
+        [ -f "$f" ] || continue
+        yq -r 'select(((.state // "") | test("^(done|closed)$")) | not) | (.data.tags // [])[]' "$f" 2>/dev/null
+    done | sort -u | paste -sd, -
+}
+
+# ldir path-after-protected -> the tags its lane needs: the lane named by its second part (<lane>,
+# <lane>-<n>.md, <lane>.<ext>), else the tags of every marked lane (a glob, a folder, an unknown name)
+dr_protected_need() {
+    local ld="$1" rest="$2" comp l
+    comp="$(printf '%s' "$rest" | cut -d/ -f2)"
+    case "$comp" in *[!A-Za-z0-9._-]* | '') dr_marked_tags "$ld"; return ;; esac
+    for l in "$comp" "${comp%.*}" "$(printf '%s' "${comp%.*}" | sed -E 's/-[0-9]+$//')"; do
+        [ -n "$l" ] && [ -f "$ld/$l.yaml" ] && { dr_lane_tags "$ld" "$l"; return; }
+    done
+    dr_marked_tags "$ld"
+}
+
+# ldir pane-id -> the tags of the lane that owns the pane (an owned entry or its gate pane), or of every
+# marked lane when the id is no plain id (a variable, a command substitution, nothing)
+dr_pane_need() {
+    local ld="$1" id="$2" f
+    case "$id" in '' | -* | *'$'* | *'`'* | *'*'*) dr_marked_tags "$ld"; return ;; esac
+    for f in "$ld"/*.yaml; do
+        [ -f "$f" ] || continue
+        I="$id" yq -e '([(.owned // [])[] | .pane // ""] + [.gate_pane // ""]) | map(select(. == strenv(I))) | length > 0' "$f" >/dev/null 2>&1 || continue
+        yq -r '(.data.tags // []) | join(",")' "$f" 2>/dev/null
+        return
+    done
+}
+
+# need-tags covers-json -> the tags of need the session does not cover, comma separated
+dr_uncovered() { jq -rn --arg n "$1" --argjson c "$2" '[$n | split(",")[] | select(length > 0) | select(. as $t | $c | index([$t]) | not)] | unique | join(", ")'; }
+
+# a word of a shell call that names the protected folder (bash 3.2 reads no ( ) inside <(...) quotes)
+DR_PROTECTED_WORD_RE='[^[:space:]&|;()<>=]*(herdr-graph/+protected|(^|/)protected/+(questions|tmp|ingest|streams|verify))[^[:space:]&|;()<>]*'
+
+# path -> its folder part before the first glob character (* ? [ {): the root a glob searches
+dr_glob_root() {
+    local p="$1" a="$1"
+    p="${p%%[*?[\{]*}"
+    case "$p" in */) p="${p%/}" ;; */*) p="${p%/*}" ;; *) p="" ;; esac
+    [ -n "$p" ] || case "$a" in /*) p="/" ;; esac
+    printf '%s\n' "$p"
+}
+
+# absolute path -> the same with .. and every link resolved (a folder by cd; else the path's folder,
+# its own link followed); a path that does not exist keeps its form
+dr_real() {
+    local p="$1"
+    if [ -d "$p" ]; then (cd "$p" 2>/dev/null && pwd -P) && return 0; fi
+    p="$(dr_resolve "$p" 2>/dev/null || printf '%s' "$p")"
+    if [ -d "$p" ]; then (cd "$p" 2>/dev/null && pwd -P) && return 0; fi
+    printf '%s\n' "$p"
+}
+
+# real-root cwd-lane-dir -> the protected folders the guard knows, as real paths: the one of the
+# session's checkout, the one of the repository the root is in (also a root inside a git folder),
+# and the home's (the state folder)
+dr_known_prot() {
+    local r="$1" ld="$2" d l
+    {
+        [ -z "$ld" ] || printf '%s\n' "$ld"
+        d="$r"
+        while [ -n "$d" ] && [ ! -d "$d" ]; do d="${d%/*}"; done
+        [ -z "$d" ] || (lane_dir "$d") 2>/dev/null
+        state_root
+    } | while IFS= read -r l; do
+        [ -n "$l" ] && [ -d "$l/protected" ] && (cd "$l/protected" 2>/dev/null && pwd -P)
+    done | sort -u
+}
+
+# root cwd cwd-lane-dir covers who: rule 1 for one search root (a read tool's path or the folder it
+# searches, a word of a recursive shell reader). At or inside a protected folder: dr_guard_path,
+# for the path as written and as resolved (.., links). Above one (it holds it): the tags of every
+# marked lane of that folder. A root the guard cannot read (a variable, a command substitution) is
+# taken as / (fail closed).
+dr_guard_root() {
+    local p="$1" cwd="$2" ld="$3" cv="$4" who="$5" r x pr lr need miss shown="$1"
+    local pre='(^|.*[^A-Za-z0-9_.-])'
+    case "$p" in *'$'* | *'`'*) p="/" shown="$1 (a path the guard cannot read)" ;; esac
+    case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+    case "$p" in *[*?[\{]*) p="$(dr_glob_root "$p")" ;; esac
+    r="$(dr_real "$p")"
+    for x in "$p" "$r"; do
+        [[ "$x" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$x" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] || continue
+        dr_guard_path "$x" "$cwd" "$ld" "$cv" "$who"
+    done
+    lr="$(dr_lower "${r%/}")"
+    while IFS= read -r pr; do
+        [ -n "$pr" ] || continue
+        case "$(dr_lower "$pr")/" in "$lr/"*) ;; *) continue ;; esac
+        need="$(dr_marked_tags "${pr%/protected}")"
+        miss="$(dr_uncovered "$need" "$cv")"
+        [ -z "$miss" ] || dr_deny "this session runs on $who. It may not search, list or copy $shown: it holds the protected folder of a lane marked $miss ($pr). Name a folder that does not hold it, or an agent on an allowed profile reads it."
+    done < <(dr_known_prot "$r" "$ld")
+}
+
+# call-json cwd -> 0 when a read tool's search root is at, inside or above a protected folder the guard
+# knows (no rules read yet: the fast path of every read tool)
+dr_read_touches() {
+    local c="$1" cwd="$2" ld p r pr lr
+    ld="$( (lane_dir "$cwd") 2>/dev/null)" || ld=""
+    while IFS= read -r p; do
+        case "$p" in *'$'* | *'`'*) return 0 ;; esac
+        case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+        case "$p" in *[*?[\{]*) p="$(dr_glob_root "$p")" ;; esac
+        case "$p" in *protected*) return 0 ;; esac
+        r="$(dr_real "$p")"
+        case "$r" in *protected*) return 0 ;; esac
+        lr="$(dr_lower "${r%/}")"
+        while IFS= read -r pr; do
+            [ -n "$pr" ] || continue
+            case "$(dr_lower "$pr")/" in "$lr/"*) return 0 ;; esac
+        done < <(dr_known_prot "$r" "$ld")
+    done < <(jq -r 'if (.roots | length) > 0 then .roots[] else "." end' <<<"$c")
+    return 1
+}
+
+# segment scwd -> the search roots of a recursive shell reader in one simple command, one a line
+# (nothing for any other command): grep, egrep, fgrep, zgrep with -r, -R or --recursive; ls -R; cp
+# with -r, -R or -a; rg, ag, ack, fd, find, tree, du, tar, zip, rsync, scp, mv. A reader that names no
+# path reads its folder (scwd). The first word that is no option of a grep-like reader is its
+# pattern, unless -e or -f gives it; find takes the words before its first expression.
+dr_shell_roots() {
+    local seg="$1" scwd="$2" w cmd i n rec=0 pat=0 hasp=0 out="" opt
+    local -a ws
+    read -ra ws <<<"$seg"
+    n=${#ws[@]} i=0
+    while [ "$i" -lt "$n" ]; do
+        case "${ws[$i]}" in
+            *=* ) [[ "${ws[$i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break ;;
+            sudo | env | command | nice | nohup | time | exec | builtin | xargs | doas) ;;
+            *) break ;;
+        esac
+        i=$((i + 1))
+    done
+    [ "$i" -lt "$n" ] || return 0
+    cmd="${ws[$i]##*/}" i=$((i + 1))
+    case "$cmd" in
+        rg | ag | ack | ack-grep) rec=1 pat=1 ;;
+        grep | egrep | fgrep | zgrep) pat=1 ;;
+        fd | fdfind | find | tree | du | tar | zip | rsync | scp | mv | 7z) rec=1 ;;
+        ls | cp) ;;
+        *) return 0 ;;
+    esac
+    local -a paths=()
+    local after=0
+    while [ "$i" -lt "$n" ]; do
+        w="${ws[$i]}"
+        i=$((i + 1))
+        if [ "$after" = 0 ] && [ "$w" = "--" ]; then after=1; continue; fi
+        if [ "$after" = 0 ] && [ "$cmd" = find ]; then
+            case "$w" in -* | '(' | '!') after=2 ;; esac
+        fi
+        [ "$after" = 2 ] && continue
+        if [ "$after" = 0 ]; then
+            case "$w" in
+                --recursive | --dereference-recursive | --directories=recurse | --archive) rec=1; continue ;;
+                -e | -f | --regexp | --file | --regexp=* | --file=*) pat=0; case "$w" in *=*) ;; *) i=$((i + 1)) ;; esac; continue ;;
+                --*) continue ;;
+                -*)
+                    opt="${w#-}"
+                    case "$cmd" in
+                        grep | egrep | fgrep | zgrep) case "$opt" in *[rR]*) rec=1 ;; esac; case "$opt" in *e* | *f*) pat=0 ;; esac ;;
+                        ls) case "$opt" in *R*) rec=1 ;; esac ;;
+                        cp) case "$opt" in *[rRa]*) rec=1 ;; esac ;;
+                    esac
+                    continue ;;
+            esac
+        fi
+        if [ "$pat" = 1 ] && [ "$hasp" = 0 ]; then hasp=1; continue; fi
+        paths+=("$w")
+    done
+    [ "$rec" = 1 ] || return 0
+    if [ "${#paths[@]}" -eq 0 ]; then
+        case "$cmd" in tar | zip | rsync | scp | mv | cp | 7z) return 0 ;; esac
+        printf '%s\n' "$scwd"
+        return 0
+    fi
+    for w in ${paths[@]+"${paths[@]}"}; do
+        case "$w" in /* | *'$'* | *'`'*) out="$w" ;; *) out="$scwd/$w" ;; esac
+        printf '%s\n' "$out"
+    done
+}
+
+# kind call-json covers-json who: deny a protected path or pane the session may not handle
+dr_guard_protected() {
+    local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
+    cwd="$(jq -r '.cwd // ""' <<<"$c")"
+    [ -d "$cwd" ] || cwd="$PWD"
+    ld="$( (lane_dir "$cwd") 2>/dev/null)" || ld=""
+    local pre='(^|.*[^A-Za-z0-9_.-])'
+    if [ "$kind" = shell ]; then
+        norm="$(jq -r '.text' <<<"$c" | tr -d "'\"\\\\")"
+        # rule 1: each word that names the protected folder of a lane folder, or protected/<area> alone
+        while IFS= read -r p; do
+            [ -n "$p" ] || continue
+            dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
+        done < <(printf '%s\n' "$norm" | grep -oE "$DR_PROTECTED_WORD_RE" 2>/dev/null)
+        # rule 1, a search root above or at the folder: each recursive reader of the call; a cd in
+        # the call moves the folder its later parts read (a cd the guard cannot read: / , fail closed)
+        local scwd="$cwd" root cdto
+        # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
+        while IFS= read -r seg; do
+            seg="${seg#"${seg%%[![:space:]]*}"}"
+            if [[ "$seg" =~ ^cd([[:space:]]+([^[:space:]]+))?[[:space:]]*$ ]]; then
+                cdto="${BASH_REMATCH[2]}"
+                case "$cdto" in '' | - | '~'* | *'$'* | *'`'*) scwd="/" ;; /*) scwd="$cdto" ;; *) scwd="$scwd/$cdto" ;; esac
+                continue
+            fi
+            while IFS= read -r root; do
+                [ -z "$root" ] || dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
+            done < <(dr_shell_roots "$seg" "$scwd")
+        done < <(printf '%s\n' "$norm" | tr '|;&\n' '\n\n\n\n')
+        [ -n "$ld" ] || return 0
+        dr_guard_outbound "$c" "$cwd" "$ld"
+        # rule 2: herdr pane read or listen (also through hx.sh) of a pane a marked lane owns
+        # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
+        while IFS= read -r seg; do
+            [[ "$seg" =~ (^|[[:space:]/])(herdr|hx|hx\.sh)[[:space:]]+pane[[:space:]]+(read|listen)($|[[:space:]]+(.*)$) ]] || continue
+            id="$(printf '%s' "${BASH_REMATCH[5]}" | tr ' ' '\n' | grep -v '^-' | head -1)"
+            need="$(dr_pane_need "$ld" "$id")"
+            miss="$(dr_uncovered "$need" "$cv")"
+            [ -z "$miss" ] || dr_deny "this session runs on $who. It may not read the pane ${id:-(an id the guard cannot read)}: a lane marked $miss owns it, or may. An agent on an allowed profile reads it, or the user opens the pane."
+        done < <(printf '%s\n' "$norm" | tr '|;&' '\n\n\n')
+        return 0
+    fi
+    if [ "$kind" = read ]; then
+        # a read tool: each search root (a Grep or Glob with none searches its folder)
+        while IFS= read -r p; do
+            [ -z "$p" ] || dr_guard_root "$p" "$cwd" "$ld" "$cv" "$who"
+        done < <(jq -r 'if (.roots | length) > 0 then .roots[] else "." end' <<<"$c")
+        return 0
+    fi
+    while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+        [[ "$p" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$p" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] ||
+            [[ "$(dr_real "$p")" =~ ${pre}herdr-graph/+protected(/|$) ]] || continue
+        dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
+    done < <(jq -r '.paths[]' <<<"$c")
+}
+
+# call-json cwd ldir: a commit (git commit, git tag) or GitHub text (gh pr|issue|release create, edit,
+# comment, review) from the checkout of a marked lane (its branch) may hold no PII shape: the call's
+# text and each file it names after -F, --file or --body-file are scanned (trailers exempt)
+dr_guard_outbound() {
+    local c="$1" cwd="$2" ld="$3" text br f lane tags hits files="" w prev=""
+    text="$(jq -r '.text' <<<"$c")"
+    [[ "$text" =~ (^|[^A-Za-z0-9_.-])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(commit|tag)($|[[:space:]]) ]] ||
+        [[ "$text" =~ (^|[^A-Za-z0-9_.-])gh[[:space:]]+(pr|issue|release)[[:space:]]+(create|edit|comment|review)($|[[:space:]]) ]] || return 0
+    br="$(git -C "$cwd" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 0
+    lane=""
+    for f in "$ld"/*.yaml; do
+        [ -f "$f" ] || continue
+        [ "$(yq -r '.branch // ""' "$f" 2>/dev/null)" = "$br" ] || continue
+        lane="$(basename "$f" .yaml)"
+        break
+    done
+    [ -n "$lane" ] || return 0
+    tags="$(dr_lane_marked "$ld" "$lane")" || return 0
+    # the files the call reads its text from
+    for w in $(printf '%s' "$text" | tr -d "'\"" | tr '=' ' '); do
+        case "$prev" in -F | --file | --body-file) case "$w" in /*) f="$w" ;; *) f="$cwd/$w" ;; esac; [ -f "$f" ] && files="$files$f"$'\n' ;; esac
+        prev="$w"
+    done
+    hits="$( { printf '%s\n' "$text"; while IFS= read -r f; do [ -z "$f" ] || head -c 65536 "$f"; done <<<"$files"; } | dr_leak_scan | cut -d: -f2- | sed 's/^ *//' | sort -u | paste -sd, -)"
+    [ -z "$hits" ] || dr_deny "PROTECTED TEXT: this checkout is lane $lane, marked $tags. Its commits, pull requests and issues hold no personal data (found: $hits). Write the item id instead."
+}
+
+# path cwd cwd-lane-dir covers who: rule 1 for one path
+dr_guard_path() {
+    local p="$1" cwd="$2" ld="$3" cv="$4" who="$5" rest pd need miss
+    case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+    if [[ "$p" == *herdr-graph/protected* ]]; then
+        pd="${p%%herdr-graph/protected*}herdr-graph" rest="${p#*herdr-graph/protected}"
+    else
+        pd="$ld" rest="/${p#*protected/}"
+    fi
+    [ -d "$pd" ] || pd="$ld"
+    rest="${rest#/}"
+    need="$( [ -n "$pd" ] && dr_protected_need "$pd" "$rest")"
+    miss="$(dr_uncovered "$need" "$cv")"
+    [ -z "$miss" ] || dr_deny "this session runs on $who. It may not use the protected folder of a lane marked $miss ($p). An agent on an allowed profile reads it."
+}
+
 cmd_guard() {
     local client=claude in c kind text tool j covers verdict who p msg r5
     while [ $# -gt 0 ]; do
@@ -1253,6 +1947,14 @@ cmd_guard() {
     kind="$(jq -r '.kind' <<<"$c")"
     [ "$kind" != other ] || exit 0
     text="$(jq -r '.text' <<<"$c")" tool="$(jq -r '.tool' <<<"$c")"
+    # a read tool matters only for rule 1: one whose search roots are not at, inside or above a
+    # protected folder the guard knows passes at once
+    if [ "$kind" = read ]; then
+        local rcwd
+        rcwd="$(jq -r '.cwd // ""' <<<"$c")"
+        [ -d "$rcwd" ] || rcwd="$PWD"
+        dr_read_touches "$c" "$rcwd" || exit 0
+    fi
     # rule 5: no session writes the rule file; setup is the user's, in a terminal. A write tool counts
     # by the paths it writes (the file's name, or a path that resolves to the rule file), never by
     # its text; a shell call counts by its text (also a read that names the file).
@@ -1304,6 +2006,10 @@ cmd_guard() {
     dr_load
     j="$(dr_status_json)" || dr_deny "the guard could not read the data rules."
     covers="$(dr_session_covers "$j")"
+    who="${HERDR_GRAPH_PROFILE:-}"
+    if [ -n "$who" ] && [ "$covers" != "[]" ]; then who="the profile $who"; elif [ -n "$who" ]; then who="no verified profile (it names $who)"; else who="no verified profile"; fi
+    # rules 1 and 2 (phase 6): the protected folder and the panes of a marked lane
+    case "$kind" in read | write | shell) dr_guard_protected "$kind" "$c" "$covers" "$who" ;; esac
     verdict="$(dr_parse_jq -rn --argjson s "$j" --argjson d "$DR_DOC" --argjson b "$BUILTIN_VENDORS" --argjson cv "$covers" --arg kind "$kind" --arg text "$text" --arg tool "$tool" --argjson o "$DR_TAGS" "$DR_MATCH_LIB"'
         table($s; $d; $b) as $t
         | (if $kind == "mcp" then mcphits($t; $tool)
@@ -1314,8 +2020,6 @@ cmd_guard() {
            | "\(.n) data (\(. as $x | [$o[] | select(. as $g | $x.need | index($g))] | if length == 1 then .[0] elif length == 2 then "\(.[0]) and \(.[1])" else "\(.[:-1] | join(", ")) and \(.[-1])" end))"]
         | join("; ")' 2>/dev/null)" || dr_deny "the guard could not check this call against the data rules."
     [ -n "$verdict" ] || exit 0
-    who="${HERDR_GRAPH_PROFILE:-}"
-    if [ -n "$who" ] && [ "$covers" != "[]" ]; then who="the profile $who"; elif [ -n "$who" ]; then who="no verified profile (it names $who)"; else who="no verified profile"; fi
     case "$DR_STATE" in
         missing | unconfirmed)
             dr_deny "this session runs on $who. It may not reach $verdict. The data rules of this computer are not set (state $DR_STATE), so every built-in vendor counts as marked. Set the data rules first: /herdr-graph-engineering:data-rules" ;;
@@ -1478,7 +2182,10 @@ dr_verify_check() {
             case "$out" in
                 *"Not logged in"*) printf 'MISMATCH\tcodex is not logged in\n' ;;
                 *"Logged in"*) printf 'VERIFIED\tcodex is logged in\n' ;;
-                *) printf 'UNKNOWN\tcodex login status gave no answer\n' ;;
+                # codex-cli 0.173 and later: "API key configured - <masked key>" for an API-key login
+                *"API key configured"*) printf 'VERIFIED\tcodex has an API key configured\n' ;;
+                '') printf 'UNKNOWN\tcodex login status gave no answer\n' ;;
+                *) printf 'UNKNOWN\tcodex login status gave an answer this check does not know\n' ;;
             esac ;;
         opencode-provider)
             prov="$(jq -r '.verify.provider // ""' <<<"$e")"
@@ -1568,5 +2275,12 @@ case "${1:-}" in
     profiles) shift; cmd_profiles "$@" ;;
     check) shift; cmd_check "$@" ;;
     hash) shift; cmd_hash "$@" ;;
+    keep) shift; cmd_keep "$@" ;;
+    sanitize) shift; cmd_sanitize "$@" ;;
+    scrub) shift; cmd_scrub "$@" ;;
+    leak-check) shift; cmd_leak_check "$@" ;;
+    strict-check) shift; cmd_strict_check "$@" ;;
+    purge) shift; cmd_purge "$@" ;;
+    new-lane) shift; cmd_new_lane "$@" ;;
     *) usage "$USAGE" ;;
 esac
