@@ -39,6 +39,9 @@ if ! [[ "$name" =~ ^graph(-[0-9]+)?$ ]]; then
     hx agent rename "$HERDR_PANE_ID" "$name" >/dev/null 2>&1 || die "NOT STARTED: could not name this agent $name" 1
 fi
 session="${session:-$name}"
+# orchestrator: strict (data rules, phase 6): a blind chat does not start while a lane of this
+# repository is marked (data-rules.sh strict-check)
+out="$(bash "$HERE/data-rules.sh" strict-check --repo "$(pwd)" 2>&1)" || die "NOT STARTED: ${out:-the strict check of the data rules failed}" 6
 set_key() { bash "$HERE/session.sh" set --session "$session" --key "$1" --value "$2" >/dev/null || die "could not write the session" 1; }
 set_key pane "$HERDR_PANE_ID"
 set_key orchestrator "$name"

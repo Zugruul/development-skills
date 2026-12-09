@@ -187,6 +187,9 @@ verdict() {
     if [ -n "$why" ] && [ -z "$(jq -r .production_ok <<<"$s")" ]; then printf 'REFUSED %s: it needs the user'"'"'s words (production_ok)' "$why"; return 6; fi
     # the data rules: before setup, no read of an outside system (src/probe.sh probe_reach)
     case "$r" in cmd:*) out="$(probe_reach "$r")" || { printf '%s' "$out"; return 6; } ;; esac
+    # the data rules, phase 5: a read that reaches a marked system marks the lane before it runs; a feeder
+    # is bash, with no model, so it needs no profile (its pushes are protected or released: monitor.sh push)
+    case "$r" in cmd:*) PROBE_NO_PROFILE=1 probe_mark "$r" "$mon/$(jq -r .stream <<<"$s")" "$mon" "$repo" || { printf '%s' "$PROBE_MARK_WHY"; return 6; } ;; esac
     case "$r" in
         cmd:*)
             out="$(probe_guard "$arg" "$repo")"
@@ -420,7 +423,7 @@ do_run() {
     after="$(jq -r '.after // ""' <<<"$s")" cur=null
     [ -z "$after" ] || cur="$(cursor_load "$after")"
     kind="${r%%:*}" arg="$(printf '%s' "${r#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    local push=(bash "$HERE/monitor.sh" push --repo "$repo" --monitor "$mon" --stream "$sid")
+    local push=(bash "$HERE/monitor.sh" push --repo "$repo" --monitor "$mon" --stream "$sid" --from-read "$r")
     local v
     for v in kind title unit; do
         [ -z "$(jq -r ".$v" <<<"$s")" ] || push+=("--$v" "$(jq -r ".$v" <<<"$s")")

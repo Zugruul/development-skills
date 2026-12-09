@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.114.1 — 2026-12-09
+
+- fix(herdr-graph-engineering): no engine tick from an old herdr copy after an update (#891) (`0110cb73`)
+
+### v0.114.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): data restrictions phases 4 to 6 (#888) (`e4df656b`)
+
 ### v0.113.0 — 2026-12-09
 
 - feat(herdr-graph-engineering): per-lane view files and the session JSON mirror (#890) (`2d6607fd`)
@@ -1149,6 +1157,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.10.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): data restrictions phases 4 to 6 (#888) (`e4df656b`)
 
 ### v0.9.2 — 2026-12-08
 
