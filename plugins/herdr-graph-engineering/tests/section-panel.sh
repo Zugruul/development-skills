@@ -444,14 +444,11 @@ for P_ORDER in hook-first startup-first; do
 done
 rm -f "${P_HS:?}/panels"
 pst "$P_ORCH"
-export HERDR_GRAPH_DIAG_XTRACE="$P_TMP/xtrace" # DIAG
 (unset HERDR_PLUGIN_STATE_DIR; XDG_STATE_HOME="$P_XS" pg panel-action restore >/dev/null 2>&1) &
 P_PID1=$!
 (XDG_STATE_HOME="$P_XS" HERDR_PLUGIN_STATE_DIR="$P_HS" pg panel-action restore >/dev/null 2>&1) &
 P_PID2=$!
 wait "$P_PID1" "$P_PID2"
-unset HERDR_GRAPH_DIAG_XTRACE # DIAG
-[ "$(sj ".opened | length")" = 1 ] || { echo "DIAG panel xtrace:"; grep -aE "mkdir|kill|lock_|proc_ident|find|rm -rf|read -r|cat |panels|open_panel|hx |jq -r" "$P_TMP/xtrace" | cut -c1-220 | head -200 | sed "s/^/DIAG /"; } # DIAG
 check "restore race, both restores at once: one panel" "1" "$(sj '.opened | length')"
 # on a failure, what each open was and what the panels file held
 [ "$(sj ".opened | length")" = 1 ] || { jq -c .opened "$P_TMP/state.json"; cat "$P_HS/panels" 2>/dev/null; } | sed "s/^/     /"
