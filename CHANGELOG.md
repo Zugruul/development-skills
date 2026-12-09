@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.117.1 — 2026-12-09
+
+- fix(herdr-graph-engineering): lane-agent mark on restored and reopened agents, never on engine processes (#903) (`40f3cf30`)
+
+### v0.117.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): control and standup top tabs in the graph panel (#902) (`cefb8b0e`)
+
 ### v0.116.1 — 2026-12-09
 
 - fix(herdr-graph-engineering): opencode Bedrock check uses the AWS profile of opencode's config (#904) (`edfba9a3`)
