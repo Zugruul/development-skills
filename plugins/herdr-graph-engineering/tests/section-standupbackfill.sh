@@ -42,7 +42,7 @@ check_eq "the entries, oldest first, ids in that order" \
     '[[1,"started","2026-11-01T09:00:00Z"],[2,"blocker","2026-11-01T11:00:00Z"],[3,"blocker","2026-11-01T12:00:00Z"],[4,"blocker","2026-11-01T13:00:00Z"],[5,"in_review","2026-11-02T09:00:00Z"],[6,"in_review","2026-11-03T08:00:00Z"],[7,"done","2026-11-04T09:00:00Z"]]' \
     "$(bfl old '[.standup.entries[] | [.id, .type, .at]] | .[0:7]')"
 check_eq "every entry by the engine, marked backfilled" "true" "$(bfl old '[.standup.entries[] | .by == "engine" and .backfilled == true] | all')"
-check "started: names the PR" "PR #5 opened: rate limit" "$(bfl old '.standup.entries[0].text')"
+check_eq "started: the PR title, the PR as its ref" '["rate limit","https://github.com/o/r/pull/5"]' "$(bfl old '[.standup.entries[0].text, .standup.entries[0].ref]')"
 check "blocker: the history line as recorded" "impl blocked - waits for the api key" "$(bfl old '.standup.entries[1].text')"
 check "blocker: the question's node and title" "impl blocked: which name" "$(bfl old '.standup.entries[2].text')"
 check "blocker: the pause and what it waits for" "paused until fix-main: main is red" "$(bfl old '.standup.entries[3].text')"
@@ -63,7 +63,7 @@ bfnew nopr "tidy the docs" '{"state": "reviewing", "history": [
     "2026-11-05T10:00:00Z state working -> reviewing: current node review"]}'
 bf standup backfill --lane nopr >/dev/null
 check_eq "started and in_review, no done" '["started","in_review"]' "$(bfl nopr '[.standup.entries[].type]')"
-check "started: the idea" "work started: tidy the docs" "$(bfl nopr '.standup.entries[0].text')"
+check_eq "started: the idea" '"tidy the docs"' "$(bfl nopr '.standup.entries[0].text')"
 check_eq "no ref without a PR" '[null,null]' "$(bfl nopr '[.standup.entries[].ref]')"
 check_eq "the open review period is the engine's: it adds no second one" "true" "$(bfl nopr '.standup.auto.review')"
 
@@ -73,9 +73,33 @@ bfnew ci "fix the flake" '{"state": "working", "history": ["2026-11-06T09:00:00Z
     "checks": [{"name": "lint", "status": "COMPLETED", "conclusion": "FAILURE", "completedAt": "2026-11-06T10:00:00Z"},
                {"name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS", "completedAt": "2026-11-06T10:01:00Z"}]}}}'
 bf standup backfill --lane ci >/dev/null
-check "blocker: the failed check, its PR and head" "CI check failed: lint (PR #6, head abc1234)" "$(bfl ci '[.standup.entries[] | select(.type == "blocker")][0].text')"
+check_eq "blocker: how many checks fail, no names, no head" '"CI failing on 1 check"' "$(bfl ci '[.standup.entries[] | select(.type == "blocker")][0].text')"
+check_eq "blocker: the PR is its ref" '"https://github.com/o/r/pull/6"' "$(bfl ci '[.standup.entries[] | select(.type == "blocker")][0].ref')"
 check_eq "blocker: at the check's time" '"2026-11-06T10:00:00Z"' "$(bfl ci '[.standup.entries[] | select(.type == "blocker")][0].at')"
 check_eq "keyed as the engine keys it" "true" "$(bfl ci '.standup.auto.keys | index("ci:abc1234def") != null')"
+
+echo "== backfill: a lane still queued has not started =="
+bfnew waiting "start later" '{"state": "queued", "history": ["2026-11-10T09:00:00Z lane created from pattern pair (plugin)"]}'
+bf standup backfill --lane waiting >/dev/null
+check_eq "a queued lane gets no started entry" "0" "$(bfl waiting '[(.standup.entries // [])[] | select(.type == "started")] | length')"
+bfnew wasq "started late" '{"state": "working", "history": ["2026-11-10T09:00:00Z lane created from pattern pair (plugin)",
+    "2026-11-11T09:00:00Z state queued -> working: started (slot)"]}'
+bf standup backfill --lane wasq >/dev/null
+check_eq "a lane that left the queue: started when it left" '"2026-11-11T09:00:00Z"' "$(bfl wasq '[.standup.entries[] | select(.type == "started")][0].at')"
+
+echo "== backfill: one short line, no local path =="
+bfnew longidea "Add the standup timeline to the panel and the engine. Then also the skill, and every doc that names it, and the roles that write it, and more words until it is long. Full brief (read it first): /home/someone/work/briefs/longidea.md" '{
+  "state": "working", "history": ["2026-11-12T09:00:00Z lane created from pattern pair (plugin)",
+    "2026-11-12T10:00:00Z impl blocked - see /home/someone/work/reports/impl.md for the log"],
+  "questions": [{"id": 1, "node": "impl", "text": "Which of the two options in /tmp/x/plan.md do we take, the long one or the short one, given the extra cost of it all?", "at": "2026-11-12T11:00:00Z"}],
+  "facts": {"pr": {"number": 9, "url": "https://github.com/o/r/pull/9", "state": "OPEN", "headRefOid": "f00d",
+    "checks": [{"name": "a", "conclusion": "FAILURE"}, {"name": "b", "conclusion": "FAILURE"}, {"name": "c", "conclusion": "TIMED_OUT"}]}}}'
+bf standup backfill --lane longidea >/dev/null
+check_eq "started: the first sentence of the idea (no PR title)" '"Add the standup timeline to the panel and the engine."' "$(bfl longidea '[.standup.entries[] | select(.type == "started")][0].text')"
+check_eq "no engine entry holds an absolute path" "[]" "$(bfl longidea '[.standup.entries[] | select(.text | test("(^|[^A-Za-z0-9])/[A-Za-z0-9._-]+/"))]')"
+check_eq "no engine entry points to a brief" "[]" "$(bfl longidea '[.standup.entries[] | select(.text | test("Full brief"; "i"))]')"
+check_eq "every engine entry is one short line (at most 120 characters)" "[]" "$(bfl longidea '[.standup.entries[] | select((.text | length) > 120 or (.text | test("\n")))]')"
+check_eq "blocker: CI failing on 3 checks" '"CI failing on 3 checks"' "$(bfl longidea '[.standup.entries[] | select(.type == "blocker" and (.text | startswith("CI")))][0].text')"
 
 echo "== backfill: beside entries the timeline already has =="
 bfnew mixed "add the tab" '{"state": "working", "history": [

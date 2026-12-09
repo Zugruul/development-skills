@@ -106,7 +106,8 @@ check_eq "started: not before work starts" "0" "$(sul e '(.standup.entries // []
 su lane node --repo "$SU_REPO" --lane e --node impl --status running --agent claude-e >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 check_eq "started: once the lane starts work" "started" "$(sul e '[.standup.entries[] | select(.by == "engine")][0].type')"
-check "started: the text the engine has" "ship the timeline" "$(sul e '.standup.entries[0].text')"
+check_eq "started: the first sentence of the idea, as one short line" '"ship the timeline"' "$(sul e '.standup.entries[0].text')"
+check_eq "engine entries hold no absolute path and stay short" "[]" "$(suj e '[.standup.entries[] | select(.by == "engine") | select((.text | length) > 120 or (.text | test("(^|[^A-Za-z0-9])/[A-Za-z0-9._-]+/")))]')"
 su lane set --repo "$SU_REPO" --lane e --key pr --value "$SU_PR" >/dev/null 2>&1
 sugh "{\"$SU_PR\": $(supr 7 feat/e OPEN)}"
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
@@ -148,7 +149,7 @@ out="$(suauto r "CI check failed: lint (PR #3, head abc1234)")"
 check "ci: a failed check is a blocker" "STANDUP r blocker" "$out"
 suauto r "CI check failed: lint (PR #3, head abc1234)" >/dev/null
 check_eq "ci: once for the same failure" "1" "$(sul r '[.standup.entries[] | select(.type == "blocker")] | length')"
-check "ci: the text the engine has" "CI check failed: lint" "$(sul r '[.standup.entries[] | select(.type == "blocker")][0].text')"
+check_eq "ci: a short line, how many checks fail" '"CI failing on 1 check"' "$(sul r '[.standup.entries[] | select(.type == "blocker")][0].text')"
 check_eq "auto: a re-run with nothing new writes nothing" "" "$(suauto r)"
 
 echo "== standup: history noise never enters the timeline =="
