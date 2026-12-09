@@ -197,5 +197,19 @@ check "skill: prints through lane.sh standup show" "lane.sh\" standup show" "$(c
 check "skill: read-only, never the marker" "writes nothing" "$(cat "$SU_SKILL" 2>/dev/null)"
 check_absent "skill: never marks" "standup mark" "$(cat "$SU_SKILL" 2>/dev/null)"
 
+echo "== standup: who writes what, in the docs =="
+for r in implementer fast-implementer hotfix-implementer atomic-implementer; do
+    t="$(cat "$PLUGIN/roles/$r.md")"
+    check "$r: records main once, in words" "--type main" "$t"
+    check "$r: a review entry names the human reviewer" "--reviewer" "$t"
+    check "$r: a bot or agent reviewer gets no review entry" "is not a human reviewer" "$t"
+    check "$r: the In progress line" "standup progress" "$t"
+    check_absent "$r: never the marker" "standup mark" "$t"
+done
+check "orchestrate: scope beside note --goal" "--type scope --by orchestrator" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "README: the standup skill" "/herdr-graph-engineering:standup" "$(cat "$PLUGIN/README.md")"
+check "README: OpenCode's name for it" "herdr-graph-engineering-standup" "$(cat "$PLUGIN/README.md")"
+check "panel README: tab 6 and its click" "lane.sh standup mark --lane L --id E" "$(cat "$PLUGIN/panel/README.md")"
+
 [ -n "$SU_TMP" ] && [ -d "$SU_TMP" ] && rm -rf "${SU_TMP:?}"
 unset -f su sul suj supr sugh sunew suauto suv
