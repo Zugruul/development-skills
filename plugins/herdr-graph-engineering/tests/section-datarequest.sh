@@ -387,6 +387,22 @@ ve="$(jq -c '.[] | select(.lane == "e5")' "$R_DIR/view.json" 2>/dev/null)"
 check_eq "view: the request (id, node, source, state)" '[{"id":"e5-dr1","node":"impl","source":"clickup","state":"asked"}]' "$(jq -c '.data_requests' <<<"$ve")"
 check "view: the lane waits for data" "waits for data e5-dr1" "$(jq -r '.next_step.waits_for // ""' <<<"$ve")"
 check_absent "view: no what or why of the request" "task 86c1x2" "$(jq -c '.data_requests' <<<"$ve")"
+check_eq "view: the recorded NEED DATA ask is no live ask too (one NEEDS YOU item)" "0" "$(jq '[.asks[] | select(.text | startswith("NEED DATA:"))] | length' <<<"$ve")"
+check_absent "view: nor in the lane's question line" "NEED DATA" "$(jq -r '.question' <<<"$ve")"
+# a standing rule allows with no question: the node keeps running and its screen still holds the ask
+re data-rules allow-fetch --lane s1 --source clickup --words "always fetch clickup for s1" >/dev/null 2>&1
+rlane s1
+re data-rules request --repo "$R_REPO" --lane s1 --node impl --line "NEED DATA: clickup | task 86c1x2: status | the bug" >/dev/null 2>&1
+rst "$(jq -n '{agents: {"claude-s1-impl": {name: "claude-s1-impl", pane_id: "w-s1:p1", tab_id: "w-s1:t1", workspace_id: "w-s1", agent: "claude", agent_status: "idle", state_change_seq: 2,
+    screen: "❯ do the task\n⏺ NEED DATA: clickup | task 86c1x2: status | the bug\n\n  NODE impl RESULT: question\n\n❯ "}}}')"
+mkdir -p "$R_DIR/claims/s1"
+jq -cn --arg r "$(rl s1 '.nodes.impl.run')" '{kind: "result", result: "question", ref: "", ask: "NEED DATA: clickup | task 86c1x2: status | the bug",
+    name: "", line: "NODE impl RESULT: question", source: "stop-hook", run: $r, at: "2026-12-09T00:00:00Z"}' >"$R_DIR/claims/s1/impl.json"
+re engine tick --repo "$R_REPO" --lane s1 --no-gh >/dev/null 2>&1
+ve="$(jq -c '.[] | select(.lane == "s1")' "$R_DIR/view.json" 2>/dev/null)"
+check_eq "view: a standing-rule request is no live ask either" "0" "$(jq '[.asks[] | select(.text | startswith("NEED DATA:"))] | length' <<<"$ve")"
+check_absent "view: and its lane needs nothing from the user" "NEED DATA" "$(jq -r '.question' <<<"$ve")"
+check "view: the standing-rule lane waits for data" "waits for data s1-dr1" "$(jq -r '.next_step.waits_for // ""' <<<"$ve")"
 check_eq "view: the entry matches the contract (lane)" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def lane -f "$PLUGIN/tests/view-schema.jq" <<<"$ve" 2>&1)"
 check_rc "view: the schema names data_requests" 0 "$(jq -e '."$defs".lane.properties.data_requests' "$PLUGIN/references/view.schema.json" >/dev/null 2>&1; echo $?)"
 check "view: the contract names data_requests" "data_requests" "$(cat "$PLUGIN/references/view-contract.md")"
