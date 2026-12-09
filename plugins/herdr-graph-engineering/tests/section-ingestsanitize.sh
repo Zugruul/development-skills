@@ -74,6 +74,8 @@ echo "-- protected: a ClickUp item is sanitized before the buffer"
 is_rules
 printf '%s\n%s\n' "$IS_ITEM" "$IS_REFUSED" >"$IS_FIX/items-team.jsonl"
 out="$(isx ingest new --repo "$IS_REPO" --source clickup --instance team --scope "list 901" --command "$IS_CMD" --gate "true" --lane ing-team)"
+# a stub command is not the built-in clickup adapter, so it says what it reads (rules in "a built-in source")
+isx data-rules declare --source ing-team --reads clickup --cmd "$IS_CMD" --words "it reads clickup" >/dev/null
 check "protected: the ingest lane is made" "INGEST ing-team clickup/team" "$out"
 out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-team)"
 check "protected: the fetch buffers both items" "FETCHED ing-team 2 new" "$out"
@@ -100,6 +102,7 @@ check_rc "refused: start exits 6" 6 "$rc"
 echo "-- refused items do not block feeding, and the orchestrator is told: ids and count only"
 for i in 1 2; do jq -c --arg i "86r00$i" '.id = $i | .qualified_id = "clickup:902:\($i)"' <<<"$IS_REFUSED"; done >"$IS_FIX/items-rf.jsonl"
 isx ingest new --repo "$IS_REPO" --source clickup --instance rf --command "$IS_CMD" --gate "true" --lane ing-rf --set buffer-size=2 --set refill-below=1 >/dev/null
+isx data-rules declare --source ing-rf --reads clickup --cmd "$IS_CMD" --words "it reads clickup" >/dev/null
 out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-rf)"
 check "refused: the fetch says how many it refused" "2 refused" "$out"
 st="$(cat "$IS_ING/clickup/rf/status.json")"
@@ -120,6 +123,7 @@ isx ingest stop --repo "$IS_REPO" --lane ing-rf >/dev/null
 echo "-- null labels: the fed lane's brief is never empty"
 printf '%s\n' '{"id":"86n001","qualified_id":"clickup:903:86n001","title":"Fix the export button","body":null,"labels":null,"priority":3,"state":"open"}' >"$IS_FIX/items-nl.jsonl"
 isx ingest new --repo "$IS_REPO" --source clickup --instance nl --command "$IS_CMD" --gate "true" --lane ing-nl >/dev/null
+isx data-rules declare --source ing-nl --reads clickup --cmd "$IS_CMD" --words "it reads clickup" >/dev/null
 isx ingest fetch --repo "$IS_REPO" --lane ing-nl >/dev/null
 out="$(isx ingest start --repo "$IS_REPO" --lane ing-nl --item clickup:903:86n001)"
 check "null labels: the item starts" "STARTED ing-nl" "$out"
@@ -241,6 +245,38 @@ out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-hd)"
 check "a command source of a marked vendor fetches" "FETCHED ing-hd 1 new" "$out"
 check "it is sanitized as the vendor it reads" '"sanitized": true' "$(cat "$IS_ING"/tickets/hd/buffer/*.json)"
 is_leaks "a command source of a marked vendor"
+
+echo "-- a built-in source runs only its own adapter; any other command is a command source"
+IS_GH='{"id":"#7","qualified_id":"github:example-org/shop#7","title":"Fix the export","url":"https://github.com/example-org/shop/issues/7"}'
+printf '%s\n' "$IS_GH" >"$IS_FIX/items-gh.jsonl"
+isx ingest new --repo "$IS_REPO" --source github --instance gh --scope "example-org/shop" --command "$IS_CMD" --gate "true" --lane ing-gh >/dev/null
+check_eq "a github lane with a command of its own keeps the github preset" "plugin-ingest-github-issues" "$(yq -r '.preset' "$IS_ING/github/gh/lane.yaml")"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-gh)"; rc=$?
+check "a built-in source with another command is refused undeclared" "UNDECLARED SOURCE ing-gh" "$out"
+check_rc "that fetch exits 6" 6 "$rc"
+out="$(istick --lane ing-gh)"
+check "its tick waits for the declaration" "WAIT ing-gh UNDECLARED SOURCE" "$out"
+check_eq "that lane buffers nothing" "0" "$(find "$IS_ING/github/gh/buffer" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
+isx data-rules declare --source ing-gh --reads none --cmd "$IS_CMD" --words "it reads github only" >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-gh)"
+check "declared, it fetches" "FETCHED ing-gh 1 new" "$out"
+isx ingest new --repo "$IS_REPO" --source clickup --instance cu2 --command "$IS_CMD" --gate "true" --lane ing-cu2 >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-cu2)"; rc=$?
+check "a marked built-in source with another command is refused undeclared too" "UNDECLARED SOURCE ing-cu2" "$out"
+check_rc "that one exits 6 too" 6 "$rc"
+# the built-in github adapter, as monitors-extended renders it, against a stub gh with an invented issue
+IS_GHCMD="$(yq -r '.command' "$PLUGIN/../monitors-extended/ingest-presets/plugin-ingest-github-issues.yaml")"
+printf '#!/bin/sh\nprintf %s\n' "'[{\"number\":8,\"title\":\"Speed up the build\",\"url\":\"https://github.com/example-org/shop/issues/8\",\"body\":\"\",\"labels\":[],\"updatedAt\":\"2026-12-01T00:00:00Z\"}]'" >"$IS_BIN/gh"; chmod +x "$IS_BIN/gh"
+isx ingest new --repo "$IS_REPO" --source github --instance ghb --scope "example-org/shop" --command "$IS_GHCMD" --gate "true" --lane ing-ghb >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-ghb)"
+check "the built-in adapter of a built-in source needs no declaration" "FETCHED ing-ghb 1 new" "$out"
+cp "$IS_ING/github/ghb/lane.yaml" "$IS_TMP/ghb.yaml"
+C="$IS_GHCMD
+curl -s https://helpdesk.example.com/export" yq -i '.command = strenv(C)' "$IS_ING/github/ghb/lane.yaml"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-ghb)"; rc=$?
+check "the built-in adapter with a line added is a command source" "UNDECLARED SOURCE ing-ghb" "$out"
+check_rc "the edited adapter exits 6" 6 "$rc"
+rm -f "${IS_BIN:?}/gh"
 
 echo "-- new-lane: the task text from stdin, sanitized"
 out="$(printf 'Fix the export for Mrs. Jane Roewen\nShe wrote from jane.roewen@example.org, record 44719023.\n' | isx data-rules new-lane --repo "$IS_REPO" --lane fix-export --pattern pair --gate "true")"; rc=$?
