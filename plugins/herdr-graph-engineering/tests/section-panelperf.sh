@@ -61,7 +61,7 @@ for _ in $(seq 1 600); do [ "$(grep -c '^tick --act' "$PF_TMP/engine.log")" -ge 
 check "the loop runs a tick for the request within its 5 s step" "2" "$(grep -c '^tick --act' "$PF_TMP/engine.log")"
 check "and removes the request" "absent" "$([ -e "$REQ" ] && echo present || echo absent)"
 lp="$(cat "$XDG_STATE_HOME/herdr-graph/loop.pid" 2>/dev/null)"
-{ [ -z "$lp" ] || { kill "$lp"; pkill -P "$lp"; }; sleep 0.2; } >/dev/null 2>&1
+{ [ -z "$lp" ] || kill9_tree "$lp"; sleep 0.2; } >/dev/null 2>&1
 rm -rf "$PF_DIR/.tick"
 
 echo "== panelperf: the panel's background path runs no tick; drift.sh reads the view once =="
