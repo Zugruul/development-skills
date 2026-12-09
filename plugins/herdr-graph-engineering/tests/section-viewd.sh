@@ -19,7 +19,8 @@ printf '{"agents":{},"workspaces":[{"workspace_id":"w1","worktree":{"repo_root":
 VWD="$(git -C "$VWR" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
 VDD="$VWD/view.d"
 # vw_inodes: "file inode" of each lane file in view.d (a rename gives a new inode, so a rewrite shows)
-vw_inodes() { (cd "$VDD" 2>/dev/null && ls -i ./*.json 2>/dev/null | awk '{print $2, $1}' | sort); }
+# shellcheck disable=SC2012  # the lane files are slugs: ls -i gives "inode file" on GNU and BSD alike
+vw_inodes() { (cd "$VDD" 2>/dev/null && ls -i ./*.json 2>/dev/null | awk '$2 != "./index.json" {print $2, $1}' | sort); }
 # vw_mismatch: each lane of view.json whose view.d file (by index.json) is missing or differs, and each
 # index entry with no lane in view.json; no output when they agree
 vw_mismatch() {
@@ -54,7 +55,7 @@ check_eq "the lane named index does not replace index.json" "index object" \
     "$(jq -r '.lanes[] | select(.lane == "index") | .file' "$VDD/index.json" | xargs -I{} jq -r .lane "$VDD/{}" 2>&1) $(jq -r type "$VDD/index.json" 2>&1)"
 check_eq "one lane file per lane, nothing else" "6" "$(find "$VDD" -mindepth 1 | wc -l | tr -d ' ')"
 seq1="$(cat "$VWD/view.seq" 2>&1)"
-check_eq "view.seq is a number" "yes" "$(case "$seq1" in '' | *[!0-9]*) echo "no: $seq1" ;; *) echo yes ;; esac)"
+check_eq "view.seq is a number" "yes" "$(case "$seq1" in ('' | *[!0-9]*) echo "no: $seq1" ;; (*) echo yes ;; esac)"
 check_eq "index.json names the same seq" "$seq1" "$(jq -r .seq "$VDD/index.json" 2>&1)"
 
 echo "== viewd: a second tick with no lane change writes no lane file =="
@@ -64,7 +65,7 @@ touch "$VW_TMP/mark"
 sleep 1
 vw engine tick --repo "$VWR" >/dev/null 2>&1
 check_eq "no lane file is written again (same inodes)" "$ino1" "$(vw_inodes)"
-check_eq "no file in view.d is newer than before the tick" "" "$(find "$VDD" -newer "$VW_TMP/mark" 2>&1)"
+check_eq "no file in view.d is newer than before the tick" "" "$(find "$VDD" -mindepth 1 -type f -newer "$VW_TMP/mark" 2>&1)"
 check_eq "index.json is not written again" "$idx1" "$(ls -i "$VDD/index.json" 2>&1)"
 check_eq "view.seq is not raised" "$(jq -r .seq "$VDD/index.json")" "$(cat "$VWD/view.seq" 2>&1)"
 check_eq "and view.json still equals the files" "" "$(vw_mismatch)"
@@ -75,7 +76,7 @@ vw engine pause --lane live-one --repo "$VWR" --text "hold it" >/dev/null 2>&1
 vw engine tick --repo "$VWR" >/dev/null 2>&1
 lf="$(jq -r '.lanes[] | select(.lane == "live-one") | .file' "$VDD/index.json")"
 check_eq "only the changed lane's file is new" "$lf" \
-    "$(join -v2 <(printf '%s\n' "$ino1") <(vw_inodes) | awk '{print $1}' | sed 's|^\./||')"
+    "$(comm -13 <(printf '%s\n' "$ino1") <(vw_inodes) | awk '{print $1}' | sed 's|^\./||')"
 check_eq "the file has the change" "true" "$(jq -r '.paused != null and .paused != false' "$VDD/$lf" 2>&1)"
 check_eq "view.seq is raised" "yes" "$([ "$(cat "$VWD/view.seq")" -gt "$seq2" ] && echo yes || echo no)"
 check_eq "every lane in view.json equals its view.d file" "" "$(vw_mismatch)"
