@@ -70,7 +70,7 @@ if [ -n "$pane" ]; then
     pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out")"
     [ -n "$pane" ] || die "NOT REOPENED: herdr gave no pane for the new tab in workspace $pws"
 else
-    [ "${#closed[@]}" -eq 0 ] || die "NOT REOPENED: lane $lane is closed and owns no workspace: pass --pane P (herdr agent start $name --kind $kind --pane P -- ${args[*]})" 6
+    [ "${#closed[@]}" -eq 0 ] || die "NOT REOPENED: lane $lane is closed and owns no workspace: pass --pane P (reopen.sh opens a new tab with the lane-agent mark in the workspace of P)" 6
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
     [ -n "$ws" ] || die "NOT REOPENED: lane $lane owns no workspace: pass --pane P" 6
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree")][-1].path // ""' <<<"$lj")"

@@ -112,9 +112,9 @@
 #       A node whose needs have not all passed (done) is refused, naming each open need and its state
 #       (NOT STARTED: <lane> <node> needs plan (waiting), ...; exit 6), unless --force.
 #       An agent of the node's name that the lane does not own is first recorded as the lane's, then
-#       adopted (DID <lane> adopted ...) when its cwd is the lane checkout and its kind the node's,
-#       else disposed of (dispose.sh --superseded: never a working or blocked one, that is a WAIT)
-#       and a fresh one starts. A node that runs again after a retry gets a "## Findings" section
+#       disposed of, never adopted: its pane has no lane-agent mark (references/data-rules.md).
+#       dispose.sh --superseded never disposes of a working or blocked one (that is a WAIT); then
+#       a fresh one starts. A node that runs again after a retry gets a "## Findings" section
 #       naming the file of the node that asked for changes.
 #       Each tick also, for an open lane that is not paused: while the gates setting is off
 #       for the lane (session.sh setting gates), a ready gate is recorded skipped by the setting, never
@@ -3045,7 +3045,7 @@ start_node() {
         live="$(jq -r --arg c "$co" --arg w "$ws" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | [(.result.agents // .agents // [])[]?
             | select(if $c != "" then ((.cwd // "") == $c) or ((.cwd // "") | startswith($c + "/")) else ((.pane_id // "") | startswith($w + ":")) end)
             | select(.name as $a | .pane_id as $p | any(($l.owned // [])[]; .kind == "agent" and .name == $a and ((.pane // "") == "" or .pane == $p) and .status == "owned") | not)
-            # an agent with this node'"'"'s engine name (kind-lane-node) is adopted or replaced below
+            # an agent with this node'"'"'s engine name (kind-lane-node) is replaced below
             | select(.name | IN($en[]) | not)][0] // empty | "\(.name), pane \(.pane_id)"' --argjson en "$enames" <<<"$agents")"
         [ -z "$live" ] || { release_claim "an agent not started by the engine works in the checkout ($live)"; printf 'WAIT %s an agent not started by the engine works in the checkout (%s)\n' "$n" "$live"; return 0; }
     fi
@@ -3117,9 +3117,10 @@ start_node() {
         [ -z "$trpane" ] || mine="$trpane"
     fi
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
-    # recorded as the lane's (lane.sh own), then adopted when it works in the lane checkout (else in
-    # the lane's workspace) and is of the kind the node wants; else disposed of by the prune rules
-    # (dispose.sh --superseded: never a working or blocked one) and a fresh one starts
+    # recorded as the lane's (lane.sh own), then disposed of by the prune rules (dispose.sh
+    # --superseded: never a working or blocked one) and a fresh one starts. It is never adopted: its
+    # pane has no lane-agent mark. The pane of the node's own agent at its trust dialog (.trust, above)
+    # is one engine.sh start made, with the mark.
     local fname fpane fcwd fkind fent
     if [ -z "$mine" ]; then
         # this node's engine name of any kind (kind-lane-node), not owned by the lane: the second-writer
@@ -3133,12 +3134,11 @@ start_node() {
             fent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$fname" | awk '/^ENTRY/ {print $2}')"
             lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$fent" --id "$fname" --pane "$fpane" >/dev/null
             settle_half "$fname" "$fent"
-            if [ "$fname" = "$name" ] && [ "$fkind" = "$kind" ] && { { [ -n "$co" ] && { [ "$fcwd" = "$co" ] || [ "${fcwd#"$co"/}" != "$fcwd" ]; }; } ||
-                { [ -z "$co" ] && [ "${fpane#"$ws":}" != "$fpane" ]; }; }; then
-                printf 'DID %s adopted %s (pane %s): it works in the lane checkout and is of kind %s\n' "$n" "$name" "$fpane" "$kind"
-                mine="$fpane"
-            elif out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --superseded --entry "$fent" 2>&1)"; then
-                printf 'DID %s disposed of %s (pane %s): not the lane'"'"'s (cwd %s, kind %s); a fresh one starts\n' "$n" "$fname" "$fpane" "${fcwd:-unknown}" "${fkind:-unknown}"
+            # never adopted, also in the lane checkout: its pane was not made with the lane-agent mark
+            # (HERDR_GRAPH_LANE_AGENT), and a running process cannot get it, so the data guard would not
+            # see it as a lane agent. A fresh one starts in a tab made with the mark.
+            if out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --superseded --entry "$fent" 2>&1)"; then
+                printf 'DID %s disposed of %s (pane %s): not started by the lane, so it has no lane-agent mark (cwd %s, kind %s); a fresh one starts\n' "$n" "$fname" "$fpane" "${fcwd:-unknown}" "${fkind:-unknown}"
             else
                 release_claim
                 printf 'WAIT %s %s (pane %s) is not the lane'"'"'s (cwd %s, kind %s) and is not disposed of yet: %s; next: the next tick\n' "$n" "$fname" "$fpane" "${fcwd:-unknown}" "${fkind:-unknown}" "$(head -1 <<<"$out")"
@@ -3429,7 +3429,7 @@ start_ready() {
                 else printf 'DO %s ask %s: posting waits for the user under AFK (tier 3); on a yes engine.sh start --lane %s --node %s\n' "$n" "$node" "$n" "$node"; fi
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
-            # the old "does not own" refusals are no longer final: start_node adopts, replaces or disposes of that agent
+            # the old "does not own" refusals are no longer final: start_node disposes of that agent and starts a fresh one
             elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // "" | select(test("does not own") | not)' <<<"$lj")" ]; then
                 printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$rest" "$(jq -r --arg n "$node" '.nodes[$n].start_error' <<<"$lj")"
             else

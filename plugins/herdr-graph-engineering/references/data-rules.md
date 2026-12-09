@@ -360,7 +360,7 @@ Each request, each allow or deny (with the user's words), the fetch and the hand
 
 ### The guard
 
-Every lane agent carries the mark `HERDR_GRAPH_LANE_AGENT=1`, with or without a profile. Each path that starts or resumes one makes its tab with `herdr tab create --env HERDR_GRAPH_LANE_AGENT=1`: the engine (a start, a retry, a new kind), `fetch.sh`, `restore.sh` (a new tab in the restored workspace, never its root pane) and `reopen.sh` (also with `--pane P`: a new tab in the workspace of P). A retry reuses only a pane the engine made, so it keeps the mark. A session with the mark or with `HERDR_GRAPH_VERIFY_FILE` is a lane agent.
+Every lane agent carries the mark `HERDR_GRAPH_LANE_AGENT=1`, with or without a profile. Each path that starts or resumes one makes its tab with `herdr tab create --env HERDR_GRAPH_LANE_AGENT=1`: the engine (a start, a retry, a new kind), `fetch.sh`, `restore.sh` (a new tab in the restored workspace, never its root pane) and `reopen.sh` (also with `--pane P`: a new tab in the workspace of P). A retry reuses only the node's own agent, in a pane that one of these paths made with the mark (also an agent at its folder trust dialog, which the engine started). The engine never adopts an agent that the lane does not own (one started outside these paths, with the node's name, also in the lane checkout): its pane may have no mark, and a running process cannot get one. The engine disposes of it (a working or blocked one is a WAIT) and starts a fresh one in a tab with the mark. A session with the mark or with `HERDR_GRAPH_VERIFY_FILE` is a lane agent.
 
 The mark limits the lane agent's own tool calls only. `engine.sh` clears it (and `HERDR_GRAPH_VERIFY_FILE` and `HERDR_GRAPH_PROFILE`) at its entry: an engine process that a lane agent's session starts (`report.sh`'s tick, the SessionStart hook's `loop --ensure`) is no lane agent, so its loop, its ticks and their fetch steps run. The guard still denies the agent a direct `fetch.sh` call.
 
@@ -550,7 +550,7 @@ The tool guard denies a write to the session's own verify file (a write tool who
 
 ### Reuse, adopt and a new mark
 
-- A node that runs again reuses its agent, and an agent the lane does not own is adopted, only when the agent's recorded profile covers the lane's mark and its verify file says `VERIFIED` for that profile. Any other agent (no recorded profile, another profile, not verified) is disposed of (`dispose.sh --data-rules`, also a working one), and a fresh one starts on an allowed profile. An agent that waits on its folder trust dialog keeps its turn: it verifies once it is past the dialog.
+- An agent the lane does not own is never adopted (section "The guard": it has no lane-agent mark). A node that runs again reuses its agent only when the agent's recorded profile covers the lane's mark and its verify file says `VERIFIED` for that profile. Any other agent (no recorded profile, another profile, not verified) is disposed of (`dispose.sh --data-rules`, also a working one), and a fresh one starts on an allowed profile. An agent that waits on its folder trust dialog keeps its turn: it verifies once it is past the dialog.
 - A mark added to a running lane (`lane.sh mark`): on each tick, the engine stops every owned agent of the lane whose profile does not cover the mark or was never verified, and the node it ran goes back to waiting. The node starts again only on an allowed profile, else it waits with `No allowed profile`.
 
 ### Second opinions
