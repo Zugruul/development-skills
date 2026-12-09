@@ -629,14 +629,23 @@ click_prompt() { # session, entry id, prompt number
     f="$(prompt_file "$1")" text="$(prompt_text "$@")"
     if jq -e --argjson id "$2" --argjson n "$3" --arg t "$text" '.id == $id and .n == $n and .text == $t and .state == "waiting"' "$f" >/dev/null 2>&1; then
         rm -f "$f"
-        echo "cancelled: it will not be typed"
+        echo "cancelled: you pressed [send] again while it waited for the busy orchestrator; press [send] to queue it again"
         return 0
     fi
     out="$(type_prompt "$@")"
     rc=$?
     case "$rc" in
         0) prompt_mark "$@" "$text" inserted ;;
-        3) prompt_mark "$@" "$text" waiting; echo "waiting: the orchestrator is busy"; return 1 ;;
+        3)
+            # under AFK nothing waits: when the turn ends, nobody may be at the screen to press Enter
+            if afk_is_on "$1"; then
+                rm -f "$f"
+                echo "not typed: the orchestrator is busy, and under AFK no prompt waits for it, as nobody may be at the screen to press Enter; press [send] when it is idle"
+                return 1
+            fi
+            prompt_mark "$@" "$text" waiting
+            echo "waiting: the orchestrator is busy; it is typed when the orchestrator is idle (press [send] again to cancel)"
+            return 1 ;;
         *) rm -f "$f" ;;
     esac
     printf '%s\n' "$out"
@@ -665,8 +674,8 @@ retry_prompt() { # session
         return 0
     fi
     out=""
-    if afk_is_on "$1"; then out="not typed: AFK is on"
-    elif [ "$(prompt_age "$f")" -gt "$PROMPT_WAIT" ]; then out="not typed: waited too long"; fi
+    if afk_is_on "$1"; then out="not typed: AFK is on, so nobody may be at the screen to press Enter"
+    elif [ "$(prompt_age "$f")" -gt "$PROMPT_WAIT" ]; then out="not typed: it waited more than $PROMPT_WAIT s for the busy orchestrator; press [send] again"; fi
     if [ -n "$out" ]; then
         rm -f "$f"
         printf '%s\n' "$out"

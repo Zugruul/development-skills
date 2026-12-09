@@ -10,7 +10,7 @@ import {hasLiveRequest, openRequests} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Intent} from '../state/intent.js';
 import type {Popup} from '../state/update.js';
-import {DISMISS_MARK, SEND_MARK, START_MARK, type Row} from './row-model.js';
+import {DISMISS_MARK, SEND_MARK, START_MARK, WAITING_MARK, type Row} from './row-model.js';
 import {approvalBanners, optionButtons} from './approval.js';
 
 /** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
@@ -159,10 +159,25 @@ export function sendTarget(row: Extract<Row, {kind: 'title'}>): string | null {
   return row.prompt !== undefined && row.dismiss.kind === 'orch' ? `prompt:${row.dismiss.session}:${row.dismiss.id}:0` : null;
 }
 
+/** A [send] outcome that queued its prompt for the busy orchestrator (notify.sh prompt: "waiting: ..."). */
+const waits = (o: {readonly ok: boolean; readonly message?: string} | undefined): boolean => o?.ok === false && (o.message ?? '').startsWith('waiting:');
+
+/** The outcomes without the queued [send] of this session (its waiting prompt was typed, dropped or is gone). */
+export function endWaiting<O extends {readonly ok: boolean; readonly message?: string}>(outcomes: ReadonlyMap<string, O>, session: string): ReadonlyMap<string, O> {
+  const gone = [...outcomes].filter(([k, o]) => k.startsWith(`prompt:${session}:`) && waits(o)).map(([k]) => k);
+  if (!gone.length) return outcomes;
+  const next = new Map(outcomes);
+  for (const k of gone) next.delete(k);
+  return next;
+}
+
 /** The buttons at the right end of a NEEDS YOU title: [start] ([send] for a prompt the user sends), then [x] only where a command removes the item. */
-export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: Outcomes): Button[] {
+export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
   const send = sendTarget(row);
-  const start: Button = send
+  // a queued prompt shows [waiting] in place of [send]: a press now cancels it
+  const start: Button = send && !pending.has(send) && waits(outcomes.get(send))
+    ? {text: WAITING_MARK, intent: {type: 'start'}}
+    : send
     ? {text: markedLabel(SEND_MARK.slice(1, -1), [send], pending, outcomes), intent: {type: 'start'}}
     : {text: markedLabel(START_MARK.slice(1, -1), [startTarget(row)], pending, outcomes), intent: {type: 'start'}};
   return row.dismiss.kind === 'none' ? [start] : [start, {text: DISMISS_MARK, intent: {type: 'close'}}];
