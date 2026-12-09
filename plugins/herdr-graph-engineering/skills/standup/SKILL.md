@@ -1,6 +1,6 @@
 ---
 name: standup
-description: Prints the standup timeline of the graph engineering lanes - per lane its pull request or ticket, the In progress line and the entries not shared yet (or every entry when the lane was never shared), as the lane agents, the orchestrator and the engine recorded them. Read-only. Use for '/herdr-graph-engineering:standup', 'standup', 'what do I say at standup', 'what changed since the last standup', 'standup for lane X'. Requires jq and yq.
+description: Prints the standup note of the graph engineering work, ready to paste into Slack - grouped by ticket, Done first, then Working with one status line each (In progress, In review, Blocked), then Next, from the updates not shared yet; the full timeline on request. Read-only. Use for '/herdr-graph-engineering:standup', 'standup', 'write my standup', 'what do I say at standup', 'what changed since the last standup', 'standup for lane X'. Requires jq and yq.
 allowed-tools: Bash
 ---
 
@@ -14,28 +14,43 @@ This skill writes nothing: no entry, no In progress line and no shared marker. O
 
 ## What to do
 
-1. Print the timeline with the script, so every client prints the same:
-
-   ```bash
-   bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared]
-   ```
-
-   - With a lane name: that lane. Without one: every open lane (no monitor or ingest lane).
-   - `--unshared`: leave out the lanes with nothing new since their last share and no In progress line.
-2. Show the output to the user as it is. Per lane it holds:
-   - `== <the change>`: its pull request (`PR #N: <title>` and its link), else its ticket, else its first sentence;
-   - `Not shared yet: every update`, or `New since the last share`: the entries after the newest entry the user marked shared;
-   - `In progress: <one line>`;
-   - the entries, oldest first: time, a human label (Started, Approach, Scope, Review with its reviewer, Blocked, In review, Done), the text and its link.
-   The user can exclude an entry they judge unnecessary (the panel's `[-]` toggle; `[+]` puts it back): it stays recorded but is left out here and from the count. `--all` shows the excluded entries too, marked.
-3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. When the user wants another wording, they say it at the standup themselves.
-4. Then print the same standup once more, as the note to paste into Slack, in a plain ```` ```text ```` block, exactly as the script prints it:
+1. Print the standup note with the script, so every client prints the same:
 
    ```bash
    bash "../../scripts/lane.sh" standup copy --repo <repository> [--lane <lane>]
    ```
 
-   Its layout is the user's: a bold title line `**Standup, <Mon D>**` followed directly by the first section; the sections `**Done**`, `**In progress**`, `**In review**` and `**Blocked / needs help**`, only those with something in them, one blank line between them; each change one item line `- [#N](url) <title>` (its own words when it has no pull request), each update under it on its own line as `  - <update>`. Excluded entries are left out. Next is no section of the record: the user adds it by hand when they want one. Never reformat the note.
+   With a lane name: that lane. Without one: every open lane (no monitor or ingest lane).
+2. Show it to the user inside one ```` ```text ```` block, exactly as the script prints it, ready to paste into Slack. Never reformat it. Its layout is the user's own:
+
+   ```text
+   **Standup, <Mon D>**
+
+   **Done**
+   - **<ticket name>** (<ticket id>): [#123](url)
+
+   **Working**
+   - **<ticket name>** (<ticket id>): [#124](url)
+     - **In progress:** <one line: where it stands>
+     - Fixed: <a past blocker, if any>
+   - **<ticket name>** (<ticket id>): [#125](url)
+     - **In review:** <waiting on CI or human review>
+   - **<ticket name>** (<ticket id>): [#126](url)
+     - **Blocked:** <what it waits for>
+
+   **Next**
+   - <only work not tied to a listed ticket>
+   ```
+
+   - Grouped by ticket: each ticket appears exactly once, with every pull request of it as a link `[#N](url)`. The ticket is the lane's ticket input or ingest item, else a ticket key (like `ABC-123`) in its branch, PR title or idea; its name is the PR title, else the first sentence of the idea.
+   - **Done** comes first: a plain list of merged tickets, no summary lines.
+   - **Working**: each open ticket once, with exactly one bold status line first (**In progress:**, **In review:** or **Blocked:**), then context lines when there are any (Fixed:, Scope change:, Review changes:, Approach:).
+   - A ticket is **Blocked** only while it is stuck now on someone or something outside the person's control; a resolved blocker becomes a "Fixed:" line.
+   - **Next**: only work tied to no ticket and no pull request; left out otherwise. An empty section is left out.
+   - A blank line after the title and between sections; bold title and section names; items start with `- `, context lines with two spaces then `- `.
+   - It tells only what was not shared yet (every update when nothing was ever shared). The user can exclude an entry they judge unnecessary (the panel's `[-]` toggle; `[+]` puts it back): it stays recorded but never shows here.
+3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. When the user wants another wording, they say it at the standup themselves.
+4. When the user asks for the full timeline (every update with its time), print it with `bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared] [--all]` (`--all`: the excluded entries too, marked).
 5. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
 
 `NO STANDUP` means no open lane (or none with anything new, with `--unshared`).

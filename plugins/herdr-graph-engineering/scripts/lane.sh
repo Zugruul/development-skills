@@ -262,10 +262,11 @@
 #   lane.sh standup exclude|include --lane L --id E   the user's toggle (the panel only): entry E left out of
 #                                                 the standup (A, B, show, the skill, the badge) or back in; it
 #                                                 stays in the lane file. The marker keeps its meaning
-#   lane.sh standup copy [--lane L]               read-only: the standup as a note to paste into Slack (bold title
-#                                                 and sections Done, In progress, In review, Blocked / needs help;
-#                                                 "- " items, "  - " sub-lines; PR links as [#N](url)); the skill
-#                                                 prints it after show
+#   lane.sh standup copy [--lane L]               read-only: the standup as a note to paste into Slack, grouped by
+#                                                 ticket: Done (merged), Working (one bold status line: In progress,
+#                                                 In review or Blocked, then Fixed, Scope change, Review changes,
+#                                                 Approach), Next (no ticket, no PR); PR links as [#N](url); what
+#                                                 the standup skill prints
 #   lane.sh standup show [--lane L] [--unshared] [--all]  read-only (--all: the excluded entries too, marked): per lane its PR or ticket, A (every entry, never
 #                                                 shared) or B (the entries after the marker), the In progress line;
 #                                                 without --lane every open lane; --unshared leaves out a lane with
@@ -2030,9 +2031,9 @@ standup)
         fi
         [ -z "$ctmp" ] || rm -f "$ctmp" ;;
     copy)
-        # read-only: the note to paste into Slack (the standup skill prints it after show), the user's layout:
-        # a bold title, then each section with something in it (bold), one blank line between sections,
-        # "- <the change>" items and "  - <an update>" sub-lines
+        # read-only: the note to paste into Slack (the standup skill prints it), the user's layout
+        # (src/standup.sh su_copy, su_note): each ticket once; Done, Working (one bold status line each),
+        # Next; a blank line after the title and between sections
         parts="[]"
         if [ -n "$lane" ]; then need_lane; files="$file"; else files="$(ls "$dir"/*.yaml 2>/dev/null)"; fi
         while IFS= read -r f; do
@@ -2041,11 +2042,7 @@ standup)
             jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
             parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$lj")" || continue
         done <<<"$files"
-        jq -r --arg title "Standup, $(date '+%b %-d')" '
-            [["Done", "done"], ["In progress", "progress"], ["In review", "review"], ["Blocked / needs help", "blocked"]] as $sections
-            | . as $p
-            | [$sections[] | . as [$name, $k] | [$p[][$k][]] | select(length > 0) | ["**\($name)**"] + .] as $out
-            | "**\($title)**", ([$out[] | join("\n")] | if length == 0 then "nothing new since the last share" else join("\n\n") end)' <<<"$parts" ;;
+        jq -r --arg title "Standup, $(date '+%b %-d')" "$STANDUP_JQ"' su_note($title)' <<<"$parts" ;;
     show)
         # read-only: what the standup skill prints, the same in every client
         if [ -n "$lane" ]; then

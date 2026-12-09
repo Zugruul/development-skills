@@ -140,31 +140,61 @@ STANDUP_JQ='
           ]
         | map(. as $e | select(any($seen[]; . == $e.key) | not))
         | {add: map(del(.open) | .text |= su_short), review: (if any(.[]; .open == true) and (($l.state // "") | IN("reviewing", "landable")) then true else null end)};
-    # su_copy: one change in the note to paste into Slack (lane.sh standup copy), from the entries the
-    # standup tells (A or B, no excluded entry): {done, progress, review, blocked}, each a list of lines,
-    # "- <the change>" then "  - <an update>". A done change goes to Done, else one with an in_review entry
-    # to In review, else to In progress; the In progress line to In progress; each blocker to Blocked.
+    # su_copy: one change for the note to paste into Slack (lane.sh standup copy), from the entries the
+    # standup tells (A or B, no excluded entry). Its ticket: the ticket input, the ingest item, else a
+    # ticket key (ABC-123) in the branch, the PR title or the idea; its name: the PR title (the key
+    # left out), else the first sentence of the idea. Its one status: Blocked while a blocker is the
+    # newest update or the work is blocked now (an older one is Fixed), else In review while in review,
+    # else In progress. Context: Fixed, Scope change, Review changes, Approach.
     def su_copy: . as $l
         | ((.facts.pr // {}) | if (.url // "") != "" then . else null end) as $pr
-        | (if $pr != null then "[#\($pr.number // "?")](\($pr.url))\(if ($pr.title // "") != "" then " \($pr.title | su_short)" else "" end)"
-           elif ($l.inputs.ticket // $l.inputs.issue // "") != "" then ($l.inputs.ticket // $l.inputs.issue)
-           else (($l.idea // "") | su_short) end) as $head
+        | ([$l.inputs.ticket, $l.inputs.issue, $l.ingest_from.id] | map(select(. != null and . != "") | tostring) | .[0]) as $given
+        | ([($l.branch // ""), ($pr.title // ""), ($l.idea // "")] | map([scan("[A-Z][A-Z0-9]+-[0-9]+")]) | flatten | .[0]) as $found
+        | ($given // $found) as $ticket
+        | ((if $pr != null and ($pr.title // "") != "" then $pr.title else ($l.idea // "") end)
+           | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end)
+           | su_short | sub("[.]$"; "")) as $name
         | su_unshared as $es
         | (.standup.in_progress.text // "") as $now
-        | [$es[] | select(.type | IN("main", "scope", "review"))
-           | if .type == "review" and .reviewer then "review from \(.reviewer): \(.text)" else .text end] as $work
-        | [$es[] | select(.type == "blocker") | .text | sub("^blocked: "; "")] as $blocks
-        | any($es[]; .type == "done") as $done
-        | any($es[]; .type == "in_review") as $inrev
-        | any($es[]; .type == "started") as $started
-        | def item($subs): ["- \($head)"] + [$subs[] | "  - \(.)"];
-          {done: (if $done then item($work) else [] end),
-           progress: (if $done then []
-                      elif $inrev then (if $now != "" then item([$now]) else [] end)
-                      elif $now != "" or ($work | length) > 0 or $started then item((if $now != "" then [$now] else [] end) + $work)
-                      else [] end),
-           review: (if ($done | not) and $inrev then item($work) else [] end),
-           blocked: (if ($blocks | length) > 0 then item($blocks) else [] end)};
+        | [$es[] | select(.type == "blocker") | .text | sub("^blocked: "; "")] as $bt
+        | ([$es[] | select(.type | IN("blocker", "main", "scope", "review", "in_review", "done", "started"))] | last) as $newest
+        | (($bt | length) > 0 and ((($newest // {}).type == "blocker") or any((.nodes // {})[]; .status == "blocked") or (.paused.until // "") != "")) as $blocked
+        | ([$es[] | select(.type == "in_review")] | last) as $rev
+        | {key: ($ticket // ($pr.url // null) // .lane), ticket: $ticket, name: $name,
+           prs: (if $pr != null then [{n: ($pr.number // "?"), url: $pr.url}] else [] end),
+           done: any($es[]; .type == "done"),
+           next: ($ticket == null and $pr == null),
+           show: (($es | length) > 0 or $now != ""),
+           status: (if $blocked then {kind: "Blocked", text: $bt[-1]}
+                    elif ((.state // "") | IN("reviewing", "landable")) or (($newest // {}).type == "in_review") then
+                        {kind: "In review", text: ((($rev // {}).text // "waiting on CI or human review") | sub("^in review: "; ""))}
+                    else {kind: "In progress", text: (if $now != "" then $now
+                        else ([$es[] | select(.type | IN("main", "scope")) | .text] | last // "started") end)} end),
+           fixed: (if $blocked then $bt[:-1] else $bt end),
+           scope: [$es[] | select(.type == "scope") | .text],
+           review: [$es[] | select(.type == "review") | "\(.text)\(if .reviewer then " (from \(.reviewer))" else "" end)"],
+           approach: [$es[] | select(.type == "main") | .text]};
+    # su_note($title): the note from a list of su_copy records: each ticket once (its changes and PR links
+    # together), Done (merged, no summary), Working (one bold status line, then context), Next (work tied
+    # to no ticket and no PR); an empty section left out; a blank line after the title and between sections
+    def su_note($title):
+        map(select(.show))
+        | reduce .[] as $r ([];
+            if any(.[]; .key == $r.key) then map(if .key == $r.key then .prs += $r.prs | .done = (.done and $r.done) | .parts += [$r] else . end)
+            else . + [{key: $r.key, ticket: $r.ticket, name: $r.name, prs: $r.prs, done: $r.done, next: $r.next, parts: [$r]}] end)
+        | def head: "- **\(.name)**\(if .ticket != null then " (\(.ticket))" else "" end)\(if (.prs | length) > 0 then ": " + ([.prs[] | "[#\(.n)](\(.url))"] | join(", ")) else "" end)";
+          def status: [.parts[] | select(.done | not) | .status] as $st
+              | first(($st[] | select(.kind == "Blocked")), ($st[] | select(.kind == "In progress")), ($st[] | select(.kind == "In review")));
+          ([.[] | select(.done) | head]) as $done
+        | ([.[] | select((.done | not) and (.next | not))
+            | [head, "  - **\(status.kind):** \(status.text)"]
+              + [.parts[] | (.fixed[] | "  - Fixed: \(.)"), (.scope[] | "  - Scope change: \(.)"),
+                            (.review[] | "  - Review changes: \(.)"), (.approach[] | "  - Approach: \(.)")]] | flatten) as $work
+        | ([.[] | select((.done | not) and .next) | "- \(.name)"]) as $next
+        | ([["Done", $done], ["Working", $work], ["Next", $next]] | map(select((.[1] | length) > 0))) as $secs
+        | "**\($title)**", "",
+          (if ($secs | length) == 0 then "nothing new since the last share"
+           else ([$secs[] | (["**\(.[0])**"] + .[1]) | join("\n")] | join("\n\n")) end);
     # the plain-text timeline of one change (lane.sh standup show), for humans: its PR (or ticket, or its
     # own words), not shared yet or new since the last share, the In progress line, then the entries
     # oldest first with a human label. $all: the excluded entries too, marked
