@@ -177,7 +177,8 @@ check "the report prints the block as it is" 'do not rebuild, reorder or shorten
 check "the orchestrate skill points at it" 'A finished review: print `review-table.sh` as is.' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 echo "-- a marked lane (data rules, phase 6): no finding title, the block through the placeholders"
-cat >"$RT_REPORT" <<'EOF'
+RT_CUR="$(yq -r '.nodes.review.ref' "$RT_DIR/rv.yaml")"
+cat >"$RT_CUR" <<'EOF'
 # Review: changes required
 
 ## Findings
@@ -186,7 +187,7 @@ cat >"$RT_REPORT" <<'EOF'
 
 - Severity: critical.
 EOF
-rm -f "$RT_REPORT.summary.json"
+rm -f "$RT_CUR.summary.json"
 yq -i '.data = {"tags": ["phi"], "from": ["test"]}' "$RT_DIR/rv.yaml"
 out="$(rt review-table --repo "$RT_REPO" --lane rv --node review 2>&1)"
 check "marked: each finding is a protected finding with its severity" "| 1 | critical | protected finding (phi) |" "$out"
