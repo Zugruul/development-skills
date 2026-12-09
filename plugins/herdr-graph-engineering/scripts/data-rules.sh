@@ -66,6 +66,16 @@
 #       DENIED by data rules: ... on stderr for an MCP tool, a shell call or a web call that reaches a
 #       marked vendor the session's verified profile does not cover, and for a write to the rule file;
 #       else exit 0 and no output
+#   data-rules.sh keep --source NAME (--fields a,b | --reset) [--words W]
+#       the allow-list of the intake sanitizer for a source (sources.<name>.keep); a list that keeps a
+#       field more, or --reset to a wider built-in list, is weakening: the typed line in a terminal
+#   data-rules.sh sanitize --source NAME [--reads NAME]
+#       JSON lines (ingest items) on stdin, sanitized on stdout: for a marked source (or a command
+#       source that reads a marked system) only the allow-list fields stay, the free text gets typed
+#       placeholders ([email], [phone], [person], ...), and an item that still holds a dropped value
+#       is refused (id, state, labels and "[refused by sanitizer]"). Rules none: a pass-through
+#   data-rules.sh sanitize --text [--source NAME] [--own ID]...
+#       free text on stdin, one line at a time, through the placeholders (none: a pass-through)
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
 # XDG_CONFIG_HOME is not set, as for the other user files of the plugin; there is no other path and
@@ -82,7 +92,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]..."
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -213,6 +223,77 @@ def urlhosts($text): [$text | match("[A-Za-z][A-Za-z0-9+.-]*://([^/?#\\s\"'"'"'@
 def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0\\.0\\.0\\.0)$");
 '
 
+# ---- the intake sanitizer (phase 4, references/data-rules.md, "The intake sanitizer") ----
+
+# The built-in allow-lists: the fields an item of a marked source keeps, by the first part of the
+# source name; "*" for any other source. sources.<name>.keep in the rule file replaces them. Changed
+# only by a plugin PR.
+DR_KEEP_BUILTIN='{
+  "*":       ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent"],
+  "clickup": ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "custom_id", "list_id", "folder_id", "space_id"],
+  "jira":    ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "key", "issue_type", "project_key"],
+  "github":  ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "number", "repository"]
+}'
+# The free-text fields: always kept, through the placeholders; never a keep field. children: the
+# items of an epic, each sanitized the same way.
+DR_TEXT_FIELDS='["title", "body", "description", "comments"]'
+
+# keepfor($d; $n; $r): the allow-list of source $n (or, for a command source, the system $r it reads):
+# the rule file's sources.<n>.keep, else that of a name it is under (a/b: a), else of $r, else the
+# built-in list of its first part, else of $r's, else "*". Needs $bk (DR_KEEP_BUILTIN).
+DR_KEEP_LIB='
+def rulekeep($d; $n): first(($n | split("/")) as $p | range(($p | length); 0; -1) as $i
+    | ((($d // {}).sources // {})[$p[:$i] | join("/")] // {}) | if type == "object" then (.keep // empty) else empty end) // null;
+def keepfor($d; $n; $r): rulekeep($d; $n) // (if $r != "" then rulekeep($d; $r) else null end)
+    // $bk[$n | split("/")[0]] // (if $r != "" then $bk[$r | split("/")[0]] else null end) // $bk["*"];
+'
+
+# The sanitizer: scrub($own) puts typed placeholders for PII shapes in a text ($own: the digit runs of
+# the item's own ids, which stay); san($keep; $txt) sanitizes one item: the fields of $keep stay (labels
+# and tags through scrub, assignees as handles), the free-text fields $txt go through scrub, children
+# the same way, every other field is dropped; an item whose sanitized form still holds a value of a
+# dropped field (4 characters or more, case ignored) is refused: id, state, the labels that hold no
+# dropped value, and the title "[refused by sanitizer]".
+IFS= read -r -d '' DR_SANITIZE_JQ <<'JQ' || true
+def lst: if type == "array" then . else [] end;
+def scrub($own): tostring
+  | gsub("[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"; "[email]")
+  | gsub("\\b[0-9]{3}-[0-9]{2}-[0-9]{4}\\b"; "[ssn]")
+  | gsub("(?<k>\\b(?:[Dd][Oo][Bb]|[Dd]\\.[Oo]\\.[Bb]\\.?|[Dd]ate of [Bb]irth|[Bb]irth ?[Dd]ate|[Bb]irthday|[Bb]orn(?: on)?)\\s*[:-]?\\s*)(?:[0-9]{1,4}[-/.][0-9]{1,2}[-/.][0-9]{1,4}|[A-Za-z]{3,9}\\.? [0-9]{1,2},? [0-9]{4}|[0-9]{1,2} [A-Za-z]{3,9}\\.? [0-9]{4})"; "\(.k)[dob]")
+  | gsub("(?:\\+[0-9]{1,3}[\\s.-]?)?(?:\\([0-9]{2,4}\\)\\s?|\\b[0-9]{3}[\\s.-])[0-9]{3}[\\s.-][0-9]{4}\\b"; "[phone]")
+  | gsub("\\+[0-9]{1,3}(?:[\\s.-]?[0-9]{2,4}){2,4}\\b"; "[phone]")
+  | gsub("\\b[0-9]{4}(?:[ -][0-9]{4}){2,3}\\b"; "[number]")
+  | gsub("\\b[0-9]{1,6}\\s+(?:[A-Z][A-Za-z]+\\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Way|Place|Pl|Terrace|Parkway|Pkwy|Highway|Hwy)\\b\\.?"; "[address]")
+  | gsub("(?<n>\\b[0-9]{6,}\\b)"; if (.n as $x | $own | index([$x])) != null then .n else "[number]" end)
+  | gsub("\\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof)\\.?\\s+[A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+)?"; "[person]")
+  | gsub("(?<k>\\b(?:[Pp]atient|[Mm]ember|[Ii]nsured|[Ss]ubscriber|[Gg]uardian|[Cc]lient|[Cc]ustomer|[Cc]ontact|[Rr]eferred by)(?:\\s+[Nn]ame)?\\s*:\\s*|\\b(?:[Pp]atient|[Gg]uardian|[Ii]nsured)\\s+|\\b[Nn]ame\\s*:\\s*)[A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+){0,2}"; "\(.k)[person]");
+def leaves: [.. | scalars | select(type == "string" or type == "number") | tostring | gsub("^\\s+|\\s+$"; "") | select(length > 0)];
+def handle: if type == "object" then with_entries(select(.key | IN("id", "username", "login", "handle"))) elif type == "string" then scrub([]) else . end;
+def ownids: [(.id, .qualified_id, .number, .key, .custom_id) | select(. != null) | tostring | match("[0-9]{6,}"; "g").string];
+def textval($own): if type == "array" then map(if type == "object" then (.body // .text // .comment // "") else . end | scrub($own)) else scrub($own) end;
+def labelval($own): if type == "array" then map(if type == "object" then (.name // .label // empty) else . end | scrub($own)) else scrub($own) end;
+def san($keep; $txt):
+  . as $o | ($o | ownids) as $own
+  | (reduce ($o | to_entries[]) as $e ({};
+      if ($e.key | IN($txt[])) then .[$e.key] = ($e.value | textval($own))
+      elif $e.key == "children" then .children = [$e.value | lst[] | objects | san($keep; $txt)]
+      elif ($e.key | IN($keep[])) | not then .
+      elif ($e.key | IN("assignee", "assignees")) then .[$e.key] = ($e.value | if type == "array" then map(handle) else handle end)
+      elif ($e.key | IN("labels", "tags")) then .[$e.key] = ($e.value | labelval($own))
+      else .[$e.key] = $e.value end)) as $k
+  | ([$o | to_entries[] | select((.key | IN($keep[]) or IN($txt[]) or . == "children") | not) | .value | leaves[]]
+     + [$o | to_entries[] | select(.key | IN("assignee", "assignees")) | .value | leaves[]]) as $dropall
+  | ([$k | to_entries[] | select((.key | IN($txt[]) or IN("labels", "tags", "children")) | not) | .value | leaves[] | ascii_downcase]) as $safe
+  | ([$dropall[] | ascii_downcase | select(length >= 4)] | unique - $safe) as $d
+  | ($k | leaves | map(ascii_downcase) | join("\n")) as $hay
+  | if any($d[]; . as $v | $hay | contains($v)) then
+      {id: $o.id} + (if $o.qualified_id != null then {qualified_id: $o.qualified_id} else {} end)
+      + {state: ($o.state // "open"),
+         labels: [$k.labels | lst[] | tostring | select(ascii_downcase as $l | all($d[]; . as $v | $l | contains($v) | not))],
+         title: "[refused by sanitizer]", body: "", sanitized: true, refused: true}
+    else $k + {sanitized: true} end;
+JQ
+
 dr_file() { printf '%s/herdr-graph/data-rules.yaml\n' "${XDG_CONFIG_HOME:-$HOME/.config}"; }
 # shellcheck disable=SC2088  # the ~ is printed as text, never expanded
 dr_tilde() { # path -> the path with ~ for the home folder
@@ -259,6 +340,13 @@ else
             ((.commands // []) | textlist("vendor \($n): match.commands")) end)
         end) end)
   end),
+  ((.sources // {}) | if type != "object" then "sources is a map" else
+    namesok("sources"),
+    (to_entries[] | .key as $n | .value |
+      if type != "object" then "sources.\($n) is a map with keep"
+      elif has("keep") and ((.keep | type) != "array" or any(.keep[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))
+        then "sources.\($n).keep is a list of field names (letters, digits and . _ -)"
+      else empty end) end),
   ((.declared // {}) | if type != "object" then "declared is a map" else
     (to_entries[] | select((.key | IN("sources", "probes", "releases")) | not) | "declared.\(.key) is not sources, probes or releases"),
     (to_entries[] | select(.value != null and (.value | type) != "object") | "declared.\(.key) is a map") end)
@@ -289,6 +377,7 @@ def okhash($k): (.[$k] // "") | type == "string" and test("^[0-9a-f]{64}$");
       vendors: ((if $unset then ($builtin | map_values($tags)) else {} end) as $b
         | reduce (($b | to_entries[]), ($fv | to_entries[])) as $e ({}; .[$e.key] = order((.[$e.key] // []) + $e.value)))
     },
+    keep: (($d.sources // {}) | to_entries | map(select((.value.keep // null) != null) | {key, value: .value.keep}) | from_entries),
     declared: [($d.declared // {}) | to_entries[] | .key as $k | (.value // {}) | to_entries[]
         | {kind: $k, key: .key, entry: .value,
            ok: (if $k == "releases" then (.value | type) == "object" and (.value | okhash("read_sha256")) and ((.value.vendor // null) | type) == "string" and ((.value.labels // null) | type) == "array"
@@ -366,6 +455,7 @@ cmd_status() {
                 (.vendors | to_entries[] | "MARK vendor \(.key) \(.value | join(","))\(if (.key as $k | $bn | index($k)) then " (built-in, until the rules are set)" else "" end)")),
             (.declared[] | select(.ok) | (if .kind == "releases" then "DECLARED releases \(.key) vendor \(.entry.vendor) labels \(.entry.labels | join(","))"
                 else "DECLARED \(.kind) \(.key) reads \(.entry.reads)" end) + (if .allowed then "" else " (not in force until the rules are confirmed)" end)),
+            ((.keep // {}) | to_entries[] | "KEEP source \(.key) \(.value | join(","))\($nf)"),
             (.warnings[] | "WARNING \(.)"),
             (if .state == "missing" then "NEXT Set the data rules for this computer. Until then, no ingest lane and no read of an outside vendor starts (references/data-rules.md)."
              elif .reason_code == "never" then "NEXT The data rules were never confirmed. Confirm them."
@@ -684,13 +774,17 @@ if $old == null then "the rules are not confirmed (state \($state)): every chang
     | if $o == null then "declared releases \($key) is new"
       elif ($o | obj).vendor != $e.vendor or ($o | obj).read_sha256 != $e.read_sha256 then "declared releases \($key): vendor or read changed"
       elif ((($e.labels | lst) - (($o | obj).labels | lst)) | length) > 0 then "declared releases \($key) has new labels \((($e.labels | lst) - (($o | obj).labels | lst)) | join(","))"
-      else empty end)
+      else empty end),
+  # the allow-list of the sanitizer: a source that keeps a field more lets that field out
+  ([(($old.sources // {}) | obj | keys[]), (($new.sources // {}) | obj | keys[])] | unique[] as $n
+    | (keepfor($new; $n; "") - keepfor($old; $n; "")) as $add
+    | if ($add | length) > 0 then "source \($n) keeps more fields: \($add | join(","))" else empty end)
 end'
 
 dr_weak_list() { # new-JSON -> the weakening changes from the confirmed rules (dr_load first)
     local old=null
     case "$DR_STATE" in none | protected) old="$DR_DOC" ;; esac
-    jq -rn --argjson old "$old" --argjson new "$1" --arg state "$DR_STATE" "$DR_WEAK_JQ"
+    jq -rn --argjson old "$old" --argjson new "$1" --arg state "$DR_STATE" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB$DR_WEAK_JQ"
 }
 
 dr_afk_on() { # 0 when AFK is on in any session of this user
@@ -883,6 +977,85 @@ cmd_declare() {
     fi
     new="$(jq -c --arg k "$kind" --arg key "$key" --argjson e "$entry" '.declared[$k][$key] = $e' <<<"$DR_DOC")"
     dr_commit "$new" "$line" "$words" "declare $kind $key"
+}
+
+# keep --source NAME (--fields a,b | --reset) [--words W]: the sanitizer's allow-list of a source.
+# A list that keeps a field the old one did not (also --reset to a wider built-in list) is a weakening
+# change: the typed line in a terminal. A narrower list is stricter.
+cmd_keep() {
+    local name="" fields="" fset=0 reset=0 words="" f list="[]" new line
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source) need_value "$1" $#; name="$2"; shift 2 ;;
+            --fields) need_value "$1" $#; fields="$2"; fset=1; shift 2 ;;
+            --reset) reset=1; shift ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [[ "$name" =~ $DR_NAME_RE ]] || usage "$USAGE (the name '$name' is not lower-case letters, digits and . _ - in parts split by /)"
+    [ $((fset + reset)) -eq 1 ] || usage "$USAGE (keep takes --fields or --reset)"
+    if [ "$fset" = 1 ]; then
+        for f in $(printf '%s' "$fields" | tr ',' ' '); do
+            [[ "$f" =~ ^[A-Za-z0-9_.-]+$ ]] || usage "$USAGE (the field '$f' is not a field name: letters, digits and . _ -)"
+            ! jq -e --arg f "$f" 'index([$f]) != null' >/dev/null <<<"$DR_TEXT_FIELDS" || usage "$USAGE ($f is free text: it is always kept, through the placeholders, and is no keep field)"
+            [ "$f" != children ] || usage "$USAGE (children are always sanitized as items, and are no keep field)"
+            list="$(jq -c --arg f "$f" 'if index([$f]) then . else . + [$f] end' <<<"$list")"
+        done
+        [ "$list" != "[]" ] || usage "$USAGE (--fields gives no field)"
+    fi
+    dr_load
+    dr_need_confirmed
+    if [ "$reset" = 1 ]; then
+        new="$(jq -c --arg n "$name" 'del(.sources[$n]) | if (.sources // {}) == {} then del(.sources) else . end' <<<"$DR_DOC")"
+        line="I confirm: source $name keeps the default fields."
+    else
+        new="$(jq -c --arg n "$name" --argjson l "$list" '.sources[$n] = ((.sources[$n] // {}) + {keep: $l})' <<<"$DR_DOC")"
+        line="I confirm: source $name keeps the fields $(jq -r 'join(", ")' <<<"$list")."
+    fi
+    dr_commit "$new" "$line" "$words" "keep of source $name"
+}
+
+# dr_mark_tags NAME: the tags of source NAME (and of each name it is under) in force, as JSON (dr_load first)
+dr_mark_tags() {
+    dr_status_json | jq -c --arg n "$1" '(.marks.sources) as $m | ($n | split("/")) as $p
+        | [range(1; ($p | length) + 1) as $i | $m[$p[:$i] | join("/")] // [] | .[]] | unique'
+}
+
+# sanitize --source NAME [--reads NAME]: JSON lines on stdin, one item each, sanitized on stdout.
+# sanitize --text [--source NAME] [--own ID]...: lines of free text, through the placeholders.
+# State none: a pass-through. State protected: a source with a mark (or the marked system a command
+# source reads) is sanitized, any other passes. Missing or unconfirmed: every source is sanitized
+# (fail closed). A line that is no JSON object is dropped; an item that cannot be sanitized too.
+cmd_sanitize() {
+    local name="" reads="" text=0 own="[]" tags keep o
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source) need_value "$1" $#; name="$2"; shift 2 ;;
+            --reads) need_value "$1" $#; reads="$2"; shift 2 ;;
+            --text) text=1; shift ;;
+            --own) need_value "$1" $#; own="$(jq -c --arg v "$2" '. + [$v] + [$v | match("[0-9]{6,}"; "g").string] | unique' <<<"$own")"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ "$text" = 1 ] || [ -n "$name" ] || usage "$USAGE (sanitize needs --source, or --text)"
+    for o in "$name" "$reads"; do
+        [ -z "$o" ] || [ "$o" = none ] || [[ "$o" =~ $DR_NAME_RE ]] || usage "$USAGE (the name '$o' is not a source name)"
+    done
+    [ "$reads" != none ] || reads=""
+    dr_load
+    case "$DR_STATE" in
+        none) cat; return 0 ;;
+        protected)
+            tags="$(jq -cn --argjson a "$(dr_mark_tags "${name:-none}")" --argjson b "$( [ -n "$reads" ] && dr_mark_tags "$reads" || echo '[]')" '$a + $b | unique')"
+            [ "$tags" != "[]" ] || { cat; return 0; } ;;
+    esac
+    if [ "$text" = 1 ]; then
+        jq -Rr --argjson own "$own" "$DR_SANITIZE_JQ"' scrub($own)'
+        return
+    fi
+    keep="$(jq -cn --argjson d "$DR_DOC" --arg n "$name" --arg r "$reads" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB"' keepfor($d; $n; $r)')" || die "could not read the allow-list" 1
+    jq -cR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"' fromjson? | objects | try san($keep; $txt) catch empty'
 }
 
 # ---- setup: the terminal dialog ----
@@ -1568,5 +1741,7 @@ case "${1:-}" in
     profiles) shift; cmd_profiles "$@" ;;
     check) shift; cmd_check "$@" ;;
     hash) shift; cmd_hash "$@" ;;
+    keep) shift; cmd_keep "$@" ;;
+    sanitize) shift; cmd_sanitize "$@" ;;
     *) usage "$USAGE" ;;
 esac

@@ -81,7 +81,7 @@ check_eq "refused: the id and the tags stay" "86c1x2 intake,bug" "$(jq -r '"\(.i
 check_eq "refused: only the id, the tags and the refusal" '["body","id","labels","qualified_id","refused","sanitized","state","title"]' "$(jq -c 'keys' <<<"$out")"
 for v in "${SZ_RAW[@]}" "Intake form"; do check_absent "refused: no $v" "$v" "$out"; done
 out="$(printf '%s\n' "$(jq -c '.labels = ["intake", "jane roewen"]' <<<"$SZ_ITEM")" | szr sanitize --source clickup/team)"
-check_absent "a kept label with a dropped value is refused too" "roewen" "$(printf '%s' "$out" | tr 'A-Z' 'a-z')"
+check_absent "a kept label with a dropped value is refused too" "roewen" "$(printf '%s' "$out" | tr '[:upper:]' '[:lower:]')"
 check_eq "that item is refused" "true" "$(jq -r .refused <<<"$out")"
 
 echo "-- protected: children, lines that are no item, an unmarked source"
