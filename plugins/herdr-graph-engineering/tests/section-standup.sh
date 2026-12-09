@@ -46,10 +46,10 @@ check "a write appends one history line" "standup: main" "$(sul a '.history | jo
 check_eq "nothing goes to notes" "0" "$(sul a '(.notes // []) | length')"
 out="$(su lane standup show --repo "$SU_REPO" --lane a 2>&1)"
 check "show: names the lane" "a" "$(head -1 <<<"$out")"
-check "show: never shared: A, every entry" "A (never shared)" "$out"
+check "show: never shared: A, every entry" "Not shared yet" "$out"
 check "show: the In progress line" "In progress: writing the tests" "$out"
-check "show: an entry with its type and text" "main: split the parser from the renderer" "$out"
-check "show: a review names the reviewer" "review (alice): renamed the flag as asked" "$out"
+check "show: an entry with its type and text" "Approach: split the parser from the renderer" "$out"
+check "show: a review names the reviewer" "Review (alice): renamed the flag as asked" "$out"
 cp "$SU_DIR/a.yaml" "$SU_TMP/a.before"
 su lane standup show --repo "$SU_REPO" --lane a >/dev/null 2>&1
 su lane standup show --repo "$SU_REPO" >/dev/null 2>&1
@@ -85,8 +85,8 @@ out="$(su lane standup mark --repo "$SU_REPO" --lane a --id 2 2>&1)"
 check "mark: says so" "STANDUP a shared 2" "$out"
 check_eq "mark: standup.shared is the entry id" "2" "$(sul a '.standup.shared')"
 out="$(su lane standup show --repo "$SU_REPO" --lane a 2>&1)"
-check "show after a mark: B, the entries after it" "B (since the last share)" "$out"
-check "show B: the newer entry" "scope: also covers the CLI" "$out"
+check "show after a mark: B, the entries after it" "New since the last share" "$out"
+check "show B: the newer entry" "Scope: also covers the CLI" "$out"
 check_absent "show B: no shared entry" "split the parser" "$out"
 out="$(su lane standup show --repo "$SU_REPO" --lane a --unshared 2>&1)"
 check "--unshared: the same B" "also covers the CLI" "$out"
@@ -118,7 +118,7 @@ su lane ask --repo "$SU_REPO" --lane e --node impl --kind human --title "which n
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 check_eq "blocker: one entry for one blocked node" "1" "$(sul e '[.standup.entries[] | select(.type == "blocker")] | length')"
-check "blocker: names the node and the question" "impl blocked: which name" "$(sul e '[.standup.entries[] | select(.type == "blocker")][0].text')"
+check "blocker: names the question" "blocked: which name" "$(sul e '[.standup.entries[] | select(.type == "blocker")][0].text')"
 check_eq "blocker: by the engine, with its node" "engine impl" "$(sul e '[.standup.entries[] | select(.type == "blocker")][0] | "\(.by) \(.node)"')"
 # merged: done once, never again on a re-tick
 sugh "{\"$SU_PR\": $(supr 7 feat/e MERGED)}"
@@ -186,8 +186,8 @@ su lane standup unmark --repo "$SU_REPO" --lane a >/dev/null 2>&1
 
 echo "== standup: show over every lane =="
 out="$(su lane standup show --repo "$SU_REPO" 2>&1)"
-check "show without --lane: lane a" "== a" "$out"
-check "show without --lane: lane e, with its PR" "== e (https://github.com/o/r/pull/7)" "$out"
+check "show without --lane: lane a, by its idea" "== make the thing" "$out"
+check "show without --lane: lane e, by its PR" "== PR #7: the change  https://github.com/o/r/pull/7" "$out"
 
 echo "== standup: the skill =="
 SU_SKILL="$PLUGIN/skills/standup/SKILL.md"

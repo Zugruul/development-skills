@@ -43,9 +43,9 @@ check_eq "the entries, oldest first, ids in that order" \
     "$(bfl old '[.standup.entries[] | [.id, .type, .at]] | .[0:7]')"
 check_eq "every entry by the engine, marked backfilled" "true" "$(bfl old '[.standup.entries[] | .by == "engine" and .backfilled == true] | all')"
 check_eq "started: the PR title, the PR as its ref" '["rate limit","https://github.com/o/r/pull/5"]' "$(bfl old '[.standup.entries[0].text, .standup.entries[0].ref]')"
-check "blocker: the history line as recorded" "impl blocked - waits for the api key" "$(bfl old '.standup.entries[1].text')"
-check "blocker: the question's node and title" "impl blocked: which name" "$(bfl old '.standup.entries[2].text')"
-check "blocker: the pause and what it waits for" "paused until fix-main: main is red" "$(bfl old '.standup.entries[3].text')"
+check "blocker: the words the history line records" "blocked: waits for the api key" "$(bfl old '.standup.entries[1].text')"
+check "blocker: the question's title" "blocked: which name" "$(bfl old '.standup.entries[2].text')"
+check "blocker: the pause and what it waits for" "on hold until fix-main merges: main is red" "$(bfl old '.standup.entries[3].text')"
 check "done: names the PR" "PR #5 merged" "$(bfl old '[.standup.entries[] | select(.type == "done")][0].text')"
 check_eq "done: the PR is its ref" '"https://github.com/o/r/pull/5"' "$(bfl old '[.standup.entries[] | select(.type == "done")][0].ref')"
 check_eq "never a word type, never In progress, never the marker" '[[],null,null]' \

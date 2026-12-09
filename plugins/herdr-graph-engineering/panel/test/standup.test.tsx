@@ -179,3 +179,53 @@ test('the panel drops its own marker once view.json agrees', () => {
   assert.equal(reconcileStandupShared(map, snap(null)).size, 1, 'kept while the view still differs');
   assert.equal(reconcileStandupShared(map, snap(2)).size, 0, 'dropped when the view agrees');
 });
+
+// exclude: the user leaves an entry out of the standup (the [-] toggle); it stays, dimmed, and [+] puts it back
+const withExcluded = (s: Partial<Standup>): Lane => withStandup({...s, entries: TIMELINE.entries.map((e) => (e.id === 2 ? {...e, excluded: true} : e))});
+
+test('exclude: the badge and A/B leave an excluded entry out; the marker keeps its meaning', () => {
+  assert.equal(standupBadge(withExcluded({})), 2);
+  assert.deepEqual(unsharedEntries(withExcluded({})).entries.map((e) => e.id), [1, 3]);
+  assert.deepEqual(unsharedEntries(withExcluded({shared: 1})).entries.map((e) => e.id), [3]);
+  assert.equal(unsharedEntries(withExcluded({shared: 1})).mode, 'B');
+});
+
+test('exclude: each entry has a toggle; an excluded one is dimmed at the bottom with [+]', () => {
+  const lines = standupLines(withExcluded({}), NOW, 100);
+  const texts = lines.map(lineText);
+  const live = texts.filter((l) => /^\[[ x]\] \[-\]/.test(l));
+  assert.equal(live.length, 2, texts.join('\n'));
+  const at = texts.findIndex((l) => /^\[\+\] .*a token bucket per client/.test(l));
+  assert.ok(at > texts.findIndex((l) => l.includes('renamed the limit flag')), 'below the others');
+  assert.ok(texts.some((l) => /excluded \(1\)/.test(l)), 'its own heading');
+  const box = lines[at]?.[0];
+  assert.equal(box?.exclude, 2);
+  assert.ok((lines[at] ?? []).slice(1).every((s) => s.color === 'dim' || s.color === 'grey' || s.color === 'blue' || s.text.trim() === ''), 'dimmed');
+});
+
+test('exclude: a click on [-] excludes at once, [+] includes; one write per lane; a failure puts it back', () => {
+  const lane = withStandup({});
+  const key = laneKey(lane);
+  const s0: PanelState = {...INITIAL, cursorId: `L${key}`, mode: 'detail', tab: 'standup'};
+  const ctx = shownCtx(lane, s0);
+  const d = ctx.layout.detail;
+  assert.ok(d);
+  const lines = standupLines(lane, NOW, d.width);
+  const row = lines.findIndex((l) => lineText(l).includes('a token bucket'));
+  const col = d.left + lineText([lines[row]?.[0] ?? {text: ''}]).length + 1;
+  assert.deepEqual(targetAt(s0, {layout: ctx.layout, lane, now: NOW}, d.top + 3 + row, col)?.intent, {type: 'standupExclude', key, id: 2});
+  const [s1, ex] = update(s0, {type: 'standupExclude', key, id: 2}, ctx);
+  assert.deepEqual(ex && ex.type === 'standupExclude' ? {id: ex.id, exclude: ex.exclude} : null, {id: 2, exclude: true});
+  assert.ok(ex);
+  const running = {...s1, pending: new Map(s1.pending).set(effectTarget(ex), ex.type)};
+  const shown = shownCtx(lane, running).lanes.get(key) as Lane;
+  assert.equal(standupBadge(shown), 2, 'the badge follows at once');
+  assert.match(lineText(standupLines(shown, NOW, d.width, {pending: running.pending}).find((l) => lineText(l).includes('a token bucket')) ?? []), /^\[\+ …\]/);
+  const [, again] = update(running, {type: 'standupExclude', key, id: 2}, shownCtx(lane, running));
+  assert.equal(again, null, 'one write per lane at a time');
+  const back = settle(running, ex, {ok: false, message: 'exit 6'});
+  assert.equal(standupBadge(shownCtx(lane, back).lanes.get(key) as Lane), 3, 'a failed write puts it back');
+  const ok = settle(running, ex, {ok: true, message: 'ok'});
+  const [, inc] = update(ok, {type: 'standupExclude', key, id: 2}, shownCtx(lane, ok));
+  assert.deepEqual(inc && inc.type === 'standupExclude' ? inc.exclude : null, false, '[+] includes it again');
+});
