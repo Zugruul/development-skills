@@ -91,5 +91,11 @@ export type Intent =
   | {readonly type: 'standupMark'; readonly key: string; readonly id: number}
   /** A click on the [-] or [+] toggle of standup entry `id` of lane `key`: leave it out of the standup, or put it back. */
   | {readonly type: 'standupExclude'; readonly key: string; readonly id: number}
+  /** ` or a click on a top tab: the control screen or the standup screen; toggle: the other one. */
+  | {readonly type: 'screen'; readonly screen: 'control' | 'standup' | 'toggle'}
+  /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
+  | {readonly type: 'standupNote'}
+  /** A click on item `index` of the standup screen: it selects it; a click on the selected one opens its lane. */
+  | {readonly type: 'standupItem'; readonly index: number}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
   | {readonly type: 'disarm'; readonly seq: number};

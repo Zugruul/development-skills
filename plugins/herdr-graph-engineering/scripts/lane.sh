@@ -238,7 +238,7 @@
 #                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
 #                                                 (the close question stays); records .settled, once per lane
-#   lane.sh facts --lane L --key pr|mentioned|follow-up --value JSON   facts the engine read (its own pull
+#   lane.sh facts --lane L --key pr|own_prs|mentioned|follow-up --value JSON   facts the engine read (its own pull
 #                                                 request, the pull requests the lane mentions); never a state
 #   lane.sh pause --lane L --value pause|resume [--text WHY] [--until LANE|PR-URL]   the user's pause (engine.sh pause|resume):
 #                                                 a paused lane is shown, never advanced, never closed
@@ -277,6 +277,15 @@
 #                                                 shared) or B (the entries after the marker), the In progress line;
 #                                                 without --lane every open lane; --unshared leaves out a lane with
 #                                                 nothing new. The full timeline the standup skill prints on request
+#   lane.sh standup title --lane L --text WORDS   the orchestrator only: the name of the item in the standup
+#                                                 summary, a few plain words (a title entry, the newest wins;
+#                                                 never shown or counted as an entry)
+#   lane.sh standup summary [--json | --note] [--now TIME]  read-only: every lane (open, CLOSED, cleared)
+#                                                 since the oldest started change, at most 14 days back:
+#                                                 Still going, then one block per day of finished changes
+#                                                 (src/standup.sh su_summary, the panel's standup tab;
+#                                                 the engine writes the same object to view-standup.json);
+#                                                 --json the object, --note the note to paste into Slack
 # After every write, lane.sh runs `engine.sh tick --lane L --no-gh` (not while HERDR_GRAPH_IN_TICK=1:
 # the engine's own writes, which its running tick already reads).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 invalid pattern or lane, 7 retry limit reached.
@@ -314,7 +323,13 @@ shift
 # standup takes a sub-command first: add, progress, mark, unmark, show (and auto, the engine's)
 sub=""
 if [ "$cmd" = standup ]; then sub="${1:-}"; [ $# -eq 0 ] || shift; fi
-sutype="" reviewer="" unshared=0
+sutype="" reviewer="" unshared=0 su_note=0 su_now=""
+# standup summary --note is a flag (elsewhere --note takes a value)
+if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
+    su_args=()
+    for a in "$@"; do if [ "$a" = --note ]; then su_note=1; else su_args+=("$a"); fi; done
+    set -- ${su_args[@]+"${su_args[@]}"}
+fi
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]" djson="" dfrom=""
@@ -364,6 +379,7 @@ while [ $# -gt 0 ]; do
         --type) need_value "$1" $#; sutype="$2"; shift 2 ;;
         --reviewer) need_value "$1" $#; reviewer="$2"; shift 2 ;;
         --unshared) unshared=1; shift ;;
+        --now) need_value "$1" $#; su_now="$2"; shift 2 ;;
         --title) need_value "$1" $#
             case "$2" in *[[:cntrl:]]*) die "--title must be one line of text" 2 ;; esac
             title="$2"; shift 2 ;;
@@ -789,7 +805,7 @@ settle_question() { # answer, history text, extra fields (JSON object)
 }
 
 case "$cmd:$sub" in
-show:* | list:* | item:* | transition:* | migrate:* | standup:show | standup:copy) exit_hook() { :; } ;;
+show:* | list:* | item:* | transition:* | migrate:* | standup:show | standup:copy | standup:summary) exit_hook() { :; } ;;
 *) trap 'unlock; exit_hook' EXIT ;;
 esac
 
@@ -1869,7 +1885,7 @@ settle)
         | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
 facts)
     need_lane
-    case "$key" in pr | mentioned | follow-up | bots) ;; *) die "--key must be pr, mentioned, follow-up or bots" 2 ;; esac
+    case "$key" in pr | own_prs | mentioned | follow-up | bots) ;; *) die "--key must be pr, own_prs, mentioned, follow-up or bots" 2 ;; esac
     jq -e . >/dev/null 2>&1 <<<"$value" || die "--value must be JSON" 2
     # the same facts again write nothing: a repeated read is no history line
     same="$(read_json "$file" | jq --arg k "$key" --argjson v "$value" '(.facts // {})[$k] == $v')"
@@ -2006,6 +2022,26 @@ standup)
         ! looks_secret "$text" || die "$SECRET_MSG" 2
         update '.standup = ((.standup // {}) + {in_progress: {at: $now, text: $t}})' "standup: in progress updated" --arg t "$text"
         printf 'STANDUP %s in progress\n' "$lane" ;;
+    title)
+        # the name of the item in the standup summary, in words, by the orchestrator: a title entry, the
+        # newest one wins; never shown or counted as an entry (src/standup.sh su_entries)
+        need_lane
+        one_line "$text" || die "TEXT: --text must be one line of words, not empty" 2
+        ! looks_secret "$text" || die "$SECRET_MSG" 2
+        e="$(jq -cn --arg t "$text" '{type: "title", text: $t, by: "orchestrator"}')"
+        update "$STANDUP_JQ"' su_append([$e]; $now)' "standup: title" --argjson e "$e"
+        printf 'STANDUP %s title\n' "$lane" ;;
+    summary)
+        # read-only: the standup summary of every lane, open, CLOSED and cleared, since the start
+        # (src/standup.sh su_summary; the engine writes the same object to view-standup.json): the
+        # blocks as text, --json the object, --note the note to paste into Slack of the same items.
+        # --now TIME: the summary at that time (RFC 3339 UTC), else now
+        [[ -z "$su_now" || "$su_now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "--now must be an RFC 3339 UTC time (2026-12-09T15:00:00Z)" 2
+        sj="$(standup_summary "$dir" "${su_now:-$(now)}")" || die "could not build the standup summary"
+        if [ "$as_json" -eq 1 ]; then printf '%s\n' "$sj"
+        elif [ "$su_note" -eq 1 ]; then
+            jq -r --arg title "Standup since $(jq -r "$STANDUP_JQ"' .since | su_day_epoch | strftime("%b %e") | gsub("  +"; " ")' <<<"$sj")" "$STANDUP_JQ"' su_summary_note($title)' <<<"$sj"
+        else jq -r "$STANDUP_JQ"' su_summary_text' <<<"$sj"; fi ;;
     mark)
         # the panel's [x]: shared up to this entry (it and every older one)
         need_lane
@@ -2133,7 +2169,7 @@ standup)
             done
             [ "$n" -gt 0 ] || echo "NO STANDUP: no open lane$([ "$unshared" -eq 0 ] || echo " with anything new since its last share")"
         fi ;;
-    *) usage "lane.sh standup add|progress|mark|unmark|exclude|include|backfill|copy|show [options] (see the header of lane.sh)" ;;
+    *) usage "lane.sh standup add|progress|title|mark|unmark|exclude|include|backfill|copy|show|summary [options] (see the header of lane.sh)" ;;
     esac ;;
 *) usage "$USAGE" ;;
 esac

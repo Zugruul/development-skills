@@ -82,8 +82,8 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
     agent: '', live: '', ref: '', human: null, gate: null, progress: '',
   }));
   const snap = withLane((l) => ({...l, question: LONG_Q, nodes}), {problems: [PROBLEM]});
-  // the overview strip off (m): this test counts the detail's rows
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 64, rows: 30}} mouse={false} initial={{strip: false}} />);
+  // the overview strip off (m): this test counts the detail's rows (one more row: the top tabs)
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 64, rows: 31}} mouse={false} initial={{strip: false}} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await sleep(5); }
   let f = strip(app.lastFrame());
   assert.match(f, /Question \(live, a: answer\)/, 'the question opens the graph tab');
@@ -104,12 +104,14 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
 });
 
 test('mounted: "!" shows every problem in full, though the footer cuts it', async () => {
+  // one more row than before: the top tabs
   const app = render(<App source={new MockSource({...FIXTURE, problems: [PROBLEM]})} effects={{run: async () => OK}}
-    size={{columns: 60, rows: 24}} mouse={false} initial={{strip: false}} />);
+    size={{columns: 60, rows: 25}} mouse={false} initial={{strip: false}} />);
   assert.doesNotMatch(strip(app.lastFrame()), /herdr-graph\/view\.json/, 'the footer line is cut');
   app.stdin.write('!');
   await sleep(5);
-  const f = strip(app.lastFrame()).replace(/[│\s]+/g, '');
+  // the popup sits over the list: the list carets left of its border are no part of the text
+  const f = strip(app.lastFrame()).replace(/[│▾▸●\s]+/g, '');
   assert.ok(f.includes(PROBLEM.replace(/\s+/g, '')), 'the popup has the whole text');
   app.unmount();
 });

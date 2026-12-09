@@ -60,12 +60,20 @@ export function readMapLayout(path: string): MapLayout {
   return v === 'tall' || v === 'wide' ? v : 'auto';
 }
 
-/** Writes both keys atomically; throws on a failure (the caller says so once in the footer). */
-function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout}): void {
+/** The saved top tab (the control screen or the standup screen), or "control" when the file is missing, too big, broken or names anything else. */
+export function readScreen(path: string): 'control' | 'standup' {
+  return readState(path)['screen'] === 'standup' ? 'standup' : 'control';
+}
+
+/** Writes the keys atomically, with the saved screen kept; throws on a failure (the caller says so once in the footer). */
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: 'control' | 'standup'}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
+  // the screen key only once it was chosen (the file of an older panel stays as it was)
+  const screen = state.screen ?? (readState(path)['screen'] === 'standup' || readState(path)['screen'] === 'control' ? readScreen(path) : undefined);
+  const full = screen ? {...state, screen} : {graph_view: state.graph_view, map_layout: state.map_layout};
   try {
-    writeFileSync(tmp, `${JSON.stringify(state)}\n`, {mode: 0o600});
+    writeFileSync(tmp, `${JSON.stringify(full)}\n`, {mode: 0o600});
     renameSync(tmp, path);
   } catch (err) {
     rmSync(tmp, {force: true});
@@ -81,4 +89,9 @@ export function writeGraphView(path: string, view: SavedView): void {
 /** Writes the map layout and keeps the saved view. */
 export function writeMapLayout(path: string, layout: MapLayout): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: layout});
+}
+
+/** Writes the top tab and keeps the saved view and map layout. */
+export function writeScreen(path: string, screen: 'control' | 'standup'): void {
+  writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), screen});
 }

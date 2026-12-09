@@ -43,6 +43,12 @@ const MAPPED: Record<string, readonly string[]> = {
   Goal: ['goal'],
   Standup: ['standup'],
   StandupEntry: ['standupEntry'],
+  StandupSummary: ['standupSummary'],
+  StandupGoing: ['standupGoing'],
+  StandupDay: ['standupDay'],
+  StandupDone: ['standupDone'],
+  StandupPr: ['standupPr'],
+  StandupLaneRef: ['standupLane'],
   GhFacts: ['ghFacts'],
   StartWhen: ['start'],
   Orchestrator: ['orchestrator'],
@@ -69,6 +75,10 @@ const NOT_MAPPED: Record<string, string> = {
 /** Fields the panel adds itself: they are in no view file. */
 const PANEL_ONLY: Record<string, readonly string[]> = {
   Lane: ['addressedNote'],
+  // the repository of the lane folder whose view-standup.json it came from (source/file-source.ts)
+  StandupGoing: ['root'],
+  StandupDone: ['root'],
+  StandupSummary: ['roots'],
 };
 
 /** Fields parse-view.ts renames: the panel's name and the name in the view file. */

@@ -45,20 +45,21 @@ test('side panel: the lane list stays on top with the detail open', async () => 
 
 test('wide pane: the detail opens beside the list, which stays', async () => {
   const lines = await detailFrame(130, 30);
-  assert.match(lines[0] ?? '', /● \d+ needs/, 'the overview strip is the first line (m hides it)');
-  assert.match(lines[1] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the strip:\n${lines.join('\n')}`);
+  assert.match(lines[0] ?? '', /▌control│standup/, 'the top tabs are the first line');
+  assert.match(lines[1] ?? '', /● \d+ needs/, 'the overview strip is under them (m hides it)');
+  assert.match(lines[2] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the strip:\n${lines.join('\n')}`);
 });
 
 const hasScript = spawnSync('script', ['--version']).status === 0;
 const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 
 test('PTY: a click on a tab name shows that tab within 100 ms', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
-  // 60 columns: the whole tab bar fits, so each tab name stays where it is between clicks
-  const lines = await detailFrame(60);
+  // 70 columns: the whole tab bar (six tabs, 63 cells) fits, so each tab name stays where it is between clicks
+  const lines = await detailFrame(70);
   const y = lines.findIndex((l) => TABS.test(l)) + 1;
   const tabLine = lines[y - 1] ?? '';
   const at = (name: string): number => tabLine.indexOf(name) + 1;
-  const child = spawn('script', ['-qfc', `stty cols 60 rows 30; exec env TZ=UTC XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
+  const child = spawn('script', ['-qfc', `stty cols 70 rows 30; exec env TZ=UTC XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
   const chunks: [number, string][] = [];
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (d: string) => chunks.push([performance.now(), d]));
