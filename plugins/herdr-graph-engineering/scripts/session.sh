@@ -213,19 +213,8 @@ update() { # jq program, extra jq args...
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: [], ideas: []} + .
          | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
-    printf '%s' "$out" | write_yaml "$file"
-    mirror_json "$out"
+    write_session "$file" "$out"
     unlock
-}
-
-# mirror_json JSON: the session's JSON mirror, sessions/<s>.json beside the YAML (the same data), under
-# the same lock, through a temporary file and a rename: a front end with no YAML parser (a Herdr app
-# mod) reads it. A mirror that cannot be written is left as it was; the YAML stays the source
-mirror_json() {
-    local m="${file%.yaml}.json" t
-    t="$(mktemp "$m.XXXXXX")" || return 0
-    if printf '%s\n' "$1" >"$t" && mv -f "$t" "$m"; then return 0; fi
-    rm -f "$t"
 }
 
 case "$cmd" in
