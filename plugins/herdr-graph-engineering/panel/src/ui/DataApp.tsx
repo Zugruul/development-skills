@@ -29,7 +29,7 @@ export interface DataAppProps {
   /** The monitor the pane opens on (DATA_LANE); null, or no monitor with data: All. */
   readonly initialLane: string | null;
   readonly size?: Size;
-  /** D or x: close the pane (panel-action.sh data-toggle). */
+  /** Esc (on the grid), D or x: close the pane (panel-action.sh data-toggle). */
   readonly onClose: () => void;
   /** SGR mouse reports: a click on a tab or a card, the wheel (default on; --no-mouse turns it off). */
   readonly mouse?: boolean;
@@ -143,7 +143,11 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     if (key.ctrl && input === 'c') { exit(); return; }
     if (help) { if (input === '?' || key.escape) setHelp(false); return; }
     if (key.tab) { stepTab(key.shift ? -1 : 1); return; }
-    if (key.escape) { setView((s) => ({...s, zoom: false, rowScroll: 0})); return; }
+    // Esc: a zoomed stream gives the grid back; on the grid it closes the pane, as D does
+    if (key.escape) {
+      if (view.zoom) { setView((s) => ({...s, zoom: false, rowScroll: 0})); return; }
+      setMessage('closing the data pane…'); onClose(); return;
+    }
     if (key.return) { if (shown.length) setView((s) => ({...s, zoom: true, rowScroll: 0})); return; }
     if (key.downArrow) { move(focus + 1); return; }
     if (key.upArrow) { move(focus - 1); return; }
@@ -270,7 +274,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   }, [feed, visibleKey]);
   const footer = typing
     ? `/ ${view.filter}▏  (Enter keeps it, Esc clears)`
-    : `${flagsText(v, paused)} │ ${message || 'j k focus · Enter zoom · Tab monitor · / filter · ? keys · D close'}`;
+    : `${flagsText(v, paused)} │ ${message || 'Esc close · j k focus · Enter zoom · Tab monitor · / filter · ? keys'}`;
 
   return (
     <Box flexDirection="column" width={size.columns} height={size.rows}>
