@@ -348,4 +348,13 @@ check "README: the /compact focus text" "/compact" "$rd"
 check "README: the plain resume command for other clients" "resume.sh" "$rd"
 check "README: the hooks are Claude Code only" "PreCompact" "$rd"
 
+# the hooks' detached snapshot refreshes end before the section does (run-tests.sh: LEFTOVER)
+for f in "$R_STATE"/herdr-graph/sessions/*.resume.pid; do
+    p="$(cat "$f" 2>/dev/null)"
+    [ -n "$p" ] || continue
+    i=0
+    while kill -0 "$p" 2>/dev/null && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
+    kill9_tree "$p"
+done
+stop_loops
 rm -rf "$R_TMP"

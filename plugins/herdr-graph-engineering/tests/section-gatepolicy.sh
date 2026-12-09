@@ -190,6 +190,7 @@ check "merge.sh counts those skips as passed" "" "$(gc merge check --repo "$G_RE
 gc session setting gate-policy clear --repo "$G_REPO" --lane nn >/dev/null 2>&1
 
 for w in "$G_TMP"/wt-*; do git -C "$G_REPO" worktree remove --force "$w" 2>/dev/null; done
+stop_loops
 rm -rf "${G_TMP:?}"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
 unset -f gc gn gr gl

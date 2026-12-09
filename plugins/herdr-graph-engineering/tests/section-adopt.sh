@@ -126,6 +126,7 @@ done
 check "brief format: fills the run id" "{run}" "$(cat "$PLUGIN/references/brief-format.md")"
 
 scratch_prune "$O_REPO" 2>/dev/null
+stop_loops
 rm -rf "$O_TMP"
 export XDG_STATE_HOME="$O_STATE_OLD"; unset XDG_CONFIG_HOME
 unset -f os ost ol oagent oagents ad

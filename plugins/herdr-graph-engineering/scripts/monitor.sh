@@ -53,7 +53,7 @@
 #       the graph panel for every pane id (an older rule "herdr pane read <id>" counts as it)
 #   monitor.sh mask                 stdin to stdout with secrets masked
 #   monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines]
-#                   [--level L] [--value V [--series ID]] [--retention-age Nh|Nd]
+#                   [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--from-read READ]
 #       one batch of records (stdin, one a line; --value: one point, no stdin) into data stream S of
 #       monitor lane M, for the data pane (src/stream.sh, references/monitor.md "Data streams"):
 #       checked, cleaned of escape sequences, masked and capped; the lane's folder evicted to its
@@ -61,6 +61,10 @@
 #       lane <bytes> of <budget> bytes. Exit 0 all written, 3 some dropped, 2 usage, 4 a lock stays
 #       busy (nothing written), 6 refused (no monitor lane, closed, bad stream id, stream cap with no
 #       idle stream, lane limit). No lane file, no tick lock, no tick.
+#       A marked lane (data rules, phase 5): with a declared.releases entry for M/S and --from-read READ (the
+#       feeder's read, as declared), only numbers and the entry's labels pass (else PROTECTED TEXT, exit 6),
+#       and the stream is released; else every text goes through the placeholders and the stream is
+#       protected. Its class is in the stream's class.json.
 #   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted
 #   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50)
 #   monitor.sh streams --monitor M --drop S          delete stream S (the monitor's own data)
@@ -140,7 +144,7 @@ if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
 repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
 psave=0 name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
 symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
-sid="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
+sid="" sfrom="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
 lanes=() prs=() cmds=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -190,6 +194,7 @@ while [ $# -gt 0 ]; do
         --format) need_value "$1" $#; sfmt="$2"; shift 2 ;;
         --level) need_value "$1" $#; slevel="$2"; shift 2 ;;
         --series) need_value "$1" $#; sseries="$2"; shift 2 ;;
+        --from-read) need_value "$1" $#; sfrom="$2"; shift 2 ;;
         --retention-age) need_value "$1" $#; sage="$2"; shift 2 ;;
         --show) need_value "$1" $#; sshow="$2"; shift 2 ;;
         --tail) need_value "$1" $#; stail="$2"; shift 2 ;;
@@ -573,11 +578,16 @@ probe_one() {
     if [ -n "$why" ] && [ -z "$pok" ]; then probe_line "$s" "" refused "$why: it needs the user's words (production_ok, or --production-ok)"; return; fi
     # the data rules: before setup, no read of an outside system (src/probe.sh probe_reach)
     case "$kind" in cmd | http | mcp | page) out="$(probe_reach "$kind: $arg")" || { probe_line "$s" "" refused "$out"; return; } ;; esac
+    # the data rules, phase 5: a read that reaches a marked system marks the lane before it runs, and
+    # runs only on a profile that may handle the mark (src/probe.sh probe_mark)
+    PROBE_TAGS=""
+    case "$kind" in cmd | http | mcp | page) probe_mark "$kind: $arg" "$mon/$pname" "$mon" "$repo" || { probe_line "$s" "" refused "$PROBE_MARK_WHY"; return; } ;; esac
     # what the agent saw: mcp:, page: and judge take it, never a read of monitor.sh's own
     case "$kind" in mcp | page) mustrun=0 ;; esac
     [ "$parse" != judge ] || mustrun=0
     if [ "$mustrun" -eq 1 ] && [ -n "$mon" ] && [ -n "$pname" ]; then
-        last="$(status_read | jq -c --arg n "$(mask_text "$pname")" '.probes[$n] // empty')"
+        # the status file keys each probe by its name (do_probe): the cached record gets it back
+        last="$(status_read | jq -c --arg n "$(mask_text "$pname")" '.probes[$n] // empty | {probe: $n} + .')"
         if [ -n "$last" ] && [ $(( $(date +%s) - $(jq -r '.epoch // 0' <<<"$last") )) -lt "$every" ]; then
             jq -c '. + {cached: true}' <<<"$last"; return
         fi
@@ -634,6 +644,8 @@ probe_one() {
             # new id), read with herdr pane read; one approval (panel:) for every pane id
             local pl pid
             probe_panel_kind "$arg" || { rm -f "$tmp"; probe_line "$s" "" refused "REFUSED $pr: $PROBE_WHY"; return; }
+            # the data rules, phase 5: while the panel reveals a protected stream, its screen is not read
+            probe_revealed && { rm -f "$tmp"; probe_line "$s" "" refused "REFUSED $pr: the panel shows a revealed protected stream now (data-reveal); read it again after the reveal ends"; return; }
             probe_panel_approved "$repo" || { rm -f "$tmp"; probe_line "$s" "" needs-approval "NEEDS APPROVAL $pr: reading the graph panel's screen; the user approves it once, for every pane id (monitor.sh allow --cmd \"panel:\")"; return; }
             pl="$(hx pane list 2>&1)" || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane list failed: $(printf '%s' "$pl" | head -c 300)"; return; }
             pid="$(printf '%s' "$pl" | probe_panel_pane)"
@@ -657,10 +669,24 @@ probe_one() {
         [ -n "$txt" ] || txt="$pevidence"
     fi
     rm -f "$tmp"
-    if [ "$rc" -eq 124 ]; then probe_line "$s" "" error "TIMEOUT after ${lim}s; $(printf '%s' "$txt" | tail -n 5)"; return; fi
+    if [ "$rc" -eq 124 ]; then
+        if [ -n "$PROBE_TAGS" ]; then probe_line "$s" "" error "TIMEOUT after ${lim}s; protected ($PROBE_TAGS): the read is not kept"
+        else probe_line "$s" "" error "TIMEOUT after ${lim}s; $(printf '%s' "$txt" | tail -n 5)"; fi
+        return
+    fi
     # save: the whole masked read to a file; the line keeps only its path, size and hash
     ev="$txt"
-    if [ "$save" = true ]; then
+    # a marked read: the saved file holds the read through the placeholders, and the line only a pointer
+    if [ -n "$PROBE_TAGS" ]; then
+        local stxt
+        stxt="$(printf '%s' "$txt" | probe_scrub)" || { probe_line "$s" "" error "the scrub of a protected read failed: nothing is kept"; return; }
+        ev="protected ($PROBE_TAGS): the read is not kept in the line"
+        if [ "$save" = true ]; then
+            probe_save "$pname" "$stxt" || { probe_line "$s" "" error "save: $PROBE_SAVED_EV"; return; }
+            ev="protected ($PROBE_TAGS): see reads/$mon/$(basename "$(jq -r .path <<<"$PROBE_SAVED")")"
+        fi
+        failed="${failed:+$(printf '%s' "$failed" | probe_scrub)}"
+    elif [ "$save" = true ]; then
         probe_save "$pname" "$txt" || { probe_line "$s" "" error "save: $PROBE_SAVED_EV"; return; }
         ev="$PROBE_SAVED_EV"
     fi
@@ -694,6 +720,8 @@ probe_one() {
             cnt="$(printf '%s\n' "$txt" | grep -c .)" ;;
         *) probe_line "$s" "" error "unknown parse $parse: exit, regex:, jq:, json:, text: or judge"; return ;;
     esac
+    # a marked read: the value goes through the placeholders too (a number stays a number)
+    [ -z "$PROBE_TAGS" ] || val="$(printf '%s' "$val" | probe_scrub)"
     # a command that failed is an error, with a test too, unless parse exit makes its exit code the value
     if [ "$kind" = cmd ] && [ -n "$failed" ] && [ "$parse" != exit ]; then probe_line "$s" "$val" error "$failed; $ev"; return; fi
     if [ "$kind" = http ] && [ "$rc" -ne 0 ]; then probe_line "$s" "$val" error "curl exit $rc; $ev"; return; fi
@@ -808,6 +836,14 @@ do_finding() {
         st="$(jq -r '.state // ""' <<<"${f:-$def}")"
         if [ "$st" = open ]; then printf 'ALREADY %s round %s: it waits for the orchestrator'"'"'s route\n' "$id" "$(jq -r .round <<<"$f")"; return 0; fi
         round=$(( $(jq -r '.round // 0' <<<"${f:-$def}") + 1 ))
+        # a marked lane (data rules, phase 5): the evidence is a pointer to its reads, the other text
+        # goes through the placeholders, so the orchestrator and the findings file get no raw text
+        local mtags
+        mtags="$(yq -r '(.data.tags // []) | join(",")' "$mf" 2>/dev/null)"
+        if [ -n "$mtags" ]; then
+            pevidence="protected ($mtags): see reads/$mon"
+            symptom="$(printf '%s' "$symptom" | probe_scrub)" action="$(printf '%s' "$action" | probe_scrub)" undo="$(printf '%s' "$undo" | probe_scrub)"
+        fi
         status_update '.findings[$i] = {state: "open", round: $r, symptom: $s, evidence: $e, action: $a, tier: $t, confidence: $c, undo: $u, raised: $now, route: null, note: null, did: null}' \
             --arg i "$id" --argjson r "$round" --arg s "$(mask_text "$symptom")" --arg e "$(mask_text "$pevidence")" --arg a "$(mask_text "$action")" \
             --arg t "$tier" --arg c "$confidence" --arg u "$(mask_text "$undo")"
@@ -1087,7 +1123,7 @@ do_streams() {
 }
 
 case "$cmd" in
-push) mon_file; [ -n "$sid" ] || usage "monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines] [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--repo DIR]"; stream_push ;;
+push) mon_file; [ -n "$sid" ] || usage "monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines] [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--from-read READ] [--repo DIR]"; stream_push ;;
 streams) do_streams ;;
 check)
     [ -n "$mon" ] || [ "${#lanes[@]}" -gt 0 ] || [ "${#prs[@]}" -gt 0 ] || [ "${#cmds[@]}" -gt 0 ] ||

@@ -53,5 +53,7 @@ liwait "$LI_ST/loop.log" "ends:"
 check "the idle end is in loop.log with its reason" "ends: no open lane for 30 min; parent pid" "$(cat "$LI_ST/loop.log" 2>/dev/null)"
 { [ -z "$li_pid2" ] || kill "$li_pid2"; } >/dev/null 2>&1
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${LI_TMP:?}"
 unset -f lirun liwait ligone

@@ -385,10 +385,19 @@ TMP=""
 cleanup_tmp() { [ -z "$TMP" ] || rm -f "$TMP"; unlock; }
 trap cleanup_tmp EXIT
 
+# lane_marked: 0 when --lane names a lane with a data mark (references/data-rules.md, "Leak guards")
+lane_marked() {
+    local f
+    [ -n "$lane" ] || return 1
+    f="$( (lane_file "${repo:-$(pwd)}" "$lane") 2>/dev/null)" || return 1
+    [ -f "$f" ] && [ -n "$(yq -r '(.data.tags // []) | join(",")' "$f" 2>/dev/null)" ]
+}
+
 case "$cmd" in
 state) printf 'FEEDBACK %s (%s)\n' "$(loop_state)" "$session" ;;
 add)
     [ -n "$text" ] || usage "feedback.sh add --text T [--target plugin|repo] [--from WHO] [--lane L] [--node N] [--repo DIR]"
+    ! lane_marked || die "PROTECTED LANE: lane $lane has a data mark (data rules); the feedback loop takes no note of it" 4
     [ "$(loop_state)" = on ] || die "FEEDBACK OFF: the feedback loop is off for session $session; turn it on with the feedback-loop skill (session.sh set --key feedback --value on)" 4
     ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored." 2
     need_repo_target
@@ -403,6 +412,7 @@ add)
 due)
     [ -n "$lane" ] || usage "feedback.sh due --lane L"
     [ "$(loop_state)" = on ] || exit 1
+    ! lane_marked || exit 1
     has="$(jq -r --arg l "$lane" '[.notes // [] | .[] | select(.lane == $l and .from == "orchestrator")] | length' <<<"$(fb_json)")"
     [ "${has:-0}" -eq 0 ] || exit 1
     printf 'FEEDBACK %s (the feedback loop is on: before cleanup, ask the lane'"'"'s live agents how the whole flow and the repository'"'"'s documentation could have been better, then write your own note: feedback.sh add --from orchestrator --lane %s [--target repo --repo R] --text ...)\n' "$lane" "$lane" ;;

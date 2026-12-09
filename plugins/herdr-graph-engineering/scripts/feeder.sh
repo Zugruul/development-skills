@@ -187,6 +187,9 @@ verdict() {
     if [ -n "$why" ] && [ -z "$(jq -r .production_ok <<<"$s")" ]; then printf 'REFUSED %s: it needs the user'"'"'s words (production_ok)' "$why"; return 6; fi
     # the data rules: before setup, no read of an outside system (src/probe.sh probe_reach)
     case "$r" in cmd:*) out="$(probe_reach "$r")" || { printf '%s' "$out"; return 6; } ;; esac
+    # the data rules, phase 5: a read that reaches a marked system marks the lane before it runs; a feeder
+    # is bash, with no model, so it needs no profile (its pushes are protected or released: monitor.sh push)
+    case "$r" in cmd:*) PROBE_NO_PROFILE=1 probe_mark "$r" "$mon/$(jq -r .stream <<<"$s")" "$mon" "$repo" || { printf '%s' "$PROBE_MARK_WHY"; return 6; } ;; esac
     case "$r" in
         cmd:*)
             out="$(probe_guard "$arg" "$repo")"
@@ -420,13 +423,30 @@ do_run() {
     after="$(jq -r '.after // ""' <<<"$s")" cur=null
     [ -z "$after" ] || cur="$(cursor_load "$after")"
     kind="${r%%:*}" arg="$(printf '%s' "${r#*:}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"
-    local push=(bash "$HERE/monitor.sh" push --repo "$repo" --monitor "$mon" --stream "$sid")
+    local push=(bash "$HERE/monitor.sh" push --repo "$repo" --monitor "$mon" --stream "$sid" --from-read "$r")
     local v
     for v in kind title unit; do
         [ -z "$(jq -r ".$v" <<<"$s")" ] || push+=("--$v" "$(jq -r ".$v" <<<"$s")")
     done
+    # herdr checks out each update into a new copy folder beside this one (src/common.sh
+    # newest_scripts): at each wake a glob, with no process, reads which copies are there; when that
+    # set changed and this copy is old (copy_old), the feeder runs again from the live copy, with
+    # the same pid and arguments, so no old code runs past one wake
+    local croot="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" crel cpat="" cset="" cnow c
+    case "$HERE" in "$croot"/*/*/*) crel="${HERE#"$croot"/}" && cpat="$croot/${crel%%/*}" && crel="${crel#*/}" && crel="${crel#*/}" ;; esac
     tmp="$(mktemp "${TMPDIR:-/tmp}/feeder.XXXXXX")" || exit 1
     while :; do
+        if [ -n "$cpat" ]; then
+            cnow=""
+            for c in "$cpat"/*/"$crel"/engine.sh "$cpat"/*/"${crel%/scripts}"/.claude-plugin/plugin.json; do cnow="$cnow|$c"; done
+            if [ "$cnow" != "$cset" ]; then
+                cset="$cnow"
+                if copy_old; then
+                    rm -f "$tmp" "$tmp.push" "$tmp.timeout"
+                    exec bash "$(newest_scripts)/feeder.sh" run --monitor "$mon" --stream "$sid" --repo "$repo"
+                fi
+            fi
+        fi
         # the lane: read again only when its file changed
         m="$(graph_mtime "$dir/$mon.yaml")"
         if [ "$m" != "$lmt" ]; then

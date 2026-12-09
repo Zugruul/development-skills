@@ -216,6 +216,15 @@ Auto-update is **off by default**. A setting persists across sessions and compac
 - Claude Code: `claude plugin marketplace update`, then `claude plugin update` for each plugin behind. Codex: `codex plugin marketplace upgrade` (a Git marketplace), then `codex plugin add` for each plugin behind. Herdr: `herdr plugin update ID --yes`, tried twice, and the graph panel toggled twice when its plugin changed. OpenCode (and any `./install-skills.sh` install): the installer runs again.
 - Reload: after a change, `notify.sh` types `/reload-plugins` into each Claude Code orchestrator, once per update, only while it is idle with an empty input box; a busy one gets it at a later pass. `/reload-plugins` starts no turn, so a wake follows it: once the pane shows `Reloaded:` (or after 60 s, then saying the reload was not confirmed), one `graph: ... Resume:` prompt, once per update, only into an idle orchestrator with an empty input box. Codex and OpenCode chats are not reloaded: the `RESTART:` line says so.
 
+### Old copies after an update
+
+Herdr puts each update in a new `<n>-0` folder and can keep the old folders. Lane agents briefed before the update still call scripts by the old path. The engine does not run old code for them:
+
+- `engine.sh` and `report.sh` start as the newest copy (`newest_scripts`). For a copy in Herdr's `github-installations` folder, this also compares the same plugin in the other `<n>-0` folders. The highest version wins.
+- A call by an old copy's path runs again from the newest copy, with the same arguments. This includes a detached tick, the loop, and every script that runs `engine.sh tick` (`lane.sh`, `merge.sh`, `status.sh`, `notify.sh`).
+- A tick that runs old code when the update lands (`copy_old`) runs no next round and starts no other repository. The rest goes to one detached tick, which runs from the newest copy.
+- A copy outside Herdr's install folder (a worktree, a dev checkout, a test) runs as it is.
+
 ### The report
 
 Show the user every `UPDATED`, `SKIP`, `FAILED` and `RELOAD` line. On `RELOAD:`, do not type `/reload-plugins` yourself: it comes in by itself when this chat is idle, and a `graph: ... Resume:` prompt follows it: run the after-a-compaction steps (`engine.sh loop --ensure`, `resume.sh`), then handle the open events. On `RESTART:` (Codex or OpenCode only), say that this chat keeps the old skills and hooks until it restarts (one exception, seen in Claude Code with a marketplace added from a local folder: its hook scripts run from that folder, so they change as soon as the folder does). Do not restart it yourself. On the watcher's `plugins/- self-updated` event (a merge seen by the sweep), run `bash "../../scripts/self-update.sh" report --session <session>`, which prints the kept report once. On `FAILED`, tell the user; try nothing else but `self-update.sh run`.

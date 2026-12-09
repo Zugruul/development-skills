@@ -964,7 +964,7 @@ view_build() {
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
-             workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
+             workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # the panel audit: the last 200 history lines, in order (history holds the total)
@@ -1170,6 +1170,12 @@ VIEW_SCRIPTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 monitor_source() {
     local r="$1" l="$2" s="$3" pf="$4" n d f hit=""
     if [ -n "$s" ] && [ "$s" != none ] && [ -f "$s" ]; then printf '%s' "$s"; return 0; fi
+    # a plugin file by its stable name (preset.sh render, session-monitor.sh): the file of the copy
+    # that runs, as the name of its lane gives it below
+    case "$s" in
+    plugin:herdr-graph-engineering/scripts/session-monitor.sh) l="monitor-session-" ;;
+    plugin:monitors-extended/presets/?*.yaml) l="${s##*/}" l="monitor-${l%.yaml}" ;;
+    esac
     case "$l" in
     monitor-session-* | session-monitor-*)
         [ ! -f "$VIEW_SCRIPTS/session-monitor.sh" ] || { printf '%s' "$VIEW_SCRIPTS/session-monitor.sh"; return 0; } ;;

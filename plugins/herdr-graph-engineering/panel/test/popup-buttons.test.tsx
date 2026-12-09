@@ -94,3 +94,24 @@ test('mounted: the popup and footer draw the same buttons and chips', async () =
   assert.match(strip(app.lastFrame()), /\[Enter send\] \[Esc cancel\]/);
   app.unmount();
 });
+
+test('Esc closes every popup kind, the same as its own key (Esc on the answer draft closes it too)', () => {
+  const k = laneKey(FIXTURE.lanes[0] as Lane);
+  const popups: readonly NonNullable<PanelState['popup']>[] = [
+    {kind: 'answer', key: k, ref: {kind: 'question', id: 1}, draft: 'typed', scroll: 0},
+    {kind: 'answer', key: k, ref: {kind: 'question', id: 1}, draft: 'typed', scroll: 0, sending: true},
+    {kind: 'pick', key: k, refs: [], cursor: 0},
+    {kind: 'confirm', key: k, verb: 'close'},
+    {kind: 'help', scroll: 0},
+    {kind: 'alerts', scroll: 0},
+    {kind: 'outline', cursor: 0, scroll: 0},
+    {kind: 'stats', scroll: 0},
+    {kind: 'why', key: k, scroll: 0},
+    {kind: 'rounds', key: k, station: 0, scroll: 0},
+  ];
+  for (const popup of popups) {
+    const state = {...INITIAL, popup};
+    const [next] = update(state, {type: 'back'}, ctxFor(state));
+    assert.equal(next.popup, null, `${popup.kind}${'sending' in popup && popup.sending ? ' (sending)' : ''}: Esc closes it`);
+  }
+});

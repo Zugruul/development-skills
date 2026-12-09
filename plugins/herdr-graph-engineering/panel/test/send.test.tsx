@@ -72,6 +72,35 @@ test('marks: [send] shows … while its typePrompt runs, then ✓', async () => 
   app.unmount();
 });
 
+test('waiting: a queued prompt shows [waiting] with its reason; the next press cancels it; the end of the wait clears it', async () => {
+  const WAIT = 'waiting: the orchestrator is busy; it is typed when the orchestrator is idle (press [send] again to cancel)';
+  const CANCEL = 'cancelled: you pressed [send] again while it waited for the busy orchestrator; press [send] to queue it again';
+  const send = title(ctxFor(INITIAL).rows, 4);
+  assert.ok(send);
+  assert.equal(itemButtons(send, new Map(), new Map([['prompt:graph:4:0', {ok: false, message: WAIT}]]))[0]?.text, '[waiting]');
+  assert.equal(itemButtons(send, new Map(), new Map([['prompt:graph:4:0', {ok: false, message: 'not typed: x'}]]))[0]?.text, '[send ✗]');
+  let report: (message: string, session?: string) => void = () => undefined;
+  const answers = [{ok: false, message: WAIT}, {ok: true, message: CANCEL}, {ok: false, message: WAIT}];
+  const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => answers.shift() ?? OK, listen: (r) => { report = r; return () => undefined; }}}
+    size={{columns: 140, rows: 30}} mouse={false} initial={{cursorId: send.id}} />);
+  app.stdin.write('s');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(strip(app.lastFrame()), /\[waiting\] \[x\]/);
+  assert.ok(strip(app.lastFrame()).includes('waiting: the orchestrator is busy; it is typed when'));
+  app.stdin.write('s');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(strip(app.lastFrame()).includes('cancelled: you pressed [send] again'));
+  assert.match(strip(app.lastFrame()), /\[send ✓\] \[x\]/);
+  app.stdin.write('s');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(strip(app.lastFrame()), /\[waiting\] \[x\]/);
+  report('not typed: it waited more than 60 s for the busy orchestrator; press [send] again', 'graph');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.match(strip(app.lastFrame()), /reload plugins \(1\.2\.3\)\s+\[send\] \[x\]/);
+  assert.ok(strip(app.lastFrame()).includes('not typed: it waited more than 60 s'));
+  app.unmount();
+});
+
 const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

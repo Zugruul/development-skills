@@ -431,6 +431,8 @@ ns notify ack --session graph --lane h --reason awaiting-user --note "handled" >
 N_CLOCK=2101050; nrec
 check "acked: no manual mark" "false" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "h") | .manual // false')"
 check_absent "and no manual line" "needs manual" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "h") | .attention | join(" | ")')"
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "$N_TMP"
 export XDG_STATE_HOME="$N_STATE_OLD"; unset N_CLOCK
 unset -f ns nst nsm nev nrec ntake nagent nstate nlane nman nsec push ev aw

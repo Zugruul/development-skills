@@ -24,6 +24,8 @@
 #       every open lane but done and monitor lanes, plus the health target (it runs the copy herdr
 #       serves now, when there is one); replaced only when it changed (SYNCED). The engine's tick
 #       runs it for a repository with a session monitor.
+#   session-monitor.sh targets [--repo DIR]   the watched set sync would write (read-only). A lane with
+#       a data mark (lane.sh mark, references/data-rules.md) is never in it; health counts those lanes.
 #   session-monitor.sh health [--repo DIR]    read-only host health: engine loop count (exactly 1),
 #       the tick lock's age (warning past HERDR_GRAPH_SM_LOCK_MAX s, 600), the load, the memory of
 #       the engine's processes, main's last CI run (gh run list; unknown without gh). First line:
@@ -38,7 +40,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session-monitor.sh name|ensure|status|stop|sync|health [--session S] [--repo DIR]"
+USAGE="session-monitor.sh name|ensure|status|stop|sync|targets|health [--session S] [--repo DIR]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -106,7 +108,7 @@ installed_script() {
     return 0
 }
 
-# targets_for REPO [SCRIPT]: every open lane of REPO but done lanes and monitor lanes, then the
+# targets_for REPO [SCRIPT]: every open lane of REPO but done, monitor and marked lanes (data rules), then the
 # health target (a cmd target ends only by time, so the monitor never finishes by itself) that runs
 # SCRIPT (default: the installed copy's session-monitor.sh, else this copy's)
 targets_for() {
@@ -116,7 +118,7 @@ targets_for() {
     d="$(lane_dir "$r")"
     lanes="$(for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
-        read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null
+        read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and (((.data.tags // []) | length) == 0) and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null
     done | sort | paste -sd, - | sed 's/,/, /g')"
     printf '%s%scmd: bash "%s" health --repo "%s"' "$lanes" "${lanes:+; }" "$s" "$r"
 }
@@ -140,6 +142,10 @@ sync_one() { # repo monitor-lane
 
 case "$cmd" in
 name) printf '%s\n' "$name" ;;
+targets)
+    require_tools jq yq git
+    r="$(repo_root "${repo:-$(pwd)}")" || die "not a git repository: ${repo:-$(pwd)}" 2
+    targets_for "$r"; echo ;;
 status)
     printf 'SESSION-MONITOR %s\n' "$(sessionmonitor_state "$session")"
     found_lane
@@ -170,7 +176,7 @@ ensure)
     owner="$(session_json "$session" | jq -r '.orchestrator // ""')"
     largs=(new --repo "$r" --lane "$name" --pattern monitor --branch "look/$name" --queued --after now
         --idea "The session monitor of orchestrator session $session: watch every open lane (the watched set follows the lanes as they open and close; monitor.sh targets gives the current one) and the host health (its cmd target: engine loop count, exactly 1; tick lock age; load; memory of the engine processes; main's CI). Read-only: raise each symptom as a finding."
-        --input "targets=$(targets_for "$r")" --input interval=5m --input "source=$HERE/session-monitor.sh")
+        --input "targets=$(targets_for "$r")" --input interval=5m --input "source=plugin:herdr-graph-engineering/scripts/session-monitor.sh")
     [ -z "$owner" ] || largs+=(--owner "$owner")
     out="$(bash "$HERE/lane.sh" ${largs[@]+"${largs[@]}"} 2>&1)" || die "SESSION MONITOR NOT STARTED: $(head -1 <<<"$out")" 1
     printf 'SESSION MONITOR STARTED %s in %s: queued, the engine starts it at its next tick\n' "$name" "$r" ;;
@@ -220,6 +226,9 @@ health)
     else ld="$(uptime 2>/dev/null | sed 's/.*load averages*: *//; s/,//g')"; fi
     cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo '?')"
     add "load: ${ld:-unknown} (1, 5, 15 min), $cpus CPUs"
+    # the data rules, phase 5: a marked lane (lane.sh mark) is never watched; only their count shows here
+    np="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] && read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.data.tags // []) | length) > 0 and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null; done | grep -c .)"
+    [ "$np" -eq 0 ] || add "protected lanes not watched: $np"
     # main's last CI run: read-only, one gh call; unknown without gh or an answer
     main="$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"
     main="${main#origin/}"

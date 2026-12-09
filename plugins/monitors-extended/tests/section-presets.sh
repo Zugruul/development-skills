@@ -393,6 +393,11 @@ for n in view-nodes view-prs view-monitors; do
     check "plugin-panel-truth: a $n probe" "\"$n\"" "$(probes_of "$jt" | jq -c '[.[].name]')"
 done
 check_absent "plugin-panel-truth: no queue rule (no probe reads it)" "queue N/M" "$(jq -r '.idea' <<<"$jt")"
+# the data rules: a lane with a data mark (view.json .data.tags) is protected; no row read prints it
+for n in view-lanes view-nodes view-prs view-monitors; do
+    check "plugin-panel-truth: $n skips marked lanes" ".data.tags" "$(probes_of "$jt" | jq -r --arg n "$n" '.[] | select(.name == $n) | .read')"
+done
+check "plugin-panel-truth: the brief says why marked lanes are missing" "marked lane" "$(jq -r '.idea' <<<"$jt")"
 check_absent "plugin-perf (macOS, no macos_mem): no mem stream" '"mem"' "$(pr render plugin-perf --os macos | jq -c '[.streams[].id]')"
 check "perf (macOS, macos_mem): the mem stream" '"mem"' "$(pr render plugin-perf --os macos --set macos_mem=true | jq -c '[.streams[].id]')"
 check_absent "plugin-perf (no disk path): no disk stream" '"disk"' "$(pr render plugin-perf --os linux --set "disk_paths=$ME_TMP/none" | jq -c '[.streams[].id]')"

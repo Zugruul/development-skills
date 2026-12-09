@@ -1367,8 +1367,15 @@ action_items() {
     own="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
     rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator" or .value.agent == "task-reporter") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
+    # a marked lane (data rules, phase 6): each item's text goes through the placeholders first
+    local mtags
+    mtags="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
     while IFS=$'\t' read -r who pat kind title why tl; do
         [ -n "$title" ] || continue
+        if [ -n "$mtags" ]; then
+            title="$(printf '%s' "$title" | bash "$HERE/data-rules.sh" scrub)" why="$(printf '%s' "$why" | bash "$HERE/data-rules.sh" scrub)"
+            [ -n "$title" ] || continue
+        fi
         if action_covered "$sess" "$r" "$title"; then
             printf 'DID %s action item skipped: already answered or decided: %s\n' "$n" "$title"; continue
         fi
@@ -1407,6 +1414,9 @@ action_items() {
     # a split is a suggestion to the user, never a decision of the engine (also under AFK)
     while IFS=$'\t' read -r part pwhy; do
         [ -n "$part" ] || continue
+        if [ -n "$mtags" ]; then
+            part="$(printf '%s' "$part" | bash "$HERE/data-rules.sh" scrub)" pwhy="$(printf '%s' "$pwhy" | bash "$HERE/data-rules.sh" scrub)"
+        fi
         c=$((c + 1)); parts="${parts:+$parts; }$part"; whys="${whys:+$whys; }$part${pwhy:+ ($pwhy)}"
     done < <(report_split "$rep")
     if [ "$c" -ge 2 ] && bash "$HERE/session.sh" add --session "$sess" --list needs \
@@ -1813,7 +1823,7 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 tick() {
     # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
-    local r d w rest=() scope="$lane" lane="$lane" widened=""
+    local r d w rest=() scope="$lane" lane="$lane" widened="" old=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS
     # where each run spends its time: <lane folder>/ticktime.jsonl (src/ticktime.sh)
@@ -1821,11 +1831,15 @@ tick() {
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         lane="$scope"
-        # past the budget no repository step starts: the ones left go to one detached tick
-        if [ ${#rest[@]} -gt 0 ] || over_budget; then rest+=("$r"); continue; fi
+        # past the budget, or in an old herdr copy (copy_old), no repository step starts: the ones
+        # left go to one detached tick
+        if [ ${#rest[@]} -gt 0 ] || [ -n "$old" ] || over_budget; then rest+=("$r"); continue; fi
         memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
+        # a monitor brief names the live-scripts link (live_scripts): this copy runs as the newest one
+        # (newest_scripts), so it moves the link after an update; a readlink when nothing changed
+        [ ! -L "$d/live-scripts" ] || [ "$(readlink "$d/live-scripts")" = "$HERE" ] || live_scripts "$d" "$HERE" >/dev/null
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
         if ! tick_request "$d" "$lane"; then
             w=$SECONDS
@@ -1846,7 +1860,10 @@ tick() {
             # holder runs again for the requests made during its run, while the run's tick budget
             # lasts: past it the lock is released and the again flag goes to a waiting reader, else
             # to a detached tick, so no process holds the lock run after run (status.sh, the timer)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail; then
+            # An update installed a newer herdr copy during this run (copy_old): this process runs
+            # old code, so it runs no next round and the flag goes to a detached tick, which runs
+            # from the newest copy (engine.sh starts as newest_scripts)
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail || { copy_old && old=1; }; then
                 # a full request left goes to a detached tick without the lane
                 [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
@@ -2596,7 +2613,7 @@ loop() {
     [ ! -e "$LOOP_STATE/loop.stop" ] || { echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; }
     loop_lock "$LOOP_STATE" || { echo "LOOP RUNNING"; return 0; }
     LOOP_WHY=""
-    trap 'loop_exit_log $?; loop_unlock "$LOOP_STATE"' EXIT
+    trap 'loop_exit_log $?; run_limit_stop; loop_unlock "$LOOP_STATE"' EXIT
     trap 'LOOP_WHY="signal HUP"; exit 129' HUP
     trap 'LOOP_WHY="signal INT"; exit 130' INT
     trap 'LOOP_WHY="signal TERM"; exit 143' TERM
@@ -3245,9 +3262,13 @@ start_node() {
     [ -n "$base" ] || base="$(git -C "$r" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" base="${base#origin/}"
     [ -n "$base" ] || base=main
     scratch="${TMPDIR:-/tmp}/herdr-graph/${bf##*/}"
+    # a monitor runs for days: its brief names the live-scripts link, which follows updates (live_scripts)
+    local scr
+    scr="$(newest_scripts)"
+    [ "$role" != monitor ] || scr="$(live_scripts "$(lane_dir "$r")" "$scr")"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g" \
+            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$scr|g" \
                 -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"

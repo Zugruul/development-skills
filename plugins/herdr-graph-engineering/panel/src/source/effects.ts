@@ -32,8 +32,8 @@ const firstLine = (out: string): string => out.split('\n').map((l) => l.trim()).
 export interface Effects {
   /** Runs one effect; resolves when its command exited, with its outcome. */
   run(effect: Effect): Promise<Outcome>;
-  /** Lines that come later, without a key (a waiting prompt typed at last); returns the unsubscribe. */
-  listen?(report: (message: string) => void): () => void;
+  /** Lines that come later, without a key (a waiting prompt typed at last), with the session whose waiting prompt ended (the line may be empty); returns the unsubscribe. */
+  listen?(report: (message: string, session?: string) => void): () => void;
 }
 
 export const mockEffects: Effects = {
@@ -161,7 +161,7 @@ const fenced = (code: number, out: string): string => (code === 9 ? tail(out) : 
 
 export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
-  const reporters = new Set<(message: string) => void>();
+  const reporters = new Set<(message: string, session?: string) => void>();
   const retrying = new Set<string>();
   /** D7: a failed write of panel-ui.json is said once; the choice still holds in memory. */
   let saveFailed = false;
@@ -222,7 +222,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
       if (!existsSync(mark) || Date.now() > end) { retrying.delete(session); return; }
       void script('notify.sh', ['prompt', '--session', session, '--retry']).then(({code, out}) => {
         const line = lastLine(out);
-        if (code === 0 && line) for (const r of reporters) r(line);
+        // exit 0: the mark changed (typed, dropped with its reason, or gone): the line ends its [waiting]
+        if (code === 0) for (const r of reporters) r(line, session);
         setTimeout(again, opt.retryMs ?? 2000).unref();
       });
     };
