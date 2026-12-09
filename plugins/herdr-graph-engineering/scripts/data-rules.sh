@@ -791,14 +791,62 @@ dr_oc_model_providers() {
 dr_model_arg() { # profile entry JSON -> the model of its -m or --model arg, or nothing
     jq -r '(.args // []) as $a | [range(0; $a | length) | select($a[.] == "-m" or $a[.] == "--model") | $a[. + 1] // ""][0] // ""' <<<"$1"
 }
-# dr_aws_chain: 0 when the AWS credential chain of this env gives working credentials (aws sts
-# get-caller-identity; its answer names the account, so it is dropped), 1 when it does not, 2 when the
-# AWS CLI is missing or gave no answer in time
+# dr_aws_chain [PROFILE [REGION]]: 0 when the AWS credential chain of this env (or the named AWS
+# profile) gives working credentials (aws sts get-caller-identity; its answer names the account, so it
+# is dropped), 1 when it does not, 2 when the AWS CLI is missing or gave no answer in time
 dr_aws_chain() {
     local rc
     command -v aws >/dev/null 2>&1 || return 2
-    run_limit 20 aws sts get-caller-identity >/dev/null 2>&1 </dev/null; rc=$?
+    run_limit 20 aws sts get-caller-identity ${1:+--profile "$1"} ${2:+--region "$2"} >/dev/null 2>&1 </dev/null; rc=$?
     case "$rc" in 0) return 0 ;; 124) return 2 ;; *) return 1 ;; esac
+}
+# dr_jsonc: JSONC on stdin (opencode.json and opencode.jsonc allow // and /* */ comments and trailing
+# commas) -> JSON on stdout: comments outside strings and trailing commas are dropped
+dr_jsonc() {
+    LC_ALL=C awk '{ s = s $0 "\n" }
+END {
+    n = length(s); out = ""; ws = ""; st = 0; comma = 0
+    for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (st == 1) { out = out c; if (c == "\\") { i++; out = out substr(s, i, 1) } else if (c == "\"") st = 0; continue }
+        if (st == 2) { if (c == "\n") { st = 0; ws = ws c }; continue }
+        if (st == 3) { if (c == "*" && substr(s, i + 1, 1) == "/") { i++; st = 0 }; continue }
+        if (c == "/" && substr(s, i + 1, 1) == "/") { st = 2; i++; continue }
+        if (c == "/" && substr(s, i + 1, 1) == "*") { st = 3; i++; continue }
+        if (c == " " || c == "\t" || c == "\r" || c == "\n") { ws = ws c; continue }
+        if (comma) { if (c != "}" && c != "]") out = out ","; comma = 0 }
+        out = out ws; ws = ""
+        if (c == ",") { comma = 1; continue }
+        out = out c
+        if (c == "\"") st = 1
+    }
+    printf "%s", out ws
+}'
+}
+# dr_oc_bedrock_opt KEY: provider.amazon-bedrock.options.KEY (profile, region) of opencode's own config
+# files, only that value: the global config ($XDG_CONFIG_HOME/opencode: config.json, opencode.json,
+# opencode.jsonc), then OPENCODE_CONFIG, then the project's opencode.json and opencode.jsonc from the git
+# root down to this folder; a later file wins. A value that is no plain name ({env:...}, {file:...}) is
+# skipped. No credential or SSO cache file is read, and nothing is printed but the value.
+dr_oc_bedrock_opt() {
+    local k="$1" d f x v="" files="" dir="$PWD"
+    d="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+    files="$d/config.json"$'\n'"$d/opencode.json"$'\n'"$d/opencode.jsonc"
+    [ -z "${OPENCODE_CONFIG:-}" ] || files="$files"$'\n'"$OPENCODE_CONFIG"
+    local proj=""
+    while :; do
+        proj="$dir/opencode.json"$'\n'"$dir/opencode.jsonc"${proj:+$'\n'"$proj"}
+        { [ -e "$dir/.git" ] || [ "$dir" = / ] || [ -z "$dir" ]; } && break
+        dir="${dir%/*}"; [ -n "$dir" ] || dir=/
+    done
+    [ -e "$dir/.git" ] || proj="$PWD/opencode.json"$'\n'"$PWD/opencode.jsonc"
+    while IFS= read -r f; do
+        [ -f "$f" ] && [ -r "$f" ] || continue
+        x="$(dr_jsonc <"$f" | jq -r --arg k "$k" '.provider["amazon-bedrock"].options[$k] // empty | strings' 2>/dev/null)"
+        case "$x" in '' | *[!A-Za-z0-9._@+=,/-]*) continue ;; esac
+        v="$x"
+    done <<<"$files"$'\n'"$proj"
+    printf '%s' "$v"
 }
 # dr_oc_provider_result PROVIDER LOGGED-IN MODEL-PROVIDERS -> "RESULT<TAB>reason" for one provider id
 dr_oc_provider_result() {
@@ -806,6 +854,18 @@ dr_oc_provider_result() {
     if grep -qx -- "$p" <<<"$2"; then printf 'VERIFIED\tprovider %s is logged in\n' "$p"; return; fi
     if ! grep -qx -- "$p" <<<"$3"; then printf 'MISMATCH\tprovider %s is not logged in in opencode\n' "$p"; return; fi
     if [ "$p" = amazon-bedrock ]; then
+        # no AWS_PROFILE in the env: opencode takes the AWS profile (and region) of its own config
+        local ap=""
+        [ -n "${AWS_PROFILE:-}" ] || ap="$(dr_oc_bedrock_opt profile)"
+        if [ -n "$ap" ]; then
+            dr_aws_chain "$ap" "$(dr_oc_bedrock_opt region)"
+            case $? in
+                0) printf 'VERIFIED\tprovider %s, credentials from the AWS profile in the opencode config\n' "$p" ;;
+                1) printf 'MISMATCH\tprovider %s: the AWS profile in the opencode config gives no working credentials (log in with the AWS CLI again, for example aws sso login --profile with that profile)\n' "$p" ;;
+                *) printf 'UNKNOWN\tprovider %s: the AWS CLI is missing or gave no answer, so the AWS profile in the opencode config is not checked\n' "$p" ;;
+            esac
+            return
+        fi
         dr_aws_chain
         case $? in
             0) printf 'VERIFIED\tprovider %s, credentials from the AWS credential chain\n' "$p" ;;
@@ -834,6 +894,13 @@ dr_detect_opencode() {
     while IFS= read -r slug; do
         [ -n "$slug" ] || continue
         case "$seen" in *" $slug "*) continue ;; esac
+        # Amazon Bedrock with no AWS_PROFILE: the AWS profile of opencode's own config (its name not printed)
+        if [ "$slug" = amazon-bedrock ] && [ -z "${AWS_PROFILE:-}" ] && [ -n "$(dr_oc_bedrock_opt profile)" ]; then
+            dr_row "opencode-$slug" opencode "provider $slug, AWS profile from the opencode config" "credentials from the opencode config" \
+                "$(dr_entry opencode '{}' "$(jq -cn --arg p "$slug" '{check: "opencode-provider", provider: $p}')")"
+            seen="$seen$slug " found=1
+            continue
+        fi
         dr_row "opencode-$slug" opencode "provider $slug$sel" "credentials from the environment" \
             "$(dr_entry opencode "$e" "$(jq -cn --arg p "$slug" '{check: "opencode-provider", provider: $p}')")"
         seen="$seen$slug " found=1
