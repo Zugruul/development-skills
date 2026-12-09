@@ -75,7 +75,7 @@ update() { # jq program, jq args...
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s} + . | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
-    printf '%s' "$out" | write_yaml "$file"
+    write_session "$file" "$out"
     unlock
 }
 

@@ -1652,8 +1652,9 @@ view_empty_refused() {
 # "not migrated", error}. Then the panel's slim view of the same to view-panel.json (VIEW_SLIM_JQ, and
 # the cached slim entries), also atomically. Before them, $VIEW_REPOS (build) to view-repos.json: each
 # repository's closed-keep and the live orchestrators, also with no lane.
+# After view.json, the per-lane view files view.d/ and view.seq (src/view.sh view_d_write).
 write_view() {
-    local d="$1" r="$2" f e bad="" tmp g cached=$'\n'
+    local d="$1" r="$2" f e bad="" tmp g lines="" cached=$'\n'
     # a cached closed lane was read when it was cached and has not changed since (view_cache_plan)
     [ ! -f "$d/view-closed.idx" ] || cached="$cached$(cut -f1 "$d/view-closed.idx")"$'\n'
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1671,11 +1672,20 @@ write_view() {
     if printf '%s\n' "${VIEW_REPOS:-}" | jq -ce 'objects' >"$tmp" 2>/dev/null; then mv "$tmp" "$d/view-repos.json"; else rm -f "$tmp"; fi
     g="$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null)" && [ -n "$g" ] || g=null
     tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
-    if ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" full >"$tmp"; then rm -f "$tmp"; return 0; fi
+    if view_d_on; then
+        # one jq gives the entries one per line with their view.d file names: view.json is made of them
+        # and view_d_write reads them, so the per-lane files cost no second parse of the view
+        lines="$(mktemp "$d/view.json.lines.XXXXXX")" || { rm -f "$tmp"; return 0; }
+        if ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" lines >"$lines" || ! view_d_json "$lines" >"$tmp"; then
+            rm -f "$tmp" "$lines"; return 0
+        fi
+    elif ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" full >"$tmp"; then rm -f "$tmp"; return 0; fi
     # an empty view never replaces a non-empty one while lane files are there: a failed build (build
     # sets "[]" when view_build fails) is not "no lanes". Kept, and the writer logged to view-guard.log
-    if view_empty_refused "$d" "$tmp"; then rm -f "$tmp"; return 0; fi
+    if view_empty_refused "$d" "$tmp"; then rm -f "$tmp" "$lines"; return 0; fi
     mv "$tmp" "$d/view.json"
+    # the per-lane view files and view.seq, from the lines of the new view.json (src/view.sh view_d_write)
+    if [ -n "$lines" ]; then view_d_write "$d" "$lines"; rm -f "$lines"; fi
     # the panel's slim view of the same entries; the scripts read view.json
     tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
