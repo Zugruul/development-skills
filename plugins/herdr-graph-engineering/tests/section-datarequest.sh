@@ -398,7 +398,8 @@ re fetch start --repo "$R_REPO" --lane h1 --id h1-dr1 >/dev/null 2>&1
 # 4500 dropped raw words (a field off the allow-list), and one more that sorts after all of them
 jq -cn '{id: "86c1x2", title: "Status", state: "open", notes: ([range(0; 4500)] | map("word\(1000000 + . | tostring | .[1:] | gsub("0"; "a") | gsub("1"; "b") | gsub("2"; "c") | gsub("3"; "d") | gsub("4"; "e") | gsub("5"; "f") | gsub("6"; "g") | gsub("7"; "h") | gsub("8"; "i") | gsub("9"; "j"))") | join(" ")) + " zzzzlastword"}' >"$R_FIX/many.jsonl"
 rp claude-enterprise fetch-write --repo "$R_REPO" --lane h1 --id h1-dr1 <"$R_FIX/many.jsonl" >/dev/null 2>&1
-check_rc "no cap: more than 4000 raw words are hashed" 0 "$([ "$(wc -l <"$R_DIR/protected/fetch/h1-dr1/raw.sha" 2>/dev/null | tr -d ' ')" -gt 4500 ] 2>/dev/null; echo $?)"
+rn="$(wc -l <"$R_DIR/protected/fetch/h1-dr1/raw.sha" 2>/dev/null | tr -d ' ')"
+check_eq "no cap: more than 4000 raw words are hashed" "yes" "$(if [ "${rn:-0}" -gt 4500 ]; then echo yes; else echo "no: ${rn:-0}"; fi)"
 check_eq "no cap: the hash folder goes" "" "$(find "$R_DIR/protected/fetch/h1-dr1" -name 'hash.*' 2>/dev/null)"
 # the last raw word, put into the inbox file by hand, is found
 jq '.items[0].title = "zzzzlastword"' "$R_DIR/inbox/h1-dr1.json" >"$R_TMP/h1.json" && cat "$R_TMP/h1.json" >"$R_DIR/inbox/h1-dr1.json"
@@ -477,8 +478,8 @@ check_rc "guard: reading fetch.sh is no fetch step" 0 "$rc"
 out="$(gin "bash fetch.sh tick --lane e1" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_LANE_AGENT XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
 check_rc "guard: the orchestrator runs fetch.sh" 0 "$rc"
 # the second check behind the guard: the scripts refuse a lane agent themselves
-la() { (cd "$R_REPO" && env -u HERDR_GRAPH_VERIFY_FILE HERDR_GRAPH_LANE_AGENT=1 HERDR_GRAPH_IN_TICK=1 HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
-    PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/$@" 2>&1); }
+la() { local s="$1"; shift; (cd "$R_REPO" && env -u HERDR_GRAPH_VERIFY_FILE HERDR_GRAPH_LANE_AGENT=1 HERDR_GRAPH_IN_TICK=1 HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
+    PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/$s" "$@" 2>&1); }
 rlane g1
 re data-rules request --repo "$R_REPO" --lane g1 --node impl --source clickup --what "task 1: status" --why "the bug" >/dev/null 2>&1
 out="$(la data-rules.sh allow --repo "$R_REPO" --lane g1 --id g1-dr1 --words ok)"; rc=$?

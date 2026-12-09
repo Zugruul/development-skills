@@ -1769,7 +1769,11 @@ own)
 data-request)
     # one data request of the lane (data-rules.sh and fetch.sh): the fields of --request merged into
     # .data_requests by id (ids, names, states and checked request text only, never fetched data),
-    # with one history line --text
+    # with one history line --text. A lane agent (the mark HERDR_GRAPH_LANE_AGENT, or a verify file)
+    # never writes it itself; data-rules.sh writes for it (fetch-write, request) with HERDR_GRAPH_DR_INTERNAL
+    if { [ -n "${HERDR_GRAPH_VERIFY_FILE:-}" ] || [ "${HERDR_GRAPH_LANE_AGENT:-}" = 1 ]; } && [ "${HERDR_GRAPH_DR_INTERNAL:-}" != 1 ]; then
+        printf 'LANE AGENT: a lane agent never writes a data request state: the user decides it, and the engine runs the fetch.\n'; exit 6
+    fi
     need_lane
     [ -n "$text" ] && [ -n "$djson" ] || usage "lane.sh data-request --lane L --request OBJ --text T"
     jq -e 'type == "object" and ((.id // "") | type == "string" and test("^[a-z0-9][a-z0-9-]*-dr[0-9]+$"))' >/dev/null 2>&1 <<<"$djson" ||

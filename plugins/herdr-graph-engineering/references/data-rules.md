@@ -336,7 +336,7 @@ On allow, `fetch.sh start --lane L --id ID` starts the fetch agent (role `fetche
    2. keeps raw data in memory, or in a `mktemp -d` folder under `protected/tmp/<id>/` that a `trap` in the same shell removes. Nothing raw goes to its brief, report, RESULT line, logs, lane files, events or the panel;
    3. pipes the fetch into `data-rules.sh fetch-write --lane L --id ID [--format json|md]`. It may add its own anonymization step before it, never in place of it;
    4. ends with `NODE fetch RESULT: pass <inbox file>` or `fail <reason>`.
-5. A fetch whose agent is gone, or ended with a fail, fails the request; the user gets the NEEDS YOU item.
+5. A fetch whose agent is gone, or ended with a fail, fails the request; the user gets the NEEDS YOU item. So does a fetch that `fetch-write` refuses: the next tick stops the fetch agent and adds the item, once (`fetcher_stopped_at`).
 
 `fetch-write` reads the raw data on stdin and keeps it in the process. Only a session whose profile (`HERDR_GRAPH_PROFILE`) may read the source writes, and only for a request in state `allowed` or `fetching`. It runs `data-rules.sh sanitize --source S` (JSON lines, one record each; `md`: the free-text step), and the refusal check on the result: a PII shape left writes nothing. It writes `<lane folder>/inbox/<id>.json` (or `.md`), mode 600, with a header: `source`, `request`, `at`, `fields_dropped`, `placeholders`, `refused` (ids only). It also writes the SHA-256 of each raw word (4 characters or more) and each pair of raw words that the result does not hold to `protected/fetch/<id>/raw.sha` (700/600), for the hand-off check. It prints `WRITTEN <id> <inbox file>`.
 
@@ -359,11 +359,19 @@ Each request, each allow or deny (with the user's words), the fetch and the hand
 
 ### The guard
 
-A lane agent (a session with `HERDR_GRAPH_VERIFY_FILE`) never runs `data-rules.sh allow`, `deny`, `allow-fetch` or `handoff`: the tool guard denies it. Any session's `allow`, `deny` and `allow-fetch` need `--words` in the same part of the call. The fetch agent's `fetch-write` runs.
+Every lane agent carries the mark `HERDR_GRAPH_LANE_AGENT=1`: the engine, `fetch.sh` and `reopen.sh` start each one with it, with or without a profile. A session with the mark or with `HERDR_GRAPH_VERIFY_FILE` is a lane agent. The tool guard denies a lane agent:
+
+- `data-rules.sh allow`, `deny`, `allow-fetch` and `handoff`;
+- a state write of a request (`lane.sh data-request`) and a fetch step (`fetch.sh start`, `handoff`, `deliver` or `tick`);
+- a call that clears or sets the mark (`env -u`, `unset`, an assignment), or that sets the internal mark of `data-rules.sh` (`HERDR_GRAPH_DR_INTERNAL`).
+
+Only the subcommand counts: the first word after `data-rules.sh`. A word inside a value (`--what "the allow list"`) is no subcommand. A lane agent may still run `request`, and the fetch agent runs `fetch-write`. Any session's `allow`, `deny` and `allow-fetch` need `--words` in the same part of the call.
+
+The scripts check it again behind the guard. In a lane agent's session, `allow`, `deny`, `allow-fetch`, `handoff`, `fetch.sh` and `lane.sh data-request` exit 6 with `LANE AGENT: ...`. `data-rules.sh` itself writes the state of a request for the fetch agent (`fetch-write`). Like every rule of the guard, these checks read the call and the session's env. They stop an agent that follows its brief, not one that hides the call (section "The tool guard", the limits).
 
 ### The limit
 
-The free-text step of the sanitizer is a heuristic: it catches common PII shapes, never every name or a diagnosis in plain words. The allow-list is the main control: a field that is not on it never reaches the inbox. The hand-off check finds a raw word of the fetch that the result did not hold, by its hash; it cannot find a raw value that the sanitizer kept. A word of 4 characters or more has a short hash input: the hash file is under the protected folder (700/600, guard rule 1) and goes at the hand-off.
+The free-text step of the sanitizer is a heuristic: it catches common PII shapes, never every name or a diagnosis in plain words. The allow-list is the main control: a field that is not on it never reaches the inbox. The hand-off check finds a raw word of the fetch that the result did not hold, by its hash; it cannot find a raw value that the sanitizer kept. It hashes every word, with no cap: one file per word in a `mktemp -d` folder under the protected fetch folder, one hash run, then the folder goes. A word of 4 characters or more has a short hash input: the hash file is under the protected folder (700/600, guard rule 1) and goes at the hand-off.
 
 ## The state at the orchestrator's start
 

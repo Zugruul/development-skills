@@ -37,6 +37,10 @@ epoch_guard
 USAGE="fetch.sh start|handoff --lane L --id ID [--repo DIR] | deliver|tick --lane L [--repo DIR]"
 cmd="${1:-}"
 case "$cmd" in start | handoff | deliver | tick) shift ;; *) usage "$USAGE" ;; esac
+# a lane agent (the mark HERDR_GRAPH_LANE_AGENT, or a verify file) never runs a fetch step: the engine does
+if [ -n "${HERDR_GRAPH_VERIFY_FILE:-}" ] || [ "${HERDR_GRAPH_LANE_AGENT:-}" = 1 ]; then
+    printf 'LANE AGENT: a lane agent never runs fetch.sh %s: the engine runs the fetch of an allowed data request.\n' "$cmd"; exit 6
+fi
 repo="$(pwd)" lane="" id=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -101,7 +105,7 @@ cmd_start() {
     vfile="$LDIR/protected/verify/$name.json"
     while IFS= read -r kv; do [ -z "$kv" ] || tenv+=(--env "$kv"); done < <(sed -n 's/^ENV //p' <<<"$out")
     while IFS= read -r kv; do [ -z "$kv" ] || aargs+=("$kv"); done < <(sed -n 's/^ARG //p' <<<"$out")
-    tenv+=(--env "HERDR_GRAPH_PROFILE=$prof" --env "HERDR_GRAPH_VERIFY_FILE=$vfile" --env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
+    tenv+=(--env "HERDR_GRAPH_PROFILE=$prof" --env "HERDR_GRAPH_VERIFY_FILE=$vfile" --env "HERDR_GRAPH_LANE_AGENT=1" --env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
     (umask 077 && mkdir -p "${vfile%/*}" "$LDIR/protected/tmp/$id" && chmod 700 "$LDIR/protected" "${vfile%/*}" "$LDIR/protected/tmp" "$LDIR/protected/tmp/$id") ||
         die "could not make the protected folders" 1
     rm -f "${vfile:?}"
@@ -194,10 +198,17 @@ screen_of() {
 }
 
 cmd_tick() {
-    local rid st agent live claim
-    while IFS=$'\t' read -r rid st agent; do
+    local rid st agent live claim stopped
+    while IFS=$'\t' read -r rid st agent stopped; do
         [ -n "$rid" ] || continue
+        [ "$agent" != - ] || agent="" ; [ "$stopped" != - ] || stopped="" # "-": an empty field (read joins tabs)
         case "$st" in
+            # a request that failed while its fetch agent ran (fetch-write refused the result): the user
+            # gets the item and the agent goes, once (fetcher_stopped_at)
+            failed) [ -n "$agent" ] && [ -z "$stopped" ] || continue
+                need "Data request failed: $rid" "Data request $rid of lane $lane failed: $(req "$rid" reason). Nothing was handed over. Ask the lane again, or decide what it does without that data."
+                stop_fetcher "$rid"
+                [ -n "$(req "$rid" fetcher_stopped_at)" ] || reqw "$(jq -cn --arg id "$rid" --arg at "$(now)" '{id: $id, fetcher_stopped_at: $at}')" "data request $rid: no fetch agent to stop" ;;
             allowed) [ -n "$agent" ] || (id="$rid"; cmd_start) || true ;;
             written) (id="$rid"; cmd_handoff) || true ;;
             fetching)
@@ -209,7 +220,7 @@ cmd_tick() {
                         [ "$(jq -r '.result // ""' <<<"$claim")" != fail ] || fail_fetch "$rid" "the fetch agent ended with a fail" ;;
                 esac ;;
         esac
-    done < <(lj | jq -r '(.data_requests // [])[] | select(.state | IN("allowed", "written", "fetching")) | [.id, .state, (.agent // "")] | @tsv')
+    done < <(lj | jq -r '(.data_requests // [])[] | select(.state | IN("allowed", "written", "fetching", "failed")) | [.id, .state, (.agent // "" | if . == "" then "-" else . end), (.fetcher_stopped_at // "" | if . == "" then "-" else . end)] | @tsv')
     cmd_deliver
 }
 

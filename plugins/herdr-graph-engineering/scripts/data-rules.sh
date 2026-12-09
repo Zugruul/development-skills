@@ -1617,6 +1617,34 @@ dr_strip_heredocs() {
     if [ -n "$d" ]; then printf '%s' "$1"; else printf '%s' "${out%$'\n'}"; fi
 }
 
+# dr_lane_agent: true in a lane agent's session. The engine starts every lane agent with the mark
+# HERDR_GRAPH_LANE_AGENT=1 (fetch.sh and reopen.sh too); an agent with a profile also has a verify file
+dr_lane_agent() { [ -n "${HERDR_GRAPH_VERIFY_FILE:-}" ] || [ "${HERDR_GRAPH_LANE_AGENT:-}" = 1 ]; }
+# dr_refuse_lane_agent CMD: the second check behind the guard: a lane agent's allow, deny, allow-fetch
+# or handoff exits 6
+dr_refuse_lane_agent() {
+    ! dr_lane_agent || { printf 'LANE AGENT: a lane agent never runs data-rules.sh %s: the user decides a data request, and the engine hands it over.\n' "$1"; exit 6; }
+}
+
+# dr_guard_lane_agent CALL: the data-request writes a lane agent never runs, whatever names data-rules:
+# a state write of a request (lane.sh data-request), a fetch step (fetch.sh with a subcommand), and a
+# call that clears or sets the lane-agent mark (env -u, unset, an assignment)
+dr_guard_lane_agent() {
+    local norm seg m="a lane agent never writes a data request's state or runs its fetch: the user decides it, and the engine runs the fetch."
+    dr_lane_agent || return 0
+    norm="$(printf '%s' "$1" | tr -d "'\"\\\\")"
+    case "$norm" in *HERDR_GRAPH_LANE_AGENT*)
+        [[ ! "$norm" =~ (-u[[:space:]]*|--unset[=[:space:]]+|unset[[:space:]]+([^[:space:]]+[[:space:]]+)*)HERDR_GRAPH_LANE_AGENT ]] || dr_deny "a lane agent may not clear its lane-agent mark."
+        [[ ! "$norm" =~ HERDR_GRAPH_LANE_AGENT= ]] || dr_deny "a lane agent may not set its lane-agent mark." ;;
+    esac
+    case "$norm" in *HERDR_GRAPH_DR_INTERNAL=*) dr_deny "$m" ;; esac
+    # shellcheck disable=SC2020  # tr: each of the seven characters becomes a new line
+    while IFS= read -r seg; do
+        [[ ! "$seg" =~ (^|[^A-Za-z0-9_.-])lane(\.sh)?[[:space:]]+data-request($|[^A-Za-z0-9_-]) ]] || dr_deny "$m"
+        [[ ! "$seg" =~ (^|[^A-Za-z0-9_.-])fetch\.sh[[:space:]]+(start|handoff|deliver|tick)($|[^A-Za-z0-9_-]) ]] || dr_deny "$m"
+    done < <(printf '%s\n' "$norm" | tr '|;&`()$' '\n\n\n\n\n\n\n')
+}
+
 dr_guard_writes() {
     local norm seg rest seen=0 b='[^A-Za-z0-9_-]'
     local dr='(^|[^A-Za-z0-9_.-])data-rules(\.sh)?($|[^A-Za-z0-9_.-])'
@@ -1644,9 +1672,10 @@ dr_guard_writes() {
             dr_deny "an agent changes the data rules only with the user's own words (--words), and only to make them stricter."
         fi
         # data requests: only the user decides one (the orchestrator relays their words); a lane agent
-        # (its session has a verify file) never allows, denies, sets a standing rule or hands over
-        if [[ "$rest" =~ (^|[[:space:]])(allow|deny|allow-fetch|handoff)([[:space:]]|$) ]]; then
-            [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] ||
+        # (dr_lane_agent) never allows, denies, sets a standing rule or hands over. Only the subcommand
+        # (the first word after the name) counts, never a word inside a value (--what "the allow list")
+        if [[ "$rest" =~ ^(\.sh)?[[:space:]]+(allow|deny|allow-fetch|handoff)([[:space:]]|$) ]]; then
+            ! dr_lane_agent ||
                 dr_deny "a lane agent never decides or hands over a data request: the user decides it, and the orchestrator hands it over."
             [[ "${BASH_REMATCH[2]}" == handoff ]] || [[ "$rest" =~ (^|[[:space:]])--words([[:space:]]|=|$) ]] ||
                 dr_deny "a data request is decided only with the user's own words (--words)."
@@ -2017,6 +2046,7 @@ cmd_guard() {
             done < <(printf '%s\n' "$vt" | tr '|;&`()$' '\n\n\n\n\n\n\n')
         fi
         case "$(dr_lower "$r5")" in *data-rules.yaml*) dr_deny "$msg" ;; esac
+        dr_guard_lane_agent "$r5"
         dr_guard_writes "$r5"
     fi
     dr_load
@@ -2048,7 +2078,7 @@ cmd_guard() {
 # The keys a profile's env may not hold: a key or a password comes only from the environment.
 DR_SECRET_KEY_RE='(KEY|SECRET|TOKEN|PASSWORD|PASSWD|CREDENTIAL)'
 # The keys the engine sets itself on every start.
-DR_RESERVED_KEYS=" HERDR_GRAPH_PROFILE HERDR_GRAPH_VERIFY_FILE XDG_CONFIG_HOME HOME "
+DR_RESERVED_KEYS=" HERDR_GRAPH_PROFILE HERDR_GRAPH_VERIFY_FILE HERDR_GRAPH_LANE_AGENT XDG_CONFIG_HOME HOME "
 
 dr_expand() { # env value -> the value with a leading ~ or ~/ and every $HOME / ${HOME} expanded; status 1
     # when it holds another variable, a command substitution or a line break (the script never guesses)
@@ -2299,7 +2329,7 @@ dr_req_lane() {
 
 # dr_req_write REPO LANE JSON TEXT: the request's fields into the lane file (lane.sh data-request)
 dr_req_write() {
-    bash "$HERE/lane.sh" data-request --repo "$1" --lane "$2" --request "$3" --text "$4" >/dev/null ||
+    HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" data-request --repo "$1" --lane "$2" --request "$3" --text "$4" >/dev/null ||
         die "the data request could not be recorded in lane $2" 1
 }
 
@@ -2528,8 +2558,17 @@ dr_tokens() {
            for (i = 1; i <= n; i++) { t = a[i]; gsub(/^[._+-]+|[._+-]+$/, "", t); if (t == "") continue
                if (length(t) >= 4) print t; if (prev != "") print prev " " t; prev = t } }' | LC_ALL=C sort -u
 }
-# dr_hash_lines: lines on stdin -> the sha256 of each, one per line (at most 4000 lines)
-dr_hash_lines() { local l; head -4000 | while IFS= read -r l; do printf '%s' "$l" | dr_sha; done; }
+# dr_hash_lines DIR: lines on stdin -> the sha256 of each, one per line, in any order; every line, no
+# cap. One file per line in a mktemp folder under DIR (the protected fetch folder: the lines may be raw
+# words), hashed by one sha256sum (shasum) run per xargs batch, then the folder goes
+dr_hash_lines() {
+    local t n h=(sha256sum)
+    command -v sha256sum >/dev/null 2>&1 || h=(shasum -a 256)
+    t="$(umask 077 && mktemp -d "$1/hash.XXXXXX")" || return 1
+    n="$(awk -v d="$t" '{ f = sprintf("%s/%08d", d, NR); printf "%s", $0 > f; close(f) } END { print NR + 0 }')"
+    [ "${n:-0}" -eq 0 ] || (cd "$t" && find . -type f -name '[0-9]*' -exec "${h[@]}" {} +) | awk '{ print $1 }'
+    rm -rf "${t:?}"
+}
 
 # dr_req_get ID FIELD -> a field of request ID of the lane read by dr_req_lane
 dr_req_get() { jq -r --arg i "$1" --arg f "$2" '[(.data_requests // [])[] | select(.id == $i) | .[$f] // ""][0] // "" | if type == "string" then . else tojson end' <<<"$DR_LJ"; }
@@ -2600,7 +2639,7 @@ cmd_fetch_write() {
     else
         rawtok="$(printf '%s\n' "$raw" | dr_tokens)" outtok="$(printf '%s\n' "$san" | dr_tokens)"
     fi
-    (umask 077 && LC_ALL=C comm -23 <(printf '%s\n' "$rawtok") <(printf '%s\n' "$outtok") | dr_hash_lines >"$pdir/raw.sha") || die "could not write the hash list" 1
+    (umask 077 && LC_ALL=C comm -23 <(printf '%s\n' "$rawtok") <(printf '%s\n' "$outtok") | dr_hash_lines "$pdir" >"$pdir/raw.sha.tmp" && mv "$pdir/raw.sha.tmp" "$pdir/raw.sha") || die "could not write the hash list" 1
     raw=""
     ib="$dir/$id.$fmt"
     tmp="$(umask 077 && mktemp "$dir/.$id.XXXXXX")" || die "could not write in the inbox" 1
@@ -2656,7 +2695,7 @@ cmd_handoff() {
         [ -f "$pdir/raw.sha" ] || why="the hash list of the fetch is missing"
     fi
     if [ -z "$why" ]; then
-        hits="$(printf '%s\n' "$body" | dr_tokens | dr_hash_lines | grep -cFx -f "$pdir/raw.sha" 2>/dev/null)"
+        hits="$(printf '%s\n' "$body" | dr_tokens | dr_hash_lines "$pdir" | grep -cFx -f "$pdir/raw.sha" 2>/dev/null)"
         [ "${hits:-0}" -eq 0 ] || why="RAW VALUE: it holds $hits raw word(s) of the fetch"
     fi
     if [ -n "$why" ]; then
@@ -2683,11 +2722,11 @@ cmd_handoff() {
 
 case "${1:-}" in
     fetch-write) shift; cmd_fetch_write "$@" ;;
-    handoff) shift; cmd_handoff "$@" ;;
+    handoff) dr_refuse_lane_agent "$1"; shift; cmd_handoff "$@" ;;
     request) shift; cmd_request "$@" ;;
-    allow) shift; cmd_decide_request allow "$@" ;;
-    deny) shift; cmd_decide_request deny "$@" ;;
-    allow-fetch) shift; cmd_allow_fetch "$@" ;;
+    allow) dr_refuse_lane_agent "$1"; shift; cmd_decide_request allow "$@" ;;
+    deny) dr_refuse_lane_agent "$1"; shift; cmd_decide_request deny "$@" ;;
+    allow-fetch) dr_refuse_lane_agent "$1"; shift; cmd_allow_fetch "$@" ;;
     needs) shift; cmd_needs "$@" ;;
     pick) shift; cmd_pick "$@" ;;
     verify) shift; cmd_verify "$@" ;;

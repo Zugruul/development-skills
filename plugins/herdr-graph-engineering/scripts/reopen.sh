@@ -65,7 +65,7 @@ if [ -z "$pane" ]; then
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
     entry="$(own --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     [ -n "$entry" ] || die "the intent of a tab create could not be recorded; nothing was created"
-    if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus 2>&1)"; then
+    if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus --env HERDR_GRAPH_LANE_AGENT=1 2>&1)"; then
         own --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         die "NOT REOPENED: herdr tab create: $(head -1 <<<"$out")"
     fi

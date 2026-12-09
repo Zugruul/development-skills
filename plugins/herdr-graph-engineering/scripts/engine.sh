@@ -3079,8 +3079,9 @@ start_node() {
         vfile="$(lane_dir "$r")/protected/verify/$name.json"
         tenv+=(--env "HERDR_GRAPH_PROFILE=$profile" --env "HERDR_GRAPH_VERIFY_FILE=$vfile")
     fi
-    # the engine's rule file is the agent's: the guard and the verify check read the same one
-    tenv+=(--env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
+    # every lane agent carries the mark HERDR_GRAPH_LANE_AGENT (with or without a profile): the data guard
+    # denies it the decisions of the user (data requests); the engine's rule file is the agent's too
+    tenv+=(--env "HERDR_GRAPH_LANE_AGENT=1" --env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
