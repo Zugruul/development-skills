@@ -96,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD] | request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR] | allow|deny --lane L --id ID --words W [--repo DIR] | allow-fetch --lane L --source S [--words W]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD] | request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR] | allow|deny --lane L --id ID --words W [--repo DIR] | allow-fetch --lane L --source S [--words W] | sanitize --check | fetch-write --lane L --id ID [--format json|md] [--repo DIR] | handoff --lane L --id ID [--repo DIR]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1104,16 +1104,20 @@ dr_mark_tags() {
 # source reads) is sanitized, any other passes. Missing or unconfirmed: every source is sanitized
 # (fail closed). A line that is no JSON object is dropped; an item that cannot be sanitized too.
 cmd_sanitize() {
-    local name="" reads="" text=0 own="[]" tags keep o
+    local name="" reads="" text=0 own="[]" tags keep o check=0
     while [ $# -gt 0 ]; do
         case "$1" in
             --source) need_value "$1" $#; name="$2"; shift 2 ;;
             --reads) need_value "$1" $#; reads="$2"; shift 2 ;;
             --text) text=1; shift ;;
+            --check) check=1; shift ;;
             --own) need_value "$1" $#; own="$(jq -c --arg v "$2" '. + [$v] + [$v | match("[0-9]{6,}"; "g").string] | unique' <<<"$own")"; shift 2 ;;
             *) usage "$USAGE" ;;
         esac
     done
+    # --check: the refusal check alone, in every state: exit 3 with one PROTECTED TEXT line per line
+    # that still holds a PII shape (its kinds, never the value), else 0
+    if [ "$check" = 1 ]; then dr_leak_scan; return; fi
     [ "$text" = 1 ] || [ -n "$name" ] || usage "$USAGE (sanitize needs --source, or --text)"
     for o in "$name" "$reads"; do
         [ -z "$o" ] || [ "$o" = none ] || [[ "$o" =~ $DR_NAME_RE ]] || usage "$USAGE (the name '$o' is not a source name)"
@@ -2509,7 +2513,169 @@ cmd_allow_fetch() {
     printf 'STANDING FETCH %s %s: each data request of lane %s for %s is allowed without a question\n' "$lane" "$src" "$lane" "$src"
 }
 
+# dr_tokens: text on stdin -> its words of 4 characters or more and its pairs of words, lower case,
+# one per line, unique: what the hand-off check looks for (a raw value of a fetch, as a hash)
+dr_tokens() {
+    awk '{ line = tolower($0); n = split(line, a, /[^a-z0-9@._+-]+/); prev = ""
+           for (i = 1; i <= n; i++) { t = a[i]; gsub(/^[._+-]+|[._+-]+$/, "", t); if (t == "") continue
+               if (length(t) >= 4) print t; if (prev != "") print prev " " t; prev = t } }' | LC_ALL=C sort -u
+}
+# dr_hash_lines: lines on stdin -> the sha256 of each, one per line (at most 4000 lines)
+dr_hash_lines() { local l; head -4000 | while IFS= read -r l; do printf '%s' "$l" | dr_sha; done; }
+
+# dr_req_get ID FIELD -> a field of request ID of the lane read by dr_req_lane
+dr_req_get() { jq -r --arg i "$1" --arg f "$2" '[(.data_requests // [])[] | select(.id == $i) | .[$f] // ""][0] // "" | if type == "string" then . else tojson end' <<<"$DR_LJ"; }
+
+# fetch-write --lane L --id ID [--format json|md] [--repo DIR]: the fetch agent's raw data on stdin (JSON
+# lines, one record each; md: text). It goes through the sanitizer in memory; only the result, with
+# its header, is written to <lane folder>/inbox/<id>.json|md (600). The hashes of the raw words the
+# result does not hold go to protected/fetch/<id>/ (700/600) for the hand-off check.
+cmd_fetch_write() {
+    local repo="" lane="" id="" fmt=json st src tags tw prof raw san items hdr dropped places refused ib dir pdir tmp
+    repo="$(pwd)"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --id) need_value "$1" $#; id="$2"; shift 2 ;;
+            --format) need_value "$1" $#; fmt="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] && [ -n "$id" ] || usage "$USAGE (fetch-write needs --lane and --id)"
+    [[ "$id" =~ $DR_REQ_ID_RE ]] || usage "$USAGE (the id '$id' is no data request id)"
+    case "$fmt" in json | md) ;; *) usage "$USAGE (--format is json or md)" ;; esac
+    repo="$(repo_or_home "$repo")"
+    dr_req_lane "$repo" "$lane"
+    st="$(dr_req_get "$id" state)" src="$(dr_req_get "$id" source)"
+    [ -n "$st" ] || die "NO REQUEST: $id is no data request of lane $lane" 6
+    case "$st" in allowed | fetching) ;; *) printf 'NOT ALLOWED: data request %s is %s; only an allowed request is fetched. Nothing is written.\n' "$id" "$st"; exit 6 ;; esac
+    dr_load
+    [ "$DR_STATE" = protected ] || { printf 'NOT ALLOWED: the data rules are %s; nothing is written.\n' "$DR_STATE"; exit 6; }
+    tags="$(dr_req_tags "$src")" tw="$(jq -r 'join(",")' <<<"$tags")"
+    prof="${HERDR_GRAPH_PROFILE:-}"
+    if [ -z "$prof" ] || ! bash "$HERE/data-rules.sh" check --profile "$prof" --tags "${tw:-none}" >/dev/null 2>&1; then
+        printf 'NOT ALLOWED: this session (profile %s) may not read %s (%s); only the fetch agent on an allowed profile writes. Nothing is written.\n' "${prof:-none}" "$src" "$tw"
+        exit 6
+    fi
+    # the raw data stays in this process (a variable): never a file
+    raw="$(cat)"
+    [ -n "$raw" ] || { printf 'NO DATA: nothing on stdin; nothing is written.\n'; exit 6; }
+    if [ "$fmt" = json ]; then
+        san="$(printf '%s\n' "$raw" | bash "$HERE/data-rules.sh" sanitize --source "$src" 2>/dev/null)" ||
+            { printf 'NOT WRITTEN: the sanitizer could not read the data (JSON lines, one record each).\n'; exit 6; }
+        items="$(printf '%s\n' "$san" | jq -sc '.')" || { printf 'NOT WRITTEN: the sanitizer output does not parse.\n'; exit 6; }
+        dropped="$(printf '%s\n' "$raw" | jq -sc --argjson s "$items" '[.[] | objects | keys[]] | unique - ([$s[] | keys[]] | unique) - ["sanitized", "refused"]' 2>/dev/null)" || dropped='[]'
+        refused="$(jq -c '[.[] | select(.refused == true) | .id | tostring]' <<<"$items")"
+        places="$(jq -c '[.. | strings | match("\\[[a-z][a-z ]*\\]"; "g").string] | unique - ["[refused by sanitizer]"]' <<<"$items")"
+    else
+        san="$(printf '%s\n' "$raw" | bash "$HERE/data-rules.sh" sanitize --text --source "$src" 2>/dev/null)" ||
+            { printf 'NOT WRITTEN: the sanitizer could not read the text.\n'; exit 6; }
+        items="$(jq -Rsc '.' <<<"$san")" dropped='[]' refused='[]'
+        places="$(jq -Rsc '[match("\\[[a-z][a-z ]*\\]"; "g").string] | unique' <<<"$san")"
+    fi
+    # the refusal check on the result: anything left with a PII shape is never written
+    if ! printf '%s\n' "$san" | dr_leak_scan >/dev/null; then
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg at "$(now)" '{id: $id, state: "failed", reason: "the anonymized result still held a PII shape", failed_at: $at,
+            tell: "Data request \($id) failed: the anonymized result did not pass the check. Nothing is handed over."}')" "data request $id failed: the anonymized result still held a PII shape"
+        printf 'NOT WRITTEN: the anonymized result of %s still holds a PII shape; nothing is written.\n' "$id"; exit 6
+    fi
+    hdr="$(jq -cn --arg s "$src" --arg id "$id" --arg at "$(now)" --argjson d "$dropped" --argjson p "$places" --argjson r "$refused" \
+        '{source: $s, request: $id, at: $at, fields_dropped: $d, placeholders: $p, refused: $r}')"
+    dir="$(lane_dir "$repo")/inbox" pdir="$(lane_dir "$repo")/protected/fetch/$id"
+    (umask 077 && mkdir -p "$dir" "$pdir" && chmod 700 "$dir" "$(lane_dir "$repo")/protected" "$(dirname "$pdir")" "$pdir") || die "could not make the inbox folder" 1
+    # the hashes of the raw words that the result does not hold (leaf values of the records; md: the text)
+    local rawtok outtok
+    if [ "$fmt" = json ]; then
+        rawtok="$(printf '%s\n' "$raw" | jq -r '.. | scalars | tostring' 2>/dev/null | dr_tokens)"
+        outtok="$(jq -r '.. | scalars | tostring' <<<"$items" | dr_tokens)"
+    else
+        rawtok="$(printf '%s\n' "$raw" | dr_tokens)" outtok="$(printf '%s\n' "$san" | dr_tokens)"
+    fi
+    (umask 077 && LC_ALL=C comm -23 <(printf '%s\n' "$rawtok") <(printf '%s\n' "$outtok") | dr_hash_lines >"$pdir/raw.sha") || die "could not write the hash list" 1
+    raw=""
+    ib="$dir/$id.$fmt"
+    tmp="$(umask 077 && mktemp "$dir/.$id.XXXXXX")" || die "could not write in the inbox" 1
+    if [ "$fmt" = json ]; then
+        jq -n --argjson h "$hdr" --argjson i "$items" '{header: $h, items: $i}' >"$tmp"
+    else
+        { jq -r '"# Data request \(.request)", "", "- source: \(.source)", "- request: \(.request)", "- at: \(.at)",
+                 "- placeholders used: \(.placeholders | join(", ") | if . == "" then "none" else . end)", "", "---", ""' <<<"$hdr"
+          printf '%s\n' "$san"; } >"$tmp"
+    fi
+    if ! chmod 600 "$tmp" || ! mv -f "$tmp" "$ib"; then rm -f "$tmp"; die "could not write $ib" 1; fi
+    dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg f "$ib" --arg at "$(now)" --argjson h "$hdr" '{id: $id, state: "written", inbox: $f, written_at: $at, header: ($h | del(.source, .request))}')" \
+        "data request $id: the anonymized result is in the inbox ($(jq -r '.refused | length' <<<"$hdr") refused)"
+    dr_req_audit "$repo" "$lane" "" "data request $id fetched and anonymized to the inbox"
+    printf 'WRITTEN %s %s\n' "$id" "$ib"
+}
+
+# handoff --lane L --id ID [--repo DIR]: the orchestrator's check of a written inbox file before the lane
+# gets it: the file is there, it passes sanitize --check, and it holds no raw word of the fetch (the
+# hashes of fetch-write). Pass: HANDOFF <id> <file>, the lane is told the path and the header (.tell)
+# and the protected fetch folder goes. Fail: the file goes, the request fails (exit 6).
+cmd_handoff() {
+    local repo="" lane="" id="" st ib pdir body hits hdr why=""
+    repo="$(pwd)"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --id) need_value "$1" $#; id="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] && [ -n "$id" ] || usage "$USAGE (handoff needs --lane and --id)"
+    [[ "$id" =~ $DR_REQ_ID_RE ]] || usage "$USAGE (the id '$id' is no data request id)"
+    repo="$(repo_or_home "$repo")"
+    dr_req_lane "$repo" "$lane"
+    st="$(dr_req_get "$id" state)" ib="$(dr_req_get "$id" inbox)"
+    [ -n "$st" ] || die "NO REQUEST: $id is no data request of lane $lane" 6
+    [ "$st" = written ] || { printf 'NOT WRITTEN: data request %s is %s; nothing is handed over.\n' "$id" "$st"; exit 6; }
+    pdir="$(lane_dir "$repo")/protected/fetch/$id"
+    case "$ib" in "$(lane_dir "$repo")/inbox/$id.json" | "$(lane_dir "$repo")/inbox/$id.md") ;; *) why="the inbox path is not the request's" ;; esac
+    [ -n "$why" ] || [ -f "$ib" ] || why="no inbox file"
+    if [ -z "$why" ]; then
+        case "$ib" in
+            *.json) body="$(jq -r '.items | .. | scalars | tostring' "$ib" 2>/dev/null)" || why="the inbox file does not parse"
+                    hdr="$(jq -c '.header' "$ib" 2>/dev/null)" ;;
+            *) body="$(awk 'f {print} /^---$/ {f = 1}' "$ib")"
+               hdr="$(jq -cn --arg s "$(dr_req_get "$id" source)" --arg id "$id" --argjson h "$(dr_req_get "$id" header)" '$h + {source: $s, request: $id}')" ;;
+        esac
+    fi
+    [ -n "$why" ] || printf '%s\n' "$body" | dr_leak_scan >/dev/null || why="PROTECTED TEXT: it still holds a PII shape"
+    if [ -z "$why" ]; then
+        [ -f "$pdir/raw.sha" ] || why="the hash list of the fetch is missing"
+    fi
+    if [ -z "$why" ]; then
+        hits="$(printf '%s\n' "$body" | dr_tokens | dr_hash_lines | grep -cFx -f "$pdir/raw.sha" 2>/dev/null)"
+        [ "${hits:-0}" -eq 0 ] || why="RAW VALUE: it holds $hits raw word(s) of the fetch"
+    fi
+    if [ -n "$why" ]; then
+        rm -f "${ib:?}"
+        rm -rf "${pdir:?}"
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg w "$why" --arg at "$(now)" '{id: $id, state: "failed", reason: $w, failed_at: $at, inbox: "",
+            tell: "Data request \($id) failed: the anonymized result did not pass the check of the orchestrator. Nothing is handed over; the user is told."}')" \
+            "data request $id failed at the hand-off: ${why%%:*}"
+        dr_req_audit "$repo" "$lane" "" "data request $id failed at the hand-off: ${why%%:*}"
+        printf 'NOT HANDED OVER %s: %s; the file is removed. Tell the user.\n' "$id" "$why"
+        exit 6
+    fi
+    rm -rf "${pdir:?}"
+    dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg f "$ib" --arg at "$(now)" --argjson h "$hdr" \
+        '{id: $id, state: "handed-over", handed_at: $at,
+          tell: ("Data request \($id): the anonymized data from \($h.source) is in \($f). Read only that file. Header: request \($id), at \($h.at), "
+                 + "fields dropped: \(($h.fields_dropped // []) | join(", ") | if . == "" then "none" else . end), "
+                 + "placeholders used: \(($h.placeholders // []) | join(", ") | if . == "" then "none" else . end), "
+                 + "refused items: \(($h.refused // []) | join(", ") | if . == "" then "none" else . end). Go on with your task.")}')" \
+        "data request $id handed over: $ib"
+    dr_req_audit "$repo" "$lane" "" "data request $id handed over"
+    printf 'HANDOFF %s %s\n' "$id" "$ib"
+}
+
 case "${1:-}" in
+    fetch-write) shift; cmd_fetch_write "$@" ;;
+    handoff) shift; cmd_handoff "$@" ;;
     request) shift; cmd_request "$@" ;;
     allow) shift; cmd_decide_request allow "$@" ;;
     deny) shift; cmd_decide_request deny "$@" ;;
