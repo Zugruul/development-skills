@@ -115,6 +115,17 @@ check_eq "an event the engine recorded is not added again; the rest in time orde
     "$(bfl mixed '[.standup.entries[] | [.id, .type, .backfilled]]')"
 check "an agent's words stay as written" "one model, two views" "$(bfl mixed '.standup.entries[2].text')"
 
+echo "== the live step and backfill agree: done for a lane DONE before its PR merged =="
+bfnew early "draft only" '{"state": "done", "history": ["2026-11-13T09:00:00Z lane created from pattern pair (plugin)"],
+  "facts": {"pr": {"number": 12, "url": "https://github.com/o/r/pull/12", "title": "draft only", "state": "OPEN"}},
+  "standup": {"entries": [{"id": 1, "type": "started", "at": "2026-11-13T09:00:00Z", "text": "draft only", "by": "engine"}], "auto": {"keys": ["started"]}}}'
+yq -i '.standup = load("'"$BF_TMP"'/early.patch.json").standup' "$BF_DIR/early.yaml"
+check_eq "an open PR: no done yet" "" "$(bf standup auto --lane early)"
+yq -i '.facts.pr.state = "MERGED" | .facts.pr.mergedAt = "2026-11-14T09:00:00Z"' "$BF_DIR/early.yaml"
+check "its PR merged while the lane shows DONE: the engine writes done" "STANDUP early done" "$(bf standup auto --lane early)"
+check_eq "once: a second run adds nothing" "" "$(bf standup auto --lane early)"
+check_eq "one done entry, naming the PR" '[1,"PR #12 merged"]' "$(bfl early '[([.standup.entries[] | select(.type == "done")] | length), ([.standup.entries[] | select(.type == "done")][0].text)]')"
+
 echo "== backfill: a shared marker is never touched =="
 bfnew marked "x" '{"state": "working", "history": ["2026-11-09T09:00:00Z lane created from pattern pair (plugin)"],
   "standup": {"entries": [{"id": 1, "type": "main", "at": "2026-11-09T10:00:00Z", "text": "t", "by": "agent"}], "shared": 1}}'
