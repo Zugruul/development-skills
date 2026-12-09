@@ -100,6 +100,8 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 
 Every probe runs through `monitor.sh probe`, and every read passes the guard first. `monitor.sh guard --cmd "..."` shows the verdict without running anything.
 
+A read that reaches a vendor or source marked in the data rules marks the lane first, runs only on a session profile that may handle the mark, and keeps its text only through the placeholders (references/data-rules.md, "Monitor marks").
+
 | Layer | Rule |
 | --- | --- |
 | Known tools | only read verbs pass: `kubectl get/describe/logs/top/rollout status`, `aws ... describe*/list*/get*` (never secrets, never `--with-decryption`), `gh ... view/list/status/checks/diff` and `gh api` with GET only, `curl`/`wget` GET or HEAD to stdout, `docker ps/inspect/logs`, `git log/show/status/diff/rev-parse`, `ps`, `df`, `free`, `uptime`, `cat`/`head`/`tail`/`grep`/`jq` on files. Write verbs are refused: `apply`, `delete`, `patch`, `scale`, `edit`, `rollout restart`, `put*`, `create*`, `update*`, POST/PUT/PATCH/DELETE, `push`, `rm`, `mv`, `kill`, ... |
@@ -211,7 +213,7 @@ The lane folder also holds `counts.json` (display counters: dropped, evicted, de
 ```
 monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U]
                 [--format json|lines] [--level L] [--value V [--series ID]]
-                [--retention-age Nh|Nd] [--repo DIR]
+                [--retention-age Nh|Nd] [--from-read READ] [--repo DIR]
 monitor.sh streams --monitor M [--json]
 monitor.sh streams --monitor M --show S [--tail N]
 monitor.sh streams --monitor M --drop S
@@ -415,6 +417,7 @@ At write, for every text value and key: whole escape sequences are removed (CSI,
 - `D` on a monitor row of the graph panel opens or closes the data pane (`panel-action.sh data-toggle`). It runs the panel bundle with `--data` in its own process and sets its own terminal title, `herdr-graph-data`.
 - Tabs: `All` (one section per monitor: its name, stream count, last update and dropped records, then its streams), then one tab per monitor with a folder in `streams/lanes/`. A closed monitor whose data is in its grace shows `(closed)`. The pane opens on the monitor selected in the graph panel, else on `All`.
 - The pane finds streams by listing the folders (no index): an `fs.watch` and a poll every 1 s on `streams/lanes/`, on each lane's `s/` and on each stream folder. A change is on screen within 1 s, also with the poll only (`--poll-only`, or a file system without watch).
+- A stream of a marked lane is `protected` (locked until `r` reveals it for 5 minutes) or `released` (`class.json`; references/data-rules.md, "Monitor marks"). `--from-read` on a push names the feeder's read for a release.
 - It reads `meta.json`, `state.json`, then `old.jsonl` and `active.jsonl`, and afterwards only the appended bytes (by inode and offset, so a rotation repeats no line). It keeps the last 2,000 raw points a series and a 1-minute summary (24 h), the last 2,000 log lines and the last 50 alerts. A deleted file keeps what was read, labelled `older data deleted (lane cap)` or `(age)`.
 - Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`.
 - Chart kinds are drawn too: `line` (on `asciichart`, at most 4 series with a legend, y labels, the time axis below; or `"style":{"line":"braille"}`), `spark` (one row a series), `bar`, `gauge` (its tone from `thresholds`), `heatmap` (a row per `yk`, a column per `x`), `scatter` (braille dots). A chart draws the window's raw points where they cover it, else the 1-minute summary, downsampled to its width with the min and the max of each column, so a spike stays visible. `w` changes the window. A chart card is as tall as its `style.height` asks (8 by default); `Enter` zooms it to the whole pane.

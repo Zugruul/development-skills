@@ -55,6 +55,8 @@ export interface StreamHistory {
   skipped: number;
   /** Set when data the pane had read was deleted on disk (eviction, age, a drop). */
   deleted: 'deleted' | null;
+  /** The data rules class (class.json of a marked lane's stream, references/data-rules.md): null when none. */
+  protection?: {readonly cls: 'protected' | 'released'; readonly tags: readonly string[]} | null;
   /** The stream folder is gone (monitor.sh streams --drop, the engine): its history stays, labelled. */
   gone: boolean;
   /** The newest record time (epoch ms). */
@@ -68,7 +70,7 @@ export interface StreamHistory {
 export function emptyHistory(id: string): StreamHistory {
   return {id, kind: 'unknown', title: id, unit: '', created: null, meta: null, state: null, stateTs: null,
     points: new Map(), summary: new Map(), pointTotal: 0, logs: [], logTotal: 0, alerts: [], alertTotal: 0,
-    skipped: 0, deleted: null, gone: false, updated: null, version: 0};
+    skipped: 0, deleted: null, gone: false, updated: null, version: 0, protection: null};
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -97,6 +99,16 @@ export function timeOf(v: unknown): number | null {
 const kindOk = (k: unknown): k is StreamKind => typeof k === 'string' && (KINDS as readonly string[]).includes(k);
 
 /** meta.json's record replaces the meta: kind, title, unit, created. */
+/** The data rules class of the stream (class.json): protected or released, with the lane's tags; anything else: none. */
+export function applyClass(h: StreamHistory, c: Record<string, unknown> | null): void {
+  const cls = c?.['class'];
+  const tags = Array.isArray(c?.['tags']) ? (c['tags'] as unknown[]).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8) : [];
+  const next = cls === 'protected' || cls === 'released' ? {cls, tags} as const : null;
+  if (JSON.stringify(next) === JSON.stringify(h.protection ?? null)) return;
+  h.protection = next;
+  h.version++;
+}
+
 export function applyMeta(h: StreamHistory, m: Record<string, unknown>): void {
   h.meta = m;
   if (kindOk(m['kind'])) h.kind = m['kind'];

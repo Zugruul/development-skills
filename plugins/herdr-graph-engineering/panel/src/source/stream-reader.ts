@@ -17,14 +17,14 @@ import {constants, lstatSync, statSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {join} from 'node:path';
 import {readBounded, stampOf} from './bounded-read.js';
-import {applyLine, applyMeta, applyState, emptyHistory, LINE_MAX, type StreamHistory} from '../model/stream-history.js';
+import {applyClass, applyLine, applyMeta, applyState, emptyHistory, LINE_MAX, type StreamHistory} from '../model/stream-history.js';
 
 const CHUNK = 64 * 1024;
 /** One JSONL file is at most 1 MiB (the writer rotates there); a larger one is read from its last 4 MiB. */
 export const FILE_READ_MAX = 4 * 1024 * 1024;
 const WHOLE_MAX = 8 * 1024;
 const FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
-export const STREAM_FILES = ['meta.json', 'state.json', 'old.jsonl', 'active.jsonl'] as const;
+export const STREAM_FILES = ['meta.json', 'state.json', 'old.jsonl', 'active.jsonl', 'class.json'] as const;
 
 interface Tracked {
   ino: number;
@@ -51,7 +51,7 @@ export class StreamReader {
   history: StreamHistory;
   private active: Tracked | null = null;
   private old: {ino: number} | null = null;
-  private stamps = {meta: '', state: ''};
+  private stamps = {meta: '', state: '', class: ''};
   private chain: Promise<unknown> = Promise.resolve();
 
   constructor(readonly dir: string, readonly id: string) {
@@ -72,9 +72,10 @@ export class StreamReader {
       this.history = {...emptyHistory(this.id), loading: true};
       this.active = null;
       this.old = null;
-      this.stamps = {meta: '', state: ''};
+      this.stamps = {meta: '', state: '', class: ''};
       await this.readWhole('meta');
       await this.readWhole('state');
+      await this.readWhole('class');
       const so = fileStat(join(this.dir, 'old.jsonl'));
       if (so) {
         const t = track(so.ino);
@@ -109,6 +110,7 @@ export class StreamReader {
     const wasDeleted = h.deleted;
     await this.readWhole('meta');
     await this.readWhole('state');
+    await this.readWhole('class');
     const so = fileStat(join(this.dir, 'old.jsonl'));
     const sa = fileStat(join(this.dir, 'active.jsonl'));
     let rotated = false;
@@ -140,20 +142,21 @@ export class StreamReader {
     return h.version !== before;
   }
 
-  /** meta.json or state.json: read whole when its stamp changed (a rename gives a new inode). */
-  private async readWhole(which: 'meta' | 'state'): Promise<void> {
+  /** meta.json, state.json or class.json (the data rules class): read whole when its stamp changed (a rename gives a new inode). */
+  private async readWhole(which: 'meta' | 'state' | 'class'): Promise<void> {
     const path = join(this.dir, `${which}.json`);
     let stamp = '';
     try { stamp = stampOf(statSync(path)); } catch { stamp = ''; }
     if (stamp === this.stamps[which]) return;
     this.stamps[which] = stamp;
-    if (!stamp) return;
+    if (!stamp) { if (which === 'class') applyClass(this.history, null); return; }
     const r = await readBounded(path, WHOLE_MAX);
     if (!r.ok || r.cut || Buffer.byteLength(r.text) > LINE_MAX) return;
     let v: unknown;
     try { v = JSON.parse(r.text); } catch { this.history.skipped++; return; }
     if (typeof v !== 'object' || v === null || Array.isArray(v)) return;
     if (which === 'meta') applyMeta(this.history, v as Record<string, unknown>);
+    else if (which === 'class') applyClass(this.history, v as Record<string, unknown>);
     else applyState(this.history, v as Record<string, unknown>);
   }
 
