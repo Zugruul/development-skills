@@ -1020,10 +1020,13 @@ cmd_keep() {
     dr_commit "$new" "$line" "$words" "keep of source $name"
 }
 
-# dr_mark_tags NAME: the tags of source NAME (and of each name it is under) in force, as JSON (dr_load first)
+# dr_mark_tags NAME [--vendor-too]: the tags of source NAME (and of each name it is under) in force, as
+# JSON (dr_load first). --vendor-too adds the tags of vendor NAME: what a command source is declared to
+# read (--reads) is a marked source or a marked vendor, as declare accepts both.
 dr_mark_tags() {
-    dr_status_json | jq -c --arg n "$1" '(.marks.sources) as $m | ($n | split("/")) as $p
-        | [range(1; ($p | length) + 1) as $i | $m[$p[:$i] | join("/")] // [] | .[]] | unique'
+    dr_status_json | jq -c --arg n "$1" --arg v "${2:-}" '.marks as $mk | $mk.sources as $m | ($n | split("/")) as $p
+        | [range(1; ($p | length) + 1) as $i | $m[$p[:$i] | join("/")] // [] | .[]]
+          + (if $v == "--vendor-too" then (($mk.vendors // {})[$n] // []) else [] end) | unique'
 }
 
 # sanitize --source NAME [--reads NAME]: JSON lines on stdin, one item each, sanitized on stdout.
@@ -1051,7 +1054,7 @@ cmd_sanitize() {
     case "$DR_STATE" in
         none) cat; return 0 ;;
         protected)
-            tags="$(jq -cn --argjson a "$(dr_mark_tags "${name:-none}")" --argjson b "$( [ -n "$reads" ] && dr_mark_tags "$reads" || echo '[]')" '$a + $b | unique')"
+            tags="$(jq -cn --argjson a "$(dr_mark_tags "${name:-none}")" --argjson b "$( [ -n "$reads" ] && dr_mark_tags "$reads" --vendor-too || echo '[]')" '$a + $b | unique')"
             [ "$tags" != "[]" ] || { cat; return 0; } ;;
     esac
     if [ "$text" = 1 ]; then

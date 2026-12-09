@@ -267,7 +267,7 @@ sources:
 
 ### Command sources
 
-A `command` source (preset `plugin-ingest-command`) may read any system. On a computer whose rules hold any mark, its ingest lane needs an entry `declared.sources.<lane>` in the confirmed rules, for its command: `data-rules.sh declare --source L --reads none|NAME --cmd CMD`. With no entry, `ingest.sh fetch` prints `UNDECLARED SOURCE L: ...` (exit 6), and the tick writes `WAIT L UNDECLARED SOURCE ...` and fetches nothing. An entry that reads a marked system (`--reads clickup`) makes the sanitizer treat the items as that system's.
+A `command` source (preset `plugin-ingest-command`) may read any system. On a computer whose rules hold any mark, its ingest lane needs an entry `declared.sources.<lane>` in the confirmed rules, for its command: `data-rules.sh declare --source L --reads none|NAME --cmd CMD`. With no entry, `ingest.sh fetch` prints `UNDECLARED SOURCE L: ...` (exit 6), and the tick writes `WAIT L UNDECLARED SOURCE ...` and fetches nothing. An entry that reads a marked system makes the sanitizer treat the items as that system's: a marked source (`--reads clickup`, with the source's allow-list) or a marked vendor (`--reads helpdesk`, with the built-in list for any source).
 
 ### Retention and purge
 
