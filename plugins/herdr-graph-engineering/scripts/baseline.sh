@@ -113,6 +113,7 @@ mkdir -p "$dir" || die "NOT WRITABLE: $dir" 1
 held="" work=""
 release() { [ -z "$held" ] || rm -rf "$held"; [ -z "$work" ] || rm -rf "$work"; }
 trap release EXIT
+if [ -n "${HERDR_GRAPH_DIAG_XTRACE:-}" ]; then exec {DIAGFD}>>"$HERDR_GRAPH_DIAG_XTRACE"; BASH_XTRACEFD=$DIAGFD; PS4='+ ${EPOCHREALTIME} $$ ${FUNCNAME[0]:-main}: '; set -x; fi # DIAG
 end=$((SECONDS + timeout))
 while :; do
     if [ "$force" -eq 0 ] && cached; then

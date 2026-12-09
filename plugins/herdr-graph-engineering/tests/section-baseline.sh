@@ -38,7 +38,8 @@ printf 'old one\n' >"$B_REPO/fails.txt"
 git -C "$B_REPO" -c user.name=t -c user.email=t@t commit -q -am two
 B_SHA2="$(git -C "$B_REPO" rev-parse HEAD)"
 : >"$B_COUNT"
-( bl run --repo "$B_REPO" --ref "$B_SHA2" --cmd "sleep 2; $B_CMD" >"$B_TMP/p1" 2>&1 & bl run --repo "$B_REPO" --ref "$B_SHA2" --cmd "sleep 2; $B_CMD" >"$B_TMP/p2" 2>&1 & wait )
+( export HERDR_GRAPH_DIAG_XTRACE="$B_TMP/xtrace"; bl run --repo "$B_REPO" --ref "$B_SHA2" --cmd "sleep 2; $B_CMD" >"$B_TMP/p1" 2>&1 & bl run --repo "$B_REPO" --ref "$B_SHA2" --cmd "sleep 2; $B_CMD" >"$B_TMP/p2" 2>&1 & wait )
+[ "$(wc -l <"$B_COUNT" | tr -d " ")" = 1 ] || { echo "DIAG baseline xtrace:"; grep -aE "mkdir|kill|lock_|proc_ident|find|cached|rm -rf|read -r|cat |SECONDS|sleep" "$B_TMP/xtrace" | grep -v "^+++* [0-9.]* [0-9]* gate_" | head -150 | sed "s/^/DIAG /"; } # DIAG
 check_rc "the command ran once for both" 1 "$(wc -l <"$B_COUNT" | tr -d ' ')"
 check "both have the list" "$B_SHA2 1 FAIL" "$(cat "$B_TMP/p1") $(cat "$B_TMP/p2")"
 

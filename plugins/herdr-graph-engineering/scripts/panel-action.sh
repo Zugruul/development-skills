@@ -560,6 +560,7 @@ open-link)
         die "could not open the viewer" ;;
 restore)
     # first the stale panel shells of every tab: a restart leaves one even with no named orchestrator
+    if [ -n "${HERDR_GRAPH_DIAG_XTRACE:-}" ]; then exec {DIAGFD}>>"$HERDR_GRAPH_DIAG_XTRACE"; BASH_XTRACEFD=$DIAGFD; PS4='+ ${EPOCHREALTIME} $$ ${FUNCNAME[0]:-main}: '; set -x; fi # DIAG
     take_lock
     sweep_stale >/dev/null
     target="$(orchestrator_pane)"
