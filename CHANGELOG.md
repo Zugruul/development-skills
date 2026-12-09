@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.114.3 — 2026-12-09
+
+- fix(herdr-graph-engineering): monitor feeders and briefs follow the live install; cached probe records name their probe (#895) (`faed53ea`)
+
 ### v0.114.2 — 2026-12-09
 
 - fix(herdr-graph-engineering): the panel's [send] says why a prompt is not typed (#892) (`57b66887`)
@@ -1161,6 +1165,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.10.1 — 2026-12-09
+
+- fix(herdr-graph-engineering): monitor feeders and briefs follow the live install; cached probe records name their probe (#895) (`faed53ea`)
 
 ### v0.10.0 — 2026-12-09
 
