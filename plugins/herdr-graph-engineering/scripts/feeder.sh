@@ -145,18 +145,20 @@ marker() { printf 'feeder.sh run --monitor %s --stream %s --repo %s' "$mon" "$1"
 # live_pid STREAM: the pid of the feeder of that stream that runs, else nothing (exit 1). The pid
 # file first; else a feeder's command line in ps (a pid file lost, or a start under way); a subshell
 # of a feeder, which carries the same command line, is not counted. Of several feeders it names the
-# smallest pid, so feeders started at once agree on the one that stays
+# smallest pid, so feeders started at once agree on the one that stays. Every ps here reads with -ww:
+# with COLUMNS set (a tick started from a terminal pane), ps cuts a command line to that width, the
+# marker is lost, and each ensure started a second feeder
 live_pid() {
     local p m
     m="$(marker "$1")"
     if [ -f "$fdir/$1.pid" ]; then
         read -r p _ <"$fdir/$1.pid" 2>/dev/null
         case "$p" in '' | *[!0-9]*) ;; *)
-            if kill -0 "$p" 2>/dev/null && ps -p "$p" -o args= 2>/dev/null | grep -qF -- "$m"; then printf '%s' "$p"; return 0; fi ;;
+            if kill -0 "$p" 2>/dev/null && ps -ww -p "$p" -o args= 2>/dev/null | grep -qF -- "$m"; then printf '%s' "$p"; return 0; fi ;;
         esac
     fi
     # the marker reaches awk through its environment: in its arguments, awk would find itself
-    p="$(ps -A -o pid=,ppid=,args= 2>/dev/null | FEEDER_M="$m" awk 'index($0, ENVIRON["FEEDER_M"]) {p[$1] = $2}
+    p="$(ps -ww -A -o pid=,ppid=,args= 2>/dev/null | FEEDER_M="$m" awk 'index($0, ENVIRON["FEEDER_M"]) {p[$1] = $2}
         END {for (k in p) if (!(p[k] in p) && (m == "" || k + 0 < m + 0)) m = k; if (m != "") print m}')"
     [ -n "$p" ] || return 1
     printf '%s' "$p"
@@ -245,7 +247,7 @@ stop_one() { # stream: stop its feeder; prints STOPPED S pid N
 running() {
     {
         for f in "$fdir"/*.pid; do [ -f "$f" ] && basename "$f" .pid; done
-        ps -A -o args= 2>/dev/null | FEEDER_M="feeder.sh run --monitor $mon --stream " FEEDER_R=" --repo $repo" awk '
+        ps -ww -A -o args= 2>/dev/null | FEEDER_M="feeder.sh run --monitor $mon --stream " FEEDER_R=" --repo $repo" awk '
             index($0, ENVIRON["FEEDER_M"]) && index($0, ENVIRON["FEEDER_R"]) {
                 s = substr($0, index($0, ENVIRON["FEEDER_M"]) + length(ENVIRON["FEEDER_M"])); sub(/ .*/, "", s); print s }'
     } | sort -u
