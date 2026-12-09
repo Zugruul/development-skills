@@ -250,6 +250,15 @@ check_set() { # KEY VALUE: dies on a bad one
     [ -z "$p" ] || die "BAD VALUE $1=$2: $p" 2
 }
 
+# builtin_preset SOURCE: the preset of a built-in source, plugin-ingest-command for any other source
+builtin_preset() {
+    case "$1" in github) echo plugin-ingest-github-issues ;; jira) echo plugin-ingest-jira ;; clickup) echo plugin-ingest-clickup ;; *) echo plugin-ingest-command ;; esac
+}
+# preset_source PRESET: the source a built-in preset belongs to
+preset_source() {
+    case "$1" in plugin-ingest-github-issues) echo github ;; plugin-ingest-jira) echo jira ;; plugin-ingest-clickup) echo clickup ;; *) echo "any" ;; esac
+}
+
 do_new() {
     local p kv k v s d lname root ldir clash
     [ -n "$source" ] && [ -n "$command" ] || usage "ingest.sh new --source SLUG --command CMD [--instance SLUG] [--scope TEXT] [--query Q] [--preset NAME] [--lane NAME] [--set KEY=VALUE]..."
@@ -258,10 +267,11 @@ do_new() {
     [ -n "$instance" ] || instance="$(ingest_slug "$scope")"
     [ -n "$instance" ] || die "no instance: give --instance, or --scope to derive it from" 2
     p="$(ingest_slug_problem "$instance")"; [ -z "$p" ] || die "BAD SLUG $instance: $p" 2
-    if [ -z "$preset" ]; then
-        case "$source" in github) preset=plugin-ingest-github-issues ;; jira) preset=plugin-ingest-jira ;; clickup) preset=plugin-ingest-clickup ;; *) preset=plugin-ingest-command ;; esac
-    fi
+    [ -n "$preset" ] || preset="$(builtin_preset "$source")"
     case " $INGEST_PRESETS " in *" $preset "*) ;; *) die "BAD PRESET $preset: one of $INGEST_PRESETS" 2 ;; esac
+    # a built-in preset belongs to its own source; a command of your own takes plugin-ingest-command
+    [ "$preset" = plugin-ingest-command ] || [ "$(builtin_preset "$source")" = "$preset" ] ||
+        die "BAD PRESET $preset: it belongs to source $(preset_source "$preset"), not $source; a command of your own takes plugin-ingest-command" 2
     for v in "$command" "$scope" "$query" "$gate"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; credentials come from the environment or a connector, never from ingest files" 2; done
     s='{}'
     for kv in ${sets[@]+"${sets[@]}"}; do
@@ -748,14 +758,17 @@ rules_set() {
 }
 RULES_WHY="no ingest lane reads its source until the data rules of this computer are set. Set the data rules first: /herdr-graph-engineering:data-rules"
 
-# source_gate (ing_open first): a command source (preset plugin-ingest-command) on a computer whose
-# rules hold any mark needs its declared.sources entry in the confirmed rules, for this lane and this
-# command: else SOURCE_WHY (UNDECLARED SOURCE ...) and status 1. SAN_READS: the marked system the
-# entry reads ("" for none or no entry), so the fetch sanitizes the items as that system's.
+# source_gate (ing_open first): a command source on a computer whose rules hold any mark needs its
+# declared.sources entry in the confirmed rules, for this lane and this command: else SOURCE_WHY
+# (UNDECLARED SOURCE ...) and status 1. A command source is every lane but a built-in source with its
+# own preset (github, jira, clickup): the gate keys on the source, so a lane file edited to another
+# preset label is gated too (fail closed). SAN_READS: the marked system the entry reads ("" for none
+# or no entry), so the fetch sanitizes the items as that system's.
 source_gate() {
-    local st out
+    local st out pr
     SAN_READS="" SOURCE_WHY=""
-    [ "$(yq -r '.preset // ""' "$LY")" = plugin-ingest-command ] || return 0
+    pr="$(yq -r '.preset // ""' "$LY")"
+    [ "$pr" = plugin-ingest-command ] || [ "$(builtin_preset "$ISRC")" != "$pr" ] || return 0
     st="$(bash "$HERE/data-rules.sh" status --json 2>/dev/null)"
     case "$(jq -r '.state // "missing"' <<<"$st" 2>/dev/null)" in none | protected)
         [ "$(jq -r '[(.marks.sources // {})[], (.marks.vendors // {})[]] | map(length) | add // 0' <<<"$st" 2>/dev/null)" != 0 ] || return 0 ;;

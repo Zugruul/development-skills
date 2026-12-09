@@ -19,7 +19,7 @@ bash scripts/ingest.sh new --repo DIR --source github --instance devskills-bugs 
 ```
 
 - `--source`: the source slug (`github`, `jira`, `clickup`, or a custom name such as `sentry-errors`).
-- `--preset`: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup` or `plugin-ingest-command`. The default follows the source slug; a custom slug takes `plugin-ingest-command`.
+- `--preset`: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup` or `plugin-ingest-command`. The default follows the source slug; a custom slug takes `plugin-ingest-command`. A built-in preset belongs to its own source (`github`, `jira`, `clickup`): another source with it is refused (`BAD PRESET`, exit 2).
 - `--instance`: free choice. The default is a slug of `--scope`.
 - `--lane`: the lane name. The default is `ingest-<instance>`, trimmed to 24 characters. A clash asks for `--lane` (`NAME CLASH`, exit 6).
 - `--command`: the adapter (see "Adapters").
@@ -109,7 +109,7 @@ The fetch pipes the adapter's stdout through `data-rules.sh sanitize --source <s
 
 - **The fed lane.** Its idea is `<source> <id>: <sanitized title>`, its lane name a slug of the sanitized title, and its brief holds the sanitized text with one more line: the item was sanitized before it was stored; work from this text; do not fetch the raw item. The fed lane gets no data mark: any agent can work on it.
 - **A refused item.** An item whose sanitized form still holds a value of a dropped field stays in the buffer with its id, its tags and the title `[refused by sanitizer]` (`refused: true`). The idle pick never proposes or starts it; `ingest.sh start --item ID` refuses it (`REFUSED`, exit 6). Skip it (`ingest.sh skip`) and read it at the source.
-- **A command source.** On a computer whose rules hold any mark, a lane of preset `plugin-ingest-command` fetches only with its entry `declared.sources.<lane>` in the confirmed rules: else `UNDECLARED SOURCE`, exit 6, and the tick waits (`WAIT L UNDECLARED SOURCE ...`).
+- **A command source.** Every lane but a built-in source with its own preset (`github`, `jira`, `clickup`) is a command source: the rule keys on the source, so a lane file edited to another preset label is a command source too. On a computer whose rules hold any mark, a command source fetches only with its entry `declared.sources.<lane>` in the confirmed rules: else `UNDECLARED SOURCE`, exit 6, and the tick waits (`WAIT L UNDECLARED SOURCE ...`).
 - **A failed sanitizer.** When the sanitizer fails, the fetch fails ("the sanitizer failed"), and nothing of that fetch is kept.
 - **Retention.** An archived sanitized item keeps its file 7 days at the most; its summary keeps the id and the outcome only.
 - **Purge.** `ingest.sh purge --lane L` (also `data-rules.sh purge --repo DIR --lane L`) removes the stored items of a stopped lane; the ids stay in `archive/seen.jsonl`. It waits while the lane runs or a lane it fed is open (`PURGE WAITS`, exit 6). `ingest.sh close` prints a `PURGE:` line when the lane keeps sanitized items.
