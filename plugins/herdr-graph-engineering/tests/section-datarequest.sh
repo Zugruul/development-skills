@@ -505,4 +505,51 @@ out="$(ga "bash data-rules.sh request --lane e1 --source clickup --what \"the ha
 check_rc "subcommand: a lane agent's request with those words runs" 0 "$rc"
 out="$(go "bash /x/data-rules.sh allow --lane e1 --id e1-dr1")"; rc=$?
 check_rc "subcommand: the orchestrator's allow without words is still denied" 2 "$rc"
+
+echo "-- an engine run from a lane agent's session is no lane agent (review 2, finding 6)"
+# rm_: a script of the plugin in a lane agent's session: the mark and a verify file in its env
+rm_() { local s="$1"; shift
+    (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK -u CLAUDE_CONFIG_DIR \
+    HERDR_GRAPH_LANE_AGENT=1 HERDR_GRAPH_PROFILE=claude-default HERDR_GRAPH_VERIFY_FILE="$R_TMP/vm.json" HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
+    PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 \
+    HERDR_GRAPH_SESSION=dr-test R_ENGINE=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
+rlane m1
+rst "$(r_agent m1)"
+re data-rules request --repo "$R_REPO" --lane m1 --node impl --source clickup --what "task 7: status" --why "the bug" >/dev/null 2>&1
+re data-rules allow --repo "$R_REPO" --lane m1 --id m1-dr1 --words "yes, fetch it" >/dev/null 2>&1
+: >"$R_TMP/calls.log"
+out="$(rm_ engine tick --repo "$R_REPO" --lane m1 --no-gh)"
+check_absent "engine tick with the mark: fetch.sh is not refused" "LANE AGENT" "$out"
+check "engine tick with the mark: the allowed fetch starts" "agent start claude-m1-dr1-fetch" "$(cat "$R_TMP/calls.log")"
+check_eq "engine tick with the mark: the request is fetching" "fetching" "$(rl m1 '.data_requests[0].state')"
+# the engine clears the mark at its entry, so its loop and every tick it starts are clean too
+check "engine: clears the mark at its entry" "unset HERDR_GRAPH_LANE_AGENT HERDR_GRAPH_VERIFY_FILE" "$(sed -n '/^set -uo pipefail/,/^HERE=/p' "$PLUGIN/scripts/engine.sh")"
+
+echo "-- every path that resumes a lane agent gives it the mark (review 2, finding 5)"
+# restore.sh: the agent resumes in a new tab with the mark, never in the root pane of the workspace
+rlane n1
+git -C "$R_REPO" branch feat/n1 >/dev/null 2>&1
+rst "$(jq -n --arg c "$R_TMP/wt-n1" '{agents: {a: {name: "claude-n1-impl", pane_id: "w-n1:p1", workspace_id: "w-n1", agent: "claude", agent_status: "idle", cwd: $c, agent_session: {kind: "id", value: "sess-n1"}}}}')"
+rq agents --repo "$R_REPO" --lane n1 >/dev/null
+lane_close_fixture re "$R_REPO" n1 >/dev/null 2>&1
+rst '{}'
+out="$(re restore --repo "$R_REPO" --lane n1)"
+calls="$(cat "$R_TMP/calls.log")"
+check "restore: the agent is restored" "AGENT claude-n1-impl" "$out"
+check "restore: its own tab carries the mark" "--label claude-n1-impl --no-focus --env HERDR_GRAPH_LANE_AGENT=1" "$calls"
+tp="$(jq -r '.last_pane // ""' "$R_TMP/state.json")"
+check "restore: the agent starts in that tab's pane" "agent start claude-n1-impl --kind claude --pane $tp " "$calls"
+check_eq "restore: that pane has the mark" "1" "$(jq -r --arg p "$tp" '.pane_list[] | select(.pane_id == $p) | .env.HERDR_GRAPH_LANE_AGENT // ""' "$R_TMP/state.json")"
+check_eq "restore: the lane owns that tab" "1" "$(yq -r '[(.owned // [])[] | select(.kind == "tab" and .status == "owned")] | length' "$R_DIR/n1.yaml")"
+# reopen.sh --pane P: a new tab with the mark in P's workspace, never P itself
+rlane o1
+rst "$(jq -n '{agents: {a: {name: "claude-o1-impl", pane_id: "w-o1:p1", workspace_id: "w-o1", agent: "claude", agent_status: "idle", agent_session: {kind: "id", value: "sess-o1"}}}}')"
+rq agents --repo "$R_REPO" --lane o1 >/dev/null
+rst '{"pane_list": [{"pane_id": "w-mine:p1", "tab_id": "w-mine:t1", "workspace_id": "w-mine"}], "agents": {}}'
+out="$(re reopen --repo "$R_REPO" --lane o1 --agent claude-o1-impl --pane w-mine:p1)"
+calls="$(cat "$R_TMP/calls.log")"
+check "reopen --pane: a tab with the mark in that pane's workspace" "tab create --workspace w-mine" "$calls"
+check "reopen --pane: with the mark" "--env HERDR_GRAPH_LANE_AGENT=1" "$calls"
+check_absent "reopen --pane: never in the given pane itself" "--pane w-mine:p1 " "$(grep '^agent start' <<<"$calls")"
+unset -f rm_
 unset HERDR_STUB_ON_START
