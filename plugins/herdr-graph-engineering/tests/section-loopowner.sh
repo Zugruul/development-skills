@@ -25,7 +25,7 @@ loe() {
     local run="$1" st="$2" sc="$3"
     shift 3
     (cd "$LO_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="${LO_PATH:-$FIX/stub-herdr}:$PATH" HERDR_STUB_DIR="$LO_TMP" \
-        HERDR_GRAPH_TEST_RUN="$run" XDG_STATE_HOME="$st" HERDR_GRAPH_TICK_EVERY=1 HERDR_GRAPH_LOOP_OWNER_EVERY=1 GRAPH_GH=/nonexistent bash "$sc/engine.sh" "$@" </dev/null 2>&1)
+        HERDR_GRAPH_TEST_RUN="$run" XDG_STATE_HOME="$st" HERDR_GRAPH_TICK_EVERY=1 HERDR_GRAPH_LOOP_OWNER_EVERY=1 HERDR_GRAPH_LOOP_TICK_LIMIT=60 GRAPH_GH=/nonexistent bash "$sc/engine.sh" "$@" </dev/null 2>&1)
 }
 lowait() { # seconds command... | seconds 'CODE': until the command (or the code, run again each round) succeeds (bounded)
     local end=$((SECONDS + $1))

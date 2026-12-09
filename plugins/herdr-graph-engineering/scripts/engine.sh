@@ -2583,7 +2583,7 @@ loop() {
     [ ! -e "$LOOP_STATE/loop.stop" ] || { echo "LOOP STOPPED: engine.sh loop --start starts it again"; return 0; }
     loop_lock "$LOOP_STATE" || { echo "LOOP RUNNING"; return 0; }
     LOOP_WHY=""
-    trap 'loop_exit_log $?; loop_unlock "$LOOP_STATE"' EXIT
+    trap 'loop_exit_log $?; run_limit_stop; loop_unlock "$LOOP_STATE"' EXIT
     trap 'LOOP_WHY="signal HUP"; exit 129' HUP
     trap 'LOOP_WHY="signal INT"; exit 130' INT
     trap 'LOOP_WHY="signal TERM"; exit 143' TERM

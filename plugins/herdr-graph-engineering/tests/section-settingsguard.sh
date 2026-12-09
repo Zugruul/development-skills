@@ -119,4 +119,5 @@ done
 check "the lane settings are passed on the command line only" "LANE_CLAUDE_SETTINGS='{\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}'" "$(cat "$PLUGIN/scripts/src/common.sh")"
 check_absent "LANE_CLAUDE_SETTINGS is never written to a file" ">" "$(grep -h 'LANE_CLAUDE_SETTINGS' "$PLUGIN"/scripts/*.sh | grep -v '^\s*#' | grep -v -- '--settings')"
 
+stop_loops
 rm -rf "${G_TMP:?}"

@@ -147,3 +147,31 @@ touch_at() {
 utc_at() {
     date -u -d "@$1" "+${2:-%Y-%m-%dT%H:%M:%SZ}" 2>/dev/null || date -u -r "$1" "+${2:-%Y-%m-%dT%H:%M:%SZ}"
 }
+
+# kill9_tree PID: KILL for PID, then for every process under it (listed first: once PID is gone they
+# have no parent to find them by). A test that kills a gate or a loop with -9 to fake a crash stops its
+# children too, so none is left at the section's end (run-tests.sh: LEFTOVER)
+kill9_tree() {
+    local kids
+    kids="$(ps -A -o pid=,ppid= 2>/dev/null | awk -v top="$1" '{ kid[$2] = kid[$2] " " $1 }
+        END { n = 1; q[1] = top; while (n > 0) { p = q[n]; n--; m = split(kid[p], k, " "); for (i = 1; i <= m; i++) { print k[i]; n++; q[n] = k[i] } } }')"
+    kill -9 "$1" 2>/dev/null
+    # shellcheck disable=SC2086  # a list of pids
+    [ -z "$kids" ] || kill -9 $kids 2>/dev/null
+    return 0
+}
+
+# stop_loops [DIR]: stops every engine loop whose loop.pid lies under DIR (default: the section's
+# scratch, TMPDIR) and waits up to 5 s for each to end. A start.sh, resume.sh or hook under test starts
+# the loop; the section stops it before its end, so none is left (run-tests.sh: LEFTOVER)
+stop_loops() {
+    local f p i
+    while IFS= read -r f; do
+        p="$(cat "$f" 2>/dev/null)"
+        [ -n "$p" ] && ps -p "$p" -o args= 2>/dev/null | grep -q 'engine\.sh loop' || continue
+        kill "$p" 2>/dev/null
+        i=0
+        while kill -0 "$p" 2>/dev/null && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
+    done < <(find "${1:-$TMPDIR}" -name loop.pid -path '*/herdr-graph/*' 2>/dev/null)
+    return 0
+}

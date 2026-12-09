@@ -61,4 +61,5 @@ check "the skill offers None as the recommended answer" "None (Recommended)" "$s
 check "the skill offers the terminal setup for Some" "Some (terminal setup)" "$sk"
 check "the skill runs the chat setup of the answer none" "setup --none --words" "$sk"
 
+stop_loops
 rm -rf "${T_TMP:?}"
