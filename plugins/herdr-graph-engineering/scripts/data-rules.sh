@@ -287,7 +287,7 @@ def pathnums: (split("?")[0] | split("#")[0]) | [match("[0-9]{6,}"; "g").string]
 # of its path stay), a date that is no date shape and that they change, any other string they change
 def keptbad($own): to_entries | any(.[]; .key as $kk
     | select(($kk | IN("title", "body", "description", "comments", "labels", "tags", "children", "assignee", "assignees")) | not)
-    | .value | [.. | strings] | any(.[];
+    | .value | [.. | (strings, (objects | keys[]))] | any(.[];
         if ($kk | IN(idkeys[])) then (idshape | not)
         elif $kk == "url" then (. as $u | scrub($own + ($u | pathnums)) != $u)
         elif ($kk | IN(datekeys[])) and dshape then false
