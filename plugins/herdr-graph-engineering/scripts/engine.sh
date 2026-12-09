@@ -1579,6 +1579,7 @@ view_empty_refused() {
 # "not migrated", error}. Then the panel's slim view of the same to view-panel.json (VIEW_SLIM_JQ, and
 # the cached slim entries), also atomically. Before them, $VIEW_REPOS (build) to view-repos.json: each
 # repository's closed-keep and the live orchestrators, also with no lane.
+# After view.json, the per-lane view files view.d/ and view.seq (src/view.sh view_d_write).
 write_view() {
     local d="$1" r="$2" f e bad="" tmp g cached=$'\n'
     # a cached closed lane was read when it was cached and has not changed since (view_cache_plan)
@@ -1603,6 +1604,8 @@ write_view() {
     # sets "[]" when view_build fails) is not "no lanes". Kept, and the writer logged to view-guard.log
     if view_empty_refused "$d" "$tmp"; then rm -f "$tmp"; return 0; fi
     mv "$tmp" "$d/view.json"
+    # the per-lane view files and view.seq, from the new view.json (src/view.sh view_d_write)
+    view_d_write "$d"
     # the panel's slim view of the same entries; the scripts read view.json
     tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi

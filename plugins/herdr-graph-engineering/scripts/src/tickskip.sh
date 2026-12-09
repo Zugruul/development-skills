@@ -8,7 +8,8 @@
 #   busy.json, ...), the git common dir (refs, HEAD, index, worktrees: a commit or a push), the state
 #   folder (sessions, settings; not view-cache, the view's own parse of the session files) and the
 #   config folder (user patterns). The lane files themselves,
-#   view.json, view-panel.json, view-repos.json, the closed-lane cache (view-closed*), gh-facts.json
+#   view.json, view-panel.json, view-repos.json, the per-lane view files (view.d, view.seq), the
+#   closed-lane cache (view-closed*), gh-facts.json
 #   and the logs do not count here;
 # - the view (every built lane's entry: the open lanes and the closed lanes not cached; the
 #   agents), the GitHub facts cache, the HERDR_GRAPH_* settings in the environment and the lane
@@ -37,7 +38,7 @@ skip_init() {
     cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph"
     if [ -f "$s" ]; then
         # the first file newer than the stamp, if any: nothing found means nothing changed
-        if [ -z "$( { find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print 2>/dev/null
+        if [ -z "$( { find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print 2>/dev/null
                 find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' \) -prune -o -type f -newer "$s" -print 2>/dev/null
                 [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' \) -prune -o -type f -newer "$s" -print 2>/dev/null
                 [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$s" -print 2>/dev/null
