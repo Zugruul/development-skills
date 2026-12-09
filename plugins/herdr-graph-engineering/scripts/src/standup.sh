@@ -434,14 +434,32 @@ standup_summary_files() {
     return 0
 }
 
-# standup_summary_ids DIR: one line per lane file the summary reads, "WHERE STAMP PATH" (STAMP: the
-# file's mtime and size), in the order of standup_summary_files
+# standup_stamps: "STAMP<TAB>PATH" for each NUL-separated path on stdin that still exists. STAMP is the
+# mtime (to the nanosecond where stat has it), the size and the inode: lane.sh writes a new file and
+# moves it over the old one, so a rewrite in the same second with the same size is a new stamp. The stat
+# flavour is chosen once (GNU, else BSD); a file gone by now prints nothing and no error.
+standup_stamps() {
+    if stat --version >/dev/null 2>&1; then
+        xargs -0 stat --printf '%.9Y.%s.%i\t%n\n' 2>/dev/null
+    else
+        xargs -0 stat -f '%m.%z.%i%t%N' 2>/dev/null
+    fi
+    return 0
+}
+
+# standup_summary_ids DIR: one line per lane file the summary reads, "WHERE STAMP PATH", in the order of
+# standup_summary_files. Each stamp is joined to its own path, never by line; WHERE comes from the
+# listing of that path, so a file that moved has its new place under its new path. A file that vanished
+# since the listing is left out.
 standup_summary_ids() {
-    local list
+    local list stamps
     list="$(standup_summary_files "$1")"
     [ -n "$list" ] || return 0
-    paste -d ' ' <(printf '%s\n' "$list" | cut -f1) <(printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' |
-        { xargs -0 stat -c '%Y.%s %n' 2>/dev/null || { printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' | xargs -0 stat -f '%m.%z %N'; }; })
+    stamps="$(printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' | standup_stamps)"
+    [ -n "$stamps" ] || return 0
+    awk -F '\t' 'NR == FNR { i = index($0, "\t"); if (i) s[substr($0, i + 1)] = substr($0, 1, i - 1); next }
+        { p = substr($0, index($0, "\t") + 1) } (p in s) { print $1 " " s[p] " " p }' \
+        <(printf '%s\n' "$stamps") <(printf '%s\n' "$list")
 }
 
 # standup_summary DIR NOW: the object of view-standup.json (su_summary) for the lane folder DIR at the
@@ -477,14 +495,12 @@ standup_summary() {
 }
 
 # standup_view_write DIR: view-standup.json beside view.json (the object of su_summary), written only
-# when its content changes. A cheap key first: the local day and each lane file's mtime, size and path
-# (view-standup.key); the same key builds nothing
+# when its content changes. A cheap key first: the local day and each lane file's place, stamp and path
+# (standup_summary_ids, in view-standup.key); the same key builds nothing
 standup_view_write() {
-    local d="$1" files key out tmp
-    files="$(standup_summary_files "$d" | cut -f2-)"
+    local d="$1" key out tmp
     key="$(date +%Y-%m-%d)
-$(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 stat -c '%Y.%s %n' 2>/dev/null ||
-        printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 stat -f '%m.%z %N' 2>/dev/null)"
+$(standup_summary_ids "$d")"
     if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
     out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes")" && [ -n "$out" ] || return 0
     if [ "$(cat "$d/view-standup.json" 2>/dev/null)" != "$out" ]; then
