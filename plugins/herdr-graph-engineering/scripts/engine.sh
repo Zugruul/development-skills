@@ -1824,6 +1824,9 @@ tick() {
         memo_repo "$r"
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
+        # a monitor brief names the live-scripts link (live_scripts): this copy runs as the newest one
+        # (newest_scripts), so it moves the link after an update; a readlink when nothing changed
+        [ ! -L "$d/live-scripts" ] || [ "$(readlink "$d/live-scripts")" = "$HERE" ] || live_scripts "$d" "$HERE" >/dev/null
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
         if ! tick_request "$d" "$lane"; then
             w=$SECONDS
@@ -3246,9 +3249,13 @@ start_node() {
     [ -n "$base" ] || base="$(git -C "$r" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" base="${base#origin/}"
     [ -n "$base" ] || base=main
     scratch="${TMPDIR:-/tmp}/herdr-graph/${bf##*/}"
+    # a monitor runs for days: its brief names the live-scripts link, which follows updates (live_scripts)
+    local scr
+    scr="$(newest_scripts)"
+    [ "$role" != monitor ] || scr="$(live_scripts "$(lane_dir "$r")" "$scr")"
     {
         [ -z "$brief" ] || awk 'NR == 1 && /^---$/ {fm = 1; next} fm && /^---$/ {fm = 0; next} !fm' "$brief" |
-            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$(newest_scripts)|g" \
+            sed -e "s|{node}|$node|g" -e "s|{lane}|$n|g" -e "s|{repo}|$r|g" -e "s|{run}|${run:-}|g" -e "s|{output_path}|$bf.md|g" -e "s|{scripts}|$scr|g" \
                 -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
