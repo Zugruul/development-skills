@@ -59,3 +59,47 @@ export function markWrite(lane: Lane, id: number): MarkWrite | null {
 export function standupTargetPrefix(lane: Lane): string {
   return `standup:${laneKey(lane)}:`;
 }
+
+/** The panel's own record of its last marker write per lane (laneKey → the marker it wrote, and when):
+ * shown until view.json agrees, so the box, the badge and A or B follow a click at once, and a second
+ * click reads the marker it set (not the view's old one). In memory only. */
+export type StandupShared = ReadonlyMap<string, {readonly shared: number | null; readonly at: number}>;
+
+/** How long a write the view never agrees with stays shown (as model/addressed.ts). */
+export const STANDUP_SHARED_TIMEOUT_MS = 10 * 60_000;
+
+/** The marker after a write: the entry it marks, or null for unmark. */
+export function sharedAfter(write: MarkWrite): number | null {
+  return write.action === 'mark' ? write.id : null;
+}
+
+/** The lane with marker `shared`, its unshared count recomputed. */
+export function withShared(lane: Lane, shared: number | null): Lane {
+  const s = standupOf(lane);
+  const unshared = shared === null ? s.entries.length : s.entries.filter((e) => e.id > shared).length;
+  return {...lane, standup: {...s, shared, unshared}};
+}
+
+/** The snapshot as shown: each lane with the panel's own marker while the view has not caught up. */
+export function applyStandupShared<T extends {readonly lanes: readonly Lane[]}>(snap: T, map: StandupShared, now = Date.now()): T {
+  if (!map.size) return snap;
+  let changed = false;
+  const lanes = snap.lanes.map((l) => {
+    const o = map.get(laneKey(l));
+    if (!o || now - o.at >= STANDUP_SHARED_TIMEOUT_MS || (standupOf(l).shared ?? null) === o.shared) return l;
+    changed = true;
+    return withShared(l, o.shared);
+  });
+  return changed ? {...snap, lanes} : snap;
+}
+
+/** Only the writes the view does not show yet (a lane gone, or past the timeout, is dropped). */
+export function reconcileStandupShared(map: StandupShared, snap: {readonly lanes: readonly Lane[]}, now = Date.now()): StandupShared {
+  if (!map.size) return map;
+  const byKey = new Map(snap.lanes.map((l) => [laneKey(l), l]));
+  const kept = new Map([...map].filter(([k, o]) => {
+    const l = byKey.get(k);
+    return l !== undefined && now - o.at < STANDUP_SHARED_TIMEOUT_MS && (standupOf(l).shared ?? null) !== o.shared;
+  }));
+  return kept.size === map.size ? map : kept;
+}

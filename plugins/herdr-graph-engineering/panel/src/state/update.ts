@@ -27,7 +27,7 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
-import {markWrite, standupTargetPrefix, type MarkWrite} from '../model/standup.js';
+import {markWrite, sharedAfter, standupTargetPrefix, type MarkWrite, type StandupShared} from '../model/standup.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -107,6 +107,8 @@ export interface PanelState {
   readonly armSeq: number;
   /** The id of the note row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
   readonly noteArmed: string | null;
+  /** The panel's own standup marker writes, shown until view.json agrees (model/standup.ts StandupShared). In memory only. */
+  readonly standupShared: StandupShared;
 }
 
 export type Effect =
@@ -231,6 +233,7 @@ export const INITIAL: PanelState = {
   armed: null,
   armSeq: 0,
   noteArmed: null,
+  standupShared: new Map(),
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -314,7 +317,14 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   // only exit 0 addresses an item: it leaves NEEDS YOU at once (a failure keeps it, with its error)
   const item = outcome.ok ? addressedKey(effect) : null;
   const addressed = item ? new Map(state.addressed).set(item, {at: now, how: addressedHow(effect)}) : state.addressed;
-  return {...state, pending, outcomes, popup, addressed, message: outcome.message};
+  // a failed standup write: the view's marker shows again
+  let standupShared = state.standupShared;
+  if (effect.type === 'standupMark' && !outcome.ok) {
+    const m = new Map(standupShared);
+    m.delete(laneKey(effect.lane));
+    standupShared = m;
+  }
+  return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
 }
 
 const WHEEL_STEP = 3;
@@ -759,7 +769,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if ([...state.pending.keys()].some((k) => k.startsWith(prefix))) return [{...state, message: 'the last standup write still runs'}, null];
       const write = markWrite(target, intent.id);
       if (!write) return [{...state, message: `no standup entry ${intent.id}`}, null];
-      return [{...state, message: ''}, {type: 'standupMark', lane: target, write, entry: intent.id}];
+      // the marker it writes shows at once (and a second click reads it), until the view agrees or the write fails
+      const standupShared = new Map(state.standupShared).set(intent.key, {shared: sharedAfter(write), at: Date.now()});
+      return [{...state, message: '', standupShared}, {type: 'standupMark', lane: target, write, entry: intent.id}];
     }
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item

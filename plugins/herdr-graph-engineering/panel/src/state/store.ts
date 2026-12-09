@@ -4,6 +4,7 @@
 // run here, never inside a React state updater, so it cannot be lost.
 
 import {reconcile} from '../model/addressed.js';
+import {reconcileStandupShared} from '../model/standup.js';
 import {laneSignature} from '../model/derive.js';
 import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
@@ -109,6 +110,9 @@ export function createStore(
     reconcile(snap) {
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
+      // the panel's own standup marker, until the view agrees
+      const shared = reconcileStandupShared(state.standupShared, snap);
+      if (shared !== state.standupShared) set({...state, standupShared: shared});
       // a refresh keeps an armed CLOSED button while it still acts (whatever the lane count), else disarms it
       if (state.armed && !closedAvailable(snap.lanes, state.armed.button, snap.repos)) set({...state, armed: null});
     },

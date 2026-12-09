@@ -174,7 +174,7 @@ test('untick: a checked later entry marks the one before it; a double click writ
 
 test('the panel drops its own marker once view.json agrees', () => {
   const lane = withStandup({shared: null});
-  const map = new Map([[laneKey(lane), {shared: 2, at: 0}]]);
+  const map = new Map([[laneKey(lane), {shared: 2, at: Date.now()}]]);
   const snap = (shared: number | null) => ({...FIXTURE, lanes: [withStandup({shared})]});
   assert.equal(reconcileStandupShared(map, snap(null)).size, 1, 'kept while the view still differs');
   assert.equal(reconcileStandupShared(map, snap(2)).size, 0, 'dropped when the view agrees');
