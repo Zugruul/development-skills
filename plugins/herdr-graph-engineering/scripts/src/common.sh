@@ -662,7 +662,45 @@ newest_scripts() {
             best="$(cd "$d/scripts" && pwd)" bestv="$v"
         fi
     done
+    # herdr checks out each GitHub update into a new <base>/<n>-0 folder and can keep the old ones:
+    # a copy in <root>/<base>/<copy>/<rest> also compares the same <rest> in every other copy of
+    # <base>, so an engine command by an old copy's path runs from the newest one (old-copy-ticks).
+    # A copy outside that folder (a worktree, a dev checkout, a test) skips this: no fork.
+    local root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" rel base rest
+    case "$HERE" in "$root"/*/*/*) ;; *) printf '%s\n' "$best"; return ;; esac
+    rel="${HERE#"$root"/}" base="${rel%%/*}"
+    rel="${rel#*/}" rest="${rel#*/}"
+    for d in "$root/$base"/*/"$rest"; do
+        [ "$d" != "$HERE" ] && [ -f "$d/engine.sh" ] || continue
+        v="$(jq -r '.version // ""' "$d/../.claude-plugin/plugin.json" 2>/dev/null)"
+        [ -n "$v" ] || continue
+        if version_gt "$v" "$bestv"; then best="$d" bestv="$v"; fi
+    done
     printf '%s\n' "$best"
+}
+
+# copy_old: 0 when this copy sits in herdr's GitHub install folder and a newer copy of it is there
+# (newest_scripts): a process of this copy runs old code. Any other copy: 1, with no fork.
+copy_old() {
+    case "$HERE" in "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations/"*) ;; *) return 1 ;; esac
+    [ "$(newest_scripts)" != "$HERE" ]
+}
+
+# live_scripts LANE-FOLDER [SCRIPTS]: the link <lane folder>/live-scripts to the newest copy's scripts
+# folder (SCRIPTS, else newest_scripts). It is made, or moved, when it names no copy or an older one
+# than SCRIPTS; one that names a newer copy stays. Prints the link, else (no link could be made) the
+# folder. A long-running agent's brief names it (a monitor: engine.sh start), and each tick moves it,
+# so its calls run the live copy after an update, never a versioned folder of the old one.
+live_scripts() {
+    local d="$1" s="${2:-}" l t
+    [ -n "$s" ] || s="$(newest_scripts)"
+    l="$d/live-scripts"
+    t="$(readlink "$l" 2>/dev/null)"
+    if [ "$t" != "$s" ] && { [ ! -f "$t/engine.sh" ] ||
+        version_gt "$(jq -r '.version // ""' "$s/../.claude-plugin/plugin.json" 2>/dev/null)" "$(jq -r '.version // ""' "$t/../.claude-plugin/plugin.json" 2>/dev/null)"; }; then
+        if ! { mkdir -p "$d" 2>/dev/null && ln -sfn "$s" "$l" 2>/dev/null; }; then printf '%s\n' "$s"; return 0; fi
+    fi
+    printf '%s\n' "$l"
 }
 
 # lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",

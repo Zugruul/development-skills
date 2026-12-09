@@ -10,6 +10,7 @@ import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
 import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/row-model.js';
+import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
 
 export interface StoreOptions {
@@ -86,7 +87,8 @@ export function createStore(
   };
 
   // a line that comes later, without a key (a waiting prompt typed at last)
-  effects.listen?.((message) => set({...state, message}));
+  // the session's waiting prompt ended: its [waiting] goes, the line (typed, or why not) is said
+  effects.listen?.((message, session) => set({...state, outcomes: session ? endWaiting(state.outcomes, session) : state.outcomes, ...(message ? {message} : {})}));
 
   const store: Store = {
     getState: () => state,

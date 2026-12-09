@@ -176,7 +176,7 @@ ensure)
     owner="$(session_json "$session" | jq -r '.orchestrator // ""')"
     largs=(new --repo "$r" --lane "$name" --pattern monitor --branch "look/$name" --queued --after now
         --idea "The session monitor of orchestrator session $session: watch every open lane (the watched set follows the lanes as they open and close; monitor.sh targets gives the current one) and the host health (its cmd target: engine loop count, exactly 1; tick lock age; load; memory of the engine processes; main's CI). Read-only: raise each symptom as a finding."
-        --input "targets=$(targets_for "$r")" --input interval=5m --input "source=$HERE/session-monitor.sh")
+        --input "targets=$(targets_for "$r")" --input interval=5m --input "source=plugin:herdr-graph-engineering/scripts/session-monitor.sh")
     [ -z "$owner" ] || largs+=(--owner "$owner")
     out="$(bash "$HERE/lane.sh" ${largs[@]+"${largs[@]}"} 2>&1)" || die "SESSION MONITOR NOT STARTED: $(head -1 <<<"$out")" 1
     printf 'SESSION MONITOR STARTED %s in %s: queued, the engine starts it at its next tick\n' "$name" "$r" ;;

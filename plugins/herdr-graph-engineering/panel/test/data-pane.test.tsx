@@ -666,3 +666,36 @@ test('with the mouse on, the arrow keys still focus the next and previous stream
   assert.match(frame(r)[titleRow(frame(r), 'facts facts')] ?? '', /▸/, 'up: the first stream');
   r.unmount();
 });
+
+test('Esc closes the pane, the same as D; it first leaves the filter input, a zoomed stream or the keys help', async () => {
+  let closed = 0;
+  const r = app({columns: 90, rows: 40, onClose: () => { closed++; }});
+  await sleep(50);
+  assert.match(frame(r).join('\n'), /Esc close/, 'the footer names Esc');
+  assert.doesNotMatch(frame(r).join('\n'), /D close/);
+  // the filter input: the first Esc leaves it, the next closes
+  r.stdin.write('/');
+  await sleep(30);
+  r.stdin.write('x');
+  await sleep(30);
+  r.stdin.write('\x1b');
+  await sleep(120);
+  assert.equal(closed, 0, 'Esc in the filter input leaves the input, the pane stays');
+  // a zoomed stream: the first Esc gives the grid back
+  r.stdin.write('6');
+  r.stdin.write('\r');
+  await sleep(50);
+  r.stdin.write('\x1b');
+  await sleep(120);
+  assert.equal(closed, 0, 'Esc on a zoomed stream gives the grid back, the pane stays');
+  // the keys help: the first Esc closes the help
+  r.stdin.write('?');
+  await sleep(50);
+  r.stdin.write('\x1b');
+  await sleep(120);
+  assert.equal(closed, 0, 'Esc on the keys help closes the help, the pane stays');
+  r.stdin.write('\x1b');
+  await sleep(120);
+  assert.equal(closed, 1, 'Esc on the grid closes the pane');
+  r.unmount();
+});

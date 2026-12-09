@@ -586,7 +586,8 @@ probe_one() {
     case "$kind" in mcp | page) mustrun=0 ;; esac
     [ "$parse" != judge ] || mustrun=0
     if [ "$mustrun" -eq 1 ] && [ -n "$mon" ] && [ -n "$pname" ]; then
-        last="$(status_read | jq -c --arg n "$(mask_text "$pname")" '.probes[$n] // empty')"
+        # the status file keys each probe by its name (do_probe): the cached record gets it back
+        last="$(status_read | jq -c --arg n "$(mask_text "$pname")" '.probes[$n] // empty | {probe: $n} + .')"
         if [ -n "$last" ] && [ $(( $(date +%s) - $(jq -r '.epoch // 0' <<<"$last") )) -lt "$every" ]; then
             jq -c '. + {cached: true}' <<<"$last"; return
         fi
