@@ -51,6 +51,8 @@
 # read that prints "n/a: TOOL is not installed" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
+# A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent)
+# and approve: true (its read joins approvals), as a probe does.
 # when: may be a list, and may name any option (a bool holds when true, another when not empty).
 # absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
 # Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
@@ -118,7 +120,8 @@ find_preset() { # NAME -> SOURCE<TAB>PATH of the first match: the file NAME.yaml
         [ -f "$d/$1.yaml" ] && { printf '%s\t%s\n' "$src" "$d/$1.yaml"; return 0; }
         [ "$kind" = monitor ] || continue
         for f in "$d"/*.yaml; do
-            [ -f "$f" ] && grep -qF -e "$1" "$f" 2>/dev/null || continue
+            [ -f "$f" ] || continue
+            grep -qF -e "$1" "$f" 2>/dev/null || continue
             yq -r '(.aliases // [])[]' "$f" 2>/dev/null | grep -qxF -e "$1" || continue
             printf '%s\t%s\n' "$src" "$f"
             return 0
@@ -182,6 +185,8 @@ check_json() {
           ((.feeders // [])[]? | select(.os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "feeders: \(.stream): os is linux, macos, wsl or windows, or a list of them"),
           ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
           ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
+          ((.feeders // [])[]? | select(.requires != null and ([.requires] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): requires lists tool names"),
+          ((.feeders // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "feeders: \(.stream): approve is true or false"),
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
 }
@@ -456,11 +461,16 @@ render)
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
     done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+    # feeders with requires: the index of each one whose tool is not installed
+    fdrop="[]"
+    while IFS=$'\037' read -r i reqs; do
+        for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; break; }; done
+    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" --argjson pre "$pre" --argjson der "$der" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$path" --argjson pre "$pre" --argjson der "$der" --argjson fdrop "$fdrop" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
@@ -488,10 +498,16 @@ render)
           | del(.os, .when, .unless, .needs) | with_entries(if .key == "agent_series" then . else .value |= (tostring | fill($m)) end) ] as $streams0
       # feeders (herdr-graph-engineering feeder.sh): a background read for one kept stream; the
       # kind, title and unit of the stream fill what the feeder leaves out
-      | [ (.feeders // [])[] | select(keep) | del(.os, .when, .unless)
+      # requires: a feeder whose tool is not installed is dropped (its stream stays with the agent);
+      # approve: true adds the feeder read to approvals
+      | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not) | .value
+          | select(keep) | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .approve)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
           | .stream as $s | ([$streams0[] | select(.id == $s)][0]) as $st | select($st != null)
-          | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders
+          | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders0
+      | [ $feeders0[] | del(._ap) ] as $feeders
+      | ($approvals + [ $feeders0[] | select(._ap) | .read | sub("^cmd: "; "") ]
+         | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
       # mode: feeder (a feeder pushes every series), mixed (a feeder and the agent: agent_series), agent
       | [ $streams0[] | .id as $id
           | (if any($feeders[]; .stream == $id) then (if .agent_series then "mixed" else "feeder" end) else "agent" end) as $mode

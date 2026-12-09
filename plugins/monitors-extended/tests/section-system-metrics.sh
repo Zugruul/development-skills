@@ -20,7 +20,7 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SM_TOOLS/$1" && chmod +x "$SM_TOOLS/$1
 stub sensors 'printf "coretemp-isa-0000\nPackage id 0:  +52.0°C  (high = +80.0°C)\nCore 0:        +49.0°C\nfan1: 1200 RPM\n"'
 stub vm_stat 'printf "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      100.\nPages active:      300.\nPages inactive:      200.\nPages speculative:      0.\nPages wired down:      200.\nPages occupied by compressor:      200.\n"'
 stub pmset 'printf "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n"'
-stub powershell.exe 'case "$*" in *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
+stub powershell.exe 'case "$*" in *"Get-Command nvidia-smi.exe"*) printf "tz-tztz0=87.1 gpu0=55.78\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
 stub nvidia-smi 'printf "0, NVIDIA GeForce RTX 3080, 12, 2048, 10240, 47\n"'
 stub nvidia-smi.exe 'printf "0, NVIDIA GeForce RTX 4070, 95, 9000, 12000, 88\r\n"'
 stub smartctl 'printf "smartctl 7.4\n=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: PASSED\n"'
@@ -93,7 +93,7 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
             check_rc "render ($l): P5 fits in its probe line: ${r:0:60}" 0 "$ok"
         done < <(sm_probes "$j" | jq -r '.[] | select((.parse // "") == "") | .read')
         s="$(jq -c '.streams' <<<"$j")"
-        check_rc "render ($l): at most 9 streams" 0 "$(jq 'length > 9 | if . then 1 else 0 end' <<<"$s")"
+        check_rc "render ($l): at most 10 streams" 0 "$(jq 'length > 10 | if . then 1 else 0 end' <<<"$s")"
         for id in cpu mem disk load temps gpu health log alerts; do check "render ($l): a $id stream" "\"$id\"" "$(jq -c '[.[].id]' <<<"$s")"; done
         check "render ($l): disk is a table" '"table"' "$(jq -c '.[] | select(.id == "disk") | .kind' <<<"$s")"
         check "render ($l): temps is a table" '"table"' "$(jq -c '.[] | select(.id == "temps") | .kind' <<<"$s")"
@@ -114,7 +114,7 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
         # every approval is the exact read of a rendered probe
         while IFS= read -r a; do
             [ -n "$a" ] || continue
-            check "render ($l): the approval is a rendered read: ${a:0:50}" "cmd: $a" "$(sm_probes "$j" | jq -r '.[].read')"
+            check "render ($l): the approval is a rendered probe or feeder read: ${a:0:50}" "cmd: $a" "$(sm_probes "$j" | jq -r '.[].read'; jq -r '.feeders[].read' <<<"$j")"
         done < <(jq -r '.approvals[]' <<<"$j")
     done
 done
@@ -177,7 +177,7 @@ check "wsl: win-disk lists each drive" "D: used=10% size=931.5GB" "$(sm_run "$(s
 check "wsl: win-temps reads MSAcpi_ThermalZoneTemperature" "MSAcpi_ThermalZoneTemperature" "$(sm_read "$j" win-temps)"
 check "wsl: win-temps prints n/a when the class does not answer" "n/a: MSAcpi_ThermalZoneTemperature did not answer" "$(sm_run "$(sm_read "$j" win-temps)")"
 check "wsl: a CIM read prints n/a itself on an error" 'catch { "n/a: ' "$(sm_read "$j" win-cpu)"
-check_rc "wsl: each of the 7 powershell reads needs an approval, sensors, nvidia-smi and smartctl too" 10 "$(jq '.approvals | length' <<<"$j")"
+check_rc "wsl: each of the 7 powershell reads and the temp-history feeder need an approval, sensors, nvidia-smi and smartctl too" 11 "$(jq '.approvals | length' <<<"$j")"
 check_absent "wsl: no double quote reaches the shell outside single quotes" '-Command "' "$(sm_read "$j" win-cpu)"
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl --set windows_host=false)"
 check_absent "wsl: windows_host=false drops the host reads" "win-" "$(sm_names "$j")"
@@ -303,6 +303,39 @@ check "temps: win-temps reads MSAcpi_ThermalZoneTemperature first" "MSAcpi_Therm
 check "temps: then the thermal zone performance counter" "Win32_PerfFormattedData_Counters_ThermalZoneInformation" "$r"
 check "temps: n/a with the reason when every source is empty" '"n/a: no thermal zone answered' "$r"
 check_absent "temps: no driver or tool is installed" "Install-" "$r"
+check "temps: the counter in tenths of degrees K" "HighPrecisionTemperature / 10 - 273.15" "$r"
+check "temps: the LibreHardwareMonitor sensors when that app runs" "root/LibreHardwareMonitor" "$r"
+check "temps: the brief says the counter answers without an administrator" "answers without an administrator" "$(jq -r '.idea' <<<"$j")"
+
+# --- temperature history: kept so a power loss shows the values just before it ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl)"
+f="$(jq -c '.feeders[] | select(.stream == "temp-history")' <<<"$j")"
+check "temp history (wsl): a feeder" '"stream":"temp-history"' "$f"
+check "temp history (wsl): every 30 s" '"every":30' "$f"
+check "temp history (wsl): as name=C lines" '"as":"lines"' "$f"
+check_absent "temp history (wsl): no requires or approve key reaches the feeder" '"approve"' "$f"
+check_absent "temp history (wsl): and no requires" '"requires"' "$f"
+fr="$(jq -r '.read' <<<"$f")"
+check "temp history (wsl): the feeder read needs an approval" "${fr#cmd: }" "$(jq -r '.approvals[]' <<<"$j")"
+check "temp history (wsl): the counter, without an administrator" "Win32_PerfFormattedData_Counters_ThermalZoneInformation" "$fr"
+check "temp history (wsl): the GPU through nvidia-smi.exe" "nvidia-smi.exe" "$fr"
+check_absent "temp history (wsl): no MSAcpi read (it needs an administrator)" "MSAcpi" "$fr"
+check "temp history (wsl): the feeder pushes name=C pairs" "tz-tztz0=87.1 gpu0=55.78" "$(sm_run "$fr")"
+check_absent "temp history (wsl): no carriage return" $'\r' "$(sm_run "$fr")"
+check "temp history (wsl): the stream is fed by the feeder" '"feeder"' "$(jq -c '.streams[] | select(.id == "temp-history") | .mode' <<<"$j")"
+check "temp history (wsl): a line chart in C" '"line"' "$(jq -c '.streams[] | select(.id == "temp-history") | .kind' <<<"$j")"
+j="$(sm "$SM_NONE" "$SM_ROOT" render "$SM" --os wsl)"
+check_absent "temp history (wsl, no powershell.exe): no feeder" "temp-history" "$(jq -c '.feeders' <<<"$j")"
+check_absent "temp history (wsl, no powershell.exe): no feeder approval" "Get-Command" "$(jq -c '.approvals' <<<"$j")"
+check_absent "temp history (wsl, windows_host=false): no stream" '"temp-history"' "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl --set windows_host=false | jq -c '[.streams[].id]')"
+check "temp history (windows): the agent pushes it" '"agent"' "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows | jq -c '.streams[] | select(.id == "temp-history") | .mode')"
+check_absent "temp history (linux): no stream" '"temp-history"' "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux | jq -c '[.streams[].id]')"
+yq '.feeders[0].approve = "yes"' "$PLUGIN/presets/$SM.yaml" >"$SM_TMP/bad-feeder.yaml"
+sm "$SM_TOOLS" "$SM_ROOT" check "$SM_TMP/bad-feeder.yaml" >/dev/null 2>&1
+check_rc "schema: a feeder approve is a bool" 2 $?
+yq '.feeders[0].requires = ["a b"]' "$PLUGIN/presets/$SM.yaml" >"$SM_TMP/bad-feeder.yaml"
+sm "$SM_TOOLS" "$SM_ROOT" check "$SM_TMP/bad-feeder.yaml" >/dev/null 2>&1
+check_rc "schema: a feeder requires lists tool names" 2 $?
 
 # --- disk health ---
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"

@@ -242,7 +242,7 @@ probes:
     requires: [powershell.exe]
     approve: true
     read: |-
-      cmd: powershell.exe -NoProfile -NonInteractive -Command '$t = @(); try { $t = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Where-Object { $_.CurrentTemperature -gt 0 } | ForEach-Object { $_.InstanceName + " " + [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) + "C" }) } catch {}; if ($t.Count -eq 0) { try { $t = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Where-Object { $_.Temperature -gt 0 } | ForEach-Object { $_.Name + " " + [math]::Round($_.Temperature - 273.15, 1) + "C" }) } catch {} }; if ($t.Count -eq 0) { "n/a: no thermal zone answered (MSAcpi_ThermalZoneTemperature needs an administrator or ACPI thermal zones, and Win32_PerfFormattedData_Counters_ThermalZoneInformation gave no temperature)" } else { $t }' | tr -d '\r' | head -n 20
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$t = @(); try { $t += @(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Where-Object { $_.SensorType -eq "Temperature" } | ForEach-Object { "lhm " + $_.Name + " " + [math]::Round($_.Value, 1) + "C" }) } catch {}; $a = @(); try { $a = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Where-Object { $_.CurrentTemperature -gt 0 } | ForEach-Object { $_.InstanceName + " " + [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) + "C" }) } catch {}; if ($a.Count -eq 0) { try { $a = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Where-Object { $_.HighPrecisionTemperature -gt 0 } | ForEach-Object { $_.Name + " " + [math]::Round($_.HighPrecisionTemperature / 10 - 273.15, 1) + "C" }) } catch {} }; $t += $a; if ($t.Count -eq 0) { "n/a: no thermal zone answered (MSAcpi_ThermalZoneTemperature needs an administrator, Win32_PerfFormattedData_Counters_ThermalZoneInformation gave no temperature, and root/LibreHardwareMonitor is not there)" } else { $t }' | tr -d '\r' | head -n 20
     stage: windows
   - name: win-swap
     os: [wsl, windows]
@@ -275,7 +275,8 @@ checks: |
   - disk: mount, used %, KB used and size, one line a mount (pseudo file systems skipped). win-disk: each fixed drive of the Windows host. On WSL a /mnt/X mount and the win-disk drive X: are one drive: one table row and at most one finding, from win-disk when it gave a value, else from the mount. On Windows, disk (df) runs only with windows_host=false. A mount or drive above {disk_pct} % is a finding.
   - load1: the 1-minute load, below {cpus}; a finding only after {cpu_checks} checks in a row above it. Windows has no load average (n/a).
   - temps (Linux): one line a thermal zone or hwmon chip, each sensor in degrees C; the files were found at render time (render again after a change of hardware or kernel). sensors: lm-sensors temperature lines. therm (macOS): pmset -g therm, the thermal and performance warning levels; macOS gives no temperature without root, so powermetrics is skipped (it needs sudo). win-temps: MSAcpi_ThermalZoneTemperature of the Windows host in degrees C; most hosts answer only to an administrator: n/a then. A sensor above {temp_c} C, or a thermal warning level from pmset, is a finding.
-  - win-temps tries a second read-only source when the first gives nothing: Win32_PerfFormattedData_Counters_ThermalZoneInformation (degrees K). When both are empty it prints n/a: no thermal zone answered. It never installs a driver or a tool.
+  - win-temps reads, all read only: the root/LibreHardwareMonitor Sensor temperatures when the user runs that app (CPU package and cores), MSAcpi_ThermalZoneTemperature, and when that gives nothing (it needs an administrator) Win32_PerfFormattedData_Counters_ThermalZoneInformation (HighPrecisionTemperature, tenths of degrees K), which answers without an administrator. When all are empty it prints n/a: no thermal zone answered. It never installs a driver or a tool.
+  - temp-history: the temperatures as a chart that keeps 24 h, so the values just before a power loss stay. On WSL a feeder pushes it every 30 s. On Windows push it at each check: one name=C pair a sensor from win-temps and gpu (for example tz-tztz0=87.1 gpu0=56).
   - swap, win-swap: swap used in percent (Linux: SwapTotal - SwapFree of /proc/meminfo, no swap: n/a; macOS: used over total of sysctl vm.swapusage; Windows: CurrentUsage over AllocatedBaseSize of Win32_PageFileUsage, no page file: n/a). Above {swap_pct} % is a finding.
   - gpu, win-gpu: one line a GPU from nvidia-smi (nvidia-smi.exe on Windows, and on WSL when the VM has no nvidia-smi): use %, memory used %, temperature in degrees C. No NVIDIA GPU or no tool: n/a. macOS: n/a (no GPU use without root). Use above {gpu_pct} %, memory above {gpu_mem_pct} % or a temperature above {gpu_temp_c} C is a finding.
   - win-diskhealth: each physical disk of the Windows host from Get-PhysicalDisk (HealthStatus, OperationalStatus), with temp and wear from Get-StorageReliabilityCounter when it is readable without an administrator. smart-sda, smart-nvme0 (Linux): the smartctl -H health line, only for a device this user can read without sudo; else n/a: no file matches. A disk whose health is not Healthy, or a SMART result that is not PASSED or OK, is a finding.
@@ -300,6 +301,9 @@ streams:
   - {id: temps, kind: table, title: Temperatures, unit: C, from: "temps, sensors, therm and win-temps as a table: sensor, degrees C or the n/a line", writeback: summary}
   - {id: gpu, kind: table, title: GPU, unit: "", from: "gpu and win-gpu as a table: GPU, use %, memory used %, degrees C, or the n/a line", writeback: summary}
   - {id: health, kind: table, title: Swap, disk health and uptime, unit: "", from: "swap, win-swap, smart-sda, smart-nvme0, win-diskhealth, uptime and win-uptime as a table: item, value (swap %, disk health, boot time, reboot pending) or the n/a line", writeback: summary}
+  # temp-history: the temperatures as a chart, a series a sensor, so the values just before a power
+  # loss stay in the stream (a line stream keeps 24 h on disk)
+  - {id: temp-history, kind: line, title: Temperature history, unit: C, os: [wsl, windows], when: windows_host, from: "on WSL a feeder every 30 s (tz-* the thermal zone counter, lhm-* the LibreHardwareMonitor sensors when that app runs, gpuN nvidia-smi.exe); on Windows the agent pushes win-temps and gpu at each check, a series a sensor (name=C)"}
   - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with load1 and every other value, and n/a: why for each metric that cannot be read", writeback: summary}
   - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
 # feeders: cheap numeric reads with no judgement, pushed every 10 s by a background process on Linux
@@ -326,4 +330,17 @@ feeders:
     series: mem-used
     read: |-
       cmd: awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} /^MemFree:/ {f = $2} /^Buffers:/ {b = $2} /^Cached:/ {c = $2} END {if (a == "") a = f + b + c; if (t > 0) printf "%.1f\n", (t - a) * 100 / t; else print "n/a: no MemTotal in /proc/meminfo"}' '/proc/meminfo'
+  # WSL: the Windows host temperatures every 30 s, read only and without an administrator (the
+  # thermal zone performance counter, nvidia-smi.exe, and root/LibreHardwareMonitor when the user
+  # runs that app). No source gives no line: the feeder turns silent, and feeder.sh check says so.
+  - stream: temp-history
+    os: wsl
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    every: 30
+    limit: 20
+    as: lines
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$o = @(); try { Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Where-Object { $_.HighPrecisionTemperature -gt 0 } | ForEach-Object { $o += "tz-" + ($_.Name -replace "[^A-Za-z0-9]", "").ToLower() + "=" + [math]::Round($_.HighPrecisionTemperature / 10 - 273.15, 1) } } catch {}; try { Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Where-Object { $_.SensorType -eq "Temperature" } | ForEach-Object { $o += "lhm-" + ($_.Name -replace "[^A-Za-z0-9]", "").ToLower() + "=" + [math]::Round($_.Value, 1) } } catch {}; $g = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue; if ($g) { & $g.Source --query-gpu=index,temperature.gpu --format=csv,noheader,nounits | ForEach-Object { $p = $_ -split ","; if ($p.Count -ge 2) { $o += "gpu" + $p[0].Trim() + "=" + $p[1].Trim() } } }; if ($o.Count -gt 0) { $o -join " " }' | tr -d '\r' | head -n 1
 approvals: []
