@@ -1,0 +1,131 @@
+// The standup tab (tab 6): the badge counts the entries after the shared marker (every entry when
+// none), A and B, the pinned In progress line, the entries with their [ ] or [x] box, and what a click
+// on a box writes (lane.sh standup mark --id E, or unmark), with the … ✓ ✗ marks of the action bar.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import type {Key} from 'ink';
+import {laneKey} from '../src/model/derive.js';
+import {detailLines} from '../src/model/detail-lines.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {panelLayout} from '../src/model/layout.js';
+import {lineText} from '../src/model/lines.js';
+import {buildRows} from '../src/model/rows.js';
+import {markWrite, pinnedLine, standupBadge, unsharedEntries} from '../src/model/standup.js';
+import {standupLines} from '../src/model/standup-cells.js';
+import {tabSegments, targetAt} from '../src/model/targets-cells.js';
+import type {Lane, Standup} from '../src/model/types.js';
+import {keyToIntent} from '../src/input/keys.js';
+import {parseView} from '../src/source/parse-view.js';
+import {DETAIL_TABS} from '../src/state/intent.js';
+import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {effectTarget, settle} from '../src/state/update.js';
+
+const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
+const TIMELINE: Standup = {
+  entries: [
+    {id: 1, type: 'started', at: '2026-12-09T09:00:00Z', text: 'PR #12 opened: rate limit', by: 'engine', ref: 'https://github.com/o/r/pull/12'},
+    {id: 2, type: 'main', at: '2026-12-09T10:00:00Z', text: 'a token bucket per client', by: 'agent', node: 'impl'},
+    {id: 3, type: 'review', at: '2026-12-09T11:00:00Z', text: 'renamed the limit flag', by: 'agent', reviewer: 'alice'},
+  ],
+  in_progress: {at: '2026-12-09T11:30:00Z', text: 'writing the retry test'},
+  shared: null,
+  unshared: 3,
+};
+const withStandup = (s: Partial<Standup>): Lane => ({...base, standup: {...TIMELINE, ...s}});
+const NOW = '2026-12-09T12:00:00Z';
+
+function ctxFor(lane: Lane, state: PanelState, columns = 100, height = 40): Context {
+  const snap = {...FIXTURE, lanes: FIXTURE.lanes.map((l) => (l.lane === lane.lane ? lane : l))};
+  const rows = buildRows(snap, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: columns - 2});
+  return {rows, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), listHeight: height, detail: NO_EXTENT, popup: NO_EXTENT,
+    layout: panelLayout(columns, height, state.mode, 0), now: NOW};
+}
+
+test('tab 6 is standup, after observe; key 6 shows it', () => {
+  assert.deepEqual(DETAIL_TABS, ['graph', 'report', 'activity', 'info', 'observe', 'standup']);
+  assert.deepEqual(keyToIntent('6', {} as Key, 'list'), {type: 'tabTo', tab: 'standup'});
+  assert.deepEqual(keyToIntent('6', {} as Key, 'detail'), {type: 'tabTo', tab: 'standup'});
+});
+
+test('badge: the entries after the marker, every entry when never shared', () => {
+  assert.equal(standupBadge(withStandup({})), 3);
+  assert.equal(standupBadge(withStandup({shared: 1})), 2);
+  assert.equal(standupBadge(withStandup({shared: 3})), 0);
+  assert.equal(standupBadge({...base, standup: undefined}), 0, 'no timeline: no badge');
+  const segs = tabSegments(withStandup({shared: 1}), 'graph', 140).map((s) => s.text);
+  assert.equal(segs.at(-1), ' 6 standup·2 ');
+  assert.equal(tabSegments(withStandup({shared: 3}), 'graph', 140).at(-1)?.text, ' 6 standup ', 'nothing new: no badge');
+  // the short names fit a narrow pane like the others
+  const narrow = tabSegments(withStandup({}), 'standup', 44).map((s) => s.text);
+  assert.ok(narrow.includes(' 6 standup·3 '), narrow.join('|'));
+  assert.ok(narrow.includes(' obs ') || narrow.includes(' 5 '), narrow.join('|'));
+});
+
+test('A and B: every entry when never shared, else the entries after the marker', () => {
+  const a = unsharedEntries(withStandup({}));
+  assert.equal(a.mode, 'A');
+  assert.deepEqual(a.entries.map((e) => e.id), [1, 2, 3]);
+  const b = unsharedEntries(withStandup({shared: 2}));
+  assert.equal(b.mode, 'B');
+  assert.deepEqual(b.entries.map((e) => e.id), [3]);
+});
+
+test('the tab: In progress pinned first, then the entries oldest first with type, time, text and reviewer', () => {
+  const lane = withStandup({shared: 1});
+  assert.equal(pinnedLine(lane), 'writing the retry test');
+  const lines = standupLines(lane, NOW, 100).map(lineText);
+  assert.match(lines[0] ?? '', /^In progress: writing the retry test/);
+  const entries = lines.filter((l) => /^\[[ x]\]/.test(l));
+  assert.equal(entries.length, 3);
+  assert.match(entries[0] ?? '', /^\[x\] .*started .*PR #12 opened: rate limit/);
+  assert.match(entries[1] ?? '', /^\[ \] .*main .*a token bucket per client/);
+  assert.match(entries[2] ?? '', /^\[ \] .*review \(alice\) .*renamed the limit flag/);
+  assert.ok(lines.some((l) => /2 not shared/.test(l)), 'the B count');
+  const none = standupLines({...base, standup: undefined}, NOW, 100).map(lineText);
+  assert.match(none[0] ?? '', /^In progress: -/);
+  assert.ok(none.some((l) => /no standup entries yet/.test(l)));
+  assert.deepEqual(detailLines(lane, 'standup', NOW, 100).map(lineText), lines, 'detailLines draws the same tab');
+});
+
+test('mark and unmark: [ ] marks it, a checked entry moves the marker back, the first unmarks', () => {
+  assert.deepEqual(markWrite(withStandup({}), 2), {action: 'mark', id: 2});
+  assert.deepEqual(markWrite(withStandup({shared: 3}), 3), {action: 'mark', id: 2});
+  assert.deepEqual(markWrite(withStandup({shared: 3}), 2), {action: 'mark', id: 1});
+  assert.deepEqual(markWrite(withStandup({shared: 2}), 1), {action: 'unmark'});
+  assert.equal(markWrite(withStandup({}), 99), null);
+});
+
+test('a click on a box writes through lane.sh, with the … then ✓ mark beside it', () => {
+  const lane = withStandup({shared: 1});
+  const s0: PanelState = {...INITIAL, cursorId: `L${laneKey(lane)}`, mode: 'detail', tab: 'standup'};
+  const ctx = ctxFor(lane, s0);
+  const d = ctx.layout.detail;
+  assert.ok(d);
+  const lines = standupLines(lane, NOW, d.width);
+  const row = lines.findIndex((l) => lineText(l).includes('a token bucket'));
+  const line = d.top + 3 + row;
+  const t = targetAt(s0, {layout: ctx.layout, lane, now: NOW}, line, d.left + 1);
+  assert.deepEqual(t?.intent, {type: 'standupMark', key: laneKey(lane), id: 2});
+  const [s1, effect] = update(s0, {type: 'click', line, col: d.left + 1}, ctx);
+  assert.deepEqual(effect && {type: effect.type, ...(effect.type === 'standupMark' ? {write: effect.write, entry: effect.entry} : {})},
+    {type: 'standupMark', write: {action: 'mark', id: 2}, entry: 2});
+  assert.ok(effect);
+  const pending: PanelState = {...s1, pending: new Map(s1.pending).set(effectTarget(effect), effect.type)};
+  assert.match(lineText(standupLines(lane, NOW, d.width, {pending: pending.pending, outcomes: pending.outcomes})[row] ?? []), /^\[ …\]/);
+  const [, again] = update(pending, {type: 'click', line, col: d.left + 1}, ctx);
+  assert.equal(again, null, 'one write per lane at a time');
+  const done = settle(pending, effect, {ok: true, message: 'shared up to entry 2'});
+  assert.match(lineText(standupLines(lane, NOW, d.width, {pending: done.pending, outcomes: done.outcomes})[row] ?? []), /^\[ ✓\]/);
+  // the first entry, checked: unmark
+  const first = lines.findIndex((l) => lineText(l).includes('PR #12 opened'));
+  const [, un] = update(s0, {type: 'click', line: d.top + 3 + first, col: d.left + 1}, ctx);
+  assert.deepEqual(un?.type === 'standupMark' ? un.write : null, {action: 'unmark'});
+});
+
+test('parse-view keeps the standup fields, and drops an entry of an unknown type', () => {
+  const raw = {view_version: 1, lane: 'x', repo: 'r', root: '/r', pattern: 'pair', pattern_name: 'pair', section: 'working', nodes: [],
+    standup: {entries: [{id: 1, type: 'main', at: null, text: 't'}, {id: 2, type: 'gossip', text: 'no'}], in_progress: {at: null, text: 'p'}, shared: null, unshared: 2}};
+  const [l] = parseView(JSON.stringify([raw])).lanes;
+  assert.deepEqual(l?.standup?.entries.map((e) => e.type), ['main']);
+  assert.equal(l?.standup?.in_progress?.text, 'p');
+});
