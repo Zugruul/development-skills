@@ -106,4 +106,38 @@ check "result: the ref holds the placeholder" "[email]" "$(jq -r '.nodes.impl.re
 l6 lane node --repo "$L6_REPO" --lane q2 --node impl --status "done" --result question --ref "asked about jane.roewen@example.org" >/dev/null
 check "result: a plain lane keeps its ref" "jane.roewen@example.org" "$(yq -r '.nodes.impl.ref' "$L6_DIR/q2.yaml")"
 
+echo "-- orchestrator: strict refuses a blind chat while a lane is marked"
+L6S_CFG="$L6_TMP/strict-config" L6S_FILE="$L6_TMP/strict-config/herdr-graph/data-rules.yaml"
+mkdir -p "$L6S_CFG/herdr-graph"
+cat >"$L6S_FILE" <<'EOF'
+version: 1
+answer: protected
+orchestrator: strict
+profiles:
+  claude-enterprise:
+    kind: claude
+    env: {CLAUDE_CONFIG_DIR: "~/.claude-enterprise"}
+    verify: {check: claude-auth, org_id: org-ent}
+    may_handle: [phi, pii, baa]
+EOF
+l6s_confirm() {
+    local h
+    h="$(yq -o=json '.' "$L6S_FILE" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T09:12:44Z", "via": "terminal", "words": "test", "hash": strenv(H)}' "$L6S_FILE"
+    chmod 600 "$L6S_FILE"
+}
+l6s_confirm
+printf '{"result": "VERIFIED", "profile": "claude-enterprise"}\n' >"$L6_TMP/vf.json"
+l6s() { (cd "$L6_REPO" && env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE HOME="$L6_TMP" XDG_CONFIG_HOME="$L6S_CFG" "$@" bash "$PLUGIN/scripts/data-rules.sh" strict-check --repo "$L6_REPO" 2>&1); }
+out="$(l6s)"; rc=$?
+check_rc "strict: a blind chat with a marked lane is refused" 6 "$rc"
+check "strict: it says what to do" "Start the orchestrator with an allowed profile" "$out"
+check_absent "strict: it names no lane" "secret" "$out"
+out="$(l6s HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$L6_TMP/vf.json")"; rc=$?
+check_rc "strict: a chat on a verified profile that covers the marks starts" 0 "$rc"
+yq -i '.orchestrator = "blind"' "$L6S_FILE"; l6s_confirm
+out="$(l6s)"; rc=$?
+check_rc "strict: blind (the default) never refuses" 0 "$rc"
+check "start.sh runs the strict check before the session starts" "strict-check" "$(sed -n '/^set_key()/,$!p' "$PLUGIN/scripts/start.sh")"
+
 rm -rf "${L6_TMP:?}"
