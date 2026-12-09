@@ -61,6 +61,10 @@ check_absent "and the old copy runs no tick" "$OLD/scripts" "$(ocran)"
 echo "== oldcopy: the newest copy is found from either copy =="
 check "from the old copy: the live copy" "$LIVE/scripts" "$(HERE="$OLD/scripts" bash -c '. "$HERE/src/common.sh"; newest_scripts')"
 check "from the live copy: itself" "$LIVE/scripts" "$(HERE="$LIVE/scripts" bash -c '. "$HERE/src/common.sh"; newest_scripts')"
+# copy_old: a tick round already running old code when the update lands runs no next round
+check "the old copy knows it is old" "old" "$(HERE="$OLD/scripts" bash -c '. "$HERE/src/common.sh"; copy_old && echo old || echo live')"
+check "the live copy knows it is live" "live" "$(HERE="$LIVE/scripts" bash -c '. "$HERE/src/common.sh"; copy_old && echo old || echo live')"
+check "a tick round in an old copy runs no next round" "copy_old && old=1" "$(grep -n 'over_budget_tail ||' "$PLUGIN/scripts/engine.sh")"
 
 echo "== oldcopy: a copy outside the install folder runs as it is =="
 DEV="$OC_TMP/worktree/plugins/herdr-graph-engineering"
