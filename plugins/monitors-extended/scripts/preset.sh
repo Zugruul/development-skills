@@ -34,6 +34,9 @@
 #   1. <repo>/.herdr-graph/monitor-presets/NAME.yaml           the team's presets, committed
 #   2. ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/NAME.yaml   the user's presets
 #   3. <this plugin>/presets/NAME.yaml
+# In each folder, when NAME.yaml is not there, a preset whose aliases: list holds NAME is the match:
+# an alias is a second name of the same preset (show, render and start accept it; list shows it in
+# the summary of the preset's row as "(also: ALIAS)").
 #
 # render refuses (exit 2), with a message that names the key and the rule: an unknown key, a value
 # of the wrong type, a value with a single quote, a newline or another control character (probe
@@ -45,9 +48,11 @@
 # wsl too (WSL is Linux); os may be one name or a list.
 # when: BOOL-OPTION keeps a probe only when the option is true, unless: BOOL-OPTION only when it is false.
 # A probe's requires: lists tools; when one is not installed at render time, the probe renders as a
-# read that prints "n/a: TOOL is not installed" (no parse, no test, no approval). A probe's files:
+# read that prints "n/a: TOOL is not installed (install it, then start the monitor again)" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
+# A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent)
+# and approve: true (its read joins approvals), as a probe does.
 # when: may be a list, and may name any option (a bool holds when true, another when not empty).
 # absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
 # Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
@@ -108,10 +113,19 @@ looks_secret() {
 }
 is_islug() { [ "${#1}" -le 48 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; }
 is_slug() { [ "${#1}" -le 24 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; }
-find_preset() { # NAME -> SOURCE<TAB>PATH of the first match
-    local src d
+find_preset() { # NAME -> SOURCE<TAB>PATH of the first match: the file NAME.yaml, else a monitor
+    # preset of that folder whose aliases: list holds NAME (a second name for the same preset)
+    local src d f
     while IFS=$'\t' read -r src d; do
         [ -f "$d/$1.yaml" ] && { printf '%s\t%s\n' "$src" "$d/$1.yaml"; return 0; }
+        [ "$kind" = monitor ] || continue
+        for f in "$d"/*.yaml; do
+            [ -f "$f" ] || continue
+            grep -qF -e "$1" "$f" 2>/dev/null || continue
+            yq -r '(.aliases // [])[]' "$f" 2>/dev/null | grep -qxF -e "$1" || continue
+            printf '%s\t%s\n' "$src" "$f"
+            return 0
+        done
     done < <(dirs)
     return 1
 }
@@ -129,6 +143,7 @@ check_json() {
           (if (.name | slug) then empty else "name: a lowercase slug of at most 24 characters" end),
           (if ((.summary // "") | length) > 0 then empty else "summary: missing" end),
           (if (.lane | slug) then empty else "lane: a lowercase slug of at most 24 characters" end),
+          (if .aliases == null or ((.aliases | type) == "array" and all(.aliases[]; slug)) then empty else "aliases: a list of lowercase slugs of at most 24 characters (second names of the preset)" end),
           ($o | if type == "array" then empty else "options: a list" end),
           ($o[]? | select((.key // "" | tostring | test("^[a-z][a-z0-9_]*$")) | not) | "options: a bad key: \(.key)"),
           ($o[]? | select(.type | among(["duration","int","mb","regex","path-list","time","bool","names","ids","match","choice","stamp"]) | not) | "options: \(.key): an unknown type \(.type)"),
@@ -170,6 +185,8 @@ check_json() {
           ((.feeders // [])[]? | select(.os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "feeders: \(.stream): os is linux, macos, wsl or windows, or a list of them"),
           ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
           ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
+          ((.feeders // [])[]? | select(.requires != null and ([.requires] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): requires lists tool names"),
+          ((.feeders // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "feeders: \(.stream): approve is true or false"),
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
 }
@@ -198,7 +215,10 @@ list)
             n="$(basename "$f" .yaml)"
             case "$seen" in *" $n "*) continue ;; esac
             seen="$seen$n "
-            if pj="$(preset_json "$f")"; then s="$(jq -r '.summary // ""' <<<"$pj")"; else s="PRESET BAD: not a YAML object"; fi
+            if pj="$(preset_json "$f")"; then s="$(jq -r '.summary // ""' <<<"$pj")"
+                a="$(jq -r 'if (.aliases | type) == "array" then .aliases | join(", ") else "" end' <<<"$pj")"
+                [ -z "$a" ] || s="$s (also: $a)"
+            else s="PRESET BAD: not a YAML object"; fi
             if [ "$src" != plugin ] && [ -f "$PLUGIN/presets/$n.yaml" ]; then s="$s (overrides plugin)"; fi
             printf '%s\t%s\t%s\n' "$n" "$src" "$s"
         done
@@ -420,7 +440,7 @@ render)
         na="" list=""
         # absent: the probe is kept only when none of its tools is installed (a fallback reader)
         for t in $abs; do has_tool "$t" && { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
-        for t in $reqs; do has_tool "$t" || { na="$t is not installed"; break; }; done
+        for t in $reqs; do has_tool "$t" || { na="$t is not installed (install it, then start the monitor again)"; break; }; done
         if [ -z "$na" ] && [ -n "$globs" ]; then
             n=0
             read -r -a pats <<<"$globs"
@@ -433,7 +453,7 @@ render)
                     list="${list:+$list }'$f'" n=$((n + 1))
                 done < <(compgen -G "$root$pat" 2>/dev/null)
             done
-            [ -n "$list" ] || na="no file matches $globs"
+            [ -n "$list" ] || na="no file matches $globs (the files are missing, or this user cannot read them)"
         fi
         if [ -n "$na" ]; then
             pre="$(jq -c --arg i "$i" --arg r "$(na_read "$na")" '.[$i] = {na: $r}' <<<"$pre")"
@@ -441,6 +461,11 @@ render)
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
     done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+    # feeders with requires: the index of each one whose tool is not installed
+    fdrop="[]"
+    while IFS=$'\037' read -r i reqs; do
+        for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; break; }; done
+    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
@@ -449,7 +474,7 @@ render)
     rpath="$path"
     [ "$src" != plugin ] || rpath="plugin:monitors-extended/presets/${path##*/}"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" --argjson fdrop "$fdrop" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
@@ -477,10 +502,16 @@ render)
           | del(.os, .when, .unless, .needs) | with_entries(if .key == "agent_series" then . else .value |= (tostring | fill($m)) end) ] as $streams0
       # feeders (herdr-graph-engineering feeder.sh): a background read for one kept stream; the
       # kind, title and unit of the stream fill what the feeder leaves out
-      | [ (.feeders // [])[] | select(keep) | del(.os, .when, .unless)
+      # requires: a feeder whose tool is not installed is dropped (its stream stays with the agent);
+      # approve: true adds the feeder read to approvals
+      | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not) | .value
+          | select(keep) | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .approve)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
           | .stream as $s | ([$streams0[] | select(.id == $s)][0]) as $st | select($st != null)
-          | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders
+          | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders0
+      | [ $feeders0[] | del(._ap) ] as $feeders
+      | ($approvals + [ $feeders0[] | select(._ap) | .read | sub("^cmd: "; "") ]
+         | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
       # mode: feeder (a feeder pushes every series), mixed (a feeder and the agent: agent_series), agent
       | [ $streams0[] | .id as $id
           | (if any($feeders[]; .stream == $id) then (if .agent_series then "mixed" else "feeder" end) else "agent" end) as $mode
