@@ -117,6 +117,19 @@ check "refused: the new item is proposed" "DID ing-rf proposed clickup:902:86r01
 is_leaks "refused items"
 isx ingest stop --repo "$IS_REPO" --lane ing-rf >/dev/null
 
+echo "-- null labels: the fed lane's brief is never empty"
+printf '%s\n' '{"id":"86n001","qualified_id":"clickup:903:86n001","title":"Fix the export button","body":null,"labels":null,"priority":3,"state":"open"}' >"$IS_FIX/items-nl.jsonl"
+isx ingest new --repo "$IS_REPO" --source clickup --instance nl --command "$IS_CMD" --gate "true" --lane ing-nl >/dev/null
+isx ingest fetch --repo "$IS_REPO" --lane ing-nl >/dev/null
+out="$(isx ingest start --repo "$IS_REPO" --lane ing-nl --item clickup:903:86n001)"
+check "null labels: the item starts" "STARTED ing-nl" "$out"
+nlf="$(printf '%s' "$out" | sed -n 's/^STARTED ing-nl \([^ ]*\) for.*/\1/p')"
+nlb="$(cat "$IS_ING/clickup/nl/briefs/$nlf.md" 2>/dev/null)"
+check "null labels: the brief holds the title" "Title: Fix the export button" "$nlb"
+check_absent "null labels: the brief holds no text null" "null" "$nlb"
+[ -z "$nlf" ] || lane_closed_file "$IS_REPO" "$nlf"
+isx ingest stop --repo "$IS_REPO" --lane ing-nl >/dev/null
+
 echo "-- the proposal, the status and the fed lane"
 out="$(istick --lane ing-team)"
 check "the tick proposes the sanitized item, never the refused one" "DID ing-team proposed clickup:901:86c1x2" "$out"
@@ -247,6 +260,13 @@ b="$(cat "$IS_ING"/clickup/plain/buffer/*.json)"
 check_eq "none: the title is unchanged" "Intake form fails for Mrs. Jane Roewen" "$(jq -r .title <<<"$b")"
 check_eq "none: the body is unchanged" "$(jq -r .body <<<"$IS_ITEM")" "$(jq -r .body <<<"$b")"
 check_eq "none: the item is not marked sanitized" "null" "$(jq -r .sanitized <<<"$b")"
+printf '%s\n' '{"id":"86f333","title":"Fix the label view","labels":"bug","body":null}' >"$IS_FIX/items-plain2.jsonl"
+isx ingest new --repo "$IS_REPO" --source clickup --instance plain2 --command "$IS_CMD" --gate "true" --lane ing-plain2 >/dev/null
+isx ingest fetch --repo "$IS_REPO" --lane ing-plain2 >/dev/null
+out="$(isx ingest start --repo "$IS_REPO" --lane ing-plain2)"
+check "none: an item with one string label starts" "STARTED ing-plain2" "$out"
+p2="$(printf '%s' "$out" | sed -n 's/^STARTED ing-plain2 \([^ ]*\) for.*/\1/p')"
+check "none: its brief lists the label" "Labels: bug" "$(cat "$IS_ING/clickup/plain2/briefs/$p2.md" 2>/dev/null)"
 out="$(printf 'Fix it for Mrs. Jane Roewen\n' | isx data-rules new-lane --repo "$IS_REPO" --lane fix-plain --pattern pair --gate "true")"
 check_eq "none: new-lane keeps the text" "Fix it for Mrs. Jane Roewen" "$(yq -r '.idea' "$IS_DIR/fix-plain.yaml")"
 
