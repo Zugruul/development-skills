@@ -168,6 +168,24 @@ check "a declared command source fetches" "FETCHED ing-ops 1 new" "$out"
 check "it is sanitized as the system it reads" '"sanitized": true' "$(cat "$IS_ING"/tickets/ops/buffer/*.json)"
 is_leaks "a declared command source"
 
+echo "-- the gate keys on the source, not on the preset label"
+out="$(isx ingest new --repo "$IS_REPO" --source tickets --instance mm --preset plugin-ingest-jira --command "$IS_CMD" --gate "true" --lane ing-mm)"; rc=$?
+check "a built-in preset on another source is refused" "BAD PRESET plugin-ingest-jira" "$out"
+check_rc "it exits 2" 2 "$rc"
+out="$(isx ingest new --repo "$IS_REPO" --source clickup --instance mm --preset plugin-ingest-github-issues --command "$IS_CMD" --gate "true" --lane ing-mm)"; rc=$?
+check "a built-in preset on another built-in source is refused" "BAD PRESET plugin-ingest-github-issues" "$out"
+check_rc "that exits 2 too" 2 "$rc"
+printf '%s\n' "$(jq -c '.id = "86e222" | .qualified_id = "clickup:901:86e222"' <<<"$IS_ITEM")" >"$IS_FIX/items-mm.jsonl"
+isx ingest new --repo "$IS_REPO" --source tickets --instance mm --command "$IS_CMD" --gate "true" --lane ing-mm >/dev/null
+yq -i '.preset = "plugin-ingest-jira"' "$IS_ING/tickets/mm/lane.yaml"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-mm)"; rc=$?
+check "a lane file edited to a built-in preset is still gated by its source" "UNDECLARED SOURCE ing-mm" "$out"
+check_rc "the edited lane's fetch exits 6" 6 "$rc"
+out="$(istick --lane ing-mm)"
+check "the tick of the edited lane waits for the declaration" "WAIT ing-mm UNDECLARED SOURCE" "$out"
+check_eq "the edited lane buffers nothing" "0" "$(find "$IS_ING/tickets/mm/buffer" -name '*.json' | wc -l | tr -d ' ')"
+is_leaks "an edited preset"
+
 echo "-- a command source that reads a marked vendor"
 yq -i '.marks.vendors.helpdesk = {"tags": ["phi"], "match": {"hosts": ["helpdesk.example.com"]}}' "$IS_FILE"; is_confirm
 printf '%s\n' "$(jq -c '.id = "86e333" | .qualified_id = "helpdesk:86e333"' <<<"$IS_ITEM")" >"$IS_FIX/items-hd.jsonl"
