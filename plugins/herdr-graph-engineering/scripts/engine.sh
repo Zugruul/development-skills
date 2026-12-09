@@ -1377,14 +1377,14 @@ action_items() {
         pargs+=(--prompt "$kind: $title (action item of lane $n${tl:+, target lane $tl})")
     done < <(report_actions "$rep")
     # one lane for all agent items: fast when it can be queued, else the fast items go to the user
-    if [ "${#fast[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" fast "$rep" "$own" "${fast[@]}" ${inv[@]+"${inv[@]}"})"; then
+    if [ "${#fast[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" fast "$rep" "$own" ${fast[@]+"${fast[@]}"} ${inv[@]+"${inv[@]}"})"; then
         q=$((${#fast[@]} + ${#inv[@]})); pat=fast
     else
         for it in ${fast[@]+"${fast[@]}"}; do
             IFS=$'\t' read -r kind title _ <<<"$it"
             pargs+=(--prompt "$kind: $title (action item of lane $n)")
         done
-        if [ "${#inv[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" investigate "$rep" "$own" "${inv[@]}")"; then
+        if [ "${#inv[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" investigate "$rep" "$own" ${inv[@]+"${inv[@]}"})"; then
             q=${#inv[@]}; pat=investigate
         else
             for it in ${inv[@]+"${inv[@]}"}; do

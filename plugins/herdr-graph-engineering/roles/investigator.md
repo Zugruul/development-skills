@@ -32,7 +32,9 @@ End the report with a `## Action items` section that the engine reads. Write one
 - `title`: a few words, on one line. `why`: one sentence. Do not use ` | ` inside a field.
 - No action: write the one line `- none`.
 
-When the lane is DONE, the engine queues each `[agent]` item as a lane with this report as its brief (it starts at once under AFK, with a recorded decision). It adds the other items to the user's NEEDS YOU list as one entry for this lane. An item the user already answered is left out.
+Give the work as one lane by default: one task, one lane. When the lane is DONE, the engine queues ALL `[agent]` items as ONE lane, never one lane per item. Its brief names this report and lists the items in order (it starts at once under AFK, with a recorded decision). An `add-to-lane` item with a target lane goes to that lane through the user. The engine adds the other items to the user's NEEDS YOU list as one entry for this lane. An item the user already answered, or that the idea of an open or closed lane covers, is left out.
+
+When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add a `## Split suggestion` section after `## Action items`, one part per line: `- <part> | <why>`. It is only a suggestion: the engine puts it to the user as one NEEDS YOU entry with two options, "One lane (Recommended)" or "Split into N lanes: <parts>". Only the user decides. The engine never makes split lanes, also under AFK.
 
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
