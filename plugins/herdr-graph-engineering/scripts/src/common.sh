@@ -698,7 +698,7 @@ live_scripts() {
     t="$(readlink "$l" 2>/dev/null)"
     if [ "$t" != "$s" ] && { [ ! -f "$t/engine.sh" ] ||
         version_gt "$(jq -r '.version // ""' "$s/../.claude-plugin/plugin.json" 2>/dev/null)" "$(jq -r '.version // ""' "$t/../.claude-plugin/plugin.json" 2>/dev/null)"; }; then
-        mkdir -p "$d" 2>/dev/null && ln -sfn "$s" "$l" 2>/dev/null || { printf '%s\n' "$s"; return 0; }
+        if ! { mkdir -p "$d" 2>/dev/null && ln -sfn "$s" "$l" 2>/dev/null; }; then printf '%s\n' "$s"; return 0; fi
     fi
     printf '%s\n' "$l"
 }
