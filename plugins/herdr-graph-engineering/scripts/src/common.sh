@@ -686,6 +686,23 @@ copy_old() {
     [ "$(newest_scripts)" != "$HERE" ]
 }
 
+# live_scripts LANE-FOLDER [SCRIPTS]: the link <lane folder>/live-scripts to the newest copy's scripts
+# folder (SCRIPTS, else newest_scripts). It is made, or moved, when it names no copy or an older one
+# than SCRIPTS; one that names a newer copy stays. Prints the link, else (no link could be made) the
+# folder. A long-running agent's brief names it (a monitor: engine.sh start), and each tick moves it,
+# so its calls run the live copy after an update, never a versioned folder of the old one.
+live_scripts() {
+    local d="$1" s="${2:-}" l t
+    [ -n "$s" ] || s="$(newest_scripts)"
+    l="$d/live-scripts"
+    t="$(readlink "$l" 2>/dev/null)"
+    if [ "$t" != "$s" ] && { [ ! -f "$t/engine.sh" ] ||
+        version_gt "$(jq -r '.version // ""' "$s/../.claude-plugin/plugin.json" 2>/dev/null)" "$(jq -r '.version // ""' "$t/../.claude-plugin/plugin.json" 2>/dev/null)"; }; then
+        if ! { mkdir -p "$d" 2>/dev/null && ln -sfn "$s" "$l" 2>/dev/null; }; then printf '%s\n' "$s"; return 0; fi
+    fi
+    printf '%s\n' "$l"
+}
+
 # lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",
 # .owner // ""), in one jq, kept in LF_LANE, LF_STATE and LF_OWNER while the text is the same (call
 # it in the shell that reads them: a command substitution keeps nothing). The values are what

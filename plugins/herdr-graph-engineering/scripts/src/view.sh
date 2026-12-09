@@ -1165,6 +1165,12 @@ VIEW_SCRIPTS="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 monitor_source() {
     local r="$1" l="$2" s="$3" pf="$4" n d f hit=""
     if [ -n "$s" ] && [ "$s" != none ] && [ -f "$s" ]; then printf '%s' "$s"; return 0; fi
+    # a plugin file by its stable name (preset.sh render, session-monitor.sh): the file of the copy
+    # that runs, as the name of its lane gives it below
+    case "$s" in
+    plugin:herdr-graph-engineering/scripts/session-monitor.sh) l="monitor-session-" ;;
+    plugin:monitors-extended/presets/?*.yaml) l="${s##*/}" l="monitor-${l%.yaml}" ;;
+    esac
     case "$l" in
     monitor-session-* | session-monitor-*)
         [ ! -f "$VIEW_SCRIPTS/session-monitor.sh" ] || { printf '%s' "$VIEW_SCRIPTS/session-monitor.sh"; return 0; } ;;

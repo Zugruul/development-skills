@@ -428,8 +428,25 @@ do_run() {
     for v in kind title unit; do
         [ -z "$(jq -r ".$v" <<<"$s")" ] || push+=("--$v" "$(jq -r ".$v" <<<"$s")")
     done
+    # herdr checks out each update into a new copy folder beside this one (src/common.sh
+    # newest_scripts): at each wake a glob, with no process, reads which copies are there; when that
+    # set changed and this copy is old (copy_old), the feeder runs again from the live copy, with
+    # the same pid and arguments, so no old code runs past one wake
+    local croot="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" crel cpat="" cset="" cnow c
+    case "$HERE" in "$croot"/*/*/*) crel="${HERE#"$croot"/}" && cpat="$croot/${crel%%/*}" && crel="${crel#*/}" && crel="${crel#*/}" ;; esac
     tmp="$(mktemp "${TMPDIR:-/tmp}/feeder.XXXXXX")" || exit 1
     while :; do
+        if [ -n "$cpat" ]; then
+            cnow=""
+            for c in "$cpat"/*/"$crel"/engine.sh "$cpat"/*/"${crel%/scripts}"/.claude-plugin/plugin.json; do cnow="$cnow|$c"; done
+            if [ "$cnow" != "$cset" ]; then
+                cset="$cnow"
+                if copy_old; then
+                    rm -f "$tmp" "$tmp.push" "$tmp.timeout"
+                    exec bash "$(newest_scripts)/feeder.sh" run --monitor "$mon" --stream "$sid" --repo "$repo"
+                fi
+            fi
+        fi
         # the lane: read again only when its file changed
         m="$(graph_mtime "$dir/$mon.yaml")"
         if [ "$m" != "$lmt" ]; then

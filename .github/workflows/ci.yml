@@ -110,3 +110,13 @@ jobs:
           git config --global user.email ci@example.com
           git config --global user.name ci
           bash plugins/herdr-graph-engineering/tests/run-tests.sh lint lockid coalesce ticklock filehygiene detached loopowner bash32 lanetypes
+      - name: monitors-extended system metrics with bash 3.2 and the BSD tools
+        # the macOS reads of monitor-system-metrics on macOS output shapes, run by the macOS awk,
+        # sed and grep
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          [ -e "$RUNNER_TEMP/bash32/bash" ] || ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
+          export PATH="$RUNNER_TEMP/bash32:$PATH"
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          bash plugins/monitors-extended/tests/run-tests.sh system-metrics
