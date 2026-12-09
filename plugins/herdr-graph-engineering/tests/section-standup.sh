@@ -206,7 +206,7 @@ for r in implementer fast-implementer hotfix-implementer atomic-implementer; do
     check "$r: the In progress line" "standup progress" "$t"
     check_absent "$r: never the marker" "standup mark" "$t"
 done
-check "orchestrate: scope beside note --goal" "--type scope --by orchestrator" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate: scope beside note --goal" "standup add --type scope --by orchestrator" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "README: the standup skill" "/herdr-graph-engineering:standup" "$(cat "$PLUGIN/README.md")"
 check "README: OpenCode's name for it" "herdr-graph-engineering-standup" "$(cat "$PLUGIN/README.md")"
 check "panel README: tab 6 and its click" "lane.sh standup mark --lane L --id E" "$(cat "$PLUGIN/panel/README.md")"

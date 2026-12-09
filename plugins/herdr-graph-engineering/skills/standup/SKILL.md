@@ -45,3 +45,5 @@ This skill writes nothing: no entry, no In progress line and no shared marker. O
 | `done` | the engine | the lane's pull request merged |
 
 `In progress` is one pinned line, replaced in place (`lane.sh standup progress`).
+
+**For the orchestrator.** When what a lane's pull request covers changes, record it beside your `lane.sh note --goal`: `bash "../../scripts/lane.sh" standup add --repo <repository> --lane <lane> --type scope --by orchestrator --text "<what it now covers, in words>"`. A blocker's reason, in words, the same way with `--type blocker`. A change that answers review feedback is the lane agent's `review` entry, not scope. Write only what happened, in your words: never copy history, never summarise or rewrite an entry. The engine writes `started`, `in_review`, `done` and the blocker trigger itself; the shared marker is the user's.
