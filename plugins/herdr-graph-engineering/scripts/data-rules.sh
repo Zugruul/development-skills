@@ -1142,7 +1142,8 @@ cmd_new_lane() {
     {
         printf '# Task\n\nThe user typed this task through data-rules.sh new-lane.'
         [ "$DR_STATE" = none ] || printf ' It was sanitized before it was stored: typed placeholders such as [email], [phone] and [person] stand for personal data.'
-        printf '\n\n<<<\n%s>>>\n' "$san"
+        # one newline before >>> in every state: $(...) strips the last newline, the text of none keeps it
+        printf '\n\n<<<\n%s\n>>>\n' "${san%$'\n'}"
     } >"$tmp/brief.md"
     out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" ${gate:+--gate "$gate"} 2>&1)" \
         || die "NOT CREATED: $(head -1 <<<"$out")" 6
