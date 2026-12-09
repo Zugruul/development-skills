@@ -123,6 +123,15 @@ check "finding: the evidence is a pointer" "protected (baa): see reads/mon" "$st
 check "finding: the symptom keeps its words, with placeholders" "slo low for [email]" "$st"
 dm_leaks "after the finding"
 
+echo "-- scrub --json: keys and values, at every depth"
+out="$(printf '%s\n' '{"t":"bar","cats":{"jane.roewen@example.org":3,"Mrs. Jane Roewen":2},"label":"jane.roewen@example.org"}' '{"t":"pts","y":{"555-867-5309":1}}' '{"t":"kv","items":{"deep":{"Patient: Mrs. Jane Roewen":{"jane.roewen@example.org":"x"}}}}' | dm data-rules scrub --json)"
+check_absent "scrub --json: no raw email key" "jane.roewen" "$out"
+check_absent "scrub --json: no raw name key" "Roewen" "$out"
+check_absent "scrub --json: no raw phone key" "867-5309" "$out"
+check "scrub --json: a key becomes its placeholder" '"[email]"' "$out"
+check_eq "scrub --json: each line stays JSON" "3" "$(printf '%s\n' "$out" | jq -c . 2>/dev/null | grep -c .)"
+check_eq "scrub --json: two keys with one placeholder add their numbers" "3" "$(printf '%s\n' '{"t":"bar","cats":{"a@example.org":1,"b@example.org":2}}' | dm data-rules scrub --json | jq -r '.cats["[email]"]')"
+
 echo "-- a stream of a marked lane: protected (placeholders, locked) or released (numbers and labels only)"
 DM_S="$DM_DIR/streams/lanes/mon/s"
 out="$(printf 'owner jane.roewen@example.org slo 42\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream logs --kind log --format lines --title "Owner Mrs. Jane Roewen")"; rc=$?
@@ -132,6 +141,8 @@ check "protected: the title holds the placeholder" "[person]" "$(cat "$DM_S/logs
 check_eq "protected: the stream's class" "protected baa" "$(jq -r '"\(.class) \(.tags | join(","))"' "$DM_S/logs/class.json" 2>/dev/null)"
 printf '{"t":"table","cols":["owner"],"rows":[["jane.roewen@example.org"]]}\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream owners >/dev/null
 check "protected: a JSON record keeps its shape, its text through the placeholders" '"rows":[["[email]"]]' "$(tr -d ' ' <"$DM_S/owners/state.json")"
+printf '{"t":"bar","cats":{"jane.roewen@example.org":3}}\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream cats >/dev/null
+check_absent "protected: a bar category key is scrubbed in the stream files" "jane.roewen" "$(cat "$DM_S/cats/"* 2>/dev/null)"
 yq -i ".declared.releases[\"mon/slo\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\", \"target\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
 out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x" --value 42 --series slo --title slo)"; rc=$?
 check_rc "released: numbers with declared labels are written" 0 "$rc"
