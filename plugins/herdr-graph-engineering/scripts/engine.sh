@@ -2815,6 +2815,63 @@ brief_findings() {
     else printf 'Its findings name no file: read its output in the reports folder, fix every finding, then end as before.\n'; fi
 }
 
+# ---- data rules, phase 3: profiles at start (references/data-rules.md, "Agent profiles at start") ----
+# data_need SESSION TITLE TEXT REPO LANE: one NEEDS YOU item of that title, once
+data_need() {
+    session_json "$1" | jq -e --arg t "$2" 'any((.needs // [])[]; .title == $t)' >/dev/null 2>&1 && return 0
+    bash "$HERE/session.sh" add --session "$1" --list needs --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
+}
+# data_need_done SESSION LANE NODE: the node runs, so its data rules items are done ("No allowed
+# profile" and "Profile not verified" of that lane and node; the lane's other needs stay)
+data_need_done() {
+    local id
+    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" \
+        '(.needs // [])[] | select(.title == $a or .title == $b) | .id // empty' 2>/dev/null); do
+        bash "$HERE/session.sh" del --session "$1" --list needs --id "$id" >/dev/null 2>&1 || true
+    done
+}
+# verify_wait FILE PROFILE: waits for a started agent's own verify file (data-rules.sh verify --self) for
+# HERDR_GRAPH_VERIFY_WAIT seconds (30); prints what it found. 0 only for VERIFIED of PROFILE.
+verify_wait() {
+    local f="$1" p="$2" w="${HERDR_GRAPH_VERIFY_WAIT:-30}" res rp why
+    [ -f "$f" ] || bash "$HERE/wait.sh" --timeout "$w" --every 1 --file "$f" >/dev/null 2>&1
+    [ -f "$f" ] || { echo "no verify file within $w s (the agent's SessionStart hook did not run; Codex runs hooks only after the user trusts them)"; return 1; }
+    res="$(jq -r '.result // "UNKNOWN"' "$f" 2>/dev/null)" rp="$(jq -r '.profile // ""' "$f" 2>/dev/null)" why="$(jq -r '.reason // ""' "$f" 2>/dev/null)"
+    [ "$rp" = "$p" ] || { echo "the verify file is for profile ${rp:-none}, not $p"; return 1; }
+    echo "${res:-UNKNOWN}${why:+: $why}"
+    [ "$res" = VERIFIED ]
+}
+# data_sweep REPO LANE LANE-JSON: a lane with a mark (.data.tags) keeps only agents whose recorded,
+# verified profile covers it; each other owned agent is stopped (dispose.sh --data-rules, also a
+# working one) and the node it ran goes back to waiting: it starts again only on an allowed profile.
+# Skipped while a node is starting (its new agent is not verified yet) and for an agent that waits on
+# its folder trust dialog (it verifies once past it).
+data_sweep() {
+    local r="$1" n="$2" lj="$3" t e a p v why out nd
+    case "$lj" in *'"data"'*) ;; *) return 0 ;; esac
+    t="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
+    [ -n "$t" ] || return 0
+    jq -e 'any((.nodes // {})[]; .status == "starting")' >/dev/null 2>&1 <<<"$lj" && return 0
+    while IFS=$'\t' read -r e a p v; do
+        [ -n "$e" ] || continue
+        if [ -z "$p" ]; then why="it has no recorded profile"
+        elif ! bash "$HERE/data-rules.sh" check --profile "$p" --tags "$t" >/dev/null 2>&1; then why="its profile $p may not handle $t"
+        elif [ -z "$v" ]; then why="its profile $p was never verified"
+        else continue; fi
+        if out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --data-rules --entry "$e" 2>&1)"; then
+            for nd in $(jq -r --arg a "$a" '(.nodes // {}) | to_entries[] | select(.value.status == "running" and (.value.agent // "") == $a) | .key' <<<"$lj"); do
+                lane_sh node --repo "$r" --lane "$n" --node "$nd" --status waiting --note "data rules: its agent $a was stopped ($why); it starts again on an allowed profile" >/dev/null 2>&1
+            done
+            printf 'DID %s stopped %s: data rules: the lane is marked %s and %s\n' "$n" "$a" "$t" "$why"
+            MOVED=1
+        else
+            printf 'WAIT %s %s is not stopped yet (data rules: %s): %s; next: the next tick\n' "$n" "$a" "$why" "$(head -1 <<<"$out")"
+        fi
+    done < <(jq -r '[(.nodes // {})[] | .trust.agent // empty] as $tr | (.owned // [])[]
+        | select(.kind == "agent" and .status == "owned" and ((.name // "") | IN($tr[]) | not))
+        | [(.n | tostring), (.name // ""), (.profile // ""), (.verified_at // "")] | @tsv' <<<"$lj")
+}
+
 start_node() {
     local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err qb
     f="$(lane_file "$r" "$n")"
@@ -2871,13 +2928,23 @@ start_node() {
     kowner="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
     [ -z "$kowner" ] || kargs+=(--graph-session "$(lane_session "" "$kowner")")
     [ -z "$want" ] || kargs+=(--kind "$want")
+    # the lane's data mark: only a profile that may handle it (kind.sh --data, data-rules.sh pick)
+    local dtags
+    dtags="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
+    [ -z "$dtags" ] || kargs+=(--data "$dtags")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
     # a review is never by the implementer's kind while another kind is allowed: a definition's
     # kind_rule other, and every reviewing role whose retry goes to a node that ran
     if [ -n "$tgt" ] && { [ "$rule" = other ] || [[ "$role" == *review* ]]; }; then kargs+=(--not "$tgt"); fi
-    out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)" || { fail_start "kind.sh: $(head -1 <<<"$out")"; return 1; }
+    if ! out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)"; then
+        if grep -q "NO ALLOWED PROFILE" <<<"$out"; then
+            data_need "$(lane_session "" "$kowner")" "No allowed profile: $n $node" \
+                "Lane $n is marked $dtags. No agent profile on this computer may run its node $node: $(head -1 <<<"$out"). Allow a profile for $dtags (/herdr-graph-engineering:data-rules, in a terminal), then: engine.sh start --lane $n --node $node." "$r" "$n"
+        fi
+        fail_start "kind.sh: $(head -1 <<<"$out")"; return 1
+    fi
     kind="$(awk '$1 == "KIND" {print $2; exit}' <<<"$out")"
     args="$(sed -n 's/^ARGS //p' <<<"$out" | head -1)"
     [ -n "$kind" ] || { fail_start "no agent kind can run $role"; return 1; }
@@ -2891,6 +2958,17 @@ start_node() {
         lane_sh note --repo "$r" --lane "$n" --node "$node" --text "same-model review: $kind is also the implementer's kind and no other allowed kind is installed" >/dev/null 2>&1
     fi
     name="$(agent_name "$kind" "$n" "$node")"
+    # the profile (kind.sh PROFILE, ENV): its env and the session's profile go to herdr tab create --env;
+    # the started agent verifies the profile itself into its verify file (data-rules.sh verify --self)
+    local profile vfile="" tenv=() kv
+    profile="$(awk '$1 == "PROFILE" {print $2; exit}' <<<"$out")"
+    while IFS= read -r kv; do [ -z "$kv" ] || tenv+=(--env "$kv"); done < <(sed -n 's/^ENV //p' <<<"$out")
+    if [ -n "$profile" ]; then
+        vfile="$(lane_dir "$r")/protected/verify/$name.json"
+        tenv+=(--env "HERDR_GRAPH_PROFILE=$profile" --env "HERDR_GRAPH_VERIFY_FILE=$vfile")
+    fi
+    # the engine's rule file is the agent's: the guard and the verify check read the same one
+    tenv+=(--env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
@@ -2952,6 +3030,36 @@ start_node() {
             fi
         fi
     fi
+    # a marked lane reuses or adopts an agent only on a recorded profile that covers the mark and that
+    # its own check verified; any other is stopped (also a working one) and a fresh one starts
+    if [ -n "$mine" ] && [ -n "$dtags" ]; then
+        local oent oprof dwhy ost0 dres
+        IFS=$'\t' read -r oent oprof < <(read_json "$f" 2>/dev/null | jq -r --arg a "$name" --arg p "$mine" '[(.owned // [])[]
+            | select(.kind == "agent" and .name == $a and .status == "owned" and ((.pane // "") == "" or .pane == $p))][-1] // empty
+            | [(.n | tostring), (.profile // "")] | @tsv')
+        dwhy=""
+        if [ -z "$oprof" ]; then dwhy="it has no recorded profile"
+        elif ! bash "$HERE/data-rules.sh" check --profile "$oprof" --tags "$dtags" >/dev/null 2>&1; then dwhy="its profile $oprof may not handle $dtags"
+        else
+            ost0="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
+            case "$ost0" in idle | done)
+                # VERIFIED: recorded on its entry, so the sweep of the next tick keeps it
+                if dres="$(verify_wait "$(lane_dir "$r")/protected/verify/$name.json" "$oprof")"; then
+                    [ -z "$oent" ] || lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$oent" --verified >/dev/null
+                else dwhy="its profile $oprof is not verified ($dres)"; fi ;;
+            esac
+        fi
+        if [ -n "$dwhy" ]; then
+            if [ -n "$oent" ] && out="$(bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --data-rules --entry "$oent" 2>&1)"; then
+                printf 'DID %s disposed of %s (pane %s): data rules: the lane is marked %s and %s; a fresh one starts\n' "$n" "$name" "$mine" "$dtags" "$dwhy"
+                mine=""
+            else
+                release_claim "data rules: $name may not run this lane ($dwhy) and is not stopped yet"
+                printf 'WAIT %s %s (pane %s) may not run this lane (data rules: %s) and is not stopped yet: %s; next: the next tick\n' "$n" "$name" "$mine" "$dwhy" "$(head -1 <<<"${out:-no owned entry}")"
+                return 0
+            fi
+        fi
+    fi
     if [ -n "$mine" ]; then
         # a working or blocked one keeps its turn: the retry waits
         local ost
@@ -2971,7 +3079,11 @@ start_node() {
     else
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
-    if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus 2>&1)"; then
+    if [ -n "$vfile" ]; then
+        mkdir -p "${vfile%/*}" && chmod 700 "$(lane_dir "$r")/protected" "${vfile%/*}" 2>/dev/null
+        rm -f "$vfile"
+    fi
+    if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$node" --no-focus ${tenv[@]+"${tenv[@]}"} 2>&1)"; then
         lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         fail_start "herdr tab create: $(head -1 <<<"$out")"; return 1
     fi
@@ -2988,7 +3100,7 @@ start_node() {
             # the agent started but waits on its client's folder trust dialog: it stays the lane's,
             # the node keeps it and waits (not started), and the user gets one NEEDS YOU item with
             # the pane; the next start sends the brief once the agent is past the dialog
-            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" ${profile:+--profile "$profile"} >/dev/null
             # a standing answer covers the dialog (every node kind): answered here, no NEEDS YOU item
             local sess_t trtext
             sess_t="$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" trtext="$(trust_standing "$sess_t" "$r")"
@@ -3011,8 +3123,21 @@ start_node() {
         fi
         sleep 1
     done
-    lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" >/dev/null
+    lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --id "$name" --pane "$pane" ${profile:+--profile "$profile"} >/dev/null
     settle_half "$name" "$entry"
+    # a marked lane: the brief goes only after the agent's own check says VERIFIED for its profile;
+    # else the agent goes, the node waits (no other profile is tried) and the user gets one NEEDS YOU item
+    if [ -n "$dtags" ]; then
+        local vres
+        if vres="$(verify_wait "$vfile" "$profile")"; then
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$entry" --verified >/dev/null
+        else
+            bash "$HERE/dispose.sh" --repo "$r" --lane "$n" --data-rules --entry "$entry" >/dev/null 2>&1
+            data_need "$(lane_session "" "$kowner")" "Profile not verified: $n $node" \
+                "Lane $n is marked $dtags. Its agent $name started on profile $profile, and its own check said: $vres. The agent is gone and the node waits. Fix the profile's account or env (data-rules.sh status), then: engine.sh start --lane $n --node $node." "$r" "$n"
+            fail_start "data rules: agent $name did not verify profile $profile: $vres"; return 1
+        fi
+    fi
     fi
     # the brief: the role file's body, then the node's brief with its inputs filled (raw text); its
     # report path is the node's output, so its result file and a monitor's check log are read
@@ -3025,6 +3150,7 @@ start_node() {
     doneneed="$(jq -r --arg n "$node" '.nodes[$n].trust.need // ""' <<<"$lj")"
     [ -z "$run" ] || [ -z "$doneneed" ] || bash "$HERE/session.sh" del --session "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" \
         --list needs --id "$doneneed" >/dev/null 2>&1 || true
+    [ -z "$run" ] || data_need_done "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$n" "$node"
     brief="$(resolve roles "$role" "$r" 2>/dev/null | cut -f1)"
     # {base}: the branch the lane's pull request goes into (else its definition's, else origin's
     # default, else main); {scratch}: a folder of this run outside every checkout
@@ -3076,6 +3202,8 @@ start_ready() {
     local r="$1" f="$2" n lj line node type rest sess pid again=0 pane out gponly afkn iref
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
+    # a mark on the lane stops each agent whose profile does not cover it (data rules, phase 3)
+    case "$lj" in (*'"data"'*) data_sweep "$r" "$n" "$lj"; lj="$(read_json "$f" 2>/dev/null)" || return 0 ;; esac
     # a claim whose starter died is cleared (the stale rule of E.9)
     # (pid 0 or none names no process: kill -0 0 signals the whole group and always succeeds)
     # (a lane whose JSON holds no "starting" text has no starting node: no jq)

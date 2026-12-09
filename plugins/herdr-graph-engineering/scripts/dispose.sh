@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # dispose.sh -- release a lane's agents: the step from MERGED (or a finished report lane) to DONE.
-# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]
+# Usage: dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded | --data-rules] [--session S] [--entry N] [--force]
 #   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
 #            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
 #            request is verified merged (or a done report lane), never an adopted one; the release
@@ -12,6 +12,9 @@
 #            setting is on (on by default); never an adopted lane's, never a working or blocked one.
 #   --superseded  engine.sh start, with --entry: the finished agent of a node that starts again holds
 #            the name the new one needs; the same checks as --prune, without the setting.
+#   --data-rules  engine.sh, with --entry: an agent whose data rules profile does not cover the lane's
+#            mark, or that did not verify its profile (references/data-rules.md). No setting needed; a
+#            working or blocked agent is stopped too, also in an adopted lane: the data rules win.
 #   --entry N  release one owned agent entry (lane.sh own) in any lane state, closed included: the
 #            user's "release" answer to the old-resources question named it. Its busy check stays.
 #   --force  with --yes and --entry: engine.sh close --force (the user's explicit word to force-close
@@ -41,7 +44,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded] [--session S] [--entry N] [--force]"
+USAGE="dispose.sh --lane L [--repo DIR] [--yes | --close-on-merge | --prune | --superseded | --data-rules] [--session S] [--entry N] [--force]"
 repo="$(pwd)" lane="" yes=0 session="" entry="" com=0 prune="" force=0
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -51,6 +54,7 @@ while [ $# -gt 0 ]; do
         --close-on-merge) com=1; shift ;;
         --prune) prune=prune; shift ;;
         --superseded) prune=superseded; shift ;;
+        --data-rules) prune=data-rules force=1; shift ;;
         --force) force=1; shift ;;
         --entry) need_value "$1" $#; entry="$2"; shift 2 ;;
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -58,7 +62,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$lane" ] || usage "$USAGE"
-[ "$force" -eq 0 ] || { [ "$yes" -eq 1 ] && [ -n "$entry" ]; } || usage "$USAGE"
+[ "$force" -eq 0 ] || [ "$prune" = data-rules ] || { [ "$yes" -eq 1 ] && [ -n "$entry" ]; } || usage "$USAGE"
 [ -z "$prune" ] || { [ -n "$entry" ] && [ "$yes" -eq 0 ] && [ "$com" -eq 0 ]; } || usage "$USAGE"
 require_tools jq yq git herdr
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
@@ -77,7 +81,9 @@ session="$(lane_session "$session" "$(yq -r '.owner // ""' "$file")")"
 due="$(bash "$HERE/feedback.sh" due --lane "$lane" --session "$session" 2>/dev/null)" || due=""
 if [ "$yes" -eq 0 ]; then
     by=auto
-    if [ "$prune" = superseded ]; then
+    if [ "$prune" = data-rules ]; then
+        state="data rules: its profile may not handle the lane's mark, or it did not verify its profile"
+    elif [ "$prune" = superseded ]; then
         state="superseded: its node starts again"
     elif [ -n "$prune" ]; then
         state="$(prune_state "$session" "$repo" "$lane")"
@@ -92,7 +98,7 @@ if [ "$yes" -eq 0 ]; then
         case "$state" in "on "*) ;; *) die "NOT ALLOWED: auto-done is off for this lane ($state): ask the user, then pass --yes" 6 ;; esac
         state="auto-done $state"
     fi
-    [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
+    [ "$prune" = data-rules ] || [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
     [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane' >/dev/null ||
         die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
     [ -z "$due" ] || [ -n "$prune" ] || die "NOT DISPOSED: feedback due: $due" 6

@@ -36,6 +36,10 @@ The setup is a dialog in a terminal. The typed text goes straight to the script,
 
 A weakening change of confirmed rules (remove a mark, declare a source that reads `none`, a numbers release) also needs the typed line in a terminal: give the user the `mark ... --remove` or `declare ...` command to run there.
 
+## Mark a lane
+
+When the user says a lane's work holds protected data, mark the lane: `bash "../../scripts/lane.sh" mark --lane L --tags T --from "<the user's words>"` (`phi`, `pii`, `baa`). A mark is never removed while the lane is open. Each node of the lane then starts only on a profile that may handle the tags, and the engine stops an agent of the lane on any other profile. When no profile may, the node waits and the user sees `No allowed profile` under NEEDS YOU.
+
 ## A stricter change from this chat
 
 A change that only makes the rules stricter (a new mark, a declaration that reads a marked system; a name with no mark is refused with `NOT MARKED`) can run from this chat with the user's own words: `bash "../../scripts/data-rules.sh" mark --vendor NAME --tags T --words "<the user's words>"` or `declare --source L --reads NAME --cmd CMD --words "<the user's words>"`. The words are recorded `via: chat`.

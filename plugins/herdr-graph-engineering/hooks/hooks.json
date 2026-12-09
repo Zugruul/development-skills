@@ -1,5 +1,5 @@
 {
-    "description": "herdr-graph-engineering: the orchestrator is woken and survives a compaction, and lane agents report what they finished with. These hooks do nothing in a chat that is neither the orchestrator's nor a lane agent's pane, and lane hooks only observe: they never block, answer or approve. The one exception is the data rules guard (PreToolUse, data-rules.sh guard): in every session it denies a call to a marked vendor and a write to the rule file (references/data-rules.md).",
+    "description": "herdr-graph-engineering: the orchestrator is woken and survives a compaction, and lane agents report what they finished with. These hooks do nothing in a chat that is neither the orchestrator's nor a lane agent's pane, and lane hooks only observe: they never block, answer or approve. At session start a lane agent checks its own data rules profile (data-rules.sh verify --self) and writes only its verify file. The one exception is the data rules guard (PreToolUse, data-rules.sh guard): in every session it denies a call to a marked vendor and a write to the rule file (references/data-rules.md).",
     "hooks": {
         "PreCompact": [
             {
@@ -19,6 +19,16 @@
                         "type": "command",
                         "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/resume.sh\" --hook session-start",
                         "additionalContextLimit": 12000
+                    }
+                ]
+            },
+            {
+                "matcher": "startup|resume",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/data-rules.sh\" verify --self",
+                        "timeout": 60
                     }
                 ]
             }
