@@ -856,6 +856,7 @@ act() { # repo file
             out="$(bash "$HERE/step.sh" tick --repo "$r" --lane "$n" 2>/dev/null)"
             [ -z "$out" ] || { printf '%s\n' "$out"; MOVED=1; }
         fi
+        data_step "$r" "$f"
         nudge_stopped "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
@@ -886,6 +887,7 @@ act() { # repo file
         # an ingest lane runs no agent: ingest.sh tick does its step (fetch, claims, idle pick, moves)
         if [ "$(jq -r '.pattern // ""' <<<"$lj")" = ingest ]; then ingest_act "$r" "$n"; return 0; fi
         if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
+        data_step "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
         feeders_step "$r" "$n" "$lj"
@@ -1093,6 +1095,29 @@ auto_record() {
     lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
         printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
     return 0
+}
+
+# data_step REPO FILE: data requests (references/data-rules.md, "Data requests"). A running node whose
+# agent ended asking with a NEED DATA line (the view's drift question) becomes a data request
+# (data-rules.sh request: once per ask and run); then fetch.sh tick starts allowed fetches, hands
+# written results over and tells the requesting agents.
+data_step() {
+    local r="$1" f="$2" n lj node ask out
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    lane_fields "$lj"; n="$LF_LANE"
+    view_entry "$n" "{}"
+    case "$VE" in *'NEED DATA:'*)
+        while IFS=$'\x1f' read -r node ask; do
+            [ -n "$node" ] || continue
+            out="$(bash "$HERE/data-rules.sh" request --repo "$r" --lane "$n" --node "$node" --line "$ask" 2>&1)"
+            case "$out" in *"(already recorded)"*) ;; *) printf 'DID %s data request: %s\n' "$n" "$(head -1 <<<"$out")"; MOVED=1 ;; esac
+        done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.drift.kind // "") == "question")
+            | (.drift.ask // .drift.ref // "") as $a | select($a | test("^\\s*NEED DATA:")) | [.node, ($a | gsub("[\n\u001f]"; " "))] | join("\u001f")' <<<"$VE") ;;
+    esac
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    case "$lj" in *'"data_requests"'*) ;; *) return 0 ;; esac
+    out="$(bash "$HERE/fetch.sh" tick --repo "$r" --lane "$n" 2>&1)"
+    [ -z "$out" ] || { printf '%s\n' "$out" | sed "s/^/DID $n data: /"; MOVED=1; }
 }
 
 # post_check_do REPO LANE NODE REF LANE-JSON: the DO line for a poster's pass: post-check.sh with the
@@ -3088,8 +3113,9 @@ start_node() {
         vfile="$(lane_dir "$r")/protected/verify/$name.json"
         tenv+=(--env "HERDR_GRAPH_PROFILE=$profile" --env "HERDR_GRAPH_VERIFY_FILE=$vfile")
     fi
-    # the engine's rule file is the agent's: the guard and the verify check read the same one
-    tenv+=(--env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
+    # every lane agent carries the mark HERDR_GRAPH_LANE_AGENT (with or without a profile): the data guard
+    # denies it the decisions of the user (data requests); the engine's rule file is the agent's too
+    tenv+=(--env "HERDR_GRAPH_LANE_AGENT=1" --env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)
@@ -3906,23 +3932,34 @@ hold_release() {
 # the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
 # nothing unpushed (nothing beyond origin/<branch> or the recorded PR head), no other open lane records the path
 worktree_kept() { # repo lane-json path -> a reason, or nothing
-    local r="$1" lj="$2" wt="$3" head n other br seen
+    local r="$1" lj="$2" wt="$3" head n other br seen st
     [ -d "$wt" ] || return 0
-    [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the checkout has uncommitted changes"; return; }
+    # every read here runs with GIT_NO_LAZY_FETCH=1: in a partial clone a missing object fails at
+    # once instead of a fetch from the promisor remote, one object at a time, without a time limit
+    st="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" status --porcelain 2>&1)" || { echo "cannot read the checkout's status: $(head -1 <<<"$st")"; return; }
+    [ -z "$st" ] || { echo "the checkout has uncommitted changes"; return; }
     ignored_split "$wt"
     [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
-    # pushed: on the branch's remote ref (fetched now), or in the recorded PR head (a remote branch
-    # deleted after the merge); a squash merge leaves the branch's commits off the base
+    # pushed: on the branch's remote ref (fetched now, for at most HERDR_GRAPH_CLOSE_FETCH_LIMIT s), or
+    # in the recorded PR head (a remote branch deleted after the merge); a squash merge leaves the
+    # branch's commits off the base
     br="$(jq -r '.branch // ""' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")" seen=()
-    [ -z "$br" ] || git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" 2>/dev/null || true
-    [ -z "$br" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null || seen+=("refs/remotes/origin/$br")
-    [ -z "$head" ] || ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
+    [ -z "$br" ] || run_limit "${HERDR_GRAPH_CLOSE_FETCH_LIMIT:-30}" git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" </dev/null >/dev/null 2>&1 || true
+    [ -z "$br" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null 2>&1 || seen+=("refs/remotes/origin/$br")
+    [ -z "$head" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
     if [ "${#seen[@]}" -gt 0 ]; then
-        n="$(git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"})"
-    else
-        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>/dev/null || echo 0)"
+        n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"} 2>&1)"
+    elif ! n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>&1)"; then
+        # a branch or remote ref whose commit is not on disk (a partial clone): count against the
+        # refs whose commits are here
+        n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes |
+            awk -v x="refs/heads/$br" '$2 != x { print $1 }' |
+            GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file --batch-check='%(objecttype) %(objectname)' |
+            awk '$1 == "commit" { print "^" $2 }' |
+            GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count --stdin HEAD 2>&1)"
     fi
-    [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
+    case "$n" in '' | *[!0-9]*) echo "cannot count unpushed commits: $(head -1 <<<"$n")"; return ;; esac
+    [ "$n" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
     other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(path_base "$f" .yaml)" != "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" ] || continue
         P="$wt" yq -e '(.owned // [])[] | select(.path == strenv(P) and .status == "owned")' "$f" >/dev/null 2>&1 && path_base "$f" .yaml; done | head -1)"
     [ -z "$other" ] || echo "lane $other records the same checkout"

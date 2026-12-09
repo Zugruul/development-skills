@@ -21,7 +21,9 @@
 #               no-post also takes a post step itself (a poster that needs a reviewer: a lane's own review round).
 #       merge, lane-close, auto-record and agent-dispose are recorded only by merge.sh, engine.sh (close,
 #       and a finished RESULT it recorded on its evidence) and dispose.sh (--by), which check their own
-#       conditions; recorded whether or not AFK is on.
+#       conditions; recorded whether or not AFK is on. data-request is recorded only by data-rules.sh
+#       and fetch.sh (--by data-rules): each data request, the user's allow or deny (with their words),
+#       the fetch and the hand-off, ids only; it is an audit line, never a decision without the user.
 #   decide.sh list [--unseen] [--json]     the decisions
 #   decide.sh digest                       the unseen ones as a table, then what waits for the user
 #   decide.sh seen                         mark them shown
@@ -97,10 +99,11 @@ add)
         start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post | \
             withdraw-stale | advice | startup-answer | merge-main | dismiss-duplicate) need=1 ;;
         choice | replace-agent | rerun-gate | human-node) need=2 ;;
-        merge | lane-close | agent-dispose | auto-record)
+        merge | lane-close | agent-dispose | auto-record | data-request)
             want=merge
             [ "$class" != lane-close ] && [ "$class" != auto-record ] || want=engine
             [ "$class" != agent-dispose ] || want=dispose
+            [ "$class" != data-request ] || want=data-rules
             [ "$by" = "$want" ] || die "TIER 3: $class always waits for the user; only $want.sh does it, after its own checks" 6
             need=0 ;;
         *) die "TIER 3: $class always waits for the user, in every mode" 6 ;;

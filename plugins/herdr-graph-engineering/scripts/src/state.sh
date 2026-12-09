@@ -210,7 +210,9 @@ WHY_JQ='
         + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end);
     # what node $n waits for, in a few words
     def node_waits($n): . as $l | ($l.nodes[$n] // {}) as $s | ($s.status // "waiting") as $st
-        | if $st == "running" then "runs" elif $st == "blocked" then "blocked: waits for you"
+        | [($l.data_requests // [])[] | select(.node == $n and (.state // "" | IN("asked", "allowed", "starting", "fetching", "written")))] as $dr
+        | if ($dr | length) > 0 and ($st | IN("running", "blocked")) then "waits for data \($dr | map(.id) | join(", "))"
+          elif $st == "running" then "runs" elif $st == "blocked" then "blocked: waits for you"
           elif $st == "failed" then "failed: a retry or your answer"
           elif $st == "done" and ($s.result // "") == "changes" then "asked for changes: a retry"
           elif $st == "done" then "passed with \($s.result // "done"): the definition asks for a pass"

@@ -61,6 +61,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.116.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): data requests: protected data fetch on request, anonymized, allowed by the user (#896) (`9ce2916b`)
+
+### v0.115.1 — 2026-12-09
+
+- fix(herdr-graph-engineering): no lazy fetch hang when closing a lane in a partial clone (#897) (`7f629d87`)
+
+### v0.115.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): standup timeline, the standup tab and the standup skill (#899) (`0616607f`)
+
+### v0.114.6 — 2026-12-09
+
+- fix(herdr-graph-engineering): opencode profiles with environment credentials or any provider (#900) (`1047f6bb`)
+
 ### v0.114.5 — 2026-12-09
 
 - fix(herdr-graph-engineering): portable data tag check in kind.sh (#898) (`3eed0341`)

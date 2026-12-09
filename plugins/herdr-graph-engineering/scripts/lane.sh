@@ -228,7 +228,13 @@
 #                                                 removed while the lane is open). Prints MARKED <lane> <tags>.
 #                                                 engine.sh then stops each agent of the lane whose profile does
 #                                                 not cover the tags, and a node starts only on an allowed profile
-#   lane.sh settle --lane L                       engine.sh, on a verified merge: nodes not done (but those marked
+#   lane.sh data-request --lane L --request OBJ --text T [--from-state S]   one data request of the lane (data-rules.sh request,
+#                                                 allow, deny, fetch-write; fetch.sh): OBJ's fields merged into
+#                                                 .data_requests by its id (<lane>-dr<n>), with history line T.
+#                                                 Ids, names, states and checked request text only, never fetched data.
+#                                                 A question of kind data-request is answered only through
+#                                                 data-rules.sh allow|deny (never --by afk); its withdraw closes the request
+#   lane.sh settle --lane L                      engine.sh, on a verified merge: nodes not done (but those marked
 #                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
 #                                                 (the close question stays); records .settled, once per lane
@@ -310,7 +316,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -326,7 +332,7 @@ if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
 fi
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
-review="" urls="[]"
+review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
@@ -426,6 +432,8 @@ while [ $# -gt 0 ]; do
         --unconfirmed) unconfirmed=1; shift ;;
         --closed) closed=1; shift ;;
         --json) as_json=1; shift ;;
+        --request) need_value "$1" $#; djson="$2"; shift 2 ;;
+        --from-state) need_value "$1" $#; dfrom="$2"; shift 2 ;;
         --all) all=1; shift ;;
         *) usage "$USAGE" ;;
     esac
@@ -1257,15 +1265,15 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding | proposal | ingest-error) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, proposal, ingest-error, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, cleanup or merged-early" 2 ;; esac
     # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
     # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
     if [ "$kind" = finding ]; then
         [ -n "$source" ] || die "--kind finding needs --source (the finding id)" 2
         had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "finding" and .source == $s) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
-    elif [ "$kind" = proposal ] || [ "$kind" = ingest-error ]; then
-        [ -n "$source" ] || die "--kind $kind needs --source (the item id, or fetch)" 2
+    elif [ "$kind" = proposal ] || [ "$kind" = ingest-error ] || [ "$kind" = data-request ]; then
+        [ -n "$source" ] || die "--kind $kind needs --source (the item id, fetch, or the data request id)" 2
         had="$(read_json "$file" | jq -r --arg k "$kind" --arg s "$source" '[(.questions // [])[] | select(.kind == $k and .source == $s and .answer == null) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     fi
@@ -1345,6 +1353,14 @@ answer)
     # a marked lane's question never gets an AFK answer: it parks under NEEDS YOU for the user
     [ "$by" != afk ] || [ -z "$(lane_data_tags)" ] || die "PROTECTED LANE: lane $lane has a data mark; its questions wait for the user (no AFK answer)" 6
     pick_question
+    # a data request (data-rules.sh request) is decided only by the user, through data-rules.sh allow or
+    # deny: never an AFK answer (tier 3), never a plain answer that would start nothing
+    qkind="$(read_json "$file" | jq -r --arg i "$id" '[(.questions // [])[] | select((.id | tostring) == $i) | .kind // ""][0] // ""')"
+    if [ "$qkind" = data-request ]; then
+        [ "$by" != afk ] || die "TIER 3: a data request waits for the user; no AFK answer" 6
+        [ "${HERDR_GRAPH_DATA_DECIDE:-}" = 1 ] ||
+            die "DATA REQUEST: question $id is a data request; decide it with the user's words: data-rules.sh allow|deny --lane $lane --id <request id> --words \"<their words>\"" 6
+    fi
     settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
 withdraw)
     need_lane
@@ -1354,6 +1370,10 @@ withdraw)
         ! looks_secret "$reason" || die "SECRET: that looks like a token, key or password; it is never stored" 2
         pick_question
         settle_question "(withdrawn)" "question $id withdrawn: $reason" "$(jq -cn --arg r "$reason" '{withdrawn: true, withdrawn_reason: $r}')"
+        # a withdrawn data request is closed with it: nothing is fetched
+        wsrc="$(read_json "$file" | jq -r --arg i "$id" '[(.questions // [])[] | select((.id | tostring) == $i and .kind == "data-request") | .source][0] // ""')"
+        [ -z "$wsrc" ] || update '(.data_requests // []) |= map(if .id == $s and .state == "asked" then .state = "withdrawn" | .decided_at = $now else . end)' \
+            "data request $wsrc withdrawn with question $id" --arg s "$wsrc"
         exit 0
     fi
     case "$kind" in cleanup | merged-early | advice | stuck) ;; *) die "--kind must be cleanup, merged-early, advice or stuck" 2 ;; esac
@@ -1803,6 +1823,30 @@ own)
             --arg e "$entry" --arg t "$t" --argjson ids "$ids"
         printf 'ENTRY %s\n' "$entry"
     fi ;;
+data-request)
+    # one data request of the lane (data-rules.sh and fetch.sh): the fields of --request merged into
+    # .data_requests by id (ids, names, states and checked request text only, never fetched data),
+    # with one history line --text. A lane agent (the mark HERDR_GRAPH_LANE_AGENT, or a verify file)
+    # never writes it itself; data-rules.sh writes for it (fetch-write, request) with HERDR_GRAPH_DR_INTERNAL
+    if { [ -n "${HERDR_GRAPH_VERIFY_FILE:-}" ] || [ "${HERDR_GRAPH_LANE_AGENT:-}" = 1 ]; } && [ "${HERDR_GRAPH_DR_INTERNAL:-}" != 1 ]; then
+        printf 'LANE AGENT: a lane agent never writes a data request state: the user decides it, and the engine runs the fetch.\n'; exit 6
+    fi
+    need_lane
+    [ -n "$text" ] && [ -n "$djson" ] || usage "lane.sh data-request --lane L --request OBJ --text T"
+    jq -e 'type == "object" and ((.id // "") | type == "string" and test("^[a-z0-9][a-z0-9-]*-dr[0-9]+$"))' >/dev/null 2>&1 <<<"$djson" ||
+        die "--request must be an object with the request id (<lane>-dr<n>)" 2
+    # --from-state S: only while the request is in state S, checked under the lock (a claim: two
+    # starters of one fetch never both pass); else NOT IN STATE, exit 6, nothing written
+    lock "$repo"
+    if [ -n "$dfrom" ]; then
+        dcur="$(read_json "$file" | jq -r --arg i "$(jq -r .id <<<"$djson")" '[(.data_requests // [])[] | select(.id == $i) | .state // ""][0] // ""')"
+        [ "$dcur" = "$dfrom" ] || { unlock; printf 'NOT IN STATE %s: data request %s is %s\n' "$dfrom" "$(jq -r .id <<<"$djson")" "${dcur:-not recorded}"; exit 6; }
+    fi
+    update_locked '(.data_requests // []) as $r | ($j.id) as $id
+        | .data_requests = (if any($r[]; .id == $id) then $r | map(if .id == $id then . + $j else . end) else $r + [$j] end)' \
+        "$text" --argjson j "$djson"
+    unlock
+    printf 'DATA REQUEST %s %s\n' "$(jq -r .id <<<"$djson")" "$(read_json "$file" | jq -r --arg i "$(jq -r .id <<<"$djson")" '.data_requests[] | select(.id == $i) | .state // ""')" ;;
 mark)
     # the lane's data mark: add only (references/data-rules.md, "Agent profiles at start")
     need_lane
