@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# section-ingestsanitize.sh -- sourced by run-tests.sh; do not run standalone.
+# Data rules, phase 4: ingest marks and the intake sanitizer. For a marked source the adapter's output
+# goes through data-rules.sh sanitize in a pipe, before any file: the buffer, the proposal, the status,
+# the brief, the idea and every other file the ingest writes hold no raw value of the item. A refused
+# item keeps only its id, its tags and the refusal. A command source needs its declared.sources entry.
+# Retention of sanitized items, purge, and new-lane (task text from stdin, sanitized). With the rules
+# none the item passes unchanged. Invented data only.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+echo "== data rules: ingest marks and the intake sanitizer =="
+
+IS_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+IS_REPO="$IS_TMP/repo" IS_FIX="$IS_TMP/fix" IS_BIN="$IS_TMP/bin" IS_CFG="$IS_TMP/config" IS_STATE="$IS_TMP/state"
+IS_FILE="$IS_CFG/herdr-graph/data-rules.yaml"
+mkdir -p "$IS_FIX" "$IS_BIN" "$IS_CFG/herdr-graph" "$IS_STATE"
+git init -q -b main "$IS_REPO" && git -C "$IS_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+IS_DIR="$IS_REPO/.git/herdr-graph" IS_ING="$IS_REPO/.git/herdr-graph/ingest"
+for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$IS_BIN/$k"; chmod +x "$IS_BIN/$k"; done
+printf '{"agents": {}}' >"$IS_TMP/state.json"
+# the stub adapter: prints $IS_FIX/items-<instance>.jsonl, and the text of $IS_FIX/err-<instance> on
+# stderr; waits $IS_FIX/sleep-<instance> seconds; exits $IS_FIX/rc-<instance>
+cat >"$IS_FIX/adapter.sh" <<'EOF'
+#!/bin/sh
+d="$(dirname "$0")"
+cat "$d/items-$INGEST_INSTANCE.jsonl" 2>/dev/null
+[ ! -f "$d/err-$INGEST_INSTANCE" ] || cat "$d/err-$INGEST_INSTANCE" >&2
+[ ! -f "$d/sleep-$INGEST_INSTANCE" ] || sleep "$(cat "$d/sleep-$INGEST_INSTANCE")"
+exit "$(cat "$d/rc-$INGEST_INSTANCE" 2>/dev/null || echo 0)"
+EOF
+IS_CMD="sh $IS_FIX/adapter.sh"
+isx() { local s="$1"; shift; (cd "$IS_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE \
+    HOME="$IS_TMP" XDG_CONFIG_HOME="$IS_CFG" XDG_STATE_HOME="$IS_STATE" PATH="$FIX/stub-herdr:$IS_BIN:$PATH" HERDR_STUB_DIR="$IS_TMP" HERDR_STUB_KINDS="claude, codex" \
+    GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_ENV=1 HERDR_GRAPH_INGEST_MIN_REFILL=0 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
+istick() { (cd "$IS_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE HOME="$IS_TMP" XDG_CONFIG_HOME="$IS_CFG" XDG_STATE_HOME="$IS_STATE" \
+    PATH="$FIX/stub-herdr:$IS_BIN:$PATH" HERDR_STUB_DIR="$IS_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_IN_TICK=1 HERDR_GRAPH_INGEST_MIN_REFILL=0 \
+    bash "$PLUGIN/scripts/ingest.sh" tick --repo "$IS_REPO" "$@" 2>&1); }
+is_confirm() {
+    local h
+    h="$(yq -o=json '.' "$IS_FILE" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T09:12:44Z", "via": "terminal", "words": "test", "hash": strenv(H)}' "$IS_FILE"
+    chmod 600 "$IS_FILE"
+}
+is_rules() { # protected: clickup is marked baa
+    cat >"$IS_FILE" <<'EOF'
+version: 1
+answer: protected
+orchestrator: blind
+profiles:
+  claude-enterprise:
+    kind: claude
+    env: {CLAUDE_CONFIG_DIR: "~/.claude-enterprise"}
+    verify: {check: claude-auth, org_id: org-ent}
+    may_handle: [phi, pii, baa]
+marks:
+  sources:
+    clickup: [baa]
+EOF
+    is_confirm
+}
+# is_leaks LABEL: no raw value in any file under the scratch folder but the fixtures
+IS_RAW=("Jane" "Roewen" "jane.roewen@example.org" "201-7788" "44719023" "xerodermia" "Diagnosis" "jdoe@example.org")
+is_leaks() {
+    local v hits
+    for v in "${IS_RAW[@]}"; do
+        hits="$(grep -rIl -i -F -- "$v" "$IS_TMP" --exclude-dir=fix 2>/dev/null | sed "s|^$IS_TMP/||" | tr '\n' ' ')"
+        check_eq "$1: no file holds $v" "" "$hits"
+    done
+}
+
+IS_ITEM='{"id":"86c1x2","qualified_id":"clickup:901:86c1x2","title":"Intake form fails for Mrs. Jane Roewen","url":"https://app.clickup.com/t/86c1x2","body":"Patient: Jane Roewen, email jane.roewen@example.org, phone (555) 201-7788, record 44719023. The Portal Service returns 500 when saving.","priority":2,"labels":["intake","bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open","custom_fields":[{"name":"Diagnosis","value":"Chronic xerodermia"},{"name":"Client name","value":"Jane Roewen"}],"creator":{"username":"jdoe","email":"jdoe@example.org"}}'
+IS_REFUSED='{"id":"86c9z9","qualified_id":"clickup:901:86c9z9","title":"Follow up on the chronic Xerodermia case","body":"See the record.","priority":1,"labels":["intake"],"updated_at":"2026-12-01T00:00:00Z","state":"open","custom_fields":[{"name":"Diagnosis","value":"Chronic xerodermia"}]}'
+
+echo "-- protected: a ClickUp item is sanitized before the buffer"
+is_rules
+printf '%s\n%s\n' "$IS_ITEM" "$IS_REFUSED" >"$IS_FIX/items-team.jsonl"
+out="$(isx ingest new --repo "$IS_REPO" --source clickup --instance team --scope "list 901" --command "$IS_CMD" --gate "true" --lane ing-team)"
+check "protected: the ingest lane is made" "INGEST ing-team clickup/team" "$out"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-team)"
+check "protected: the fetch buffers both items" "FETCHED ing-team 2 new" "$out"
+b="$(cat "$IS_ING"/clickup/team/buffer/*.json)"
+check "the buffer keeps the id" '"id": "clickup:901:86c1x2"' "$b"
+check "the buffer keeps the priority" '"priority": 2' "$b"
+check "the buffer keeps the labels" '"intake"' "$b"
+check "the buffer item is marked sanitized" '"sanitized": true' "$b"
+check "the buffer holds the placeholders" "[email]" "$b"
+check_absent "no file name holds the client name" "roewen" "$(ls "$IS_ING"/clickup/team/buffer/)"
+is_leaks "after the fetch"
+
+echo "-- the refused item: id, tags and the refusal only"
+rf="$(cat "$IS_ING"/clickup/team/buffer/*86c9z9*.json)"
+check "refused: its title is the refusal" '"title": "[refused by sanitizer]"' "$rf"
+check "refused: it is marked refused" '"refused": true' "$rf"
+check "refused: its tags stay" '"intake"' "$rf"
+check_absent "refused: none of its text" "Follow up" "$rf"
+check "items lists the refusal" "clickup:901:86c9z9	[refused by sanitizer]" "$(isx ingest items --repo "$IS_REPO" --lane ing-team)"
+out="$(isx ingest start --repo "$IS_REPO" --lane ing-team --item clickup:901:86c9z9)"; rc=$?
+check "refused: start refuses it" "REFUSED" "$out"
+check_rc "refused: start exits 6" 6 "$rc"
+
+echo "-- the proposal, the status and the fed lane"
+out="$(istick --lane ing-team)"
+check "the tick proposes the sanitized item, never the refused one" "DID ing-team proposed clickup:901:86c1x2" "$out"
+check "proposal.json holds the sanitized title" "Intake form fails for [person]" "$(cat "$IS_ING/clickup/team/proposal.json")"
+is_leaks "after the proposal"
+out="$(isx ingest start --repo "$IS_REPO" --lane ing-team)"
+check "the user's start queues a lane" "STARTED ing-team" "$out"
+fed="$(printf '%s' "$out" | sed -n 's/^STARTED ing-team \([^ ]*\) for.*/\1/p')"
+check_eq "the fed lane's idea is the source, the id and the sanitized title" "clickup 86c1x2: Intake form fails for [person]" "$(yq -r '.idea' "$IS_DIR/$fed.yaml")"
+brief="$(cat "$IS_ING/clickup/team/briefs/$fed.md")"
+check "the brief holds the sanitized body" "Patient: [person]" "$brief"
+check "the brief says the item was sanitized" "sanitized before it was stored" "$brief"
+check_absent "the fed lane has no data mark: any agent may work on it" "phi" "$(yq -o=json '.data // {}' "$IS_DIR/$fed.yaml")"
+is_leaks "after the start"
+
+echo "-- no raw value at rest while a fetch runs, and in a failed fetch"
+printf '3\n' >"$IS_FIX/sleep-team"
+printf '%s\n' "$(jq -c '.id = "86d000" | .qualified_id = "clickup:901:86d000"' <<<"$IS_ITEM")" >"$IS_FIX/items-team.jsonl"
+isx ingest set --repo "$IS_REPO" --lane ing-team --key poll-every --value 90s >/dev/null
+jq '.last_try = "2020-01-01T00:00:00Z"' "$IS_ING/clickup/team/status.json" >"$IS_TMP/s.json" && mv "$IS_TMP/s.json" "$IS_ING/clickup/team/status.json"
+out="$(HERDR_GRAPH_INGEST_FETCH_WAIT=0 HERDR_GRAPH_INGEST_NO_PICK=1 istick --lane ing-team)"
+check "the tick leaves the fetch running" "WAIT ing-team fetching" "$out"
+sleep 1
+is_leaks "while the fetch runs"
+rm -f "$IS_FIX/sleep-team"
+printf 'cannot read task for jane.roewen@example.org\n' >"$IS_FIX/err-team"; printf '1\n' >"$IS_FIX/rc-team"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-team)"
+check "a failed fetch is reported" "FETCH FAILED ing-team" "$out"
+check_absent "the error holds no raw value" "jane.roewen" "$out"
+is_leaks "after a failed fetch"
+rm -f "$IS_FIX/err-team" "$IS_FIX/rc-team"
+
+echo "-- retention: a sanitized item leaves after 7 days, its summary keeps the id and the outcome"
+m="$IS_ING/clickup/team/archive/2026-11"; mkdir -p "$m"
+printf '{"id":"clickup:901:old1","title":"Old sanitized task","sanitized":true,"stage":"archived","outcome":"done","archived_at":"%s"}\n' "$(utc_at $(($(date +%s) - 864000)))" >"$m/20200101t000000z-old1-old.json"
+out="$(HERDR_GRAPH_INGEST_NO_PICK=1 istick --lane ing-team)"
+check_eq "retention: the old sanitized item file is gone" "0" "$(find "$IS_ING/clickup/team/archive" -name '*old1*' | wc -l | tr -d ' ')"
+idx="$(cat "$IS_ING/clickup/team/archive/index.jsonl" 2>/dev/null)"
+check "retention: its summary keeps the id" "clickup:901:old1" "$idx"
+check "retention: and the outcome" '"outcome":"done"' "$idx"
+check_absent "retention: never the title" "Old sanitized task" "$idx"
+
+echo "-- purge"
+out="$(isx data-rules purge --repo "$IS_REPO" --lane ing-team)"; rc=$?
+check "purge waits while the lane runs" "PURGE WAITS" "$out"
+check_rc "purge of a running lane exits 6" 6 "$rc"
+lane_closed_file "$IS_REPO" "$fed"
+isx ingest stop --repo "$IS_REPO" --lane ing-team >/dev/null
+out="$(isx data-rules purge --repo "$IS_REPO" --lane ing-team)"; rc=$?
+check "purge of a stopped lane" "PURGED ing-team" "$out"
+check_rc "purge exits 0" 0 "$rc"
+check_eq "purge: no item file is left" "0" "$(find "$IS_ING/clickup/team/buffer" "$IS_ING/clickup/team/consumed" "$IS_ING/clickup/team/archive" "$IS_ING/clickup/team/briefs" -type f -name '*.json' -o -type f -name '*.md' 2>/dev/null | wc -l | tr -d ' ')"
+check "purge: the ids stay known, so they never come back" "clickup:901:86c1x2" "$(cat "$IS_ING/clickup/team/archive/seen.jsonl")"
+check_absent "purge: the summaries keep no title" "title" "$(cat "$IS_ING/clickup/team/archive/index.jsonl" "$IS_ING/clickup/team/archive/seen.jsonl" 2>/dev/null)"
+
+echo "-- a command source needs its declaration"
+printf '%s\n' "$IS_ITEM" >"$IS_FIX/items-ops.jsonl"
+out="$(isx ingest new --repo "$IS_REPO" --source tickets --instance ops --command "$IS_CMD" --gate "true" --lane ing-ops)"
+check "a command source lane is made" "INGEST ing-ops tickets/ops" "$out"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-ops)"; rc=$?
+check "an undeclared command source is refused" "UNDECLARED SOURCE ing-ops" "$out"
+check_rc "it exits 6" 6 "$rc"
+out="$(istick --lane ing-ops)"
+check "the tick waits for the declaration" "WAIT ing-ops UNDECLARED SOURCE" "$out"
+check_eq "nothing is buffered" "0" "$(find "$IS_ING/tickets/ops/buffer" -name '*.json' | wc -l | tr -d ' ')"
+isx data-rules declare --source ing-ops --reads clickup --cmd "$IS_CMD" --words "it reads clickup" >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-ops)"
+check "a declared command source fetches" "FETCHED ing-ops 1 new" "$out"
+check "it is sanitized as the system it reads" '"sanitized": true' "$(cat "$IS_ING"/tickets/ops/buffer/*.json)"
+is_leaks "a declared command source"
+
+echo "-- new-lane: the task text from stdin, sanitized"
+out="$(printf 'Fix the export for Mrs. Jane Roewen\nShe wrote from jane.roewen@example.org, record 44719023.\n' | isx data-rules new-lane --repo "$IS_REPO" --lane fix-export --pattern pair --gate "true")"; rc=$?
+check_rc "new-lane exits 0" 0 "$rc"
+check "new-lane makes the lane" "NEW LANE fix-export" "$out"
+check_eq "new-lane: the idea is the sanitized first line" "Fix the export for [person]" "$(yq -r '.idea' "$IS_DIR/fix-export.yaml")"
+is_leaks "after new-lane"
+
+echo "-- rules none: the item passes unchanged"
+data_rules_none "$IS_CFG"
+printf '%s\n' "$IS_ITEM" >"$IS_FIX/items-plain.jsonl"
+isx ingest new --repo "$IS_REPO" --source clickup --instance plain --command "$IS_CMD" --gate "true" --lane ing-plain >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-plain)"
+check "none: the fetch buffers the item" "FETCHED ing-plain 1 new" "$out"
+b="$(cat "$IS_ING"/clickup/plain/buffer/*.json)"
+check_eq "none: the title is unchanged" "Intake form fails for Mrs. Jane Roewen" "$(jq -r .title <<<"$b")"
+check_eq "none: the body is unchanged" "$(jq -r .body <<<"$IS_ITEM")" "$(jq -r .body <<<"$b")"
+check_eq "none: the item is not marked sanitized" "null" "$(jq -r .sanitized <<<"$b")"
+out="$(printf 'Fix it for Mrs. Jane Roewen\n' | isx data-rules new-lane --repo "$IS_REPO" --lane fix-plain --pattern pair --gate "true")"
+check_eq "none: new-lane keeps the text" "Fix it for Mrs. Jane Roewen" "$(yq -r '.idea' "$IS_DIR/fix-plain.yaml")"
+
+rm -rf "${IS_TMP:?}"
