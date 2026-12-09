@@ -254,6 +254,8 @@
 #                                                 trigger) of a lane made before the timeline, from what its file
 #                                                 records (history, questions, PR facts) and the facts cache: each at
 #                                                 its event time, by engine, backfilled: true, once per source event.
+#                                                 No started for a lane still queued; each text one short line,
+#                                                 no local path (src/standup.sh su_short).
 #                                                 Never main, review, scope or In progress; a lane with a shared marker
 #                                                 is SKIPPED (its ids never move). Prints BACKFILLED L N TYPES or
 #                                                 BACKFILL NOTHING L
