@@ -45,6 +45,15 @@ Run the commands of your brief exactly as written. They only read the lane file.
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
+## Standup
+
+The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write what happened; never copy history, never summarise or rewrite another entry.
+- `main`, once, with your first commit: the core approach of the original scope, one line. `standup add --type main --node {node} --text "<the approach>"`.
+- `review`, after you fix a human reviewer's feedback or requested changes: what you changed, naming the reviewer. `standup add --type review --node {node} --reviewer <their login> --text "<what changed>"`. A bot or agent reviewer (a review bot, a review node of this lane) is not a human reviewer: then no review entry.
+- `blocker`, when you stop on something: the reason in words (`--type blocker`). The engine already records that the node is blocked.
+- In progress: one line, replaced in place, when what you work on changes: `standup progress --text "<one line>"`.
+A change that answers review feedback is `review`; a change to what the pull request covers is scope, which the orchestrator records. The shared marker is the user's: never touch it.
+
 ## Tools and sources
 The repository, its tests and its documentation. Run the repository's own checks before you finish.
 

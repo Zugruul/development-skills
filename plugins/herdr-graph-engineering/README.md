@@ -42,6 +42,10 @@ The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode
 
 Use `--global`. A lane agent works in a new worktree, and a project install does not reach it.
 
+### The standup skill's name
+
+Your machine may already have a user-level skill called `standup`. Claude Code and Codex name this plugin's skill `herdr-graph-engineering:standup`, so both work side by side. OpenCode knows a skill by its bare name: `install-skills.sh` links this one as `standup` when that name is free in the client's skills folder, and as `herdr-graph-engineering-standup` (a pointer to the same file) when a `standup` folder is already there. A `standup` skill in another folder that OpenCode also reads (`.claude/skills`, `.agents/skills`) is not renamed: if two show up, call this one by its plugin name. Every client prints the same timeline: the skill runs `lane.sh standup show`.
+
 ### Herdr
 
 The plugin folder is also a Herdr plugin: events, the push that wakes the orchestrator, and the panel. Install it for every client. It installs and updates apart from the client plugin.
@@ -125,6 +129,8 @@ Left: the orchestrator chat. Middle: the graph panel, with the lanes by group an
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
+- **Standup tab (6)**: a lane's standup timeline. `In progress` is pinned on top, then every entry oldest first: its type (`started`, `main`, `scope`, `review`, `blocker`, `in_review`, `done`), time and text, and the human reviewer of a review. The tab's badge counts the entries you have not shared yet. A click on an entry's `[ ]` marks it and every older entry shared (`[x]`); a click on an `[x]` moves the marker back one entry. Only this click sets the marker. The CLI panel has it; the GUI front end does not exist yet.
+
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
 
 ## How a lane ends
@@ -159,6 +165,8 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | See an ingest lane's buffer, or start, skip, stop or close | `bash scripts/ingest.sh status\|items\|start\|skip\|stop\|close --lane <lane>`, or `/herdr-graph-engineering:ingest` |
 | Set up this computer's data rules (PHI, PII, BAA), in a terminal | `/herdr-graph-engineering:data-rules`, or `bash scripts/data-rules.sh setup` in a terminal ([Data rules](references/data-rules.md)) |
 | See this computer's data rules and the agent profiles found on it | `bash scripts/data-rules.sh status`, `bash scripts/data-rules.sh profiles --detect` |
+| What to say at standup: per lane, what is new since your last share, and In progress | `/herdr-graph-engineering:standup [lane]`, or `bash scripts/lane.sh standup show [--lane <lane>] [--unshared]` (read-only) |
+| Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 

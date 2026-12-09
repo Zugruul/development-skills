@@ -32,6 +32,15 @@ Read `git diff <base>...HEAD` once and answer each line of this checklist in `{o
 5. The commit message follows the repository's format.
 A line you cannot answer yes: fix it and commit again, once. Still not yes: say so in the checklist and end with `question`.
 
+## Standup
+
+The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write what happened; never copy history, never summarise or rewrite another entry.
+- `main`, once, with your first commit: the core approach of the original scope, one line. `standup add --type main --node {node} --text "<the approach>"`.
+- `review`, after you fix a human reviewer's feedback or requested changes: what you changed, naming the reviewer. `standup add --type review --node {node} --reviewer <their login> --text "<what changed>"`. A bot or agent reviewer (a review bot, a review node of this lane) is not a human reviewer: then no review entry.
+- `blocker`, when you stop on something: the reason in words (`--type blocker`). The engine already records that the node is blocked.
+- In progress: one line, replaced in place, when what you work on changes: `standup progress --text "<one line>"`.
+A change that answers review feedback is `review`; a change to what the pull request covers is scope, which the orchestrator records. The shared marker is the user's: never touch it.
+
 ## Tools and sources
 The repository and its tests. Nothing else unless the brief needs it.
 
