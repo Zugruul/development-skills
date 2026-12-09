@@ -63,6 +63,7 @@ Rules of a lane entry:
 - `orchestrators`, `closed_keep` and `gh` are the same on every entry of the folder.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
+- `data_requests` lists the lane's data requests ([`data-rules.md`](data-rules.md), "Data requests"): `id`, `node`, `source` and `state` only, never what, why or fetched data. A node with an open request (`asked`, `allowed`, `starting`, `fetching`, `written`) shows `waits for data <id>` in `next_step.waits_for`. The data-request question itself is in `questions` (kind `data-request`) and so under NEEDS YOU.
 - `prs` and `flow.post` come from the GitHub facts cache. A front end never calls `gh`. To get new facts, it runs `ghfacts.sh request`.
 
 **A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention`, `prs` and `gh`. A front end shows the error.
