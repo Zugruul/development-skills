@@ -123,4 +123,57 @@ check "finding: the evidence is a pointer" "protected (baa): see reads/mon" "$st
 check "finding: the symptom keeps its words, with placeholders" "slo low for [email]" "$st"
 dm_leaks "after the finding"
 
+echo "-- a stream of a marked lane: protected (placeholders, locked) or released (numbers and labels only)"
+DM_S="$DM_DIR/streams/lanes/mon/s"
+out="$(printf 'owner jane.roewen@example.org slo 42\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream logs --kind log --format lines --title "Owner Mrs. Jane Roewen")"; rc=$?
+check_rc "protected: the push is written" 0 "$rc"
+check "protected: the log line holds the placeholder" "[email]" "$(cat "$DM_S/logs/active.jsonl")"
+check "protected: the title holds the placeholder" "[person]" "$(cat "$DM_S/logs/meta.json")"
+check_eq "protected: the stream's class" "protected baa" "$(jq -r '"\(.class) \(.tags | join(","))"' "$DM_S/logs/class.json" 2>/dev/null)"
+printf '{"t":"table","cols":["owner"],"rows":[["jane.roewen@example.org"]]}\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream owners >/dev/null
+check "protected: a JSON record keeps its shape, its text through the placeholders" '"rows":[["[email]"]]' "$(tr -d ' ' <"$DM_S/owners/state.json")"
+yq -i ".declared.releases[\"mon/slo\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\", \"target\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
+out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x" --value 42 --series slo --title slo)"; rc=$?
+check_rc "released: numbers with declared labels are written" 0 "$rc"
+check_eq "released: the stream's class" "released baa" "$(jq -r '"\(.class) \(.tags | join(","))"' "$DM_S/slo/class.json" 2>/dev/null)"
+out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x" --value 42 --series owner)"; rc=$?
+check "released: a series name outside the labels is refused" "PROTECTED TEXT" "$out"
+check_rc "released: that push exits 6" 6 "$rc"
+out="$(printf '{"t":"log","msg":"slo 42"}\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x")"; rc=$?
+check "released: a text record is refused" "PROTECTED TEXT" "$out"
+check_rc "released: the text push exits 6" 6 "$rc"
+out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x" --value 42 --series slo --title "slo of Mrs. Roewen")"; rc=$?
+check_rc "released: a title outside the labels is refused" 6 "$rc"
+out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo2 --from-read "cmd: datadog-ci other" --value 7)"
+check_eq "released: a read that is not the declared one gives a protected stream" "protected" "$(jq -r .class "$DM_S/slo2/class.json" 2>/dev/null)"
+
+echo "-- a feeder marks its lane before its read, and pushes through the release"
+dm lane new --repo "$DM_REPO" --lane mon2 --pattern monitor --idea "feed the slo" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null
+yq -i ".declared.releases[\"mon2/slo\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
+mkdir -p "$DM_DIR/reports"
+cat >"$DM_DIR/reports/mon2-probes.yaml" <<'YAML'
+probes: []
+feeders:
+  - stream: slo
+    read: "cmd: datadog-ci slo get x"
+    parse: "regex:slo ([0-9]+)"
+    as: value
+    series: slo
+    title: slo
+    every: 30
+YAML
+out="$(dm feeder start --repo "$DM_REPO" --monitor mon2 --no-wait)"
+check "feeder: it starts" "STARTED slo" "$out"
+check_eq "feeder: the lane is marked at the start" "baa" "$(yq -r '.data.tags | join(",")' "$DM_DIR/mon2.yaml")"
+for _ in $(seq 1 50); do [ -s "$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" ] && break; sleep 0.2; done
+check_eq "feeder: its stream is released" "released" "$(jq -r .class "$DM_DIR/streams/lanes/mon2/s/slo/class.json" 2>/dev/null)"
+check "feeder: the point is written" '"y":42' "$(tr -d ' ' <"$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" 2>/dev/null)"
+dm feeder stop --repo "$DM_REPO" --monitor mon2 >/dev/null
+dm_leaks "after the streams"
+
+echo "-- an unmarked lane: no class"
+dm lane new --repo "$DM_REPO" --lane mon3 --pattern monitor --idea "plain" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null
+dm monitor push --repo "$DM_REPO" --monitor mon3 --stream load --value 3 >/dev/null
+check_eq "unmarked: no class file" "no" "$([ -f "$DM_DIR/streams/lanes/mon3/s/load/class.json" ] && echo yes || echo no)"
+
 rm -rf "${DM_TMP:?}"
