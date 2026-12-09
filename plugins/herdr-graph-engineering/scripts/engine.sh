@@ -146,8 +146,9 @@
 #       error ends only that step) for at most HERDR_GRAPH_LANE_BUDGET seconds (45, and never past the tick budget); past it the step
 #       and what it started are stopped, DO <lane> look says why, and the next lanes go on. On DONE, the lines of
 #       the investigator (or task-reporter) report's "## Action items" section are handled once (lane.sh set --key
-#       actions): an [agent] item becomes a queued lane, the others one grouped session need per lane
-#       (--group, --lane, --ref the report); view.json counts the open ones (action_items) and a DONE
+#       actions): all [agent] items become ONE queued lane (never one lane per item), the others one grouped
+#       session need per lane (--group, --lane, --ref the report); a "## Split suggestion" is one more need
+#       with two options (one lane, or the split), never split lanes, also under AFK; view.json counts the open ones (action_items) and a DONE
 #       lane's attention says "N action items open".
 #       A monitor lane (patterns/monitor.yaml) is watching while it works: no stuck timer, no ping, no
 #       stuck question. Once every target met its until (monitor.sh until), its agent gets one prompt for
@@ -1279,36 +1280,64 @@ report_actions() {
             | [$who, $pat, $i[0], $i[1], ($i[2] // ""), ($i[3] // "" | if . == "-" then "" else . end)] | @tsv'
 }
 
+# report_split REPORT: the "## Split suggestion" section of a report (roles/investigator.md), one
+# part per line "- PART | WHY", as PART TAB WHY. Empty when the report suggests no split.
+report_split() {
+    awk '/^## Split suggestion[[:space:]]*$/ { on = 1; next } on && /^#+ / { on = 0 } on && /^[-*] / { print }' "$1" 2>/dev/null |
+        sed 's/^[-*][[:space:]]*//' |
+        jq -Rr 'gsub("[\t\r]"; " ") | split(" | ") | map(gsub("^\\s+|\\s+$"; ""))
+            | select(.[0] != "" and (.[0] | ascii_downcase) != "none") | [.[0], (.[1:] | join(" | "))] | @tsv'
+}
+
 # action_covered SESSION REPO TITLE: 0 when the user already answered the item or a later decision
 # covers it: its title (case ignored) is in a standing answer, a recorded decision, an open need or
-# the idea of a lane of the repository. Such an item is not created.
+# the idea of a lane of the repository, open or closed (a merged lane did the work). Such an item is
+# not created.
 action_covered() {
-    local t f
+    local t f d
     t="$(tr '[:upper:]' '[:lower:]' <<<"$3")"
     session_json "$1" | jq -e --arg t "$t" '[(.standing // [])[].text, (.decisions // [])[].what, ((.needs // [])[] | (.text // ""), (.prompts // [])[])]
         | any(strings | ascii_downcase | contains($t))' >/dev/null 2>&1 && return 0
-    for f in "$(lane_dir "$2")"/*.yaml; do
+    d="$(lane_dir "$2")"
+    for f in "$d"/*.yaml "$d"/closed/*.yaml; do
         [ -f "$f" ] || continue
         [ "$(yq -r '.idea // ""' "$f" 2>/dev/null | tr '[:upper:]' '[:lower:]')" != "$t" ] || return 0
     done
     return 1
 }
 
-# queue_action REPO LANE SESSION PATTERN TITLE REPORT INDEX OWNER: an agent item becomes a queued
-# lane (the report as its brief), never a NEEDS YOU item. It is queued --after user; under AFK with
-# queued ideas in its scope and a standing worktree approval (a standing answer that names
+# queue_action REPO LANE SESSION PATTERN REPORT OWNER ITEM...: the agent items of one report become
+# ONE queued lane "<lane>-work", never one lane per item (one task, one lane). ITEM is
+# "KIND TAB TITLE TAB WHY". Its brief (<lane dir>/briefs/<new lane>-items.md) names the report and
+# lists the items in order: the lane does them all and finishes the task, with one pull request by
+# default (several in sequence when the work is too big for one). It is queued --after user; under
+# AFK with queued ideas in its scope and a standing worktree approval (a standing answer that names
 # worktrees) the start is recorded first (decide.sh add --tier 1 --class start-queued), then the
 # lane may start (after now). Prints the new lane; 1 when no lane could be queued.
 queue_action() {
-    local r="$1" n="$2" sess="$3" pat="$4" title="$5" rep="$6" i="$7" own="$8" nl br
-    nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-item$i"
+    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" nl br bf it k j=0 title why
+    shift 6
+    k=$#
+    nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-work"
     br="chore/$nl"; [ "$pat" != fast ] || br="fix/$nl"
-    lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "$title" --branch "$br" --queued --after user \
-        --brief "$rep" ${own:+--owner "$own"} >/dev/null 2>&1 || return 1
+    bf="$(lane_dir "$r")/briefs/$nl-items.md"
+    mkdir -p "${bf%/*}" || return 1
+    {
+        printf '# The action items of lane %s\n\n' "$n"
+        printf 'One lane does all these items, in order, and finishes the task. One branch with one pull request is the default; when the work is too big for one pull request, open several in sequence, one by one. Do not split the work into other lanes: a split is only a suggestion to the user.\n\n'
+        printf 'Report: %s\n\nItems, in order:\n' "$rep"
+        for it in "$@"; do
+            j=$((j + 1))
+            IFS=$'\t' read -r _ title why <<<"$it"
+            printf '%s. %s%s\n' "$j" "$title" "${why:+: $why}"
+        done
+    } >"$bf" || return 1
+    lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
+        --brief "$bf" ${own:+--owner "$own"} >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
     if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
         bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
-            --what "start lane $nl ($pat) for the action item of lane $n: $title" \
-            --why "an agent action item (report $rep): work a lane does without a user decision" \
+            --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \
+            --why "agent action items (report $rep): work a lane does without a user decision" \
             --reversible yes --undo "force-close-lane $nl" >/dev/null 2>&1; then
         lane_sh set --repo "$r" --lane "$nl" --key after --value now >/dev/null 2>&1
         printf '%s now\n' "$nl"
@@ -1318,14 +1347,18 @@ queue_action() {
 }
 
 # action_items REPO FILE SESSION: once, on DONE, the action items of the lane's investigator (or task-reporter) report
-# (report_actions). An item the user already answered, or that a decision covers, is skipped
-# (action_covered). An agent item is queued as a lane (queue_action). The user items are one need
-# of the lane's session, never more (session.sh add --list needs --group --lane L --ref REPORT):
-# "N action items from lane L", the report once, one short prompt per item to send. lane.sh set
-# --key actions records how many were handled, so a later tick adds none again.
+# (report_actions). An item the user already answered, or that a decision or a lane covers, is
+# skipped (action_covered). The agent items (an add-to-lane item with a target lane excepted) are ONE
+# queued lane (queue_action): pattern fast when an [agent:fast] item is among them and a fast lane
+# can be queued, else the fast items are user items and the others an investigate lane. The user
+# items are one need of the lane's session, never more (session.sh add --list needs --group --lane L
+# --ref REPORT): "N action items from lane L", the report once, one short prompt per item to send.
+# A "## Split suggestion" of two parts or more is one more need with two options, one lane
+# (recommended) or the split; the engine never makes split lanes, also under AFK: only the user
+# decides. lane.sh set --key actions records how many were handled, so a later tick adds none again.
 action_items() {
-    local r="$1" f="$2" sess="$3" lj n rep own k=0 q=0 i=0 who pat kind title why tl out
-    local pargs=()
+    local r="$1" f="$2" sess="$3" lj n rep own k=0 q=0 who pat kind title why tl out it c=0 parts="" whys="" part pwhy
+    local pargs=() inv=() fast=()
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
     lane_fields "$lj"; n="$LF_LANE"
@@ -1341,17 +1374,33 @@ action_items() {
             title="$(printf '%s' "$title" | bash "$HERE/data-rules.sh" scrub)" why="$(printf '%s' "$why" | bash "$HERE/data-rules.sh" scrub)"
             [ -n "$title" ] || continue
         fi
-        i=$((i + 1))
         if action_covered "$sess" "$r" "$title"; then
             printf 'DID %s action item skipped: already answered or decided: %s\n' "$n" "$title"; continue
         fi
-        if [ "$who" = agent ] && out="$(queue_action "$r" "$n" "$sess" "$pat" "$title" "$rep" "$i" "$own")"; then
-            q=$((q + 1))
-            printf 'DID %s action item queued as lane %s (%s, after %s): %s\n' "$n" "${out% *}" "$pat" "${out##* }" "$title"
+        if [ "$who" = agent ] && { [ "$kind" != add-to-lane ] || [ -z "$tl" ]; }; then
+            if [ "$pat" = fast ]; then fast+=("$kind"$'\t'"$title"$'\t'"$why"); else inv+=("$kind"$'\t'"$title"$'\t'"$why"); fi
             continue
         fi
         pargs+=(--prompt "$kind: $title (action item of lane $n${tl:+, target lane $tl})")
     done < <(report_actions "$rep")
+    # one lane for all agent items: fast when it can be queued, else the fast items go to the user
+    if [ "${#fast[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" fast "$rep" "$own" ${fast[@]+"${fast[@]}"} ${inv[@]+"${inv[@]}"})"; then
+        q=$((${#fast[@]} + ${#inv[@]})); pat=fast
+    else
+        for it in ${fast[@]+"${fast[@]}"}; do
+            IFS=$'\t' read -r kind title _ <<<"$it"
+            pargs+=(--prompt "$kind: $title (action item of lane $n)")
+        done
+        if [ "${#inv[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" investigate "$rep" "$own" ${inv[@]+"${inv[@]}"})"; then
+            q=${#inv[@]}; pat=investigate
+        else
+            for it in ${inv[@]+"${inv[@]}"}; do
+                IFS=$'\t' read -r kind title _ <<<"$it"
+                pargs+=(--prompt "$kind: $title (action item of lane $n)")
+            done
+        fi
+    fi
+    [ "$q" -eq 0 ] || printf 'DID %s %s action item%s queued as lane %s (%s, after %s)\n' "$n" "$q" "$([ "$q" -eq 1 ] || echo s)" "${out% *}" "$pat" "${out##* }"
     k=$((${#pargs[@]} / 2))
     if [ "$k" -gt 0 ]; then
         bash "$HERE/session.sh" add --session "$sess" --list needs --group \
@@ -1359,8 +1408,25 @@ action_items() {
             --text "Action items of lane $n: send one to act on it, or dismiss them. Report: $rep" \
             --lane "$n" --repo "$r" --ref "$rep" ${pargs[@]+"${pargs[@]}"} >/dev/null 2>&1 || k=0
     fi
-    lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + q))" >/dev/null 2>&1
     [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU as one entry\n' "$n" "$k"
+    # a split is a suggestion to the user, never a decision of the engine (also under AFK)
+    while IFS=$'\t' read -r part pwhy; do
+        [ -n "$part" ] || continue
+        if [ -n "$mtags" ]; then
+            part="$(printf '%s' "$part" | bash "$HERE/data-rules.sh" scrub)" pwhy="$(printf '%s' "$pwhy" | bash "$HERE/data-rules.sh" scrub)"
+        fi
+        c=$((c + 1)); parts="${parts:+$parts; }$part"; whys="${whys:+$whys; }$part${pwhy:+ ($pwhy)}"
+    done < <(report_split "$rep")
+    if [ "$c" -ge 2 ] && bash "$HERE/session.sh" add --session "$sess" --list needs \
+        --title "Split suggestion from lane $n" \
+        --text "The report of lane $n suggests $c lanes: $whys. One lane is the default; split lanes are made only after your yes. Report: $rep" \
+        --lane "$n" --repo "$r" --ref "$rep" \
+        --prompt "One lane (Recommended): keep the follow-up of lane $n in one lane" \
+        --prompt "Split into $c lanes: $parts" >/dev/null 2>&1; then
+        k=$((k + 1))
+        printf 'DID %s split suggestion (%s lanes) added to NEEDS YOU; no split lanes made\n' "$n" "$c"
+    fi
+    lane_sh set --repo "$r" --lane "$n" --key actions --value "$((k + q))" >/dev/null 2>&1
 }
 
 # close_question LANE-JSON: the close question, TL;DR first (references/running.md, "Question
