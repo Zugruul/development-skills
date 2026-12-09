@@ -8,6 +8,7 @@ An ingest lane is a persistent lane, like a monitor lane. It keeps a buffer of u
 - It never ends or closes by itself, also with auto-close on. The user stops it (`ingest.sh stop`) and closes it (`engine.sh close`).
 - Writeback upstream (comments, labels) is off and not built. Each source needs the user's permission first.
 - Until the data rules of this computer are set, no ingest lane is made, fetches or starts an item: `DATA RULES NOT SET`, and the tick waits ([Data rules](data-rules.md#the-block-before-setup)).
+- On a computer that handles protected data, each item of a marked source is sanitized before it enters the buffer (section "Sanitized items"). With the rules `none`, items pass as they are.
 
 ## Start one
 
@@ -96,9 +97,26 @@ Print every open item that matches the query. An item in the buffer that a fetch
 
 The `monitors-extended` plugin renders this command for GitHub (`gh`), Jira and ClickUp: `preset.sh ingest-render NAME --scope S [--query Q]`, with the arguments of `ingest.sh new` in its `new` array. `plugin-ingest-command` takes the command as written. The skill `ingest` (`skills/ingest/SKILL.md`) walks the user through a start.
 
+### Sanitized items
+
+The fetch pipes the adapter's stdout through `data-rules.sh sanitize --source <source>/<instance>` and its stderr through `data-rules.sh sanitize --text`, before the `out` and `err` files of the fetch folder. So the raw item is never written raw to any file: not to the fetch folder, the buffer, the item files, `proposal.json`, `status.json`, the briefs, the questions, the ideas, the lane files or the logs. It stays in a pipe only. The rules are in [Data rules](data-rules.md#the-intake-sanitizer): the allow-list, the placeholders (`[email]`, `[phone]`, `[person]`, ...), the refusal and the limit.
+
+| State of the data rules | What the fetch keeps |
+| --- | --- |
+| `none` | the adapter's lines as they are: ingest works as before |
+| `protected`, a marked source (or a command source declared to read a marked system) | the sanitized items, each with `sanitized: true` |
+| `protected`, a source with no mark | the adapter's lines as they are |
+
+- **The fed lane.** Its idea is `<source> <id>: <sanitized title>`, its lane name a slug of the sanitized title, and its brief holds the sanitized text with one more line: the item was sanitized before it was stored; work from this text; do not fetch the raw item. The fed lane gets no data mark: any agent can work on it.
+- **A refused item.** An item whose sanitized form still holds a value of a dropped field stays in the buffer with its id, its tags and the title `[refused by sanitizer]` (`refused: true`). The idle pick never proposes or starts it; `ingest.sh start --item ID` refuses it (`REFUSED`, exit 6). Skip it (`ingest.sh skip`) and read it at the source.
+- **A command source.** On a computer whose rules hold any mark, a lane of preset `plugin-ingest-command` fetches only with its entry `declared.sources.<lane>` in the confirmed rules: else `UNDECLARED SOURCE`, exit 6, and the tick waits (`WAIT L UNDECLARED SOURCE ...`).
+- **A failed sanitizer.** When the sanitizer fails, the fetch fails ("the sanitizer failed"), and nothing of that fetch is kept.
+- **Retention.** An archived sanitized item keeps its file 7 days at the most; its summary keeps the id and the outcome only.
+- **Purge.** `ingest.sh purge --lane L` (also `data-rules.sh purge --repo DIR --lane L`) removes the stored items of a stopped lane; the ids stay in `archive/seen.jsonl`. It waits while the lane runs or a lane it fed is open (`PURGE WAITS`, exit 6). `ingest.sh close` prints a `PURGE:` line when the lane keeps sanitized items.
+
 ### The item shape
 
-Every item file holds `id`, `title`, `url`, `body`, `priority`, `labels`, `source`, `updated_at`, then what the lane adds: `stage`, `fetched_at`, and later `parent`, `refreshed_at`, `consumed_at`, `lane`, `pr`, `outcome`, `done_at`, `archived_at`, `reason`.
+Every item file holds `id`, `title`, `url`, `body`, `priority`, `labels`, `source`, `updated_at`, then what the lane adds: `stage`, `fetched_at`, and later `parent`, `refreshed_at`, `consumed_at`, `lane`, `pr`, `outcome`, `done_at`, `archived_at`, `reason`. A sanitized item also has `sanitized: true`, and a refused one `refused: true`.
 
 ## Settings
 
@@ -151,6 +169,7 @@ Starting an item queues a regular lane: `lane.sh new --queued --after slot --bra
 | `ingest.sh fetch --lane L` | Fetches now. |
 | `ingest.sh stop --lane L` | Moves the lane to DONE, withdraws its open proposal and its fetch-error question, stops a running fetch, and releases the claims of its buffered items. Its files stay. |
 | `ingest.sh close --lane L --yes` | The user's close (the panel's x, after a yes): stops an open lane, then `engine.sh close`. Its files stay. |
+| `ingest.sh purge --lane L` | Removes the stored items of a stopped lane (buffer, consumed, archive, briefs, the proposal). The ids stay in `archive/seen.jsonl`, so an item never comes back. It waits while the lane runs or a lane it fed is open (`PURGE WAITS`, exit 6). |
 | `ingest.sh status --lane L [--json]`, `items --lane L [--stage S]`, `list` | Read only. |
 
 Answering the proposal question works the same: `lane.sh answer --lane L --id N --text start`, or `--text "skip: why"`. The first word of the answer decides, case ignored: `start`, `yes`, `y`, `ok` or `go` starts the item; `skip` or `no` skips it, with the rest as the reason. Any other answer keeps the item in the buffer: the tick records a `proposal-unclear` event and asks again ("answer start, or skip: why"). A withdrawn proposal (the panel's x) is a skip. Under AFK a proposal is never answered by the orchestrator: it waits for the user.
