@@ -22,7 +22,7 @@ chmod +x "$X_BIN/free" "$X_BIN/uptime"
 # the tools the monitor-system-metrics reads need, found only here (HERDR_PRESET_TOOL_PATH), and the
 # files of its temperature glob (HERDR_PRESET_ROOT)
 mkdir -p "$X_TMP/tools" "$X_TMP/root/sys/class/thermal/thermal_zone0"
-for k in sensors vm_stat pmset powershell.exe journalctl log; do printf '#!/bin/sh\necho 1\n' >"$X_TMP/tools/$k"; chmod +x "$X_TMP/tools/$k"; done
+for k in sensors vm_stat pmset powershell.exe journalctl log nvidia-smi nvidia-smi.exe smartctl sysctl; do printf '#!/bin/sh\necho 1\n' >"$X_TMP/tools/$k"; chmod +x "$X_TMP/tools/$k"; done
 printf 'acpitz\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/type"
 printf '42000\n' >"$X_TMP/root/sys/class/thermal/thermal_zone0/temp"
 X_ENV=(env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK HOME="$X_TMP/home" XDG_CONFIG_HOME="$X_TMP/config"
