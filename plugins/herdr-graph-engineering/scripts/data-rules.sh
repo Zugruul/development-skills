@@ -96,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD] | request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR] | allow|deny --lane L --id ID --words W [--repo DIR] | allow-fetch --lane L --source S [--words W]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -374,6 +374,10 @@ else
       elif has("keep") and ((.keep | type) != "array" or any(.keep[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))
         then "sources.\($n).keep is a list of field names (letters, digits and . _ -)"
       else empty end) end),
+  ((.fetch_allow // {}) | if type != "object" then "fetch_allow is a map of lanes" else
+    (to_entries[] | .key as $l | .value |
+      if type != "object" then "fetch_allow.\($l) is a map of sources"
+      else (to_entries[] | select((.value | type) != "object" or ((.value.words // null) | type) != "string") | "fetch_allow.\($l).\(.key) needs the words of the user") end) end),
   ((.declared // {}) | if type != "object" then "declared is a map" else
     (to_entries[] | select((.key | IN("sources", "probes", "releases")) | not) | "declared.\(.key) is not sources, probes or releases"),
     (to_entries[] | select(.value != null and (.value | type) != "object") | "declared.\(.key) is a map") end)
@@ -2262,7 +2266,254 @@ cmd_needs() {
         --prompt "/herdr-graph-engineering:data-rules" >/dev/null 2>&1 || true
 }
 
+# ---- data requests (references/data-rules.md, "Data requests") ----
+# A lane whose profile may not read a marked source asks for the data. The request is one NEEDS YOU
+# question of kind data-request; only the user decides it (allow, deny). On allow a fetcher agent on an
+# allowed profile fetches, anonymizes (fetch-write) and the orchestrator hands the inbox file over
+# (fetch.sh). The lane file records each request (.data_requests): ids, names, states and the checked
+# request text, never fetched data. What the requesting agent is told waits in .tell until fetch.sh
+# deliver sends it.
+
+DR_REQ_ID_RE='^[a-z0-9][a-z0-9-]*-dr[0-9]+$'
+
+dr_trim() { local s="$1"; s="${s#"${s%%[![:space:]]*}"}"; printf '%s' "${s%"${s##*[![:space:]]}"}"; }
+
+# dr_req_lane REPO LANE: sets DR_LFILE and DR_LJ (the lane file and its JSON); exit 6 when there is none
+dr_req_lane() {
+    DR_LFILE="$(lane_file "$1" "$2" 2>/dev/null)" || die "NO LANE: $2" 6
+    [ -f "$DR_LFILE" ] || die "NO LANE: $2 (no lane file)" 6
+    DR_LJ="$(read_json "$DR_LFILE")" || die "could not read lane $2" 1
+}
+
+# dr_req_write REPO LANE JSON TEXT: the request's fields into the lane file (lane.sh data-request)
+dr_req_write() {
+    bash "$HERE/lane.sh" data-request --repo "$1" --lane "$2" --request "$3" --text "$4" >/dev/null ||
+        die "the data request could not be recorded in lane $2" 1
+}
+
+# dr_req_audit REPO LANE NODE WHAT: one decide.sh record of class data-request, ids only
+dr_req_audit() {
+    local owner
+    owner="$(jq -r '.owner // ""' <<<"$DR_LJ" 2>/dev/null)"
+    bash "$HERE/decide.sh" add --class data-request --by data-rules --repo "$1" --lane "$2" ${3:+--node "$3"} \
+        --session "$(lane_session "" "$owner")" --what "$4" --why "data rules: data request" --reversible no \
+        --undo "none: an audit line" >/dev/null 2>&1 || true
+}
+
+# dr_req_tags SOURCE -> the tags of a source or vendor in force, as JSON (dr_load first)
+dr_req_tags() { dr_mark_tags "$1" --vendor-too; }
+
+# dr_fetch_profile TAGS-CSV -> "<profile> <kind>" of the first allowed profile (claude, codex, opencode), or nothing
+dr_fetch_profile() {
+    local k out
+    for k in claude codex opencode; do
+        out="$(bash "$HERE/data-rules.sh" pick --kind "$k" --tags "$1" 2>/dev/null)" || continue
+        out="$(awk '$1 == "PROFILE" {print $2; exit}' <<<"$out")"
+        [ -z "$out" ] || { printf '%s %s\n' "$out" "$k"; return 0; }
+    done
+    return 1
+}
+
+# dr_req_rules SOURCE -> the anonymizer rules that apply, one line (dr_load first)
+dr_req_rules() {
+    local keep
+    keep="$(jq -rn --argjson d "$DR_DOC" --arg n "$1" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB"' keepfor($d; $n; "") | join(", ")')"
+    printf 'the intake sanitizer (data-rules.sh sanitize): allow-list %s; typed placeholders in the free text; an item that still holds a dropped value is refused' "$keep"
+}
+
+# request --lane L [--node N] (--source S --what W --why Y | --line "NEED DATA: S | W | Y") [--repo DIR]
+cmd_request() {
+    local repo="" lane="" node="" src="" what="" why="" line="" lj tags tw run key prev id n prof pkind rules text q scan owner
+    repo="$(pwd)"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --node) need_value "$1" $#; node="$2"; shift 2 ;;
+            --source) need_value "$1" $#; src="$2"; shift 2 ;;
+            --what) need_value "$1" $#; what="$2"; shift 2 ;;
+            --why) need_value "$1" $#; why="$2"; shift 2 ;;
+            --line) need_value "$1" $#; line="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE (request needs --lane)"
+    if [ -n "$line" ]; then
+        line="$(dr_trim "${line#*NEED DATA:}")"
+        case "$line" in *' | '*' | '*) ;; *) usage "$USAGE (the line is NEED DATA: <source or vendor> | <what> | <why>)" ;; esac
+        src="$(dr_trim "${line%% | *}")" line="${line#* | }"
+        what="$(dr_trim "${line%% | *}")" why="$(dr_trim "${line#* | }")"
+    fi
+    [ -n "$src" ] && [ -n "$what" ] && [ -n "$why" ] || usage "$USAGE (request needs --source, --what and --why, or --line)"
+    [[ "$src" =~ $DR_NAME_RE ]] || usage "$USAGE (the source '$src' is not a source or vendor name: lower-case letters, digits and . _ - /)"
+    repo="$(repo_or_home "$repo")"
+    dr_req_lane "$repo" "$lane"; lj="$DR_LJ"
+    [ -z "$node" ] || jq -e --arg n "$node" '(.graph // {}) | has($n)' >/dev/null <<<"$lj" || die "NO NODE: $node in lane $lane" 6
+    run="$(jq -r --arg n "$node" '.nodes[$n].run // ""' <<<"$lj")"
+    key="$(printf '%s|%s|%s|%s|%s' "$node" "$run" "$src" "$what" "$why" | dr_sha)"
+    # the same ask of the same run is the same request (the engine reads it again on each tick)
+    prev="$(jq -r --arg k "$key" '[(.data_requests // [])[] | select(.key == $k)][0] // empty | "\(.id) \(.state)"' <<<"$lj")"
+    if [ -n "$prev" ]; then printf 'DATA REQUEST %s %s (already recorded)\n' "${prev% *}" "${prev#* }"; return 0; fi
+    n="$(jq -r '((.data_requests // []) | length) + 1' <<<"$lj")"
+    id="$lane-dr$n"
+    dr_load
+    case "$DR_STATE" in
+        missing | unconfirmed)
+            printf 'NOT CONFIRMED: Set the data rules first (state %s: %s). Run: /herdr-graph-engineering:data-rules. Nothing is asked.\n' "$DR_STATE" "$DR_REASON"
+            exit 3 ;;
+    esac
+    # the request text holds no protected value: the same scan as a question or a commit of a marked lane
+    if scan="$(printf '%s\n%s\n%s\n' "$src" "$what" "$why" | dr_leak_scan)" && ! looks_secret "$what $why"; then :; else
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg n "$node" --arg r "$run" --arg s "$src" --arg k "$key" --arg at "$(now)" \
+            '{id: $id, node: $n, run: $r, source: $s, key: $k, state: "refused", reason: "protected text", at: $at,
+              tell: "Your data request was refused: its text holds a protected value. Name the source, ids and fields only, never client data, then ask again."}')" \
+            "data request $id refused: its text holds a protected value"
+        dr_req_audit "$repo" "$lane" "$node" "data request $id refused: protected text"
+        printf 'PROTECTED TEXT: data request %s holds a protected value (%s); name ids and fields only. Nothing is asked.\n' "$id" \
+            "$(awk '{sub(/^PROTECTED TEXT line [0-9]*: /, ""); printf "%s%s", (NR > 1 ? ", " : ""), $0}' <<<"${scan:-a key}")"
+        exit 6
+    fi
+    tags="$(dr_req_tags "$src")" tw="$(jq -r 'join(",")' <<<"$tags")"
+    if [ "$DR_STATE" = none ] || [ "$tags" = "[]" ]; then
+        local why_direct="rules none: read the source directly"
+        [ "$DR_STATE" = none ] || why_direct="$src has no mark: read the source directly"
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg n "$node" --arg r "$run" --arg s "$src" --arg w "$what" --arg y "$why" --arg k "$key" --arg at "$(now)" --arg t "$why_direct" \
+            '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, state: "direct", at: $at, tell: "Data request \($id): \($t)."}')" \
+            "data request $id ($src): $why_direct"
+        dr_req_audit "$repo" "$lane" "$node" "data request $id: $why_direct"
+        printf 'DATA DIRECT %s: %s\n' "$id" "$why_direct"
+        return 0
+    fi
+    prof="$(dr_fetch_profile "$tw")" || prof=""
+    pkind="${prof#* }" prof="${prof%% *}"
+    rules="$(dr_req_rules "$src")"
+    owner="$(jq -r '.owner // ""' <<<"$lj")"
+    # a standing rule of the user for this lane and this source: allowed at once, no question
+    if jq -e --arg l "$lane" --arg s "$src" '((.fetch_allow // {})[$l] // {})[$s] != null' >/dev/null 2>&1 <<<"$DR_DOC"; then
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg n "$node" --arg r "$run" --arg s "$src" --arg w "$what" --arg y "$why" --arg k "$key" --arg at "$(now)" \
+            --argjson t "$tags" --arg p "$prof" --arg pk "$pkind" --arg ru "$rules" \
+            '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, tags: $t, profile: $p, kind: $pk, rules: $ru, at: $at,
+              state: "allowed", by: "standing rule", decided_at: $at}')" \
+            "data request $id ($src, $tw) allowed by the user's standing rule for this lane and source"
+        dr_req_audit "$repo" "$lane" "$node" "data request $id allowed by the standing rule for $lane and $src"
+        dr_req_noprofile "$repo" "$lane" "$id" "$prof" "$src" "$tw" || exit 6
+        printf 'DATA REQUEST %s allowed by the standing rule for %s and %s; next: fetch.sh start --repo %s --lane %s --id %s\n' "$id" "$lane" "$src" "$repo" "$lane" "$id"
+        return 0
+    fi
+    text="Data request $id: lane $lane${node:+, node $node} asks for data from $src ($tw).
+What: $what
+Why: $why
+Fetch profile: ${prof:-none: no allowed profile may read $src, so an allow ends with NO PROFILE}
+Anonymizer: $rules.
+Allow once starts a fetch agent on that profile in its own tab; the lane gets only the anonymized result. Deny tells the lane. Decide with the user's words: data-rules.sh allow|deny --lane $lane --id $id --words \"<their words>\"."
+    dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg n "$node" --arg r "$run" --arg s "$src" --arg w "$what" --arg y "$why" --arg k "$key" --arg at "$(now)" \
+        --argjson t "$tags" --arg p "$prof" --arg pk "$pkind" --arg ru "$rules" \
+        '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, tags: $t, profile: $p, kind: $pk, rules: $ru, at: $at, state: "asked"}')" \
+        "data request $id: $src ($tw) for ${node:-the lane}; it waits for the user"
+    q="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" ${node:+--node "$node"} --kind data-request --source "$id" --title "Data request $id: $src" \
+        --text "$text" --option "Allow once (Recommended)" --option "Deny" 2>&1)" || die "the data request question could not be recorded: $(head -1 <<<"$q")" 1
+    q="$(awk '/^QUESTION/ {print $2; exit}' <<<"$q")"
+    dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg q "$q" '{id: $id, question: ($q | tonumber? // null)}')" "data request $id is question $q"
+    dr_req_audit "$repo" "$lane" "$node" "data request $id: $src ($tw) asked; question $q"
+    printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; NEEDS YOU question %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$q"
+}
+
+# dr_req_noprofile REPO LANE ID PROFILE SOURCE TAGS: no allowed profile: the request fails with NO PROFILE
+# (the lane is told, the user is told by the output); status 1
+dr_req_noprofile() {
+    [ -z "$4" ] || return 0
+    dr_req_write "$1" "$2" "$(jq -cn --arg id "$3" --arg at "$(now)" --arg s "$5" \
+        '{id: $id, state: "failed", reason: "NO PROFILE", failed_at: $at,
+          tell: "Data request \($id) failed: NO PROFILE. No agent profile on this computer may read \($s). Nothing was fetched; the user is told."}')" \
+        "data request $3 failed: NO PROFILE (no allowed profile may read $5)"
+    dr_req_audit "$1" "$2" "" "data request $3 failed: NO PROFILE"
+    printf 'NO PROFILE %s: no allowed profile may read %s (%s); nothing is fetched. Tell the user: allow a profile for %s (/herdr-graph-engineering:data-rules, in a terminal).\n' "$3" "$5" "$6" "$6"
+    return 1
+}
+
+# allow|deny --lane L --id ID --words W [--repo DIR]: the user's decision on a data request, with their words
+cmd_decide_request() {
+    local how="$1" repo="" lane="" id="" words="" st q src tags tw prof pkind scan owner
+    shift
+    repo="$(pwd)"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --id) need_value "$1" $#; id="$2"; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] && [ -n "$id" ] || usage "$USAGE ($how needs --lane and --id)"
+    [[ "$id" =~ $DR_REQ_ID_RE ]] || usage "$USAGE (the id '$id' is no data request id, <lane>-dr<n>)"
+    [ -n "$words" ] || { printf 'NO WORDS: a data request is decided only with the user'"'"'s own words: --words "<their words>". Nothing is decided.\n'; exit 6; }
+    ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    scan="$(printf '%s\n' "$words" | dr_leak_scan)" || { printf 'PROTECTED TEXT: the words hold a protected value; record them without it. Nothing is decided.\n'; exit 6; }
+    ! dr_afk_on || { printf 'TIER 3: a data request waits for the user; AFK is on. Nothing is decided.\n'; exit 6; }
+    repo="$(repo_or_home "$repo")"
+    dr_req_lane "$repo" "$lane"
+    st="$(jq -r --arg i "$id" '[(.data_requests // [])[] | select(.id == $i) | .state][0] // ""' <<<"$DR_LJ")"
+    [ -n "$st" ] || die "NO REQUEST: $id is no data request of lane $lane" 6
+    [ "$st" = asked ] || { printf 'NOT OPEN: data request %s is %s; nothing is decided.\n' "$id" "$st"; exit 6; }
+    q="$(jq -r --arg i "$id" '[(.questions // [])[] | select(.kind == "data-request" and .source == $i and .answer == null) | .id][0] // ""' <<<"$DR_LJ")"
+    src="$(jq -r --arg i "$id" '.data_requests[] | select(.id == $i) | .source' <<<"$DR_LJ")"
+    owner="$(jq -r '.owner // ""' <<<"$DR_LJ")"
+    if [ -n "$q" ]; then
+        HERDR_GRAPH_DATA_DECIDE=1 bash "$HERE/lane.sh" answer --repo "$repo" --lane "$lane" --id "$q" --by user \
+            --text "$(if [ "$how" = allow ]; then echo "Allow once"; else echo "Deny"; fi): $words" >/dev/null ||
+            die "the answer to question $q could not be recorded; nothing is decided" 1
+    fi
+    if [ "$how" = deny ]; then
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg w "$words" --arg at "$(now)" \
+            '{id: $id, state: "denied", words: $w, decided_at: $at, tell: "Data request \($id) was denied by the user. Nothing was fetched. Go on without that data, or ask the user what to do."}')" \
+            "data request $id denied by the user: $words"
+        dr_req_audit "$repo" "$lane" "" "data request $id denied by the user: $words"
+        printf 'DENIED %s: denied by the user; the lane is told (fetch.sh deliver)\n' "$id"
+        return 0
+    fi
+    dr_load
+    tags="$(dr_req_tags "$src")" tw="$(jq -r 'join(",")' <<<"$tags")"
+    prof="$(dr_fetch_profile "$tw")" || prof=""
+    pkind="${prof#* }" prof="${prof%% *}"
+    dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg w "$words" --arg at "$(now)" --arg p "$prof" --arg pk "$pkind" --argjson t "$tags" \
+        '{id: $id, state: "allowed", by: "user", words: $w, decided_at: $at, profile: $p, kind: $pk, tags: $t}')" \
+        "data request $id allowed once by the user: $words"
+    dr_req_audit "$repo" "$lane" "" "data request $id allowed once by the user: $words"
+    dr_req_noprofile "$repo" "$lane" "$id" "$prof" "$src" "$tw" || exit 6
+    printf 'ALLOWED %s: profile %s (%s) fetches; next: fetch.sh start --repo %s --lane %s --id %s\n' "$id" "$prof" "$pkind" "$repo" "$lane" "$id"
+}
+
+# allow-fetch --lane L --source S --words W: the user's standing rule: every data request of lane L for
+# source S is allowed without a question. Only the user's own command makes one (never under AFK).
+cmd_allow_fetch() {
+    local lane="" src="" words="" new
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --source) need_value "$1" $#; src="$2"; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] && [ -n "$src" ] || usage "$USAGE (allow-fetch needs --lane and --source)"
+    [ "$(slug "$lane")" = "$lane" ] || usage "$USAGE (the lane '$lane' is no lane name)"
+    [[ "$src" =~ $DR_NAME_RE ]] || usage "$USAGE (the source '$src' is not a source or vendor name)"
+    [ -z "$words" ] || ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    [ -z "$words" ] || printf '%s\n' "$words" | dr_leak_scan >/dev/null || { printf 'PROTECTED TEXT: the words hold a protected value. Nothing is saved.\n'; exit 6; }
+    dr_load
+    dr_need_confirmed
+    new="$(jq -c --arg l "$lane" --arg s "$src" --arg w "${words:-typed in a terminal}" --arg at "$(now)" \
+        '.fetch_allow[$l][$s] = {words: $w, at: $at}' <<<"$DR_DOC")"
+    dr_commit "$new" "" "$words" "a standing fetch of $src for lane $lane"
+    printf 'STANDING FETCH %s %s: each data request of lane %s for %s is allowed without a question\n' "$lane" "$src" "$lane" "$src"
+}
+
 case "${1:-}" in
+    request) shift; cmd_request "$@" ;;
+    allow) shift; cmd_decide_request allow "$@" ;;
+    deny) shift; cmd_decide_request deny "$@" ;;
+    allow-fetch) shift; cmd_allow_fetch "$@" ;;
     needs) shift; cmd_needs "$@" ;;
     pick) shift; cmd_pick "$@" ;;
     verify) shift; cmd_verify "$@" ;;

@@ -59,12 +59,12 @@ EOF
 r_none() { printf 'version: 1\nanswer: none\norchestrator: blind\nmarks:\n  sources:\n    clickup: [baa]\n' >"$R_FILE"; r_confirm; }
 r_rules
 rlane() { # lane: a lane whose node impl runs with agent claude-<lane>-impl (pane w-<lane>:p12), on claude-default
-    re lane new --repo "$R_REPO" --lane "$1" --pattern solo --idea "build the $1 thing" --gate true --branch "feat/$1" >/dev/null
+    re lane new --repo "$R_REPO" --lane "$1" --pattern solo --idea "build the $1 thing" --gate true --branch "feat/$1" >/dev/null 2>&1
     rq own --repo "$R_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$R_REPO" >/dev/null
     local e
     e="$(rq own --repo "$R_REPO" --lane "$1" --kind agent --intent --id "claude-$1-impl" | awk '/^ENTRY/ {print $2}')"
     rq own --repo "$R_REPO" --lane "$1" --kind agent --entry "$e" --id "claude-$1-impl" --pane "w-$1:p12" --profile claude-default >/dev/null
-    rq node --repo "$R_REPO" --lane "$1" --node impl --status running --agent "claude-$1-impl" --tab "w-$1:t2" --kind claude >/dev/null
+    rq node --repo "$R_REPO" --lane "$1" --node impl --status running --agent "claude-$1-impl" --tab "w-$1:t2" --kind claude --goal "build it" >/dev/null
 }
 needs_q() { rl "$1" "[(.questions // [])[] | select(.kind == \"data-request\" and .answer == null)] | length"; }
 
@@ -85,7 +85,7 @@ check_eq "request: the question's source is the request id" "a1-dr1" "$(jq -r .s
 check_eq "request: the lane records the request" "asked" "$(rl a1 '.data_requests[] | select(.id == "a1-dr1") | .state')"
 check_eq "request: with the source's tags" "baa" "$(rl a1 '.data_requests[] | select(.id == "a1-dr1") | .tags | join(",")')"
 check "request: one history line" "data request a1-dr1" "$(rl a1 '.history | join("\n")')"
-check "request: one decide.sh record, ids only" "a1-dr1" "$(re decide list --session dr-test 2>&1)"
+check "request: one decide.sh record, ids only" "a1-dr1" "$(re decide list 2>&1)"
 check_absent "request: no fetcher starts before an allow" "agent start" "$(cat "$R_TMP/calls.log")"
 out="$(re data-rules request --repo "$R_REPO" --lane a1 --node impl --source clickup --what "task 86c1x2: status, labels, custom field ids" --why "the intake bug needs the field ids" 2>&1)"
 check "request: the same request again is the same one" "a1-dr1" "$out"
