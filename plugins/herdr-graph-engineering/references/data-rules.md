@@ -297,6 +297,8 @@ data-rules.sh check --source NAME | --vendor NAME
 data-rules.sh check --declared sources|probes|releases --key K --read TEXT
 data-rules.sh hash --read TEXT
 data-rules.sh check --reach READ
+data-rules.sh check --match READ [--key M/P] [--approved]
+data-rules.sh scrub [--json]
 data-rules.sh setup
 data-rules.sh setup --none --words W
 data-rules.sh mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W]
@@ -325,6 +327,8 @@ data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
 | `check --declared KIND --key K --read TEXT` | `DECLARED ...` or `UNDECLARED SOURCE/PROBE/RELEASE K: <reason>` | 0 declared, 6 undeclared |
 | `hash --read TEXT` | the hex SHA-256 of `TEXT`. `hash` with no `--read` is a usage error: no command prints the file hash | 0, or 2 with no `--read` |
 | `check --reach READ` | `REACH ALLOWED READ: ...` or `REACH DENIED READ: <why>. Set the data rules first: ...` (section "The block before setup") | 0 allowed, 6 denied |
+| `check --match READ` | `MATCH <tags> <names>`, `NO MATCH <read>`, or `UNDECLARED PROBE M/P: ...` (section "Monitor marks") | 0, 6 undeclared |
+| `scrub` | stdin through the placeholders, in every state; `--json`: each JSON line with its strings through them, its shape kept | 0 |
 | `setup` | the dialog (section "Setup, in a terminal") | 0 saved, 6 nothing saved (`NOT A TERMINAL`, a wrong typed line, the end of the input) |
 | `setup --none --words W` | the answer none from a chat (section "Changes from a chat"). `Saved. Data rules: none.` | 0 saved, 2 usage, 6 nothing saved (`WEAKENING` for `--words` without `--none`, `NO WORDS`, `AFK`) |
 | `mark` | adds a mark (union of tags; a built-in vendor gets its match), or removes one (`--remove`, weakening). `Saved.`, or `NO MARK` when there is none to remove | 0, 2 usage, 3 `NOT CONFIRMED`, 6 nothing saved |
@@ -448,6 +452,56 @@ An AFK second opinion for a marked lane picks its kind with `kind.sh --scenario 
 
 `NO ALLOWED PROFILE`: no second opinion, and the decision waits for the user.
 
+## Monitor marks
+
+A monitor lane reads outside systems with probes and feeders (references/monitor.md). When a read reaches a marked vendor or source, its text can hold protected data. These rules keep that text out of the orchestrator, the findings and the data pane.
+
+### The match
+
+`data-rules.sh check --match READ --key M/P [--approved]` matches one read against the marks:
+
+1. Any read matches a vendor or source with a `match.hosts` name that its text holds as a host name (`api.datadoghq.com` holds `datadoghq.com`).
+2. An `mcp:` read matches a `match.mcp` server name.
+3. A `cmd:` read matches a `match.commands` word: the command word of any part of the command, wrappers such as `env` and `timeout` skipped, by its base name.
+4. A `cmd:` read with a `declared.probes` entry for `M/P`, whose `cmd_sha256` is the hash of the command, adds the marks of its `reads` (none adds nothing).
+
+It prints `MATCH <tags> <names>`, or `NO MATCH <read>`. With `--approved` (a command the user approved with `monitor.sh allow`) and any mark in the rules, a command that matches nothing and has no `declared.probes` entry prints `UNDECLARED PROBE M/P: ...` and exits 6: the guard cannot see where an approved tool reads, so it fails closed. Declare it with `data-rules.sh declare --probe M/P --reads none|NAME --cmd CMD`.
+
+### Probes
+
+`monitor.sh probe` runs the match before each `cmd:`, `http:`, `mcp:` and `page:` read (`src/probe.sh probe_mark`):
+
+1. A match marks the monitor lane first (`lane.sh mark`, add only), with the tags and `monitor read <probe>: <names>`.
+2. The read runs only when the session's profile (`HERDR_GRAPH_PROFILE`) may handle the tags (`check --profile`). Else the probe line is `refused`, with `PROTECTED READ <read>: it reaches <names> (<tags>), and this session (profile P) may not handle it`. An agent on an allowed profile reads it.
+3. `UNDECLARED PROBE`: the probe line is `refused`, and nothing runs.
+4. The text of a matched read always goes through the placeholders (`data-rules.sh scrub`), in every state. A saved read (`save: true`) holds that text. The probe line's evidence is only a pointer: `protected (<tags>): see reads/<lane>/<file>`, or `protected (<tags>): the read is not kept in the line`. The value goes through the placeholders too; a number stays a number.
+5. `monitor.sh finding raise` on a marked lane sets the evidence to `protected (<tags>): see reads/<lane>`, and puts the symptom, the action and the undo through the placeholders.
+
+### Feeders and streams
+
+A feeder is bash with no model, so it needs no profile. Its read still marks the lane before it runs (`feeder.sh`, with `PROBE_NO_PROFILE=1`), and it passes its read to each push (`--from-read`).
+
+`monitor.sh push` to a stream of a marked lane gives the stream a class, in `class.json` in the stream folder (`{class, tags}`):
+
+| The push | Class | What is written |
+| --- | --- | --- |
+| `--from-read READ`, and a `declared.releases` entry `<lane>/<stream>` whose `read_sha256` is the hash of `READ` | `released` | Only `pt`, `pts`, `gauge` and `bar` records, with series names, labels and categories from the entry's `labels`, and a title, unit and series in `labels`. Anything else: `PROTECTED TEXT ...` (exit 6), nothing written, and a feeder stops. |
+| any other push | `protected` | Every text through the placeholders first: the records (`scrub --json` keeps a JSON record's shape), the title, the unit and the series names. |
+
+A stream of a lane with no mark has no `class.json` and is written as before.
+
+### The data pane
+
+The data pane locks a `protected` stream: its card and its zoom show only `protected (<tags>) · r reveals it for 5 minutes`. `r` on the focused stream reveals it for 5 minutes; `r` again, or the end of the 5 minutes, locks it again. A `released` stream shows as before, with `released` on its title line.
+
+While a reveal is on, the pane writes `${XDG_STATE_HOME}/herdr-graph/data-reveal/<pid>.json` (`{lane, stream, until}`) before it draws the stream, and removes it at the end and when the pane exits. A `panel:` probe is `refused` while any such file is in force (a file that does not parse counts as in force). So no agent reads a revealed screen.
+
+### Cross-lane watchers
+
+- `view.json` carries a marked lane's tags (`data.tags`), never where they came from.
+- The session monitor never watches a marked lane (`session-monitor.sh targets`). Its `health` prints `protected lanes not watched: N`, with no lane names.
+- The `plugin-panel-truth` preset of monitors-extended leaves marked lanes out of its row reads.
+
 ## Phases
 
 The plan builds the data rules in small pull requests:
@@ -456,7 +510,7 @@ The plan builds the data rules in small pull requests:
 2. **Setup with the typed confirmation.** Released: `setup` (a terminal dialog, typed line), weakening changes, `declare` (it writes `cmd_sha256` or `read_sha256` of the command it declares), the skill, the state at orchestrator start, the block of ingest lanes and outside-vendor reads before setup, and the first rules of the tool guard.
 3. **Profiles at agent start.** Released: a lane's mark (`lane.sh mark`), `pick`, `kind.sh --data`, `--env` on the tab with `~` and `$HOME` expanded, the started agent verifies its own profile (`verify --self`), `owned[].profile`, the profile check on reuse and adopt, a mark added to a running lane, NEEDS YOU on no allowed profile, reviewers and second opinions.
 4. **Ingest marks and the intake sanitizer.** This release: each item of a marked source is sanitized in a pipe before the buffer (`sanitize`, the allow-list `sources.<name>.keep` and `keep`, the placeholders, the refusal), so no raw item is stored and any agent can work from the buffer; `declared.sources` for command sources; retention of sanitized items, `purge` and `new-lane` (section "The intake sanitizer"). The user's decision of 2026-12-08 replaced the plan's raw item store under `protected/`.
-5. **Monitor marks.** Vendor match in probes and feeders, numbers releases with fixed labels.
+5. **Monitor marks.** This release: the match of probe and feeder reads (`check --match`), the lane marked before the read, the profile check of a probe, scrubbed reads and findings, protected and released streams (`class.json`, `declared.releases`), the lock and reveal of the data pane, and the watchers that skip marked lanes (section "Monitor marks").
 6. **Tool guard and leak guards.**
 7. **(Later) repository marks**, which can only add.
 
