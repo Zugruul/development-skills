@@ -99,11 +99,11 @@ l6 lane answer --repo "$L6_REPO" --lane q1 --id "$qid" --text "yes" >/dev/null; 
 check_rc "afk: the user's own answer is recorded" 0 "$rc"
 
 echo "-- RESULT refs and notes of a marked lane go through the placeholders"
-l6 lane node --repo "$L6_REPO" --lane q1 --node impl --status done --result question --ref "asked about jane.roewen@example.org" --note "for Mrs. Jane Roewen" >/dev/null
+l6 lane node --repo "$L6_REPO" --lane q1 --node impl --status "done" --result question --ref "asked about jane.roewen@example.org" --note "for Mrs. Jane Roewen" >/dev/null
 lj="$(yq -o=json '.' "$L6_DIR/q1.yaml")"
 check_absent "result: no raw value in the lane file" "Roewen" "$lj"
 check "result: the ref holds the placeholder" "[email]" "$(jq -r '.nodes.impl.ref' <<<"$lj")"
-l6 lane node --repo "$L6_REPO" --lane q2 --node impl --status done --result question --ref "asked about jane.roewen@example.org" >/dev/null
+l6 lane node --repo "$L6_REPO" --lane q2 --node impl --status "done" --result question --ref "asked about jane.roewen@example.org" >/dev/null
 check "result: a plain lane keeps its ref" "jane.roewen@example.org" "$(yq -r '.nodes.impl.ref' "$L6_DIR/q2.yaml")"
 
 rm -rf "${L6_TMP:?}"
