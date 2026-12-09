@@ -107,4 +107,6 @@ check_rc "decide.sh add works" 0 "$rc"
 check "decide.sh add keeps the decision" "gate failed" "$(cat "$P_STATE/herdr-graph/sessions/pv.yaml")"
 check_eq "decide.sh: a decision records the plugin version that wrote it" "$P_VER" "$(yq -r '.plugin_version // ""' "$P_STATE/herdr-graph/sessions/pv.yaml")"
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${P_TMP:?}"

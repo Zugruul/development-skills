@@ -229,6 +229,8 @@ check "the lane is made all the same" "monitor" "$(yq -r .pattern "$(mlane "$M_R
 check_absent "monitor-<slug>: no warning" "WARNING: LANE NAME" "$(ms lane new --repo "$M_REPO2" --lane monitor-ci --pattern monitor --idea w --input targets=alpha 2>&1)"
 check_absent "another pattern: no warning" "WARNING: LANE NAME" "$(ms lane new --repo "$M_REPO2" --lane ci-look --pattern investigate --idea w 2>&1)"
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${M_TMP:?}"
 export XDG_STATE_HOME="$M_STATE_OLD"
 unset -f ms mdir mlane mcount

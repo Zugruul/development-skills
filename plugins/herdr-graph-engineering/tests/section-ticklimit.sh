@@ -101,5 +101,7 @@ tlwait 10 has_ticks 3
 check_eq "HERDR_GRAPH_TICK_EVERY=0.5: several ticks within a few seconds" "yes" "$([ "$(ticks)" -ge 3 ] && echo yes || echo no)"
 tlkill "$R5"
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${TL_TMP:?}"
 unset -f tlloop tlkill ticks has_ticks tlwait

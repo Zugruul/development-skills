@@ -43,8 +43,11 @@ check_absent "a sweep of every repository does not see the user's lanes" "user-l
 # a stub that is gone (a removed copy, a removed folder) leaves no path to the user's herdr
 nostub="$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$FIX/stub-herdr" | paste -sd: -)"
 check "without the stub, no herdr of the user's is found" "none" "$(PATH="$nostub" command -v herdr >/dev/null 2>&1 && PATH="$nostub" command -v herdr || echo none)"
-# a timer the suite starts does not outlive it
+# a timer the probe starts, it stops: a process left at the end of a section is a LEFTOVER (section-leftover.sh)
 (cd "$P_REPO" && HERDR_GRAPH_TICK_EVERY=1 bash "$PLUGIN/scripts/engine.sh" loop --ensure >/dev/null 2>&1)
+for _ in $(seq 1 50); do [ -s "$XDG_STATE_HOME/herdr-graph/loop.pid" ] && break; sleep 0.2; done
+stop_loops
+check "the probe's timer is stopped" "none" "$(p=$(loop_pids "$TMPDIR"); echo "${p:-none}")"
 PROBE
 out="$(cd "$HM_TMP" && env -u XDG_CONFIG_HOME -u XDG_DATA_HOME -u XDG_CACHE_HOME -u XDG_STATE_HOME -u GH_STUB_DIR -u HERDR_STUB_DIR \
     HOME="$HM_HOME" HM_HOME="$HM_HOME" HM_TMP="$HM_TMP" PATH="$HM_TMP/realbin:$PATH" bash "$HM_P/tests/run-tests.sh" 2>&1)"; rc=$?
@@ -52,6 +55,7 @@ sleep 3
 check_rc "the suite with a sentinel user home passes" 0 "$rc"
 check "every probe ran" "a sweep of every repository does not see the user's lanes" "$out"
 check_absent "no probe failed" "FAIL" "$out"
+grep "^FAIL" <<<"$out" | head -5 | sed "s/^/     inner: /"
 check "the user's config and registry are unchanged" "$before" "$(hm_sum)"
 check "the user's herdr was never called" "" "$(cat "$HM_TMP/real-herdr.log" 2>/dev/null)"
 if [ -d /proc ]; then

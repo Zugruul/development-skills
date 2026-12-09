@@ -3,9 +3,13 @@
 # path through a link (macOS: /var/folders/... is a link into /private/var, and mktemp takes its
 # folder from the system, not from TMPDIR). It runs the real mktemp (HERDR_GRAPH_TEST_MKTEMP) and
 # prints each path resolved, as pwd -P and git print it, so a test's expected path is the one the
-# scripts print.
+# scripts print. With no template it makes its folder or file in TMPDIR (run-tests.sh points it at the
+# section's scratch, so a leftover process names the scratch: LEFTOVER).
 set -u
 real="${HERDR_GRAPH_TEST_MKTEMP:-/usr/bin/mktemp}"
+tpl=1
+for a in "$@"; do case "$a" in -d | -q | -u) ;; *) tpl=0 ;; esac; done
+[ "$tpl" = 0 ] || [ -z "${TMPDIR:-}" ] || set -- "$@" "${TMPDIR%/}/tmp.XXXXXXXXXX"
 out="$("$real" "$@")" || exit $?
 while IFS= read -r p; do
     if [ -d "$p" ]; then p="$(cd "$p" && pwd -P)"

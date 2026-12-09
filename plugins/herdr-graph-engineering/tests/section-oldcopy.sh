@@ -88,10 +88,10 @@ oclp="$(cat "$OC_LST/herdr-graph/loop.pid" 2>/dev/null)"
 oce "$OC_LST" "$LIVE/scripts" loop --stop >/dev/null
 for f in "$OC_RUN"/.engine-loop.*; do [ -e "$f" ] && kill "${f##*.}" 2>/dev/null; done
 [ -z "$oclp" ] || kill "$oclp" 2>/dev/null
-# the loop's subshells carry its command line and can end later: stop every process that runs a
-# loop of this section's copies (their path is the test's own), until none is left (bounded)
+# the loop's subshells carry its command line and can end later: stop_loops stops every process
+# that runs a loop of this section, with the processes under it, until none is left
 ocloops() { ps -A -o pid=,args= | awk -v b="$OC_BASE/" 'index($0, b) && index($0, "engine.sh loop") && !/awk/ { print $1 }'; }
-ocwait 30 'p="$(ocloops)"; [ -z "$p" ] || { kill $p 2>/dev/null; false; }'
+stop_loops
 check "the section leaves no engine.sh loop running" "none" "$(p="$(ocloops)"; echo "${p:-none}")"
 
 rm -rf "${OC_TMP:?}"

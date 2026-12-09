@@ -26,9 +26,11 @@ kill_tree() {
 # run_limit SECONDS CMD...: run CMD (a command or a shell function) with its own exit code, for at
 # most SECONDS (a whole number; 0 or not a number: 60). Past it, CMD and every process under it are
 # stopped and the exit code is 124, as timeout(1) gives. The watchdog is a background subshell that
-# sleeps; the caller's stdin, stdout and stderr go to CMD.
+# sleeps; the caller's stdin, stdout and stderr go to CMD. It sleeps in steps of at most 5 s and ends,
+# with CMD stopped, once the caller's shell ($$) is gone: an engine loop stopped during a tick left its
+# watchdog (a copy of the loop's shell, "bash engine.sh loop") in a 630 s sleep with no parent (F36).
 run_limit() {
-    local lim="$1" pid dog rc drc
+    local lim="$1" pid dog rc drc top=$$
     shift
     case "$lim" in '' | *[!0-9]* | 0) lim=60 ;; esac
     "$@" &
@@ -36,11 +38,31 @@ run_limit() {
     # exit 9 only when the sleep ran out and the watchdog stopped CMD: a watchdog stopped by the
     # caller exits by its signal. Its stderr goes nowhere: a stopped sleep is reported there
     # ("Terminated") when the subshell runs between kill_tree's two kills
-    ( sleep "$lim" && kill_tree "$pid" && exit 9 ) 2>/dev/null &
+    (
+        w=0
+        while [ "$w" -lt "$lim" ]; do
+            s=$((lim - w)); [ "$s" -le 5 ] || s=5
+            sleep "$s"
+            w=$((w + s))
+            kill -0 "$top" 2>/dev/null || { kill_tree "$pid"; exit 0; }
+        done
+        kill_tree "$pid" && exit 9
+    ) 2>/dev/null &
     dog=$!
+    # the caller's EXIT trap may stop both at once (engine.sh loop does: run_limit_stop)
+    RUN_LIMIT_KIDS="$pid $dog"
     wait "$pid"; rc=$?
+    RUN_LIMIT_KIDS=""
     kill_tree "$dog"
     wait "$dog" 2>/dev/null; drc=$?
     [ "$drc" -ne 9 ] || rc=124
     return "$rc"
+}
+
+# run_limit_stop: stops the command and the watchdog of a run_limit still running (an EXIT trap)
+run_limit_stop() {
+    local k
+    for k in ${RUN_LIMIT_KIDS:-}; do kill_tree "$k"; done
+    RUN_LIMIT_KIDS=""
+    return 0
 }

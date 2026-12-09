@@ -109,6 +109,7 @@ rm -f "$O_CLAIM"
 O_ADAPTER="$O_TMP/plugins/herdr-graph-engineering.js" drive w1:p2 "$(sc "$SES" "$(idle)")" >/dev/null
 check "it finds its scripts through the link" "result pass abc1234" "$(oc_claim '"\(.kind) \(.result) \(.ref)"')"
 
+stop_loops
 rm -rf "$O_TMP"
 export XDG_STATE_HOME="$O_STATE_OLD"
 unset -f os drive ev sc idle oc_claim
