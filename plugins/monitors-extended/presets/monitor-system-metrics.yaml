@@ -73,7 +73,7 @@ probes:
     requires: [nvidia-smi]
     approve: true
     read: |-
-      cmd: nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C"; c++} END {if (c == 0) print "n/a: nvidia-smi listed no GPU"}' | head -n 8 | cut -c1-300
+      cmd: nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C", "power=" $7 "W"; c++} END {if (c == 0) print "n/a: nvidia-smi listed no GPU"}' | head -n 8 | cut -c1-300
     stage: gpu
   # smartctl only on a device this user can read without sudo (files: keeps the readable ones)
   - name: smart-sda
@@ -100,7 +100,7 @@ probes:
     absent: [nvidia-smi]
     approve: true
     read: |-
-      cmd: nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | tr -d '\r' | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C"; c++} END {if (c == 0) print "n/a: nvidia-smi.exe listed no GPU"}' | head -n 8 | cut -c1-300
+      cmd: nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits | tr -d '\r' | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C", "power=" $7 "W"; c++} END {if (c == 0) print "n/a: nvidia-smi.exe listed no GPU"}' | head -n 8 | cut -c1-300
     stage: gpu
   # --- macOS ---
   - name: swap
@@ -203,7 +203,7 @@ probes:
     requires: [nvidia-smi.exe]
     approve: true
     read: |-
-      cmd: nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | tr -d '\r' | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C"; c++} END {if (c == 0) print "n/a: nvidia-smi.exe listed no GPU"}' | head -n 8 | cut -c1-300
+      cmd: nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw --format=csv,noheader,nounits | tr -d '\r' | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C", "power=" $7 "W"; c++} END {if (c == 0) print "n/a: nvidia-smi.exe listed no GPU"}' | head -n 8 | cut -c1-300
     stage: gpu
   # --- Windows (Git Bash): no load average ---
   - name: load1
@@ -242,7 +242,7 @@ probes:
     requires: [powershell.exe]
     approve: true
     read: |-
-      cmd: powershell.exe -NoProfile -NonInteractive -Command '$t = @(); try { $t += @(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Where-Object { $_.SensorType -eq "Temperature" } | ForEach-Object { "lhm " + $_.Name + " " + [math]::Round($_.Value, 1) + "C" }) } catch {}; $a = @(); try { $a = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Where-Object { $_.CurrentTemperature -gt 0 } | ForEach-Object { $_.InstanceName + " " + [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) + "C" }) } catch {}; if ($a.Count -eq 0) { try { $a = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Where-Object { $_.HighPrecisionTemperature -gt 0 } | ForEach-Object { $_.Name + " " + [math]::Round($_.HighPrecisionTemperature / 10 - 273.15, 1) + "C" }) } catch {} }; $t += $a; if ($t.Count -eq 0) { "n/a: no thermal zone answered (MSAcpi_ThermalZoneTemperature needs an administrator, Win32_PerfFormattedData_Counters_ThermalZoneInformation gave no temperature, and root/LibreHardwareMonitor is not there)" } else { $t }' | tr -d '\r' | head -n 20
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$t = @(); try { $t += @(Get-CimInstance -Namespace root/LibreHardwareMonitor -ClassName Sensor -ErrorAction Stop | Where-Object { $_.SensorType -eq "Temperature" } | ForEach-Object { "lhm " + $_.Name + " " + [math]::Round($_.Value, 1) + "C" }) } catch {}; $a = @(); try { $a = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Where-Object { $_.HighPrecisionTemperature -gt 0 } | ForEach-Object { $_.Name + " " + [math]::Round($_.HighPrecisionTemperature / 10 - 273.15, 1) + "C" }) } catch {}; if ($a.Count -eq 0) { try { $a = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Where-Object { $_.CurrentTemperature -gt 0 } | ForEach-Object { $_.InstanceName + " " + [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) + "C" }) } catch {} }; $t += $a; if ($t.Count -eq 0) { "n/a: no thermal zone answered (Win32_PerfFormattedData_Counters_ThermalZoneInformation gave no temperature, MSAcpi_ThermalZoneTemperature needs an administrator, and root/LibreHardwareMonitor is not there)" } else { $t }' | tr -d '\r' | head -n 20
     stage: windows
   - name: win-swap
     os: [wsl, windows]
@@ -275,10 +275,10 @@ checks: |
   - disk: mount, used %, KB used and size, one line a mount (pseudo file systems skipped). win-disk: each fixed drive of the Windows host. On WSL a /mnt/X mount and the win-disk drive X: are one drive: one table row and at most one finding, from win-disk when it gave a value, else from the mount. On Windows, disk (df) runs only with windows_host=false. A mount or drive above {disk_pct} % is a finding.
   - load1: the 1-minute load, below {cpus}; a finding only after {cpu_checks} checks in a row above it. Windows has no load average (n/a).
   - temps (Linux): one line a thermal zone or hwmon chip, each sensor in degrees C; the files were found at render time (render again after a change of hardware or kernel). sensors: lm-sensors temperature lines. therm (macOS): pmset -g therm, the thermal and performance warning levels; macOS gives no temperature without root, so powermetrics is skipped (it needs sudo). win-temps: MSAcpi_ThermalZoneTemperature of the Windows host in degrees C; most hosts answer only to an administrator: n/a then. A sensor above {temp_c} C, or a thermal warning level from pmset, is a finding.
-  - win-temps reads, all read only: the root/LibreHardwareMonitor Sensor temperatures when the user runs that app (CPU package and cores), MSAcpi_ThermalZoneTemperature, and when that gives nothing (it needs an administrator) Win32_PerfFormattedData_Counters_ThermalZoneInformation (HighPrecisionTemperature, tenths of degrees K), which answers without an administrator. When all are empty it prints n/a: no thermal zone answered. It never installs a driver or a tool.
+  - win-temps reads, all read only: the root/LibreHardwareMonitor Sensor temperatures when the user runs that app (CPU package and cores), Win32_PerfFormattedData_Counters_ThermalZoneInformation first (HighPrecisionTemperature, tenths of degrees K), which answers without an administrator, and MSAcpi_ThermalZoneTemperature only when the counter gives nothing (it needs an administrator). When all are empty it prints n/a: no thermal zone answered. It never installs a driver or a tool.
   - temp-history: the temperatures as a chart that keeps 24 h, so the values just before a power loss stay. On WSL a feeder pushes it every 30 s. On Windows push it at each check: one name=C pair a sensor from win-temps and gpu (for example tz-tztz0=87.1 gpu0=56).
   - swap, win-swap: swap used in percent (Linux: SwapTotal - SwapFree of /proc/meminfo, no swap: n/a; macOS: used over total of sysctl vm.swapusage; Windows: CurrentUsage over AllocatedBaseSize of Win32_PageFileUsage, no page file: n/a). Above {swap_pct} % is a finding.
-  - gpu, win-gpu: one line a GPU from nvidia-smi (nvidia-smi.exe on Windows, and on WSL when the VM has no nvidia-smi): use %, memory used %, temperature in degrees C. No NVIDIA GPU or no tool: n/a. macOS: n/a (no GPU use without root). Use above {gpu_pct} %, memory above {gpu_mem_pct} % or a temperature above {gpu_temp_c} C is a finding.
+  - gpu, win-gpu: one line a GPU from nvidia-smi (nvidia-smi.exe on Windows, and on WSL when the VM has no nvidia-smi): use %, memory used %, temperature in degrees C, and the power draw in W (information only). No NVIDIA GPU or no tool: n/a. macOS: n/a (no GPU use without root). Use above {gpu_pct} %, memory above {gpu_mem_pct} % or a temperature above {gpu_temp_c} C is a finding.
   - win-diskhealth: each physical disk of the Windows host from Get-PhysicalDisk (HealthStatus, OperationalStatus), with temp and wear from Get-StorageReliabilityCounter when it is readable without an administrator. smart-sda, smart-nvme0 (Linux): the smartctl -H health line, only for a device this user can read without sudo; else n/a: no file matches. A disk whose health is not Healthy, or a SMART result that is not PASSED or OK, is a finding.
   - uptime, win-uptime: information only, one line each, never a finding. uptime: the time since boot (Linux /proc/uptime, macOS uptime). win-uptime: the boot time from Win32_OperatingSystem LastBootUpTime, and a reboot pending line from a read-only registry query (Test-Path of the RebootPending and RebootRequired keys).
   - Each check: push one line to the log stream with every value, and the n/a: why of each metric that cannot be read.

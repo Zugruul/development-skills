@@ -20,9 +20,9 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SM_TOOLS/$1" && chmod +x "$SM_TOOLS/$1
 stub sensors 'printf "coretemp-isa-0000\nPackage id 0:  +52.0°C  (high = +80.0°C)\nCore 0:        +49.0°C\nfan1: 1200 RPM\n"'
 stub vm_stat 'printf "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      100.\nPages active:      300.\nPages inactive:      200.\nPages speculative:      0.\nPages wired down:      200.\nPages occupied by compressor:      200.\n"'
 stub pmset 'printf "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n"'
-stub powershell.exe 'case "$*" in *"Get-Command nvidia-smi.exe"*) printf "tz-tztz0=87.1 gpu0=55.78\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
-stub nvidia-smi 'printf "0, NVIDIA GeForce RTX 3080, 12, 2048, 10240, 47\n"'
-stub nvidia-smi.exe 'printf "0, NVIDIA GeForce RTX 4070, 95, 9000, 12000, 88\r\n"'
+stub powershell.exe 'case "$*" in *"Get-Command nvidia-smi.exe"*) printf "tz-tztz0=87.1 gpu0=55.78\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *ThermalZoneInformation*) printf "\\_TZ.TZ0 90.1C\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
+stub nvidia-smi 'printf "0, NVIDIA GeForce RTX 3080, 12, 2048, 10240, 47, 85.50\n"'
+stub nvidia-smi.exe 'printf "0, NVIDIA GeForce RTX 4070, 95, 9000, 12000, 88, 120.00\r\n"'
 stub smartctl 'printf "smartctl 7.4\n=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: PASSED\n"'
 stub sysctl 'printf "vm.swapusage: total = 2048.00M  used = 512.00M  free = 1536.00M  (encrypted)\n"'
 # empty tools: each prints nothing (a tool with no device or no data)
@@ -175,7 +175,7 @@ check "wsl: win-mem gives the host memory" "61.2" "$(sm_run "$(sm_read "$j" win-
 check "wsl: win-disk reads Win32_LogicalDisk" "Win32_LogicalDisk" "$(sm_read "$j" win-disk)"
 check "wsl: win-disk lists each drive" "D: used=10% size=931.5GB" "$(sm_run "$(sm_read "$j" win-disk)")"
 check "wsl: win-temps reads MSAcpi_ThermalZoneTemperature" "MSAcpi_ThermalZoneTemperature" "$(sm_read "$j" win-temps)"
-check "wsl: win-temps prints n/a when the class does not answer" "n/a: MSAcpi_ThermalZoneTemperature did not answer" "$(sm_run "$(sm_read "$j" win-temps)")"
+check "wsl: win-temps gives the thermal zone counter in degrees C" "_TZ.TZ0 90.1C" "$(sm_run "$(sm_read "$j" win-temps)")"
 check "wsl: a CIM read prints n/a itself on an error" 'catch { "n/a: ' "$(sm_read "$j" win-cpu)"
 check_rc "wsl: each of the 7 powershell reads and the temp-history feeder need an approval, sensors, nvidia-smi and smartctl too" 11 "$(jq '.approvals | length' <<<"$j")"
 check_absent "wsl: no double quote reaches the shell outside single quotes" '-Command "' "$(sm_read "$j" win-cpu)"
@@ -246,7 +246,7 @@ j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux)"
 check "gpu: linux reads nvidia-smi --query-gpu" "nvidia-smi --query-gpu=" "$(sm_read "$j" gpu)"
 check "gpu: the read uses csv with no header" "--format=csv,noheader" "$(sm_read "$j" gpu)"
 out="$(sm_run "$(sm_read "$j" gpu)")"
-check "gpu: use, memory and temperature" "gpu0 NVIDIA GeForce RTX 3080 use=12% mem=20.0% temp=47C" "$out"
+check "gpu: use, memory and temperature" "gpu0 NVIDIA GeForce RTX 3080 use=12% mem=20.0% temp=47C power=85.50W" "$out"
 check "gpu: empty output gives n/a" "n/a: nvidia-smi listed no GPU" "$(sm_run_with "$SM_ETOOLS" "$(sm_read "$j" gpu)")"
 check "gpu: nvidia-smi needs an approval" "nvidia-smi --query-gpu" "$(jq -r '.approvals[]' <<<"$j")"
 j="$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os linux)"
@@ -254,7 +254,7 @@ check "gpu: no nvidia-smi gives n/a" "n/a: nvidia-smi is not installed" "$(sm_re
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
 check "gpu: windows reads nvidia-smi.exe" "nvidia-smi.exe --query-gpu=" "$(sm_read "$j" gpu)"
 out="$(sm_run "$(sm_read "$j" gpu)")"
-check "gpu: windows drops the carriage return" "gpu0 NVIDIA GeForce RTX 4070 use=95% mem=75.0% temp=88C" "$out"
+check "gpu: windows drops the carriage return" "gpu0 NVIDIA GeForce RTX 4070 use=95% mem=75.0% temp=88C power=120.00W" "$out"
 check_absent "gpu: windows prints no carriage return" $'\r' "$out"
 check "gpu: nvidia-smi.exe needs an approval" "nvidia-smi.exe --query-gpu" "$(jq -r '.approvals[]' <<<"$j")"
 check "gpu: windows with no nvidia-smi.exe gives n/a" "n/a: nvidia-smi.exe is not installed" "$(sm_read "$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os windows)" gpu)"
@@ -299,8 +299,10 @@ done
 # --- temperatures: the next read-only source when MSAcpi_ThermalZoneTemperature gives nothing ---
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
 r="$(sm_read "$j" win-temps)"
-check "temps: win-temps reads MSAcpi_ThermalZoneTemperature first" "MSAcpi_ThermalZoneTemperature" "$r"
-check "temps: then the thermal zone performance counter" "Win32_PerfFormattedData_Counters_ThermalZoneInformation" "$r"
+check "temps: win-temps reads MSAcpi_ThermalZoneTemperature as the fallback" "MSAcpi_ThermalZoneTemperature" "$r"
+ck="${r%%Win32_PerfFormattedData_Counters_ThermalZoneInformation*}" cm="${r%%MSAcpi_ThermalZoneTemperature*}"
+check_rc "temps: the thermal zone counter is the first Windows source, MSAcpi after it" 0 "$([ "${#ck}" -lt "${#cm}" ]; echo $?)"
+check "temps: the thermal zone performance counter" "Win32_PerfFormattedData_Counters_ThermalZoneInformation" "$r"
 check "temps: n/a with the reason when every source is empty" '"n/a: no thermal zone answered' "$r"
 check_absent "temps: no driver or tool is installed" "Install-" "$r"
 check "temps: the counter in tenths of degrees K" "HighPrecisionTemperature / 10 - 273.15" "$r"
