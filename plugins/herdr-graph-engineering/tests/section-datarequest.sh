@@ -207,3 +207,71 @@ check "allow-fetch: the request is allowed at once" "allowed by the standing rul
 check_eq "allow-fetch: no question" "0" "$(needs_q c2)"
 out="$(re data-rules request --repo "$R_REPO" --lane c2 --node impl --source sentry --what "issue 4410" --why "the crash" 2>&1)"
 check "allow-fetch: only for that source" "asked" "$out"
+
+echo "-- fetch-write: the fetcher writes only the anonymized result to the inbox"
+# rp: data-rules.sh in a session of profile P (the fetch agent's env)
+rp() { local p="$1"; shift; (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
+    PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_SESSION=dr-test HERDR_GRAPH_PROFILE="$p" \
+    bash "$PLUGIN/scripts/data-rules.sh" "$@"); }
+R_ITEM='{"id":"86c1x2","qualified_id":"clickup:901:86c1x2","title":"Intake form fails for Mrs. Jane Roewen","url":"https://app.clickup.com/t/86c1x2","body":"Patient: Jane Roewen, email jane.roewen@example.org, phone (555) 201-7788, record 44719023. The Portal Service returns 500 when saving.","priority":2,"labels":["intake","bug"],"state":"open","custom_fields":[{"name":"Diagnosis","value":"Chronic xerodermia"}],"creator":{"username":"jdoe","email":"jdoe@example.org"}}'
+R_REFUSED='{"id":"86c9z9","title":"Follow up on the chronic Xerodermia case","body":"See the record.","state":"open","custom_fields":[{"name":"Diagnosis","value":"Chronic xerodermia"}]}'
+printf '%s\n%s\n' "$R_ITEM" "$R_REFUSED" >"$R_FIX/raw.jsonl"
+R_RAW=("Jane" "Roewen" "jane.roewen@example.org" "201-7788" "44719023" "xerodermia" "jdoe@example.org")
+r_leaks() { # LABEL: no file outside the fixtures holds a raw value
+    local v hits
+    for v in "${R_RAW[@]}"; do
+        hits="$(grep -rIl -i -F -- "$v" "$R_TMP" 2>/dev/null | sed "s|^$R_TMP/||" | grep -v '^fix/' | tr '\n' ' ')"
+        check_eq "$1: no file holds $v" "" "$hits"
+    done
+}
+rlane d1
+re data-rules request --repo "$R_REPO" --lane d1 --node impl --source clickup --what "task 86c1x2 and 86c9z9: all fields" --why "the intake bug" >/dev/null 2>&1
+out="$(rp claude-enterprise fetch-write --repo "$R_REPO" --lane d1 --id d1-dr1 <"$R_FIX/raw.jsonl" 2>&1)"; rc=$?
+check_rc "fetch-write: a request not allowed yet is refused" 6 "$rc"
+re data-rules allow --repo "$R_REPO" --lane d1 --id d1-dr1 --words "yes" >/dev/null 2>&1
+out="$(rp claude-default fetch-write --repo "$R_REPO" --lane d1 --id d1-dr1 <"$R_FIX/raw.jsonl" 2>&1)"; rc=$?
+check_rc "fetch-write: a session whose profile may not read the source is refused" 6 "$rc"
+check_absent "fetch-write: refused: no inbox file" "d1-dr1" "$(ls "$R_DIR/inbox" 2>/dev/null)"
+out="$(rp claude-enterprise fetch-write --repo "$R_REPO" --lane d1 --id d1-dr1 <"$R_FIX/raw.jsonl" 2>&1)"; rc=$?
+check_rc "fetch-write: exit 0" 0 "$rc"
+check "fetch-write: written to the inbox" "WRITTEN d1-dr1 $R_DIR/inbox/d1-dr1.json" "$out"
+IB="$R_DIR/inbox/d1-dr1.json"
+check_eq "fetch-write: the header names the source" "clickup" "$(jq -r .header.source "$IB")"
+check_eq "fetch-write: the header names the request" "d1-dr1" "$(jq -r .header.request "$IB")"
+check "fetch-write: the header has the time" "T" "$(jq -r .header.at "$IB")"
+check "fetch-write: the header names the fields dropped" "custom_fields" "$(jq -r '.header.fields_dropped | join(",")' "$IB")"
+check "fetch-write: the header names the placeholders used" "[email]" "$(jq -r '.header.placeholders | join(",")' "$IB")"
+check_eq "fetch-write: the header names the refused items, ids only" "86c9z9" "$(jq -r '.header.refused | join(",")' "$IB")"
+check_eq "fetch-write: the items" "2" "$(jq -r '.items | length' "$IB")"
+check "fetch-write: the free text stays, with placeholders" "Portal Service returns 500" "$(jq -r '.items[0].body' "$IB")"
+check_eq "fetch-write: the inbox file is mode 600" "-rw-------" "$(ls -ln "$IB" | cut -c1-10)"
+check_eq "fetch-write: the request is written" "written" "$(rl d1 '.data_requests[0].state')"
+r_leaks "fetch-write"
+out="$(re data-rules sanitize --check <"$IB" 2>&1)"; rc=$?
+check_rc "sanitize --check: the inbox file passes" 0 "$rc"
+out="$(printf 'call Jane at (555) 201-7788\n' | re data-rules sanitize --check 2>&1)"; rc=$?
+check_rc "sanitize --check: a phone number fails" 3 "$rc"
+check "sanitize --check: it names the kind" "[phone]" "$out"
+check_absent "sanitize --check: never the value" "201-7788" "$out"
+
+echo "-- handoff: the inbox file is checked again before the lane gets it"
+out="$(re data-rules handoff --repo "$R_REPO" --lane d1 --id d1-dr1 2>&1)"; rc=$?
+check_rc "handoff: exit 0" 0 "$rc"
+check "handoff: checked" "HANDOFF d1-dr1 $IB" "$out"
+check_eq "handoff: the request is handed over" "handed-over" "$(rl d1 '.data_requests[0].state')"
+check "handoff: the lane is told the path" "$IB" "$(rl d1 '.data_requests[0].tell')"
+check "handoff: and the header" "fields dropped" "$(rl d1 '.data_requests[0].tell')"
+check_absent "handoff: the protected fetch folder is gone" "d1-dr1" "$(ls "$R_DIR/protected/fetch" 2>/dev/null)"
+r_leaks "handoff"
+rlane d2
+re data-rules request --repo "$R_REPO" --lane d2 --node impl --source clickup --what "task 86c1x2: all fields" --why "the bug" >/dev/null 2>&1
+re data-rules allow --repo "$R_REPO" --lane d2 --id d2-dr1 --words "yes" >/dev/null 2>&1
+printf '%s\n' "$R_ITEM" | rp claude-enterprise fetch-write --repo "$R_REPO" --lane d2 --id d2-dr1 >/dev/null 2>&1
+# a raw value put in the file after the write (a dropped field's value, no PII shape)
+jq -c '.items[0].note = "chronic xerodermia"' "$R_DIR/inbox/d2-dr1.json" >"$R_TMP/x.json" && cat "$R_TMP/x.json" >"$R_DIR/inbox/d2-dr1.json" && rm -f "$R_TMP/x.json"
+out="$(re data-rules handoff --repo "$R_REPO" --lane d2 --id d2-dr1 2>&1)"; rc=$?
+check_rc "handoff: a raw value of the fetch in the file is refused" 6 "$rc"
+check "handoff: it says why" "RAW VALUE" "$out"
+check_absent "handoff: never the value" "xerodermia" "$out"
+check_eq "handoff: the request failed" "failed" "$(rl d2 '.data_requests[0].state')"
+check_absent "handoff: the lane is not given the file" "inbox" "$(rl d2 '.data_requests[0].tell')"
