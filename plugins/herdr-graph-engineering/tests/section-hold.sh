@@ -30,6 +30,10 @@ j="$(hd status --json --repo "$H_REPO" --no-gh | jq -c '.[] | select(.lane == "h
 check "shown PAUSED" "paused" "$(jq -r .section <<<"$j")"
 txt="$(hd status --text --repo "$H_REPO" --no-gh)"
 check "listed under PAUSED with its reason" "wait for lane x to merge" "$(sed -n '/PAUSED/,/^$/p' <<<"$txt")"
+# the standup sync after the pause writes its own history line; last: still shows the pause
+hd lane standup auto --repo "$H_REPO" --lane h >/dev/null 2>&1
+check "a standup line is the newest history line" "standup: " "$(hl h '.history[-1]')"
+check "last: skips the standup line and shows the pause" "wait for lane x to merge" "$(hd status --json --repo "$H_REPO" --no-gh | jq -r '.[] | select(.lane == "h") | .last')"
 check_absent "never WORKING" "h  " "$(sed -n '/^WORKING/,/^$/p' <<<"$txt")"
 check_absent "AFK does not decide its human node" "AFK decides" "$txt"
 check "ready.sh starts nothing" "NOTHING READY (paused" "$(hd ready --repo "$H_REPO" --lane h)"
