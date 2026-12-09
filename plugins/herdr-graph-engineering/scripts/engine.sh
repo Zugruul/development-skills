@@ -3163,7 +3163,7 @@ start_node() {
             fi
         fi
     fi
-    # a marked lane reuses or adopts an agent only on a recorded profile that covers the mark and that
+    # a marked lane reuses its own agent only on a recorded profile that covers the mark and that
     # its own check verified; any other is stopped (also a working one) and a fresh one starts
     if [ -n "$mine" ] && [ -n "$dtags" ]; then
         local oent oprof dwhy ost0 dres

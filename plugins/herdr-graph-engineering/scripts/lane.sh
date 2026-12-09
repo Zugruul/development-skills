@@ -1765,8 +1765,9 @@ claim)
     lock "$repo"
     st="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].status // "waiting"')"
     # a starting node whose claimer is gone (a tick stopped at its budget, a restarted loop): the
-    # start never ends by itself, so this start takes it over (engine.sh start adopts the agent
-    # that start may have made). A pid of 0 or none names no process: kill -0 0 would signal the group.
+    # start never ends by itself, so this start takes it over (engine.sh start disposes of the agent
+    # that start may have made, which never got its brief, and starts a fresh one). A pid of 0 or none
+    # names no process: kill -0 0 would signal the group.
     took=""
     if [ "$st" = starting ]; then
         old_pid="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].claim.pid // 0')"
