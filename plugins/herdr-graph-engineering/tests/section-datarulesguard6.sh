@@ -99,6 +99,44 @@ check "rule 1: a covering profile may run it" "rc=0" "$(g6 "$(bash6 "cat '$QS'")
 check "rule 1: OpenCode's read tool" "rc=2" "$(g6o "$(jq -cn --arg p "$QS" '{tool: "read", args: {filePath: $p}}')")"
 check "rule 1: a plain file of the lane folder is no protected path" "rc=0" "$(g6 "$(read6 "$G6_DIR/secret.yaml")")"
 
+echo "-- rule 1: a search root above the protected folder, or one that reaches it another way"
+grep6() { c6 Grep "$(jq -cn --arg p "$1" '{pattern: "invented", path: $p, output_mode: "content"}')"; }
+glob6() { c6 Glob "$(jq -cn --arg p "$1" --arg q "$2" '{path: $p, pattern: $q}')"; }
+mkdir -p "$G6_REPO/src" "$G6_TMP/outside"
+ln -s "$G6_DIR" "$G6_TMP/outside/lanes"
+ln -s "$G6_DIR/protected" "$G6_TMP/outside/prot"
+for p in "$G6_DIR" "$G6_REPO/.git" "$G6_REPO" "$G6_DIR/protected/../" "$G6_REPO/src/../.git" "$G6_TMP/outside/lanes" "$G6_TMP/outside/prot" ".git/herdr-graph" ".git"; do
+    check "rule 1: a Grep of $p with no profile is denied" "rc=2" "$(g6 "$(grep6 "$p")")"
+    check "rule 1: a Grep of $p, a profile that does not cover the tags: denied" "rc=2" "$(g6 "$(grep6 "$p")" "${BASIC[@]}")"
+    check "rule 1: a Grep of $p, a covering profile: allowed" "rc=0" "$(g6 "$(grep6 "$p")" "${ENT[@]}")"
+done
+out="$(g6 "$(grep6 "$G6_DIR")")"
+check "rule 1: the message of a search root names the protected folder it holds" "holds the protected folder" "$out"
+check "rule 1: and the tags" "baa" "$out"
+check "rule 1: a Glob rooted at the lane folder is denied" "rc=2" "$(g6 "$(glob6 "$G6_DIR" "**/*.md")")"
+check "rule 1: a Glob rooted at the git folder is denied" "rc=2" "$(g6 "$(glob6 "$G6_REPO/.git" "**/*")")"
+check "rule 1: a Glob whose pattern climbs to the lane folder is denied" "rc=2" "$(g6 "$(glob6 "$G6_REPO/src" "../.git/herdr-graph/**")")"
+check "rule 1: a Glob with a glob in the folder part is denied" "rc=2" "$(g6 "$(c6 Glob "$(jq -cn --arg p "$G6_REPO/.git/herdr-*/**/*.md" '{pattern: $p}')")")"
+check "rule 1: a Glob through the lane folder, covering profile: allowed" "rc=0" "$(g6 "$(glob6 "$G6_DIR" "**/*.md")" "${ENT[@]}")"
+check "rule 1: a Grep with no path, from the checkout, is denied (its root holds the git folder)" "rc=2" "$(g6 "$(c6 Grep '{"pattern": "invented"}')")"
+check "rule 1: a Grep with no path whose cwd is the lane folder is denied" "rc=2" \
+    "$(g6 "$(jq -cn --arg cwd "$G6_DIR" '{session_id: "s1", hook_event_name: "PreToolUse", cwd: $cwd, tool_name: "Grep", tool_input: {pattern: "invented"}}')")"
+check "rule 1: an LS of the lane folder is denied" "rc=2" "$(g6 "$(c6 LS "$(jq -cn --arg p "$G6_DIR" '{path: $p}')")")"
+check "rule 1: OpenCode's grep of the lane folder is denied" "rc=2" "$(g6o "$(jq -cn --arg p "$G6_DIR" '{tool: "grep", args: {pattern: "x", path: $p}}')")"
+check "rule 1: a Grep below the checkout, beside the git folder, is allowed" "rc=0" "$(g6 "$(grep6 "$G6_REPO/src")")"
+check "rule 1: a Grep of a folder outside any repository is allowed" "rc=0" "$(g6 "$(grep6 "$G6_TMP/config")")"
+check "rule 1: a Read of a file beside the protected folder is allowed" "rc=0" "$(g6 "$(read6 "$G6_DIR/plain.yaml")")"
+check "rule 1: a Read through a link to the protected folder is denied" "rc=2" "$(g6 "$(read6 "$G6_TMP/outside/prot/questions/secret-1.md")")"
+for cmd in "grep -r invented .git/herdr-graph" "grep -R invented .git" "grep --recursive invented $G6_DIR" "rg invented .git/herdr-graph" "rg invented" \
+    "find .git -name '*.md'" "ls -R .git/herdr-graph" "tar cf - .git/herdr-graph" "cp -r .git/herdr-graph $G6_TMP/copy" "rsync -a .git/ $G6_TMP/copy" \
+    "grep -r invented $G6_TMP/outside/lanes" "cd src && grep -r invented ../.git" "grep -rn invented \"\$D\""; do
+    check "rule 1: the shell call '$cmd' with no profile is denied" "rc=2" "$(g6 "$(bash6 "$cmd")")"
+done
+check "rule 1: a recursive grep of the lane folder, covering profile: allowed" "rc=0" "$(g6 "$(bash6 "grep -r invented .git/herdr-graph")" "${ENT[@]}")"
+check "rule 1: a recursive grep below the checkout is allowed" "rc=0" "$(g6 "$(bash6 "grep -rn invented src")")"
+check "rule 1: a plain grep of one file beside the folder is allowed" "rc=0" "$(g6 "$(bash6 "grep invented .git/herdr-graph/plain.yaml")")"
+check "rule 1: a find outside any repository is allowed" "rc=0" "$(g6 "$(bash6 "find $G6_TMP/config -name x")")"
+
 echo "-- rule 2: the panes of a marked lane"
 out="$(g6 "$(bash6 "herdr pane read w1:p7 --lines 50")")"
 check "rule 2: reading a marked lane's pane is denied" "rc=2" "$out"
