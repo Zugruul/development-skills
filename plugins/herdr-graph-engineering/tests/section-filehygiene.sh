@@ -71,5 +71,7 @@ while [ "$SECONDS" -lt "$end" ] && [ -n "$tp" ] && kill -0 "$tp" 2>/dev/null; do
 wait 2>/dev/null
 check_eq "after SIGTERM no .tick-out or .lane-tick file is left" "" "$(for x in "$FH_DIR"/.tick-out.* "$FH_DIR"/.lane-tick.*; do [ -e "$x" ] && echo "$x"; done)"
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${FH_TMP:?}"
 unset -f fhl fht

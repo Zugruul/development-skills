@@ -84,4 +84,6 @@ pf_reset
 pf drift --quiet >/dev/null 2>&1
 check "drift.sh --quiet elsewhere still reads a current view, once: nothing changed and nothing judged (no second read)" "1" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "$PF_TMP"

@@ -280,5 +280,7 @@ check_rc "its own exit code" 3 "$rc"
 check_absent "no script uses timeout(1) for a loop child (macOS has none)" "timeout " "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
 
 for r in "$LO_TMP"/run*; do lokill "$r"; done
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${LO_TMP:?}"
 unset -f locopy loe lowait lolive locode lokill lorl

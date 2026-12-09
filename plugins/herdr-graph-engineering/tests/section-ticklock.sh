@@ -281,5 +281,7 @@ i=0; while [ "$i" -lt 600 ] && [ -d "$S_DIR/.tick" ]; do sleep 0.1; i=$((i + 1))
 check "and that detached tick frees the lock" "free" "$([ -d "$S_DIR/.tick" ] && echo held || echo free)"
 unset -f st
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "$K_TMP"
 unset -f kl ticker lp wr
