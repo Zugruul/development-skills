@@ -220,6 +220,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
       const to = x + s.text.length;
       if (col >= x && col < to) {
         if (s.standup !== undefined) return {line, from: x, to, intent: {type: 'standupMark', key: laneKey(ctx.lane), id: s.standup}};
+        if (s.exclude !== undefined) return {line, from: x, to, intent: {type: 'standupExclude', key: laneKey(ctx.lane), id: s.exclude}};
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
         return null;
       }

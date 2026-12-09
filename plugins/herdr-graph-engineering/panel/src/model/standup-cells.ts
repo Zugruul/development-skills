@@ -5,7 +5,7 @@
 
 import {laneKey} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
-import {isShared, standupOf, unsharedEntries} from './standup.js';
+import {isExcluded, isShared, standupOf, unsharedEntries} from './standup.js';
 import {clockText, spansDay} from './stats.js';
 import type {Lane, StandupEntry, StandupType} from './types.js';
 
@@ -30,12 +30,31 @@ function box(checked: boolean, key: string, pending: Marks, outcomes: Outcomes):
   return o ? `[${c}${o.ok ? '✓' : '✗'}]` : `[${checked ? 'x' : ' '}]`;
 }
 
+/** "[-]" (exclude) or "[+]" (include it again), with the mark of its write: "[- …]", "[+ ✓]", "[- ✗]". */
+function toggle(excluded: boolean, key: string, pending: Marks, outcomes: Outcomes): string {
+  const t = excluded ? '+' : '-';
+  if (pending.has(key)) return `[${t} …]`;
+  const o = outcomes.get(key);
+  return o ? `[${t} ${o.ok ? '✓' : '✗'}]` : `[${t}]`;
+}
+
+/** The effect target of an exclude or include from entry `id`'s toggle (state/update.ts effectTarget). */
+export function standupToggleTarget(lane: Lane, id: number): string {
+  return `standup:${laneKey(lane)}:x${id}`;
+}
+
 function entryLine(lane: Lane, e: StandupEntry, long: boolean, width: number, pending: Marks, outcomes: Outcomes): Line[] {
   const s = standupOf(lane);
+  const out = isExcluded(e);
   const checked = isShared(s, e);
-  const b: Seg = {text: box(checked, standupTarget(lane, e.id), pending, outcomes), color: checked ? 'green' : 'fg', standup: e.id};
+  const t: Seg = {text: toggle(out, standupToggleTarget(lane, e.id), pending, outcomes), color: out ? 'grey' : 'dim', exclude: e.id};
   const type = `${e.type}${e.type === 'review' && e.reviewer ? ` (${e.reviewer})` : ''}`;
-  const segs: Seg[] = [b, seg(` ${e.at ? clockText(e.at, long) : '?'} `, 'grey'), seg(type, TYPE_COLOR[e.type], true), seg(` ${e.text}`, checked ? 'dim' : undefined)];
+  const time = seg(` ${e.at ? clockText(e.at, long) : '?'} `, 'grey');
+  // an excluded entry: its toggle only, dimmed, so a mistake can be undone with one click
+  const segs: Seg[] = out
+    ? [t, time, seg(type, 'dim'), seg(` ${e.text}`, 'dim')]
+    : [{text: box(checked, standupTarget(lane, e.id), pending, outcomes), color: checked ? 'green' : 'fg', standup: e.id}, seg(' '), t, time,
+       seg(type, TYPE_COLOR[e.type], true), seg(` ${e.text}`, checked ? 'dim' : undefined)];
   if (e.ref) segs.push({text: ` ${e.ref}`, color: 'blue', open: e.ref});
   return fitSegs(segs, width, 4);
 }
@@ -54,8 +73,14 @@ export function standupLines(lane: Lane, now: string, width: number, marks: {rea
     return out;
   }
   out.push(...fitSegs([seg(mode === 'A' ? `A · never shared · ${entries.length} not shared` : `B · ${entries.length} not shared since entry ${s.shared}`, 'grey'),
-    seg(' · a click on [ ] shares up to there; on [x] moves it back', 'dim')], width));
+    seg(' · a click on [ ] shares up to there; on [x] moves it back; [-] leaves an entry out', 'dim')], width));
   const long = spansDay([now, ...s.entries.map((e) => e.at)]);
-  for (const e of s.entries) out.push(...entryLine(lane, e, long, width, pending, outcomes));
+  for (const e of s.entries.filter((x) => !isExcluded(x))) out.push(...entryLine(lane, e, long, width, pending, outcomes));
+  // the excluded entries, dimmed at the bottom: [+] puts one back
+  const excluded = s.entries.filter(isExcluded);
+  if (excluded.length) {
+    out.push([], [seg(`excluded (${excluded.length}) · left out of the standup; [+] puts one back`, 'grey')]);
+    for (const e of excluded) out.push(...entryLine(lane, e, long, width, pending, outcomes));
+  }
   return out;
 }

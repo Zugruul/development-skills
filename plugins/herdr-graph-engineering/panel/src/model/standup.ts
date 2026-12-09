@@ -23,8 +23,14 @@ export function isShared(s: Standup, e: StandupEntry): boolean {
  */
 export function unsharedEntries(lane: Lane): {readonly mode: 'A' | 'B'; readonly entries: readonly StandupEntry[]} {
   const s = standupOf(lane);
-  if (s.shared === null) return {mode: 'A', entries: s.entries};
-  return {mode: 'B', entries: s.entries.filter((e) => !isShared(s, e))};
+  const live = s.entries.filter((e) => !isExcluded(e));
+  if (s.shared === null) return {mode: 'A', entries: live};
+  return {mode: 'B', entries: live.filter((e) => !isShared(s, e))};
+}
+
+/** Excluded: the user left the entry out of the standup (lane.sh standup exclude); it stays, dimmed. */
+export function isExcluded(e: StandupEntry): boolean {
+  return e.excluded === true;
 }
 
 /** The tab's badge: the entries after the marker (every entry when none); counted from the entries. */
@@ -60,10 +66,16 @@ export function standupTargetPrefix(lane: Lane): string {
   return `standup:${laneKey(lane)}:`;
 }
 
-/** The panel's own record of its last marker write per lane (laneKey → the marker it wrote, and when):
- * shown until view.json agrees, so the box, the badge and A or B follow a click at once, and a second
- * click reads the marker it set (not the view's old one). In memory only. */
-export type StandupShared = ReadonlyMap<string, {readonly shared: number | null; readonly at: number}>;
+/** The panel's own record of its last writes per lane (laneKey → the marker it wrote, the entries it
+ * excluded or included, and when): shown until view.json agrees, so the boxes, toggles, the badge and A
+ * or B follow a click at once, and a second click reads what it set (not the view's old data). shared
+ * undefined: no marker write. In memory only. */
+export interface StandupOverride {
+  readonly shared?: number | null;
+  readonly excluded?: ReadonlyMap<number, boolean>;
+  readonly at: number;
+}
+export type StandupShared = ReadonlyMap<string, StandupOverride>;
 
 /** How long a write the view never agrees with stays shown (as model/addressed.ts). */
 export const STANDUP_SHARED_TIMEOUT_MS = 10 * 60_000;
@@ -73,22 +85,75 @@ export function sharedAfter(write: MarkWrite): number | null {
   return write.action === 'mark' ? write.id : null;
 }
 
-/** The lane with marker `shared`, its unshared count recomputed. */
-export function withShared(lane: Lane, shared: number | null): Lane {
-  const s = standupOf(lane);
-  const unshared = shared === null ? s.entries.length : s.entries.filter((e) => e.id > shared).length;
-  return {...lane, standup: {...s, shared, unshared}};
+/** The record with a marker write (now). */
+export function withMarkerWrite(map: StandupShared, key: string, shared: number | null, at: number): StandupShared {
+  return new Map(map).set(key, {...map.get(key), shared, at});
 }
 
-/** The snapshot as shown: each lane with the panel's own marker while the view has not caught up. */
+/** The record with an exclude (true) or include (false) write of entry `id` (now). */
+export function withExcludeWrite(map: StandupShared, key: string, id: number, excluded: boolean, at: number): StandupShared {
+  const o = map.get(key);
+  return new Map(map).set(key, {...o, excluded: new Map(o?.excluded).set(id, excluded), at});
+}
+
+/** The record without a failed write: the marker (id undefined) or entry `id`'s exclusion. */
+export function withoutWrite(map: StandupShared, key: string, id?: number): StandupShared {
+  const o = map.get(key);
+  if (!o) return map;
+  const excluded = new Map(o.excluded);
+  if (id !== undefined) excluded.delete(id);
+  const next: StandupOverride = {at: o.at, ...(id === undefined || o.shared === undefined ? {} : {shared: o.shared}), ...(excluded.size ? {excluded} : {})};
+  const m = new Map(map);
+  if (next.shared === undefined && !next.excluded) m.delete(key); else m.set(key, next);
+  return m;
+}
+
+/** The lane with marker `shared`, its unshared count recomputed. */
+export function withShared(lane: Lane, shared: number | null): Lane {
+  return recount({...lane, standup: {...standupOf(lane), shared}});
+}
+
+function recount(lane: Lane): Lane {
+  const s = standupOf(lane);
+  const unshared = s.entries.filter((e) => !isExcluded(e) && (s.shared === null || e.id > s.shared)).length;
+  return {...lane, standup: {...s, unshared}};
+}
+
+/** Whether the view already shows every write of the record. */
+function agrees(l: Lane, o: StandupOverride): boolean {
+  const s = standupOf(l);
+  if (o.shared !== undefined && (s.shared ?? null) !== o.shared) return false;
+  for (const [id, v] of o.excluded ?? []) {
+    const e = s.entries.find((x) => x.id === id);
+    if (e && isExcluded(e) !== v) return false;
+  }
+  return true;
+}
+
+function applied(l: Lane, o: StandupOverride): Lane {
+  const s = standupOf(l);
+  const shared = o.shared === undefined ? s.shared : o.shared;
+  const entries = o.excluded?.size
+    ? s.entries.map((e) => {
+        const v = o.excluded?.get(e.id);
+        if (v === undefined || isExcluded(e) === v) return e;
+        if (v) return {...e, excluded: true};
+        const {excluded: _x, ...rest} = e;
+        return rest;
+      })
+    : s.entries;
+  return recount({...l, standup: {...s, shared, entries}});
+}
+
+/** The snapshot as shown: each lane with the panel's own writes while the view has not caught up. */
 export function applyStandupShared<T extends {readonly lanes: readonly Lane[]}>(snap: T, map: StandupShared, now = Date.now()): T {
   if (!map.size) return snap;
   let changed = false;
   const lanes = snap.lanes.map((l) => {
     const o = map.get(laneKey(l));
-    if (!o || now - o.at >= STANDUP_SHARED_TIMEOUT_MS || (standupOf(l).shared ?? null) === o.shared) return l;
+    if (!o || now - o.at >= STANDUP_SHARED_TIMEOUT_MS || agrees(l, o)) return l;
     changed = true;
-    return withShared(l, o.shared);
+    return applied(l, o);
   });
   return changed ? {...snap, lanes} : snap;
 }
@@ -99,7 +164,7 @@ export function reconcileStandupShared(map: StandupShared, snap: {readonly lanes
   const byKey = new Map(snap.lanes.map((l) => [laneKey(l), l]));
   const kept = new Map([...map].filter(([k, o]) => {
     const l = byKey.get(k);
-    return l !== undefined && now - o.at < STANDUP_SHARED_TIMEOUT_MS && (standupOf(l).shared ?? null) !== o.shared;
+    return l !== undefined && now - o.at < STANDUP_SHARED_TIMEOUT_MS && !agrees(l, o);
   }));
   return kept.size === map.size ? map : kept;
 }

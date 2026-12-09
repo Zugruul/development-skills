@@ -212,7 +212,8 @@ test('exclude: a click on [-] excludes at once, [+] includes; one write per lane
   assert.ok(d);
   const lines = standupLines(lane, NOW, d.width);
   const row = lines.findIndex((l) => lineText(l).includes('a token bucket'));
-  const col = d.left + lineText([lines[row]?.[0] ?? {text: ''}]).length + 1;
+  const segs = lines[row] ?? [];
+  const col = d.left + lineText(segs.slice(0, segs.findIndex((g) => g.exclude !== undefined))).length;
   assert.deepEqual(targetAt(s0, {layout: ctx.layout, lane, now: NOW}, d.top + 3 + row, col)?.intent, {type: 'standupExclude', key, id: 2});
   const [s1, ex] = update(s0, {type: 'standupExclude', key, id: 2}, ctx);
   assert.deepEqual(ex && ex.type === 'standupExclude' ? {id: ex.id, exclude: ex.exclude} : null, {id: 2, exclude: true});

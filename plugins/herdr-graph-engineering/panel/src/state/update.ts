@@ -27,7 +27,7 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
-import {markWrite, sharedAfter, standupTargetPrefix, type MarkWrite, type StandupShared} from '../model/standup.js';
+import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -141,6 +141,8 @@ export type Effect =
   | {readonly type: 'deleteNote'; readonly session: string; readonly name: string}
   /** A click on a standup entry's box: lane.sh standup mark --id E, or unmark (the only writers of the shared marker). entry: the box clicked. */
   | {readonly type: 'standupMark'; readonly lane: Lane; readonly write: MarkWrite; readonly entry: number}
+  /** A click on a standup entry's [-] or [+]: lane.sh standup exclude or include --id (the user's only). */
+  | {readonly type: 'standupExclude'; readonly lane: Lane; readonly id: number; readonly exclude: boolean}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /**
@@ -292,6 +294,7 @@ export function effectTarget(e: Effect): string {
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
+    case 'standupExclude': return `${standupTargetPrefix(e.lane)}x${e.id}`;
   }
 }
 
@@ -319,11 +322,8 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   const addressed = item ? new Map(state.addressed).set(item, {at: now, how: addressedHow(effect)}) : state.addressed;
   // a failed standup write: the view's marker shows again
   let standupShared = state.standupShared;
-  if (effect.type === 'standupMark' && !outcome.ok) {
-    const m = new Map(standupShared);
-    m.delete(laneKey(effect.lane));
-    standupShared = m;
-  }
+  if (effect.type === 'standupMark' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane));
+  if (effect.type === 'standupExclude' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane), effect.id);
   return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
 }
 
@@ -770,8 +770,19 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const write = markWrite(target, intent.id);
       if (!write) return [{...state, message: `no standup entry ${intent.id}`}, null];
       // the marker it writes shows at once (and a second click reads it), until the view agrees or the write fails
-      const standupShared = new Map(state.standupShared).set(intent.key, {shared: sharedAfter(write), at: Date.now()});
+      const standupShared = withMarkerWrite(state.standupShared, intent.key, sharedAfter(write), Date.now());
       return [{...state, message: '', standupShared}, {type: 'standupMark', lane: target, write, entry: intent.id}];
+    }
+    case 'standupExclude': {
+      const target = ctx.lanes.get(intent.key);
+      if (!target) return [{...state, message: 'that lane is gone'}, null];
+      const prefix = standupTargetPrefix(target);
+      if ([...state.pending.keys()].some((k) => k.startsWith(prefix))) return [{...state, message: 'the last standup write still runs'}, null];
+      const entry = standupOf(target).entries.find((e) => e.id === intent.id);
+      if (!entry) return [{...state, message: `no standup entry ${intent.id}`}, null];
+      const exclude = !isExcluded(entry);
+      const standupShared = withExcludeWrite(state.standupShared, intent.key, intent.id, exclude, Date.now());
+      return [{...state, message: '', standupShared}, {type: 'standupExclude', lane: target, id: intent.id, exclude}];
     }
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item

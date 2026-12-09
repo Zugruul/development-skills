@@ -89,5 +89,7 @@ export type Intent =
   | {readonly type: 'closedButton'; readonly button: ClosedButton}
   /** A click on the box of standup entry `id` of lane `key` (the standup tab): share up to it, or move the marker back. */
   | {readonly type: 'standupMark'; readonly key: string; readonly id: number}
+  /** A click on the [-] or [+] toggle of standup entry `id` of lane `key`: leave it out of the standup, or put it back. */
+  | {readonly type: 'standupExclude'; readonly key: string; readonly id: number}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
   | {readonly type: 'disarm'; readonly seq: number};

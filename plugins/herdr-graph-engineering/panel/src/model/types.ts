@@ -303,6 +303,8 @@ export interface StandupEntry {
   /** The human reviewer of a review entry. */
   readonly reviewer?: string;
   readonly ref?: string;
+  /** The user left it out of the standup (lane.sh standup exclude): kept, dimmed, out of A, B and the badge. */
+  readonly excluded?: boolean;
 }
 
 /** A lane's standup timeline (view.json standup): its entries, the pinned In progress line, the shared marker. */

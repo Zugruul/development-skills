@@ -24,6 +24,8 @@ export interface Seg {
   readonly layout?: 'auto' | 'tall' | 'wide';
   /** A click on this box marks or moves the standup tab's shared marker at this entry id (model/standup-cells.ts). */
   readonly standup?: number;
+  /** A click on this toggle excludes the standup entry with this id, or includes it again (model/standup-cells.ts). */
+  readonly exclude?: number;
 }
 
 export type Line = readonly Seg[];

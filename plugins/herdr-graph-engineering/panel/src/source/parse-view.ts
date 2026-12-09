@@ -59,6 +59,7 @@ function toStandup(v: unknown): Standup | null {
       ...(typeof e['node'] === 'string' ? {node: e['node']} : {}),
       ...(typeof e['reviewer'] === 'string' ? {reviewer: e['reviewer']} : {}),
       ...(typeof e['ref'] === 'string' ? {ref: e['ref']} : {}),
+      ...(e['excluded'] === true ? {excluded: true} : {}),
     }));
   const p = v['in_progress'];
   const inProgress = isObject(p) && typeof p['text'] === 'string' ? {at: typeof p['at'] === 'string' ? p['at'] : null, text: p['text']} : null;
