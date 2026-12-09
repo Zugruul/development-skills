@@ -146,6 +146,7 @@ check "and fails" "FAILURE(S)" "$out"
 echo "== leftover: the runner refuses a section whose state folder is the real one =="
 mkdir -p "$LV_TMP/bin" "$LV_TMP/fixed"
 # mktemp gives the fixed folder to the section's own run (it has a test mark), the real one elsewhere
+# shellcheck disable=SC2016  # the stand-in's own variables, expanded when it runs
 printf '#!/bin/sh\n[ -n "${LV_FIXED:-}" ] && [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && { echo "$LV_FIXED"; exit 0; }\nPATH="%s" exec mktemp "$@"\n' "$PATH" >"$LV_TMP/bin/mktemp"
 chmod +x "$LV_TMP/bin/mktemp"
 printf 'check "real section ran" "ok" "ok"\n' >"$LV_P/tests/section-real.sh"
@@ -155,6 +156,7 @@ check "the section is refused" "FAIL section-real.sh: its state folder is the re
 check_absent "and never runs" "real section ran" "$out"
 
 # whatever a failed check left running: only processes whose command line holds a folder of this section
+# shellcheck source=/dev/null
 lv_stop() { local p; for p in $(lv_alive "$1"); do [ "$p" = none ] || (. "$PLUGIN/scripts/src/proc.sh"; kill_tree "$p"); done; }
 for lv_d in "$LV_TMP" "$(cat "$LV_TMP/forget.dir" 2>/dev/null)" "$(cat "$LV_TMP/forgetrm.dir" 2>/dev/null)"; do [ -z "$lv_d" ] || lv_stop "$lv_d"; done
 rm -rf "${LV_TMP:?}"

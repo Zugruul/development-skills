@@ -166,6 +166,7 @@ kill9_tree() {
 # working folder lies in DIR or its test mark (HERDR_GRAPH_TEST_RUN) is in DIR or is the section's
 loop_pids() {
     local d="$1" p a ok
+    # shellcheck disable=SC2009  # the whole command line of each, on Linux and macOS alike
     while read -r p a; do
         [ "$p" != "$$" ] || continue
         ok=0
