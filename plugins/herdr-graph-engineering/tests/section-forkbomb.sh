@@ -148,5 +148,6 @@ check "ghfacts.sh fetch with a live holder: BUSY" "BUSY" "$(cd "$FB_REPO" && XDG
 [ ! -f "$PLUGIN/scripts/costs.sh" ] || check "costs.sh fetch with a live holder: BUSY" "BUSY" "$(cd "$FB_REPO" && XDG_STATE_HOME="$G_ST" HERDR_GRAPH_COSTS_EVERY=60 bash "$PLUGIN/scripts/costs.sh" fetch 2>&1)"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
 
+stop_loops
 rm -rf "${FB_TMP:?}"
 unset -f fbe fblive fbwait fbkill fkl

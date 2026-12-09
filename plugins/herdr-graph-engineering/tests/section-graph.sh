@@ -242,7 +242,7 @@ check_rc "a gate that does not finish times out with exit 5" 5 "$rc"
 check "the timeout says how to keep waiting" "--wait" "$out"
 check "the node stays running" "running" "$(lf '.nodes.tests.status' gated)"
 # stop it and drop its heartbeat: the lane keeps showing the gate as running, as before gate liveness
-kill -9 "$(jq -r '.pid' "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/gates/gated/tests.json")" 2>/dev/null
+kill9_tree "$(jq -r '.pid' "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/gates/gated/tests.json")"
 rm -rf "$(git -C "$REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/gates/gated"
 
 echo "== graph: G2 pair, human, skip, review, custom =="

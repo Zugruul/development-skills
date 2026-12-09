@@ -108,4 +108,6 @@ check "the example's last_tick_epoch is its last_tick" "true" "$(jq -r '(.last_t
 check "the example's ages are not after its time" "true" "$(jq -r '(.time | fromdateiso8601) as $t | ($t - .lock_age_s) <= $t and (.last_tick | fromdateiso8601) <= $t and .view_age_s >= 0' <<<"$gh_ex" 2>&1)"
 check "monitor.sh usage names it" "graph: health" "$(sed -n 1,60p "$PLUGIN/scripts/monitor.sh")"
 
+# every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
+stop_loops
 rm -rf "${GH_TMP:?}"

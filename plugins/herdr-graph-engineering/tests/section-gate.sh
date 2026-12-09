@@ -122,7 +122,7 @@ check "the limit is configurable" "working" "$(HERDR_GRAPH_GATE_STALL=99999999 g
 check "drift.sh takes it too" "NO DRIFT" "$(gt drift --repo "$T_REPO" --gate-stall 99999999)"
 
 echo "== gate: a gate whose process is gone =="
-kill -9 "$(hb '.pid' slow)" 2>/dev/null
+kill9_tree "$(hb '.pid' slow)"
 check "a gone gate needs the user" "tests: gate process $(hb '.pid' slow) is gone without an EXIT line" "$(gt status --json --repo "$T_REPO" | jq -r '.[] | select(.lane == "slow") | .attention | join(" ")')"
 out="$(gt drift --repo "$T_REPO")"
 check "drift.sh flags it" "DRIFT slow/tests gate-lost" "$out"
