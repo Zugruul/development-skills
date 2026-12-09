@@ -1150,7 +1150,11 @@ cmd_scrub() {
         esac
     done
     if [ "$json" = 1 ]; then
-        jq -rR "$DR_SANITIZE_JQ"' . as $l | (try (fromjson | walk(if type == "string" then scrub([]) else . end) | tojson) catch ($l | scrub([])))'
+        # keys and values, at every depth (walk is bottom up). Two keys that become one placeholder add
+        # their values when both are numbers (a bar category, a series), else the last one stays
+        jq -rR "$DR_SANITIZE_JQ"' def skeys: reduce to_entries[] as $e ({}; ($e.key | scrub([])) as $k
+                | if (.[$k] | type) == "number" and ($e.value | type) == "number" then .[$k] += $e.value else .[$k] = $e.value end);
+            . as $l | (try (fromjson | walk(if type == "string" then scrub([]) elif type == "object" then skeys else . end) | tojson) catch ($l | scrub([])))'
     else
         jq -rR "$DR_SANITIZE_JQ"' scrub([])'
     fi
