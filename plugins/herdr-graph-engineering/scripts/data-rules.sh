@@ -272,8 +272,26 @@ def scrub($own): tostring
   | gsub("\\b(?:Mr|Mrs|Ms|Miss|Mx|Dr|Prof)\\.?\\s+[A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+)?"; "[person]")
   | gsub("(?<k>\\b(?:[Pp]atient|[Mm]ember|[Ii]nsured|[Ss]ubscriber|[Gg]uardian|[Cc]lient|[Cc]ustomer|[Cc]ontact|[Rr]eferred by)(?:\\s+[Nn]ame)?\\s*:\\s*|\\b(?:[Pp]atient|[Gg]uardian|[Ii]nsured)\\s+|\\b[Nn]ame\\s*:\\s*)[A-Z][A-Za-z'-]+(?:\\s+[A-Z][A-Za-z'-]+){0,2}"; "\(.k)[person]");
 def leaves: [.. | scalars | select(type == "string" or type == "number") | tostring | gsub("^\\s+|\\s+$"; "") | select(length > 0)];
-def handle: if type == "object" then with_entries(select(.key | IN("id", "username", "login", "handle"))) elif type == "string" then scrub([]) else . end;
-def ownids: [(.id, .qualified_id, .number, .key, .custom_id) | select(. != null) | tostring | match("[0-9]{6,}"; "g").string];
+def idkeys: ["id", "qualified_id", "number", "key", "custom_id", "list_id", "folder_id", "space_id", "project_key"];
+def datekeys: ["updated_at", "created_at", "due_date", "start_date", "closed_at"];
+def idshape: tostring | test("^[A-Za-z0-9_.:/#-]+$");
+def hshape: tostring | test("^@?[A-Za-z0-9_.-]+$");
+def dshape: test("^[0-9][0-9TZ:.+/ -]*$");
+def handle: if type == "object" then with_entries(select(.key | IN("id", "username", "login", "handle"))
+      | select(if .key == "id" then (.value | idshape) else (.value | type == "string" and hshape) end))
+    elif type == "string" then (if hshape then . else null end) elif type == "number" then . else null end;
+def ownids: [.[idkeys[]] | select(. != null) | tostring | match("[0-9]{6,}"; "g").string];
+def pathnums: (split("?")[0] | split("#")[0]) | [match("[0-9]{6,}"; "g").string];
+# keptbad($own): a kept field that is no free text, label, tag, child or assignee still holds a PII
+# shape: an id field that is no id shape, a link whose text the placeholders change (the long numbers
+# of its path stay), a date that is no date shape and that they change, any other string they change
+def keptbad($own): to_entries | any(.[]; .key as $kk
+    | select(($kk | IN("title", "body", "description", "comments", "labels", "tags", "children", "assignee", "assignees")) | not)
+    | .value | [.. | strings] | any(.[];
+        if ($kk | IN(idkeys[])) then (idshape | not)
+        elif $kk == "url" then (. as $u | scrub($own + ($u | pathnums)) != $u)
+        elif ($kk | IN(datekeys[])) and dshape then false
+        else (. as $s | scrub($own) != $s) end));
 def textval($own): if type == "null" then null
   elif type == "array" then map(if type == "object" then (.body // .text // .comment // null) else . end | select(. != null) | scrub($own))
   else scrub($own) end;
@@ -281,11 +299,13 @@ def labelval($own): (if type == "array" then . elif type == "null" then [] else 
   | map(if type == "object" then (.name // .label // null) else . end | select(. != null) | scrub($own));
 def san($keep; $txt):
   . as $o | ($o | ownids) as $own
+  # the id and the qualified id stay as they are, also in a refusal: one that is no id shape drops the item
+  | if any($o.id, $o.qualified_id; . != null and (idshape | not)) then error("an id that is no id shape") else . end
   | (reduce ($o | to_entries[]) as $e ({};
       if ($e.key | IN($txt[])) then ($e.value | textval($own)) as $tv | if $tv == null then . else .[$e.key] = $tv end
       elif $e.key == "children" then .children = [$e.value | lst[] | objects | san($keep; $txt)]
       elif ($e.key | IN($keep[])) | not then .
-      elif ($e.key | IN("assignee", "assignees")) then .[$e.key] = ($e.value | if type == "array" then map(handle) else handle end)
+      elif ($e.key | IN("assignee", "assignees")) then .[$e.key] = ($e.value | if type == "array" then map(handle | select(. != null)) else handle end)
       elif ($e.key | IN("labels", "tags")) then .[$e.key] = ($e.value | labelval($own))
       else .[$e.key] = $e.value end)) as $k
   | ([$o | to_entries[] | select((.key | IN($keep[]) or IN($txt[]) or . == "children") | not) | .value | leaves[]]
@@ -293,9 +313,9 @@ def san($keep; $txt):
   | ([$k | to_entries[] | select((.key | IN($txt[]) or IN("labels", "tags", "children")) | not) | .value | leaves[] | ascii_downcase]) as $safe
   | ([$dropall[] | ascii_downcase | select(length >= 4)] | unique - $safe) as $d
   | ($k | leaves | map(ascii_downcase) | join("\n")) as $hay
-  | if any($d[]; . as $v | $hay | contains($v)) then
+  | if any($d[]; . as $v | $hay | contains($v)) or ($k | keptbad($own)) then
       {id: $o.id} + (if $o.qualified_id != null then {qualified_id: $o.qualified_id} else {} end)
-      + {state: ($o.state // "open"),
+      + {state: (($k.state // "open") | if type == "string" and scrub([]) == . then . else "open" end),
          labels: [$k.labels | lst[] | tostring | select(ascii_downcase as $l | all($d[]; . as $v | $l | contains($v) | not))],
          title: "[refused by sanitizer]", body: "", sanitized: true, refused: true}
     else $k + {sanitized: true} end;

@@ -229,7 +229,11 @@ An ingest (intake) lane pulls items from a source, for example ClickUp tasks. On
    | `jira` | the list above, and `key`, `issue_type`, `project_key` |
    | `github` | the list above, and `number`, `repository` |
 
-   An assignee keeps only its handle (`id`, `username`, `login`, `handle`), never a name or an email. Labels and tags go through the free-text step, and are always a list: `null` gives `[]`, one string a list of one, and a null or nameless label is left out. A free-text field whose value is `null` is left out (never the text `null`), and so is a null comment.
+   An assignee keeps only its handle: `id` (an id shape), and `username`, `login` or `handle` only when the value is one word of letters, digits and `. _ -` (a display name such as `Jane Roewen` is dropped). A string assignee stays only in that shape too. Never a name or an email.
+
+   A kept field that is no free text, label or tag gets the PII check: an id field (`id`, `qualified_id`, `number`, `key`, `custom_id`, `list_id`, `folder_id`, `space_id`, `project_key`) must be an id shape (letters, digits and `_ . : / # -`); a link (`url`), a date and any other kept string must stay the same through the placeholders (the long numbers of a link's path, and a date shape, stay). Any other value refuses the item (step 3), so a link never breaks silently. An `id` or `qualified_id` that is no id shape drops the item.
+
+   Labels and tags go through the free-text step, and are always a list: `null` gives `[]`, one string a list of one, and a null or nameless label is left out. A free-text field whose value is `null` is left out (never the text `null`), and so is a null comment.
 2. **The free text.** `title`, `body`, `description` and `comments` always stay, through the placeholders. `children` (the items of an epic) are sanitized one by one, with the same steps. The placeholders replace these shapes:
 
    | Shape | Placeholder |
