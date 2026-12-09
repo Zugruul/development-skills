@@ -139,7 +139,8 @@ check_eq "released: the stream's class" "released baa" "$(jq -r '"\(.class) \(.t
 out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x" --value 42 --series owner)"; rc=$?
 check "released: a series name outside the labels is refused" "PROTECTED TEXT" "$out"
 check_rc "released: that push exits 6" 6 "$rc"
-out="$(printf '{"t":"log","msg":"slo 42"}\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x")"; rc=$?
+yq -i ".declared.releases[\"mon/notes\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
+out="$(printf '{"t":"log","msg":"slo 42"}\n' | dm monitor push --repo "$DM_REPO" --monitor mon --stream notes --from-read "cmd: datadog-ci slo get x")"; rc=$?
 check "released: a text record is refused" "PROTECTED TEXT" "$out"
 check_rc "released: the text push exits 6" 6 "$rc"
 out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo --from-read "cmd: datadog-ci slo get x" --value 42 --series slo --title "slo of Mrs. Roewen")"; rc=$?
@@ -163,7 +164,7 @@ feeders:
     every: 30
 YAML
 out="$(dm feeder start --repo "$DM_REPO" --monitor mon2 --no-wait)"
-check "feeder: it starts" "STARTED slo" "$out"
+check_eq "feeder: it starts (or a tick started it first)" "1" "$(printf '%s\n' "$out" | grep -cE '^(STARTED|RUNNING) slo')"
 check_eq "feeder: the lane is marked at the start" "baa" "$(yq -r '.data.tags | join(",")' "$DM_DIR/mon2.yaml")"
 for _ in $(seq 1 50); do [ -s "$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" ] && break; sleep 0.2; done
 check_eq "feeder: its stream is released" "released" "$(jq -r .class "$DM_DIR/streams/lanes/mon2/s/slo/class.json" 2>/dev/null)"

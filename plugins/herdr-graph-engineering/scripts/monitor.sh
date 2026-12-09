@@ -53,7 +53,7 @@
 #       the graph panel for every pane id (an older rule "herdr pane read <id>" counts as it)
 #   monitor.sh mask                 stdin to stdout with secrets masked
 #   monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines]
-#                   [--level L] [--value V [--series ID]] [--retention-age Nh|Nd]
+#                   [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--from-read READ]
 #       one batch of records (stdin, one a line; --value: one point, no stdin) into data stream S of
 #       monitor lane M, for the data pane (src/stream.sh, references/monitor.md "Data streams"):
 #       checked, cleaned of escape sequences, masked and capped; the lane's folder evicted to its
@@ -61,6 +61,10 @@
 #       lane <bytes> of <budget> bytes. Exit 0 all written, 3 some dropped, 2 usage, 4 a lock stays
 #       busy (nothing written), 6 refused (no monitor lane, closed, bad stream id, stream cap with no
 #       idle stream, lane limit). No lane file, no tick lock, no tick.
+#       A marked lane (data rules, phase 5): with a declared.releases entry for M/S and --from-read READ (the
+#       feeder's read, as declared), only numbers and the entry's labels pass (else PROTECTED TEXT, exit 6),
+#       and the stream is released; else every text goes through the placeholders and the stream is
+#       protected. Its class is in the stream's class.json.
 #   monitor.sh streams --monitor M [--json]          id kind title records bytes updated dropped evicted
 #   monitor.sh streams --monitor M --show S [--tail N]   meta, state and the last N records (50)
 #   monitor.sh streams --monitor M --drop S          delete stream S (the monitor's own data)
@@ -140,7 +144,7 @@ if [ "$cmd" = mask ]; then probe_mask; exit 0; fi
 repo="$(pwd)" mon="" limit="" set_to="" id="" text="" reason="" final=0 count=0 yes=0 prepare=0 new_targets="" new_until=""
 psave=0 name="" pread="" pparse="" ptest="" pstage="" pevery="" observed="" pvalue="" pevidence="" prodok="" uwords=""
 symptom="" action="" tier="" confidence="" undo="" to="" note="" did="" class="" opinion="" now_too=0
-sid="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
+sid="" sfrom="" skind="" stitle="" sunit="" sfmt=json slevel=info sseries="" sage="" sshow="" stail=50 sdrop="" sjson=0
 lanes=() prs=() cmds=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -190,6 +194,7 @@ while [ $# -gt 0 ]; do
         --format) need_value "$1" $#; sfmt="$2"; shift 2 ;;
         --level) need_value "$1" $#; slevel="$2"; shift 2 ;;
         --series) need_value "$1" $#; sseries="$2"; shift 2 ;;
+        --from-read) need_value "$1" $#; sfrom="$2"; shift 2 ;;
         --retention-age) need_value "$1" $#; sage="$2"; shift 2 ;;
         --show) need_value "$1" $#; sshow="$2"; shift 2 ;;
         --tail) need_value "$1" $#; stail="$2"; shift 2 ;;
@@ -1115,7 +1120,7 @@ do_streams() {
 }
 
 case "$cmd" in
-push) mon_file; [ -n "$sid" ] || usage "monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines] [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--repo DIR]"; stream_push ;;
+push) mon_file; [ -n "$sid" ] || usage "monitor.sh push --monitor M --stream S [--kind K] [--title T] [--unit U] [--format json|lines] [--level L] [--value V [--series ID]] [--retention-age Nh|Nd] [--from-read READ] [--repo DIR]"; stream_push ;;
 streams) do_streams ;;
 check)
     [ -n "$mon" ] || [ "${#lanes[@]}" -gt 0 ] || [ "${#prs[@]}" -gt 0 ] || [ "${#cmds[@]}" -gt 0 ] ||

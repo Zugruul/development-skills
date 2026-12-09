@@ -749,6 +749,61 @@ stream_push_input() {
 # stream_push_in_fail STEP: a copy of the batch failed before any lock: exits 1, nothing written
 stream_push_in_fail() { die "FAILED: $1; written before it: nothing; push again" 1; }
 
+# ---- data rules, phase 5: the class of a stream of a marked lane (references/data-rules.md, "Monitor marks") ----
+# stream_class_pre IN: before the batch is read. A lane with no data mark: STREAM_CLASS "". A marked lane
+# whose push names the read of a declared.releases entry for <lane>/<stream> (--from-read): released,
+# STREAM_LABELS its labels. Any other push of a marked lane: protected, and IN, the title, the unit and
+# the series go through the placeholders (data-rules.sh scrub) before anything is written.
+# shellcheck disable=SC2154
+stream_class_pre() {
+    local in="$1" out ds
+    STREAM_CLASS="" STREAM_LABELS="[]" STREAM_TAGS=""
+    STREAM_TAGS="$(yq -r '(.data.tags // []) | join(",")' "$dir/$mon.yaml" 2>/dev/null)"
+    [ -n "$STREAM_TAGS" ] || return 0
+    ds="$(dirname "${BASH_SOURCE[0]}")/.."
+    if [ -n "$sfrom" ] && out="$(bash "$ds/data-rules.sh" check --declared releases --key "$mon/$sid" --read "$sfrom" 2>/dev/null)"; then
+        STREAM_CLASS=released
+        STREAM_LABELS="$(printf '%s' "${out##* labels }" | jq -Rc 'split(",") | map(select(length > 0))')"
+        return 0
+    fi
+    STREAM_CLASS=protected
+    if [ -s "$in" ]; then
+        if [ "$sfmt" = json ]; then bash "$ds/data-rules.sh" scrub --json <"$in" >"$in.scrub"; else bash "$ds/data-rules.sh" scrub <"$in" >"$in.scrub"; fi ||
+            { rm -f "$in.scrub"; die "FAILED: the scrub of a protected push; written before it: nothing; push again" 1; }
+        mv -f "$in.scrub" "$in" || die "FAILED: the scrub of a protected push; written before it: nothing; push again" 1
+    fi
+    [ -z "$stitle" ] || stitle="$(printf '%s' "$stitle" | bash "$ds/data-rules.sh" scrub)"
+    [ -z "$sunit" ] || sunit="$(printf '%s' "$sunit" | bash "$ds/data-rules.sh" scrub)"
+    [ -z "$sseries" ] || sseries="$(printf '%s' "$sseries" | bash "$ds/data-rules.sh" scrub)"
+}
+
+# stream_class_check: a released push holds only numbers under its labels: pt and pts records whose
+# series are labels, a gauge or bar whose label and categories are labels, and a meta whose title,
+# unit and series are labels. Anything else: PROTECTED TEXT (exit 6), nothing written.
+stream_class_check() {
+    local bad
+    [ "$STREAM_CLASS" = released ] || return 0
+    bad="$(cat "$af" "$sf" "$mf" 2>/dev/null | jq -rs --argjson l "$STREAM_LABELS" '
+        def ok($x): $x == null or $x == "" or ($l | index([$x]) != null);
+        # the meta file holds the meta object with no t
+        [.[] | (.t // "meta") as $tt
+               | if $tt == "pt" then (select(ok(.s) | not) | "series \(.s)")
+                 elif $tt == "pts" then (.y | keys[] | select(ok(.) | not) | "series \(.)")
+                 elif $tt == "gauge" then (select(ok(.label) | not) | "label \(.label)")
+                 elif $tt == "bar" then (.cats | keys[] | select(ok(.) | not) | "category \(.)")
+                 elif $tt == "meta" then ((select(ok(.title) | not) | "title \(.title)"), (select(ok(.unit) | not) | "unit \(.unit)"),
+                      ((.series // [])[] | (.id, .label) | select(ok(.) | not) | "series \(.)"))
+                 else "a \($tt) record (text)" end] | .[0] // ""' 2>/dev/null)" || bad="a record that is not JSON"
+    [ -z "$bad" ] || { stream_lane_drop; die "PROTECTED TEXT: stream $sid of marked lane $mon is released for numbers and the labels $(jq -r 'join(", ")' <<<"$STREAM_LABELS") only; this push holds $bad. Nothing is written" 6; }
+}
+
+# stream_class_write SD: the stream's class.json ({class, tags}), a temporary file and a rename
+stream_class_write() {
+    [ -n "$STREAM_CLASS" ] && [ -d "$1" ] || return 0
+    jq -cn --arg c "$STREAM_CLASS" --arg t "$STREAM_TAGS" '{class: $c, tags: ($t | split(","))}' >"$1/.class.json.$$.tmp" &&
+        mv -f "$1/.class.json.$$.tmp" "$1/class.json"
+}
+
 # stream_push: monitor.sh push. Globals from monitor.sh: dir mon sid skind stitle sunit sfmt slevel
 # pvalue sseries sage (set by monitor.sh, hence SC2154). Prints the answer; exits 0 all written,
 # 3 some dropped, 2 usage, 4 busy, 6 refused, 1 a storage step failed (FAILED names it).
@@ -787,11 +842,14 @@ stream_push() {
             drops0="batch"$'\n'
         fi
     fi
+    # the data rules, phase 5: a marked lane's push is protected (placeholders) or released (numbers)
+    stream_class_pre "$in"
     # the mask of src/probe.sh, joined by prefix and suffix (a ${x/p/r} would read & in it)
     prog="${STREAM_PUSH_JQ%%MASK_JQ*}$PROBE_MASK_JQ${STREAM_PUSH_JQ#*MASK_JQ}"
     # a first read without a lock: a batch that writes nothing admits no lane
     oldm="$(head -c "$STREAM_LINE_MAX" "$sd/meta.json" 2>/dev/null)"
     stream_push_eval "$oldm"
+    stream_class_check
     [ "$n_app" -gt 0 ] || [ -s "$sf" ] || [ -s "$mf" ] || stream_push_nothing
     # point 0, admission; point 1, the lane lock and the re-check
     while :; do
@@ -825,6 +883,7 @@ stream_push() {
     if [ "$oldm2" != "$oldm" ]; then
         oldm="$oldm2"
         stream_push_eval "$oldm"
+        stream_class_check
         [ "$n_app" -gt 0 ] || [ -s "$sf" ] || [ -s "$mf" ] || stream_push_nothing
     fi
     b="$(stream_budget "$root")"
@@ -885,6 +944,7 @@ stream_push() {
     fi
     if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = counts-tmp-mid ]; then printf '{"x' >"$ld/counts.json.$$.tmp"; stream_stop_at counts-tmp-mid; fi
     stream_counts "$ld" "$sid" "$n_drop" 0 || stream_push_fail "counts (counts.json, the display counters)"
+    stream_class_write "$sd" || stream_push_fail "class (class.json, the data rules class of the stream)"
     evn="$(printf '%s' "$STREAM_EVICTED" | awk -F '\t' '{s += $2} END {printf "%d", s}')"
     meas="$(stream_measure "$ld")"
     stream_lane_drop
