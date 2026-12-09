@@ -35,7 +35,7 @@ This file is the contract between the engine and a front end. A front end is a p
 
 The engine also writes `view-closed.json`, `view-closed-slim.json` and `view-closed.idx` (the cache of the closed lanes, `docs/engine.md`). These files are for the engine only. A front end does not read them.
 
-A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; `session.sh` writes `<session>.json` beside each one after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
+A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
 
 ## view.json
 

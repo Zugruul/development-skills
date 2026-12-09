@@ -12,7 +12,7 @@
 # Every write takes the folder's lock, writes a temporary file and renames it. A session file that
 # does not parse is refused (SESSION FILE DOES NOT PARSE, exit 1) and kept: never started afresh.
 # After each write, <session>.json beside it holds the same data (the JSON mirror, for a front end with
-# no YAML parser); the YAML stays the source.
+# no YAML parser; src/common.sh write_session, which decide.sh uses too); the YAML stays the source.
 # Text that looks like a token, key or password is refused: never store secrets here.
 #
 # Usage (every command takes --session NAME, default graph):

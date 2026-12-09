@@ -292,7 +292,7 @@ view_cache_assemble() {
     printf '%s\n' "$in" | view_cache_assemble "$d" "$g" "$mode"
 }
 
-# The per-lane view files (G2 of the GUI plan): a front end that reads at most 1 MiB a file (a Herdr
+# The per-lane view files: a front end that reads at most 1 MiB a file (a Herdr
 # app mod) reads one lane at a time, and only the lanes that changed. Beside view.json:
 #   view.d/<file>.json   one lane's view.json entry, one line. <file> is the lane's name with each
 #                        character outside A-Z a-z 0-9 . _ - made "_"; a name already taken (case

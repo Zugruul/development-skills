@@ -211,7 +211,7 @@ Additions to the engine (optional fields; an old panel ignores them, a new panel
 | `nodes[].started_at`, `nodes[].ended_at` | `view.json` | `src/view.sh` view_build, from the lane file's history |
 | `prs[].checks`: `pass`, `fail`, `pending` or null | `gh-facts.json`, copied into `view.json` | `ghfacts.sh` (one more field in its `gh` query) |
 | `view_version`: 1 | each entry | `src/view.sh`; the panel shows "update the plugin" for a newer major |
-| `needs` of the orchestrators (today `session.sh add --list needs` in YAML) | a JSON mirror beside each session file (`sessions/<s>.json`, written since phase G2 of the GUI plan) | `session.sh` on each change; the Ink panel still runs `yq -o=json` once per changed session file |
+| `needs` of the orchestrators (today `session.sh add --list needs` in YAML) | a JSON mirror beside each session file (`sessions/<s>.json`, written by `session.sh` and `decide.sh`) | each writer of a session file on each change (`write_session`); the Ink panel still runs `yq -o=json` once per changed session file |
 
 Repository discovery: `lane_repos` (`src/common.sh:220`) calls `herdr workspace list`, `herdr pane list` and `git rev-parse`. The panel runs it once at start, then on a Herdr socket event (`events.subscribe`: workspace and pane changes), and at most once a minute.
 
