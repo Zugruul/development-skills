@@ -1166,6 +1166,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
+### v0.11.0 — 2026-12-09
+
+- feat(monitors-extended): system health in monitor-system-metrics, alias monitor-system-health (#893) (`29039259`)
+
 ### v0.10.1 — 2026-12-09
 
 - fix(herdr-graph-engineering): monitor feeders and briefs follow the live install; cached probe records name their probe (#895) (`faed53ea`)
