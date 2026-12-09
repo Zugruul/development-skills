@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.113.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): per-lane view files and the session JSON mirror (#890) (`2d6607fd`)
+
 ### v0.112.1 — 2026-12-09
 
 - fix(herdr-graph-engineering): one task is one lane, a split is a suggestion (#889) (`06e37328`)
