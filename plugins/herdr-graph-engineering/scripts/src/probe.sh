@@ -501,6 +501,21 @@ probe_panel_kind() {
     return 1
 }
 
+# probe_revealed: 0 while any reveal file of the panel (${XDG_STATE_HOME}/herdr-graph/data-reveal/*.json,
+# {until: epoch ms}) is in force: the panel shows a protected stream in clear text, so no probe reads
+# its screen. A file that does not parse is taken as in force (fail closed).
+probe_revealed() {
+    local f now u
+    now=$(( $(date +%s) * 1000 ))
+    for f in "${XDG_STATE_HOME:-$HOME/.local/state}"/herdr-graph/data-reveal/*.json; do
+        [ -f "$f" ] || continue
+        u="$(jq -r '.until // 0 | floor' "$f" 2>/dev/null)" || return 0
+        case "$u" in '' | *[!0-9]*) return 0 ;; esac
+        [ "$u" -le "$now" ] || return 0
+    done
+    return 1
+}
+
 # probe_panel_approved REPO: 0 when a monitor_allow rule approves panel: ("panel:" or "panel: <the
 # plugin id>"). An older rule "herdr pane read <pane id>", approved for the graph panel, counts too.
 probe_panel_approved() {

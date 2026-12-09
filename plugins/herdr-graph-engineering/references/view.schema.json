@@ -69,6 +69,7 @@
         "owner": {"description": "The orchestrator agent that owns the lane; empty when none.", "$ref": "#/$defs/text"},
         "idea": {"$ref": "#/$defs/text"},
         "cleanup": {"$ref": "#/$defs/text"},
+        "data": {"description": "The lane's data mark (lane.sh mark, references/data-rules.md): its tags only, never where they came from; null when the lane is not marked. Cross-lane watchers skip a marked lane.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["tags"], "properties": {"tags": {"$ref": "#/$defs/texts"}}}]},
         "branch": {"$ref": "#/$defs/text"},
         "gate": {"description": "The lane's gate command.", "$ref": "#/$defs/text"},
         "gate_pane": {"$ref": "#/$defs/text"},

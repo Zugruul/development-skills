@@ -844,7 +844,7 @@ view_build() {
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
-             workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""),
+             workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # the panel audit: the last 200 history lines, in order (history holds the total)

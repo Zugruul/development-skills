@@ -643,6 +643,8 @@ probe_one() {
             # new id), read with herdr pane read; one approval (panel:) for every pane id
             local pl pid
             probe_panel_kind "$arg" || { rm -f "$tmp"; probe_line "$s" "" refused "REFUSED $pr: $PROBE_WHY"; return; }
+            # the data rules, phase 5: while the panel reveals a protected stream, its screen is not read
+            probe_revealed && { rm -f "$tmp"; probe_line "$s" "" refused "REFUSED $pr: the panel shows a revealed protected stream now (data-reveal); read it again after the reveal ends"; return; }
             probe_panel_approved "$repo" || { rm -f "$tmp"; probe_line "$s" "" needs-approval "NEEDS APPROVAL $pr: reading the graph panel's screen; the user approves it once, for every pane id (monitor.sh allow --cmd \"panel:\")"; return; }
             pl="$(hx pane list 2>&1)" || { rm -f "$tmp"; probe_line "$s" "" error "herdr pane list failed: $(printf '%s' "$pl" | head -c 300)"; return; }
             pid="$(printf '%s' "$pl" | probe_panel_pane)"
