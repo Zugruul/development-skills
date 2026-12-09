@@ -29,6 +29,7 @@ elane s1 solo
 out="$(export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=40; es engine start --repo "$E_REPO" --lane s1 --node impl 2>&1)"; rc=$?
 check_rc "engine.sh start starts the node" 0 "$rc"
 check "a tab in the lane's workspace" "tab create --workspace w-s1" "$(cat "$E_TMP/calls.log")"
+check "every lane agent carries the lane-agent mark, also with no profile (data requests)" "--env HERDR_GRAPH_LANE_AGENT=1" "$(grep "tab create" "$E_TMP/calls.log")"
 check "then the agent, of the kind kind.sh picks" "agent start claude-s1-impl --kind claude" "$(cat "$E_TMP/calls.log")"
 check_absent "an override the orchestrator inherits never reaches the lane agent" "inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" "$(cat "$E_TMP/calls.log")"
 check "the lane agent starts with the override cleared" "-- --settings {\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}" "$(grep 'agent start claude-s1-impl' "$E_TMP/calls.log")"

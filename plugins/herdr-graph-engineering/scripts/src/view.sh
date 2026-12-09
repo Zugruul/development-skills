@@ -798,7 +798,8 @@ view_build() {
           # ("" | split gives [], so an empty question stays "", never null)
           | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0]) // ""
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | (.text // "" | tostring | split("\n")[0] // "")] | join(" | ") end) as $q
-          | [$nodes[] | select(.drift.kind == "question") | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
+          # a NEED DATA ask with a recorded data request is no live ask: the request (and its question) holds it
+          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final
           | (if (($l.facts.pr.state // "") == "MERGED") then $l.facts.pr else null end) as $own
@@ -965,6 +966,7 @@ view_build() {
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),
              workspace: ($l.workspace // ""), owner: ($l.owner // ""), idea: ($l.idea // ""), cleanup: ($l.cleanup // ""), data: (if (($l.data.tags // []) | length) > 0 then {tags: $l.data.tags} else null end),
+             data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
              # the panel audit: the last 200 history lines, in order (history holds the total)
@@ -980,7 +982,7 @@ view_build() {
                  + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
                  + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
-             asks: [$nodes[] | select(.drift.kind == "question") | (.drift.ask // .drift.ref // "") as $t
+             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | (.drift.ask // .drift.ref // "") as $t
                  | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of

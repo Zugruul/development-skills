@@ -840,6 +840,7 @@ act() { # repo file
             out="$(bash "$HERE/step.sh" tick --repo "$r" --lane "$n" 2>/dev/null)"
             [ -z "$out" ] || { printf '%s\n' "$out"; MOVED=1; }
         fi
+        data_step "$r" "$f"
         nudge_stopped "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
@@ -870,6 +871,7 @@ act() { # repo file
         # an ingest lane runs no agent: ingest.sh tick does its step (fetch, claims, idle pick, moves)
         if [ "$(jq -r '.pattern // ""' <<<"$lj")" = ingest ]; then ingest_act "$r" "$n"; return 0; fi
         if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
+        data_step "$r" "$f"
         monitor_final "$r" "$f"
         start_ready "$r" "$f"
         feeders_step "$r" "$n" "$lj"
@@ -1077,6 +1079,29 @@ auto_record() {
     lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "$(reason_for "$lj" "done" "$ve")" >/dev/null &&
         printf 'DID %s state %s -> done\n' "$n" "$(jq -r '.state // ""' <<<"$lj")"
     return 0
+}
+
+# data_step REPO FILE: data requests (references/data-rules.md, "Data requests"). A running node whose
+# agent ended asking with a NEED DATA line (the view's drift question) becomes a data request
+# (data-rules.sh request: once per ask and run); then fetch.sh tick starts allowed fetches, hands
+# written results over and tells the requesting agents.
+data_step() {
+    local r="$1" f="$2" n lj node ask out
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    lane_fields "$lj"; n="$LF_LANE"
+    view_entry "$n" "{}"
+    case "$VE" in *'NEED DATA:'*)
+        while IFS=$'\x1f' read -r node ask; do
+            [ -n "$node" ] || continue
+            out="$(bash "$HERE/data-rules.sh" request --repo "$r" --lane "$n" --node "$node" --line "$ask" 2>&1)"
+            case "$out" in *"(already recorded)"*) ;; *) printf 'DID %s data request: %s\n' "$n" "$(head -1 <<<"$out")"; MOVED=1 ;; esac
+        done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.drift.kind // "") == "question")
+            | (.drift.ask // .drift.ref // "") as $a | select($a | test("^\\s*NEED DATA:")) | [.node, ($a | gsub("[\n\u001f]"; " "))] | join("\u001f")' <<<"$VE") ;;
+    esac
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    case "$lj" in *'"data_requests"'*) ;; *) return 0 ;; esac
+    out="$(bash "$HERE/fetch.sh" tick --repo "$r" --lane "$n" 2>&1)"
+    [ -z "$out" ] || { printf '%s\n' "$out" | sed "s/^/DID $n data: /"; MOVED=1; }
 }
 
 # post_check_do REPO LANE NODE REF LANE-JSON: the DO line for a poster's pass: post-check.sh with the
@@ -3070,8 +3095,9 @@ start_node() {
         vfile="$(lane_dir "$r")/protected/verify/$name.json"
         tenv+=(--env "HERDR_GRAPH_PROFILE=$profile" --env "HERDR_GRAPH_VERIFY_FILE=$vfile")
     fi
-    # the engine's rule file is the agent's: the guard and the verify check read the same one
-    tenv+=(--env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
+    # every lane agent carries the mark HERDR_GRAPH_LANE_AGENT (with or without a profile): the data guard
+    # denies it the decisions of the user (data requests); the engine's rule file is the agent's too
+    tenv+=(--env "HERDR_GRAPH_LANE_AGENT=1" --env "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-$HOME/.config}" --env "HOME=$HOME")
     # a node that runs again (a retry): the lane's live, finished agent of that name gets the new brief
     # in its pane (a working or blocked one is a WAIT); Herdr refuses a second agent with the same name (agent_name_taken)
     # only the node's own previous agent: the lane owns it and the node ran with it last (.nodes[node].agent)

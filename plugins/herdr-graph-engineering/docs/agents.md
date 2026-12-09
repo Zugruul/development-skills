@@ -60,6 +60,8 @@ Three lane inputs add a video. All three are off by default:
 
 Nothing is posted unless `record_video=on` and `video_post` names a place. No recorder runs after the node ends.
 
+The `fetcher` role is a read role for data requests. A lane whose profile may not read a marked source writes `NEED DATA: <source> | <what> | <why>`. After the user allows it, `fetch.sh` starts a fetcher in the lane's workspace, in its own tab, on a profile that may read the source. It fetches only what the request names and writes only the anonymized inbox file. Then it is disposed of. All the rules: [data requests](../references/data-rules.md).
+
 | Kind | CLI read-only mode | Why it is not used |
 |---|---|---|
 | claude | `--disallowedTools Edit Write NotebookEdit` | It blocks the Write tool, so the agent can write the report only through the shell. A path-scoped deny (`Edit(./**)`) needs shell quoting that the start path does not guarantee. |

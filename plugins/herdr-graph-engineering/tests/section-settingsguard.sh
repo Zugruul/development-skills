@@ -111,9 +111,9 @@ echo "== settings guard: nothing outside autocompact.sh writes the variable or t
 # every script that names a settings file or the variable, outside autocompact.sh, only reads it or
 # passes it on a lane agent's command line (--settings) or clears it (hx -u)
 w="$(grep -lE 'settings(\.local)?\.json|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|model_auto_compact_token_limit|"compaction"' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/opencode/*.js 2>/dev/null | sed "s|$PLUGIN/||" | LC_ALL=C sort | tr '\n' ' ')"
-check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/merge-permission.sh scripts/reopen.sh scripts/restore.sh scripts/src/common.sh " "$w"
+check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/fetch.sh scripts/merge-permission.sh scripts/reopen.sh scripts/restore.sh scripts/src/common.sh " "$w"
 check_absent "the OpenCode adapter writes no file" "writeFile" "$(cat "$PLUGIN/opencode/herdr-graph.js")"
-for f in engine reopen restore; do
+for f in engine fetch reopen restore; do
     check "scripts/$f.sh clears the override for the agent it starts" "hx -u" "$(grep -n CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "$PLUGIN/scripts/$f.sh")"
 done
 check "the lane settings are passed on the command line only" "LANE_CLAUDE_SETTINGS='{\"idleCompaction\":false,\"env\":{\"CLAUDE_AUTOCOMPACT_PCT_OVERRIDE\":\"\"}}'" "$(cat "$PLUGIN/scripts/src/common.sh")"
