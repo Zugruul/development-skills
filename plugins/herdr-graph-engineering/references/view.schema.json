@@ -133,6 +133,7 @@
         "why": {"description": "The line engine.sh why prints, at most 400 characters.", "$ref": "#/$defs/text"},
         "next_step": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/nextStep"}]},
         "goal": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/goal"}]},
+        "standup": {"description": "The lane's standup timeline (lane.sh standup); empty fields when it has none. Not in a CLOSED lane's summary.", "$ref": "#/$defs/standup"},
         "decisions": {"description": "The last 50 decide.sh records of the lane, by time.", "type": "array", "items": {"$ref": "#/$defs/decision"}},
         "decisions_total": {"$ref": "#/$defs/count"},
         "action_items": {"description": "The report action items the user has not resolved.", "$ref": "#/$defs/count"},
@@ -366,6 +367,32 @@
         "max": {"type": "integer"},
         "more": {"type": "integer"},
         "answered": {"type": "boolean"}
+      }
+    },
+    "standup": {
+      "description": "The standup timeline of a lane, as the lane file holds it (src/standup.sh), and the count the panel's badge shows.",
+      "type": "object",
+      "required": ["entries", "in_progress", "shared", "unshared"],
+      "properties": {
+        "entries": {"description": "Every entry, oldest first.", "type": "array", "items": {"$ref": "#/$defs/standupEntry"}},
+        "in_progress": {"description": "The pinned In progress line, replaced in place; null when none.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["text"], "properties": {"at": {"$ref": "#/$defs/time"}, "text": {"type": "string"}}}]},
+        "shared": {"description": "The id of the newest entry the user marked shared (it and every older one are shared); null when never shared.", "type": ["integer", "null"]},
+        "unshared": {"description": "The entries after shared (B), or every entry when shared is null (A): the badge of the standup tab.", "$ref": "#/$defs/count"}
+      }
+    },
+    "standupEntry": {
+      "description": "One standup entry. type: started, in_review, done and the blocker trigger come from the engine; scope from the orchestrator; main, review and a blocker reason from the lane agents.",
+      "type": "object",
+      "required": ["id", "type", "text"],
+      "properties": {
+        "id": {"type": "integer"},
+        "type": {"enum": ["started", "main", "scope", "review", "blocker", "in_review", "done"]},
+        "at": {"$ref": "#/$defs/time"},
+        "text": {"type": "string"},
+        "by": {"enum": ["engine", "orchestrator", "agent"]},
+        "node": {"type": "string"},
+        "reviewer": {"description": "The human reviewer of a review entry.", "type": "string"},
+        "ref": {"description": "A link: the pull request, a review, a ticket.", "type": "string"}
       }
     },
     "pullRequest": {
