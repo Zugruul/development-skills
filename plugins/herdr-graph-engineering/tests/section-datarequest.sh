@@ -30,7 +30,7 @@ r_confirm() {
     H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T09:12:44Z", "via": "terminal", "words": "test", "hash": strenv(H)}' "$R_FILE"
     chmod 600 "$R_FILE"
 }
-r_rules() { # protected: claude-enterprise may handle every tag, claude-default nothing; clickup is marked baa, sentry pii
+r_rules() { # protected: claude-enterprise may handle pii and baa, claude-default nothing; clickup is marked baa, sentry pii, ehr phi (no profile)
     cat >"$R_FILE" <<'EOF'
 version: 1
 answer: protected
@@ -45,10 +45,11 @@ profiles:
     kind: claude
     env: {CLAUDE_CONFIG_DIR: "~/.claude-enterprise"}
     verify: {check: claude-auth, org_id: org-ent}
-    may_handle: [phi, pii, baa]
+    may_handle: [pii, baa]
 marks:
   sources:
     clickup: [baa]
+    ehr: [phi]
   vendors:
     sentry:
       tags: [pii]
@@ -140,3 +141,69 @@ check "answer: it says how to decide" "data-rules.sh allow" "$out"
 out="$(rq answer --repo "$R_REPO" --lane a1 --id "$(jq -r .id <<<"$q")" --by afk --text "Allow once" 2>&1)"; rc=$?
 check_rc "answer: an AFK answer is refused" 6 "$rc"
 check_eq "answer: the item stays" "1" "$(needs_q a1)"
+
+echo "-- allow and deny: only with the user's words, never under AFK"
+r_rules
+rlane b1
+re data-rules request --repo "$R_REPO" --lane b1 --node impl --source clickup --what "task 86c1x2: status" --why "the bug" >/dev/null 2>&1
+out="$(re data-rules allow --repo "$R_REPO" --lane b1 --id b1-dr1 2>&1)"; rc=$?
+check_rc "allow: no words is refused" 6 "$rc"
+check "allow: it asks for the words" "NO WORDS" "$out"
+re session afk on >/dev/null 2>&1
+out="$(re data-rules allow --repo "$R_REPO" --lane b1 --id b1-dr1 --words "yes, fetch it" 2>&1)"; rc=$?
+check_rc "AFK: an allow waits" 6 "$rc"
+check "AFK: tier 3" "TIER 3" "$out"
+check_eq "AFK: the request still waits" "asked" "$(rl b1 '.data_requests[0].state')"
+check_eq "AFK: the item stays" "1" "$(needs_q b1)"
+check_absent "AFK: nothing starts" "agent start" "$(cat "$R_TMP/calls.log")"
+out="$(re decide add --tier 1 --class answer --lane b1 --repo "$R_REPO" --what "allow b1-dr1" --why x --source "the user said" --reversible no --undo none 2>&1)"
+out="$(rq answer --repo "$R_REPO" --lane b1 --id "$(rl b1 '.data_requests[0].question')" --by afk --text "Allow once" 2>&1)"; rc=$?
+check_rc "AFK: no AFK answer of the question" 6 "$rc"
+re session afk off >/dev/null 2>&1
+out="$(re data-rules allow --repo "$R_REPO" --lane b1 --id b1-dr1 --words "yes, fetch the status of that task" 2>&1)"; rc=$?
+check_rc "allow: exit 0" 0 "$rc"
+check "allow: allowed, on the allowed profile" "ALLOWED b1-dr1: profile claude-enterprise" "$out"
+check_eq "allow: the request is allowed" "allowed" "$(rl b1 '.data_requests[0].state')"
+check_eq "allow: with the user's words" "yes, fetch the status of that task" "$(rl b1 '.data_requests[0].words')"
+check_eq "allow: the item is answered" "0" "$(needs_q b1)"
+check "allow: the history has the words" "allowed once by the user: yes, fetch the status of that task" "$(rl b1 '.history | join("\n")')"
+check "allow: a decide.sh record" "b1-dr1 allowed once by the user" "$(re decide list 2>&1)"
+out="$(re data-rules allow --repo "$R_REPO" --lane b1 --id b1-dr1 --words "again" 2>&1)"; rc=$?
+check_rc "allow: a decided request is not decided again" 6 "$rc"
+rlane b2
+re data-rules request --repo "$R_REPO" --lane b2 --node impl --source clickup --what "task 86c1x2: status" --why "the bug" >/dev/null 2>&1
+out="$(re data-rules deny --repo "$R_REPO" --lane b2 --id b2-dr1 --words "no, not this data" 2>&1)"; rc=$?
+check_rc "deny: exit 0" 0 "$rc"
+check "deny: denied" "DENIED b2-dr1" "$out"
+check_eq "deny: the request is denied" "denied" "$(rl b2 '.data_requests[0].state')"
+check "deny: the lane will be told" "denied by the user" "$(rl b2 '.data_requests[0].tell')"
+check_eq "deny: the item is answered" "0" "$(needs_q b2)"
+check "deny: a decide.sh record with the words" "b2-dr1 denied by the user: no, not this data" "$(re decide list 2>&1)"
+
+echo "-- no allowed profile: NO PROFILE, nothing fetched"
+rlane c1
+out="$(re data-rules request --repo "$R_REPO" --lane c1 --node impl --source ehr --what "record ids 1 to 3: fields" --why "the import" 2>&1)"
+check "no profile: the item says the fetch would fail" "NO PROFILE" "$(rl c1 '.questions[-1].text')"
+out="$(re data-rules allow --repo "$R_REPO" --lane c1 --id c1-dr1 --words "yes" 2>&1)"; rc=$?
+check_rc "no profile: exit 6" 6 "$rc"
+check "no profile: NO PROFILE" "NO PROFILE c1-dr1" "$out"
+check_eq "no profile: the request failed" "failed" "$(rl c1 '.data_requests[0].state')"
+check "no profile: the lane will be told" "NO PROFILE" "$(rl c1 '.data_requests[0].tell')"
+
+echo "-- allow-fetch: a standing rule only from the user's own command"
+out="$(re data-rules allow-fetch --lane c2 --source clickup 2>&1)"; rc=$?
+check_rc "allow-fetch: no words and no terminal is refused" 6 "$rc"
+re session afk on >/dev/null 2>&1
+out="$(re data-rules allow-fetch --lane c2 --source clickup --words "always fetch clickup for c2" 2>&1)"; rc=$?
+check_rc "allow-fetch: never under AFK" 6 "$rc"
+re session afk off >/dev/null 2>&1
+out="$(re data-rules allow-fetch --lane c2 --source clickup --words "always fetch clickup for c2" 2>&1)"; rc=$?
+check_rc "allow-fetch: exit 0" 0 "$rc"
+check "allow-fetch: saved" "STANDING FETCH c2 clickup" "$out"
+check_eq "allow-fetch: the rules stay confirmed" "protected" "$(re data-rules status --json 2>/dev/null | jq -r .state)"
+rlane c2
+out="$(re data-rules request --repo "$R_REPO" --lane c2 --node impl --source clickup --what "task 86c1x2: status" --why "the bug" 2>&1)"
+check "allow-fetch: the request is allowed at once" "allowed by the standing rule" "$out"
+check_eq "allow-fetch: no question" "0" "$(needs_q c2)"
+out="$(re data-rules request --repo "$R_REPO" --lane c2 --node impl --source sentry --what "issue 4410" --why "the crash" 2>&1)"
+check "allow-fetch: only for that source" "asked" "$out"
