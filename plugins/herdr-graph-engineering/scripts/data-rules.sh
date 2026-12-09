@@ -96,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1156,6 +1156,43 @@ cmd_scrub() {
     fi
 }
 
+# ---- leak guards (phase 6): text of a marked lane that leaves for git or GitHub ----
+
+# The trailers a commit may carry with a name and an address: they are exempt from the leak scan.
+DR_TRAILER_RE='(co-authored-by|signed-off-by|reviewed-by|acked-by|tested-by|helped-by):[^<\n]*<[^>\n]*>'
+
+# stdin -> one "PROTECTED TEXT line N: <kinds>" line per line with a PII shape (the placeholders of
+# scrub), trailers aside; never the value itself. Exit 3 when there is one, else 0.
+dr_leak_scan() {
+    local out
+    out="$(jq -rnR --arg tr "$DR_TRAILER_RE" "$DR_SANITIZE_JQ"' [inputs] | to_entries[] | (.key + 1) as $n
+        | (.value | gsub($tr; ""; "i")) as $l | ($l | scrub([])) as $s | select($s != $l)
+        | "PROTECTED TEXT line \($n): \([$s | match("\\[[a-z][a-z ]*\\]"; "g") | .string] | unique | join(", ") | if . == "" then "a PII shape" else . end)"')" ||
+        { echo "PROTECTED TEXT: the leak scan could not read the text"; return 3; }
+    [ -z "$out" ] || { printf '%s\n' "$out"; return 3; }
+}
+
+# ldir lane -> 0 and the tags when the lane has a data mark
+dr_lane_marked() { local t; t="$(dr_lane_tags "$1" "$2")"; [ -n "$t" ] && printf '%s\n' "$t"; }
+
+# leak-check --lane L [--repo DIR]: stdin, a text of lane L (a commit message, a pull request body);
+# exit 3 with its PROTECTED TEXT lines when L is marked and the text holds a PII shape
+cmd_leak_check() {
+    local repo="" lane="" ld tags
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE"
+    ld="$(lane_dir "${repo:-$(pwd)}")" || exit 2
+    tags="$(dr_lane_marked "$ld" "$lane")" || { cat >/dev/null; echo "NO MARK $lane"; return 0; }
+    dr_leak_scan || { echo "lane $lane is marked ($tags): write the item id, never its text" >&2; exit 3; }
+    echo "CLEAN $lane ($tags)"
+}
+
 # purge --repo DIR --lane L: the stored items of a stopped ingest lane go (ingest.sh purge)
 cmd_purge() {
     local repo="" lane=""
@@ -1622,8 +1659,9 @@ dr_guard_protected() {
             [ -n "$p" ] || continue
             dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
         done < <(printf '%s\n' "$norm" | grep -oE '[^[:space:];|&()<>=]*(herdr-graph/+protected|(^|/)protected/+(questions|tmp|ingest|streams|verify))[^[:space:];|&()<>]*' 2>/dev/null)
-        # rule 2: herdr pane read or listen (also through hx.sh) of a pane a marked lane owns
         [ -n "$ld" ] || return 0
+        dr_guard_outbound "$c" "$cwd" "$ld"
+        # rule 2: herdr pane read or listen (also through hx.sh) of a pane a marked lane owns
         # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
         while IFS= read -r seg; do
             [[ "$seg" =~ (^|[[:space:]/])(herdr|hx|hx\.sh)[[:space:]]+pane[[:space:]]+(read|listen)($|[[:space:]]+(.*)$) ]] || continue
@@ -1639,6 +1677,33 @@ dr_guard_protected() {
         [[ "$p" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$p" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] || continue
         dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
     done < <(jq -r '.paths[]' <<<"$c")
+}
+
+# call-json cwd ldir: a commit (git commit, git tag) or GitHub text (gh pr|issue|release create, edit,
+# comment, review) from the checkout of a marked lane (its branch) may hold no PII shape: the call's
+# text and each file it names after -F, --file or --body-file are scanned (trailers exempt)
+dr_guard_outbound() {
+    local c="$1" cwd="$2" ld="$3" text br f lane tags hits files="" w prev=""
+    text="$(jq -r '.text' <<<"$c")"
+    [[ "$text" =~ (^|[^A-Za-z0-9_.-])git([[:space:]]+-C[[:space:]]+[^[:space:]]+)?[[:space:]]+(commit|tag)($|[[:space:]]) ]] ||
+        [[ "$text" =~ (^|[^A-Za-z0-9_.-])gh[[:space:]]+(pr|issue|release)[[:space:]]+(create|edit|comment|review)($|[[:space:]]) ]] || return 0
+    br="$(git -C "$cwd" rev-parse --abbrev-ref HEAD 2>/dev/null)" || return 0
+    lane=""
+    for f in "$ld"/*.yaml; do
+        [ -f "$f" ] || continue
+        [ "$(yq -r '.branch // ""' "$f" 2>/dev/null)" = "$br" ] || continue
+        lane="$(basename "$f" .yaml)"
+        break
+    done
+    [ -n "$lane" ] || return 0
+    tags="$(dr_lane_marked "$ld" "$lane")" || return 0
+    # the files the call reads its text from
+    for w in $(printf '%s' "$text" | tr -d "'\"" | tr '=' ' '); do
+        case "$prev" in -F | --file | --body-file) case "$w" in /*) f="$w" ;; *) f="$cwd/$w" ;; esac; [ -f "$f" ] && files="$files$f"$'\n' ;; esac
+        prev="$w"
+    done
+    hits="$( { printf '%s\n' "$text"; while IFS= read -r f; do [ -z "$f" ] || head -c 65536 "$f"; done <<<"$files"; } | dr_leak_scan | cut -d: -f2- | sed 's/^ *//' | sort -u | paste -sd, -)"
+    [ -z "$hits" ] || dr_deny "PROTECTED TEXT: this checkout is lane $lane, marked $tags. Its commits, pull requests and issues hold no personal data (found: $hits). Write the item id instead."
 }
 
 # path cwd cwd-lane-dir covers who: rule 1 for one path
@@ -1993,6 +2058,7 @@ case "${1:-}" in
     keep) shift; cmd_keep "$@" ;;
     sanitize) shift; cmd_sanitize "$@" ;;
     scrub) shift; cmd_scrub "$@" ;;
+    leak-check) shift; cmd_leak_check "$@" ;;
     purge) shift; cmd_purge "$@" ;;
     new-lane) shift; cmd_new_lane "$@" ;;
     *) usage "$USAGE" ;;
