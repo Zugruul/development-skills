@@ -20,13 +20,22 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SM_TOOLS/$1" && chmod +x "$SM_TOOLS/$1
 stub sensors 'printf "coretemp-isa-0000\nPackage id 0:  +52.0°C  (high = +80.0°C)\nCore 0:        +49.0°C\nfan1: 1200 RPM\n"'
 stub vm_stat 'printf "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      100.\nPages active:      300.\nPages inactive:      200.\nPages speculative:      0.\nPages wired down:      200.\nPages occupied by compressor:      200.\n"'
 stub pmset 'printf "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n"'
-stub powershell.exe 'case "$*" in *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; esac'
+stub powershell.exe 'case "$*" in *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; esac'
+stub nvidia-smi 'printf "0, NVIDIA GeForce RTX 3080, 12, 2048, 10240, 47\n"'
+stub nvidia-smi.exe 'printf "0, NVIDIA GeForce RTX 4070, 95, 9000, 12000, 88\r\n"'
+stub smartctl 'printf "smartctl 7.4\n=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: PASSED\n"'
+stub sysctl 'printf "vm.swapusage: total = 2048.00M  used = 512.00M  free = 1536.00M  (encrypted)\n"'
+# empty tools: each prints nothing (a tool with no device or no data)
+SM_ETOOLS="$SM_TMP/etools" && mkdir -p "$SM_ETOOLS"
+for k in nvidia-smi nvidia-smi.exe smartctl sysctl; do printf '#!/bin/sh\nexit 0\n' >"$SM_ETOOLS/$k" && chmod +x "$SM_ETOOLS/$k"; done
 stub df 'printf "Filesystem 1024-blocks Used Available Capacity Mounted on\n/dev/sdb 1000 420 580 42%% /\ntmpfs 100 1 99 1%% /run\nC:\\\\ 2000 1500 500 75%% /mnt/c\n"'
 
 # fixture files: /proc and /sys of a Linux host
 mkdir -p "$SM_ROOT/proc/sys/kernel" "$SM_ROOT/sys/class/thermal/thermal_zone0" "$SM_ROOT/sys/class/hwmon/hwmon0"
 printf 'cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 100 0 50 800 50 0 0 0 0 0\n' >"$SM_ROOT/proc/stat"
-printf 'MemTotal:       16000 kB\nMemFree:         2000 kB\nMemAvailable:    4000 kB\n' >"$SM_ROOT/proc/meminfo"
+printf 'MemTotal:       16000 kB\nMemFree:         2000 kB\nMemAvailable:    4000 kB\nSwapTotal:       8000 kB\nSwapFree:        6000 kB\n' >"$SM_ROOT/proc/meminfo"
+printf '694861.25 1200000.00\n' >"$SM_ROOT/proc/uptime"
+mkdir -p "$SM_ROOT/dev" && printf 'x' >"$SM_ROOT/dev/sda"
 printf '1.50 1.40 1.30 2/300 4000\n' >"$SM_ROOT/proc/loadavg"
 printf '6.6.87.2-microsoft-standard-WSL2\n' >"$SM_ROOT/proc/sys/kernel/osrelease"
 printf 'x86_pkg_temp\n' >"$SM_ROOT/sys/class/thermal/thermal_zone0/type"
@@ -84,10 +93,12 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
             check_rc "render ($l): P5 fits in its probe line: ${r:0:60}" 0 "$ok"
         done < <(sm_probes "$j" | jq -r '.[] | select((.parse // "") == "") | .read')
         s="$(jq -c '.streams' <<<"$j")"
-        check_rc "render ($l): at most 7 streams" 0 "$(jq 'length > 7 | if . then 1 else 0 end' <<<"$s")"
-        for id in cpu mem disk load temps log alerts; do check "render ($l): a $id stream" "\"$id\"" "$(jq -c '[.[].id]' <<<"$s")"; done
+        check_rc "render ($l): at most 9 streams" 0 "$(jq 'length > 9 | if . then 1 else 0 end' <<<"$s")"
+        for id in cpu mem disk load temps gpu health log alerts; do check "render ($l): a $id stream" "\"$id\"" "$(jq -c '[.[].id]' <<<"$s")"; done
         check "render ($l): disk is a table" '"table"' "$(jq -c '.[] | select(.id == "disk") | .kind' <<<"$s")"
         check "render ($l): temps is a table" '"table"' "$(jq -c '.[] | select(.id == "temps") | .kind' <<<"$s")"
+        check "render ($l): gpu is a table" '"table"' "$(jq -c '.[] | select(.id == "gpu") | .kind' <<<"$s")"
+        check "render ($l): health is a table" '"table"' "$(jq -c '.[] | select(.id == "health") | .kind' <<<"$s")"
         check "render ($l): log is a log" '"log"' "$(jq -c '.[] | select(.id == "log") | .kind' <<<"$s")"
         names="$(sm_probes "$j" | jq -r '.[].name')"
         while IFS=$'\t' read -r id from; do
@@ -207,6 +218,147 @@ check "macos: vm_stat needs an approval" "vm_stat" "$(jq -r '.approvals[]' <<<"$
 check "macos: pmset needs an approval" "pmset -g therm" "$(jq -r '.approvals[]' <<<"$j")"
 check_absent "macos: no powermetrics (it needs sudo)" "powermetrics" "$(jq -r '.probes' <<<"$j")"
 check "macos: the brief says powermetrics is skipped" "powermetrics" "$(jq -r '.idea' <<<"$j")"
+
+# --- the alias monitor-system-health: the same preset under a second name ---
+SH=monitor-system-health
+out="$(sm "$SM_TOOLS" "$SM_ROOT" list 2>&1)"
+check "alias: list shows both names on one row" "$SM	plugin	" "$(grep -F "$SH" <<<"$out")"
+check_rc "alias: list has one row for the preset" 1 "$(grep -c -F "$SH" <<<"$out")"
+check "alias: show finds the preset by its alias" "SOURCE plugin $PLUGIN/presets/$SM.yaml" "$(sm "$SM_TOOLS" "$SM_ROOT" show "$SH" 2>&1)"
+for os in linux macos wsl windows; do
+    a="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SH" --os "$os" 2>&1 | jq -S -c '.' 2>&1)"
+    b="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os "$os" 2>&1 | jq -S -c '.' 2>&1)"
+    check_eq "alias ($os): render by the alias is the same start request" "$b" "$a"
+done
+check "alias: start (render) keeps the lane name" '"monitor-system-metrics"' "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SH" --os linux | jq -c '.lane')"
+yq '.aliases = ["Bad Name"]' "$PLUGIN/presets/$SM.yaml" >"$SM_TMP/bad-alias.yaml"
+sm "$SM_TOOLS" "$SM_ROOT" check "$SM_TMP/bad-alias.yaml" >/dev/null 2>&1
+check_rc "alias: schema refuses an alias that is no slug" 2 $?
+sm "$SM_TOOLS" "$SM_ROOT" render monitor-system-nothing >/dev/null 2>&1
+check_rc "alias: an unknown name is still no preset" 3 $?
+
+# sm_run_with TOOLS READ: sm_run with another stub tool folder first on PATH
+sm_run_with() { local t="$1"; shift; (SM_TOOLS="$t" sm_run "$@"); }
+
+# --- GPU: nvidia-smi on Linux (WSL too), nvidia-smi.exe on Windows and on WSL as the fallback ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux)"
+check "gpu: linux reads nvidia-smi --query-gpu" "nvidia-smi --query-gpu=" "$(sm_read "$j" gpu)"
+check "gpu: the read uses csv with no header" "--format=csv,noheader" "$(sm_read "$j" gpu)"
+out="$(sm_run "$(sm_read "$j" gpu)")"
+check "gpu: use, memory and temperature" "gpu0 NVIDIA GeForce RTX 3080 use=12% mem=20.0% temp=47C" "$out"
+check "gpu: empty output gives n/a" "n/a: nvidia-smi listed no GPU" "$(sm_run_with "$SM_ETOOLS" "$(sm_read "$j" gpu)")"
+check "gpu: nvidia-smi needs an approval" "nvidia-smi --query-gpu" "$(jq -r '.approvals[]' <<<"$j")"
+j="$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os linux)"
+check "gpu: no nvidia-smi gives n/a" "n/a: nvidia-smi is not installed" "$(sm_read "$j" gpu)"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
+check "gpu: windows reads nvidia-smi.exe" "nvidia-smi.exe --query-gpu=" "$(sm_read "$j" gpu)"
+out="$(sm_run "$(sm_read "$j" gpu)")"
+check "gpu: windows drops the carriage return" "gpu0 NVIDIA GeForce RTX 4070 use=95% mem=75.0% temp=88C" "$out"
+check_absent "gpu: windows prints no carriage return" $'\r' "$out"
+check "gpu: nvidia-smi.exe needs an approval" "nvidia-smi.exe --query-gpu" "$(jq -r '.approvals[]' <<<"$j")"
+check "gpu: windows with no nvidia-smi.exe gives n/a" "n/a: nvidia-smi.exe is not installed" "$(sm_read "$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os windows)" gpu)"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl)"
+check "gpu: wsl reads nvidia-smi in the VM" "nvidia-smi --query-gpu=" "$(sm_read "$j" gpu)"
+check_absent "gpu: wsl with nvidia-smi drops the nvidia-smi.exe read" '"win-gpu"' "$(sm_names "$j")"
+SM_EXEONLY="$SM_TMP/exeonly" && mkdir -p "$SM_EXEONLY" && cp "$SM_TOOLS/nvidia-smi.exe" "$SM_TOOLS/powershell.exe" "$SM_EXEONLY/"
+j="$(sm "$SM_EXEONLY" "$SM_ROOT" render "$SM" --os wsl)"
+check "gpu: wsl with only nvidia-smi.exe reads the Windows host" "nvidia-smi.exe --query-gpu=" "$(sm_read "$j" win-gpu)"
+check "gpu: and the VM read is n/a" "n/a: nvidia-smi is not installed" "$(sm_read "$j" gpu)"
+check_absent "gpu: wsl with windows_host=false reads no nvidia-smi.exe" "nvidia-smi.exe" "$(sm "$SM_EXEONLY" "$SM_ROOT" render "$SM" --os wsl --set windows_host=false | jq -r '.probes')"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os macos)"
+check "gpu: macos is n/a" "n/a: macOS gives no GPU use without root" "$(sm_run "$(sm_read "$j" gpu)")"
+for k in gpu_pct gpu_mem_pct gpu_temp_c swap_pct; do
+    check "options: $k" "\"$k\"" "$(yq -o=json -I=0 '[.options[].key]' "$PLUGIN/presets/$SM.yaml")"
+done
+check "options: gpu_temp_c reaches the brief" "above 70 C" "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux --set gpu_temp_c=70 | jq -r '.idea')"
+
+# --- swap and the Windows page file ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux)"
+check "swap: linux is (SwapTotal - SwapFree) / SwapTotal" "25.0" "$(sm_run "$(sm_read "$j" swap)")"
+check "swap: linux has the swap test" '"test":"< 80"' "$(sm_probes "$j" | jq -c '.[] | select(.name == "swap")')"
+check "swap: swap_pct reaches the test" '"test":"< 40"' "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux --set swap_pct=40 | jq -r '.probes' | yq -o=json -I=0 '.probes[] | select(.name == "swap")')"
+SM_NOSWAP="$SM_TMP/noswap" && mkdir -p "$SM_NOSWAP/proc"
+printf 'MemTotal: 16000 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\n' >"$SM_NOSWAP/proc/meminfo"
+r="$(sm_read "$j" swap)" q="'"
+r="${r//${q}\/proc\//${q}$SM_NOSWAP/proc/}"
+check "swap: no swap gives n/a" "n/a: no swap" "$(bash -c "${r#cmd: }" 2>&1)"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os macos)"
+check "swap: macos reads sysctl vm.swapusage" "sysctl vm.swapusage" "$(sm_read "$j" swap)"
+check "swap: macos used share" "25.0" "$(sm_run "$(sm_read "$j" swap)")"
+check "swap: macos empty output gives n/a" "n/a: " "$(sm_run_with "$SM_ETOOLS" "$(sm_read "$j" swap)")"
+check "swap: sysctl needs an approval" "sysctl vm.swapusage" "$(jq -r '.approvals[]' <<<"$j")"
+check "swap: macos with no sysctl gives n/a" "n/a: sysctl is not installed" "$(sm_read "$(sm "$SM_NONE" "$SM_EMPTY" render "$SM" --os macos)" swap)"
+for os in wsl windows; do
+    j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os "$os")"
+    check "swap ($os): win-swap reads Win32_PageFileUsage" "Win32_PageFileUsage" "$(sm_read "$j" win-swap)"
+    check "swap ($os): win-swap gives the page file share" "37.5" "$(sm_run "$(sm_read "$j" win-swap)")"
+    check "swap ($os): no page file is n/a" '"n/a: no page file' "$(sm_read "$j" win-swap)"
+done
+
+# --- temperatures: the next read-only source when MSAcpi_ThermalZoneTemperature gives nothing ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
+r="$(sm_read "$j" win-temps)"
+check "temps: win-temps reads MSAcpi_ThermalZoneTemperature first" "MSAcpi_ThermalZoneTemperature" "$r"
+check "temps: then the thermal zone performance counter" "Win32_PerfFormattedData_Counters_ThermalZoneInformation" "$r"
+check "temps: n/a with the reason when every source is empty" '"n/a: no thermal zone answered' "$r"
+check_absent "temps: no driver or tool is installed" "Install-" "$r"
+
+# --- disk health ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
+r="$(sm_read "$j" win-diskhealth)"
+check "disk health: Get-PhysicalDisk HealthStatus" "HealthStatus" "$r"
+check "disk health: OperationalStatus" "OperationalStatus" "$r"
+check "disk health: the reliability counter when readable" "Get-StorageReliabilityCounter" "$r"
+out="$(sm_run "$r")"
+check "disk health: a disk with its health" "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%" "$out"
+check "disk health: a disk that is not Healthy" "WDC WD20 health=Warning" "$out"
+check "disk health: no disk is n/a" '"n/a: Get-PhysicalDisk listed no disk"' "$r"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux)"
+r="$(sm_read "$j" smart-sda)"
+check "disk health: linux smartctl -H on a readable device" "smartctl -H '$SM_ROOT/dev/sda'" "$r"
+check "disk health: smartctl health line" "PASSED" "$(sm_run "$r")"
+check "disk health: smartctl empty output gives n/a" "n/a: smartctl gave no health line" "$(sm_run_with "$SM_ETOOLS" "$r")"
+check "disk health: smartctl needs an approval" "smartctl -H" "$(jq -r '.approvals[]' <<<"$j")"
+check "disk health: a device that is missing or not readable without sudo is n/a" "n/a: no file matches /dev/nvme0n1" "$(sm_read "$j" smart-nvme0)"
+check "disk health: no smartctl is n/a" "n/a: smartctl is not installed" "$(sm_read "$(sm "$SM_NONE" "$SM_ROOT" render "$SM" --os linux)" smart-sda)"
+check_absent "disk health: never sudo" "sudo" "$(jq -r '.probes' <<<"$j")"
+
+# --- uptime and pending reboot: information only ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux)"
+check "uptime: linux from /proc/uptime" "up 8d 1h 1m" "$(sm_run "$(sm_read "$j" uptime)")"
+check_absent "uptime: no test (never a finding)" '"test"' "$(sm_probes "$j" | jq -c '.[] | select(.name == "uptime")')"
+check "uptime: macos from uptime" "cmd: uptime" "$(sm_read "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os macos)" uptime)"
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
+r="$(sm_read "$j" win-uptime)"
+check "uptime: windows boot time from LastBootUpTime" "LastBootUpTime" "$r"
+check "uptime: pending reboot from a registry read" 'Test-Path "HKLM:' "$r"
+check_absent "uptime: no registry write" "Set-ItemProperty" "$r"
+out="$(sm_run "$r")"
+check "uptime: one line for the boot time" "boot 2026-12-01 08:00 up 8d 2h" "$out"
+check "uptime: one line for the pending reboot" "reboot pending: yes (WindowsUpdate)" "$out"
+idea="$(jq -r '.idea' <<<"$j")"
+check "uptime: the brief says uptime and reboot are never a finding" "never a finding" "$(grep -i 'reboot' <<<"$idea")"
+
+# --- the bars become findings ---
+findings="$(jq -r '.idea' <<<"$j" | sed -n '/^Findings/,/^Re-raise/p')"
+check "findings: GPU use" "GPU use above 90 %" "$findings"
+check "findings: GPU memory" "GPU memory used above 90 %" "$findings"
+check "findings: GPU temperature" "GPU temperature above 85 C" "$findings"
+check "findings: swap" "Swap or page file used above 80 %" "$findings"
+check "findings: a disk that is not Healthy" "not Healthy" "$findings"
+check_absent "findings: no uptime finding" "uptime" "$findings"
+
+# --- approvals: each new Windows command once ---
+j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os windows)"
+for n in gpu win-swap win-diskhealth win-uptime win-temps; do
+    check "approvals (windows): $n" "$(sm_read "$j" "$n" | sed 's/^cmd: //')" "$(jq -r '.approvals[]' <<<"$j")"
+done
+for tp in "$SM_TOOLS" "$SM_NONE"; do
+    j="$(sm "$tp" "$SM_ROOT" render "$SM" --os windows --set windows_host=false)"
+    for n in win-swap win-diskhealth win-uptime; do
+        check "windows, windows_host=false: $n prints n/a" "n/a: windows_host=false: the Windows host is not read" "$(sm_run "$(sm_read "$j" "$n")")"
+    done
+done
 
 # --- the OS found at render time ---
 SM_UN="$SM_TMP/uname" && mkdir -p "$SM_UN"
