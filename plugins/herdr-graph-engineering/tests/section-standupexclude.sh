@@ -88,6 +88,36 @@ out="$(ex standup show --lane old)"
 check "a PR's header is the PR" "== PR #5: rate limit" "$out"
 check_eq "no tool word in show" "" "$(grep -iE "$EX_TOOL" <<<"$out")"
 
+echo "== copy: the note to paste into Slack =="
+cpnew() { ex new --lane "$1" --pattern pair --idea "$2" --gate true --branch "feat/$1" >/dev/null
+    printf '%s' "$3" >"$EX_TMP/$1.json"; yq -i ". *= load(\"$EX_TMP/$1.json\")" "$EX_DIR/$1.yaml"; }
+CP_REPO2="$EX_TMP/repo2"
+git init -q -b main "$CP_REPO2" && git -C "$CP_REPO2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+EX_REPO_SAVE="$EX_REPO" EX_DIR_SAVE="$EX_DIR"; EX_REPO="$CP_REPO2" EX_DIR="$CP_REPO2/.git/herdr-graph"
+cpnew c1 "rate limit" '{"state": "reviewing", "facts": {"pr": {"number": 3083, "url": "https://github.com/o/r/pull/3083", "title": "Rate limit the API", "state": "OPEN"}}}'
+cpnew c2 "export" '{"state": "merged", "facts": {"pr": {"number": 3090, "url": "https://github.com/o/r/pull/3090", "title": "Fix the export", "state": "MERGED"}}}'
+ex standup add --lane c1 --type main --text "token bucket per client" >/dev/null
+ex standup add --lane c1 --type review --text "renamed the flag" --reviewer alice >/dev/null
+ex standup add --lane c1 --type in_review --text "in review: waiting on CI or human review" --by engine >/dev/null
+ex standup add --lane c1 --type blocker --text "waits for the security review" >/dev/null
+ex standup progress --lane c1 --text "writing the retry test" >/dev/null
+ex standup add --lane c2 --type main --text "stream rows" >/dev/null
+ex standup add --lane c2 --type scope --text "an old idea, left out" >/dev/null
+ex standup exclude --lane c2 --id 2 >/dev/null
+ex standup add --lane c2 --type done --text "PR #3090 merged" --by engine >/dev/null
+out="$(ex standup copy)"
+want="$(printf '**Standup, %s**\n**Done**\n- [#3090](https://github.com/o/r/pull/3090) Fix the export\n  - stream rows\n\n**In progress**\n- [#3083](https://github.com/o/r/pull/3083) Rate limit the API\n  - writing the retry test\n\n**In review**\n- [#3083](https://github.com/o/r/pull/3083) Rate limit the API\n  - token bucket per client\n  - review from alice: renamed the flag\n\n**Blocked / needs help**\n- [#3083](https://github.com/o/r/pull/3083) Rate limit the API\n  - waits for the security review' "$(date '+%b %-d')")"
+check_eq "copy: the user's layout: bold title and sections, PR links, - items, indented - sub-lines" "$want" "$out"
+check_absent "copy: an excluded entry is left out" "an old idea" "$out"
+check_eq "copy: every line under a section is an item or a sub-line" "" "$(sed '1d' <<<"$out" | grep -vE '^(\*\*.*\*\*|- .+|  - .+|)$')"
+check_eq "copy: no blank line after the title" "**Done**" "$(sed -n 2p <<<"$out")"
+cp "$EX_DIR/c1.yaml" "$EX_TMP/c1.before"
+ex standup copy --lane c1 >/dev/null
+check_eq "copy writes nothing" "same" "$(cmp -s "$EX_DIR/c1.yaml" "$EX_TMP/c1.before" && echo same || echo changed)"
+EX_REPO="$EX_REPO_SAVE" EX_DIR="$EX_DIR_SAVE"
+check "skill: prints the copy block" "lane.sh\" standup copy" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
+check "README: the copy format" "standup copy" "$(cat "$PLUGIN/README.md")"
+
 echo "== the blocker meaning, in the role text and the skill =="
 for f in roles/implementer.md roles/fast-implementer.md roles/hotfix-implementer.md roles/atomic-implementer.md skills/standup/SKILL.md; do
     t="$(cat "$PLUGIN/$f")"
@@ -99,4 +129,4 @@ check_absent "skill: never excludes itself" "standup exclude" "$(cat "$PLUGIN/sk
 check "README: exclude and include" "standup exclude" "$(cat "$PLUGIN/README.md")"
 
 [ -n "$EX_TMP" ] && [ -d "$EX_TMP" ] && rm -rf "${EX_TMP:?}"
-unset -f ex exl
+unset -f ex exl cpnew
