@@ -15,7 +15,7 @@ SU_DIR="$SU_REPO/.git/herdr-graph"
 export XDG_CONFIG_HOME="$SU_TMP/config"
 su() { local s="$1"; shift; (cd "$SU_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$SU_TMP" GH_STUB_DIR="$SU_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 sul() { yq -r "$2" "$SU_DIR/$1.yaml"; }
-suj() { yq -o=json -I=0 "$2" "$SU_DIR/$1.yaml"; }
+suj() { yq -o=json '.' "$SU_DIR/$1.yaml" | jq -c "$2"; }
 supr() { # number branch state
     jq -cn --argjson n "$1" --arg b "$2" --arg s "$3" \
         '{number: $n, url: "https://github.com/o/r/pull/\($n)", title: "the change", state: $s, isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: "abc1234", baseRefName: "main", mergedAt: "", createdAt: "2999-01-01T00:00:00Z"}'; }
@@ -102,6 +102,9 @@ echo "== standup: the engine's entries, once per event =="
 SU_PR="https://github.com/o/r/pull/7"
 su lane new --repo "$SU_REPO" --lane e --pattern pair --idea "ship the timeline" --gate true --branch feat/e >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+check_eq "started: not before work starts" "0" "$(sul e '(.standup.entries // []) | length')"
+su lane node --repo "$SU_REPO" --lane e --node impl --status running --agent claude-e >/dev/null 2>&1
+su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 check_eq "started: once the lane starts work" "started" "$(sul e '[.standup.entries[] | select(.by == "engine")][0].type')"
 check "started: the text the engine has" "ship the timeline" "$(sul e '.standup.entries[0].text')"
 su lane set --repo "$SU_REPO" --lane e --key pr --value "$SU_PR" >/dev/null 2>&1
@@ -120,30 +123,42 @@ check_eq "blocker: by the engine, with its node" "engine impl" "$(sul e '[.stand
 sugh "{\"$SU_PR\": $(supr 7 feat/e MERGED)}"
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
-check_eq "the lane merged" "merged" "$(sul e '.state')"
+check "the lane merged" "$(sul e '.state')" "merged done"
 check_eq "done: one entry when it merged" "1" "$(sul e '[.standup.entries[] | select(.type == "done")] | length')"
 check "done: names the PR" "PR #7 merged" "$(sul e '[.standup.entries[] | select(.type == "done")][0].text')"
 check_eq "done: the PR is its ref" "$SU_PR" "$(sul e '[.standup.entries[] | select(.type == "done")][0].ref')"
 
 echo "== standup: in_review once per review period =="
-su lane new --repo "$SU_REPO" --lane r --pattern pair --idea "review me" --gate true --branch feat/r >/dev/null 2>&1
-su engine pause --repo "$SU_REPO" --lane r --text "test fixture" >/dev/null 2>&1
+# the engine's step (lane.sh standup auto, as reconcile runs it inside a tick) on the states a lane passes
+sunew r
+suauto() { (cd "$SU_REPO" && export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SU_TMP" HERDR_GRAPH_IN_TICK=1 && bash "$PLUGIN/scripts/lane.sh" standup auto --repo "$SU_REPO" --lane "$1" --text "${2:-}" 2>&1); }
 yq -i '.state = "reviewing"' "$SU_DIR/r.yaml"
-su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+check "in_review: entering review adds it" "STANDUP r in_review" "$(suauto r)"
+suauto r >/dev/null
 yq -i '.state = "landable"' "$SU_DIR/r.yaml"
-su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+suauto r >/dev/null
 check_eq "in_review: one entry for reviewing then landable" "1" "$(sul r '[.standup.entries[] | select(.type == "in_review")] | length')"
 yq -i '.state = "working"' "$SU_DIR/r.yaml"
-su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+suauto r >/dev/null
 yq -i '.state = "reviewing"' "$SU_DIR/r.yaml"
-su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+suauto r >/dev/null
 check_eq "in_review: back from work, a new review period adds one more" "2" "$(sul r '[.standup.entries[] | select(.type == "in_review")] | length')"
+# CI failed: one blocker per head, with the engine's own words
+out="$(suauto r "CI check failed: lint (PR #3, head abc1234)")"
+check "ci: a failed check is a blocker" "STANDUP r blocker" "$out"
+suauto r "CI check failed: lint (PR #3, head abc1234)" >/dev/null
+check_eq "ci: once for the same failure" "1" "$(sul r '[.standup.entries[] | select(.type == "blocker")] | length')"
+check "ci: the text the engine has" "CI check failed: lint" "$(sul r '[.standup.entries[] | select(.type == "blocker")][0].text')"
+check_eq "auto: a re-run with nothing new writes nothing" "" "$(suauto r)"
 
 echo "== standup: history noise never enters the timeline =="
+su lane node --repo "$SU_REPO" --lane a --node impl --status running --agent x >/dev/null 2>&1
+su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+check_eq "started: a paused lane whose node runs" "1" "$(sul a '[.standup.entries[] | select(.type == "started")] | length')"
 n0="$(sul a '.standup.entries | length')"
 su lane note --repo "$SU_REPO" --lane a --text "tab opened" >/dev/null 2>&1
 su lane facts --repo "$SU_REPO" --lane a --key mentioned --value '[]' >/dev/null 2>&1
-su lane node --repo "$SU_REPO" --lane a --node impl --status running --agent x >/dev/null 2>&1
+su lane ask --repo "$SU_REPO" --lane a --kind stuck --text "still working?" >/dev/null 2>&1
 su lane node --repo "$SU_REPO" --lane a --node impl --status failed --result fail >/dev/null 2>&1
 su lane retry --repo "$SU_REPO" --lane a --node impl >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
@@ -166,4 +181,4 @@ check "skill: read-only, never the marker" "writes nothing" "$(cat "$SU_SKILL" 2
 check_absent "skill: never marks" "standup mark" "$(cat "$SU_SKILL" 2>/dev/null)"
 
 [ -n "$SU_TMP" ] && [ -d "$SU_TMP" ] && rm -rf "${SU_TMP:?}"
-unset -f su sul suj supr sugh sunew
+unset -f su sul suj supr sugh sunew suauto
