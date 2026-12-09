@@ -1,10 +1,12 @@
 # monitor-system-metrics: host metrics on Linux, macOS, WSL (the Linux VM and its Windows host) and
-# Windows (Git Bash) - CPU, memory, disk per mount, load and temperatures. A metric that cannot be
+# Windows (Git Bash) - CPU, memory, swap, disk per mount, disk health, load, temperatures, GPU, uptime
+# and pending reboot. Its second name (aliases:) is monitor-system-health. A metric that cannot be
 # read gives "n/a: <why>" and never fails the check: a probe whose tool is not installed (requires:)
 # or whose files do not exist (files:) renders as a read that prints that line. Placeholders in
 # braces are filled by preset.sh render: {user} {gcd} {repo}, {files} and every option key.
 name: monitor-system-metrics
-summary: Host metrics - CPU, memory, disk per mount, load and temperatures on Linux, macOS, WSL (with its Windows host) and Windows; n/a where a platform has no such metric.
+aliases: [monitor-system-health]
+summary: Host metrics and health - CPU, memory, swap, disk per mount, disk health, load, temperatures, GPU, uptime and pending reboot on Linux, macOS, WSL (with its Windows host) and Windows; n/a where a platform has no such metric.
 lane: monitor-system-metrics
 options:
   - {key: interval, default: 5m, type: duration, help: wait between checks (at most 45m)}
@@ -15,6 +17,10 @@ options:
   - {key: mem_pct, default: "90", type: int, help: memory used bar in percent}
   - {key: disk_pct, default: "90", type: int, help: disk used bar in percent, per mount or drive}
   - {key: temp_c, default: "85", type: int, help: temperature bar in degrees C}
+  - {key: swap_pct, default: "80", type: int, help: swap or Windows page file used bar in percent}
+  - {key: gpu_pct, default: "90", type: int, help: GPU use bar in percent}
+  - {key: gpu_mem_pct, default: "90", type: int, help: GPU memory used bar in percent}
+  - {key: gpu_temp_c, default: "85", type: int, help: GPU temperature bar in degrees C}
   - {key: skip_fs, default: "^(tmpfs|devtmpfs|overlay|none|udev|shm|devfs|map|rootfs|squashfs|snapfuse|drivers|cgroup|efivarfs|/dev/loop)", type: regex, help: "df lines to skip (pseudo file systems); an ERE without a single quote"}
   - {key: windows_host, default: "true", type: bool, help: "WSL and Windows: read the Windows host through powershell.exe (each read needs your approval once); false on Windows gives n/a for CPU, memory and temperatures, and df for the disks"}
 targets:
@@ -50,7 +56,71 @@ probes:
     approve: true
     read: "cmd: sensors -A | grep -E -e '[+-][0-9.]+.C' | head -n 20 | cut -c1-300"
     stage: temps
+  - name: swap
+    os: linux
+    read: |-
+      cmd: awk '/^SwapTotal:/ {t = $2} /^SwapFree:/ {f = $2} END {if (t > 0) printf "%.1f\n", (t - f) * 100 / t; else print "n/a: no swap (SwapTotal is 0)"}' '/proc/meminfo'
+    parse: 'regex:^([0-9.]+)'
+    test: "< {swap_pct}"
+    stage: health
+  - name: uptime
+    os: linux
+    read: |-
+      cmd: awk '{s = int($1); printf "up %dd %dh %dm\n", s / 86400, s % 86400 / 3600, s % 3600 / 60}' '/proc/uptime' | head -n 1
+    stage: health
+  - name: gpu
+    os: linux
+    requires: [nvidia-smi]
+    approve: true
+    read: |-
+      cmd: nvidia-smi --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C"; c++} END {if (c == 0) print "n/a: nvidia-smi listed no GPU"}' | head -n 8 | cut -c1-300
+    stage: gpu
+  # smartctl only on a device this user can read without sudo (files: keeps the readable ones)
+  - name: smart-sda
+    os: linux
+    requires: [smartctl]
+    files: "/dev/sda"
+    approve: true
+    read: |-
+      cmd: smartctl -H {files} | awk '/overall-health|SMART Health Status/ {print; c++} END {if (c == 0) print "n/a: smartctl gave no health line"}' | head -n 5 | cut -c1-300
+    stage: health
+  - name: smart-nvme0
+    os: linux
+    requires: [smartctl]
+    files: "/dev/nvme0n1"
+    approve: true
+    read: |-
+      cmd: smartctl -H {files} | awk '/overall-health|SMART Health Status/ {print; c++} END {if (c == 0) print "n/a: smartctl gave no health line"}' | head -n 5 | cut -c1-300
+    stage: health
+  # --- WSL: nvidia-smi.exe of the Windows host when the VM has no nvidia-smi ---
+  - name: win-gpu
+    os: wsl
+    when: windows_host
+    requires: [nvidia-smi.exe]
+    absent: [nvidia-smi]
+    approve: true
+    read: |-
+      cmd: nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | tr -d '\r' | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C"; c++} END {if (c == 0) print "n/a: nvidia-smi.exe listed no GPU"}' | head -n 8 | cut -c1-300
+    stage: gpu
   # --- macOS ---
+  - name: swap
+    os: macos
+    requires: [sysctl]
+    approve: true
+    read: |-
+      cmd: sysctl vm.swapusage | awk '{for (i = 1; i < NF; i++) {if ($i == "total") t = $(i + 2) + 0; if ($i == "used") u = $(i + 2) + 0}} END {if (t > 0) printf "%.1f\n", u * 100 / t; else print "n/a: no swap in use (vm.swapusage gave no total)"}'
+    parse: 'regex:^([0-9.]+)'
+    test: "< {swap_pct}"
+    stage: health
+  - name: uptime
+    os: macos
+    read: "cmd: uptime | head -n 1"
+    stage: health
+  - name: gpu
+    os: macos
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: macOS gives no GPU use without root"}'
+    stage: gpu
   - name: cpu-busy
     os: macos
     read: |-
@@ -109,6 +179,32 @@ probes:
     read: |-
       cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
     stage: windows
+  - name: win-swap
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
+    stage: windows
+  - name: win-diskhealth
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
+    stage: windows
+  - name: win-uptime
+    os: windows
+    unless: windows_host
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: windows_host=false: the Windows host is not read"}'
+    stage: windows
+  # --- Windows (Git Bash): nvidia-smi.exe runs in Git Bash itself (no powershell.exe) ---
+  - name: gpu
+    os: windows
+    requires: [nvidia-smi.exe]
+    approve: true
+    read: |-
+      cmd: nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits | tr -d '\r' | awk -F', *' '{m = "n/a"; if ($5 + 0 > 0) m = sprintf("%.1f", $4 * 100 / $5); print "gpu" $1, $2, "use=" $3 "%", "mem=" m "%", "temp=" $6 "C"; c++} END {if (c == 0) print "n/a: nvidia-smi.exe listed no GPU"}' | head -n 8 | cut -c1-300
+    stage: gpu
   # --- Windows (Git Bash): no load average ---
   - name: load1
     os: windows
@@ -146,7 +242,31 @@ probes:
     requires: [powershell.exe]
     approve: true
     read: |-
-      cmd: powershell.exe -NoProfile -NonInteractive -Command 'try { $z = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop); if ($z.Count -eq 0) { "n/a: no ACPI thermal zone" } else { $z | ForEach-Object { $_.InstanceName + " " + [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) + "C" } } } catch { "n/a: MSAcpi_ThermalZoneTemperature did not answer (it needs an administrator, or the firmware has no ACPI thermal zone)" }' | tr -d '\r' | head -n 20
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$t = @(); try { $t = @(Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Where-Object { $_.CurrentTemperature -gt 0 } | ForEach-Object { $_.InstanceName + " " + [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) + "C" }) } catch {}; if ($t.Count -eq 0) { try { $t = @(Get-CimInstance -ClassName Win32_PerfFormattedData_Counters_ThermalZoneInformation -ErrorAction Stop | Where-Object { $_.Temperature -gt 0 } | ForEach-Object { $_.Name + " " + [math]::Round($_.Temperature - 273.15, 1) + "C" }) } catch {} }; if ($t.Count -eq 0) { "n/a: no thermal zone answered (MSAcpi_ThermalZoneTemperature needs an administrator or ACPI thermal zones, and Win32_PerfFormattedData_Counters_ThermalZoneInformation gave no temperature)" } else { $t }' | tr -d '\r' | head -n 20
+    stage: windows
+  - name: win-swap
+    os: [wsl, windows]
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'try { $p = @(Get-CimInstance -ClassName Win32_PageFileUsage -ErrorAction Stop); $a = ($p | Measure-Object -Property AllocatedBaseSize -Sum).Sum; if ($p.Count -eq 0 -or $a -eq 0) { "n/a: no page file" } else { [math]::Round(($p | Measure-Object -Property CurrentUsage -Sum).Sum * 100 / $a, 1) } } catch { "n/a: Win32_PageFileUsage did not answer" }' | tr -d '\r' | head -n 20
+    stage: windows
+  - name: win-diskhealth
+    os: [wsl, windows]
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'try { $d = @(Get-PhysicalDisk -ErrorAction Stop); if ($d.Count -eq 0) { "n/a: Get-PhysicalDisk listed no disk" } else { $d | ForEach-Object { $r = $null; try { $r = $_ | Get-StorageReliabilityCounter -ErrorAction Stop } catch {}; $x = ""; if ($r -and $r.Temperature) { $x += " temp=" + $r.Temperature + "C" }; if ($r -and $null -ne $r.Wear) { $x += " wear=" + $r.Wear + "%" }; $_.FriendlyName + " health=" + $_.HealthStatus + " op=" + ($_.OperationalStatus -join ",") + $x } } } catch { "n/a: Get-PhysicalDisk did not answer" }' | tr -d '\r' | head -n 20
+    stage: windows
+  - name: win-uptime
+    os: [wsl, windows]
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'try { $o = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop; $u = (Get-Date) - $o.LastBootUpTime; "boot " + $o.LastBootUpTime.ToString("yyyy-MM-dd HH:mm") + " up " + $u.Days + "d " + $u.Hours + "h" } catch { "n/a: Win32_OperatingSystem LastBootUpTime did not answer" }; $w = @(); if (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") { $w += "CBS" }; if (Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") { $w += "WindowsUpdate" }; if ($w.Count -gt 0) { "reboot pending: yes (" + ($w -join ", ") + ")" } else { "reboot pending: no" }' | tr -d '\r' | head -n 20
     stage: windows
 checks: |
   Run monitor.sh probe on the probes file at each check. A metric that cannot be read is "n/a: <why>": a read that prints a line starting with n/a:, or a probe in state error, refused or needs-approval. Push n/a: <why> for that metric to its stream and to the log stream; an n/a never fails the check and is never a finding.
@@ -155,13 +275,22 @@ checks: |
   - disk: mount, used %, KB used and size, one line a mount (pseudo file systems skipped). win-disk: each fixed drive of the Windows host. On WSL a /mnt/X mount and the win-disk drive X: are one drive: one table row and at most one finding, from win-disk when it gave a value, else from the mount. On Windows, disk (df) runs only with windows_host=false. A mount or drive above {disk_pct} % is a finding.
   - load1: the 1-minute load, below {cpus}; a finding only after {cpu_checks} checks in a row above it. Windows has no load average (n/a).
   - temps (Linux): one line a thermal zone or hwmon chip, each sensor in degrees C; the files were found at render time (render again after a change of hardware or kernel). sensors: lm-sensors temperature lines. therm (macOS): pmset -g therm, the thermal and performance warning levels; macOS gives no temperature without root, so powermetrics is skipped (it needs sudo). win-temps: MSAcpi_ThermalZoneTemperature of the Windows host in degrees C; most hosts answer only to an administrator: n/a then. A sensor above {temp_c} C, or a thermal warning level from pmset, is a finding.
+  - win-temps tries a second read-only source when the first gives nothing: Win32_PerfFormattedData_Counters_ThermalZoneInformation (degrees K). When both are empty it prints n/a: no thermal zone answered. It never installs a driver or a tool.
+  - swap, win-swap: swap used in percent (Linux: SwapTotal - SwapFree of /proc/meminfo, no swap: n/a; macOS: used over total of sysctl vm.swapusage; Windows: CurrentUsage over AllocatedBaseSize of Win32_PageFileUsage, no page file: n/a). Above {swap_pct} % is a finding.
+  - gpu, win-gpu: one line a GPU from nvidia-smi (nvidia-smi.exe on Windows, and on WSL when the VM has no nvidia-smi): use %, memory used %, temperature in degrees C. No NVIDIA GPU or no tool: n/a. macOS: n/a (no GPU use without root). Use above {gpu_pct} %, memory above {gpu_mem_pct} % or a temperature above {gpu_temp_c} C is a finding.
+  - win-diskhealth: each physical disk of the Windows host from Get-PhysicalDisk (HealthStatus, OperationalStatus), with temp and wear from Get-StorageReliabilityCounter when it is readable without an administrator. smart-sda, smart-nvme0 (Linux): the smartctl -H health line, only for a device this user can read without sudo; else n/a: no file matches. A disk whose health is not Healthy, or a SMART result that is not PASSED or OK, is a finding.
+  - uptime, win-uptime: information only, one line each, never a finding. uptime: the time since boot (Linux /proc/uptime, macOS uptime). win-uptime: the boot time from Win32_OperatingSystem LastBootUpTime, and a reboot pending line from a read-only registry query (Test-Path of the RebootPending and RebootRequired keys).
   - Each check: push one line to the log stream with every value, and the n/a: why of each metric that cannot be read.
 findings: |
   - CPU busy above {cpu_pct} % for {cpu_checks} checks in a row (tier user).
   - Memory used above {mem_pct} % (tier user).
+  - Swap or page file used above {swap_pct} % (tier user).
   - A mount or drive above {disk_pct} % used; on WSL one finding for a /mnt/X mount and its win-disk drive X: (tier user).
+  - A disk that is not Healthy (Get-PhysicalDisk), or a SMART result that is not PASSED or OK (tier user).
   - Load above {cpus} for {cpu_checks} checks in a row (tier user).
   - A temperature above {temp_c} C, or a thermal warning level on macOS (tier user).
+  - GPU use above {gpu_pct} %, GPU memory used above {gpu_mem_pct} %, or a GPU temperature above {gpu_temp_c} C (tier user).
+  - Uptime and a pending reboot are information only: never a finding.
 streams:
   - {id: cpu, kind: line, title: CPU busy, unit: "%", from: "cpu-stat (the busy share of the change since the last check), cpu-busy, and win-cpu as the Windows host series", writeback: summary}
   # agent_series: on WSL the feeder pushes mem-used and the agent the Windows host series win-mem
@@ -169,6 +298,8 @@ streams:
   - {id: disk, kind: table, title: Disk used per mount, unit: "", from: "disk and win-disk as a table: mount or drive, used %, size; on WSL one row for a /mnt/X mount and its win-disk drive X: (win-disk when it gave a value)", writeback: summary}
   - {id: load, kind: line, title: Load and CPUs, unit: load, from: "load1 and cpus as two series (a feeder on Linux and macOS)"}
   - {id: temps, kind: table, title: Temperatures, unit: C, from: "temps, sensors, therm and win-temps as a table: sensor, degrees C or the n/a line", writeback: summary}
+  - {id: gpu, kind: table, title: GPU, unit: "", from: "gpu and win-gpu as a table: GPU, use %, memory used %, degrees C, or the n/a line", writeback: summary}
+  - {id: health, kind: table, title: Swap, disk health and uptime, unit: "", from: "swap, win-swap, smart-sda, smart-nvme0, win-diskhealth, uptime and win-uptime as a table: item, value (swap %, disk health, boot time, reboot pending) or the n/a line", writeback: summary}
   - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with load1 and every other value, and n/a: why for each metric that cannot be read", writeback: summary}
   - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
 # feeders: cheap numeric reads with no judgement, pushed every 10 s by a background process on Linux

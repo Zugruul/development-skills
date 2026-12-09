@@ -34,6 +34,9 @@
 #   1. <repo>/.herdr-graph/monitor-presets/NAME.yaml           the team's presets, committed
 #   2. ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/monitor-presets/NAME.yaml   the user's presets
 #   3. <this plugin>/presets/NAME.yaml
+# In each folder, when NAME.yaml is not there, a preset whose aliases: list holds NAME is the match:
+# an alias is a second name of the same preset (show, render and start accept it; list shows it in
+# the summary of the preset's row as "(also: ALIAS)").
 #
 # render refuses (exit 2), with a message that names the key and the rule: an unknown key, a value
 # of the wrong type, a value with a single quote, a newline or another control character (probe
@@ -108,10 +111,18 @@ looks_secret() {
 }
 is_islug() { [ "${#1}" -le 48 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; }
 is_slug() { [ "${#1}" -le 24 ] && printf '%s' "$1" | LC_ALL=C grep -Eq '^[a-z0-9]+(-[a-z0-9]+)*$'; }
-find_preset() { # NAME -> SOURCE<TAB>PATH of the first match
-    local src d
+find_preset() { # NAME -> SOURCE<TAB>PATH of the first match: the file NAME.yaml, else a monitor
+    # preset of that folder whose aliases: list holds NAME (a second name for the same preset)
+    local src d f
     while IFS=$'\t' read -r src d; do
         [ -f "$d/$1.yaml" ] && { printf '%s\t%s\n' "$src" "$d/$1.yaml"; return 0; }
+        [ "$kind" = monitor ] || continue
+        for f in "$d"/*.yaml; do
+            [ -f "$f" ] && grep -qF -e "$1" "$f" 2>/dev/null || continue
+            yq -r '(.aliases // [])[]' "$f" 2>/dev/null | grep -qxF -e "$1" || continue
+            printf '%s\t%s\n' "$src" "$f"
+            return 0
+        done
     done < <(dirs)
     return 1
 }
@@ -129,6 +140,7 @@ check_json() {
           (if (.name | slug) then empty else "name: a lowercase slug of at most 24 characters" end),
           (if ((.summary // "") | length) > 0 then empty else "summary: missing" end),
           (if (.lane | slug) then empty else "lane: a lowercase slug of at most 24 characters" end),
+          (if .aliases == null or ((.aliases | type) == "array" and all(.aliases[]; slug)) then empty else "aliases: a list of lowercase slugs of at most 24 characters (second names of the preset)" end),
           ($o | if type == "array" then empty else "options: a list" end),
           ($o[]? | select((.key // "" | tostring | test("^[a-z][a-z0-9_]*$")) | not) | "options: a bad key: \(.key)"),
           ($o[]? | select(.type | among(["duration","int","mb","regex","path-list","time","bool","names","ids","match","choice","stamp"]) | not) | "options: \(.key): an unknown type \(.type)"),
@@ -198,7 +210,10 @@ list)
             n="$(basename "$f" .yaml)"
             case "$seen" in *" $n "*) continue ;; esac
             seen="$seen$n "
-            if pj="$(preset_json "$f")"; then s="$(jq -r '.summary // ""' <<<"$pj")"; else s="PRESET BAD: not a YAML object"; fi
+            if pj="$(preset_json "$f")"; then s="$(jq -r '.summary // ""' <<<"$pj")"
+                a="$(jq -r 'if (.aliases | type) == "array" then .aliases | join(", ") else "" end' <<<"$pj")"
+                [ -z "$a" ] || s="$s (also: $a)"
+            else s="PRESET BAD: not a YAML object"; fi
             if [ "$src" != plugin ] && [ -f "$PLUGIN/presets/$n.yaml" ]; then s="$s (overrides plugin)"; fi
             printf '%s\t%s\t%s\n' "$n" "$src" "$s"
         done

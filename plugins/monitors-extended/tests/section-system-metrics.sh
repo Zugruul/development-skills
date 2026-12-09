@@ -20,7 +20,7 @@ stub() { printf '#!/bin/sh\n%s\n' "$2" >"$SM_TOOLS/$1" && chmod +x "$SM_TOOLS/$1
 stub sensors 'printf "coretemp-isa-0000\nPackage id 0:  +52.0°C  (high = +80.0°C)\nCore 0:        +49.0°C\nfan1: 1200 RPM\n"'
 stub vm_stat 'printf "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:      100.\nPages active:      300.\nPages inactive:      200.\nPages speculative:      0.\nPages wired down:      200.\nPages occupied by compressor:      200.\n"'
 stub pmset 'printf "Note: No thermal warning level has been recorded\nNote: No performance warning level has been recorded\n"'
-stub powershell.exe 'case "$*" in *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; esac'
+stub powershell.exe 'case "$*" in *LastBootUpTime*) printf "boot 2026-12-01 08:00 up 8d 2h\r\nreboot pending: yes (WindowsUpdate)\r\n" ;; *Win32_Processor*) printf "12.5\r\n" ;; *Win32_OperatingSystem*) printf "61.2\r\n" ;; *Win32_LogicalDisk*) printf "C: used=40.1%% size=476.3GB\r\nD: used=10%% size=931.5GB\r\n" ;; *MSAcpi*) printf "n/a: MSAcpi_ThermalZoneTemperature did not answer\r\n" ;; *Win32_PageFileUsage*) printf "37.5\r\n" ;; *Get-PhysicalDisk*) printf "Samsung SSD 980 health=Healthy op=OK temp=41C wear=3%%\r\nWDC WD20 health=Warning op=Degraded\r\n" ;; esac'
 stub nvidia-smi 'printf "0, NVIDIA GeForce RTX 3080, 12, 2048, 10240, 47\n"'
 stub nvidia-smi.exe 'printf "0, NVIDIA GeForce RTX 4070, 95, 9000, 12000, 88\r\n"'
 stub smartctl 'printf "smartctl 7.4\n=== START OF READ SMART DATA SECTION ===\nSMART overall-health self-assessment test result: PASSED\n"'
@@ -138,7 +138,7 @@ check "linux: temps gives a hwmon sensor in degrees C" "hwmon0 coretemp temp1_in
 check "linux: sensors lists the temperature lines" "Package id 0:  +52.0" "$(sm_run "$(sm_read "$j" sensors)")"
 check_absent "linux: sensors drops lines with no temperature" "RPM" "$(sm_run "$(sm_read "$j" sensors)")"
 check "linux: sensors needs the user's approval" "sensors -A" "$(jq -r '.approvals[]' <<<"$j")"
-check_rc "linux: one approval" 1 "$(jq '.approvals | length' <<<"$j")"
+check_rc "linux: three approvals (sensors, nvidia-smi, smartctl on the readable device)" 3 "$(jq '.approvals | length' <<<"$j")"
 check "linux: load1 has the load test" '"test":"< ' "$(sm_probes "$j" | jq -c '.[] | select(.name == "load1")')"
 check "linux: mem-used has the memory test" '"test":"< 90"' "$(sm_probes "$j" | jq -c '.[] | select(.name == "mem-used")')"
 check "linux: an option reaches a test" '"test":"< 70"' "$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os linux --set mem_pct=70 | jq -r '.probes' | yq -o=json -I=0 '.probes[] | select(.name == "mem-used")')"
@@ -177,7 +177,7 @@ check "wsl: win-disk lists each drive" "D: used=10% size=931.5GB" "$(sm_run "$(s
 check "wsl: win-temps reads MSAcpi_ThermalZoneTemperature" "MSAcpi_ThermalZoneTemperature" "$(sm_read "$j" win-temps)"
 check "wsl: win-temps prints n/a when the class does not answer" "n/a: MSAcpi_ThermalZoneTemperature did not answer" "$(sm_run "$(sm_read "$j" win-temps)")"
 check "wsl: a CIM read prints n/a itself on an error" 'catch { "n/a: ' "$(sm_read "$j" win-cpu)"
-check_rc "wsl: each powershell read needs an approval, sensors too" 5 "$(jq '.approvals | length' <<<"$j")"
+check_rc "wsl: each of the 7 powershell reads needs an approval, sensors, nvidia-smi and smartctl too" 10 "$(jq '.approvals | length' <<<"$j")"
 check_absent "wsl: no double quote reaches the shell outside single quotes" '-Command "' "$(sm_read "$j" win-cpu)"
 j="$(sm "$SM_TOOLS" "$SM_ROOT" render "$SM" --os wsl --set windows_host=false)"
 check_absent "wsl: windows_host=false drops the host reads" "win-" "$(sm_names "$j")"
@@ -202,7 +202,8 @@ for tp in "$SM_TOOLS" "$SM_NONE"; do
     done
     check_absent "windows, windows_host=false: no win-disk" '"win-disk"' "$(sm_names "$j")"
     check_absent "windows, windows_host=false: no powershell read" "powershell" "$(jq -r '.probes' <<<"$j")"
-    check "windows, windows_host=false: no approval" "[]" "$(jq -c '.approvals' <<<"$j")"
+    check_absent "windows, windows_host=false: no powershell approval" "powershell" "$(jq -c '.approvals' <<<"$j")"
+    check_rc "windows, windows_host=false: at most the nvidia-smi.exe approval (Git Bash runs it, no host read)" 0 "$(jq '[.approvals[] | select(startswith("nvidia-smi.exe ") | not)] | length' <<<"$j")"
 done
 check "windows, windows_host=false: disk lists the Git Bash mounts with df" "/ 42%" "$(sm_run "$(sm_read "$j" disk)")"
 
