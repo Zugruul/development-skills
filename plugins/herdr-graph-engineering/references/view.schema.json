@@ -505,7 +505,7 @@
         "query": {"type": "string"},
         "mode": {"type": "string"},
         "stopped": {"type": "boolean"},
-        "buffer": {"type": "object", "properties": {"count": {"type": "integer"}, "size": {"type": "integer"}, "refill_below": {"type": "integer"}}},
+        "buffer": {"type": "object", "properties": {"count": {"type": "integer"}, "size": {"type": "integer"}, "refill_below": {"type": "integer"}, "refused": {"type": "integer"}, "refused_ids": {"type": "array", "items": {"type": "string"}}}},
         "today": {"type": "integer"},
         "fed": {"type": "array", "items": {"type": "object", "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}}},
         "proposal": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "question": {"type": "integer"}}}]},
