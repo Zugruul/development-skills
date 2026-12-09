@@ -480,7 +480,7 @@ standup_summary() {
             rest="${id#* }"; f="${rest#* }"
             j="$(read_json "$f" 2>/dev/null)" || continue
             # through a pipe, not an argument: a lane file can pass the size limit of one argument
-            case "$j" in "{"*) j="$(printf '%s\n' "$j" | jq -c '.' 2>/dev/null)" && printf '%s\t%s\n' "$id" "$j" ;; esac
+            case "$j" in ("{"*) j="$(printf '%s\n' "$j" | jq -c '.' 2>/dev/null)" && printf '%s\t%s\n' "$id" "$j" ;; esac
         done | jq -rR "$STANDUP_JQ"' capture("^(?<id>(?<w>[a-z]+) [^\t]*)\t(?<j>.*)$") | (.j | fromjson) as $j
             | select($j | type == "object") | "\(.id)\t\($j + {_where: .w} | su_sum_part | tojson)"')"
     if [ -n "$c" ]; then
