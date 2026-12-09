@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.114.2 — 2026-12-09
+
+- fix(herdr-graph-engineering): the panel's [send] says why a prompt is not typed (#892) (`57b66887`)
+
 ### v0.114.1 — 2026-12-09
 
 - fix(herdr-graph-engineering): no engine tick from an old herdr copy after an update (#891) (`0110cb73`)
