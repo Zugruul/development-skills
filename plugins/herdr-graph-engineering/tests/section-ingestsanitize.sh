@@ -97,6 +97,26 @@ out="$(isx ingest start --repo "$IS_REPO" --lane ing-team --item clickup:901:86c
 check "refused: start refuses it" "REFUSED" "$out"
 check_rc "refused: start exits 6" 6 "$rc"
 
+echo "-- refused items do not block feeding, and the orchestrator is told: ids and count only"
+for i in 1 2; do jq -c --arg i "86r00$i" '.id = $i | .qualified_id = "clickup:902:\($i)"' <<<"$IS_REFUSED"; done >"$IS_FIX/items-rf.jsonl"
+isx ingest new --repo "$IS_REPO" --source clickup --instance rf --command "$IS_CMD" --gate "true" --lane ing-rf --set buffer-size=2 --set refill-below=1 >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-rf)"
+check "refused: the fetch says how many it refused" "2 refused" "$out"
+st="$(cat "$IS_ING/clickup/rf/status.json")"
+check_eq "refused: status counts the refused items" "2" "$(jq -r '.buffer.refused' <<<"$st")"
+check_eq "refused: status names their ids only" "clickup:902:86r001,clickup:902:86r002" "$(jq -r '.buffer.refused_ids | join(",")' <<<"$st")"
+check_eq "refused: one refused event for each, id only" '["id"]["id"]' "$(jq -c 'select(.event == "refused") | del(.at, .event) | keys' "$IS_ING/clickup/rf/events.jsonl" | tr -d '\n')"
+out="$(istick --lane ing-rf)"
+check "refused: the tick says the buffer holds only refused items" "WAIT ing-rf 2 refused item(s) in the buffer (clickup:902:86r001 clickup:902:86r002)" "$out"
+check "refused: and how to clear them" "ingest.sh skip --lane ing-rf --item ID" "$out"
+printf '%s\n' "$(jq -c '.id = "86r010" | .qualified_id = "clickup:902:86r010"' <<<"$IS_ITEM")" >>"$IS_FIX/items-rf.jsonl"
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-rf)"
+check "refused: a full buffer of refused items still takes a new item" "FETCHED ing-rf 1 new" "$out"
+out="$(istick --lane ing-rf)"
+check "refused: the new item is proposed" "DID ing-rf proposed clickup:902:86r010" "$out"
+is_leaks "refused items"
+isx ingest stop --repo "$IS_REPO" --lane ing-rf >/dev/null
+
 echo "-- the proposal, the status and the fed lane"
 out="$(istick --lane ing-team)"
 check "the tick proposes the sanitized item, never the refused one" "DID ing-team proposed clickup:901:86c1x2" "$out"
