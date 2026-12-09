@@ -1482,7 +1482,11 @@ DR_GUARD_CLASSIFY_JQ='
           then ([($i.command // $i.cmd // "")] | flatten | map(tostring) | join(" ")) else ($i | tostring) end),
    paths: ([$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings]
            + (if ($l | test("^(glob|ls|list)$")) then [$i | objects | .pattern | strings] else [] end)
-           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string])}'
+           + [$i | .. | strings | match("(?m)^\\*\\*\\* (Add File|Update File|Delete File|Move to): *(.+?)[ \\r]*$"; "g") | .captures[1].string]),
+   roots: (if ($l | test("^(glob)$")) then
+             [($i | objects | .path // "" | strings) as $b | ($i | objects | .pattern // "" | strings) as $q
+              | if ($q | startswith("/")) or $b == "" then $q else "\($b)/\($q)" end] + [$i | objects | .path // empty | strings]
+           else [$i | objects | (.file_path, .filePath, .path, .notebook_path) | strings] end | map(select(length > 0)))}'
 
 dr_deny() { # message: the guard denies the call (exit 2: Claude Code and Codex block it; OpenCode throws)
     printf 'DENIED by data rules: %s\n' "$1" >&2
@@ -1679,6 +1683,155 @@ dr_uncovered() { jq -rn --arg n "$1" --argjson c "$2" '[$n | split(",")[] | sele
 # a word of a shell call that names the protected folder (bash 3.2 reads no ( ) inside <(...) quotes)
 DR_PROTECTED_WORD_RE='[^[:space:]&|;()<>=]*(herdr-graph/+protected|(^|/)protected/+(questions|tmp|ingest|streams|verify))[^[:space:]&|;()<>]*'
 
+# path -> its folder part before the first glob character (* ? [ {): the root a glob searches
+dr_glob_root() {
+    local p="$1" a="$1"
+    p="${p%%[*?[\{]*}"
+    case "$p" in */) p="${p%/}" ;; */*) p="${p%/*}" ;; *) p="" ;; esac
+    [ -n "$p" ] || case "$a" in /*) p="/" ;; esac
+    printf '%s\n' "$p"
+}
+
+# absolute path -> the same with .. and every link resolved (a folder by cd; else the path's folder,
+# its own link followed); a path that does not exist keeps its form
+dr_real() {
+    local p="$1"
+    if [ -d "$p" ]; then (cd "$p" 2>/dev/null && pwd -P) && return 0; fi
+    p="$(dr_resolve "$p" 2>/dev/null || printf '%s' "$p")"
+    if [ -d "$p" ]; then (cd "$p" 2>/dev/null && pwd -P) && return 0; fi
+    printf '%s\n' "$p"
+}
+
+# real-root cwd-lane-dir -> the protected folders the guard knows, as real paths: the one of the
+# session's checkout, the one of the repository the root is in (also a root inside a git folder),
+# and the home's (the state folder)
+dr_known_prot() {
+    local r="$1" ld="$2" d l
+    {
+        [ -z "$ld" ] || printf '%s\n' "$ld"
+        d="$r"
+        while [ -n "$d" ] && [ ! -d "$d" ]; do d="${d%/*}"; done
+        [ -z "$d" ] || (lane_dir "$d") 2>/dev/null
+        state_root
+    } | while IFS= read -r l; do
+        [ -n "$l" ] && [ -d "$l/protected" ] && (cd "$l/protected" 2>/dev/null && pwd -P)
+    done | sort -u
+}
+
+# root cwd cwd-lane-dir covers who: rule 1 for one search root (a read tool's path or the folder it
+# searches, a word of a recursive shell reader). At or inside a protected folder: dr_guard_path,
+# for the path as written and as resolved (.., links). Above one (it holds it): the tags of every
+# marked lane of that folder. A root the guard cannot read (a variable, a command substitution) is
+# taken as / (fail closed).
+dr_guard_root() {
+    local p="$1" cwd="$2" ld="$3" cv="$4" who="$5" r x pr lr need miss shown="$1"
+    local pre='(^|.*[^A-Za-z0-9_.-])'
+    case "$p" in *'$'* | *'`'*) p="/" shown="$1 (a path the guard cannot read)" ;; esac
+    case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+    case "$p" in *[*?[\{]*) p="$(dr_glob_root "$p")" ;; esac
+    r="$(dr_real "$p")"
+    for x in "$p" "$r"; do
+        [[ "$x" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$x" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] || continue
+        dr_guard_path "$x" "$cwd" "$ld" "$cv" "$who"
+    done
+    lr="$(dr_lower "${r%/}")"
+    while IFS= read -r pr; do
+        [ -n "$pr" ] || continue
+        case "$(dr_lower "$pr")/" in "$lr/"*) ;; *) continue ;; esac
+        need="$(dr_marked_tags "${pr%/protected}")"
+        miss="$(dr_uncovered "$need" "$cv")"
+        [ -z "$miss" ] || dr_deny "this session runs on $who. It may not search, list or copy $shown: it holds the protected folder of a lane marked $miss ($pr). Name a folder that does not hold it, or an agent on an allowed profile reads it."
+    done < <(dr_known_prot "$r" "$ld")
+}
+
+# call-json cwd -> 0 when a read tool's search root is at, inside or above a protected folder the guard
+# knows (no rules read yet: the fast path of every read tool)
+dr_read_touches() {
+    local c="$1" cwd="$2" ld p r pr lr
+    ld="$( (lane_dir "$cwd") 2>/dev/null)" || ld=""
+    while IFS= read -r p; do
+        case "$p" in *'$'* | *'`'*) return 0 ;; esac
+        case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+        case "$p" in *[*?[\{]*) p="$(dr_glob_root "$p")" ;; esac
+        case "$p" in *protected*) return 0 ;; esac
+        r="$(dr_real "$p")"
+        case "$r" in *protected*) return 0 ;; esac
+        lr="$(dr_lower "${r%/}")"
+        while IFS= read -r pr; do
+            [ -n "$pr" ] || continue
+            case "$(dr_lower "$pr")/" in "$lr/"*) return 0 ;; esac
+        done < <(dr_known_prot "$r" "$ld")
+    done < <(jq -r 'if (.roots | length) > 0 then .roots[] else "." end' <<<"$c")
+    return 1
+}
+
+# segment scwd -> the search roots of a recursive shell reader in one simple command, one a line
+# (nothing for any other command): grep, egrep, fgrep, zgrep with -r, -R or --recursive; ls -R; cp
+# with -r, -R or -a; rg, ag, ack, fd, find, tree, du, tar, zip, rsync, scp, mv. A reader that names no
+# path reads its folder (scwd). The first word that is no option of a grep-like reader is its
+# pattern, unless -e or -f gives it; find takes the words before its first expression.
+dr_shell_roots() {
+    local seg="$1" scwd="$2" w cmd i n rec=0 pat=0 hasp=0 out="" opt
+    local -a ws
+    read -ra ws <<<"$seg"
+    n=${#ws[@]} i=0
+    while [ "$i" -lt "$n" ]; do
+        case "${ws[$i]}" in
+            *=* ) [[ "${ws[$i]}" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]] || break ;;
+            sudo | env | command | nice | nohup | time | exec | builtin | xargs | doas) ;;
+            *) break ;;
+        esac
+        i=$((i + 1))
+    done
+    [ "$i" -lt "$n" ] || return 0
+    cmd="${ws[$i]##*/}" i=$((i + 1))
+    case "$cmd" in
+        rg | ag | ack | ack-grep) rec=1 pat=1 ;;
+        grep | egrep | fgrep | zgrep) pat=1 ;;
+        fd | fdfind | find | tree | du | tar | zip | rsync | scp | mv | 7z) rec=1 ;;
+        ls | cp) ;;
+        *) return 0 ;;
+    esac
+    local -a paths=()
+    local after=0
+    while [ "$i" -lt "$n" ]; do
+        w="${ws[$i]}"
+        i=$((i + 1))
+        if [ "$after" = 0 ] && [ "$w" = "--" ]; then after=1; continue; fi
+        if [ "$after" = 0 ] && [ "$cmd" = find ]; then
+            case "$w" in -* | '(' | '!') after=2 ;; esac
+        fi
+        [ "$after" = 2 ] && continue
+        if [ "$after" = 0 ]; then
+            case "$w" in
+                --recursive | --dereference-recursive | --directories=recurse | --archive) rec=1; continue ;;
+                -e | -f | --regexp | --file | --regexp=* | --file=*) pat=0; case "$w" in *=*) ;; *) i=$((i + 1)) ;; esac; continue ;;
+                --*) continue ;;
+                -*)
+                    opt="${w#-}"
+                    case "$cmd" in
+                        grep | egrep | fgrep | zgrep) case "$opt" in *[rR]*) rec=1 ;; esac; case "$opt" in *e* | *f*) pat=0 ;; esac ;;
+                        ls) case "$opt" in *R*) rec=1 ;; esac ;;
+                        cp) case "$opt" in *[rRa]*) rec=1 ;; esac ;;
+                    esac
+                    continue ;;
+            esac
+        fi
+        if [ "$pat" = 1 ] && [ "$hasp" = 0 ]; then hasp=1; continue; fi
+        paths+=("$w")
+    done
+    [ "$rec" = 1 ] || return 0
+    if [ "${#paths[@]}" -eq 0 ]; then
+        case "$cmd" in tar | zip | rsync | scp | mv | cp | 7z) return 0 ;; esac
+        printf '%s\n' "$scwd"
+        return 0
+    fi
+    for w in "${paths[@]}"; do
+        case "$w" in /* | *'$'* | *'`'*) out="$w" ;; *) out="$scwd/$w" ;; esac
+        printf '%s\n' "$out"
+    done
+}
+
 # kind call-json covers-json who: deny a protected path or pane the session may not handle
 dr_guard_protected() {
     local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
@@ -1693,6 +1846,21 @@ dr_guard_protected() {
             [ -n "$p" ] || continue
             dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
         done < <(printf '%s\n' "$norm" | grep -oE "$DR_PROTECTED_WORD_RE" 2>/dev/null)
+        # rule 1, a search root above or at the folder: each recursive reader of the call; a cd in
+        # the call moves the folder its later parts read (a cd the guard cannot read: / , fail closed)
+        local scwd="$cwd" root cdto
+        # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
+        while IFS= read -r seg; do
+            seg="${seg#"${seg%%[![:space:]]*}"}"
+            if [[ "$seg" =~ ^cd([[:space:]]+([^[:space:]]+))?[[:space:]]*$ ]]; then
+                cdto="${BASH_REMATCH[2]}"
+                case "$cdto" in '' | - | '~'* | *'$'* | *'`'*) scwd="/" ;; /*) scwd="$cdto" ;; *) scwd="$scwd/$cdto" ;; esac
+                continue
+            fi
+            while IFS= read -r root; do
+                [ -z "$root" ] || dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
+            done < <(dr_shell_roots "$seg" "$scwd")
+        done < <(printf '%s\n' "$norm" | tr '|;&\n' '\n\n\n\n')
         [ -n "$ld" ] || return 0
         dr_guard_outbound "$c" "$cwd" "$ld"
         # rule 2: herdr pane read or listen (also through hx.sh) of a pane a marked lane owns
@@ -1706,9 +1874,18 @@ dr_guard_protected() {
         done < <(printf '%s\n' "$norm" | tr '|;&' '\n\n\n')
         return 0
     fi
+    if [ "$kind" = read ]; then
+        # a read tool: each search root (a Grep or Glob with none searches its folder)
+        while IFS= read -r p; do
+            [ -z "$p" ] || dr_guard_root "$p" "$cwd" "$ld" "$cv" "$who"
+        done < <(jq -r 'if (.roots | length) > 0 then .roots[] else "." end' <<<"$c")
+        return 0
+    fi
     while IFS= read -r p; do
         [ -n "$p" ] || continue
-        [[ "$p" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$p" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] || continue
+        case "$p" in /*) ;; *) p="$cwd/$p" ;; esac
+        [[ "$p" =~ ${pre}herdr-graph/+protected(/|$) ]] || [[ "$p" =~ ${pre}protected/+(questions|tmp|ingest|streams|verify)(/|$) ]] ||
+            [[ "$(dr_real "$p")" =~ ${pre}herdr-graph/+protected(/|$) ]] || continue
         dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
     done < <(jq -r '.paths[]' <<<"$c")
 }
@@ -1770,8 +1947,14 @@ cmd_guard() {
     kind="$(jq -r '.kind' <<<"$c")"
     [ "$kind" != other ] || exit 0
     text="$(jq -r '.text' <<<"$c")" tool="$(jq -r '.tool' <<<"$c")"
-    # a read tool matters only for rule 1: one that names no protected folder passes at once
-    [ "$kind" != read ] || jq -e '[.paths[] | select(test("protected(/|$)"))] | length > 0' <<<"$c" >/dev/null 2>&1 || exit 0
+    # a read tool matters only for rule 1: one whose search roots are not at, inside or above a
+    # protected folder the guard knows passes at once
+    if [ "$kind" = read ]; then
+        local rcwd
+        rcwd="$(jq -r '.cwd // ""' <<<"$c")"
+        [ -d "$rcwd" ] || rcwd="$PWD"
+        dr_read_touches "$c" "$rcwd" || exit 0
+    fi
     # rule 5: no session writes the rule file; setup is the user's, in a terminal. A write tool counts
     # by the paths it writes (the file's name, or a path that resolves to the rule file), never by
     # its text; a shell call counts by its text (also a read that names the file).
