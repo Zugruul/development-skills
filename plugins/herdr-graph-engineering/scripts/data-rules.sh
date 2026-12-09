@@ -274,12 +274,15 @@ def scrub($own): tostring
 def leaves: [.. | scalars | select(type == "string" or type == "number") | tostring | gsub("^\\s+|\\s+$"; "") | select(length > 0)];
 def handle: if type == "object" then with_entries(select(.key | IN("id", "username", "login", "handle"))) elif type == "string" then scrub([]) else . end;
 def ownids: [(.id, .qualified_id, .number, .key, .custom_id) | select(. != null) | tostring | match("[0-9]{6,}"; "g").string];
-def textval($own): if type == "array" then map(if type == "object" then (.body // .text // .comment // "") else . end | scrub($own)) else scrub($own) end;
-def labelval($own): if type == "array" then map(if type == "object" then (.name // .label // empty) else . end | scrub($own)) else scrub($own) end;
+def textval($own): if type == "null" then null
+  elif type == "array" then map(if type == "object" then (.body // .text // .comment // null) else . end | select(. != null) | scrub($own))
+  else scrub($own) end;
+def labelval($own): (if type == "array" then . elif type == "null" then [] else [.] end)
+  | map(if type == "object" then (.name // .label // null) else . end | select(. != null) | scrub($own));
 def san($keep; $txt):
   . as $o | ($o | ownids) as $own
   | (reduce ($o | to_entries[]) as $e ({};
-      if ($e.key | IN($txt[])) then .[$e.key] = ($e.value | textval($own))
+      if ($e.key | IN($txt[])) then ($e.value | textval($own)) as $tv | if $tv == null then . else .[$e.key] = $tv end
       elif $e.key == "children" then .children = [$e.value | lst[] | objects | san($keep; $txt)]
       elif ($e.key | IN($keep[])) | not then .
       elif ($e.key | IN("assignee", "assignees")) then .[$e.key] = ($e.value | if type == "array" then map(handle) else handle end)

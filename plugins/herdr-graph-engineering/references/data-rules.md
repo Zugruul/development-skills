@@ -229,7 +229,7 @@ An ingest (intake) lane pulls items from a source, for example ClickUp tasks. On
    | `jira` | the list above, and `key`, `issue_type`, `project_key` |
    | `github` | the list above, and `number`, `repository` |
 
-   An assignee keeps only its handle (`id`, `username`, `login`, `handle`), never a name or an email. Labels and tags go through the free-text step.
+   An assignee keeps only its handle (`id`, `username`, `login`, `handle`), never a name or an email. Labels and tags go through the free-text step, and are always a list: `null` gives `[]`, one string a list of one, and a null or nameless label is left out. A free-text field whose value is `null` is left out (never the text `null`), and so is a null comment.
 2. **The free text.** `title`, `body`, `description` and `comments` always stay, through the placeholders. `children` (the items of an epic) are sanitized one by one, with the same steps. The placeholders replace these shapes:
 
    | Shape | Placeholder |
