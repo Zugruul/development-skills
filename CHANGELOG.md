@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.112.0 — 2026-12-08
+
+- feat(herdr-graph-engineering): data rules phase 3, agent profiles at start (#887) (`c503a414`)
+
 ### v0.111.2 — 2026-12-08
 
 - fix(herdr-graph-engineering, monitors-extended): panel truth findings F3-F6 (#867) (`33cd8eef`)
