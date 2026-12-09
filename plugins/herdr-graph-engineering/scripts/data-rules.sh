@@ -96,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | check --match READ [--key M/P] [--approved] | scrub [--json] | leak-check --lane L [--repo DIR] | strict-check [--repo DIR] | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1193,6 +1193,33 @@ cmd_leak_check() {
     echo "CLEAN $lane ($tags)"
 }
 
+# strict-check [--repo DIR]: orchestrator: strict in the confirmed rules (state protected), and a lane of
+# the repository is marked: exit 6 with STRICT when this chat's verified profile does not cover its tags
+# (start.sh runs it before the session starts). Names no lane.
+cmd_strict_check() {
+    local repo="" ld need j cv miss who
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    dr_load
+    [ "$DR_STATE" = protected ] || return 0
+    [ "$(jq -r '.orchestrator // "blind"' <<<"$DR_DOC")" = strict ] || return 0
+    ld="$( (lane_dir "${repo:-$(pwd)}") 2>/dev/null)" || return 0
+    need="$(dr_marked_tags "$ld")"
+    [ -n "$need" ] || return 0
+    j="$(dr_status_json)" || { echo "STRICT: the data rules could not be read"; exit 6; }
+    cv="$(dr_session_covers "$j")"
+    miss="$(dr_uncovered "$need" "$cv")"
+    [ -n "$miss" ] || return 0
+    who="${HERDR_GRAPH_PROFILE:-}"
+    if [ -n "$who" ]; then who="the profile $who (not verified, or it may not handle $miss)"; else who="no verified profile"; fi
+    echo "STRICT: this chat runs on $who. It may not handle protected data ($miss), and a lane of this repository is marked. Start the orchestrator with an allowed profile (orchestrator: strict in the data rules)."
+    exit 6
+}
+
 # purge --repo DIR --lane L: the stored items of a stopped ingest lane go (ingest.sh purge)
 cmd_purge() {
     local repo="" lane=""
@@ -2059,6 +2086,7 @@ case "${1:-}" in
     sanitize) shift; cmd_sanitize "$@" ;;
     scrub) shift; cmd_scrub "$@" ;;
     leak-check) shift; cmd_leak_check "$@" ;;
+    strict-check) shift; cmd_strict_check "$@" ;;
     purge) shift; cmd_purge "$@" ;;
     new-lane) shift; cmd_new_lane "$@" ;;
     *) usage "$USAGE" ;;
