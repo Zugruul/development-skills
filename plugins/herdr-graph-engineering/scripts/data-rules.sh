@@ -76,6 +76,10 @@
 #       is refused (id, state, labels and "[refused by sanitizer]"). Rules none: a pass-through
 #   data-rules.sh sanitize --text [--source NAME] [--own ID]...
 #       free text on stdin, one line at a time, through the placeholders (none: a pass-through)
+#   data-rules.sh purge --repo DIR --lane L
+#       the stored items of a stopped ingest lane go (ingest.sh purge); their ids stay known
+#   data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
+#       a lane from task text on stdin, sanitized first unless the rules are none: NEW LANE NAME: <idea>
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
 # XDG_CONFIG_HOME is not set, as for the other user files of the plugin; there is no other path and
@@ -92,7 +96,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 
-USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]..."
+USAGE="data-rules.sh status [--json] | profiles [--detect] | check --profile P --tags T | check --source NAME | check --vendor NAME | check --declared sources|probes|releases --key K --read TEXT | hash --read TEXT | setup [--none --words W] | mark --source NAME|--vendor NAME (--tags T [--host H]... [--mcp S]... [--command C]... | --remove) [--words W] | declare --source L|--probe M/P --reads none|NAME --cmd CMD [--words W] | declare --release M/F --vendor V --labels a,b --read TEXT [--words W] | weakening --new JSON | guard [--client claude|codex|opencode] | needs --session S | pick --kind K --tags T | verify --self | keep --source NAME (--fields a,b | --reset) [--words W] | sanitize --source NAME [--reads NAME] | sanitize --text [--source NAME] [--own ID]... | purge --repo DIR --lane L | new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]"
 # the guard with no jq or yq: it cannot read the rules, so it denies each call that may reach a
 # vendor or the rule file (fail closed), and lets the others run
 if [ "${1:-}" = guard ] && ! { command -v jq >/dev/null 2>&1 && command -v yq >/dev/null 2>&1; }; then
@@ -1058,6 +1062,59 @@ cmd_sanitize() {
     jq -cR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"' fromjson? | objects | try san($keep; $txt) catch empty'
 }
 
+# purge --repo DIR --lane L: the stored items of a stopped ingest lane go (ingest.sh purge)
+cmd_purge() {
+    local repo="" lane=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE"
+    exec bash "$HERE/ingest.sh" purge --repo "${repo:-$(pwd)}" --lane "$lane"
+}
+
+# new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]: a lane from task text on stdin (in a
+# terminal: lines up to one that holds only a dot, or the end of the input). Unless the rules are
+# none, the text goes through the placeholders before anything is stored; the idea is its first line.
+cmd_new_lane() {
+    local repo="" lane="" pattern=pair gate="" text="" l san idea tmp out
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+            --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
+            --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$lane" ] || usage "$USAGE (new-lane needs --lane)"
+    if dr_tty; then printf 'Type the task. End with a line that holds only a dot.\n' >&2; fi
+    while IFS= read -r l || [ -n "$l" ]; do
+        if dr_tty && [ "$l" = . ]; then break; fi
+        text="$text$l"$'\n'
+    done
+    [ -n "${text//[[:space:]]/}" ] || usage "$USAGE (new-lane reads the task text on stdin; it got none)"
+    dr_load
+    if [ "$DR_STATE" = none ]; then san="$text"
+    else san="$(printf '%s' "$text" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
+    fi
+    idea="$(printf '%s\n' "$san" | grep -v '^[[:space:]]*$' | head -1 | tr -d '\000-\037' | cut -c1-120)"
+    tmp="$(mktemp -d)" || die "could not make a temporary folder" 1
+    # shellcheck disable=SC2064  # the folder is fixed now
+    trap "rm -rf '${tmp:?}'" EXIT
+    {
+        printf '# Task\n\nThe user typed this task through data-rules.sh new-lane.'
+        [ "$DR_STATE" = none ] || printf ' It was sanitized before it was stored: typed placeholders such as [email], [phone] and [person] stand for personal data.'
+        printf '\n\n<<<\n%s>>>\n' "$san"
+    } >"$tmp/brief.md"
+    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" ${gate:+--gate "$gate"} 2>&1)" \
+        || die "NOT CREATED: $(head -1 <<<"$out")" 6
+    printf 'NEW LANE %s: %s\n' "$lane" "$idea"
+}
+
 # ---- setup: the terminal dialog ----
 
 dr_profile_add() { # the add dialog: appends one profile to DR_LIST (a JSON list of {name, label, profile})
@@ -1743,5 +1800,7 @@ case "${1:-}" in
     hash) shift; cmd_hash "$@" ;;
     keep) shift; cmd_keep "$@" ;;
     sanitize) shift; cmd_sanitize "$@" ;;
+    purge) shift; cmd_purge "$@" ;;
+    new-lane) shift; cmd_new_lane "$@" ;;
     *) usage "$USAGE" ;;
 esac

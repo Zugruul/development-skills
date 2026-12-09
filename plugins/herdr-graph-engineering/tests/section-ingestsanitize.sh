@@ -62,7 +62,7 @@ IS_RAW=("Jane" "Roewen" "jane.roewen@example.org" "201-7788" "44719023" "xeroder
 is_leaks() {
     local v hits
     for v in "${IS_RAW[@]}"; do
-        hits="$(grep -rIl -i -F -- "$v" "$IS_TMP" --exclude-dir=fix 2>/dev/null | sed "s|^$IS_TMP/||" | tr '\n' ' ')"
+        hits="$(grep -rIl -i -F -- "$v" "$IS_TMP" 2>/dev/null | sed "s|^$IS_TMP/||" | grep -v "^fix/" | tr '\n' ' ')"
         check_eq "$1: no file holds $v" "" "$hits"
     done
 }
@@ -153,7 +153,7 @@ check "purge: the ids stay known, so they never come back" "clickup:901:86c1x2" 
 check_absent "purge: the summaries keep no title" "title" "$(cat "$IS_ING/clickup/team/archive/index.jsonl" "$IS_ING/clickup/team/archive/seen.jsonl" 2>/dev/null)"
 
 echo "-- a command source needs its declaration"
-printf '%s\n' "$IS_ITEM" >"$IS_FIX/items-ops.jsonl"
+printf '%s\n' "$(jq -c '.id = "86e111" | .qualified_id = "clickup:901:86e111"' <<<"$IS_ITEM")" >"$IS_FIX/items-ops.jsonl"
 out="$(isx ingest new --repo "$IS_REPO" --source tickets --instance ops --command "$IS_CMD" --gate "true" --lane ing-ops)"
 check "a command source lane is made" "INGEST ing-ops tickets/ops" "$out"
 out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-ops)"; rc=$?
@@ -177,7 +177,7 @@ is_leaks "after new-lane"
 
 echo "-- rules none: the item passes unchanged"
 data_rules_none "$IS_CFG"
-printf '%s\n' "$IS_ITEM" >"$IS_FIX/items-plain.jsonl"
+printf '%s\n' "$(jq -c '.id = "86f222" | .qualified_id = "clickup:901:86f222"' <<<"$IS_ITEM")" >"$IS_FIX/items-plain.jsonl"
 isx ingest new --repo "$IS_REPO" --source clickup --instance plain --command "$IS_CMD" --gate "true" --lane ing-plain >/dev/null
 out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-plain)"
 check "none: the fetch buffers the item" "FETCHED ing-plain 1 new" "$out"
