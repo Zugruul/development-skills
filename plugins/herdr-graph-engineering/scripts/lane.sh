@@ -250,6 +250,13 @@
 #   lane.sh standup unmark --lane L               no entry shared: the panel's [x] on the first entry only
 #   lane.sh standup auto --lane L [--text HOLD]   the engine's entries (engine.sh reconcile, inside a tick): started,
 #                                                 in_review, done and the blocker trigger, each once per event
+#   lane.sh standup backfill --lane L | --all     the automatic entries (started, in_review, done, the blocker
+#                                                 trigger) of a lane made before the timeline, from what its file
+#                                                 records (history, questions, PR facts) and the facts cache: each at
+#                                                 its event time, by engine, backfilled: true, once per source event.
+#                                                 Never main, review, scope or In progress; a lane with a shared marker
+#                                                 is SKIPPED (its ids never move). Prints BACKFILLED L N TYPES or
+#                                                 BACKFILL NOTHING L
 #   lane.sh standup show [--lane L] [--unshared]  read-only: per lane its PR or ticket, A (every entry, never
 #                                                 shared) or B (the entries after the marker), the In progress line;
 #                                                 without --lane every open lane; --unshared leaves out a lane with
@@ -1951,6 +1958,54 @@ standup)
             --argjson add "$add" --argjson rev "$(jq -c .review <<<"$due")"
         unlock
         jq -r --arg l "$lane" '.add[] | "STANDUP \($l) \(.type)"' <<<"$due" ;;
+    backfill)
+        # the automatic entries of lanes made before the timeline, from what their files record
+        # (src/standup.sh su_backfill); a lane with a shared marker is skipped (its ids are never moved)
+        [ -n "$lane" ] || [ "$all" -eq 1 ] || usage "lane.sh standup backfill --lane L | --all [--repo R]"
+        # the facts cache (gh-facts.json), or an empty one
+        cfile="$dir/gh-facts.json" ctmp=""
+        if ! jq -e 'type == "object"' "$cfile" >/dev/null 2>&1; then
+            ctmp="$(mktemp)" && printf '{}' >"$ctmp" && cfile="$ctmp"
+        fi
+        backfill_one() {
+            local lj due add e n
+            lock "$repo"
+            lj="$(read_json "$file" 2>/dev/null)" || { unlock; printf 'SKIPPED %s: the lane file cannot be read\n' "$lane"; return 0; }
+            if jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj"; then
+                unlock; printf 'SKIPPED %s: a monitor or ingest lane has no standup\n' "$lane"; return 0
+            fi
+            if jq -e '(.standup.shared // null) != null' >/dev/null <<<"$lj"; then
+                unlock; printf 'SKIPPED %s: its standup has a shared marker; backfill never moves it\n' "$lane"; return 0
+            fi
+            due="$(jq -c --slurpfile c "$cfile" "$STANDUP_JQ"' su_backfill($c[0] // {})' <<<"$lj")" || { unlock; die "could not read $file"; }
+            if [ "$(jq '.add | length' <<<"$due")" -eq 0 ]; then unlock; printf 'BACKFILL NOTHING %s\n' "$lane"; return 0; fi
+            add="[]"
+            while IFS= read -r e; do
+                [ -n "$e" ] || continue
+                ! looks_secret "$(jq -r .text <<<"$e")" || e="$(jq -c '.text = "\(.type): the text is not shown (it looked like a secret)"' <<<"$e")"
+                add="$(jq -c --argjson e "$e" '. + [$e]' <<<"$add")"
+            done < <(jq -c '.add[]' <<<"$due")
+            n="$(jq 'length' <<<"$add")"
+            update_locked '.standup = ((.standup // {}) as $st
+                | $st + {entries: ((($st.entries // []) + [$add[] | del(.key) + {by: "engine", backfilled: true}])
+                      | sort_by([(.at // "~"), (.id // 1000000000)]) | to_entries | map(.value + {id: (.key + 1)})),
+                    auto: (($st.auto // {}) | .keys = ((.keys // []) + [$add[].key]) | if $rev == true then .review = true else . end)})' \
+                "standup: backfilled $n entries ($(jq -r '[.[].type] | unique | join(", ")' <<<"$add"))" --argjson add "$add" --argjson rev "$(jq -c .review <<<"$due")"
+            unlock
+            printf 'BACKFILLED %s %s %s\n' "$lane" "$n" "$(jq -r '[.[].type] | unique | join(",")' <<<"$add")"
+        }
+        if [ -n "$lane" ]; then
+            need_lane
+            backfill_one
+        else
+            for f in "$dir"/*.yaml; do
+                [ -f "$f" ] || continue
+                file="$f" lane="$(basename "$f" .yaml)"
+                backfill_one
+            done
+            lane=""
+        fi
+        [ -z "$ctmp" ] || rm -f "$ctmp" ;;
     show)
         # read-only: what the standup skill prints, the same in every client
         if [ -n "$lane" ]; then
@@ -1969,7 +2024,7 @@ standup)
             done
             [ "$n" -gt 0 ] || echo "NO STANDUP: no open lane$([ "$unshared" -eq 0 ] || echo " with anything new since its last share")"
         fi ;;
-    *) usage "lane.sh standup add|progress|mark|unmark|show [options] (see the header of lane.sh)" ;;
+    *) usage "lane.sh standup add|progress|mark|unmark|backfill|show [options] (see the header of lane.sh)" ;;
     esac ;;
 *) usage "$USAGE" ;;
 esac

@@ -392,7 +392,8 @@
         "by": {"enum": ["engine", "orchestrator", "agent"]},
         "node": {"type": "string"},
         "reviewer": {"description": "The human reviewer of a review entry.", "type": "string"},
-        "ref": {"description": "A link: the pull request, a review, a ticket.", "type": "string"}
+        "ref": {"description": "A link: the pull request, a review, a ticket.", "type": "string"},
+        "backfilled": {"description": "Rebuilt by lane.sh standup backfill from what the lane file recorded before the timeline, at the event's own time.", "type": "boolean"}
       }
     },
     "pullRequest": {

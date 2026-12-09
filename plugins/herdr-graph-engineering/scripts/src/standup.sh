@@ -59,6 +59,61 @@ STANDUP_JQ='
               elif ($s | IN("planning", "working")) and $inrev then {add: $keyed, review: false}
               else {add: $keyed, review: null} end
           end;
+    # su_backfill($cache): the automatic entries of a lane made before the timeline (lane.sh standup
+    # backfill), from what its file records and the facts cache ($cache, gh-facts.json, or {}): each at its
+    # event time, keyed by its source event, the keys the engine itself uses where they match (started,
+    # done, blocker:NODE:QUESTION, paused:AT, ci:HEAD). Never a word type (main, review, scope), never In
+    # progress. Returns {add: [entries with key], review: true when the open review period got its entry}.
+    def su_backfill($cache): . as $l
+        | (.standup.auto.keys // []) as $seen
+        | su_entries as $have
+        | ((.facts.pr // {}) | if (.url // "") != "" then . else null end) as $pr
+        | (if $pr != null then (($cache.prs // {})[$pr.url] // {}) else {} end) as $cp
+        | (if $pr != null then " (PR #\($pr.number // "?"))" else "" end) as $prn
+        | [(.history // [])[] | strings | capture("^(?<at>[0-9]{4}-[^ ]+) (?<t>.*)$")?] as $h
+        | ($h[0].at // .created // null) as $born
+        # the review periods: opened by "post ready" or a move into reviewing or landable, closed by a
+        # move back to planning, working or queued
+        | (reduce $h[] as $e ({open: null, ps: []};
+              if ($e.t | test("^post ready$")) or ($e.t | test("^state [a-z]+ -> (reviewing|landable)(:|$)")) then
+                  (if .open == null then .open = $e.at else . end)
+              elif ($e.t | test("^state [a-z]+ -> (planning|working|queued)(:|$)")) and .open != null then
+                  .ps += [{s: .open, e: $e.at}] | .open = null
+              else . end)
+           | .ps + (if .open != null then [{s: .open, e: null}] else [] end)) as $periods
+        | ([$h[] | select((.t | test("^post merged ")) or (.t | test("^state [a-z]+ -> merged(:|$)")))][0].at
+           // (if $pr != null and $pr.state == "MERGED" then ($pr.mergedAt // $cp.mergedAt // null) else null end)) as $merged
+        | ([(.facts.pr.checks // .facts.pr.statusCheckRollup // [])[]? | objects
+            | select(((.conclusion // "") | ascii_upcase | IN("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))
+                     or ((.state // "") | ascii_upcase | IN("FAILURE", "ERROR")))]) as $red
+        | ([(.questions // [])[] | select((.node // "") != "" and (.kind // "") != "close")]) as $nq
+        | [ (if $born != null then
+               {key: "started", type: "started", at: $born}
+               + (if $pr != null then {text: "PR #\($pr.number // "?") opened: \($pr.title // (($l.idea // "") | split("\n")[0]))", ref: $pr.url}
+                  else {text: "work started: \(($l.idea // "") | split("\n")[0])"} end)
+             else empty end),
+            ($periods[] | . as $p
+               | select(any($have[]; .type == "in_review" and (.at // "") >= $p.s and ($p.e == null or (.at // "") < $p.e)) | not)
+               | {key: "in_review@\($p.s)", type: "in_review", at: $p.s, text: "in review: waiting on CI or human review\($prn)", open: ($p.e == null)}
+                 + (if $pr != null then {ref: $pr.url} else {} end)),
+            (if $merged != null and $merged != "" then {key: "done", type: "done", at: $merged,
+                 text: (if $pr != null then "PR #\($pr.number // "?") merged" else "merged" end)} + (if $pr != null then {ref: $pr.url} else {} end)
+             else empty end),
+            ($nq[] | {key: "blocker:\(.node):\(.id)", type: "blocker", node: .node, at: (.at // null),
+                 text: "\(.node) blocked: \((.title // .text // "waits for an answer") | split("\n")[0])"}),
+            ($h[] | . as $e | (.t | capture("^(?<n>[A-Za-z0-9_.-]+) blocked( |$)")?) as $m
+               | select(any($nq[]; .node == $m.n and .at == $e.at) | not)
+               | {key: "blocker:\($m.n):@\($e.at)", type: "blocker", node: $m.n, at: $e.at, text: $e.t}),
+            ($h[] | . as $e | (.t | capture("^paused(: (?<w>.*?))? [(]until (?<u>.+) merges[)]$")?) as $m
+               | {key: "paused:\($e.at)", type: "blocker", at: $e.at, text: "paused until \($m.u)\(if ($m.w // "") != "" then ": \($m.w)" else "" end)"}),
+            (if $pr != null and ($pr.state // "") == "OPEN" and ($red | length) > 0 then
+                {key: "ci:\($pr.headRefOid // "-")", type: "blocker", at: ([$red[] | .completedAt // empty] | max),
+                 text: "CI check failed: \([$red[] | .name // .context // "?"] | unique | join(", ")) (PR #\($pr.number // "?"), head \(($pr.headRefOid // "?") | .[0:7]))",
+                 ref: $pr.url}
+             else empty end)
+          ]
+        | map(. as $e | select(any($seen[]; . == $e.key) | not))
+        | {add: map(del(.open)), review: (if any(.[]; .open == true) and (($l.state // "") | IN("reviewing", "landable")) then true else null end)};
     # the plain-text timeline of one lane (lane.sh standup show): its name and PR or ticket, A or B,
     # the In progress line, then the entries oldest first
     def su_show: . as $l
