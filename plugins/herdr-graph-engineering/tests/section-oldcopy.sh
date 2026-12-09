@@ -83,7 +83,12 @@ ocwait 30 'grep -q " tick$" "$OC_MARK" 2>/dev/null'
 check "the loop runs from the live copy" "$LIVE/scripts" "$(cat "$OC_LST/herdr-graph/loop.code" 2>/dev/null)"
 check "its tick runs the live copy's code" "$LIVE/scripts tick" "$(cat "$OC_MARK" 2>/dev/null)"
 check_absent "and no code of the old copy" "$OLD/scripts" "$(ocran)"
+# stop the loop before its folder goes: loop --stop, then its test marks and loop.pid by signal
+oclp="$(cat "$OC_LST/herdr-graph/loop.pid" 2>/dev/null)"
+oce "$OC_LST" "$LIVE/scripts" loop --stop >/dev/null
 for f in "$OC_RUN"/.engine-loop.*; do [ -e "$f" ] && kill "${f##*.}" 2>/dev/null; done
-ocwait 10 'p="$(cat "$OC_LST/herdr-graph/loop.pid" 2>/dev/null)"; [ -z "$p" ] || ! kill -0 "$p" 2>/dev/null'
+[ -z "$oclp" ] || kill "$oclp" 2>/dev/null
+ocwait 15 '[ -z "$oclp" ] || ! kill -0 "$oclp" 2>/dev/null'
+check_absent "the section leaves no engine.sh loop running" "engine.sh loop" "$(ps -A -o args= | grep -F "$OC_BASE/" | grep -F "engine.sh loop")"
 
 rm -rf "${OC_TMP:?}"
