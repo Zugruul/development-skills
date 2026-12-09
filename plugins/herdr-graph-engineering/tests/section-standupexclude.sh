@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-standupexclude.sh -- sourced by run-tests.sh; do not run standalone.
 # lane.sh standup exclude|include: the user leaves an entry out of the standup (the panel's toggle);
 # it stays in the lane file, out of A and B, show (unless --all), the skill and the badge. The shared
@@ -107,7 +108,7 @@ cpnew c2 "export" "$(cppr merged 3090 "Fix the export" MERGED)"
 ex standup add --lane c2 --type main --text "stream rows" >/dev/null
 ex standup add --lane c2 --type scope --text "an old idea, left out" >/dev/null
 ex standup exclude --lane c2 --id 2 >/dev/null
-ex standup add --lane c2 --type done --text "PR #3090 merged" --by engine >/dev/null
+ex standup add --lane c2 --type "done" --text "PR #3090 merged" --by engine >/dev/null
 # no PR, no ticket: Next
 cpnew c3 "Tidy the docs. Then more." '{"state": "working"}'
 ex standup progress --lane c3 --text "drafting the outline" >/dev/null

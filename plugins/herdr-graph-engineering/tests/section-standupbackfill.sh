@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-standupbackfill.sh -- sourced by run-tests.sh; do not run standalone.
 # lane.sh standup backfill: the automatic standup entries (started, in_review, done, the blocker
 # trigger) of a lane that existed before the timeline, rebuilt from what its lane file already
