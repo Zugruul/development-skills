@@ -145,8 +145,8 @@ echo "== investigate done: a marked lane's action items go through the placehold
 I_PREP="$I_TMP/pinv-report.md"
 printf '# Why\n\nThe answer.\n\n## Action items\n- new-lane | Call back jane.roewen@example.org about the intake | she asked | -\n' >"$I_PREP"
 ix lane new --repo "$I_REPO" --lane pinv --pattern investigate --idea "why it failed" --owner graph >/dev/null
-ix lane node --repo "$I_REPO" --lane pinv --node investigate --status "done" --result pass --ref "$I_PREP" >/dev/null
 ix lane mark --repo "$I_REPO" --lane pinv --tags phi --from "test" >/dev/null
+ix lane node --repo "$I_REPO" --lane pinv --node investigate --status "done" --result pass --ref "$I_PREP" >/dev/null
 I_OUT="$(ix engine tick --repo "$I_REPO" --lane pinv --no-gh 2>&1)"
 I_P="$(ix session show --json | jq -r '[.needs[] | select(.lane == "pinv")][0].prompts[]?')"
 check "marked: the action item is a NEEDS YOU line" "new-lane: Call back" "$I_P"
