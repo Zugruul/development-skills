@@ -66,6 +66,38 @@ check_eq "a PR from a fork: not recorded" '[1,2]' "$(opl w '[.facts.own_prs[].nu
 
 echo "== own_prs: the schema =="
 check_eq "facts.own_prs is in the lane schema" "true" "$(jq -c '[.. | objects | select(has("own_prs"))] | length > 0' "$PLUGIN/references/view.schema.json")"
+echo "== own_prs: a first PR closed unmerged, a later one merged (review round 1) =="
+# sujq PROGRAM LANE_JSON: the standup jq of the plugin on one lane record
+sujq() { (. "$PLUGIN/scripts/src/standup.sh" && jq -c "$STANDUP_JQ $1" <<<"$2"); }
+OP_U="https://github.com/o/r/pull"
+OP_P1='{"number":1,"url":"'"$OP_U"'/1","state":"CLOSED","createdAt":"2026-12-01T11:00:00Z","title":"feat: first try"}'
+OP_P2O='{"number":2,"url":"'"$OP_U"'/2","state":"OPEN","createdAt":"2026-12-02T10:00:00Z","title":"feat: second try"}'
+OP_P2M='{"number":2,"url":"'"$OP_U"'/2","state":"MERGED","createdAt":"2026-12-02T10:00:00Z","mergedAt":"2026-12-03T10:00:00Z","title":"feat: second try"}'
+oplane() { # STATE PR OWN_PRS KEYS: a lane record
+    printf '{"lane":"x","pattern":"solo","state":"%s","idea":"make it","history":["2026-12-01T10:00:00Z state queued -> working","2026-12-03T10:00:05Z state landable -> merged"],"nodes":{"impl":{"status":"done"}},"facts":{"pr":%s,"own_prs":%s},"standup":{"entries":[],"auto":{"keys":%s}}}' "$1" "$2" "$3" "$4"
+}
+out="$(sujq 'su_backfill({}) | [.add[] | select(.type == "done") | [.key, .text, .ref, .at]]' "$(oplane merged "$OP_P2M" "[$OP_P1,$OP_P2M]" '[]')")"
+check_eq "backfill: one done entry, the merged PR #2 at its merge time (the closed #1 never merged)" \
+    '[["done","PR #2 merged","'"$OP_U"'/2","2026-12-03T10:00:05Z"]]' "$out"
+out="$(sujq 'su_backfill({}) | [.add[] | select(.type == "started") | [.key, .ref]]' "$(oplane merged "$OP_P2M" "[$OP_P1,$OP_P2M]" '[]')")"
+check_eq "backfill: the lane starts with the first own PR, #2 has its own start" \
+    '[["started","'"$OP_U"'/1"],["started:'"$OP_U"'/2","'"$OP_U"'/2"]]' "$out"
+# the engine: tick 1 sees the lane merged before the facts read #2 MERGED; tick 2 sees the merge
+k1="$(sujq 'su_due("") | [.add[].key]' "$(oplane merged "$OP_P2O" "[$OP_P1,$OP_P2O]" '["started"]')")"
+check "engine tick 1: the merge is written once, under the PR's key" "done:$OP_U/2" "$k1"
+seen="$(jq -c '. + ["started"]' <<<"$k1")"
+out="$(sujq 'su_due("") | [.add[] | select(.type == "done") | .text]' "$(oplane merged "$OP_P2M" "[$OP_P1,$OP_P2M]" "$seen")")"
+check_eq "engine tick 2: the facts now read MERGED, no second done entry" '[]' "$out"
+out="$(sujq 'su_due("") | [.add[] | select(.type == "done") | .text]' "$(oplane merged "$OP_P2M" "[$OP_P1,$OP_P2M]" '["started","done"]')")"
+check_eq "engine: an old done key covers the first merged own PR, also when it is not the first own PR" '[]' "$out"
+out="$(sujq 'su_due("") | [.add[] | select(.type == "done") | [.key, .text]]' "$(oplane merged "$OP_P2M" "[$OP_P1,$OP_P2M]" '["started"]')")"
+check_eq "engine: the merged #2 gets its done entry" '[["done:'"$OP_U"'/2","PR #2 merged"]]' "$out"
+# standup copy: a closed unmerged own PR is not the change's PR
+check_eq "copy: a closed unmerged own PR is left out beside the open one" '[2]' \
+    "$(sujq 'su_copy | [.prs[].n]' "$(oplane working "$OP_P2O" "[$OP_P1,$OP_P2O]" '[]')")"
+check_eq "copy: a lane whose only PR closed still names it" '[1]' \
+    "$(sujq 'su_copy | [.prs[].n]' "$(oplane working "$OP_P1" "[$OP_P1]" '[]')")"
+
 
 op engine stop-loop --repo "$OP_REPO" >/dev/null 2>&1 || true
 stop_loops 2>/dev/null || true

@@ -193,6 +193,19 @@ sstick
 touch -t 200001010000 "$SS_DIR/view-standup.json"
 sstick
 check_eq "a tick with no change does not write it again" "2000" "$(date -r "$SS_DIR/view-standup.json" +%Y 2>/dev/null || stat -f %Sm -t %Y "$SS_DIR/view-standup.json")"
+echo "== view-standup.json: built incrementally, by each lane file's stamp (review round 1) =="
+check_rc "the engine keeps each lane's part in view-standup.lanes" 0 "$(grep -q "/tka.yaml" "$SS_DIR/view-standup.lanes"; echo $?)"
+# an unchanged lane's part is not built again: mark its cached part, change other lanes, tick
+sed -i.bak '/\/tka\.yaml/!{/"has":true/{s/"name":"[^"]*"/"name":"CACHED PART KEPT"/;}}' "$SS_DIR/view-standup.lanes" && rm -f "$SS_DIR/view-standup.lanes.bak"
+ss standup title --lane tka --text "Renamed change for the summary" >/dev/null
+# a CLOSED lane file older than the period (14 days and one) is never read
+ssnew oldclosed closed '{"state":"closed","facts":{"pr":{"number":77,"url":"https://github.com/o/r/pull/77","state":"MERGED","mergedAt":"2026-11-01T10:00:00Z"}}}'
+touch -t "$(date -d '20 days ago' +%Y%m%d%H%M 2>/dev/null || date -v-20d +%Y%m%d%H%M)" "$SS_DIR/closed/oldclosed.yaml"
+sstick
+check "a changed lane file is built again" "Renamed change for the summary" "$(cat "$SS_DIR/view-standup.json")"
+check "an unchanged lane file's part comes from the cache" "CACHED PART KEPT" "$(cat "$SS_DIR/view-standup.json")"
+check_rc "a CLOSED lane file older than the period is not read" 1 "$(grep -q "oldclosed" "$SS_DIR/view-standup.lanes"; echo $?)"
+
 stop_loops 2>/dev/null || true
 
 rm -rf "${SS_TMP:?}"
