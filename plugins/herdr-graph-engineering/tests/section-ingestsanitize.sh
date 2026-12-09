@@ -257,7 +257,8 @@ check_rc "that fetch exits 6" 6 "$rc"
 out="$(istick --lane ing-gh)"
 check "its tick waits for the declaration" "WAIT ing-gh UNDECLARED SOURCE" "$out"
 check_eq "that lane buffers nothing" "0" "$(find "$IS_ING/github/gh/buffer" -name '*.json' 2>/dev/null | wc -l | tr -d ' ')"
-isx data-rules declare --source ing-gh --reads none --cmd "$IS_CMD" --words "it reads github only" >/dev/null
+# reads none is a weakening change (the user's typed line in a terminal): the test writes and confirms it
+H="$(isx data-rules hash --read "$IS_CMD")" yq -i '.declared.sources.ing-gh = {"reads": "none", "cmd_sha256": strenv(H)}' "$IS_FILE"; is_confirm
 out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-gh)"
 check "declared, it fetches" "FETCHED ing-gh 1 new" "$out"
 isx ingest new --repo "$IS_REPO" --source clickup --instance cu2 --command "$IS_CMD" --gate "true" --lane ing-cu2 >/dev/null
