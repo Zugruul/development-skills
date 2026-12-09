@@ -247,6 +247,9 @@ out="$(printf 'Fix the export for Mrs. Jane Roewen\nShe wrote from jane.roewen@e
 check_rc "new-lane exits 0" 0 "$rc"
 check "new-lane makes the lane" "NEW LANE fix-export" "$out"
 check_eq "new-lane: the idea is the sanitized first line" "Fix the export for [person]" "$(yq -r '.idea' "$IS_DIR/fix-export.yaml")"
+fxb="$(cat "$(yq -r '.brief // ""' "$IS_DIR/fix-export.yaml")" 2>/dev/null || cat "$IS_DIR"/briefs/fix-export* 2>/dev/null)"
+check_eq "new-lane: the brief closes the data with a line that is only >>>" "1" "$(printf '%s\n' "$fxb" | grep -c '^>>>$')"
+check_absent "new-lane: no text line ends in >>>" "record [number].>>>" "$fxb"
 is_leaks "after new-lane"
 
 echo "-- rules none: the item passes unchanged"
