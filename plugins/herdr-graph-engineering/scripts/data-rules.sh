@@ -2562,11 +2562,11 @@ dr_tokens() {
 # cap. One file per line in a mktemp folder under DIR (the protected fetch folder: the lines may be raw
 # words), hashed by one sha256sum (shasum) run per xargs batch, then the folder goes
 dr_hash_lines() {
-    local t n h=(sha256sum)
-    command -v sha256sum >/dev/null 2>&1 || h=(shasum -a 256)
+    local t n hcmd=(sha256sum)
+    command -v sha256sum >/dev/null 2>&1 || hcmd=(shasum -a 256)
     t="$(umask 077 && mktemp -d "$1/hash.XXXXXX")" || return 1
     n="$(awk -v d="$t" '{ f = sprintf("%s/%08d", d, NR); printf "%s", $0 > f; close(f) } END { print NR + 0 }')"
-    [ "${n:-0}" -eq 0 ] || (cd "$t" && find . -type f -name '[0-9]*' -exec "${h[@]}" {} +) | awk '{ print $1 }'
+    [ "${n:-0}" -eq 0 ] || (cd "$t" && find . -type f -name '[0-9]*' -exec ${hcmd[@]+"${hcmd[@]}"} {} +) | awk '{ print $1 }'
     rm -rf "${t:?}"
 }
 
