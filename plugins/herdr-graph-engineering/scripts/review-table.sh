@@ -39,7 +39,7 @@ f="$(lane_file "$repo" "$lane" 2>/dev/null)"
 # whole block goes through the placeholders before the orchestrator prints it
 prot="$(yq -r '(.data.tags // []) | join(",")' "$f" 2>/dev/null)"
 if [ -n "$prot" ] && [ -z "${REVIEW_TABLE_INNER:-}" ]; then
-    out="$(REVIEW_TABLE_INNER=1 bash "$0" "${ARGS[@]}")"; rc=$?
+    out="$(REVIEW_TABLE_INNER=1 bash "$0" ${ARGS[@]+"${ARGS[@]}"})"; rc=$?
     printf '%s\n' "$out" | bash "$HERE/data-rules.sh" scrub || { echo "the scrub of a marked lane's summary failed: nothing shown" >&2; exit 1; }
     exit "$rc"
 fi

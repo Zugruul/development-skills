@@ -1672,6 +1672,9 @@ dr_pane_need() {
 # need-tags covers-json -> the tags of need the session does not cover, comma separated
 dr_uncovered() { jq -rn --arg n "$1" --argjson c "$2" '[$n | split(",")[] | select(length > 0) | select(. as $t | $c | index([$t]) | not)] | unique | join(", ")'; }
 
+# a word of a shell call that names the protected folder (bash 3.2 reads no ( ) inside <(...) quotes)
+DR_PROTECTED_WORD_RE='[^[:space:]&|;()<>=]*(herdr-graph/+protected|(^|/)protected/+(questions|tmp|ingest|streams|verify))[^[:space:]&|;()<>]*'
+
 # kind call-json covers-json who: deny a protected path or pane the session may not handle
 dr_guard_protected() {
     local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
@@ -1685,7 +1688,7 @@ dr_guard_protected() {
         while IFS= read -r p; do
             [ -n "$p" ] || continue
             dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
-        done < <(printf '%s\n' "$norm" | grep -oE '[^[:space:];|&()<>=]*(herdr-graph/+protected|(^|/)protected/+(questions|tmp|ingest|streams|verify))[^[:space:];|&()<>]*' 2>/dev/null)
+        done < <(printf '%s\n' "$norm" | grep -oE "$DR_PROTECTED_WORD_RE" 2>/dev/null)
         [ -n "$ld" ] || return 0
         dr_guard_outbound "$c" "$cwd" "$ld"
         # rule 2: herdr pane read or listen (also through hx.sh) of a pane a marked lane owns
