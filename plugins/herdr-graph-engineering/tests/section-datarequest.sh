@@ -382,6 +382,15 @@ check_eq "engine: the request's what" "task 86c1x2: status, labels" "$(rl e5 '.d
 re engine tick --repo "$R_REPO" --lane e5 --no-gh >/dev/null 2>&1
 check_eq "engine: a second tick asks nothing more" "1" "$(rl e5 '[.data_requests[]] | length')"
 
+echo "-- the view: the lane's data requests, ids only, and its node waits for data"
+ve="$(jq -c '.[] | select(.lane == "e5")' "$R_DIR/view.json" 2>/dev/null)"
+check_eq "view: the request (id, node, source, state)" '[{"id":"e5-dr1","node":"impl","source":"clickup","state":"asked"}]' "$(jq -c '.data_requests' <<<"$ve")"
+check "view: the lane waits for data" "waits for data e5-dr1" "$(jq -r '.next_step.waits_for // ""' <<<"$ve")"
+check_absent "view: no what or why of the request" "task 86c1x2" "$(jq -c '.data_requests' <<<"$ve")"
+check_eq "view: the entry matches the contract (lane)" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def lane -f "$PLUGIN/tests/view-schema.jq" <<<"$ve" 2>&1)"
+check_rc "view: the schema names data_requests" 0 "$(jq -e '."$defs".lane.properties.data_requests' "$PLUGIN/references/view.schema.json" >/dev/null 2>&1; echo $?)"
+check "view: the contract names data_requests" "data_requests" "$(cat "$PLUGIN/references/view-contract.md")"
+
 echo "-- the guard: a lane agent never decides a data request"
 gin() { jq -cn --arg c "$1" '{tool_name: "Bash", tool_input: {command: $c}}'; }
 for c in "bash data-rules.sh allow --lane e1 --id e1-dr1 --words yes" "bash data-rules.sh deny --lane e1 --id e1-dr1 --words no" \
