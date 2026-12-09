@@ -270,7 +270,7 @@
 #   lane.sh standup show [--lane L] [--unshared] [--all]  read-only (--all: the excluded entries too, marked): per lane its PR or ticket, A (every entry, never
 #                                                 shared) or B (the entries after the marker), the In progress line;
 #                                                 without --lane every open lane; --unshared leaves out a lane with
-#                                                 nothing new. What the standup skill prints
+#                                                 nothing new. The full timeline the standup skill prints on request
 # After every write, lane.sh runs `engine.sh tick --lane L --no-gh` (not while HERDR_GRAPH_IN_TICK=1:
 # the engine's own writes, which its running tick already reads).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 invalid pattern or lane, 7 retry limit reached.
@@ -2072,7 +2072,7 @@ standup)
         done <<<"$files"
         jq -r --arg title "Standup, $(date '+%b %-d')" "$STANDUP_JQ"' su_note($title)' <<<"$parts" ;;
     show)
-        # read-only: what the standup skill prints, the same in every client
+        # read-only: the full timeline (the standup skill prints it on request), the same in every client
         if [ -n "$lane" ]; then
             need_lane
             read_json "$file" | jq -r --argjson all "$all" "$STANDUP_JQ"' su_show($all == 1)'

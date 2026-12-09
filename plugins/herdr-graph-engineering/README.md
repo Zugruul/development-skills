@@ -44,7 +44,7 @@ Use `--global`. A lane agent works in a new worktree, and a project install does
 
 ### The standup skill's name
 
-Your machine may already have a user-level skill called `standup`. Claude Code and Codex name this plugin's skill `herdr-graph-engineering:standup`, so both work side by side. OpenCode knows a skill by its bare name: `install-skills.sh` links this one as `standup` when that name is free in the client's skills folder, and as `herdr-graph-engineering-standup` (a pointer to the same file) when a `standup` folder is already there. A `standup` skill in another folder that OpenCode also reads (`.claude/skills`, `.agents/skills`) is not renamed: if two show up, call this one by its plugin name. Every client prints the same timeline: the skill runs `lane.sh standup show`.
+Your machine may already have a user-level skill called `standup`. Claude Code and Codex name this plugin's skill `herdr-graph-engineering:standup`, so both work side by side. OpenCode knows a skill by its bare name: `install-skills.sh` links this one as `standup` when that name is free in the client's skills folder, and as `herdr-graph-engineering-standup` (a pointer to the same file) when a `standup` folder is already there. A `standup` skill in another folder that OpenCode also reads (`.claude/skills`, `.agents/skills`) is not renamed: if two show up, call this one by its plugin name. Every client prints the same: the skill runs `lane.sh standup copy` (the note to paste into Slack), and `lane.sh standup show` for the full timeline on request.
 
 ### Herdr
 

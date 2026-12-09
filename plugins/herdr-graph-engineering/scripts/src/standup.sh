@@ -63,7 +63,9 @@ STANDUP_JQ='
             ([ (if $s != "queued" and ($pr != null or any((.nodes // {})[]; (.status // "waiting") | IN("starting", "running", "blocked", "done", "failed"))) then
                  {key: "started", type: "started", text: ($l | su_started_text($pr))} + (if $pr != null then {ref: $pr.url} else {} end)
                else empty end),
-              (if $s == "merged" then {key: "done", type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)}
+              # done: the lane moved to merged, or its PR merged while the lane already shows DONE (a
+              # draft-pr or ready definition of done: target() never moves a done lane again)
+              (if $s == "merged" or ($pr != null and ($pr.state // "") == "MERGED") then {key: "done", type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)}
                    + (if $pr != null then {ref: $pr.url} else {} end) else empty end),
               ((.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key as $n
                  | ([($l.questions // [])[] | select(.answer == null and .node == $n)] | last) as $q
