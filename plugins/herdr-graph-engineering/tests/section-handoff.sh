@@ -282,10 +282,13 @@ hlane o1 solo
 jq -c --arg c "$H_TMP/co-o1" '.agents["claude-o1-impl"] = {name: "claude-o1-impl", pane_id: "w-o1:p7", agent: "claude", agent_status: "idle", cwd: $c}' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
 : >"$H_TMP/calls.log"
 H_OUT="$(hs engine start --repo "$H_REPO" --lane o1 --node impl 2>&1)"
-check "in the lane checkout, of the node's kind: adopted" "DID o1 adopted claude-o1-impl (pane w-o1:p7)" "$H_OUT"
+# its pane was not made with the lane-agent mark (HERDR_GRAPH_LANE_AGENT), and a running process
+# cannot get it: never adopted, also in the lane checkout; a fresh one starts in a marked tab
+check_absent "in the lane checkout, of the node's kind: never adopted" "adopted" "$H_OUT"
+check "it is disposed of" "DID o1 disposed of claude-o1-impl (pane w-o1:p7)" "$H_OUT"
+check "a fresh one starts in a tab with the mark" "--env HERDR_GRAPH_LANE_AGENT=1" "$(grep '^tab create --workspace w-o1' "$H_TMP/calls.log")"
 check "and started with the brief" "STARTED o1 impl claude-o1-impl" "$H_OUT"
-check_absent "no second agent" "agent start claude-o1-impl" "$(cat "$H_TMP/calls.log")"
-check "the lane owns it now" "claude-o1-impl w-o1:p7" "$(hl o1 '.owned[] | select(.kind == "agent" and .status == "owned") | "\(.name) \(.pane)"')"
+check_absent "the lane does not own the old pane" "claude-o1-impl w-o1:p7" "$(hl o1 '.owned[] | select(.kind == "agent" and .status == "owned") | "\(.name) \(.pane)"')"
 hlane o2 solo
 jq -c '.agents["claude-o2-impl"] = {name: "claude-o2-impl", pane_id: "w9:p3", agent: "claude", agent_status: "idle", cwd: "/elsewhere"}' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
 : >"$H_TMP/calls.log"
