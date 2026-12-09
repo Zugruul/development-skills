@@ -3888,23 +3888,34 @@ hold_release() {
 # the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
 # nothing unpushed (nothing beyond origin/<branch> or the recorded PR head), no other open lane records the path
 worktree_kept() { # repo lane-json path -> a reason, or nothing
-    local r="$1" lj="$2" wt="$3" head n other br seen
+    local r="$1" lj="$2" wt="$3" head n other br seen st
     [ -d "$wt" ] || return 0
-    [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || { echo "the checkout has uncommitted changes"; return; }
+    # every read here runs with GIT_NO_LAZY_FETCH=1: in a partial clone a missing object fails at
+    # once instead of a fetch from the promisor remote, one object at a time, without a time limit
+    st="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" status --porcelain 2>&1)" || { echo "cannot read the checkout's status: $(head -1 <<<"$st")"; return; }
+    [ -z "$st" ] || { echo "the checkout has uncommitted changes"; return; }
     ignored_split "$wt"
     [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
-    # pushed: on the branch's remote ref (fetched now), or in the recorded PR head (a remote branch
-    # deleted after the merge); a squash merge leaves the branch's commits off the base
+    # pushed: on the branch's remote ref (fetched now, for at most HERDR_GRAPH_CLOSE_FETCH_LIMIT s), or
+    # in the recorded PR head (a remote branch deleted after the merge); a squash merge leaves the
+    # branch's commits off the base
     br="$(jq -r '.branch // ""' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")" seen=()
-    [ -z "$br" ] || git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" 2>/dev/null || true
-    [ -z "$br" ] || ! git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null || seen+=("refs/remotes/origin/$br")
-    [ -z "$head" ] || ! git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
+    [ -z "$br" ] || run_limit "${HERDR_GRAPH_CLOSE_FETCH_LIMIT:-30}" git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" </dev/null >/dev/null 2>&1 || true
+    [ -z "$br" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null 2>&1 || seen+=("refs/remotes/origin/$br")
+    [ -z "$head" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
     if [ "${#seen[@]}" -gt 0 ]; then
-        n="$(git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"})"
-    else
-        n="$(git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>/dev/null || echo 0)"
+        n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not ${seen[@]+"${seen[@]}"} 2>&1)"
+    elif ! n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count HEAD --not --exclude="$br" --branches --remotes 2>&1)"; then
+        # a branch or remote ref whose commit is not on disk (a partial clone): count against the
+        # refs whose commits are here
+        n="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" for-each-ref --format='%(objectname) %(refname)' refs/heads refs/remotes |
+            awk -v x="refs/heads/$br" '$2 != x { print $1 }' |
+            GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file --batch-check='%(objecttype) %(objectname)' |
+            awk '$1 == "commit" { print "^" $2 }' |
+            GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-list --count --stdin HEAD 2>&1)"
     fi
-    [ "${n:-0}" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
+    case "$n" in '' | *[!0-9]*) echo "cannot count unpushed commits: $(head -1 <<<"$n")"; return ;; esac
+    [ "$n" -eq 0 ] || { echo "$n commit(s) not pushed"; return; }
     other="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] || continue; [ "$(path_base "$f" .yaml)" != "$(lane_fields "$lj"; printf '%s' "$LF_LANE")" ] || continue
         P="$wt" yq -e '(.owned // [])[] | select(.path == strenv(P) and .status == "owned")' "$f" >/dev/null 2>&1 && path_base "$f" .yaml; done | head -1)"
     [ -z "$other" ] || echo "lane $other records the same checkout"
