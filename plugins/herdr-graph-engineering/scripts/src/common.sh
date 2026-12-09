@@ -662,7 +662,28 @@ newest_scripts() {
             best="$(cd "$d/scripts" && pwd)" bestv="$v"
         fi
     done
+    # herdr checks out each GitHub update into a new <base>/<n>-0 folder and can keep the old ones:
+    # a copy in <root>/<base>/<copy>/<rest> also compares the same <rest> in every other copy of
+    # <base>, so an engine command by an old copy's path runs from the newest one (old-copy-ticks).
+    # A copy outside that folder (a worktree, a dev checkout, a test) skips this: no fork.
+    local root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" rel base rest
+    case "$HERE" in "$root"/*/*/*) ;; *) printf '%s\n' "$best"; return ;; esac
+    rel="${HERE#"$root"/}" base="${rel%%/*}"
+    rel="${rel#*/}" rest="${rel#*/}"
+    for d in "$root/$base"/*/"$rest"; do
+        [ "$d" != "$HERE" ] && [ -f "$d/engine.sh" ] || continue
+        v="$(jq -r '.version // ""' "$d/../.claude-plugin/plugin.json" 2>/dev/null)"
+        [ -n "$v" ] || continue
+        if version_gt "$v" "$bestv"; then best="$d" bestv="$v"; fi
+    done
     printf '%s\n' "$best"
+}
+
+# copy_old: 0 when this copy sits in herdr's GitHub install folder and a newer copy of it is there
+# (newest_scripts): a process of this copy runs old code. Any other copy: 1, with no fork.
+copy_old() {
+    case "$HERE" in "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations/"*) ;; *) return 1 ;; esac
+    [ "$(newest_scripts)" != "$HERE" ]
 }
 
 # lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",
