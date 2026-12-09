@@ -177,4 +177,28 @@ dm lane new --repo "$DM_REPO" --lane mon3 --pattern monitor --idea "plain" --own
 dm monitor push --repo "$DM_REPO" --monitor mon3 --stream load --value 3 >/dev/null
 check_eq "unmarked: no class file" "no" "$([ -f "$DM_DIR/streams/lanes/mon3/s/load/class.json" ] && echo yes || echo no)"
 
+echo "-- cross-lane watchers skip a protected lane"
+dm lane new --repo "$DM_REPO" --lane alpha --pattern investigate --idea "plain work" --owner graph >/dev/null
+dm lane new --repo "$DM_REPO" --lane beta --pattern investigate --idea "marked work" --owner graph >/dev/null
+dm lane mark --repo "$DM_REPO" --lane beta --tags phi --from "test" >/dev/null
+dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
+check_eq "view: a marked lane carries its tags" "phi" "$(jq -r '.[] | select(.lane == "beta") | (.data.tags // []) | join(",")' "$DM_DIR/view.json" 2>/dev/null)"
+check_eq "view: an unmarked lane carries none" "" "$(jq -r '.[] | select(.lane == "alpha") | (.data.tags // []) | join(",")' "$DM_DIR/view.json" 2>/dev/null)"
+tg="$(dm session-monitor targets --repo "$DM_REPO")"
+check "session monitor: it watches the plain lane" "alpha" "$tg"
+check_absent "session monitor: it skips the protected lane" "beta" "$tg"
+out="$(dm session-monitor health --repo "$DM_REPO")"
+check "session monitor: its health counts the protected lanes it does not watch" "protected lanes not watched: 1" "$out"
+check_absent "session monitor: and never names them" "beta" "$out"
+
+echo "-- the panel: probe is refused while a protected stream is revealed"
+mkdir -p "$DM_STATE/herdr-graph/data-reveal"
+printf '{"until": %s, "lane": "mon", "stream": "logs"}\n' "$(( ($(date +%s) + 300) * 1000 ))" >"$DM_STATE/herdr-graph/data-reveal/p1.json"
+out="$(dm monitor probe --repo "$DM_REPO" --read "panel:")"
+check_eq "reveal: the panel probe is refused" "refused" "$(jq -r .state <<<"$out")"
+check "reveal: it says why" "revealed" "$out"
+printf '{"until": %s}\n' "$(( ($(date +%s) - 10) * 1000 ))" >"$DM_STATE/herdr-graph/data-reveal/p1.json"
+out="$(dm monitor probe --repo "$DM_REPO" --read "panel:")"
+check_absent "reveal: an ended reveal does not refuse it" "revealed" "$out"
+
 rm -rf "${DM_TMP:?}"
