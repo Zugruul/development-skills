@@ -88,35 +88,70 @@ out="$(ex standup show --lane old)"
 check "a PR's header is the PR" "== PR #5: rate limit" "$out"
 check_eq "no tool word in show" "" "$(grep -iE "$EX_TOOL" <<<"$out")"
 
-echo "== copy: the note to paste into Slack =="
-cpnew() { ex new --lane "$1" --pattern pair --idea "$2" --gate true --branch "feat/$1" >/dev/null
+echo "== copy: the note to paste into Slack, grouped by ticket =="
+cpnew() { ex new --lane "$1" --pattern pair --idea "$2" --gate true --branch "${4:-feat/$1}" >/dev/null
     printf '%s' "$3" >"$EX_TMP/$1.json"; yq -i ". *= load(\"$EX_TMP/$1.json\")" "$EX_DIR/$1.yaml"; }
+cppr() { printf '{"state": "%s", "facts": {"pr": {"number": %s, "url": "https://github.com/o/r/pull/%s", "title": "%s", "state": "%s"}}}' "$1" "$2" "$2" "$3" "$4"; }
 CP_REPO2="$EX_TMP/repo2"
 git init -q -b main "$CP_REPO2" && git -C "$CP_REPO2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 EX_REPO_SAVE="$EX_REPO" EX_DIR_SAVE="$EX_DIR"; EX_REPO="$CP_REPO2" EX_DIR="$CP_REPO2/.git/herdr-graph"
-cpnew c1 "rate limit" '{"state": "reviewing", "facts": {"pr": {"number": 3083, "url": "https://github.com/o/r/pull/3083", "title": "Rate limit the API", "state": "OPEN"}}}'
-cpnew c2 "export" '{"state": "merged", "facts": {"pr": {"number": 3090, "url": "https://github.com/o/r/pull/3090", "title": "Fix the export", "state": "MERGED"}}}'
+# blocked now: an agent blocker is the newest update
+cpnew c1 "rate limit" "$(cppr reviewing 3083 "PAY-12 Rate limit the API" OPEN)"
 ex standup add --lane c1 --type main --text "token bucket per client" >/dev/null
 ex standup add --lane c1 --type review --text "renamed the flag" --reviewer alice >/dev/null
 ex standup add --lane c1 --type in_review --text "in review: waiting on CI or human review" --by engine >/dev/null
 ex standup add --lane c1 --type blocker --text "waits for the security review" >/dev/null
 ex standup progress --lane c1 --text "writing the retry test" >/dev/null
+# done: merged, listed with no summary; an excluded entry never shows
+cpnew c2 "export" "$(cppr merged 3090 "Fix the export" MERGED)"
 ex standup add --lane c2 --type main --text "stream rows" >/dev/null
 ex standup add --lane c2 --type scope --text "an old idea, left out" >/dev/null
 ex standup exclude --lane c2 --id 2 >/dev/null
 ex standup add --lane c2 --type done --text "PR #3090 merged" --by engine >/dev/null
+# no PR, no ticket: Next
+cpnew c3 "Tidy the docs. Then more." '{"state": "working"}'
+ex standup progress --lane c3 --text "drafting the outline" >/dev/null
+# one ticket, two changes: once, both PRs
+cpnew c4a "wire it" "$(cppr working 3100 "PAY-20 Wire the API" OPEN)"
+ex standup progress --lane c4a --text "wiring the API" >/dev/null
+cpnew c4b "wire it too" "$(cppr reviewing 3101 "PAY-20: Wire the API client" OPEN)"
+ex standup add --lane c4b --type in_review --text "in review: waiting on CI or human review" --by engine >/dev/null
+# a blocker that was resolved: Fixed; the ticket from the branch
+cpnew c5 "search" "$(cppr working 3110 "Speed up search" OPEN)" "feat/PAY-30-search"
+ex standup add --lane c5 --type blocker --text "waits on the infra team" >/dev/null
+ex standup add --lane c5 --type main --text "index by prefix" >/dev/null
+ex standup progress --lane c5 --text "tuning the cache" >/dev/null
 out="$(ex standup copy)"
-want="$(printf '**Standup, %s**\n**Done**\n- [#3090](https://github.com/o/r/pull/3090) Fix the export\n  - stream rows\n\n**In progress**\n- [#3083](https://github.com/o/r/pull/3083) Rate limit the API\n  - writing the retry test\n\n**In review**\n- [#3083](https://github.com/o/r/pull/3083) Rate limit the API\n  - token bucket per client\n  - review from alice: renamed the flag\n\n**Blocked / needs help**\n- [#3083](https://github.com/o/r/pull/3083) Rate limit the API\n  - waits for the security review' "$(date '+%b %-d')")"
-check_eq "copy: the user's layout: bold title and sections, PR links, - items, indented - sub-lines" "$want" "$out"
+want="$(printf '%s\n' "**Standup, $(date '+%b %-d')**" "" \
+    "**Done**" \
+    "- **Fix the export**: [#3090](https://github.com/o/r/pull/3090)" "" \
+    "**Working**" \
+    "- **Rate limit the API** (PAY-12): [#3083](https://github.com/o/r/pull/3083)" \
+    "  - **Blocked:** waits for the security review" \
+    "  - Review changes: renamed the flag (from alice)" \
+    "  - Approach: token bucket per client" \
+    "- **Wire the API** (PAY-20): [#3100](https://github.com/o/r/pull/3100), [#3101](https://github.com/o/r/pull/3101)" \
+    "  - **In progress:** wiring the API" \
+    "- **Speed up search** (PAY-30): [#3110](https://github.com/o/r/pull/3110)" \
+    "  - **In progress:** tuning the cache" \
+    "  - Fixed: waits on the infra team" \
+    "  - Approach: index by prefix" "" \
+    "**Next**" \
+    "- Tidy the docs")"
+check_eq "copy: the user's final layout, grouped by ticket" "$want" "$out"
 check_absent "copy: an excluded entry is left out" "an old idea" "$out"
-check_eq "copy: every line under a section is an item or a sub-line" "" "$(sed '1d' <<<"$out" | grep -vE '^(\*\*.*\*\*|- .+|  - .+|)$')"
-check_eq "copy: no blank line after the title" "**Done**" "$(sed -n 2p <<<"$out")"
+check_eq "copy: each ticket once" "1" "$(grep -c 'PAY-20' <<<"$out")"
+check_eq "copy: every line is a title, a section, an item, a sub-line or a blank" "" "$(grep -vE '^(\*\*[^*].*\*\*|- .+|  - .+|)$' <<<"$out")"
+check_eq "copy: one bold status line per Working item" "3" "$(grep -cE '^  - \*\*(In progress|In review|Blocked):\*\* ' <<<"$out")"
+out="$(ex standup copy --lane c2)"
+check_absent "copy: an empty section is left out" "**Working**" "$out"
 cp "$EX_DIR/c1.yaml" "$EX_TMP/c1.before"
 ex standup copy --lane c1 >/dev/null
 check_eq "copy writes nothing" "same" "$(cmp -s "$EX_DIR/c1.yaml" "$EX_TMP/c1.before" && echo same || echo changed)"
 EX_REPO="$EX_REPO_SAVE" EX_DIR="$EX_DIR_SAVE"
 check "skill: prints the copy block" "lane.sh\" standup copy" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
 check "README: the copy format" "standup copy" "$(cat "$PLUGIN/README.md")"
+check "skill: the final layout, Working with one bold status line" "**Working**" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
 
 echo "== the blocker meaning, in the role text and the skill =="
 for f in roles/implementer.md roles/fast-implementer.md roles/hotfix-implementer.md roles/atomic-implementer.md skills/standup/SKILL.md; do
@@ -129,4 +164,4 @@ check_absent "skill: never excludes itself" "standup exclude" "$(cat "$PLUGIN/sk
 check "README: exclude and include" "standup exclude" "$(cat "$PLUGIN/README.md")"
 
 [ -n "$EX_TMP" ] && [ -d "$EX_TMP" ] && rm -rf "${EX_TMP:?}"
-unset -f ex exl cpnew
+unset -f ex exl cpnew cppr
