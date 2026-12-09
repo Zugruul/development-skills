@@ -289,6 +289,32 @@ export interface Goal {
   readonly text: string;
 }
 
+/** The types of a standup entry (scripts/src/standup.sh STANDUP_TYPES); In progress is no entry. */
+export type StandupType = 'started' | 'main' | 'scope' | 'review' | 'blocker' | 'in_review' | 'done';
+
+/** One standup entry (view.json standup.entries[]). */
+export interface StandupEntry {
+  readonly id: number;
+  readonly type: StandupType;
+  readonly at: string | null;
+  readonly text: string;
+  readonly by?: 'engine' | 'orchestrator' | 'agent';
+  readonly node?: string;
+  /** The human reviewer of a review entry. */
+  readonly reviewer?: string;
+  readonly ref?: string;
+}
+
+/** A lane's standup timeline (view.json standup): its entries, the pinned In progress line, the shared marker. */
+export interface Standup {
+  readonly entries: readonly StandupEntry[];
+  readonly in_progress: {readonly at: string | null; readonly text: string} | null;
+  /** The id of the newest entry the user marked shared, or null. */
+  readonly shared: number | null;
+  /** The engine's count of the entries after shared (every entry when null). */
+  readonly unshared: number;
+}
+
 /** The GitHub facts block of a view.json entry, copied from the facts cache (gh-facts.json). */
 export interface GhFacts {
   readonly fetched_at: string | null;
@@ -338,6 +364,8 @@ export interface Lane {
   readonly prs: readonly PullRequest[];
   readonly nodes: readonly GraphNode[];
   readonly goal: Goal | null;
+  /** The standup timeline (view.json standup); missing in an older view or a CLOSED summary. */
+  readonly standup?: Standup;
   readonly state_since: string | null;
   /** Each live ask of an agent (view.json asks[]); missing in an older view. */
   readonly asks?: readonly LiveAsk[];

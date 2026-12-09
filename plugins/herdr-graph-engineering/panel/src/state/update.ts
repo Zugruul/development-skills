@@ -27,6 +27,7 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
+import {markWrite, standupTargetPrefix, type MarkWrite} from '../model/standup.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -136,6 +137,8 @@ export type Effect =
    * the next only when Herdr says the one before does not exist. what: the status line's words. */
   /** [confirm deletion?] of a note: session.sh idea del (the user's own note, the note skill). */
   | {readonly type: 'deleteNote'; readonly session: string; readonly name: string}
+  /** A click on a standup entry's box: lane.sh standup mark --id E, or unmark (the only writers of the shared marker). entry: the box clicked. */
+  | {readonly type: 'standupMark'; readonly lane: Lane; readonly write: MarkWrite; readonly entry: number}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /**
@@ -285,6 +288,7 @@ export function effectTarget(e: Effect): string {
     case 'saveLayout': return 'save-layout';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
+    case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
   }
 }
 
@@ -748,6 +752,15 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'choose': return choose(state, intent, ctx);
+    case 'standupMark': {
+      const target = ctx.lanes.get(intent.key);
+      if (!target) return [{...state, message: 'that lane is gone'}, null];
+      const prefix = standupTargetPrefix(target);
+      if ([...state.pending.keys()].some((k) => k.startsWith(prefix))) return [{...state, message: 'the last standup write still runs'}, null];
+      const write = markWrite(target, intent.id);
+      if (!write) return [{...state, message: `no standup entry ${intent.id}`}, null];
+      return [{...state, message: ''}, {type: 'standupMark', lane: target, write, entry: intent.id}];
+    }
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
       if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];

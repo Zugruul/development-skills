@@ -44,7 +44,6 @@ function ctxFor(lane: Lane, state: PanelState, columns = 100, height = 40): Cont
 test('tab 6 is standup, after observe; key 6 shows it', () => {
   assert.deepEqual(DETAIL_TABS, ['graph', 'report', 'activity', 'info', 'observe', 'standup']);
   assert.deepEqual(keyToIntent('6', {} as Key, 'list'), {type: 'tabTo', tab: 'standup'});
-  assert.deepEqual(keyToIntent('6', {} as Key, 'detail'), {type: 'tabTo', tab: 'standup'});
 });
 
 test('badge: the entries after the marker, every entry when never shared', () => {

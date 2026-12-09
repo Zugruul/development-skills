@@ -22,6 +22,8 @@ export interface Seg {
   readonly filter?: 'all' | 'state' | 'nodes' | 'asks' | 'decisions' | 'merges';
   /** A click sets the graph map's layout (the map layout control at the bottom of the graph tab). */
   readonly layout?: 'auto' | 'tall' | 'wide';
+  /** A click on this box marks or moves the standup tab's shared marker at this entry id (model/standup-cells.ts). */
+  readonly standup?: number;
 }
 
 export type Line = readonly Seg[];

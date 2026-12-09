@@ -63,6 +63,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '3': return {type: 'tabTo', tab: 'activity'};
     case '4': return {type: 'tabTo', tab: 'info'};
     case '5': return {type: 'tabTo', tab: 'observe'};
+    case '6': return {type: 'tabTo', tab: 'standup'};
     case ',': return {type: 'reportFile', delta: -1};
     case '.': return {type: 'reportFile', delta: 1};
     case '{': return {type: 'heading', delta: -1};
@@ -109,7 +110,8 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file · a MONITORING or INGESTION row, a note: unfold, fold'],
   ['← → Space', 'fold, unfold, toggle'],
   ['- +', 'collapse, expand every lane of the group'],
-  ['Tab [ ] 1-5', 'detail tabs: graph, report, act, info, observability'],
+  ['Tab [ ] 1-6', 'detail tabs: graph, report, act, info, observability, standup'],
+  ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back'],
   ['← → , .', 'observability tab: previous, next sub-tab (metrics, timeline, audit, events, charts, costs); a click on its name too'],
   [', . { }', 'report tab: previous, next file; previous, next heading'],
   ['a', 'answer the question'],

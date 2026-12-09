@@ -3,7 +3,7 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -44,6 +44,27 @@ export function parseRepos(text: string): RepoFacts | null {
         : {root: str(r['root']), value: 'all', from: 'default'};
     });
   return {orchestrators, keeps};
+}
+
+const STANDUP_TYPES: ReadonlySet<string> = new Set(['started', 'main', 'scope', 'review', 'blocker', 'in_review', 'done']);
+
+/** view.json standup: its entries with a numeric id, a known type and a text, oldest first; null when missing. */
+function toStandup(v: unknown): Standup | null {
+  if (!isObject(v)) return null;
+  const entries: StandupEntry[] = arr<unknown>(v['entries']).filter(isObject)
+    .filter((e) => typeof e['id'] === 'number' && typeof e['type'] === 'string' && STANDUP_TYPES.has(e['type']) && typeof e['text'] === 'string')
+    .map((e) => ({
+      id: e['id'] as number, type: e['type'] as StandupEntry['type'], at: typeof e['at'] === 'string' ? e['at'] : null, text: e['text'] as string,
+      ...(e['by'] === 'engine' || e['by'] === 'orchestrator' || e['by'] === 'agent' ? {by: e['by']} : {}),
+      ...(typeof e['node'] === 'string' ? {node: e['node']} : {}),
+      ...(typeof e['reviewer'] === 'string' ? {reviewer: e['reviewer']} : {}),
+      ...(typeof e['ref'] === 'string' ? {ref: e['ref']} : {}),
+    }));
+  const p = v['in_progress'];
+  const inProgress = isObject(p) && typeof p['text'] === 'string' ? {at: typeof p['at'] === 'string' ? p['at'] : null, text: p['text']} : null;
+  const shared = typeof v['shared'] === 'number' ? v['shared'] : null;
+  const unshared = typeof v['unshared'] === 'number' ? v['unshared'] : entries.filter((e) => shared === null || e.id > shared).length;
+  return {entries, in_progress: inProgress, shared, unshared};
 }
 
 export function parseView(text: string): Parsed {
@@ -374,6 +395,7 @@ function toLane(raw: unknown): Lane | null {
           ...(typeof role === 'string' ? {role} : {}), ...(typeof plan === 'boolean' ? {plan} : {})};
       }) as unknown as Lane['nodes'],
     goal: isObject(raw['goal']) ? (raw['goal'] as unknown as Lane['goal']) : null,
+    ...((s) => (s ? {standup: s} : {}))(toStandup(raw['standup'])),
     state_since: typeof raw['state_since'] === 'string' ? raw['state_since'] : null,
     // view.json writes closed "" for a lane that never closed: that is no close time
     closed: typeof raw['closed'] === 'string' && raw['closed'].trim() !== '' ? raw['closed'] : null,
