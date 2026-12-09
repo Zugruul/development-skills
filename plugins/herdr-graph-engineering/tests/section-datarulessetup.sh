@@ -96,7 +96,7 @@ else
     check_eq "a wrong typed line leaves the old rules" "none" "$(yq -r '.answer' "$DS_FILE")"
     out="$(ds_tty "yes\n2 4\nall\n$line\nclickup jira\ndatadog\n" setup)"
     check "the summary names the allowed profiles" "May handle phi, pii and baa data: claude-enterprise, opencode-amazon-bedrock." "$out"
-    check "the summary names the others" "May not handle protected data: claude-default, codex." "$out"
+    check "the summary names the others" "May not handle protected data: claude-default, codex, opencode-any." "$out"
     check "the dialog shows the line to type" "$line" "$out"
     check "saved" "Saved." "$out"
     check_eq "the state is protected" "protected" "$(ds_state)"
