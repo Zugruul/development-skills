@@ -146,10 +146,10 @@ This chat will be compacted. What you would need afterwards that Herdr, git and 
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the whole session; a scratch file or pull request not tied to a lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
-| A done criterion beyond the pattern's ("done = merged to main and this window runs the new plugin version": reinstall, restart the panel, confirm) | `lane.sh done-extra --lane L --text "<criterion>"` (add `--after-merge` for work that can only happen after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones ([closing](../../references/closing.md), close-on-merge) |
-| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3) |
+| A done criterion beyond the pattern's (for example "merged, and the new plugin version runs here") | `lane.sh done-extra --lane L --text "<criterion>"` (`--after-merge`: work only possible after the merge); once checked: `lane.sh done-extra --lane L --met <n>`. A lane is done only when these are met too. A merge with nothing planned after it supersedes the unmet ones ([closing](../../references/closing.md), close-on-merge) |
+| A follow-up prompt sent to a node, scope added to a running lane, its brief or report path | `lane.sh note --lane L [--node N] [--ref <path>] --text "<what was sent or added>"`; new work or new scope (`--goal`) opens a goal ("Phase goals", section 3); new scope also: `lane.sh standup add --type scope --by orchestrator` (standup skill) |
 
-Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key: the scripts refuse text that looks like one; write where it lives (a variable's name, a file path).
+Remove what no longer holds (`session.sh del --list <list> --id <n>`). Never store a token, password or key (the scripts refuse one): write where it lives (a variable's name, a file path).
 
 ## Rules
 

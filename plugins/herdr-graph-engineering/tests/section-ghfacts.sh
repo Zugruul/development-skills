@@ -45,7 +45,7 @@ kpr() { # REPO NUMBER STATE: the pull request in gh.json
     local j='{}'
     [ -f "$K_GH/gh.json" ] && j="$(cat "$K_GH/gh.json")"
     jq -c --arg u "https://github.com/o/$1/pull/$2" --argjson n "$2" --arg s "$3" --arg b "feat/$1-$(($2 % 10))" \
-        '.[$u] = {number: $n, url: $u, state: $s, isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: "abc", baseRefName: "main", createdAt: "2999-01-01T00:00:00Z"}' <<<"$j" >"$K_GH/gh.json"
+        '.[$u] = {number: $n, url: $u, state: $s, isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: "abc", baseRefName: "main", createdAt: "2999-01-01T00:00:00Z", title: "change \($n)"}' <<<"$j" >"$K_GH/gh.json"
 }
 krepo a https://github.com/o/a.git 8
 krepo b git@github.com:o/b.git 8
@@ -58,6 +58,8 @@ check "both repositories fetched" "FETCHED $K_TMP/b o/b" "$out"
 check "2 repositories x 8 lanes: exactly 2 GraphQL queries" "[2]" "[$(kq)]"
 check "each asks for its 8 pull requests in one query" "[8]" "[$(grep '^api -i graphql' "$K_GH/gh.log" | head -1 | grep -o 'pullRequest(number: ' | wc -l | tr -d ' ')]"
 check "the cache holds them" "[8]" "[$(jq '.prs | length' "$(kcache b)")]"
+check "the query asks for each pull request's title (the standup's started line)" "title" "$(grep '^api -i graphql' "$K_GH/gh.log" | head -1)"
+check_eq "the cache keeps the title" '"change 11"' "$(jq -c '.prs["11"].title' "$(kcache b)")"
 check "no repo view: owner/name come from the origin URL" "[0]" "[$(grep -c '^repo view' "$K_GH/gh.log")]"
 kclear
 out="$(kx ghfacts fetch 2>&1)"

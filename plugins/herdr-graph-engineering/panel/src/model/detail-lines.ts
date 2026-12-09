@@ -23,6 +23,7 @@ import {REPORT_MAX} from '../source/bounded-read.js';
 import {MAP_LAYOUTS, type MapLayout} from '../source/ui-state.js';
 import {type AuditFilter, type ObsTab} from './observe.js';
 import {observeLines} from './observe-cells.js';
+import {standupLines} from './standup-cells.js';
 import {sourceLines} from './monitor.js';
 import {shortPath, type NodeFile} from './node-file.js';
 
@@ -412,5 +413,6 @@ export function detailLines(lane: Lane, tab: DetailTab, now: string, width: numb
     case 'activity': return activityLines(lane, now, width);
     case 'info': return infoLines(lane, now, width);
     case 'observe': return observeLines(lane, now, width, {obsTab: opts.obsTab ?? 'metrics', auditFilter: opts.auditFilter ?? 'all', events: opts.events ?? null, peers: opts.peers ?? []});
+    case 'standup': return standupLines(lane, now, width, {pending: opts.pending ?? NO_MARKS, outcomes: opts.outcomes ?? NO_MARKS});
   }
 }

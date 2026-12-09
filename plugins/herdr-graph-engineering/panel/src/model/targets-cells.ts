@@ -4,7 +4,7 @@
 // null out. The button and link lists themselves (what each button does, its label and mark) are
 // data: model/targets.ts.
 
-import {wrap} from './derive.js';
+import {laneKey, wrap} from './derive.js';
 import {factsStatus} from './facts.js';
 import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
@@ -22,6 +22,8 @@ import {type AuditFilter, type ObsTab} from './observe.js';
 import {obsSegments, observeLines} from './observe-cells.js';
 import type {ReportDoc} from './report-doc.js';
 import type {NodeFile} from './node-file.js';
+import {standupBadge} from './standup.js';
+import {standupLines} from './standup-cells.js';
 import {bannerLines, CHOICES_LEFT, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
 import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
 
@@ -87,12 +89,12 @@ export interface TabSegment {
   readonly dot?: boolean;
 }
 
-const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability'};
+const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability', standup: 'standup'};
 
-/** A tab's badge: the report files, the activity lines; the graph tab shows a dot while the lane asks. */
+/** A tab's badge: the report files, the activity lines, the standup entries not shared; the graph tab shows a dot while the lane asks. */
 function badge(lane: Lane | null, tab: DetailTab): string {
   if (!lane) return '';
-  const n = tab === 'report' ? reportFiles(lane).length : tab === 'activity' ? (lane.audit ?? lane.recent).length : 0;
+  const n = tab === 'report' ? reportFiles(lane).length : tab === 'activity' ? (lane.audit ?? lane.recent).length : tab === 'standup' ? standupBadge(lane) : 0;
   return n > 0 ? `·${n}` : '';
 }
 
@@ -200,6 +202,25 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
       const to = x + s.text.length;
       if (col >= x && col < to) {
         if (s.filter) return s.filter === state.auditFilter ? null : {line, from: x, to, intent: {type: 'auditFilter', filter: s.filter}};
+        if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
+        return null;
+      }
+      x = to;
+    }
+    return null;
+  }
+  // the standup tab's body: an entry's box marks or moves the shared marker; a link opens
+  if (state.tab === 'standup' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
+    const rows = detailBodyRows(d.height);
+    if (line - bodyTop >= rows) return null;
+    const lines = standupLines(ctx.lane, ctx.now ?? new Date().toISOString(), d.width, {pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS});
+    const scroll = Math.min(state.detailScroll, windowFor(lines.length, rows).max);
+    let x = d.left;
+    for (const s of lines[scroll + line - bodyTop] ?? []) {
+      const to = x + s.text.length;
+      if (col >= x && col < to) {
+        if (s.standup !== undefined) return {line, from: x, to, intent: {type: 'standupMark', key: laneKey(ctx.lane), id: s.standup}};
+        if (s.exclude !== undefined) return {line, from: x, to, intent: {type: 'standupExclude', key: laneKey(ctx.lane), id: s.exclude}};
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
         return null;
       }

@@ -239,6 +239,38 @@
 #   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
 #                                                 cleanup, node states) to state, paused and close permission. No gh,
 #                                                 no herdr. A second run changes nothing (MIGRATED NOTHING)
+#   lane.sh standup add --lane L --type T --text WORDS [--reviewer R] [--node N] [--ref X] [--by agent|orchestrator|engine]
+#                                                 one entry of the lane's standup timeline (src/standup.sh): T is
+#                                                 started, main, scope, review, blocker, in_review or done; one line
+#                                                 of words, never a secret; review names the human reviewer (--reviewer).
+#                                                 Kept in .standup.entries, apart from history and notes (one history
+#                                                 line per write; no entry is ever made from history). Prints STANDUP L ID T
+#   lane.sh standup progress --lane L --text WORDS  the pinned In progress line (.standup.in_progress), replaced in place
+#   lane.sh standup mark --lane L --id E          shared up to entry E (.standup.shared): the panel's [x] only
+#   lane.sh standup unmark --lane L               no entry shared: the panel's [x] on the first entry only
+#   lane.sh standup auto --lane L [--text HOLD]   the engine's entries (engine.sh reconcile, inside a tick): started,
+#                                                 in_review, done and the blocker trigger, each once per event
+#   lane.sh standup backfill --lane L | --all     the automatic entries (started, in_review, done, the blocker
+#                                                 trigger) of a lane made before the timeline, from what its file
+#                                                 records (history, questions, PR facts) and the facts cache: each at
+#                                                 its event time, by engine, backfilled: true, once per source event.
+#                                                 No started for a lane still queued; each text one short line,
+#                                                 no local path (src/standup.sh su_short).
+#                                                 Never main, review, scope or In progress; a lane with a shared marker
+#                                                 is SKIPPED (its ids never move). Prints BACKFILLED L N TYPES or
+#                                                 BACKFILL NOTHING L
+#   lane.sh standup exclude|include --lane L --id E   the user's toggle (the panel only): entry E left out of
+#                                                 the standup (A, B, show, the skill, the badge) or back in; it
+#                                                 stays in the lane file. The marker keeps its meaning
+#   lane.sh standup copy [--lane L]               read-only: the standup as a note to paste into Slack, grouped by
+#                                                 ticket: Done (merged), Working (one bold status line: In progress,
+#                                                 In review or Blocked, then Fixed, Scope change, Review changes,
+#                                                 Approach), Next (no ticket, no PR); PR links as [#N](url); what
+#                                                 the standup skill prints
+#   lane.sh standup show [--lane L] [--unshared] [--all]  read-only (--all: the excluded entries too, marked): per lane its PR or ticket, A (every entry, never
+#                                                 shared) or B (the entries after the marker), the In progress line;
+#                                                 without --lane every open lane; --unshared leaves out a lane with
+#                                                 nothing new. The full timeline the standup skill prints on request
 # After every write, lane.sh runs `engine.sh tick --lane L --no-gh` (not while HERDR_GRAPH_IN_TICK=1:
 # the engine's own writes, which its running tick already reads).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 invalid pattern or lane, 7 retry limit reached.
@@ -264,13 +296,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/stream.sh
 . "$HERE/src/stream.sh"
+# shellcheck source=src/standup.sh
+. "$HERE/src/standup.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|facts|settle|supersede|pause|transition|migrate [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
+# standup takes a sub-command first: add, progress, mark, unmark, show (and auto, the engine's)
+sub=""
+if [ "$cmd" = standup ]; then sub="${1:-}"; [ $# -eq 0 ] || shift; fi
+sutype="" reviewer="" unshared=0
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]"
@@ -317,6 +355,9 @@ while [ $# -gt 0 ]; do
         --tab) need_value "$1" $#; tab="$2"; shift 2 ;;
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --type) need_value "$1" $#; sutype="$2"; shift 2 ;;
+        --reviewer) need_value "$1" $#; reviewer="$2"; shift 2 ;;
+        --unshared) unshared=1; shift ;;
         --title) need_value "$1" $#
             case "$2" in *[[:cntrl:]]*) die "--title must be one line of text" 2 ;; esac
             title="$2"; shift 2 ;;
@@ -739,8 +780,8 @@ settle_question() { # answer, history text, extra fields (JSON object)
     [ -z "$qnode" ] || bash "$HERE/notify.sh" answered --repo "$repo" --lane "$lane" --node "$qnode" >/dev/null 2>&1 || true
 }
 
-case "$cmd" in
-show | list | item | transition | migrate) exit_hook() { :; } ;;
+case "$cmd:$sub" in
+show:* | list:* | item:* | transition:* | migrate:* | standup:show | standup:copy) exit_hook() { :; } ;;
 *) trap 'unlock; exit_hook' EXIT ;;
 esac
 
@@ -1897,5 +1938,158 @@ migrate)
         | .owned = ((.owned // []) + [$old | to_entries[] | .value + {n: (.key + 1), status: "unconfirmed", at: $now}])
         | .history += ["\($now) state migrated: \(.status // "open") -> \($s)"]' "lane file migrated" --argjson closed "$closed" --arg cid "$(new_close_id)"
     printf 'MIGRATED %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
+standup)
+    # the standup timeline (src/standup.sh): entries apart from history and notes, never made from history
+    SECRET_MSG="SECRET: that looks like a token, key or password; it is never stored"
+    one_line() { case "$1" in *[[:cntrl:]]*) return 1 ;; esac; [ -n "${1//[[:space:]]/}" ]; }
+    case "$sub" in
+    add)
+        need_lane
+        [ -n "$sutype" ] || usage "lane.sh standup add --lane L --type T --text T [--reviewer R] [--node N] [--ref X] [--by agent|orchestrator|engine]"
+        case " $STANDUP_TYPES " in *" $sutype "*) ;; *) die "TYPE: --type must be one of: $STANDUP_TYPES (In progress is lane.sh standup progress)" 2 ;; esac
+        one_line "$text" || die "TEXT: --text must be one line of words, not empty" 2
+        case "${by:-agent}" in agent | orchestrator | engine) ;; *) die "--by must be agent, orchestrator or engine" 2 ;; esac
+        [ "$sutype" != review ] || [ -n "$reviewer" ] || die "REVIEWER: a review entry names the human reviewer (--reviewer); a bot or agent review gets no review entry" 2
+        { ! looks_secret "$text" && ! looks_secret "$ref" && ! looks_secret "$reviewer"; } || die "$SECRET_MSG" 2
+        [ -z "$node" ] || yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
+        e="$(jq -cn --arg ty "$sutype" --arg t "$text" --arg b "${by:-agent}" --arg n "$node" --arg r "$reviewer" --arg ref "$ref" \
+            '{type: $ty, text: $t, by: $b} + (if $n != "" then {node: $n} else {} end) + (if $r != "" then {reviewer: $r} else {} end) + (if $ref != "" then {ref: $ref} else {} end)')"
+        update "$STANDUP_JQ"' su_append([$e]; $now)' "standup: $sutype${node:+ ($node)}" --argjson e "$e"
+        printf 'STANDUP %s %s %s\n' "$lane" "$(read_json "$file" | jq -r '.standup.entries[-1].id')" "$sutype" ;;
+    progress)
+        need_lane
+        one_line "$text" || die "TEXT: --text must be one line of words, not empty" 2
+        ! looks_secret "$text" || die "$SECRET_MSG" 2
+        update '.standup = ((.standup // {}) + {in_progress: {at: $now, text: $t}})' "standup: in progress updated" --arg t "$text"
+        printf 'STANDUP %s in progress\n' "$lane" ;;
+    mark)
+        # the panel's [x]: shared up to this entry (it and every older one)
+        need_lane
+        [[ "$id" =~ ^[0-9]+$ ]] || usage "lane.sh standup mark --lane L --id E"
+        lock "$repo"
+        read_json "$file" | jq -e --argjson i "$id" 'any((.standup.entries // [])[]; .id == $i)' >/dev/null || { unlock; die "NO ENTRY: $id in the standup of lane $lane" 6; }
+        update_locked '.standup.shared = $i' "standup: shared up to entry $id" --argjson i "$id"
+        unlock
+        printf 'STANDUP %s shared %s\n' "$lane" "$id" ;;
+    exclude | include)
+        # the user's toggle in the panel: an entry left out of the standup (it stays in the file), or back in
+        need_lane
+        [ -n "$id" ] || usage "lane.sh standup $sub --lane L --id E"
+        [[ "$id" =~ ^[0-9]+$ ]] || usage "lane.sh standup $sub --lane L --id E (E: an entry id)"
+        lock "$repo"
+        read_json "$file" | jq -e --argjson i "$id" 'any((.standup.entries // [])[]; .id == $i)' >/dev/null || { unlock; die "NO ENTRY: $id in the standup of lane $lane" 6; }
+        if [ "$sub" = exclude ]; then
+            update_locked '.standup.entries |= map(if .id == $i then .excluded = true else . end)' "standup: entry $id excluded" --argjson i "$id"
+        else
+            update_locked '.standup.entries |= map(if .id == $i then del(.excluded) else . end)' "standup: entry $id included" --argjson i "$id"
+        fi
+        unlock
+        printf 'STANDUP %s %sd %s\n' "$lane" "$sub" "$id" ;;
+    unmark)
+        need_lane
+        update '.standup = ((.standup // {}) | del(.shared))' "standup: shared marker removed"
+        printf 'STANDUP %s unshared\n' "$lane" ;;
+    auto)
+        # the engine's entries (engine.sh reconcile): started, in_review, done and the blocker trigger,
+        # each once per event, computed under the lock. --text: the CI hold text the engine has
+        need_lane
+        lock "$repo"
+        due="$(read_json "$file" | jq -c --arg h "$text" "$STANDUP_JQ"' su_due($h)')" || { unlock; die "could not read $file"; }
+        if [ "$(jq -c '[(.add | length), .review]' <<<"$due")" = '[0,null]' ]; then unlock; exit 0; fi
+        # a text that looks like a secret (a question's words) is never stored
+        add="[]"
+        while IFS= read -r e; do
+            [ -n "$e" ] || continue
+            ! looks_secret "$(jq -r .text <<<"$e")" || e="$(jq -c '.text = "\(.type): the text is not shown (it looked like a secret)"' <<<"$e")"
+            add="$(jq -c --argjson e "$e" '. + [$e]' <<<"$add")"
+        done < <(jq -c '.add[]' <<<"$due")
+        update_locked "$STANDUP_JQ"' su_append([$add[] | del(.key) + {by: "engine"}]; $now)
+            | .standup.auto = ((.standup.auto // {}) | .keys = ((.keys // []) + [$add[] | .key // empty])
+                | if $rev == null then . else .review = $rev end)' \
+            "standup: engine $(jq -r '[.add[].type] | if length == 0 then "review period ended" else join(", ") end' <<<"$due")" \
+            --argjson add "$add" --argjson rev "$(jq -c .review <<<"$due")"
+        unlock
+        jq -r --arg l "$lane" '.add[] | "STANDUP \($l) \(.type)"' <<<"$due" ;;
+    backfill)
+        # the automatic entries of lanes made before the timeline, from what their files record
+        # (src/standup.sh su_backfill); a lane with a shared marker is skipped (its ids are never moved)
+        [ -n "$lane" ] || [ "$all" -eq 1 ] || usage "lane.sh standup backfill --lane L | --all [--repo R]"
+        # the facts cache (gh-facts.json), or an empty one
+        cfile="$dir/gh-facts.json" ctmp=""
+        if ! jq -e 'type == "object"' "$cfile" >/dev/null 2>&1; then
+            ctmp="$(mktemp)" && printf '{}' >"$ctmp" && cfile="$ctmp"
+        fi
+        backfill_one() {
+            local lj due add e n
+            lock "$repo"
+            lj="$(read_json "$file" 2>/dev/null)" || { unlock; printf 'SKIPPED %s: the lane file cannot be read\n' "$lane"; return 0; }
+            if jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj"; then
+                unlock; printf 'SKIPPED %s: a monitor or ingest lane has no standup\n' "$lane"; return 0
+            fi
+            if jq -e '(.standup.shared // null) != null' >/dev/null <<<"$lj"; then
+                unlock; printf 'SKIPPED %s: its standup has a shared marker; backfill never moves it\n' "$lane"; return 0
+            fi
+            due="$(jq -c --slurpfile c "$cfile" "$STANDUP_JQ"' su_backfill($c[0] // {})' <<<"$lj")" || { unlock; die "could not read $file"; }
+            if [ "$(jq '.add | length' <<<"$due")" -eq 0 ]; then unlock; printf 'BACKFILL NOTHING %s\n' "$lane"; return 0; fi
+            add="[]"
+            while IFS= read -r e; do
+                [ -n "$e" ] || continue
+                ! looks_secret "$(jq -r .text <<<"$e")" || e="$(jq -c '.text = "\(.type): the text is not shown (it looked like a secret)"' <<<"$e")"
+                add="$(jq -c --argjson e "$e" '. + [$e]' <<<"$add")"
+            done < <(jq -c '.add[]' <<<"$due")
+            n="$(jq 'length' <<<"$add")"
+            update_locked '.standup = ((.standup // {}) as $st
+                | $st + {entries: ((($st.entries // []) + [$add[] | del(.key) + {by: "engine", backfilled: true}])
+                      | sort_by([(.at // "~"), (.id // 1000000000)]) | to_entries | map(.value + {id: (.key + 1)})),
+                    auto: (($st.auto // {}) | .keys = ((.keys // []) + [$add[].key]) | if $rev == true then .review = true else . end)})' \
+                "standup: backfilled $n entries ($(jq -r '[.[].type] | unique | join(", ")' <<<"$add"))" --argjson add "$add" --argjson rev "$(jq -c .review <<<"$due")"
+            unlock
+            printf 'BACKFILLED %s %s %s\n' "$lane" "$n" "$(jq -r '[.[].type] | unique | join(",")' <<<"$add")"
+        }
+        if [ -n "$lane" ]; then
+            need_lane
+            backfill_one
+        else
+            for f in "$dir"/*.yaml; do
+                [ -f "$f" ] || continue
+                file="$f" lane="$(basename "$f" .yaml)"
+                backfill_one
+            done
+            lane=""
+        fi
+        [ -z "$ctmp" ] || rm -f "$ctmp" ;;
+    copy)
+        # read-only: the note to paste into Slack (the standup skill prints it), the user's layout
+        # (src/standup.sh su_copy, su_note): each ticket once; Done, Working (one bold status line each),
+        # Next; a blank line after the title and between sections
+        parts="[]"
+        if [ -n "$lane" ]; then need_lane; files="$file"; else files="$(ls "$dir"/*.yaml 2>/dev/null)"; fi
+        while IFS= read -r f; do
+            [ -n "$f" ] && [ -f "$f" ] || continue
+            lj="$(read_json "$f" 2>/dev/null)" || continue
+            jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
+            parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$lj")" || continue
+        done <<<"$files"
+        jq -r --arg title "Standup, $(date '+%b %-d')" "$STANDUP_JQ"' su_note($title)' <<<"$parts" ;;
+    show)
+        # read-only: the full timeline (the standup skill prints it on request), the same in every client
+        if [ -n "$lane" ]; then
+            need_lane
+            read_json "$file" | jq -r --argjson all "$all" "$STANDUP_JQ"' su_show($all == 1)'
+        else
+            n=0
+            for f in "$dir"/*.yaml; do
+                [ -f "$f" ] || continue
+                lj="$(read_json "$f" 2>/dev/null)" || continue
+                jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
+                [ "$unshared" -eq 0 ] || jq -e "$STANDUP_JQ"' (su_unshared | length) > 0 or (.standup.in_progress.text // "") != ""' >/dev/null <<<"$lj" || continue
+                [ "$n" -eq 0 ] || echo
+                jq -r --argjson all "$all" "$STANDUP_JQ"' su_show($all == 1)' <<<"$lj"
+                n=$((n + 1))
+            done
+            [ "$n" -gt 0 ] || echo "NO STANDUP: no open lane$([ "$unshared" -eq 0 ] || echo " with anything new since its last share")"
+        fi ;;
+    *) usage "lane.sh standup add|progress|mark|unmark|exclude|include|backfill|copy|show [options] (see the header of lane.sh)" ;;
+    esac ;;
 *) usage "$USAGE" ;;
 esac

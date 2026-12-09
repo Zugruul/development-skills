@@ -41,6 +41,8 @@ const MAPPED: Record<string, readonly string[]> = {
   Question: ['question'],
   LiveAsk: ['ask'],
   Goal: ['goal'],
+  Standup: ['standup'],
+  StandupEntry: ['standupEntry'],
   GhFacts: ['ghFacts'],
   StartWhen: ['start'],
   Orchestrator: ['orchestrator'],

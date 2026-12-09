@@ -88,7 +88,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | ← → Space | fold, unfold, toggle |
 | - + | collapse, expand every lane of the selected row's group (as `[collapse]` `[expand]` on its header) |
 | X K C | the CLOSED section's `[remove all]`, `[remove some]`, `[configure]`: press twice (the first press arms a red `[confirm?]`) |
-| Tab, [ ], 1-5, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info (the lane's facts, then "Last review": the newest review's node, round, verdict, counts, target, one line per finding and the earlier rounds' verdicts, from the reviewer's summary file), 5 observability (one lane's metrics, timeline, audit, events, charts and costs: see "Observability tab"); a badge counts the files and activity lines; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers, then bare numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
+| Tab, [ ], 1-6, a click on the name | detail tabs: 1 graph (the goal line on top; a red dot while the lane asks), 2 report (the lane's report files, one at a time, rendered as Markdown), 3 act (the activity), 4 info (the lane's facts, then "Last review": the newest review's node, round, verdict, counts, target, one line per finding and the earlier rounds' verdicts, from the reviewer's summary file), 5 observability (one lane's metrics, timeline, audit, events, charts and costs: see "Observability tab"), 6 standup (the lane's standup timeline: see "Standup tab"); a badge counts the files, the activity lines and the standup entries not shared; when the full bar does not fit, the active tab stays in full and the others shorten (3 letters, then numbers, then bare numbers), with `‹ ›` to step when there is room; every tab stays on screen and clickable |
 | , . ‹ › (report tab) | the previous, next report file (`‹ 1/2 ›  node  path` on the tab's first line; it wraps) |
 | ← → , . or a click on the name (observability tab) | the previous, next sub-tab in the row under the tab bar: metrics, timeline, audit, events, charts, costs (it wraps) |
 | t (observability tab) | the timeline sub-tab |
@@ -181,6 +181,19 @@ Tab 5 (key `5`) holds one lane's metrics, history, charts and costs. Its sub-tab
 - **costs**: the estimated cost and tokens of the lane up to DONE. See "Costs".
 
 The overview strip (`m`) and the stats popup (`M`) stay where they were: they count every lane in view, and the keys do not change.
+
+## Standup tab
+
+Tab 6 shows the lane's standup timeline (`view.json` `standup`, written by `lane.sh standup`; `references/view-contract.md`). The data is `src/model/standup.ts`, the lines `src/model/standup-cells.ts`.
+
+- The first line is `In progress:`, the one pinned line an agent replaces in place (`lane.sh standup progress`); `-` when there is none.
+- Then `A · never shared` (every entry) or `B · N not shared since entry E` (the entries after the shared marker).
+- Then every entry, oldest first: its box, the time (with the date when the times span more than a day), the type (`started`, `main`, `scope`, `review` with its human reviewer, `blocker`, `in_review`, `done`), the text and its link.
+- The tab's badge (`6 standup·N`) counts the entries after the marker, or every entry when the lane was never shared.
+- A click on an entry's `[ ]` runs `lane.sh standup mark --lane L --id E`: that entry and every older one show `[x]`. A click on an `[x]` moves the marker back: it marks the entry before it, or runs `lane.sh standup unmark` on the first. The box shows the write's mark as the action bar does: `[ …]` while it runs, then `✓` (2 s) or `✗` with the error. One write per lane runs at a time. These two commands are the only writers of the marker; the panel never writes the lane file.
+- A link in an entry opens on a click.
+
+The GUI front end (`gui/mods/`) does not exist yet: the standup tab is CLI-only until it is added.
 
 ## Costs
 

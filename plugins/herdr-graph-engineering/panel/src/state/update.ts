@@ -27,6 +27,7 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
+import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -106,6 +107,8 @@ export interface PanelState {
   readonly armSeq: number;
   /** The id of the note row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
   readonly noteArmed: string | null;
+  /** The panel's own standup marker writes, shown until view.json agrees (model/standup.ts StandupShared). In memory only. */
+  readonly standupShared: StandupShared;
 }
 
 export type Effect =
@@ -136,6 +139,10 @@ export type Effect =
    * the next only when Herdr says the one before does not exist. what: the status line's words. */
   /** [confirm deletion?] of a note: session.sh idea del (the user's own note, the note skill). */
   | {readonly type: 'deleteNote'; readonly session: string; readonly name: string}
+  /** A click on a standup entry's box: lane.sh standup mark --id E, or unmark (the only writers of the shared marker). entry: the box clicked. */
+  | {readonly type: 'standupMark'; readonly lane: Lane; readonly write: MarkWrite; readonly entry: number}
+  /** A click on a standup entry's [-] or [+]: lane.sh standup exclude or include --id (the user's only). */
+  | {readonly type: 'standupExclude'; readonly lane: Lane; readonly id: number; readonly exclude: boolean}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /**
@@ -228,6 +235,7 @@ export const INITIAL: PanelState = {
   armed: null,
   armSeq: 0,
   noteArmed: null,
+  standupShared: new Map(),
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -285,6 +293,8 @@ export function effectTarget(e: Effect): string {
     case 'saveLayout': return 'save-layout';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
+    case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
+    case 'standupExclude': return `${standupTargetPrefix(e.lane)}x${e.id}`;
   }
 }
 
@@ -310,7 +320,11 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   // only exit 0 addresses an item: it leaves NEEDS YOU at once (a failure keeps it, with its error)
   const item = outcome.ok ? addressedKey(effect) : null;
   const addressed = item ? new Map(state.addressed).set(item, {at: now, how: addressedHow(effect)}) : state.addressed;
-  return {...state, pending, outcomes, popup, addressed, message: outcome.message};
+  // a failed standup write: the view's marker shows again
+  let standupShared = state.standupShared;
+  if (effect.type === 'standupMark' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane));
+  if (effect.type === 'standupExclude' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane), effect.id);
+  return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
 }
 
 const WHEEL_STEP = 3;
@@ -748,6 +762,28 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'choose': return choose(state, intent, ctx);
+    case 'standupMark': {
+      const target = ctx.lanes.get(intent.key);
+      if (!target) return [{...state, message: 'that lane is gone'}, null];
+      const prefix = standupTargetPrefix(target);
+      if ([...state.pending.keys()].some((k) => k.startsWith(prefix))) return [{...state, message: 'the last standup write still runs'}, null];
+      const write = markWrite(target, intent.id);
+      if (!write) return [{...state, message: `no standup entry ${intent.id}`}, null];
+      // the marker it writes shows at once (and a second click reads it), until the view agrees or the write fails
+      const standupShared = withMarkerWrite(state.standupShared, intent.key, sharedAfter(write), Date.now());
+      return [{...state, message: '', standupShared}, {type: 'standupMark', lane: target, write, entry: intent.id}];
+    }
+    case 'standupExclude': {
+      const target = ctx.lanes.get(intent.key);
+      if (!target) return [{...state, message: 'that lane is gone'}, null];
+      const prefix = standupTargetPrefix(target);
+      if ([...state.pending.keys()].some((k) => k.startsWith(prefix))) return [{...state, message: 'the last standup write still runs'}, null];
+      const entry = standupOf(target).entries.find((e) => e.id === intent.id);
+      if (!entry) return [{...state, message: `no standup entry ${intent.id}`}, null];
+      const exclude = !isExcluded(entry);
+      const standupShared = withExcludeWrite(state.standupShared, intent.key, intent.id, exclude, Date.now());
+      return [{...state, message: '', standupShared}, {type: 'standupExclude', lane: target, id: intent.id, exclude}];
+    }
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
       if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];

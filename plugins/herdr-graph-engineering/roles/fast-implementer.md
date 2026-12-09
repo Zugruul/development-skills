@@ -24,6 +24,15 @@ Run `pwd` and read the repository's commit message rules. Go straight to the cod
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
+## Standup
+
+The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write for humans talking to humans: say PR, ticket, change, review; never a tool word (lane, node, gate, worktree, agent, orchestrator). Write what happened; never copy history, never summarise or rewrite another entry.
+- `main`, once, with your first commit: the core approach of the original scope, one line. `standup add --type main --node {node} --text "<the approach>"`.
+- `review`, after you fix a human reviewer's feedback or requested changes: what you changed, naming the reviewer. `standup add --type review --node {node} --reviewer <their login> --text "<what changed>"`. A bot or agent reviewer (a review bot, a review node of this lane) is not a human reviewer: then no review entry.
+- `blocker`, only when something outside your control stops progress and needs someone or something else: another team, a decision, a broken shared CI or service, an investigation. Say what it waits for, in words (`--type blocker`); the engine already records that the work stopped. A local hiccup you or the user can just fix (Docker not running, a service not started, a stale lock) is not a blocker: fix it, and write no standup entry for it.
+- In progress: one line, replaced in place, when what you work on changes: `standup progress --text "<one line>"`.
+A change that answers review feedback is `review`; a change to what the pull request covers is scope, which the orchestrator records. The shared marker is the user's: never touch it.
+
 ## Tools and sources
 The repository and its tests. Nothing else unless the brief needs it.
 

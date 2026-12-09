@@ -267,6 +267,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/tickskip.sh"
 # shellcheck source=src/ticktime.sh
 . "$HERE/src/ticktime.sh"
+# shellcheck source=src/standup.sh
+. "$HERE/src/standup.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -1616,6 +1618,7 @@ reconcile() {
         did="$did${did:+, }settled: PR merged"
         MOVED=1
     fi
+    [ "$c" -eq 1 ] || standup_step "$r" "$f" "$n" "$hold"
     [ "$c" -eq 1 ] || act "$r" "$f"
     [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
     [ "$c" -eq 1 ] || agent_watch "$r" "$d" "$n" "$ve"
@@ -1628,6 +1631,16 @@ reconcile() {
     fi
     if [ -n "$did" ]; then printf 'DID %s state %s\n' "$n" "$did"
     elif [ "$c" -eq 0 ]; then printf 'OK %s %s\n' "$n" "$(jq -r '.section // "?"' <<<"$ve")"; fi
+}
+
+# standup_step REPO FILE LANE HOLD: the engine's standup entries (src/standup.sh su_due): started, in_review,
+# done and the blocker trigger, each once per event. One jq reads whether anything is due; only then
+# lane.sh standup auto writes, under the lane lock, where it is computed again. HOLD: the CI hold text
+standup_step() {
+    local lj
+    lj="$(read_json "$2" 2>/dev/null)" || return 0
+    jq -e --arg h "$4" "$STANDUP_JQ"' su_due($h) | (.add | length) > 0 or .review != null' >/dev/null 2>&1 <<<"$lj" || return 0
+    lane_sh standup auto --repo "$1" --lane "$3" --text "$4" >/dev/null 2>&1 || true
 }
 
 # view_empty_refused DIR NEW: true (0) when NEW is the empty view "[]", DIR/view.json is not empty, and

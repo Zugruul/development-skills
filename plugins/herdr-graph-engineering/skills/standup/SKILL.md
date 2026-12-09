@@ -1,0 +1,72 @@
+---
+name: standup
+description: Prints the standup note of the graph engineering work, ready to paste into Slack - grouped by ticket, Done first, then Working with one status line each (In progress, In review, Blocked), then Next, from the updates not shared yet; the full timeline on request. Read-only. Use for '/herdr-graph-engineering:standup', 'standup', 'write my standup', 'what do I say at standup', 'what changed since the last standup', 'standup for lane X'. Requires jq and yq.
+allowed-tools: Bash
+---
+
+# Standup
+
+**Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Claude Code and Codex list this skill as `herdr-graph-engineering:standup`. OpenCode lists it as `standup`, or as `herdr-graph-engineering-standup` when another skill named `standup` was already installed in the same skills folder (the installer renames the later one).
+
+Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a lane name, or nothing for every open lane.
+
+This skill writes nothing: no entry, no In progress line and no shared marker. Only the user marks entries shared, with the `[x]` of the panel's standup tab (6).
+
+## What to do
+
+1. Print the standup note with the script, so every client prints the same:
+
+   ```bash
+   bash "../../scripts/lane.sh" standup copy --repo <repository> [--lane <lane>]
+   ```
+
+   With a lane name: that lane. Without one: every open lane (no monitor or ingest lane).
+2. Show it to the user inside one ```` ```text ```` block, exactly as the script prints it, ready to paste into Slack. Never reformat it. Its layout is the user's own:
+
+   ```text
+   **Standup, <Mon D>**
+
+   **Done**
+   - **<ticket name>** (<ticket id>): [#123](url)
+
+   **Working**
+   - **<ticket name>** (<ticket id>): [#124](url)
+     - **In progress:** <one line: where it stands>
+     - Fixed: <a past blocker, if any>
+   - **<ticket name>** (<ticket id>): [#125](url)
+     - **In review:** <waiting on CI or human review>
+   - **<ticket name>** (<ticket id>): [#126](url)
+     - **Blocked:** <what it waits for>
+
+   **Next**
+   - <only work not tied to a listed ticket>
+   ```
+
+   - Grouped by ticket: each ticket appears exactly once, with every pull request of it as a link `[#N](url)`. The ticket is the lane's ticket input or ingest item, else a ticket key (like `ABC-123`) in its branch, PR title or idea; its name is the PR title, else the first sentence of the idea.
+   - **Done** comes first: a plain list of merged tickets, no summary lines.
+   - **Working**: each open ticket once, with exactly one bold status line first (**In progress:**, **In review:** or **Blocked:**), then context lines when there are any (Fixed:, Scope change:, Review changes:, Approach:).
+   - A ticket is **Blocked** only while it is stuck now on someone or something outside the person's control; a resolved blocker becomes a "Fixed:" line.
+   - **Next**: only work tied to no ticket and no pull request; left out otherwise. An empty section is left out.
+   - A blank line after the title and between sections; bold title and section names; items start with `- `, context lines with two spaces then `- `.
+   - It tells only what was not shared yet (every update when nothing was ever shared). The user can exclude an entry they judge unnecessary (the panel's `[-]` toggle; `[+]` puts it back): it stays recorded but never shows here.
+3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. When the user wants another wording, they say it at the standup themselves.
+4. When the user asks for the full timeline (every update with its time), print it with `bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared] [--all]` (`--all`: the excluded entries too, marked).
+5. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
+
+`NO STANDUP` means no open lane (or none with anything new, with `--unshared`).
+
+## The entry types
+
+| Type | Written by | When |
+| --- | --- | --- |
+| `started` | the engine | the lane's pull request is first seen, or its first node runs |
+| `main` | the lane's implementer | once: the core approach of the original scope, in words |
+| `scope` | the orchestrator | what the pull request covers changed (beside its `lane.sh note --goal`) |
+| `review` | the agent that fixed it | after fixing a human reviewer's feedback or requested changes; names the reviewer |
+| `blocker` | the engine, then the agent or orchestrator | the engine when the work stops or shared CI fails; the reason in words after it. A blocker stops progress and needs someone or something outside your control (another team, a decision, a broken shared CI or service, an investigation). A local hiccup you or the user can just fix (Docker not running, a service not started, a stale lock) is not a blocker: write no entry for it |
+| `in_review` | the engine | the lane enters review (reviewing or landable), once per review period |
+| `done` | the engine | the lane's pull request merged |
+
+`In progress` is one pinned line, replaced in place (`lane.sh standup progress`).
+
+**For the orchestrator.** When what a lane's pull request covers changes, record it beside your `lane.sh note --goal`: `bash "../../scripts/lane.sh" standup add --repo <repository> --lane <lane> --type scope --by orchestrator --text "<what it now covers, in words>"`. A blocker's reason, in words, the same way with `--type blocker`. A change that answers review feedback is the lane agent's `review` entry, not scope. Write only what happened, in words for humans (PR, ticket, change, review; never lane, node, gate, worktree, agent or orchestrator): never copy history, never summarise or rewrite an entry. The engine writes `started`, `in_review`, `done` and the blocker trigger itself; the shared marker is the user's.

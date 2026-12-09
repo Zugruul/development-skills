@@ -25,7 +25,7 @@
 # Files:
 #   <git-common-dir>/herdr-graph/gh-facts.json   per repository (schema 1):
 #       {schema, repo, fetched_at, ok_at, stale_since, backoff_until, error,
-#        prs: {"<number>": {number url state isDraft mergedAt updatedAt headRefOid headRefName
+#        prs: {"<number>": {number url title state isDraft mergedAt updatedAt headRefOid headRefName
 #              baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy checkState
 #              checks: [gh pr view's statusCheckRollup shape, with startedAt completedAt of a
 #              CheckRun, createdAt of a StatusContext] checksTotal reviews: [{login type state
@@ -192,7 +192,7 @@ wants() {
     return "$rc"
 }
 
-FIELDS='number url state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy { login } reviews(last: 30) { totalCount nodes { author { login __typename } state commit { oid } submittedAt } } reviewThreads(first: 50) { totalCount nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { context state targetUrl createdAt } } } } } } }'
+FIELDS='number url title state isDraft mergedAt updatedAt headRefOid headRefName baseRefName isCrossRepository reviewDecision createdAt mergeable mergedBy { login } reviews(last: 30) { totalCount nodes { author { login __typename } state commit { oid } submittedAt } } reviewThreads(first: 50) { totalCount nodes { isResolved } } commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 100) { totalCount nodes { __typename ... on CheckRun { name status conclusion detailsUrl startedAt completedAt } ... on StatusContext { context state targetUrl createdAt } } } } } } }'
 
 # query NWO WANTS: {query, branches: {alias: branch}}
 query_of() {
@@ -211,7 +211,7 @@ query_of() {
 }
 
 # norm: one pull request node in the cache's shape
-NORM='def norm: {number, url, state, isDraft, mergedAt, updatedAt, headRefOid, headRefName, baseRefName, isCrossRepository,
+NORM='def norm: {number, url, title: (.title // ""), state, isDraft, mergedAt, updatedAt, headRefOid, headRefName, baseRefName, isCrossRepository,
         reviewDecision: (.reviewDecision // ""), createdAt,
         mergeable: (.mergeable // ""), mergedBy: (.mergedBy.login // ""),
         checkState: ((.commits.nodes // [])[0].commit.statusCheckRollup.state // ""),
