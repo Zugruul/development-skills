@@ -57,6 +57,9 @@ check_eq "one lane file per lane, nothing else" "6" "$(find "$VDD" -mindepth 1 |
 seq1="$(cat "$VWD/view.seq" 2>&1)"
 check_eq "view.seq is a number" "yes" "$(case "$seq1" in ('' | *[!0-9]*) echo "no: $seq1" ;; (*) echo yes ;; esac)"
 check_eq "index.json names the same seq" "$seq1" "$(jq -r .seq "$VDD/index.json" 2>&1)"
+check_eq "index.json matches the contract (viewIndex)" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def viewIndex -f "$HERE/view-schema.jq" "$VDD/index.json" 2>&1)"
+check_eq "the lane files, as one array, match the contract (view)" "" \
+    "$(jq -r '.lanes[].file' "$VDD/index.json" | (cd "$VDD" && xargs cat) | jq -s . | jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$HERE/view-schema.jq" 2>&1)"
 
 echo "== viewd: a second tick with no lane change writes no lane file =="
 vw engine tick --repo "$VWR" >/dev/null 2>&1
