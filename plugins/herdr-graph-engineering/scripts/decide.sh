@@ -83,6 +83,13 @@ case "$cmd" in
 add)
     if [ -z "$class" ] || [ -z "$lane" ] || [ -z "$what" ] || [ -z "$why" ] || [ -z "$undo" ]; then usage "$USAGE"; fi
     case "$reversible" in yes | no | partly) ;; *) die "--reversible must be yes, no or partly" 2 ;; esac
+    # a marked lane (data rules, phase 6): no decision on its questions without the user; they park
+    case "$class" in answer | choice | human-node | no-post | startup-answer)
+        mf="$( (lane_file "${repo:-$(pwd)}" "$lane") 2>/dev/null)" || mf=""
+        if [ -n "$mf" ] && [ -f "$mf" ] && [ -n "$(yq -r '(.data.tags // []) | join(",")' "$mf" 2>/dev/null)" ]; then
+            die "PROTECTED LANE: lane $lane has a data mark; its questions and choices wait for the user (no AFK decision)" 6
+        fi ;;
+    esac
     for t in "$what" "$why" "$source" "$undo"; do
         ! looks_secret "$t" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     done

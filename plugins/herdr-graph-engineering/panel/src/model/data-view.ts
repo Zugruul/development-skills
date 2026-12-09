@@ -36,7 +36,30 @@ export interface DataViewState {
   readonly rowScroll: number;
   /** The log lines a click expanded (logKey): each shows in full, wrapped over several rows. */
   readonly expanded?: readonly string[];
+  /** The protected stream r revealed, and until when (epoch ms): the data rules, phase 5. */
+  readonly revealed?: {readonly lane: string; readonly stream: string; readonly until: number};
 }
+
+/** How long r reveals a protected stream. */
+export const REVEAL_MS = 5 * 60 * 1000;
+
+/** The stream is protected (class.json of a marked lane) and not revealed now: the pane shows only its lock line. */
+export function isLocked(x: Shown, v: DataViewState, nowMs: number): boolean {
+  if (x.stream.protection?.cls !== 'protected') return false;
+  const r = v.revealed;
+  return !(r && r.lane === x.lane.lane && r.stream === x.stream.id && r.until > nowMs);
+}
+
+/** The class mark of a card's title: released, protected (locked) or revealed; empty for no class. */
+function classMark(x: Shown, v: DataViewState, nowMs: number): string {
+  const p = x.stream.protection;
+  if (!p) return '';
+  if (p.cls === 'released') return 'released';
+  return isLocked(x, v, nowMs) ? 'locked' : `revealed ${Math.max(1, Math.ceil(((v.revealed?.until ?? nowMs) - nowMs) / 60000))}m`;
+}
+
+const lockLine = (x: Shown, width: number): Line =>
+  cutLine([seg(`protected (${(x.stream.protection?.tags ?? []).join(', ')}) · r reveals it for 5 minutes`, 'amber')], width);
 
 export interface Shown {
   readonly lane: LaneData;
@@ -331,6 +354,7 @@ export function seeAllCols(h: StreamHistory): {from: number; to: number} | null 
 /** A card's body lines and the log line key of each (null: not a log line). */
 function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): {lines: Line[]; keys: (string | null)[]} {
   const h = x.stream;
+  if (isLocked(x, v, nowMs)) return {lines: [lockLine(x, width - 2)], keys: [null]};
   const all = streamBodyKeys(h, v, nowMs, width - 2, height - 1);
   // a log keeps its newest lines in view while follow is on
   const room = height - 1;
@@ -356,6 +380,7 @@ export function card(x: Shown, focused: boolean, v: DataViewState, nowMs: number
     seg(focused ? '▸ ' : '  ', 'cyan', true), {text: streamTitle(h), bold: true, color: h.gone ? 'dim' : 'fg'},
     ...(isLog(h) ? [seg('  '), seg(SEE_ALL, 'cyan')] : []),
     seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),
+    ...(classMark(x, v, nowMs) ? [seg(`  ${classMark(x, v, nowMs)}`, 'amber')] : []),
   ], width);
   const lines = cardBody(x, v, nowMs, width, height).lines.map((l): Line => [seg('  '), ...l]);
   return isChart(h) && styleOf(h.meta).title_pos === 'bottom' ? [...lines, title] : [title, ...lines];
@@ -369,7 +394,7 @@ export function cardLogKeyAt(x: Shown, v: DataViewState, nowMs: number, width: n
 
 /** The key of the log line on zoomed body line `line` (0: the title line), or null. */
 export function zoomLogKeyAt(x: Shown, v: DataViewState, nowMs: number, width: number, height: number, line: number): string | null {
-  if (!isLog(x.stream) || line < 1) return null;
+  if (!isLog(x.stream) || line < 1 || isLocked(x, v, nowMs)) return null;
   const room = Math.max(1, height - 2);
   if (line > room) return null;
   const {first} = zoomWindow(x, v, nowMs, width, height);
@@ -512,10 +537,11 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
 export function zoomLines(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
   const room = Math.max(1, height - 2);
-  const all = streamBody(h, v, nowMs, width - 2, room, true);
+  const all = isLocked(x, v, nowMs) ? [lockLine(x, width - 2)] : streamBody(h, v, nowMs, width - 2, room, true);
   const max = Math.max(0, all.length - room);
   const first = v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max);
-  const title = cutLine([seg('▸ ', 'cyan', true), {text: streamTitle(h), bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim')], width);
+  const title = cutLine([seg('▸ ', 'cyan', true), {text: streamTitle(h), bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),
+    ...(classMark(x, v, nowMs) ? [seg(`  ${classMark(x, v, nowMs)}`, 'amber')] : [])], width);
   const tail = all.length > room ? [cutLine([seg(`lines ${first + 1}–${first + Math.min(room, all.length)} of ${all.length} · g G first, last · Esc back`, 'dim')], width)] : [cutLine([seg('Esc back', 'dim')], width)];
   return [title, ...all.slice(first, first + room).map((l) => [seg('  '), ...l]), ...tail];
 }
@@ -537,6 +563,7 @@ export const DATA_KEYS: readonly (readonly [string, string])[] = [
   ['p', 'pause redraws (records still arrive)'],
   ['/ L F', 'log: filter text, lowest level, follow on or off'],
   ['g G', 'zoomed log or table: first or last row'],
+  ['r', 'reveal the focused protected stream for 5 minutes (r again locks it)'],
   ['Esc D x', 'close the pane (Esc first leaves the filter input, a zoomed stream or this help)'],
   ['click', 'a tab: show it; a stream: focus it, then zoom it; a log line: expand or collapse it; [see all]: zoom the log; [report]: open the file'],
   ['wheel', 'scroll the grid by rows, a zoomed log or table by lines'],

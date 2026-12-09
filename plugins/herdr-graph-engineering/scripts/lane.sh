@@ -394,6 +394,8 @@ need_lane() {
     [ "$closed" -eq 0 ] || file="$dir/closed/$lane.yaml"
     [ -f "$file" ] || die "NO LANE: $lane (no $file)" 6
 }
+# lane_data_tags: the data tags of the lane file $file, comma separated ("" for no mark; references/data-rules.md)
+lane_data_tags() { yq -r '(.data.tags // []) | join(",")' "$file" 2>/dev/null; }
 
 # The engine reconciles the lane after a write (engine.sh tick), unless this write is its own.
 request_tick() {
@@ -927,6 +929,12 @@ list)
 node)
     need_lane
     [ -n "$node" ] && [ -n "$status" ] || usage "lane.sh node --lane L --node N --status S ..."
+    # a marked lane (data rules, phase 6): its RESULT ref and note go through the placeholders, so the
+    # lane file, the view and the orchestrator get no raw text
+    if [ -n "$(lane_data_tags)" ]; then
+        [ -z "$ref" ] || ref="$(printf '%s' "$ref" | bash "$HERE/data-rules.sh" scrub)" || die "the scrub of the ref of a marked lane failed: nothing recorded" 1
+        [ -z "$note" ] || note="$(printf '%s' "$note" | bash "$HERE/data-rules.sh" scrub)" || die "the scrub of the note of a marked lane failed: nothing recorded" 1
+    fi
     case "$status" in waiting | running | done | failed | blocked | skipped) ;; *) die "--status must be waiting, running, done, failed, blocked or skipped" 2 ;; esac
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
@@ -1232,6 +1240,23 @@ ask)
         had="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[] | select(.answer == null and .node == $n and .purpose == "plan-approval") | .id][0] // ""')"
         [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
     fi
+    # a marked lane (data rules, phase 6): the text of an agent's, a human node's or a failure's question
+    # goes to <lane folder>/protected/questions/<lane>-<id>.md (700/600); the lane file, the view, NEEDS
+    # YOU and the orchestrator get only who asks and where to read it
+    qprot=false
+    qtags="$(lane_data_tags)"
+    if [ -n "$qtags" ]; then case "$kind" in '' | agent | human | failed)
+        qnext="$(read_json "$file" | jq -r '([(.questions // [])[].id] | max // 0) + 1')"
+        qdir="$(dirname "$file")/protected/questions"
+        qf="$qdir/$lane-$qnext.md"
+        (umask 077 && mkdir -p "$qdir" && chmod 700 "$(dirname "$qdir")" "$qdir" &&
+            printf '# Question %s of lane %s%s\n\n%s%s\n' "$qnext" "$lane" "${node:+, node $node}" "${title:+$title$'\n\n'}" "$text" >"$qf.$$.tmp" &&
+            mv -f "$qf.$$.tmp" "$qf") || { rm -f "$qf.$$.tmp"; die "the protected question file could not be written: nothing raised" 1; }
+        qpane="$(read_json "$file" | jq -r --arg n "$node" '. as $l | (($l.nodes // {})[$n].agent // "") as $a
+            | [(.owned // [])[] | select(.kind == "agent" and .status == "owned" and ($a == "" or .name == $a)) | .pane // empty][0] // ""')"
+        text="${node:-the lane} asks a question (protected: $qtags). Open ${qpane:+pane $qpane}${qpane:-its pane} to read and answer it, or read the protected file on an allowed profile."
+        title="" qref="$qf" options="[]" qprot=true ;;
+    esac; fi
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
     if [ "$kind" = human ] && [ -n "$node" ] && [ -n "$(NODE="$node" yq -r '.graph[strenv(NODE)].human // ""' "$file")" ]; then
@@ -1244,9 +1269,10 @@ ask)
         | (if $pu != "" then .questions[-1].purpose = $pu else . end)
         | (if $qr != "" then .questions[-1].ref = $qr else . end)
         | (if ($op | length) > 0 then .questions[-1].options = $op else . end)
+        | (if $qp then .questions[-1].protected = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson qp "$qprot" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 asked)
     need_lane
@@ -1259,6 +1285,8 @@ answer)
     [ -n "$text" ] || usage "lane.sh answer --lane L [--id N] [--by user|afk] --text A"
     # who answered, for the panel's stats (src/view.sh answer_stats): the user, unless AFK decided it
     case "$by" in '' | user | afk) ;; *) die "--by must be user or afk" 2 ;; esac
+    # a marked lane's question never gets an AFK answer: it parks under NEEDS YOU for the user
+    [ "$by" != afk ] || [ -z "$(lane_data_tags)" ] || die "PROTECTED LANE: lane $lane has a data mark; its questions wait for the user (no AFK answer)" 6
     pick_question
     settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
 withdraw)
