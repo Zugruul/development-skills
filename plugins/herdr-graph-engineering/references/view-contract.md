@@ -26,13 +26,16 @@ This file is the contract between the engine and a front end. A front end is a p
 | `<lane dir>/view.json` | One entry per lane, open and closed, in full | `engine.sh write_view` (`src/view.sh` `view_build`, `view_cache_assemble`), each tick | `view` |
 | `<lane dir>/view-panel.json` | The same lanes; a CLOSED lane only as its summary | `engine.sh write_view` (`src/view.sh` `view_slim`), right after `view.json` | `viewPanel` |
 | `<lane dir>/view-repos.json` | The live orchestrators and the closed-keep of each repository | `engine.sh write_view`, right before `view.json` | `viewRepos` |
+| `<lane dir>/view.d/<file>.json` | One lane's `view.json` entry, one line | `engine.sh write_view` (`src/view.sh` `view_d_write`), right after `view.json`, only when the entry changed | `view` (an item) |
+| `<lane dir>/view.d/index.json` | The file, hash, section and size of each lane, in `view.json` order | `engine.sh write_view`, after the lane files, only when it changed | `viewIndex` |
+| `<lane dir>/view.seq` | One number, raised after each write of `index.json` | `engine.sh write_view`, after `index.json` | none |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/meta.json` | The meta record of a data stream | `monitor.sh push` (`src/stream.sh`) | `streamMeta` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/state.json` | The latest state record of a data stream | `monitor.sh push` | `streamState` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/active.jsonl`, `old.jsonl` | The appended records, one per line | `monitor.sh push` | `streamRecord`, each line |
 
 The engine also writes `view-closed.json`, `view-closed-slim.json` and `view-closed.idx` (the cache of the closed lanes, `docs/engine.md`). These files are for the engine only. A front end does not read them.
 
-A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
+A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
 
 ## view.json
 
@@ -78,6 +81,23 @@ Rules of a lane entry:
 
 `view-repos.json` is one object: `view_version`, `orchestrators` (the live orchestrators, by name) and `repos` (each repository root with its `closed_keep`). It also names a repository that has no lane file. The engine writes it before `view.json`, so a reader that reads it when `view.json` changes gets the facts of the same tick or a newer one.
 
+## view.d and view.seq
+
+A reader that reads at most 1 MiB a file (a Herdr app mod) reads one lane at a time from `view.d/`, and only the lanes that changed.
+
+1. Watch `view.seq`. When its number changes, read `view.d/index.json`.
+2. Read the file of each lane whose `hash` changed. A lane file holds the same entry as `view.json`.
+3. A lane that is not in `index.json` left the view. Its file is removed.
+
+The write rule:
+
+- A lane file is written only when its entry changed. A tick with no change writes no file of `view.d` and does not raise `view.seq`.
+- The files of lanes that left the view are removed before `index.json` is written. `index.json` goes last, then `view.seq`.
+- A lane keeps its file while it is in `view.json`: a CLOSED lane while the closed-keep keeps it.
+- `HERDR_GRAPH_VIEW_D=0` turns the files off. `view.json` and `view-panel.json` do not change.
+
+The file name is the lane name, with each character outside `A-Z a-z 0-9 . _ -` made `_`. A name that is already taken (case ignored; `index` too) gets `~2`, `~3`, ... in `view.json` order. Read the name from `index.json`; do not build it.
+
 ## Stream files
 
 The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", is the writer's contract: the push command, the caps, the retention and the sanitizing. This section gives what a reader finds on disk.
@@ -118,7 +138,7 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 jq -r --slurpfile s references/view.schema.json --arg def view -f tests/view-schema.jq <lane dir>/view.json
 ```
 
-- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `streamMeta`, `streamState` or `streamRecord`.
+- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `viewIndex`, `streamMeta`, `streamState` or `streamRecord`.
 - A JSONL file gives one value per line, and each line is checked.
 - Each problem is one line, `<path>: <what>`. No output means that the file matches.
 - The checker knows the keywords that the schema uses: `$ref`, `anyOf`, `type`, `const`, `enum`, `properties`, `required`, `additionalProperties` and `items`. It ignores other keywords.

@@ -263,15 +263,16 @@ view_cache_save() {
 # view_cache_assemble DIR GH-JSON full|slim: the built entries on stdin (view_build's $VIEW, then the
 # "not migrated" entries) with the cached closed entries of DIR (VIEW_REPOS and VIEW_WIN from build) as
 # view.json (full) or view-panel.json (slim): every entry gets .gh (a slim one only when it is not null).
+# Mode lines: the full entries as the lines of VIEW_D_JQ (view_d_json makes view.json of them).
 # Open entries first in their order, then the closed ones by lane file. A cache jq cannot read is
 # dropped and the built entries are written alone
 view_cache_assemble() {
     local d="$1" g="$2" mode="$3" in c out
     in="$(cat)"
-    c="$d/view-closed.json"; [ "$mode" = full ] || c="$d/view-closed-slim.json"
+    c="$d/view-closed.json"; [ "$mode" != slim ] || c="$d/view-closed-slim.json"
     [ -f "$c" ] || c=/dev/null
     # shellcheck disable=SC2016
-    out="$(printf '%s\n' "$in" | jq -cs --argjson g "$g" --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
+    out="$(printf '%s\n' "$in" | jq -crs --argjson g "$g" --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
         '(.[0] + .[1:]) as $built
         | (if $mode == "slim" then $built | map(. + {gh: $g}) | '"$VIEW_SLIM_JQ"' else $built | map(. + {gh: $g}) end) as $b
         | (($vr.repos // []) | map({key: .root, value: .closed_keep}) | from_entries) as $k
@@ -279,8 +280,9 @@ view_cache_assemble() {
         | [($c[0] // {}) | objects | to_entries[] | select($fresh[.key] | not) | .value
             + {closed_keep: ($k[.value.root] // {value: "all", from: "default"}), orchestrators: ($vr.orchestrators // [])}
             + (if $w != null then {stats_window: $w} else {} end)
-            + (if $mode == "full" then {gh: $g} elif $g != null then {gh: $g} else {} end)] as $cached
-        | ($b | map(select(.section != "closed"))) + (($b | map(select(.section == "closed"))) + $cached | sort_by(.lane_file // ""))' 2>/dev/null)" && [ -n "$out" ] && {
+            + (if $mode != "slim" then {gh: $g} elif $g != null then {gh: $g} else {} end)] as $cached
+        | ($b | map(select(.section != "closed"))) + (($b | map(select(.section == "closed"))) + $cached | sort_by(.lane_file // ""))
+        | if $mode == "lines" then ('"$VIEW_D_JQ"') else . end' 2>/dev/null)" && [ -n "$out" ] && {
         printf '%s\n' "$out"
         return 0
     }
@@ -288,6 +290,124 @@ view_cache_assemble() {
     # a cache jq cannot read: dropped, so the next tick builds every closed lane again
     view_cache_drop "$d"
     printf '%s\n' "$in" | view_cache_assemble "$d" "$g" "$mode"
+}
+
+# The per-lane view files: a front end that reads at most 1 MiB a file (a Herdr
+# app mod) reads one lane at a time, and only the lanes that changed. Beside view.json:
+#   view.d/<file>.json   one lane's view.json entry, one line. <file> is the lane's name with each
+#                        character outside A-Z a-z 0-9 . _ - made "_"; a name already taken (case
+#                        ignored, "index" too) gets "~2", "~3", ... in view.json order
+#   view.d/index.json    {view_version, seq, lanes: [{file, lane, lane_file, root, section, hash,
+#                        size}]} in view.json order; hash is the file's cksum, size its bytes
+#   view.seq             one number, raised each time index.json is written: one small file to watch
+# The write rule: a lane file is written only when its text differs from the file there; the files of
+# lanes that left the view are removed; index.json goes last, then view.seq. A tick with no change
+# writes nothing. So retention follows view.json: a closed lane keeps its file while the closed-keep
+# keeps it in the view (the closed-lane cache serves its entry). HERDR_GRAPH_VIEW_D=0 writes none.
+# Costs: no jq over view.json of its own. view_cache_assemble (mode lines) gives the entries one per
+# line with their file names, in the same jq that builds view.json; then one awk, one small jq, one
+# cksum and one mv for the changed files.
+# VIEW_D_JQ: on the view.json array, line 1 the index without hashes, then "<file>\t<entry>" per lane
+VIEW_D_JQ='def vd_key: ascii_downcase;
+    def vd_base: (.lane // "lane" | tostring | gsub("[^A-Za-z0-9._-]"; "_") | sub("^\\."; "_")) as $b | if $b == "" then "lane" else $b end;
+    reduce .[] as $e ({seen: {index: true}, out: []};
+        ($e | vd_base) as $b
+        | .seen as $s
+        | (if $s[$b | vd_key] | not then $b else first(range(2; infinite) as $n | "\($b)~\($n)" | select($s[vd_key] | not)) end) as $n
+        | .seen[$n | vd_key] = true | .out += [{n: "\($n).json", e: $e}])
+    | .out
+    | ({lanes: map({file: .n, lane: (.e.lane // null), lane_file: (.e.lane_file // null), root: (.e.root // null), section: (.e.section // null)})} | tojson),
+      (.[] | "\(.n)\t\(.e | tojson)")'
+
+# view_d_on: 0 when the per-lane view files are written (HERDR_GRAPH_VIEW_D is not 0)
+view_d_on() { [ "${HERDR_GRAPH_VIEW_D:-1}" != 0 ]; }
+
+# view_d_json LINES-FILE: view.json's text from the lines of view_cache_assemble (mode lines): the
+# same bytes jq -c gives for the array
+view_d_json() { awk 'NR > 1 { sub(/^[^\t]*\t/, ""); printf "%s%s", (NR > 2 ? "," : "["), $0 } END { print (NR > 1 ? "]" : "[]") }' "$1"; }
+
+# view_d_write DIR LINES-FILE: the per-lane view files of lane folder DIR (above), from the lines of
+# view_cache_assemble (mode lines) that view.json was written from. One writer at a time: the tick
+# and engine.sh merged (no tick lock) both write the view. The lock folder view.d/.lock holds the
+# writer's pid; a dead holder's lock is taken over (src/lockid.sh lock_reap). After
+# HERDR_GRAPH_VIEW_D_WAIT tenths of a second (50) of a live holder, this write is left out: the next
+# write compares every lane file with its lines again, so it catches up
+view_d_write() {
+    local d="$1" lines="$2" vd="$1/view.d" tries=0 wait="${HERDR_GRAPH_VIEW_D_WAIT:-50}"
+    view_d_on && [ -s "$lines" ] || return 0
+    mkdir -p "$vd" 2>/dev/null || return 0
+    case "$wait" in '' | *[!0-9]*) wait=50 ;; esac
+    while ! mkdir "$vd/.lock" 2>/dev/null; do
+        lock_reap "$vd/.lock" && continue
+        tries=$((tries + 1))
+        [ "$tries" -lt "$wait" ] || return 0
+        sleep 0.1
+    done
+    lock_pid_write "$vd/.lock"
+    view_d_locked "$d" "$lines" "$vd"
+    rm -rf "${vd:?}/.lock"
+    return 0
+}
+
+# view_d_locked DIR LINES-FILE VIEW-D: view_d_write's work, under its lock: the seq, the files and the
+# index read and written by one writer
+view_d_locked() {
+    local d="$1" lines="$2" vd="$3" w out name seq=0 ix t miss
+    local paths=() rm_list=() f keep=$'\n'
+    # a work folder an interrupted write left: under the lock, no other write is using one
+    find "$vd" -maxdepth 1 -name '.w.*' -exec rm -rf {} + 2>/dev/null
+    w="$(mktemp -d "$vd/.w.XXXXXX")" || return 0
+    ix="$vd/index.json"; [ -f "$ix" ] || ix=/dev/null
+    # each lane's file name, after W when its entry was written to the work folder (its text differs
+    # from the file there, or there is none); line 1 (the index without hashes) goes to .skel
+    out="$(VD="$vd" W="$w" awk -F'\t' '
+        NR == 1 { s = ENVIRON["W"] "/.skel"; print > s; close(s); next }
+        {
+            n = $1; j = substr($0, length($1) + 2)
+            f = ENVIRON["VD"] "/" n; cur = ""; more = 0
+            r = (getline cur < f); if (r > 0 && (getline x < f) > 0) more = 1; close(f)
+            if (r > 0 && !more && cur == j) { print n; next }
+            o = ENVIRON["W"] "/" n; print j > o; close(o); print "W\t" n
+        }' "$lines")" && [ -s "$w/.skel" ] || { rm -rf "${w:?}"; return 0; }
+    while IFS= read -r name; do
+        [ -n "$name" ] || continue
+        case "$name" in W$'\t'*) name="${name#W?}"; paths+=("$w/$name") ;; esac
+        keep="$keep$name"$'\n'
+    done <<<"$out"
+    # the hash and size of each file written: one cksum; an unchanged file keeps its hash in the index
+    t=""
+    # by bare names from inside the work folder: a lane folder path may hold a space, a file name never
+    [ ${#paths[@]} -eq 0 ] || t="$(cd "$w" && cksum "${paths[@]##*/}" | awk '{ print $3 "\t" $1 "\t" $2 }')"
+    if [ -f "$d/view.seq" ]; then read -r seq <"$d/view.seq" 2>/dev/null || seq=0; fi
+    case "$seq" in '' | *[!0-9]*) seq=0 ;; esac
+    # the index: written only when it changed (seq aside). A file the old index has no hash for (an
+    # index lost or written by hand) is hashed, once, and the index built again
+    for miss in 1 2; do
+        out="$(printf '%s\n' "$t" | jq -cRn --slurpfile s "$w/.skel" --slurpfile o "$ix" --argjson seq "$((seq + 1))" '
+            (([inputs | select(. != "") | split("\t") | {key: .[0], value: {hash: .[1], size: (.[2] | tonumber)}}] | from_entries)) as $h
+            | ((($o[0] // {}).lanes // []) | map({key: .file, value: {hash, size}}) | from_entries) as $old
+            | ($s[0].lanes | map(. + ($h[.file] // $old[.file] // {}))) as $l
+            | if any($l[]; .hash == null) then {missing: [$l[] | select(.hash == null) | .file]}
+              elif (($o[0] // {}) | del(.seq)) == {view_version: 1, lanes: $l} then empty
+              else {view_version: 1, lanes: $l, seq: $seq} end' 2>/dev/null)" || { rm -rf "${w:?}"; return 0; }
+        case "$out" in '{"missing":'*) ;; *) break ;; esac
+        [ "$miss" = 1 ] || { rm -rf "${w:?}"; return 0; }
+        t="$t"$'\n'"$(cd "$vd" && jq -r '.missing[]' <<<"$out" | tr '\n' '\0' | xargs -0 cksum | awk '{ print $3 "\t" $1 "\t" $2 }')"
+    done
+    # the changed files in, the files of lanes that left the view out, then the index, then view.seq
+    [ ${#paths[@]} -eq 0 ] || mv -f ${paths[@]+"${paths[@]}"} "$vd"/ 2>/dev/null
+    for f in "$vd"/*.json; do
+        [ -f "$f" ] || continue
+        case "$keep" in *$'\n'"${f##*/}"$'\n'*) continue ;; esac
+        [ "${f##*/}" = index.json ] || rm_list+=("$f")
+    done
+    [ ${#rm_list[@]} -eq 0 ] || rm -f ${rm_list[@]+"${rm_list[@]}"}
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" >"$w/.index" && mv -f "$w/.index" "$vd/index.json"
+        printf '%s\n' "$((seq + 1))" >"$w/.seq" && mv -f "$w/.seq" "$d/view.seq"
+    fi
+    rm -rf "${w:?}"
+    return 0
 }
 
 # view_automerge: the auto-merge toggle (toggle_state automerge, by the lane owner's session) of each

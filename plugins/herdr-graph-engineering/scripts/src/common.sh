@@ -263,6 +263,19 @@ write_yaml() { # path
     fi
 }
 
+# write_session PATH JSON: a session file (sessions/<s>.yaml, write_yaml) and then its JSON mirror
+# <s>.json beside it with the same data, through a temporary file and a rename: a front end with no
+# YAML parser (a Herdr app mod) reads the mirror. Every writer of a session file calls it, under the
+# lock of the session folder (session.sh, decide.sh). A mirror that cannot be written is left as it
+# was; the YAML stays the source.
+write_session() { # path, json
+    local m="${1%.yaml}.json" t
+    printf '%s' "$2" | write_yaml "$1"
+    t="$(mktemp "$m.XXXXXX")" || return 0
+    if printf '%s\n' "$2" >"$t" && mv -f "$t" "$m"; then return 0; fi
+    rm -f "$t"
+}
+
 # read_json YAML-PATH: the file as JSON on stdout (yq -o=json '.'), from a cache when the file's text
 # is the text the cache holds. A tick reads the same lane and session files many times; yq is the
 # costly process, and a cache hit starts none (the text is read with the read builtin). The text

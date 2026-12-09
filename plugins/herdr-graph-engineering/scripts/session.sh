@@ -11,6 +11,8 @@
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<session>.yaml
 # Every write takes the folder's lock, writes a temporary file and renames it. A session file that
 # does not parse is refused (SESSION FILE DOES NOT PARSE, exit 1) and kept: never started afresh.
+# After each write, <session>.json beside it holds the same data (the JSON mirror, for a front end with
+# no YAML parser; src/common.sh write_session, which decide.sh uses too); the YAML stays the source.
 # Text that looks like a token, key or password is refused: never store secrets here.
 #
 # Usage (every command takes --session NAME, default graph):
@@ -211,7 +213,7 @@ update() { # jq program, extra jq args...
     out="$(jq -c --arg now "$(now)" --arg s "$session" --arg pv "$(plugin_version)" "$@" \
         '{session: $s, orchestrator: "", pane: "", scratch: "", feedback: "off", next_id: 1, needs: [], standing: [], queued: [], renames: [], notes: [], files: [], ideas: []} + .
          | '"$prog"' | .updated = $now | .plugin_version = $pv' <<<"$cur")" || die "could not update $file"
-    printf '%s' "$out" | write_yaml "$file"
+    write_session "$file" "$out"
     unlock
 }
 

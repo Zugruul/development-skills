@@ -36,6 +36,8 @@ A tick builds the `view.json` entries of the open lanes only. The entries of the
 
 A lane-scoped tick (`--lane`) and a full tick both use the cache. The migrate step and the closed-lane step skip a cached lane too. In a lane folder with 247 closed lanes, a lane-scoped tick takes about 3 s on a local disk (before: about 11 s). Its view part takes about 2.5 s (before: about 10 s). A closed lane keeps the decisions and action items of its last build.
 
+Beside `view.json` the tick writes one file per lane, `view.d/<file>.json`, with `view.d/index.json` and `view.seq` (`references/view-contract.md`, "view.d and view.seq"). It writes a lane file only when the entry changed, so a tick with no change writes none of them. The same `jq` that builds `view.json` gives the lines of the lane files. On a folder of 292 lanes the tick takes about 26 ms more (`tests/section-viewdcost.sh`). `HERDR_GRAPH_VIEW_D=0` turns the files off.
+
 Every lock folder holds the pid of its owner and the identity of that process (`ident`: the boot id and start time from `/proc`, else `ps -o lstart=`). A live process that reuses the pid of a dead owner does not hold the lock. One rule removes a stale lock (`lock_reap`, `src/lockid.sh`), with one remover at a time. The maximum age of a live coalesce holder counts by its own run time (`ps -o etime=`), so a jump of the wall clock after a sleep does not take its lock.
 
 The engine writes `view.json`. The readers (`status.sh`, the panel, `resume.sh`) read it. `engine.sh replaces` the scripts that an orchestrator kept outside the repository to land, bump, merge or loop over lanes. You need none of them.
