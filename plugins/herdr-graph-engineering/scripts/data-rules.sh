@@ -1826,7 +1826,7 @@ dr_shell_roots() {
         printf '%s\n' "$scwd"
         return 0
     fi
-    for w in "${paths[@]}"; do
+    for w in ${paths[@]+"${paths[@]}"}; do
         case "$w" in /* | *'$'* | *'`'*) out="$w" ;; *) out="$scwd/$w" ;; esac
         printf '%s\n' "$out"
     done
