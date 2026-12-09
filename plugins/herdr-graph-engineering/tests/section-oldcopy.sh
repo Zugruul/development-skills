@@ -89,6 +89,7 @@ oce "$OC_LST" "$LIVE/scripts" loop --stop >/dev/null
 for f in "$OC_RUN"/.engine-loop.*; do [ -e "$f" ] && kill "${f##*.}" 2>/dev/null; done
 [ -z "$oclp" ] || kill "$oclp" 2>/dev/null
 ocwait 15 '[ -z "$oclp" ] || ! kill -0 "$oclp" 2>/dev/null'
+# shellcheck disable=SC2009  # ps, not pgrep: the plugin works without pgrep (src/proc.sh kill_tree)
 check_absent "the section leaves no engine.sh loop running" "engine.sh loop" "$(ps -A -o args= | grep -F "$OC_BASE/" | grep -F "engine.sh loop")"
 
 rm -rf "${OC_TMP:?}"
