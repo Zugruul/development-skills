@@ -36,6 +36,17 @@ SJ_S=sj-two sj set --key orchestrator --value other >/dev/null 2>&1
 check_eq "the second session's mirror" "same" "$(sj_same sj-two)"
 check_eq "the first one is not changed" "graph" "$(jq -r .orchestrator "$SJD/sj-one.json" 2>&1)"
 
+echo "== sessionjson: decide.sh, the other writer of the session file, writes the mirror too =="
+sjd() { (cd "$SJ_TMP" && env -u HERDR_PANE_ID XDG_STATE_HOME="$SJ_TMP/state" XDG_CONFIG_HOME="$SJ_TMP/config" \
+    PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SJ_TMP" HERDR_GRAPH_NO_SIGNAL=1 bash "$PLUGIN/scripts/decide.sh" "$@" --session sj-two); }
+SJ_S=sj-two sj afk on >/dev/null 2>&1
+check_eq "after afk on" "same" "$(sj_same sj-two)"
+sjd add --tier 1 --class start-node --lane sj-lane --what "start the impl node" --why "the plan was approved" --reversible yes --undo "stop the agent" >/dev/null 2>&1
+check_eq "decide.sh add recorded a decision in the YAML" "1" "$(yq -r '.decisions | length' "$SJD/sj-two.yaml" 2>&1)"
+check_eq "after decide.sh add" "same" "$(sj_same sj-two)"
+sjd seen >/dev/null 2>&1
+check_eq "after decide.sh seen" "same" "$(sj_same sj-two)"
+
 echo "== sessionjson: a refused write writes no mirror =="
 before="$(cat "$SJD/sj-one.json")"
 printf 'needs: [unclosed\n' >"$SJD/sj-one.yaml"

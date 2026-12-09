@@ -122,4 +122,55 @@ vw engine tick --repo "$VWR" >/dev/null 2>&1
 check_eq "after a tick that wrote a lane file, the next tick skips the open lane" "true" \
     "$(tail -1 "$VWD/ticktime.jsonl" | jq -r '[.lanes[] | select(.lane == "index") | .skip] | . == [true]' 2>&1)"
 
+echo "== viewd: a lane folder whose path holds a space =="
+VWS="$VW_TMP/with space/repo"
+mkdir -p "$VWS" && git init -q -b main "$VWS" && git -C "$VWS" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+vws() { local s="$1"; shift; (cd "$VWS" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$VW_TMP" HERDR_ENV=1 NO_COLOR=1 \
+    XDG_CONFIG_HOME="$VW_TMP/config" XDG_STATE_HOME="$VW_TMP/state" HERDR_GRAPH_CLOCK="$VW_CLOCK" bash "$SC/$s.sh" "$@"); }
+VWSD="$(git -C "$VWS" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+vws lane new --repo "$VWS" --lane sp-one --pattern investigate --idea "open one" >/dev/null
+vws lane new --repo "$VWS" --lane sp-two --pattern investigate --idea "open two" >/dev/null
+vws engine tick --repo "$VWS" >/dev/null 2>&1
+check_eq "index.json is written" "2" "$(jq '.lanes | length' "$VWSD/view.d/index.json" 2>&1)"
+check_eq "each lane file is written" "sp-one sp-two" "$(jq -r '.lanes[].file' "$VWSD/view.d/index.json" 2>/dev/null | while read -r f; do jq -r .lane "$VWSD/view.d/$f" 2>&1; done | sort | tr '\n' ' ' | sed 's/ $//')"
+check_eq "each hash is the file's cksum" "" "$(jq -r '.lanes[] | "\(.file) \(.hash)"' "$VWSD/view.d/index.json" 2>/dev/null | while read -r f h; do [ "$(cksum <"$VWSD/view.d/$f" | awk '{print $1}')" = "$h" ] || echo "$f"; done)"
+sseq="$(cat "$VWSD/view.seq" 2>&1)"
+check_eq "view.seq is written" "1" "$sseq"
+vws engine pause --lane sp-one --repo "$VWS" --text "hold it" >/dev/null 2>&1
+vws engine tick --repo "$VWS" >/dev/null 2>&1
+check_eq "a changed lane raises view.seq" "2" "$(cat "$VWSD/view.seq" 2>&1)"
+check_eq "and its file and hash follow" "true" "$(f="$(jq -r '.lanes[] | select(.lane == "sp-one") | "\(.file) \(.hash)"' "$VWSD/view.d/index.json")"
+    jq -r '.paused != null and .paused != false' "$VWSD/view.d/${f% *}" 2>&1 | tr -d '\n'; [ "$(cksum <"$VWSD/view.d/${f% *}" | awk '{print $1}')" = "${f#* }" ] || echo " stale hash")"
+
+echo "== viewd: one writer of view.d at a time (the tick and engine.sh merged) =="
+# vw_write DIR LINES: view_d_write by itself, as write_view runs it
+vw_write() { bash -c '. "$1/src/common.sh"; . "$1/src/view.sh"; view_d_write "$2" "$3"' _ "$SC" "$1" "$2"; }
+VWL="$VW_TMP/lock"
+mkdir -p "$VWL/d"
+jq -c '.[0:2]' "$VWD/view.json" | jq -r "$(bash -c '. "$1/src/common.sh"; . "$1/src/view.sh"; printf "%s" "$VIEW_D_JQ"' _ "$SC")" >"$VWL/lines-a"
+jq -c '.[0:3]' "$VWD/view.json" | jq -r "$(bash -c '. "$1/src/common.sh"; . "$1/src/view.sh"; printf "%s" "$VIEW_D_JQ"' _ "$SC")" >"$VWL/lines-b"
+vw_write "$VWL/d" "$VWL/lines-a"
+check_eq "a write by itself" "1 2" "$(cat "$VWL/d/view.seq" 2>&1) $(jq '.lanes | length' "$VWL/d/view.d/index.json" 2>&1)"
+# a live holder of the lock: the write waits for it, then writes
+sleep 30 &
+holder=$!
+mkdir "$VWL/d/view.d/.lock" && printf '%s\n' "$holder" >"$VWL/d/view.d/.lock/pid"
+vw_write "$VWL/d" "$VWL/lines-b" &
+writer=$!
+sleep 1
+check_eq "while another writer holds the lock, nothing is written" "1 2" "$(cat "$VWL/d/view.seq" 2>&1) $(jq '.lanes | length' "$VWL/d/view.d/index.json" 2>&1)"
+rm -rf "${VWL:?}/d/view.d/.lock"
+kill "$holder" 2>/dev/null
+wait "$writer" 2>/dev/null
+check_eq "when it lets go, the waiting write goes on" "2 3" "$(cat "$VWL/d/view.seq" 2>&1) $(jq '.lanes | length' "$VWL/d/view.d/index.json" 2>&1)"
+check_eq "and the lock is given back" "gone" "$([ -e "$VWL/d/view.d/.lock" ] && echo kept || echo gone)"
+# a lock whose holder is dead is taken over
+sleep 0 &
+dead=$!
+wait "$dead" 2>/dev/null
+mkdir "$VWL/d/view.d/.lock" && printf '%s\n' "$dead" >"$VWL/d/view.d/.lock/pid"
+vw_write "$VWL/d" "$VWL/lines-a"
+check_eq "a lock of a dead writer does not stop the write" "3 2" "$(cat "$VWL/d/view.seq" 2>&1) $(jq '.lanes | length' "$VWL/d/view.d/index.json" 2>&1)"
+check_eq "the lock folder is no lane file and not in the index" "true" "$(jq -r '[.lanes[].file] | all(startswith(".") | not)' "$VWL/d/view.d/index.json" 2>&1)"
+
 rm -rf "${VW_TMP:?}"
