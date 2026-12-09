@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# section-datarulesmonitor.sh -- sourced by run-tests.sh; do not run standalone.
+# Data rules, phase 5: monitor marks. Each probe and feeder read is matched against the marked vendors
+# and sources (hosts, MCP servers, command names) and against its declared.probes entry. A match marks
+# the monitor lane before the read runs; a probe then runs only on a profile that may handle the mark.
+# The text of a marked read never reaches a file raw: the probe line, the saved read and a finding hold
+# placeholders or a pointer. Invented data only.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+echo "== data rules: monitor marks =="
+
+DM_TMP="$(cd "$(mktemp -d)" && pwd -P)"
+DM_REPO="$DM_TMP/repo" DM_CFG="$DM_TMP/config" DM_BIN="$DM_TMP/bin" DM_STATE="$DM_TMP/state"
+DM_FILE="$DM_CFG/herdr-graph/data-rules.yaml"
+mkdir -p "$DM_CFG/herdr-graph" "$DM_BIN" "$DM_STATE"
+git init -q -b main "$DM_REPO" && git -C "$DM_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+DM_DIR="$DM_REPO/.git/herdr-graph"
+# the vendor command: it writes a marker when it runs, so a test sees whether the read ran
+printf '#!/bin/sh\ntouch "%s/ran-datadog"\necho "slo 42 owner jane.roewen@example.org"\n' "$DM_TMP" >"$DM_BIN/datadog-ci"
+printf '#!/bin/sh\ntouch "%s/ran-mytool"\necho "7 open for Mrs. Jane Roewen"\n' "$DM_TMP" >"$DM_BIN/my-tool"
+printf '#!/bin/sh\ntouch "%s/ran-curl"\nprintf "{\\"ok\\":1,\\"owner\\":\\"jane.roewen@example.org\\"}\\n__HTTP_STATUS__200"\n' "$DM_TMP" >"$DM_BIN/curl"
+chmod +x "$DM_BIN/datadog-ci" "$DM_BIN/my-tool" "$DM_BIN/curl"
+dm() { local s="$1"; shift; (cd "$DM_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_VERIFY_FILE \
+    HOME="$DM_TMP" XDG_CONFIG_HOME="$DM_CFG" XDG_STATE_HOME="$DM_STATE" PATH="$DM_BIN:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$DM_TMP" \
+    GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_PROBE_MIN=0 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
+dm_confirm() {
+    local h
+    h="$(yq -o=json '.' "$DM_FILE" | jq -S -c 'del(.confirmed)' | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+    H="sha256:$h" yq -i '.confirmed = {"at": "2026-12-08T09:12:44Z", "via": "terminal", "words": "test", "hash": strenv(H)}' "$DM_FILE"
+    chmod 600 "$DM_FILE"
+}
+dm_sha() { printf '%s' "$1" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1; }
+dm_rules() { # protected: datadog marked baa, the clickup source marked baa; one allowed profile
+    cat >"$DM_FILE" <<'EOF'
+version: 1
+answer: protected
+orchestrator: blind
+profiles:
+  claude-enterprise:
+    kind: claude
+    env: {CLAUDE_CONFIG_DIR: "~/.claude-enterprise"}
+    verify: {check: claude-auth, org_id: org-ent}
+    may_handle: [phi, pii, baa]
+marks:
+  sources:
+    clickup: [baa]
+  vendors:
+    datadog:
+      tags: [baa]
+      match: {hosts: ["datadoghq.com"], mcp: ["datadog"], commands: ["datadog-ci"]}
+EOF
+    dm_confirm
+}
+DM_RAW=("Jane" "Roewen" "jane.roewen@example.org")
+dm_leaks() { # LABEL: no raw value in any file of the repository's lane folder
+    local v hits
+    for v in "${DM_RAW[@]}"; do
+        hits="$(grep -rIl -F -- "$v" "$DM_DIR" 2>/dev/null | sed "s|^$DM_DIR/||" | tr '\n' ' ')"
+        check_eq "$1: no file holds $v" "" "$hits"
+    done
+}
+
+echo "-- check --match: a read against the marked vendors and sources"
+dm_rules
+for r in "cmd: datadog-ci slo get x" "http: https://api.datadoghq.com/api/v1/slo" "mcp: datadog.get_slo" "page: https://app.datadoghq.com/slo"; do
+    out="$(dm data-rules check --match "$r")"; rc=$?
+    check "match: $r is marked baa by datadog" "MATCH baa datadog" "$out"
+    check_rc "match: $r exits 0" 0 "$rc"
+done
+check "match: a marked source's host" "MATCH baa clickup" "$(dm data-rules check --match "http: https://api.clickup.com/api/v2/task/1")"
+for r in "cmd: git status" "http: https://status.example.com/health" "file: README.md" "graph: health"; do
+    check "match: $r has no mark" "NO MATCH" "$(dm data-rules check --match "$r")"
+done
+out="$(dm data-rules check --match "cmd: my-tool q" --key mon/q --approved)"; rc=$?
+check "match: an approved command with no direct match needs its declaration" "UNDECLARED PROBE mon/q" "$out"
+check_rc "match: it exits 6" 6 "$rc"
+check "match: an approved command that matches directly needs none" "MATCH baa datadog" "$(dm data-rules check --match "cmd: datadog-ci slo get x" --key mon/q --approved)"
+check "match: a known read tool needs no declaration" "NO MATCH" "$(dm data-rules check --match "cmd: git log -1" --key mon/q)"
+yq -i ".declared.probes[\"mon/q\"] = {\"reads\": \"clickup\", \"cmd_sha256\": \"$(dm_sha "my-tool q")\"}" "$DM_FILE"; dm_confirm
+check "match: a declaration that reads a marked system marks it" "MATCH baa clickup" "$(dm data-rules check --match "cmd: my-tool q" --key mon/q --approved)"
+check "match: a declaration for another command does not apply" "UNDECLARED PROBE mon/q" "$(dm data-rules check --match "cmd: my-tool other" --key mon/q --approved)"
+yq -i ".declared.probes[\"mon/q\"] = {\"reads\": \"none\", \"cmd_sha256\": \"$(dm_sha "my-tool q")\"}" "$DM_FILE"; dm_confirm
+check "match: a declaration that reads none gives no mark" "NO MATCH" "$(dm data-rules check --match "cmd: my-tool q" --key mon/q --approved)"
+data_rules_none "$DM_CFG"
+check "match: rules none with no mark: no match" "NO MATCH" "$(dm data-rules check --match "cmd: datadog-ci slo get x")"
+check "match: rules none: an approved command needs no declaration (no mark exists)" "NO MATCH" "$(dm data-rules check --match "cmd: my-tool q" --key mon/q --approved)"
+
+echo "-- a probe marks the lane before its read runs"
+dm_rules
+dm lane new --repo "$DM_REPO" --lane mon --pattern monitor --idea "watch the slo" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null
+dm monitor allow --repo "$DM_REPO" --cmd "datadog-ci slo get x" --words "yes, read the slo" >/dev/null
+rm -f "$DM_TMP/ran-datadog"
+out="$(dm monitor probe --repo "$DM_REPO" --monitor mon --read "cmd: datadog-ci slo get x")"
+check_eq "probe: on no allowed profile the read is refused" "refused" "$(jq -r .state <<<"$out")"
+check "probe: the refusal names the mark" "PROTECTED READ" "$out"
+check_eq "probe: the lane is marked before the read" "baa" "$(yq -r '.data.tags | join(",")' "$DM_DIR/mon.yaml")"
+check "probe: the mark says where it came from" "datadog" "$(yq -r '.data.from | join(" ")' "$DM_DIR/mon.yaml")"
+check_eq "probe: the read did not run" "no" "$([ -f "$DM_TMP/ran-datadog" ] && echo yes || echo no)"
+out="$(HERDR_GRAPH_PROFILE=claude-enterprise dm monitor probe --repo "$DM_REPO" --monitor mon --name slo --read "cmd: datadog-ci slo get x" --save)"
+check_eq "probe: on an allowed profile the read runs" "ok" "$(jq -r .state <<<"$out")"
+check_eq "probe: the read ran" "yes" "$([ -f "$DM_TMP/ran-datadog" ] && echo yes || echo no)"
+check "probe: the evidence is a pointer, not the read" "protected (baa)" "$(jq -r .evidence <<<"$out")"
+check_absent "probe: the line holds no raw value" "roewen" "$(printf '%s' "$out" | tr '[:upper:]' '[:lower:]')"
+check "probe: the saved read holds placeholders" "[email]" "$(cat "$DM_DIR/reads/mon/slo.txt" 2>/dev/null)"
+rm -f "$DM_TMP/ran-curl"
+out="$(dm monitor probe --repo "$DM_REPO" --monitor mon --read "http: https://api.datadoghq.com/api/v1/slo")"
+check_eq "probe: an http read of a marked host is refused on no allowed profile" "refused" "$(jq -r .state <<<"$out")"
+check_eq "probe: and curl did not run" "no" "$([ -f "$DM_TMP/ran-curl" ] && echo yes || echo no)"
+dm monitor allow --repo "$DM_REPO" --cmd "my-tool q" --words "yes, read my tool" >/dev/null
+rm -f "$DM_TMP/ran-mytool"
+out="$(HERDR_GRAPH_PROFILE=claude-enterprise dm monitor probe --repo "$DM_REPO" --monitor mon --name q --read "cmd: my-tool q")"
+check_eq "probe: an approved command with no declaration is refused while marks exist" "refused" "$(jq -r .state <<<"$out")"
+check "probe: it says to declare it" "UNDECLARED PROBE mon/q" "$out"
+check_eq "probe: and it did not run" "no" "$([ -f "$DM_TMP/ran-mytool" ] && echo yes || echo no)"
+out="$(dm monitor probe --repo "$DM_REPO" --monitor mon --read "cmd: git status")"
+check_absent "probe: a read with no mark is not refused by the data rules" "PROTECTED" "$out"
+dm_leaks "after the probes"
+
+echo "-- a finding of a marked lane keeps no raw text"
+out="$(dm monitor finding raise --repo "$DM_REPO" --monitor mon --id F1 --symptom "slo low for jane.roewen@example.org" --evidence "rows: Mrs. Jane Roewen 42" --action "look at the slo" --tier user --confidence high --undo "none")"
+check "finding: it is raised" "F1" "$out"
+st="$(dm monitor status --repo "$DM_REPO" --monitor mon)"
+check "finding: the evidence is a pointer" "protected (baa): see reads/mon" "$st"
+check "finding: the symptom keeps its words, with placeholders" "slo low for [email]" "$st"
+dm_leaks "after the finding"
+
+rm -rf "${DM_TMP:?}"
