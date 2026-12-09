@@ -760,7 +760,7 @@ stream_class_pre() {
     STREAM_CLASS="" STREAM_LABELS="[]" STREAM_TAGS=""
     STREAM_TAGS="$(yq -r '(.data.tags // []) | join(",")' "$dir/$mon.yaml" 2>/dev/null)"
     [ -n "$STREAM_TAGS" ] || return 0
-    ds="$(dirname "${BASH_SOURCE[0]}")/.."
+    ds="${BASH_SOURCE[0]%/*}/.."
     if [ -n "$sfrom" ] && out="$(bash "$ds/data-rules.sh" check --declared releases --key "$mon/$sid" --read "$sfrom" 2>/dev/null)"; then
         STREAM_CLASS=released
         STREAM_LABELS="$(printf '%s' "${out##* labels }" | jq -Rc 'split(",") | map(select(length > 0))')"
