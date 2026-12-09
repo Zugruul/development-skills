@@ -161,17 +161,49 @@ kill9_tree() {
     return 0
 }
 
-# stop_loops [DIR]: stops every engine loop whose loop.pid lies under DIR (default: the section's
-# scratch, TMPDIR) and waits up to 5 s for each to end. A start.sh, resume.sh or hook under test starts
-# the loop; the section stops it before its end, so none is left (run-tests.sh: LEFTOVER)
+# loop_pids DIR: every process of the section that runs a plugin script: an "engine.sh loop" (a loop,
+# or a copy of its shell: a run_limit watchdog) or a loop child left by a crashed loop (ghfacts.sh): its command line names DIR, or (with /proc) its
+# working folder lies in DIR or its test mark (HERDR_GRAPH_TEST_RUN) is in DIR or is the section's
+loop_pids() {
+    local d="$1" p a ok
+    while read -r p a; do
+        [ "$p" != "$$" ] || continue
+        ok=0
+        case "$a" in *"$d"*) ok=1 ;; esac
+        if [ "$ok" = 0 ] && [ -d /proc/"$p" ]; then
+            case "$(readlink "/proc/$p/cwd" 2>/dev/null)/" in "$d"/*) ok=1 ;; esac
+            [ "$ok" = 1 ] || { tr '\0' '\n' <"/proc/$p/environ"; } 2>/dev/null | grep -qxF -e "HERDR_GRAPH_TEST_RUN=${HERDR_GRAPH_TEST_RUN:-/nonexistent}" -e "HERDR_GRAPH_TEST_RUN=$d" && ok=1
+            [ "$ok" = 1 ] || { tr '\0' '\n' <"/proc/$p/environ"; } 2>/dev/null | grep -qF "HERDR_GRAPH_TEST_RUN=$d/" && ok=1
+        fi
+        [ "$ok" = 0 ] || printf '%s\n' "$p"
+    done < <(ps -A -o pid=,args= 2>/dev/null | grep -E 'engine\.sh loop|/scripts/[A-Za-z0-9_-]+\.sh' | grep -v grep)
+    return 0
+}
+
+# stop_loops [DIR]: stops every engine loop of the section and waits until none is left (10 s at
+# most, then KILL): each one found by its path (loop_pids, default DIR: the section's scratch,
+# TMPDIR) or its loop.pid under DIR, with every process under it. A loop's copies of its shell (a
+# run_limit watchdog) outlive its pid file, so the pid file alone is not enough. Every section that
+# starts a loop, itself or through a script under test (start.sh, resume.sh, a hook), calls it
+# before its end (run-tests.sh: LEFTOVER).
 stop_loops() {
-    local f p i
-    while IFS= read -r f; do
-        p="$(cat "$f" 2>/dev/null)"
-        [ -n "$p" ] && ps -p "$p" -o args= 2>/dev/null | grep -q 'engine\.sh loop' || continue
-        kill "$p" 2>/dev/null
-        i=0
-        while kill -0 "$p" 2>/dev/null && [ "$i" -lt 25 ]; do sleep 0.2; i=$((i + 1)); done
-    done < <(find "${1:-$TMPDIR}" -name loop.pid -path '*/herdr-graph/*' 2>/dev/null)
+    local d="${1:-$TMPDIR}" f p all i=0
+    d="${d%/}"
+    all="$(loop_pids "$d")"
+    while IFS= read -r f; do p="$(cat "$f" 2>/dev/null)"; [ -z "$p" ] || all="$all $p"; done < <(find "$d" -name loop.pid -path '*/herdr-graph/*' 2>/dev/null)
+    while [ -n "$(printf '%s' "$all" | tr -d ' \n')" ] && [ "$i" -lt 50 ]; do
+        # the processes under each first: once a loop is gone they have no parent to find them by
+        all="$(for p in $all; do printf '%s\n' "$p"; ps -A -o pid=,ppid= 2>/dev/null | awk -v top="$p" '{ kid[$2] = kid[$2] " " $1 }
+            END { n = 1; q[1] = top; while (n > 0) { x = q[n]; n--; m = split(kid[x], k, " "); for (j = 1; j <= m; j++) { print k[j]; n++; q[n] = k[j] } } }'; done | sort -u)"
+        # shellcheck disable=SC2086  # a list of pids
+        kill $all 2>/dev/null
+        sleep 0.2
+        i=$((i + 1))
+        p=""
+        for f in $all; do ! kill -0 "$f" 2>/dev/null || p="$p $f"; done
+        all="$p $(loop_pids "$d")"
+    done
+    # shellcheck disable=SC2086  # a list of pids
+    [ -z "$(printf '%s' "$all" | tr -d ' \n')" ] || kill -9 $all 2>/dev/null
     return 0
 }

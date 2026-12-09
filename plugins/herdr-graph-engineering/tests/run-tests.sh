@@ -120,7 +120,7 @@ left_loops() {
 scratch_pids() {
     local cwds=""
     [ ! -d "$PROC" ] || cwds="$(ls -l "$PROC"/[0-9]*/cwd 2>/dev/null)"
-    ps -A -o pid=,ppid=,pgid=,args= 2>/dev/null | SCRATCH="$(printf '%s\n' "$@")" CWDS="$cwds" PROCDIR="$PROC" awk -v me="$$" '
+    ps -A -o pid=,ppid=,pgid=,args= 2>/dev/null | SCRATCH="$(printf '%s\n' "$@")" CWDS="$cwds" awk -v me="$$" '
         BEGIN {
             n = split(ENVIRON["SCRATCH"], pre, "\n")
             m = split(ENVIRON["CWDS"], c, "\n")
@@ -460,6 +460,9 @@ fi
 
 # --one SECTION-FILE: one section, in this process
 section="${2:?--one needs a section file}"
+# a relative path is read from the folder it was given in (the section runs in its scratch folder)
+case "$section" in /*) ;; *) section="$(cd "$(dirname "$section")" 2>/dev/null && pwd)/${section##*/}" ;; esac
+[ -f "$section" ] || { echo "FAIL --one $2: no such section file"; exit 2; }
 # Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
 # (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
 TEST_STATE="$(mktemp -d)" && TEST_STATE="$(cd "$TEST_STATE" && pwd -P)"

@@ -62,6 +62,30 @@ lv_lp="$(cat "$LV_TMP/est/herdr-graph/loop.pid" 2>/dev/null)"
 lv_waitgone 10 "$LV_E/scripts"
 check "the loop stopped: no process of its copy within 10 s (F36)" "none" "$(lv_alive "$LV_E/scripts")"
 
+echo "== leftover: stop_loops stops a crashed loop's watchdog that outlived its pid file =="
+rm -rf "${LV_TMP:?}/est"
+mkdir -p "$LV_TMP/est"
+(cd "$LV_TMP" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK HERDR_STUB_DIR="$LV_TMP" HERDR_GRAPH_TEST_RUN="$LV_TMP/erun" \
+    XDG_STATE_HOME="$LV_TMP/est" HERDR_GRAPH_TICK_EVERY=1 HERDR_GRAPH_LOOP_GH_LIMIT=120 GRAPH_GH=/nonexistent bash "$LV_E/scripts/engine.sh" loop --ensure </dev/null >/dev/null 2>&1)
+lv_i=0; while [ "$(lv_alive "$LV_E/scripts/ghfacts.sh")" = none ] && [ "$lv_i" -lt 300 ]; do sleep 0.1; lv_i=$((lv_i + 1)); done
+lv_lp="$(cat "$LV_TMP/est/herdr-graph/loop.pid" 2>/dev/null)"
+# a crash: KILL runs no exit trap, and the pid file goes
+[ -z "$lv_lp" ] || kill -9 "$lv_lp" 2>/dev/null
+rm -f "$LV_TMP/est/herdr-graph/loop.pid"
+check "the crashed loop's watchdog is still there" "running" "$([ "$(lv_alive "$LV_E/scripts/engine.sh loop")" != none ] && echo running || echo none)"
+stop_loops "$LV_TMP"
+check "stop_loops: no process of its copy is left, at once" "none" "$(lv_alive "$LV_E/scripts")"
+
+echo "== leftover: run-tests.sh --one takes a relative section path, and fails on a missing one =="
+printf 'check "relative section ran" "ok" "ok"\n' >"$LV_TMP/section-rel.sh"
+out="$(cd "$LV_TMP" && env -u HERDR_GRAPH_TEST_RUN HERDR_GRAPH_TEST_REAL_STATE="$LV_REAL" bash "$LV_P/tests/run-tests.sh" --one section-rel.sh 2>&1)"; rc=$?
+check_rc "a relative path: the section runs and passes" 0 "$rc"
+check "its check ran" "ok   relative section ran" "$out"
+out="$(cd "$LV_TMP" && env -u HERDR_GRAPH_TEST_RUN HERDR_GRAPH_TEST_REAL_STATE="$LV_REAL" bash "$LV_P/tests/run-tests.sh" --one section-none.sh 2>&1)"; rc=$?
+check_rc "a missing section file: exit 2" 2 "$rc"
+check "with a clear FAIL" "FAIL --one section-none.sh: no such section file" "$out"
+check_absent "never ALL PASS" "ALL PASS" "$out"
+
 echo "== leftover: the runner stops a process a section forgot, and fails it with LEFTOVER =="
 cat >"$LV_P/tests/section-forget.sh" <<'FORGET'
 lf_t="$(mktemp -d)"

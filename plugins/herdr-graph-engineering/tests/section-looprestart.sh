@@ -110,5 +110,6 @@ for sig in "'exit 130' INT" "'exit 143' TERM" "'exit 129' HUP"; do
     check "run-tests.sh exits through its EXIT trap on $sig" "trap $sig" "$(cat "$HERE/run-tests.sh")"
 done
 
+stop_loops
 rm -rf "${LR_TMP:?}"
 unset -f lrloop lrwait lrcopy lrgone
