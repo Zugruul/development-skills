@@ -166,6 +166,23 @@ check_eq "notes, facts, node runs, retries and ticks add no entry" "$n0" "$(sul 
 check_eq "every entry is one of the seven types" "true" \
     "$(su lane show --repo "$SU_REPO" --lane e --json | jq '[.standup.entries[].type] | all(IN("started", "main", "scope", "review", "blocker", "in_review", "done"))')"
 
+echo "== standup: the view contract =="
+su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+suv() { jq -c --arg l "$1" ".[] | select(.lane == \$l) | $2" "$SU_DIR/view.json"; }
+check_eq "view: the entries, oldest first" '["main","review","scope","started"]' "$(suv a '[.standup.entries[].type]')"
+check_eq "view: In progress" '"writing the tests"' "$(suv a '.standup.in_progress.text')"
+check_eq "view: never shared: shared is null, every entry unshared" '[null,4]' "$(suv a '[.standup.shared, .standup.unshared]')"
+su lane standup mark --repo "$SU_REPO" --lane a --id 2 >/dev/null 2>&1
+su engine tick --repo "$SU_REPO" >/dev/null 2>&1
+check_eq "view: after a mark, the entries after it" '[2,2]' "$(suv a '[.standup.shared, .standup.unshared]')"
+check_eq "view: a lane with no timeline has empty fields" '{"entries":[],"in_progress":null,"shared":null,"unshared":0}' \
+    "$(su lane new --repo "$SU_REPO" --lane quiet --pattern solo --idea q --gate true >/dev/null 2>&1; su engine tick --repo "$SU_REPO" >/dev/null 2>&1; suv quiet '.standup')"
+out="$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$PLUGIN/tests/view-schema.jq" "$SU_DIR/view.json")"
+check_eq "view: the view matches the schema" "" "$out"
+check "schema: the lane names standup" '"standup"' "$(jq -c '."$defs".lane.properties | keys' "$PLUGIN/references/view.schema.json")"
+check "contract: the view contract names the standup fields" "standup" "$(grep -i 'standup' "$PLUGIN/references/view-contract.md")"
+su lane standup unmark --repo "$SU_REPO" --lane a >/dev/null 2>&1
+
 echo "== standup: show over every lane =="
 out="$(su lane standup show --repo "$SU_REPO" 2>&1)"
 check "show without --lane: lane a" "== a" "$out"
@@ -181,4 +198,4 @@ check "skill: read-only, never the marker" "writes nothing" "$(cat "$SU_SKILL" 2
 check_absent "skill: never marks" "standup mark" "$(cat "$SU_SKILL" 2>/dev/null)"
 
 [ -n "$SU_TMP" ] && [ -d "$SU_TMP" ] && rm -rf "${SU_TMP:?}"
-unset -f su sul suj supr sugh sunew suauto
+unset -f su sul suj supr sugh sunew suauto suv
