@@ -168,6 +168,16 @@ check "a declared command source fetches" "FETCHED ing-ops 1 new" "$out"
 check "it is sanitized as the system it reads" '"sanitized": true' "$(cat "$IS_ING"/tickets/ops/buffer/*.json)"
 is_leaks "a declared command source"
 
+echo "-- a command source that reads a marked vendor"
+yq -i '.marks.vendors.helpdesk = {"tags": ["phi"], "match": {"hosts": ["helpdesk.example.com"]}}' "$IS_FILE"; is_confirm
+printf '%s\n' "$(jq -c '.id = "86e333" | .qualified_id = "helpdesk:86e333"' <<<"$IS_ITEM")" >"$IS_FIX/items-hd.jsonl"
+isx ingest new --repo "$IS_REPO" --source tickets --instance hd --command "$IS_CMD" --gate "true" --lane ing-hd >/dev/null
+isx data-rules declare --source ing-hd --reads helpdesk --cmd "$IS_CMD" --words "it reads helpdesk" >/dev/null
+out="$(isx ingest fetch --repo "$IS_REPO" --lane ing-hd)"
+check "a command source of a marked vendor fetches" "FETCHED ing-hd 1 new" "$out"
+check "it is sanitized as the vendor it reads" '"sanitized": true' "$(cat "$IS_ING"/tickets/hd/buffer/*.json)"
+is_leaks "a command source of a marked vendor"
+
 echo "-- new-lane: the task text from stdin, sanitized"
 out="$(printf 'Fix the export for Mrs. Jane Roewen\nShe wrote from jane.roewen@example.org, record 44719023.\n' | isx data-rules new-lane --repo "$IS_REPO" --lane fix-export --pattern pair --gate "true")"; rc=$?
 check_rc "new-lane exits 0" 0 "$rc"

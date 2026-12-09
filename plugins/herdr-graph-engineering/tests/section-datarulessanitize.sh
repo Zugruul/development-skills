@@ -100,6 +100,17 @@ check_eq "protected: a command source that reads a marked system is sanitized" "
 out="$(printf '%s\n' "$SZ_ITEM" | szr sanitize --source jira/acme/team)"
 check_eq "protected: an instance under a marked name is sanitized" "true" "$(jq -r .sanitized <<<"$out")"
 
+echo "-- protected: a command source that reads a marked vendor is sanitized"
+yq -i '.marks.vendors.helpdesk = {"tags": ["phi"], "match": {"hosts": ["helpdesk.example.com"]}}' "$SZ_FILE"; sz_confirm
+out="$(printf '%s\n' "$SZ_ITEM" | szr sanitize --source cmd-x --reads helpdesk)"
+check_eq "vendor: the item is sanitized" "true" "$(jq -r .sanitized <<<"$out")"
+for v in "${SZ_RAW[@]}"; do check_absent "vendor: the item holds no $v" "$v" "$out"; done
+out="$(printf 'Mail jane.roewen@example.org now\n' | szr sanitize --text --source cmd-x --reads helpdesk)"
+check_eq "vendor: the text is sanitized" "Mail [email] now" "$out"
+out="$(printf '%s\n' "$SZ_ITEM" | szr sanitize --source helpdesk)"
+check_eq "vendor: a source of the vendor's name alone stays a source lookup" "$SZ_ITEM" "$out"
+sz_rules
+
 echo "-- the free-text step"
 txt="Call 555-201-7788 or +44 20 7946 0958. SSN 123-45-6789, DOB: 04/12/1961. Lives at 42 Elm Street. Mr. John Okafor wrote from okafor@example.net. Card 4111 1111 1111 1111. Ticket 86c1x2 for Acme Billing."
 out="$(printf '%s\n' "$txt" | szr sanitize --text --source clickup/team)"
