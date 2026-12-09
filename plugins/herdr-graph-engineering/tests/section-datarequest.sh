@@ -15,10 +15,13 @@ R_DIR="$R_REPO/.git/herdr-graph"
 mkdir -p "$R_BIN" "$R_FIX" "$R_HOME/.claude-enterprise" "$R_CFG/herdr-graph"
 for k in claude codex; do printf '#!/bin/sh\nexit 0\n' >"$R_BIN/$k"; chmod +x "$R_BIN/$k"; done
 R_FILE="$R_CFG/herdr-graph/data-rules.yaml"
-re() { local s="$1"; shift; (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK \
+# re: a script of the plugin. Every one but engine runs as the engine's own write (HERDR_GRAPH_IN_TICK):
+# no tick runs behind the test's back (a tick would start an allowed fetch itself)
+re() { local s="$1" tk=HERDR_GRAPH_IN_TICK=1; shift; [ "$s" != engine ] || tk=R_ENGINE=1
+    (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK \
     -u CLAUDE_CONFIG_DIR -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
     PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 \
-    HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/$s.sh" "$@"); }
+    HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_SESSION=dr-test "$tk" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 rl() { yq -r "$2" "$R_DIR/$1.yaml"; }
 # rq: lane.sh as the engine's own write (no tick starts a node behind the test's back)
 rq() { (cd "$R_REPO" && env HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_GRAPH_IN_TICK=1 HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/lane.sh" "$@"); }
@@ -59,13 +62,13 @@ EOF
 }
 r_none() { printf 'version: 1\nanswer: none\norchestrator: blind\nmarks:\n  sources:\n    clickup: [baa]\n' >"$R_FILE"; r_confirm; }
 r_rules
-rlane() { # lane: a lane whose node impl runs with agent claude-<lane>-impl (pane w-<lane>:p12), on claude-default
+rlane() { # lane: a lane whose node impl runs with agent claude-<lane>-impl (pane w-<lane>:p1), on claude-default
     re lane new --repo "$R_REPO" --lane "$1" --pattern solo --idea "build the $1 thing" --gate true --branch "feat/$1" >/dev/null 2>&1
     rq own --repo "$R_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$R_REPO" >/dev/null
     local e
     e="$(rq own --repo "$R_REPO" --lane "$1" --kind agent --intent --id "claude-$1-impl" | awk '/^ENTRY/ {print $2}')"
-    rq own --repo "$R_REPO" --lane "$1" --kind agent --entry "$e" --id "claude-$1-impl" --pane "w-$1:p12" --profile claude-default >/dev/null
-    rq node --repo "$R_REPO" --lane "$1" --node impl --status running --agent "claude-$1-impl" --tab "w-$1:t2" --kind claude --goal "build it" >/dev/null
+    rq own --repo "$R_REPO" --lane "$1" --kind agent --entry "$e" --id "claude-$1-impl" --pane "w-$1:p1" --profile claude-default >/dev/null
+    rq node --repo "$R_REPO" --lane "$1" --node impl --status running --agent "claude-$1-impl" --tab "w-$1:t1" --kind claude --goal "build it" >/dev/null
 }
 needs_q() { rl "$1" "[(.questions // [])[] | select(.kind == \"data-request\" and .answer == null)] | length"; }
 
@@ -210,7 +213,7 @@ check "allow-fetch: only for that source" "asked" "$out"
 
 echo "-- fetch-write: the fetcher writes only the anonymized result to the inbox"
 # rp: data-rules.sh in a session of profile P (the fetch agent's env)
-rp() { local p="$1"; shift; (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
+rp() { local p="$1"; shift; (cd "$R_REPO" && env -u HERDR_PANE_ID HERDR_GRAPH_IN_TICK=1 HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
     PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_SESSION=dr-test HERDR_GRAPH_PROFILE="$p" \
     bash "$PLUGIN/scripts/data-rules.sh" "$@"); }
 R_ITEM='{"id":"86c1x2","qualified_id":"clickup:901:86c1x2","title":"Intake form fails for Mrs. Jane Roewen","url":"https://app.clickup.com/t/86c1x2","body":"Patient: Jane Roewen, email jane.roewen@example.org, phone (555) 201-7788, record 44719023. The Portal Service returns 500 when saving.","priority":2,"labels":["intake","bug"],"state":"open","custom_fields":[{"name":"Diagnosis","value":"Chronic xerodermia"}],"creator":{"username":"jdoe","email":"jdoe@example.org"}}'
@@ -244,6 +247,7 @@ check "fetch-write: the header names the placeholders used" "[email]" "$(jq -r '
 check_eq "fetch-write: the header names the refused items, ids only" "86c9z9" "$(jq -r '.header.refused | join(",")' "$IB")"
 check_eq "fetch-write: the items" "2" "$(jq -r '.items | length' "$IB")"
 check "fetch-write: the free text stays, with placeholders" "Portal Service returns 500" "$(jq -r '.items[0].body' "$IB")"
+# shellcheck disable=SC2012  # the mode letters of one file
 check_eq "fetch-write: the inbox file is mode 600" "-rw-------" "$(ls -ln "$IB" | cut -c1-10)"
 check_eq "fetch-write: the request is written" "written" "$(rl d1 '.data_requests[0].state')"
 r_leaks "fetch-write"
@@ -288,7 +292,7 @@ STUB
 chmod +x "$R_BIN/claude"
 export HERDR_STUB_ON_START="bash '$PLUGIN/scripts/data-rules.sh' verify --self"
 r_agent() { # lane: the requesting agent, idle in its pane
-    jq -n --arg l "$1" '{agents: {("claude-\($l)-impl"): {name: "claude-\($l)-impl", pane_id: "w-\($l):p12", tab_id: "w-\($l):t2", workspace_id: "w-\($l)", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: ""}}}'
+    jq -n --arg l "$1" '{agents: {("claude-\($l)-impl"): {name: "claude-\($l)-impl", pane_id: "w-\($l):p1", tab_id: "w-\($l):t1", workspace_id: "w-\($l)", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: ""}}}'
 }
 last_prompt() { jq -r --arg a "$1" '.agents[$a].last_prompt // ""' "$R_TMP/state.json"; }
 rlane e1
@@ -365,8 +369,12 @@ check "not verified: the user gets one NEEDS YOU item" "Data request failed: e4-
 
 echo "-- the engine: a NEED DATA ask becomes a request"
 rlane e5
-rst "$(jq -n '{agents: {"claude-e5-impl": {name: "claude-e5-impl", pane_id: "w-e5:p12", tab_id: "w-e5:t2", workspace_id: "w-e5", agent: "claude", agent_status: "idle", state_change_seq: 2,
+rst "$(jq -n '{agents: {"claude-e5-impl": {name: "claude-e5-impl", pane_id: "w-e5:p1", tab_id: "w-e5:t1", workspace_id: "w-e5", agent: "claude", agent_status: "idle", state_change_seq: 2,
     screen: "❯ do the task\n⏺ I need the task fields.\n\n⏺ NEED DATA: clickup | task 86c1x2: status, labels | the intake bug\n\n  NODE impl RESULT: question\n\n❯ "}}}')"
+# the agent's Stop hook claim of this run (scripts/hook.sh): a question with the NEED DATA ask
+mkdir -p "$R_DIR/claims/e5"
+jq -cn --arg r "$(rl e5 '.nodes.impl.run')" '{kind: "result", result: "question", ref: "", ask: "NEED DATA: clickup | task 86c1x2: status, labels | the intake bug",
+    name: "", line: "NODE impl RESULT: question", source: "stop-hook", run: $r, at: "2026-12-09T00:00:00Z"}' >"$R_DIR/claims/e5/impl.json"
 out="$(re engine tick --repo "$R_REPO" --lane e5 --no-gh 2>&1)"
 check "engine: the request is recorded" "data request" "$out"
 check_eq "engine: one NEEDS YOU item of kind data-request" "1" "$(needs_q e5)"

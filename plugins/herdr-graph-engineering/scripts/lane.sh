@@ -228,7 +228,7 @@
 #                                                 removed while the lane is open). Prints MARKED <lane> <tags>.
 #                                                 engine.sh then stops each agent of the lane whose profile does
 #                                                 not cover the tags, and a node starts only on an allowed profile
-#   lane.sh data-request --lane L --request OBJ --text T   one data request of the lane (data-rules.sh request,
+#   lane.sh data-request --lane L --request OBJ --text T [--from-state S]   one data request of the lane (data-rules.sh request,
 #                                                 allow, deny, fetch-write; fetch.sh): OBJ's fields merged into
 #                                                 .data_requests by its id (<lane>-dr<n>), with history line T.
 #                                                 Ids, names, states and checked request text only, never fetched data.
@@ -279,7 +279,7 @@ cmd="${1:-}"
 shift
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
-review="" urls="[]" djson=""
+review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
 to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
@@ -376,6 +376,7 @@ while [ $# -gt 0 ]; do
         --closed) closed=1; shift ;;
         --json) as_json=1; shift ;;
         --request) need_value "$1" $#; djson="$2"; shift 2 ;;
+        --from-state) need_value "$1" $#; dfrom="$2"; shift 2 ;;
         --all) all=1; shift ;;
         *) usage "$USAGE" ;;
     esac
@@ -1773,9 +1774,17 @@ data-request)
     [ -n "$text" ] && [ -n "$djson" ] || usage "lane.sh data-request --lane L --request OBJ --text T"
     jq -e 'type == "object" and ((.id // "") | type == "string" and test("^[a-z0-9][a-z0-9-]*-dr[0-9]+$"))' >/dev/null 2>&1 <<<"$djson" ||
         die "--request must be an object with the request id (<lane>-dr<n>)" 2
-    update '(.data_requests // []) as $r | ($j.id) as $id
+    # --from-state S: only while the request is in state S, checked under the lock (a claim: two
+    # starters of one fetch never both pass); else NOT IN STATE, exit 6, nothing written
+    lock "$repo"
+    if [ -n "$dfrom" ]; then
+        dcur="$(read_json "$file" | jq -r --arg i "$(jq -r .id <<<"$djson")" '[(.data_requests // [])[] | select(.id == $i) | .state // ""][0] // ""')"
+        [ "$dcur" = "$dfrom" ] || { unlock; printf 'NOT IN STATE %s: data request %s is %s\n' "$dfrom" "$(jq -r .id <<<"$djson")" "${dcur:-not recorded}"; exit 6; }
+    fi
+    update_locked '(.data_requests // []) as $r | ($j.id) as $id
         | .data_requests = (if any($r[]; .id == $id) then $r | map(if .id == $id then . + $j else . end) else $r + [$j] end)' \
         "$text" --argjson j "$djson"
+    unlock
     printf 'DATA REQUEST %s %s\n' "$(jq -r .id <<<"$djson")" "$(read_json "$file" | jq -r --arg i "$(jq -r .id <<<"$djson")" '.data_requests[] | select(.id == $i) | .state // ""')" ;;
 mark)
     # the lane's data mark: add only (references/data-rules.md, "Agent profiles at start")

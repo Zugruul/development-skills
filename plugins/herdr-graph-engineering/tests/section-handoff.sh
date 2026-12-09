@@ -115,7 +115,7 @@ H_OUT="$(hs report --repo "$H_REPO" --lane pr9 --node review --run old-run-1 --r
 check "an older run id is not refused: it names the live run" "NOTE node review runs as run $(hl pr9 .nodes.review.run), not old-run-1" "$H_OUT"
 check "and the node is recorded" "done pass" "$(hl pr9 '.nodes.review | "\(.status) \(.result)"')"
 # Every role but browser-validator: its blocked and skipped results are not report.sh results.
-check "every role brief ends with the report command" "$(find "$PLUGIN"/roles -maxdepth 1 -name "*.md" ! -name browser-validator.md | wc -l | tr -d " ")" "$(grep -l 'report.sh --repo {repo} --lane {lane} --node {node} --run {run}' "$PLUGIN"/roles/*.md | wc -l | tr -d ' ')"
+check "every role brief ends with the report command" "$(find "$PLUGIN"/roles -maxdepth 1 -name "*.md" ! -name browser-validator.md ! -name fetcher.md | wc -l | tr -d " ")" "$(grep -l 'report.sh --repo {repo} --lane {lane} --node {node} --run {run}' "$PLUGIN"/roles/*.md | wc -l | tr -d ' ')"
 check "the engine fills the lane and repo in the brief" "report.sh --repo $H_REPO --lane p2 --node review" "$(cat "$(find "$H_DIR/reports" -name 'p2-review-*.brief.md' | head -1)")"
 
 echo "== handoff: changes go back to the kept worker with the findings, the same agent =="

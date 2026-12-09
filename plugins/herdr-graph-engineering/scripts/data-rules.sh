@@ -1643,6 +1643,14 @@ dr_guard_writes() {
         if [[ "$rest" =~ (^|$b)(mark|declare)($|$b) ]] && ! [[ "$rest" =~ (^|[[:space:]])--words([[:space:]]|=|$) ]]; then
             dr_deny "an agent changes the data rules only with the user's own words (--words), and only to make them stricter."
         fi
+        # data requests: only the user decides one (the orchestrator relays their words); a lane agent
+        # (its session has a verify file) never allows, denies, sets a standing rule or hands over
+        if [[ "$rest" =~ (^|[[:space:]])(allow|deny|allow-fetch|handoff)([[:space:]]|$) ]]; then
+            [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] ||
+                dr_deny "a lane agent never decides or hands over a data request: the user decides it, and the orchestrator hands it over."
+            [[ "${BASH_REMATCH[2]}" == handoff ]] || [[ "$rest" =~ (^|[[:space:]])--words([[:space:]]|=|$) ]] ||
+                dr_deny "a data request is decided only with the user's own words (--words)."
+        fi
     done < <(printf '%s\n' "$norm" | tr '|;&`()$' '\n\n\n\n\n\n\n')
 }
 
