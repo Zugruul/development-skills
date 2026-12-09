@@ -360,7 +360,11 @@ Each request, each allow or deny (with the user's words), the fetch and the hand
 
 ### The guard
 
-Every lane agent carries the mark `HERDR_GRAPH_LANE_AGENT=1`: the engine, `fetch.sh` and `reopen.sh` start each one with it, with or without a profile. A session with the mark or with `HERDR_GRAPH_VERIFY_FILE` is a lane agent. The tool guard denies a lane agent:
+Every lane agent carries the mark `HERDR_GRAPH_LANE_AGENT=1`, with or without a profile. Each path that starts or resumes one makes its tab with `herdr tab create --env HERDR_GRAPH_LANE_AGENT=1`: the engine (a start, a retry, a new kind), `fetch.sh`, `restore.sh` (a new tab in the restored workspace, never its root pane) and `reopen.sh` (also with `--pane P`: a new tab in the workspace of P). A retry reuses only a pane the engine made, so it keeps the mark. A session with the mark or with `HERDR_GRAPH_VERIFY_FILE` is a lane agent.
+
+The mark limits the lane agent's own tool calls only. `engine.sh` clears it (and `HERDR_GRAPH_VERIFY_FILE` and `HERDR_GRAPH_PROFILE`) at its entry: an engine process that a lane agent's session starts (`report.sh`'s tick, the SessionStart hook's `loop --ensure`) is no lane agent, so its loop, its ticks and their fetch steps run. The guard still denies the agent a direct `fetch.sh` call.
+
+The tool guard denies a lane agent:
 
 - `data-rules.sh allow`, `deny`, `allow-fetch` and `handoff`;
 - a state write of a request (`lane.sh data-request`) and a fetch step (`fetch.sh start`, `handoff`, `deliver` or `tick`);

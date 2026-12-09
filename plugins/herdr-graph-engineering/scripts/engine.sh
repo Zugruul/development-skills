@@ -229,6 +229,10 @@ if [ "${1:-}" = loop ] && [ "${2:-}" = --stop ]; then
     echo "LOOP STOP failed: cannot write $LOOP_STATE/loop.stop" >&2
     exit 1
 fi
+# the engine is never a lane agent: the mark limits a lane agent's own tool calls, and the data guard
+# checks those in the agent's session. An engine process that a lane agent's session starts (report.sh,
+# the SessionStart hook's loop --ensure) drops it, so its loop, ticks and fetch steps run.
+unset HERDR_GRAPH_LANE_AGENT HERDR_GRAPH_VERIFY_FILE HERDR_GRAPH_PROFILE
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
