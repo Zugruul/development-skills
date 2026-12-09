@@ -18,7 +18,7 @@ R_FILE="$R_CFG/herdr-graph/data-rules.yaml"
 # re: a script of the plugin. Every one but engine runs as the engine's own write (HERDR_GRAPH_IN_TICK):
 # no tick runs behind the test's back (a tick would start an allowed fetch itself)
 re() { local s="$1" tk=HERDR_GRAPH_IN_TICK=1; shift; [ "$s" != engine ] || tk=R_ENGINE=1
-    (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK \
+    (cd "$R_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_LANE_AGENT -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK \
     -u CLAUDE_CONFIG_DIR -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
     PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 \
     HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_SESSION=dr-test "$tk" bash "$PLUGIN/scripts/$s.sh" "$@"); }
@@ -213,7 +213,7 @@ check "allow-fetch: only for that source" "asked" "$out"
 
 echo "-- fetch-write: the fetcher writes only the anonymized result to the inbox"
 # rp: data-rules.sh in a session of profile P (the fetch agent's env)
-rp() { local p="$1"; shift; (cd "$R_REPO" && env -u HERDR_PANE_ID HERDR_GRAPH_IN_TICK=1 HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
+rp() { local p="$1"; shift; (cd "$R_REPO" && env -u HERDR_PANE_ID HERDR_GRAPH_IN_TICK=1 HERDR_GRAPH_LANE_AGENT=1 HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
     PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_SESSION=dr-test HERDR_GRAPH_PROFILE="$p" \
     bash "$PLUGIN/scripts/data-rules.sh" "$@"); }
 R_ITEM='{"id":"86c1x2","qualified_id":"clickup:901:86c1x2","title":"Intake form fails for Mrs. Jane Roewen","url":"https://app.clickup.com/t/86c1x2","body":"Patient: Jane Roewen, email jane.roewen@example.org, phone (555) 201-7788, record 44719023. The Portal Service returns 500 when saving.","priority":2,"labels":["intake","bug"],"state":"open","custom_fields":[{"name":"Diagnosis","value":"Chronic xerodermia"}],"creator":{"username":"jdoe","email":"jdoe@example.org"}}'
@@ -309,6 +309,7 @@ calls="$(cat "$R_TMP/calls.log")"
 check "start: its own tab in the lane's workspace" "tab create --workspace w-e1" "$calls"
 check "start: on the allowed profile's env" "--env CLAUDE_CONFIG_DIR=$R_HOME/.claude-enterprise" "$calls"
 check "start: the session knows its profile" "--env HERDR_GRAPH_PROFILE=claude-enterprise" "$calls"
+check "start: the fetch agent carries the lane-agent sign" "--env HERDR_GRAPH_LANE_AGENT=1" "$calls"
 check "start: the fetcher agent" "agent start claude-e1-dr1-fetch --kind claude" "$calls"
 check_eq "start: the request is fetching" "fetching" "$(rl e1 '.data_requests[0].state')"
 check_eq "start: the lane owns the fetch agent, with its profile" "claude-enterprise" "$(rl e1 '.owned[] | select(.name == "claude-e1-dr1-fetch") | .profile')"
@@ -367,6 +368,44 @@ check "not verified: the fetch agent is stopped" "pane close" "$(cat "$R_TMP/cal
 check_absent "not verified: no brief" "fetch-write" "$(last_prompt claude-e4-dr1-fetch)"
 check "not verified: the user gets one NEEDS YOU item" "Data request failed: e4-dr1" "$(re session show --json 2>/dev/null | jq -r '[(.needs // [])[].title] | join(",")')"
 
+echo "-- a fetch that fetch-write refuses: the fetch agent goes and the user gets the item (review 1, finding 2)"
+rlane f1
+rst "$(r_agent f1)"
+re data-rules request --repo "$R_REPO" --lane f1 --node impl --source clickup --what "task 86c1x2: status" --why "the bug" >/dev/null 2>&1
+re data-rules allow --repo "$R_REPO" --lane f1 --id f1-dr1 --words "yes" >/dev/null 2>&1
+re fetch start --repo "$R_REPO" --lane f1 --id f1-dr1 >/dev/null 2>&1
+check_eq "refused: the fetch runs" "fetching" "$(rl f1 '.data_requests[0].state')"
+# a long number left in the result (here the item's own id) is a PII shape for the check: nothing is written
+out="$(printf '%s\n' '{"id":"90123456","title":"Status of the task","state":"open"}' | rp claude-enterprise fetch-write --repo "$R_REPO" --lane f1 --id f1-dr1 2>&1)"; rc=$?
+check_rc "refused: fetch-write exits 6" 6 "$rc"
+check_eq "refused: the request failed" "failed" "$(rl f1 '.data_requests[0].state')"
+: >"$R_TMP/calls.log"
+re fetch tick --repo "$R_REPO" --lane f1 >/dev/null 2>&1
+check "refused: the tick stops the fetch agent" "pane close" "$(cat "$R_TMP/calls.log")"
+check "refused: once (fetcher_stopped_at)" "T" "$(rl f1 '.data_requests[0].fetcher_stopped_at')"
+check "refused: the user gets one NEEDS YOU item" "Data request failed: f1-dr1" "$(re session show --json 2>/dev/null | jq -r '[(.needs // [])[].title] | join(",")')"
+: >"$R_TMP/calls.log"
+re fetch tick --repo "$R_REPO" --lane f1 >/dev/null 2>&1
+check_absent "refused: a second tick stops nothing again" "pane close" "$(cat "$R_TMP/calls.log")"
+check_eq "refused: and adds no second item" "1" "$(re session show --json 2>/dev/null | jq '[(.needs // [])[] | select(.title == "Data request failed: f1-dr1")] | length')"
+
+echo "-- the hash check reads every word: no cap (review 1, finding 4)"
+rlane h1
+rst "$(r_agent h1)"
+re data-rules request --repo "$R_REPO" --lane h1 --node impl --source clickup --what "tasks: titles" --why "the bug" >/dev/null 2>&1
+re data-rules allow --repo "$R_REPO" --lane h1 --id h1-dr1 --words "yes" >/dev/null 2>&1
+re fetch start --repo "$R_REPO" --lane h1 --id h1-dr1 >/dev/null 2>&1
+# 4500 dropped raw words (a field off the allow-list), and one more that sorts after all of them
+jq -cn '{id: "86c1x2", title: "Status", state: "open", notes: ([range(0; 4500)] | map("word\(1000000 + . | tostring | .[1:] | gsub("0"; "a") | gsub("1"; "b") | gsub("2"; "c") | gsub("3"; "d") | gsub("4"; "e") | gsub("5"; "f") | gsub("6"; "g") | gsub("7"; "h") | gsub("8"; "i") | gsub("9"; "j"))") | join(" ")) + " zzzzlastword"}' >"$R_FIX/many.jsonl"
+rp claude-enterprise fetch-write --repo "$R_REPO" --lane h1 --id h1-dr1 <"$R_FIX/many.jsonl" >/dev/null 2>&1
+check_rc "no cap: more than 4000 raw words are hashed" 0 "$([ "$(wc -l <"$R_DIR/protected/fetch/h1-dr1/raw.sha" 2>/dev/null | tr -d ' ')" -gt 4500 ] 2>/dev/null; echo $?)"
+check_eq "no cap: the hash folder goes" "" "$(find "$R_DIR/protected/fetch/h1-dr1" -name 'hash.*' 2>/dev/null)"
+# the last raw word, put into the inbox file by hand, is found
+jq '.items[0].title = "zzzzlastword"' "$R_DIR/inbox/h1-dr1.json" >"$R_TMP/h1.json" && cat "$R_TMP/h1.json" >"$R_DIR/inbox/h1-dr1.json"
+out="$(re data-rules handoff --repo "$R_REPO" --lane h1 --id h1-dr1 2>&1)"; rc=$?
+check_rc "no cap: a raw word past 4000 stops the hand-off" 6 "$rc"
+check "no cap: said" "RAW VALUE" "$out"
+
 echo "-- the engine: a NEED DATA ask becomes a request"
 rlane e5
 rst "$(jq -n '{agents: {"claude-e5-impl": {name: "claude-e5-impl", pane_id: "w-e5:p1", tab_id: "w-e5:t1", workspace_id: "w-e5", agent: "claude", agent_status: "idle", state_change_seq: 2,
@@ -414,10 +453,55 @@ for c in "bash data-rules.sh allow --lane e1 --id e1-dr1 --words yes" "bash data
     out="$(gin "$c" | env XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" HERDR_GRAPH_PROFILE=claude-default HERDR_GRAPH_VERIFY_FILE="$R_TMP/v.json" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
     check_rc "guard: a lane agent may not run: ${c#bash data-rules.sh }" 2 "$rc"
 done
-out="$(gin "bash data-rules.sh allow --lane e1 --id e1-dr1" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
+out="$(gin "bash data-rules.sh allow --lane e1 --id e1-dr1" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_LANE_AGENT XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
 check_rc "guard: an allow without the user's words is denied" 2 "$rc"
-out="$(gin "bash data-rules.sh allow --lane e1 --id e1-dr1 --words \"yes, fetch it\"" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
+out="$(gin "bash data-rules.sh allow --lane e1 --id e1-dr1 --words \"yes, fetch it\"" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_LANE_AGENT XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
 check_rc "guard: the orchestrator's allow with the user's words runs" 0 "$rc"
 out="$(gin "printf x | bash data-rules.sh fetch-write --lane e1 --id e1-dr1" | env XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$R_TMP/v.json" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
 check_rc "guard: the fetch agent's fetch-write runs" 0 "$rc"
+# review 1, finding 1: a lane agent with no profile (no verify file) carries the mark HERDR_GRAPH_LANE_AGENT
+# ga CALL: the guard in a lane agent's session with the mark and no verify file
+ga() { gin "$1" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE HERDR_GRAPH_LANE_AGENT=1 XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1; }
+for c in "bash data-rules.sh allow --lane e1 --id e1-dr1 --words ok" "bash data-rules.sh deny --lane e1 --id e1-dr1 --words no" \
+    "bash data-rules.sh allow-fetch --lane e1 --source clickup --words always" "bash data-rules.sh handoff --lane e1 --id e1-dr1" \
+    "bash lane.sh data-request --lane e1 --request {\"id\":\"e1-dr1\",\"state\":\"allowed\"} --text x" "bash scripts/fetch.sh start --lane e1 --id e1-dr1" \
+    "bash fetch.sh tick --lane e1" "env -u HERDR_GRAPH_LANE_AGENT bash x.sh" "unset HERDR_GRAPH_LANE_AGENT; bash x.sh" "HERDR_GRAPH_LANE_AGENT=0 bash x.sh" \
+    "HERDR_GRAPH_DR_INTERNAL=1 bash lane.sh note --lane e1 --text x"; do
+    out="$(ga "$c")"; rc=$?
+    check_rc "guard: a lane agent with no profile may not run: $c" 2 "$rc"
+done
+out="$(ga "bash data-rules.sh request --lane e1 --source clickup --what \"task 1\" --why \"the bug\"")"; rc=$?
+check_rc "guard: a lane agent may still ask (request)" 0 "$rc"
+out="$(ga "sed -n 1,20p scripts/fetch.sh")"; rc=$?
+check_rc "guard: reading fetch.sh is no fetch step" 0 "$rc"
+out="$(gin "bash fetch.sh tick --lane e1" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_LANE_AGENT XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1)"; rc=$?
+check_rc "guard: the orchestrator runs fetch.sh" 0 "$rc"
+# the second check behind the guard: the scripts refuse a lane agent themselves
+la() { (cd "$R_REPO" && env -u HERDR_GRAPH_VERIFY_FILE HERDR_GRAPH_LANE_AGENT=1 HERDR_GRAPH_IN_TICK=1 HOME="$R_HOME" XDG_CONFIG_HOME="$R_CFG" XDG_STATE_HOME="$R_TMP/state" \
+    PATH="$FIX/stub-herdr:$R_BIN:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_GRAPH_SESSION=dr-test bash "$PLUGIN/scripts/$@" 2>&1); }
+rlane g1
+re data-rules request --repo "$R_REPO" --lane g1 --node impl --source clickup --what "task 1: status" --why "the bug" >/dev/null 2>&1
+out="$(la data-rules.sh allow --repo "$R_REPO" --lane g1 --id g1-dr1 --words ok)"; rc=$?
+check_rc "lane agent: data-rules.sh allow exits 6" 6 "$rc"
+check "lane agent: said" "LANE AGENT" "$out"
+for s in "data-rules.sh deny --repo $R_REPO --lane g1 --id g1-dr1 --words no" "data-rules.sh allow-fetch --lane g1 --source clickup --words always" \
+    "data-rules.sh handoff --repo $R_REPO --lane g1 --id g1-dr1" "fetch.sh start --repo $R_REPO --lane g1 --id g1-dr1" "fetch.sh tick --repo $R_REPO --lane g1"; do
+    # shellcheck disable=SC2086  # the words of the call
+    out="$(la $s)"; rc=$?
+    check_rc "lane agent: ${s%% --repo*} exits 6" 6 "$rc"
+done
+out="$(la lane.sh data-request --repo "$R_REPO" --lane g1 --request '{"id":"g1-dr1","state":"allowed"}' --text x)"; rc=$?
+check_rc "lane agent: lane.sh data-request exits 6" 6 "$rc"
+check_eq "lane agent: the request is still asked" "asked" "$(rl g1 '.data_requests[0].state')"
+
+echo "-- the guard reads only the subcommand, never a word inside a value (review 1, finding 3)"
+go() { gin "$1" | env -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_LANE_AGENT XDG_CONFIG_HOME="$R_CFG" HOME="$R_HOME" bash "$PLUGIN/scripts/data-rules.sh" guard 2>&1; }
+out="$(go "bash data-rules.sh request --lane e1 --source clickup --what \"the allow list fields of task 12\" --why triage")"; rc=$?
+check_rc "subcommand: a request whose what holds allow runs" 0 "$rc"
+out="$(go "bash data-rules.sh sanitize --text --own deny")"; rc=$?
+check_rc "subcommand: sanitize --own deny runs" 0 "$rc"
+out="$(ga "bash data-rules.sh request --lane e1 --source clickup --what \"the handoff step\" --why \"deny list\"")"; rc=$?
+check_rc "subcommand: a lane agent's request with those words runs" 0 "$rc"
+out="$(go "bash /x/data-rules.sh allow --lane e1 --id e1-dr1")"; rc=$?
+check_rc "subcommand: the orchestrator's allow without words is still denied" 2 "$rc"
 unset HERDR_STUB_ON_START
