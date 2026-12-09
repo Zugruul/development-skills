@@ -31,3 +31,8 @@ export function alertsPopupLines(alerts: readonly string[], message: string, wid
   if (message) out.push([], [seg('last message', 'grey')], ...fitSegs([seg(message)], width));
   return out;
 }
+
+/** The standup note popup's lines (c on the standup screen): the note as lane.sh printed it, each line wrapped, none cut. */
+export function notePopupLines(text: string, width: number): Line[] {
+  return text.split('\n').flatMap((l) => (l === '' ? [[] as Line] : fitSegs([seg(l)], width, l.startsWith('  - ') ? 4 : 2)));
+}

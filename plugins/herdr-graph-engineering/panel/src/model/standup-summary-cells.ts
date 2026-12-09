@@ -1,0 +1,108 @@
+// The top tabs and the standup screen as terminal lines (the layout the user picked: "Day by day").
+// Line 1 of the panel: control │ standup, the active one bold with ▌. The standup screen: Still going
+// first (two lines an item: its mark, name and age; then what happens now, with its PR), then one block
+// per day, newest first (✓, the name, the PR at the right), then the legend and the buttons. A long
+// name ends with …; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
+
+import {seg, type Line, type Seg} from './lines.js';
+import {ageText, dayLabel, NEEDS_NEWER_ENGINE, statusMark, weekdayText} from './standup-summary.js';
+import type {StandupSummary} from './types.js';
+
+/** The switch key of the top tabs. */
+export const SCREEN_KEY = '`';
+
+/** Text cut to `n` columns, with … when cut. */
+function cut(text: string, n: number): string {
+  if (n <= 0) return '';
+  return text.length <= n ? text : `${text.slice(0, Math.max(0, n - 1))}…`;
+}
+
+/** The panel's first line: the two top tabs, the active one bold with ▌; then, faint, since when and the key. */
+export function topTabLine(screen: 'control' | 'standup', summary: StandupSummary | undefined, width: number): Line {
+  const tab = (name: 'control' | 'standup'): Seg => (screen === name ? {text: `▌${name}`, bold: true, screen: name} : {text: name, color: 'grey', screen: name});
+  const out: Seg[] = [tab('control'), seg('│', 'dim'), tab('standup')];
+  const used = out.reduce((n, s) => n + s.text.length, 0);
+  const since = screen === 'standup' && summary ? `  since ${weekdayText(summary.since)} · ` : '  ';
+  const rest = `${since}${SCREEN_KEY} switches`;
+  if (used + rest.length <= width) out.push(seg(rest, 'dim'));
+  return out;
+}
+
+/** A line with `right` at the right edge of `width`, after the left part cut to fit. */
+function spread(left: readonly Seg[], right: readonly Seg[], width: number): Line {
+  const rw = right.reduce((n, s) => n + s.text.length, 0);
+  const room = Math.max(0, width - rw - (rw ? 1 : 0));
+  const out: Seg[] = [];
+  let used = 0;
+  for (const s of left) {
+    if (used >= room) break;
+    const t = cut(s.text, room - used);
+    out.push({...s, text: t});
+    used += t.length;
+  }
+  if (!rw) return out;
+  return [...out, {text: ' '.repeat(Math.max(1, width - used - rw))}, ...right];
+}
+
+export interface StandupScreen {
+  readonly lines: readonly Line[];
+  /** The first line of each item (standupItems order): the cursor keeps it in view. */
+  readonly itemLines: readonly number[];
+}
+
+/** The standup screen's body at `width`, the item at `cursor` shown selected. */
+export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number): StandupScreen {
+  if (!summary) return {lines: [[seg(NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: []};
+  const wide = width >= 40;
+  const lines: Line[] = [];
+  const itemLines: number[] = [];
+  const prSeg = (pr: {n: number; url: string} | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url}] : []);
+  let i = 0;
+  lines.push([seg('Still going', 'fg', true), ...(width >= 44 ? [seg('  (started earlier, not finished)', 'dim')] : [])]);
+  if (!summary.still_going.length) lines.push([seg('  nothing', 'dim')]);
+  for (const g of summary.still_going) {
+    itemLines.push(lines.length);
+    const sel = i === cursor;
+    const mark = statusMark(g.status);
+    const blocked = g.status === 'blocked' || g.status === 'needs_you';
+    lines.push(spread([seg(' '), {text: mark, color: blocked ? 'red' : 'amber', bold: blocked}, seg(' '), {text: g.name, bold: true, inverse: sel, item: i}],
+      wide ? [seg(ageText(g.age_days), 'grey')] : [], width));
+    const now: Seg[] = [seg('   '), ...(blocked ? [{text: 'blocked: ', color: 'red', bold: true} as Seg] : []), {text: g.now, color: 'grey', item: i}];
+    lines.push(spread(now, prSeg(g.pr), width));
+    i += 1;
+  }
+  for (const d of summary.days) {
+    lines.push([]);
+    lines.push([seg(dayLabel(d.day, summary.today), 'fg', true)]);
+    for (const x of d.done) {
+      itemLines.push(lines.length);
+      lines.push(spread([seg(' '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], prSeg(x.pr), width));
+      i += 1;
+    }
+  }
+  if (!summary.days.length) {
+    lines.push([]);
+    lines.push([seg(`Nothing finished since ${weekdayText(summary.since)}`, 'dim')]);
+  }
+  return {lines, itemLines};
+}
+
+/** The standup screen's last line: the legend, then [? keys] and [c copy for Slack]. */
+export function standupFooterLine(width: number): Line {
+  const legend: Seg[] = [seg('✓', 'green', true), seg(' done  '), seg('◐', 'amber'), seg(' ongoing  '), seg('■', 'red', true), seg(' blocked')];
+  const buttons: Seg[] = [{text: '[? keys]', color: 'blue', keys: true}, seg(' '), {text: '[c copy for Slack]', color: 'blue', slack: true}];
+  const lw = legend.reduce((n, s) => n + s.text.length, 0);
+  const bw = buttons.reduce((n, s) => n + s.text.length, 0);
+  if (lw + 3 + bw <= width) return [...legend, seg('   '), ...buttons];
+  return bw <= width ? buttons : [buttons[2] as Seg];
+}
+
+/** The segment at a column of a line, or null. */
+export function segAt(line: Line | undefined, col: number): Seg | null {
+  let x = 0;
+  for (const s of line ?? []) {
+    if (col >= x && col < x + s.text.length) return s;
+    x += s.text.length;
+  }
+  return null;
+}

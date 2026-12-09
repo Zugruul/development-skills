@@ -26,6 +26,14 @@ export interface Seg {
   readonly standup?: number;
   /** A click on this toggle excludes the standup entry with this id, or includes it again (model/standup-cells.ts). */
   readonly exclude?: number;
+  /** A click shows this top tab: the control screen or the standup screen (model/standup-summary-cells.ts). */
+  readonly screen?: 'control' | 'standup';
+  /** A click on this item of the standup screen (its index in standupItems) selects it, a second one opens its lane. */
+  readonly item?: number;
+  /** A click shows the standup note to paste into Slack ([c copy for Slack]). */
+  readonly slack?: true;
+  /** A click on this footer button opens the keys popup ([? keys]). */
+  readonly keys?: true;
 }
 
 export type Line = readonly Seg[];

@@ -17,7 +17,8 @@ import {statSync, watch, type FSWatcher} from 'node:fs';
 import {readBoundedSync} from './bounded-read.js';
 import {basename, join} from 'node:path';
 import {laneKey} from '../model/derive.js';
-import type {Lane, Orchestrator, RepoFacts, ViewSnapshot} from '../model/types.js';
+import type {Lane, Orchestrator, RepoFacts, StandupSummary, ViewSnapshot} from '../model/types.js';
+import {mergeStandupSummaries, parseStandupSummary} from '../model/standup-summary.js';
 import {parseRepos, parseView} from './parse-view.js';
 import type {ViewSource} from './view-source.js';
 
@@ -36,6 +37,9 @@ export const SLIM_LAG_MS = 30_000;
 /** The repository facts beside view.json (engine.sh write_view writes it just before view.json). */
 export const REPOS_FILE = 'view-repos.json';
 const REPOS_MAX = 1024 * 1024;
+/** The standup summary beside view.json (engine.sh write_view, src/standup.sh), read when its own stamp changes. */
+export const STANDUP_FILE = 'view-standup.json';
+const STANDUP_MAX = 1024 * 1024;
 
 export const FILE_SOURCE_DEFAULTS: FileSourceOptions = {debounceMs: 20, pollMs: 1000, watch: true};
 
@@ -49,6 +53,9 @@ interface FileState {
   full: Map<string, {sig: string; lane: Lane}>;
   /** view-repos.json as last read with the view; null when it is missing or bad (an older engine). */
   repos: RepoFacts | null;
+  /** view-standup.json's stamp and its summary as last read; null when it is missing or bad (an older engine). */
+  standupStamp: string;
+  standup: StandupSummary | null;
 }
 
 /**
@@ -131,7 +138,7 @@ export class FileSource implements ViewSource {
     if (!this.opt.watch || st.watcher) return;
     try {
       st.watcher = watch(dir, (_event, name) => {
-        if (name !== null && String(name) !== 'view.json' && String(name) !== SLIM_FILE) return;
+        if (name !== null && String(name) !== 'view.json' && String(name) !== SLIM_FILE && String(name) !== STANDUP_FILE) return;
         if (this.debounce) clearTimeout(this.debounce);
         this.debounce = setTimeout(() => this.check(), this.opt.debounceMs);
       });
@@ -203,6 +210,14 @@ export class FileSource implements ViewSource {
   private reload(): boolean {
     let any = false;
     for (const [dir, st] of this.files) {
+      // the standup summary: its own stamp, one stat per poll; read only when it changed
+      const ss = stampOf(join(dir, STANDUP_FILE));
+      if (ss !== st.standupStamp) {
+        any = true;
+        st.standupStamp = ss;
+        const r = ss === 'missing' ? null : readBoundedSync(join(dir, STANDUP_FILE), STANDUP_MAX);
+        st.standup = r && r.ok && !r.cut ? parseStandupSummary(r.text, rootOf(st.lanes, '')) : null;
+      }
       const {path, stamp, mtimeMs} = pick(dir);
       if (stamp === st.stamp) continue;
       any = true;
@@ -249,6 +264,7 @@ export class FileSource implements ViewSource {
       now: new Date().toISOString(),
       problems: states.map((s) => s.problem).filter(Boolean),
       ...mergeRepos(states.map((s) => s.repos)),
+      ...((st) => (st ? {standup: st} : {}))(mergeStandupSummaries(states.map((s) => s.standup && s.standup.roots[0] === '' && s.lanes.length ? withRoot(s.standup, rootOf(s.lanes, '')) : s.standup))),
     };
   }
 }
@@ -267,7 +283,7 @@ function mergeRepos(all: readonly (RepoFacts | null)[]): {repos?: RepoFacts} {
 }
 
 function newState(): FileState {
-  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map(), repos: null};
+  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map(), repos: null, standupStamp: '', standup: null};
 }
 
 /** The file to read in a lane folder: view-panel.json when it is there and current, else view.json; its stamp. */
@@ -285,4 +301,24 @@ function pick(dir: string): {path: string; stamp: string; mtimeMs: number} {
   const slim = at(SLIM_FILE);
   if (slim && (!full || slim.mtimeMs + SLIM_LAG_MS >= full.mtimeMs)) return slim;
   return full ?? {path: join(dir, 'view.json'), stamp: 'missing', mtimeMs: 0};
+}
+
+/** A file's change stamp, or "missing". */
+function stampOf(path: string): string {
+  try {
+    const s = statSync(path);
+    return `${s.mtimeMs}:${s.size}:${s.ino}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+/** The repository of a lane folder: its lanes' root (every lane of a folder has the same one), else the fallback. */
+function rootOf(lanes: readonly Lane[], fallback: string): string {
+  return lanes.find((l) => l.root)?.root ?? fallback;
+}
+
+/** A summary read before its folder's lanes were known, given their root. */
+function withRoot(s: StandupSummary, root: string): StandupSummary {
+  return {...s, roots: [root], still_going: s.still_going.map((g) => ({...g, root})), days: s.days.map((d) => ({...d, done: d.done.map((x) => ({...x, root}))}))};
 }

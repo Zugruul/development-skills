@@ -38,6 +38,7 @@ import {linkHint} from '../model/lines.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {StandupView, TopTabs} from './StandupView.js';
 import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, theme} from './theme.js';
@@ -238,8 +239,11 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   return (
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
+      <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
-      <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />
+      {state.screen === 'standup'
+        ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} />
+        : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
       <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
