@@ -209,6 +209,23 @@ check "a changed lane file is built again" "Renamed change for the summary" "$(c
 check "an unchanged lane file's part comes from the cache" "CACHED PART KEPT" "$(cat "$SS_DIR/view-standup.json")"
 check_rc "a CLOSED lane file older than the period is not read" 1 "$(grep -q "oldclosed" "$SS_DIR/view-standup.lanes"; echo $?)"
 
+echo "== view-standup.lanes: each stamp belongs to its own file (review round 2) =="
+SSI="$SS_TMP/ids"
+mkdir -p "$SSI/closed"
+printf 'a\n' >"$SSI/a.yaml"; printf 'c\n' >"$SSI/closed/c.yaml"; printf 'd\n' >"$SSI/closed/d.yaml"
+# ssids: standup_summary_ids over a list with a file that moved away between the listing and the stat
+ssids() { ( . "$PLUGIN/scripts/src/standup.sh"
+    standup_summary_files() { printf 'open\t%s\n' "$SSI/a.yaml" "$SSI/gone.yaml"; printf 'closed\t%s\n' "$SSI/closed/c.yaml" "$SSI/closed/d.yaml"; }
+    standup_summary_ids "$SSI" 2>&1 ); }
+out="$(ssids)"
+check_eq "a vanished file is left out; every other file keeps its own place (open or closed)" \
+    "open $SSI/a.yaml|closed $SSI/closed/c.yaml|closed $SSI/closed/d.yaml" \
+    "$(printf '%s\n' "$out" | awk '{ w = $1; $1 = ""; $2 = ""; sub(/^  /, ""); print w " " $0 }' | paste -sd '|' -)"
+id1="$(ssids | grep '/a.yaml$')"
+# the same size in the same second, written as lane.sh writes (a new file moved over the old one)
+printf 'b\n' >"$SSI/a.new" && mv "$SSI/a.new" "$SSI/a.yaml"
+check_rc "a rewrite of the same size in the same second gives a new stamp" 1 "$([ "$(ssids | grep '/a.yaml$')" = "$id1" ]; echo $?)"
+
 stop_loops 2>/dev/null || true
 
 rm -rf "${SS_TMP:?}"
