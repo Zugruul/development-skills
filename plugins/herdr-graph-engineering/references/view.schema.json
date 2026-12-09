@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "herdr-graph-engineering/references/view.schema.json",
   "title": "The view contract of herdr-graph-engineering, view_version 1",
-  "description": "The files the engine writes for a front end: view.json, view-panel.json, view-repos.json and the stream files of the data pane. references/view-contract.md is the text of the contract. Each object may hold more fields than are named here: a reader ignores a field it does not know. tests/view-schema.jq checks a file against one definition with jq alone.",
+  "description": "The files the engine writes for a front end: view.json, view-panel.json, view-repos.json, the per-lane view files (view.d) and the stream files of the data pane. references/view-contract.md is the text of the contract. Each object may hold more fields than are named here: a reader ignores a field it does not know. tests/view-schema.jq checks a file against one definition with jq alone.",
   "$defs": {
     "view": {
       "description": "<lane dir>/view.json: one entry per lane of the folder, open and closed. Writer: engine.sh write_view (src/view.sh view_build, view_cache_assemble).",
@@ -13,6 +13,31 @@
       "description": "<lane dir>/view-panel.json: the same lanes as view.json; a CLOSED lane only as its summary (slim: true). Writer: engine.sh write_view (src/view.sh view_slim).",
       "type": "array",
       "items": {"anyOf": [{"$ref": "#/$defs/laneSlim"}, {"$ref": "#/$defs/lane"}, {"$ref": "#/$defs/laneNotMigrated"}]}
+    },
+    "viewIndex": {
+      "description": "<lane dir>/view.d/index.json: one item per lane of view.json, in its order; each names the file in view.d that holds the lane's view.json entry. Writer: engine.sh write_view (src/view.sh view_d_write), after the lane files and only when it changed; then view.seq.",
+      "type": "object",
+      "required": ["view_version", "seq", "lanes"],
+      "properties": {
+        "view_version": {"const": 1},
+        "seq": {"description": "The number that this write put in view.seq.", "type": "number"},
+        "lanes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "lane", "lane_file", "root", "section", "hash", "size"],
+            "properties": {
+              "file": {"description": "The file name in view.d: the lane name, each character outside A-Z a-z 0-9 . _ - made _; a name already taken (case ignored, index too) gets ~2, ~3, ... in view.json order.", "type": "string"},
+              "lane": {"type": ["string", "null"]},
+              "lane_file": {"type": ["string", "null"]},
+              "root": {"type": ["string", "null"]},
+              "section": {"type": ["string", "null"]},
+              "hash": {"description": "The cksum of the file: it changes when the entry changes.", "type": "string"},
+              "size": {"description": "The bytes of the file.", "type": "number"}
+            }
+          }
+        }
+      }
     },
     "viewRepos": {
       "description": "<lane dir>/view-repos.json: the live orchestrators and the closed-keep of each repository, also of a repository with no lane file. Writer: engine.sh write_view, before view.json.",
