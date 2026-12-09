@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.111.2 — 2026-12-08
+
+- fix(herdr-graph-engineering, monitors-extended): panel truth findings F3-F6 (#867) (`33cd8eef`)
+
 ### v0.111.1 — 2026-12-08
 
 - fix(herdr-graph-engineering): the data rules answer none may come from a chat question (#886) (`3a388c28`)
@@ -1134,8 +1138,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
-### Unreleased — 2026-12-08
+### v0.9.2 — 2026-12-08
 
+- fix(herdr-graph-engineering, monitors-extended): panel truth findings F3-F6 (#867) (`33cd8eef`)
 - fix(herdr-graph-engineering): the test suite runs on macOS with bash 3.2, jq 1.7 and BSD tools (#884) (`e16f128c`)
 
 ### v0.9.1 — 2026-12-08

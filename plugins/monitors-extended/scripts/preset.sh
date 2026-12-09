@@ -386,6 +386,23 @@ render)
         case "$iv" in *s) s=$n ;; *m) s=$((n * 60)) ;; *h) s=$((n * 3600)) ;; *d) s=$((n * 86400)) ;; esac
         der="$(jq -c --arg ws "$((s + 60))" --arg wm "$(((s + 60 + 59) / 60))" '. + {window_s: $ws, window_m: $wm}' <<<"$der")"
     fi
+    # {panel_views}: the view.json of every repository the graph panel shows, single-quoted: this one
+    # and each primary checkout of herdr-graph-engineering's repository registry ({panel_registry},
+    # one per line), those with a view at render time; a gone path or one with no view is left out
+    reg="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/repos"
+    views="" seen_v=$'\n'
+    while IFS= read -r r; do
+        [ -n "$r" ] && [ -d "$r" ] || continue
+        g="$(cd "$r" 2>/dev/null && cd -P "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)" || continue
+        f="$g/herdr-graph/view.json"
+        [ -f "$f" ] && [ -z "$(unsafe "$f")" ] || continue
+        case "$f" in *'"'* | *\\*) continue ;; esac
+        case "$seen_v" in *$'\n'"$f"$'\n'*) continue ;; esac
+        seen_v="$seen_v$f"$'\n' views="${views:+$views }'$f'"
+    done < <(printf '%s\n' "$primary"; cat "$reg" 2>/dev/null)
+    [ -n "$views" ] || views="'$gcd/herdr-graph/view.json'"
+    [ -z "$(unsafe "$reg")" ] || reg=""
+    der="$(jq -c --arg v "$views" --arg r "$reg" '. + {panel_views: $v, panel_registry: $r}' <<<"$der")"
 
     # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
     tool_path="${HERDR_PRESET_TOOL_PATH-$PATH}"

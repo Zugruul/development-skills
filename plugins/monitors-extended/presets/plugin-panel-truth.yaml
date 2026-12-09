@@ -20,6 +20,15 @@ probes:
   - name: view-groups
     read: "cmd: jq -r '[.[].state] | group_by(.) | map(\"\\(.[0]) \\(length)\") | .[]' '{gcd}/herdr-graph/view.json'"
     stage: view
+  # the panel shows every repository herdr-graph-engineering finds, so its CLOSED (N) is the sum over
+  # each one's view: {panel_views} holds this repository's and each registered one's, found at render
+  - name: view-closed-all
+    read: "cmd: jq -rs '[.[][] | select(.section == \"closed\")] | length' {panel_views} | head -n 1"
+    stage: view
+  # the registry, read at each check: a repository registered after the start is not in view-closed-all
+  - name: panel-repos
+    read: "cmd: cat '{panel_registry}' | head -n 20"
+    stage: view
   # open lanes only, as herdr-graph-engineering counts them: status open (a done or closed lane is not)
   - name: view-lanes
     read: "cmd: jq -r '.[] | select((.status // \"open\") == \"open\") | \"\\(.lane) \\(.state) stuck=\\(.stuck // \"\") \\((.attention // []) | join(\"; \"))\"' '{gcd}/herdr-graph/view.json' | head -n 20 | cut -c1-300"
@@ -44,9 +53,10 @@ checks: |
   - From the screen file: the "view HH:MM · facts Nm" text; each group header with its count; each lane row with its group; blank rows below the content and a first row that is no top header.
   - view-lanes: the open lanes (status open), with state, stuck mark and attention. Find each one in the screen file. When view-lanes prints 20 lines there may be more: read the rest with the same jq read and | tail -n +21 | head -n 20 as an ad-hoc probe.
   - view-nodes: each open lane's node chain with statuses. view-prs: each open lane's pull requests with number and state. view-monitors: each open monitor lane's open finding count.
-  - view-groups: the lane count in each state, for the group headers.
+  - view-groups: the lane count in each state of this repository, for the group headers of its open lanes.
+  - view-closed-all: the CLOSED lanes of every repository the panel shows (this one and each one of the registry, panel-repos). The panel's CLOSED (N) is that sum, never this repository's closed count alone; CLOSED rows of other repositories are expected. When panel-repos names a repository with lanes whose view.json view-closed-all does not read (registered after the start), count it with an ad-hoc probe of the same jq read on that file.
   - view-age: the view age in s (null when there is no view yet); older than {view_max_min} min while the engine ticks is a finding.
-  Compare: every open lane appears once and in the right group; group counts and the header strip (view-groups); the NEEDS YOU count and items (attention of view-lanes); node chain and statuses (view-nodes); pull request number and state (view-prs); the MONITORING finding counts (view-monitors); the view and facts age (the screen file, view-age).
+  Compare: every open lane appears once and in the right group; group counts and the header strip (view-groups); the CLOSED count (view-closed-all, the sum over every repository); the NEEDS YOU count and items (attention of view-lanes); node chain and statuses (view-nodes); pull request number and state (view-prs); the MONITORING finding counts (view-monitors); the view and facts age (the screen file, view-age).
   Never run bash status.sh: the guard refuses it.
 findings: |
   One finding for each mismatch; group repeats.
@@ -55,6 +65,7 @@ findings: |
   - A stale facts mark on the panel while view-groups shows only closed lanes behind it (tier safe).
   - The panel scrolled past its top with blank rows below (tier safe).
   - MONITORING finding counts on the panel that disagree with view-monitors (tier safe).
+  - A CLOSED (N) on the panel that differs from view-closed-all, the sum over every repository the panel shows (tier safe).
   - A pull request line with an empty number or state, by view-prs (tier safe).
   - A view older than {view_max_min} min while the engine ticks (tier safe).
 streams:

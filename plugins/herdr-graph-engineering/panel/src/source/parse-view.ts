@@ -103,15 +103,20 @@ function toStart(raw: unknown): StartWhen | null {
   return {after: str(raw['after']), text: str(raw['text']), brief: str(raw['brief']), error: str(raw['error'])};
 }
 
-/** A monitor lane's row facts (src/view.sh monitor), or undefined when the view has none. */
+/**
+ * A monitor lane's row facts (src/view.sh monitor), or undefined when the view has none. Without
+ * the row facts (findings_open, last_check), the status summary of its status file (open_findings,
+ * updated: the time of its last probe run) stands in, so the row never shows 0 and "-" over a known count.
+ */
 function toMonitor(raw: unknown): MonitorFacts | undefined {
   if (!isObject(raw)) return undefined;
   const u = isObject(raw['until']) ? raw['until'] : {};
   const n = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : null);
+  const t = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
   return {
     targets: str(raw['targets']),
-    last_check: typeof raw['last_check'] === 'string' ? raw['last_check'] : null,
-    findings_open: n(raw['findings_open']) ?? 0,
+    last_check: t(raw['last_check']) ?? t(raw['updated']),
+    findings_open: n(raw['findings_open']) ?? n(raw['open_findings']) ?? 0,
     stopped: raw['stopped'] === true,
     until: {text: str(u['text']), ends_at: typeof u['ends_at'] === 'string' ? u['ends_at'] : null, left_s: n(u['left_s'])},
     ...((s) => (s !== null && s > 0 ? {streams: s} : {}))(n(raw['streams'])),
