@@ -78,6 +78,7 @@ STANDUP_JQ='
         | (if $pr != null then " (PR #\($pr.number // "?"))" else "" end) as $prn
         | su_own_prs as $own
         | [$own[] | select((.state // "") == "MERGED")] as $merged
+        | ($merged[0].url // null) as $m0
         | if ((.pattern // "") | IN("monitor", "ingest")) or $s == "monitoring" then {add: [], review: null}
           else
             # started: a node of the lane ran (work started, no PR yet); then one per own pull request, at
@@ -89,12 +90,15 @@ STANDUP_JQ='
                  | {key: "started:\($p.url)", also: (if $i == 0 then ["started"] else [] end), type: "started", text: ($l | su_started_text($p)), ref: $p.url}
                    + (if ($p.createdAt // "") != "" then {at: $p.createdAt} else {} end)) else empty end),
               # done: one per merged own pull request, at its mergedAt (the old key done counts for the
-              # first); a lane that moved to merged with no merged own PR seen yet: done
-              ($own | to_entries[] | .key as $i | .value as $p | select(($p.state // "") == "MERGED")
-                 | {key: "done:\($p.url)", also: (if $i == 0 then ["done"] else [] end), type: "done", text: "PR #\($p.number // "?") merged", ref: $p.url}
+              # first merged one, whatever its place); a lane that moved to merged with no merged own PR
+              # seen yet: done under the key of the current PR, so its later MERGED read is the same event
+              ($merged[] | . as $p
+                 | {key: "done:\($p.url)", also: (if $p.url == $m0 then ["done"] else [] end), type: "done", text: "PR #\($p.number // "?") merged", ref: $p.url}
                    + (if ($p.mergedAt // "") != "" then {at: $p.mergedAt} else {} end)),
-              (if $s == "merged" and ($merged | length) == 0 then {key: "done", also: [$own[] | "done:\(.url)"], type: "done", text: (if $pr != null then "PR #\($pr.number // "?") merged" else "change merged" end)}
-                   + (if $pr != null then {ref: $pr.url} else {} end) else empty end),
+              (if $s == "merged" and ($merged | length) == 0 then
+                   (if $pr != null then {key: "done:\($pr.url)", also: (["done"] + [$own[] | "done:\(.url)"]), text: "PR #\($pr.number // "?") merged", ref: $pr.url}
+                    else {key: "done", also: [$own[] | "done:\(.url)"], text: "change merged"} end) + {type: "done"}
+               else empty end),
               ((.nodes // {}) | to_entries[] | select(.value.status == "blocked") | .key as $n
                  | ([($l.questions // [])[] | select(.answer == null and .node == $n)] | last) as $q
                  | {key: "blocker:\($n):\($q.id // "-")", type: "blocker", node: $n,
@@ -126,7 +130,9 @@ STANDUP_JQ='
         | (if $pr != null then " (PR #\($pr.number // "?"))" else "" end) as $prn
         # the first own pull request: the started and done of the lane (a later one has its own, below)
         | (su_own_prs[0] // $pr) as $p0
-        | (if $p0 != null then (($cache.prs // {})[$p0.url] // {}) else {} end) as $cp0
+        # the merged one: the first own pull request that merged (a closed unmerged one never is)
+        | (([su_own_prs[] | select((.state // "") == "MERGED")][0]) // (if $pr != null and ($pr.state // "") == "MERGED" then $pr else null end)) as $pm
+        | (if $pm != null then (($cache.prs // {})[$pm.url] // {}) else {} end) as $cpm
         | [(.history // [])[] | strings | capture("^(?<at>[0-9]{4}-[^ ]+) (?<t>.*)$")?] as $h
         # started: when the lane left the queue, else when it was made (a lane never queued starts then);
         # never while it is still queued
@@ -142,7 +148,7 @@ STANDUP_JQ='
               else . end)
            | .ps + (if .open != null then [{s: .open, e: null}] else [] end)) as $periods
         | ([$h[] | select((.t | test("^post merged ")) or (.t | test("^state [a-z]+ -> merged(:|$)")))][0].at
-           // (if $p0 != null and $p0.state == "MERGED" then (($p0.mergedAt // "" | su_nz) // $cp0.mergedAt // null) else null end)) as $merged
+           // (if $pm != null then (($pm.mergedAt // "" | su_nz) // $cpm.mergedAt // null) else null end)) as $merged
         | su_red as $red
         | ([(.questions // [])[] | select((.node // "") != "" and (.kind // "") != "close")]) as $nq
         | [ (if $born != null then
@@ -153,14 +159,14 @@ STANDUP_JQ='
             (su_own_prs[1:][] | . as $p | (($cache.prs // {})[$p.url] // {}) as $cq
                | ((if ($p.createdAt // $cq.createdAt // "") != "" then {key: "started:\($p.url)", type: "started", at: ($p.createdAt // $cq.createdAt),
                       text: ($l | su_started_text($p)), ref: $p.url} else empty end),
-                  (if ($p.state // "") == "MERGED" and ($p.mergedAt // $cq.mergedAt // "") != "" then {key: "done:\($p.url)", type: "done",
+                  (if ($p.state // "") == "MERGED" and $p.url != ($pm.url // null) and ($p.mergedAt // $cq.mergedAt // "") != "" then {key: "done:\($p.url)", type: "done",
                       at: ($p.mergedAt // $cq.mergedAt), text: "PR #\($p.number // "?") merged", ref: $p.url} else empty end))),
             ($periods[] | . as $p
                | select(any($have[]; .type == "in_review" and (.at // "") >= $p.s and ($p.e == null or (.at // "") < $p.e)) | not)
                | {key: "in_review@\($p.s)", type: "in_review", at: $p.s, text: "in review: waiting on CI or human review\($prn)", open: ($p.e == null)}
                  + (if $pr != null then {ref: $pr.url} else {} end)),
-            (if $merged != null and $merged != "" then {key: "done", also: [su_own_prs[0:1][] | "done:\(.url)"], type: "done", at: $merged,
-                 text: (if $p0 != null then "PR #\($p0.number // "?") merged" else "change merged" end)} + (if $p0 != null then {ref: $p0.url} else {} end)
+            (if $merged != null and $merged != "" then {key: "done", also: [$pm // empty | "done:\(.url)"], type: "done", at: $merged,
+                 text: (if $pm != null then "PR #\($pm.number // "?") merged" else "change merged" end)} + (if $pm != null then {ref: $pm.url} else {} end)
              else empty end),
             ($nq[] | {key: "blocker:\(.node):\(.id)", type: "blocker", node: .node, at: (.at // null),
                  text: "blocked: \((.title // .text // "waits for an answer") | split("\n")[0])"}),
@@ -200,7 +206,8 @@ STANDUP_JQ='
         | (($bt | length) > 0 and ((($newest // {}).type == "blocker") or any((.nodes // {})[]; .status == "blocked") or (.paused.until // "") != "")) as $blocked
         | ([$es[] | select(.type == "in_review")] | last) as $rev
         | {key: ($ticket // ($pr.url // null) // .lane), ticket: $ticket, name: $name,
-           prs: [su_own_prs[] | {n: (.number // "?"), url}],
+           prs: ([su_own_prs[] | select((.state // "") | ascii_upcase != "CLOSED")] | if length > 0 then . else [$l | su_own_prs[-1:][]] end
+                 | map({n: (.number // "?"), url})),
            done: any($es[]; .type == "done"),
            next: ($ticket == null and $pr == null),
            show: (($es | length) > 0 or $now != ""),
@@ -351,10 +358,17 @@ STANDUP_JQ='
     # of view-standup.json: since (the day of the oldest started change, at most $days back), today (the
     # local day of $now), still_going (newest start first) and days (newest first, each with its done
     # lines, newest first). A monitor or ingest lane never counts
-    def su_summary($now; $off; $days):
+    # su_sum_part: the part of one lane record in the summary (null: it adds nothing). It reads only the lane
+    # (and its _where), never the time, so the engine keeps it per lane file (view-standup.lanes)
+    def su_sum_part:
+        if (((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring") then null
+        else (su_sum_lane | if .has then . else null end) end;
+    def su_summary($now; $off; $days): map(su_sum_part) | su_summary_parts($now; $off; $days);
+    # su_summary_parts: the summary from the lane parts (su_sum_part; a null is left out)
+    def su_summary_parts($now; $off; $days):
         (($now | su_epoch) + $off | strftime("%Y-%m-%d")) as $today
         | ($today | su_day_epoch) as $t0
-        | [.[] | select((((.pattern // "") | IN("monitor", "ingest")) | not) and (.state // "") != "monitoring") | su_sum_lane | select(.has)] as $ls
+        | [.[] | select(. != null)] as $ls
         | ([$ls[].started_ats[] | su_day($off) // empty] | min) as $first
         | (($t0 - $days * 86400) | strftime("%Y-%m-%d")) as $floor
         | (if $first == null then $today elif $first < $floor then $floor else $first end) as $since
@@ -407,23 +421,59 @@ standup_utc_offset() {
 # "open|closed|cleared<TAB>path". Open and CLOSED lanes, and the cleared ones changed within
 # STANDUP_SUMMARY_DAYS + 1 days (lane.sh clear keeps the file; an older one has nothing to show)
 standup_summary_files() {
-    local d="$1" f
+    local d="$1" f w
     for f in "$d"/*.yaml; do [ -f "$f" ] && printf 'open\t%s\n' "$f"; done
-    for f in "$d"/closed/*.yaml; do [ -f "$f" ] && printf 'closed\t%s\n' "$f"; done
-    [ ! -d "$d/closed/cleared" ] || find "$d/closed/cleared" -maxdepth 1 -name '*.yaml' -mtime "-$((STANDUP_SUMMARY_DAYS + 1))" 2>/dev/null |
-        while IFS= read -r f; do printf 'cleared\t%s\n' "$f"; done
+    # a CLOSED or cleared lane file not changed within the period (and a day) adds nothing: it is
+    # finished and its done entries are older than the period. (A change that shares a ticket with
+    # such an old lane counts its age from its own lanes only.)
+    for w in closed cleared; do
+        f="$d/closed"; [ "$w" = closed ] || f="$d/closed/cleared"
+        [ ! -d "$f" ] || find "$f" -maxdepth 1 -name '*.yaml' -mtime "-$((STANDUP_SUMMARY_DAYS + 1))" 2>/dev/null | LC_ALL=C sort |
+            while IFS= read -r f; do printf '%s\t%s\n' "$w" "$f"; done
+    done
     return 0
+}
+
+# standup_summary_ids DIR: one line per lane file the summary reads, "WHERE STAMP PATH" (STAMP: the
+# file's mtime and size), in the order of standup_summary_files
+standup_summary_ids() {
+    local list
+    list="$(standup_summary_files "$1")"
+    [ -n "$list" ] || return 0
+    paste -d ' ' <(printf '%s\n' "$list" | cut -f1) <(printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' |
+        { xargs -0 stat -c '%Y.%s %n' 2>/dev/null || { printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' | xargs -0 stat -f '%m.%z %N'; }; })
 }
 
 # standup_summary DIR NOW: the object of view-standup.json (su_summary) for the lane folder DIR at the
 # time NOW (RFC 3339 UTC), local days by the UTC offset of now. One jq over every lane file
+# With CACHE (the engine's view-standup.lanes), only the lane files whose stamp changed are read: the
+# cache holds each file's part (su_sum_part) as "WHERE STAMP PATH<TAB>PART", after a first line with the
+# version of the jq program; a part of another version is built again. Without CACHE every file is read
+# and nothing is written (lane.sh standup summary).
 standup_summary() {
-    local d="$1" t="$2" w f j
-    standup_summary_files "$d" | while IFS=$'\t' read -r w f; do
-        j="$(read_json "$f" 2>/dev/null)" || continue
-        case "$j" in "{"*) printf '{"w":"%s","j":%s}\n' "$w" "$j" ;; esac
-    done | jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$STANDUP_SUMMARY_DAYS" \
-        "$STANDUP_JQ"' map(select(.j | type == "object") | .j + {_where: .w}) | su_summary($now; $off; $days)'
+    local d="$1" t="$2" c="${3:-}" ids ver have="" keep built id rest f j tmp
+    ids="$(standup_summary_ids "$d")"
+    ver="v$(printf '%s' "$STANDUP_JQ" | cksum | cut -d ' ' -f1)"
+    if [ -n "$c" ] && [ -f "$c" ] && [ "$(head -n 1 "$c" 2>/dev/null)" = "$ver" ]; then have="$(tail -n +2 "$c")"; fi
+    # the parts of unchanged files, then the files to read
+    keep="$(awk -F '\t' 'NR == FNR { if (NF > 1) c[$1] = $0; next } ($0 in c) { print c[$0] }' <(printf '%s\n' "$have") <(printf '%s\n' "$ids"))"
+    built="$(awk -F '\t' 'NR == FNR { if (NF > 1) c[$1] = 1; next } $0 != "" && !($0 in c)' <(printf '%s\n' "$have") <(printf '%s\n' "$ids") |
+        while IFS= read -r id; do
+            rest="${id#* }"; f="${rest#* }"
+            j="$(read_json "$f" 2>/dev/null)" || continue
+            # through a pipe, not an argument: a lane file can pass the size limit of one argument
+            case "$j" in "{"*) j="$(printf '%s\n' "$j" | jq -c '.' 2>/dev/null)" && printf '%s\t%s\n' "$id" "$j" ;; esac
+        done | jq -rR "$STANDUP_JQ"' capture("^(?<id>(?<w>[a-z]+) [^\t]*)\t(?<j>.*)$") | (.j | fromjson) as $j
+            | select($j | type == "object") | "\(.id)\t\($j + {_where: .w} | su_sum_part | tojson)"')"
+    if [ -n "$c" ]; then
+        tmp="$(mktemp "$c.XXXXXX")" || tmp=""
+        if [ -n "$tmp" ]; then
+            if { printf '%s\n' "$ver"; [ -z "$keep" ] || printf '%s\n' "$keep"; [ -z "$built" ] || printf '%s\n' "$built"; } >"$tmp"; then mv "$tmp" "$c"; else rm -f "$tmp"; fi
+        fi
+    fi
+    { [ -z "$keep" ] || printf '%s\n' "$keep"; [ -z "$built" ] || printf '%s\n' "$built"; } | cut -f2- |
+        jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$STANDUP_SUMMARY_DAYS" \
+            "$STANDUP_JQ"' su_summary_parts($now; $off; $days)'
 }
 
 # standup_view_write DIR: view-standup.json beside view.json (the object of su_summary), written only
@@ -436,7 +486,7 @@ standup_view_write() {
 $(printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 stat -c '%Y.%s %n' 2>/dev/null ||
         printf '%s\n' "$files" | tr '\n' '\0' | xargs -0 stat -f '%m.%z %N' 2>/dev/null)"
     if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
-    out="$(standup_summary "$d" "$(now)")" && [ -n "$out" ] || return 0
+    out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes")" && [ -n "$out" ] || return 0
     if [ "$(cat "$d/view-standup.json" 2>/dev/null)" != "$out" ]; then
         tmp="$(mktemp "$d/view-standup.json.XXXXXX")" || return 0
         if printf '%s\n' "$out" >"$tmp"; then mv "$tmp" "$d/view-standup.json"; else rm -f "$tmp"; fi

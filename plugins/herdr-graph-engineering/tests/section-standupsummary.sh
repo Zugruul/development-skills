@@ -200,8 +200,11 @@ sed -i.bak '/\/tka\.yaml/!{/"has":true/{s/"name":"[^"]*"/"name":"CACHED PART KEP
 ss standup title --lane tka --text "Renamed change for the summary" >/dev/null
 # a CLOSED lane file older than the period (14 days and one) is never read
 ssnew oldclosed closed '{"state":"closed","facts":{"pr":{"number":77,"url":"https://github.com/o/r/pull/77","state":"MERGED","mergedAt":"2026-11-01T10:00:00Z"}}}'
+# a first tick records its standup entries (a write); then it stays as it is, 20 days old
+sstick
 touch -t "$(date -d '20 days ago' +%Y%m%d%H%M 2>/dev/null || date -v-20d +%Y%m%d%H%M)" "$SS_DIR/closed/oldclosed.yaml"
 sstick
+check_rc "the old CLOSED lane file stays 20 days old through the tick" 0 "$(find "$SS_DIR/closed" -name oldclosed.yaml -mtime +15 | grep -q . ; echo $?)"
 check "a changed lane file is built again" "Renamed change for the summary" "$(cat "$SS_DIR/view-standup.json")"
 check "an unchanged lane file's part comes from the cache" "CACHED PART KEPT" "$(cat "$SS_DIR/view-standup.json")"
 check_rc "a CLOSED lane file older than the period is not read" 1 "$(grep -q "oldclosed" "$SS_DIR/view-standup.lanes"; echo $?)"
