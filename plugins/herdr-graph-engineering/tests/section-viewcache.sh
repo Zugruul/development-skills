@@ -133,6 +133,34 @@ echo "== viewcache: the tick's skip check =="
 # skip_init: a new cache file written after the stamp is the tick's own output, not a change
 check_eq "skip_init: a new closed-lane cache alone is no change" "1" \
     "$( (cd "$VR" && XDG_STATE_HOME="$VC_TMP/state" XDG_CONFIG_HOME="$VC_TMP/config" bash -c 'source "$1"; skip_init "$2"; sleep 1; touch "$2/view-closed.json" "$2/view-closed-slim.json" "$2/view-closed.idx"; skip_init "$2"; printf %s "$SKIP_SAME"' _ "$SC/src/tickskip.sh" "$VD") 2>&1)"
+# vc_same PATH...: SKIP_SAME after these files (relative to the git common dir, or state:/ for the
+# state folder) are written between two skip_init. The real ticks never skipped (0 of 3,733 lane
+# steps): each tick or its helpers wrote one of these files, so the next tick always saw a change.
+vc_same() {
+    (cd "$VR" && XDG_STATE_HOME="$VC_TMP/state" XDG_CONFIG_HOME="$VC_TMP/config" bash -c '
+        source "$1"; d="$2" st="$3"; shift 3
+        mkdir -p "$st/herdr-graph"; skip_init "$d"; sleep 1
+        for p in "$@"; do
+            case "$p" in state:/*) f="$st/herdr-graph/${p#state:/}" ;; *) f="${d%/*}/$p" ;; esac
+            mkdir -p "${f%/*}" && echo x >>"$f"
+        done
+        skip_init "$d"; printf %s "$SKIP_SAME"' _ "$SC/src/tickskip.sh" "$VD" "$VC_TMP/state" "$@") 2>&1
+}
+check_eq "skip_init: the standup view the tick writes (view-standup.*) is no change" "1" \
+    "$(vc_same herdr-graph/view-standup.json herdr-graph/view-standup.key herdr-graph/view-standup.lanes)"
+check_eq "skip_init: the agent reads drift.sh writes (live.json, busy.json; the view holds them) are no change" "1" \
+    "$(vc_same herdr-graph/live.json herdr-graph/busy.json)"
+check_eq "skip_init: a monitor's data streams (feeders write them all the time) are no change" "1" \
+    "$(vc_same herdr-graph/streams/lanes/m/s/load/active.jsonl herdr-graph/streams/lanes/m/counts.json)"
+check_eq "skip_init: the hooks' pane index (rewritten by every event tick) is no change" "1" \
+    "$(vc_same state:/panes/w1_p1.lane)"
+check_eq "skip_init: git's reflogs and ORIG_HEAD/FETCH_HEAD are no change" "1" \
+    "$(vc_same logs/HEAD logs/refs/heads/x worktrees/w/logs/HEAD worktrees/w/ORIG_HEAD FETCH_HEAD ORIG_HEAD)"
+check_eq "skip_init: a branch is still a change" "0" "$(vc_same refs/heads/x)"
+check_eq "skip_init: a branch named logs/... is still a change" "0" "$(vc_same refs/heads/logs/x)"
+check_eq "skip_init: a checkout's HEAD is still a change" "0" "$(vc_same worktrees/w/HEAD)"
+check_eq "skip_init: a session file is still a change" "0" "$(vc_same state:/sessions/graph.yaml)"
+check_eq "skip_init: a claim is still a change" "0" "$(vc_same herdr-graph/claims/l/impl.json)"
 
 echo "== viewcache: folder maps past the 128 KiB argument limit =="
 # a folder's claims map past 128 KiB (one argument's limit) stopped jq from starting: view.json was []
