@@ -32,6 +32,8 @@ export interface Seg {
   readonly item?: number;
   /** A click shows the standup note to paste into Slack ([c copy for Slack]). */
   readonly slack?: true;
+  /** A click shows the standup archive (the archive line of the standup screen; lane.sh standup archive). */
+  readonly archive?: true;
   /** A click on this footer button opens the keys popup ([? keys]). */
   readonly keys?: true;
 }

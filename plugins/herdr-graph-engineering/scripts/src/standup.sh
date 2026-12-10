@@ -46,8 +46,9 @@ STANDUP_JQ='
     def su_label: {started: "Started", main: "Approach", scope: "Scope", review: "Review", blocker: "Blocked",
         in_review: "In review", done: "Done"}[.] // .;
     # append entries (each {type, text, by, node?, reviewer?, ref?}) with the next ids, at $now
+    # (an id is never used twice: the archived entries count too, standup.archived.top)
     def su_append($es; $now): .standup = ((.standup // {}) as $st
-        | ([($st.entries // [])[].id] | max // 0) as $top
+        | ([($st.entries // [])[].id] + [($st.archived.top // 0)] | max // 0) as $top
         | $st + {entries: (($st.entries // []) + [$es | to_entries[] | {id: ($top + .key + 1), at: $now} + .value])});
     # su_short: an engine-written text as one short human line: no brief pointer, no absolute path (a
     # GitHub pull request URL becomes "PR #N"), its first line and first sentence, at most 100 characters
@@ -395,7 +396,69 @@ STANDUP_JQ='
         (if (.still_going | length) == 0 then " nothing" else
             (.still_going[] | " \(.status | su_glyph) \(.name)  \(.age_days | su_age)",
                 "   \(if (.status | IN("blocked", "needs_you")) then "blocked: " else "" end)\(.now)\(if .pr then "  #\(.pr.n)" else "" end)") end),
-        (.today as $t | .days[] | "", (.day | su_dlabel($t)), (.done[] | " ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)"));
+        (.today as $t | .days[] | "", (.day | su_dlabel($t)), (.done[] | " ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)")),
+        (.archive // null | select(. != null and ((.entries // 0) + (.days // 0)) > 0)
+            | "", "Archive: \(.entries) update\(if .entries == 1 then "" else "s" end), \(.days) day\(if .days == 1 then "" else "s" end)\(if .through then " before \(.through | su_wday)" else "" end) (lane.sh standup archive)");
+    # The archive (lane.sh standup archive; standup_archive_run): standup-archive.jsonl beside the lane
+    # files, one record a line, never rewritten: {kind: "entry", lane, created, key, name, archived_at, day,
+    # entry} for an entry moved out of a lane file; {kind: "day", day, archived_at, done} for a summary day
+    # older than the window; {kind: "run", at, through, entries, days} for a run that moved something
+    # (through: the first day of the window then; the days before it are archived).
+    # su_floor: the first local day of the window, $days days before the local day of $now
+    def su_floor($now; $off; $days): ((((($now | su_epoch) + $off) | strftime("%Y-%m-%d")) | su_day_epoch) - $days * 86400) | strftime("%Y-%m-%d");
+    # su_archive_split($floor; $off): the entries of a lane (with _where) that stay and those that move. An
+    # entry moves when it is shared (at or before standup.shared) or its local day is before $floor; it
+    # stays when it is the newest of its type and the lane still runs, or that entry is in the window, or
+    # it is the newest title: the summary reads the status, the now line and the done lines from them.
+    # A monitor or ingest lane keeps everything
+    def su_archive_split($floor; $off):
+        (.standup.entries // []) as $all
+        | (.standup.shared // null) as $m
+        | ((((.state // "") | IN("merged", "done", "closed")) or (._where // "open") != "open")) as $fin
+        | if ((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring" then {keep: $all, move: []}
+          else [$all[] | . as $e | (($e.at // "") | su_day($off)) as $d
+                | (($e.id // 0) == ([$all[] | select(.type == $e.type) | .id // 0] | max)) as $newest
+                | (($m != null and ($e.id // 0) <= $m) or ($d != null and $d < $floor)) as $due
+                | ($newest and ($e.type == "title" or ($fin | not) or $d == null or $d >= $floor)) as $keep
+                | {e: $e, move: ($due and ($keep | not))}]
+            | {keep: [.[] | select(.move | not) | .e], move: [.[] | select(.move) | .e]} end;
+    # su_archive_records: the archive records of the entries that move (the lane carries _where)
+    def su_archive_records($floor; $off; $now): . as $l
+        | su_archive_split($floor; $off).move as $mv
+        | if ($mv | length) == 0 then empty else
+            su_sum_lane as $s
+            | $mv[] | {kind: "entry", lane: $l.lane, created: ($l.created // ""), key: $s.key, name: $s.name,
+                       archived_at: $now, day: ((.at // "") | su_day($off)), entry: .} end;
+    # su_archive_apply: the lane without the entries that move, and standup.archived {n, top, at}
+    def su_archive_apply($floor; $off; $now): su_archive_split($floor; $off) as $s
+        | if ($s.move | length) == 0 then . else
+            .standup.entries = $s.keep
+            | .standup.archived = ((.standup.archived // {}) as $a
+                | {n: (($a.n // 0) + ($s.move | length)), top: ([($a.top // 0)] + [$s.move[].id // 0] | max), at: $now}) end;
+    # su_archive_view($since): the archive records (slurped) as one object, the days newest first, each
+    # with its done lines and its entries (a title entry never shown); $since "" for every day. counts:
+    # every archived entry shown and every archived day; through: the window start of the newest run
+    def su_archive_view($since):
+        . as $rs
+        | ([$rs[] | select(.kind == "run") | .through // empty] | max) as $through
+        | ([$rs[] | select(.kind == "entry" and (.entry.type // "") != "title")] | unique_by([.lane, .created, .entry.id])) as $es
+        | ([$rs[] | select(.kind == "day")] | unique_by(.day)) as $ds
+        | ([$ds[].day] + [$es[] | .day // ""] | unique | map(select($since == "" or (. != "" and . >= $since))) | sort | reverse
+           | (map(select(. != "")) + map(select(. == ""))) ) as $days
+        | {view_version: 1, through: $through, counts: {entries: ($es | length), days: ($ds | length)},
+           days: [$days[] as $d | {day: $d,
+               done: [$ds[] | select(.day == $d) | .done[]],
+               entries: ([$es[] | select((.day // "") == $d)] | sort_by(.entry.at // "")
+                   | map({lane, key, name} + (.entry | {id, type, at: (.at // null), text}
+                       + (if .reviewer then {reviewer} else {} end) + (if .ref then {ref} else {} end) + (if .excluded then {excluded} else {} end))))}]};
+    # the plain text of the archive (lane.sh standup archive)
+    def su_archive_text:
+        if (.days | length) == 0 then "Standup archive: nothing archived"
+        else "Standup archive\(if .through then " (before \(.through | su_wday))" else "" end)",
+            (.days[] | "", (if .day == "" then "No date" else (.day | su_wday) end),
+                (.done[] | " ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)"),
+                (.entries[] | " · \(.type | su_label) · \(.name): \(.text)\(if .reviewer then " (from \(.reviewer))" else "" end)\(if .excluded then " (excluded)" else "" end)"))
+        end;
     # the note to paste into Slack of the same items (lane.sh standup summary --note): Done (the day
     # blocks), then Working (Still going, one bold status line each)
     def su_summary_note($title):
@@ -419,16 +482,18 @@ standup_utc_offset() {
 
 # standup_summary_files DIR: the lane files the standup summary reads, one per line with its folder:
 # "open|closed|cleared<TAB>path". Open and CLOSED lanes, and the cleared ones changed within
-# STANDUP_SUMMARY_DAYS + 1 days (lane.sh clear keeps the file; an older one has nothing to show)
+# STANDUP_SUMMARY_DAYS + 1 days (lane.sh clear keeps the file; an older one has nothing to show).
+# STANDUP_SUMMARY_ALL=1: every CLOSED and cleared file, whatever its age (the archive run reads them all)
 standup_summary_files() {
-    local d="$1" f w
+    local d="$1" f w age=()
+    [ -n "${STANDUP_SUMMARY_ALL:-}" ] || age=(-mtime "-$((STANDUP_SUMMARY_DAYS + 1))")
     for f in "$d"/*.yaml; do [ -f "$f" ] && printf 'open\t%s\n' "$f"; done
     # a CLOSED or cleared lane file not changed within the period (and a day) adds nothing: it is
     # finished and its done entries are older than the period. (A change that shares a ticket with
     # such an old lane counts its age from its own lanes only.)
     for w in closed cleared; do
         f="$d/closed"; [ "$w" = closed ] || f="$d/closed/cleared"
-        [ ! -d "$f" ] || find "$f" -maxdepth 1 -name '*.yaml' -mtime "-$((STANDUP_SUMMARY_DAYS + 1))" 2>/dev/null | LC_ALL=C sort |
+        [ ! -d "$f" ] || find "$f" -maxdepth 1 -name '*.yaml' ${age[@]+"${age[@]}"} 2>/dev/null | LC_ALL=C sort |
             while IFS= read -r f; do printf '%s\t%s\n' "$w" "$f"; done
     done
     return 0
@@ -467,9 +532,10 @@ standup_summary_ids() {
 # With CACHE (the engine's view-standup.lanes), only the lane files whose stamp changed are read: the
 # cache holds each file's part (su_sum_part) as "WHERE STAMP PATH<TAB>PART", after a first line with the
 # version of the jq program; a part of another version is built again. Without CACHE every file is read
-# and nothing is written (lane.sh standup summary).
+# and nothing is written (lane.sh standup summary). DAYS: the window, STANDUP_SUMMARY_DAYS by default.
+# The counts of the archive (standup-archive.json, standup_archive_meta), when there is one, as .archive
 standup_summary() {
-    local d="$1" t="$2" c="${3:-}" ids ver have="" keep built id rest f j tmp
+    local d="$1" t="$2" c="${3:-}" n="${4:-$STANDUP_SUMMARY_DAYS}" arch ids ver have="" keep built id rest f j tmp
     ids="$(standup_summary_ids "$d")"
     ver="v$(printf '%s' "$STANDUP_JQ" | cksum | cut -d ' ' -f1)"
     if [ -n "$c" ] && [ -f "$c" ] && [ "$(head -n 1 "$c" 2>/dev/null)" = "$ver" ]; then have="$(tail -n +2 "$c")"; fi
@@ -489,9 +555,11 @@ standup_summary() {
             if { printf '%s\n' "$ver"; [ -z "$keep" ] || printf '%s\n' "$keep"; [ -z "$built" ] || printf '%s\n' "$built"; } >"$tmp"; then mv "$tmp" "$c"; else rm -f "$tmp"; fi
         fi
     fi
+    arch="$(jq -c 'select(type == "object") | {entries: (.entries // 0), days: (.days // 0), through: (.through // null)}' "$d/standup-archive.json" 2>/dev/null)"
+    [ -n "$arch" ] || arch=null
     { [ -z "$keep" ] || printf '%s\n' "$keep"; [ -z "$built" ] || printf '%s\n' "$built"; } | cut -f2- |
-        jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$STANDUP_SUMMARY_DAYS" \
-            "$STANDUP_JQ"' su_summary_parts($now; $off; $days)'
+        jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$n" --argjson arch "$arch" \
+            "$STANDUP_JQ"' su_summary_parts($now; $off; $days) + (if $arch != null then {archive: $arch} else {} end)'
 }
 
 # standup_view_write DIR: view-standup.json beside view.json (the object of su_summary), written only
@@ -499,7 +567,7 @@ standup_summary() {
 # (standup_summary_ids, in view-standup.key); the same key builds nothing
 standup_view_write() {
     local d="$1" key out tmp
-    key="$(date +%Y-%m-%d)
+    key="$(date +%Y-%m-%d) $(cat "$d/standup-archive.json" 2>/dev/null)
 $(standup_summary_ids "$d")"
     if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
     out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes")" && [ -n "$out" ] || return 0
@@ -509,4 +577,21 @@ $(standup_summary_ids "$d")"
     fi
     tmp="$(mktemp "$d/view-standup.key.XXXXXX")" || return 0
     if printf '%s\n' "$key" >"$tmp"; then mv "$tmp" "$d/view-standup.key"; else rm -f "$tmp"; fi
+}
+
+# standup_archive_view DIR SINCE: the archive of the lane folder DIR as one object (su_archive_view), the
+# days from SINCE on ("" for every day); an empty archive when there is no file yet
+standup_archive_view() {
+    local a="$1/standup-archive.jsonl"
+    [ -f "$a" ] || a=/dev/null
+    jq -cs --arg s "$2" "$STANDUP_JQ"' [.[] | objects] | su_archive_view($s)' "$a"
+}
+
+# standup_archive_meta DIR: standup-archive.json, the counts the summary shows ({entries, days, through}),
+# from the archive file; atomically
+standup_archive_meta() {
+    local d="$1" out tmp
+    out="$(standup_archive_view "$d" "" | jq -c '{entries: .counts.entries, days: .counts.days, through}')" || return 0
+    tmp="$(mktemp "$d/standup-archive.json.XXXXXX")" || return 0
+    if printf '%s\n' "$out" >"$tmp"; then mv "$tmp" "$d/standup-archive.json"; else rm -f "$tmp"; fi
 }

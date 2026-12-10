@@ -10,7 +10,7 @@ allowed-tools: Bash
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a lane name, or nothing for every open lane.
 
-This skill writes nothing: no entry, no In progress line and no shared marker. Only the user marks entries shared, with the `[x]` of the panel's standup tab (6).
+This skill writes nothing: no entry, no In progress line and no shared marker (only `standup archive --run`, when the user asks to archive now, moves older updates; it changes no words). Only the user marks entries shared, with the `[x]` of the panel's standup tab (6).
 
 ## What to do
 
@@ -52,7 +52,8 @@ This skill writes nothing: no entry, no In progress line and no shared marker. O
 3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. When the user wants another wording, they say it at the standup themselves.
 4. When the user asks for the full timeline (every update with its time), print it with `bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared] [--all]` (`--all`: the excluded entries too, marked).
 5. When the user asks for everything since the start (a reminder, day by day), print `bash "../../scripts/lane.sh" standup summary --repo <repository>`; with `--note` it is a Slack note (`**Standup since <Mon D>**`, **Still going**, then one section per day), shown in a ````text```` block as in step 2. The panel's standup screen (`` ` ``) shows the same.
-6. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
+6. When the user asks for older standups (older than the 14 days of the summary, or already shared), print `bash "../../scripts/lane.sh" standup archive --repo <repository> [--since <YYYY-MM-DD>]` exactly as it prints it, in a ````text```` block: each archived day, newest first, with its done changes and its archived updates. The engine moves them there once a day; nothing is deleted. Only when the user asks to archive now, run it with `--run`; it changes no words. The panel's standup screen opens the same with `A`.
+7. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
 
 `NO STANDUP` means no open lane (or none with anything new, with `--unshared`).
 

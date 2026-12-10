@@ -42,6 +42,7 @@ export const mockEffects: Effects = {
   async run(effect) {
     const message = mockLine(effect);
     if (effect.type === 'standupNote') return {ok: true, message, text: '**Standup since Dec 7**\n\n**Done**\n- **Standup timeline**: [#899](https://github.com/o/r/pull/899)'};
+    if (effect.type === 'standupArchive') return {ok: true, message, text: 'Standup archive (before Wed Nov 25)\n\nThu Nov 5\n ✓ Ship the old parser  #1'};
     return {ok: !message.startsWith('no '), message};
   },
 };
@@ -77,6 +78,7 @@ function mockLine(effect: Effect): string {
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
       case 'standupNote': return `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
+      case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
       case 'standupMark': return effect.write.action === 'mark'
@@ -437,6 +439,16 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             parts.push(out.trim());
           }
           return {ok: true, message: 'standup note: select it and copy it', text: parts.join('\n\n')};
+        }
+        case 'standupArchive': {
+          // the standup archive (older and shared updates): lane.sh standup archive, one per repository
+          const parts: string[] = [];
+          for (const root of effect.roots) {
+            const {code, out} = await script('lane.sh', ['standup', 'archive', '--repo', root]);
+            if (code !== 0) return bad(`could not read the standup archive (exit ${code})${tail(out)}`);
+            parts.push(out.trim());
+          }
+          return {ok: true, message: 'standup archive', text: parts.join('\n\n')};
         }
         case 'saveLayout': {
           // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails

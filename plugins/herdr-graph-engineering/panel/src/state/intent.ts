@@ -45,7 +45,7 @@ export type Intent =
   | {readonly type: 'zoom'}
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
-  /** [ADDRESS ALL] on the NEEDS YOU header (key A): every open NEEDS YOU item to its orchestrator, one message each. */
+  /** [ADDRESS ALL] on the NEEDS YOU header (key N): every open NEEDS YOU item to its orchestrator, one message each. */
   | {readonly type: 'addressAll'}
   | {readonly type: 'hover'; readonly line: number; readonly col: number}
   /** The report tab: the previous or next report file (keys , and ., its ‹ › arrows). */
@@ -97,6 +97,8 @@ export type Intent =
   | {readonly type: 'screen'; readonly screen: 'control' | 'standup' | 'toggle'}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'}
+  /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */
+  | {readonly type: 'standupArchive'}
   /** A click on item `index` of the standup screen: it selects it; a click on the selected one opens its lane. */
   | {readonly type: 'standupItem'; readonly index: number}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */

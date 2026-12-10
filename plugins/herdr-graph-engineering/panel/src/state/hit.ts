@@ -188,6 +188,7 @@ function standupHit(state: PanelState, line: number, col: number, ctx: Context):
   const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor).lines[first + r], col);
   if (at?.open) { const url = at.open; return () => update(state, {type: 'open', url}, ctx); }
   if (at?.item !== undefined) { const index = at.item; return () => update(state, {type: 'standupItem', index}, ctx); }
+  if (at?.archive) return () => update(state, {type: 'standupArchive'}, ctx);
   return null;
 }
 

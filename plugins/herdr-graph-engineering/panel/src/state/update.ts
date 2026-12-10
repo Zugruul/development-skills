@@ -51,8 +51,9 @@ export type Popup =
   | {readonly kind: 'why'; readonly key: string; readonly scroll: number}
   /** l: the kept rounds of one station (model/flow-cells.ts roundsLines); Enter opens the lane file. */
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
-  /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number};
+  /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
+   * title archive: A, the standup archive as lane.sh standup archive printed it. */
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive'};
 
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
@@ -149,6 +150,8 @@ export type Effect =
   | {readonly type: 'saveScreen'; readonly screen: 'control' | 'standup'}
   /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it. */
   | {readonly type: 'standupNote'; readonly roots: readonly string[]}
+  /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
+  | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
    * the next only when Herdr says the one before does not exist. what: the status line's words. */
   /** [confirm deletion?] of a note: session.sh idea del (the user's own note, the note skill). */
@@ -313,6 +316,7 @@ export function effectTarget(e: Effect): string {
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
     case 'standupNote': return 'standup-note';
+    case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
@@ -348,6 +352,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupExclude' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane), effect.id);
   // the standup note: shown in its popup once lane.sh printed it
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
+  if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
 }
 
@@ -706,6 +711,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (st) return st;
   }
   if (intent.type === 'standupNote' || intent.type === 'standupItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
+  if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
   if (intent.type === 'stats') return [{...state, popup: {kind: 'stats', scroll: 0}}, null];
@@ -993,7 +999,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
     case 'note':
-      return [intent.type === 'standupNote' || intent.type === 'submit' ? closed : state, null];
+      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];
@@ -1103,7 +1109,10 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     case 'standupNote':
       if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'making the standup note …'}, {type: 'standupNote', roots: s.roots}];
+    case 'standupArchive':
+      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
     case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
-    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, \` or Esc back`}, null];
+    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, A the archive, \` or Esc back`}, null];
   }
 }

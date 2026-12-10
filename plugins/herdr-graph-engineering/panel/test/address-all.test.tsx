@@ -1,4 +1,4 @@
-// [ADDRESS ALL] at the right end of the NEEDS YOU header (and key A): one message per orchestrator,
+// [ADDRESS ALL] at the right end of the NEEDS YOU header (and key N): one message per orchestrator,
 // with every open NEEDS YOU item it owns as a "Start NEEDS YOU item v1" block. An orchestrator entry
 // with a prompt (only the user can type it) is left out. It is sent by herdr agent prompt, which submits.
 import assert from 'node:assert/strict';
@@ -43,7 +43,7 @@ test('header: [ADDRESS ALL] ends the NEEDS YOU header only, right of [collapse][
   assert.equal(addressAllButton(h, 'NEEDS YOU (9)'.length + 5), null, 'too narrow: it does not show');
 });
 
-test('intent: a click on it and key A send every open item, one message per orchestrator; a prompt entry is left out', () => {
+test('intent: a click on it and key N send every open item, one message per orchestrator; a prompt entry is left out', () => {
   const ctx = ctxFor(INITIAL);
   const h = header(ctx.rows);
   assert.ok(h);
@@ -94,12 +94,12 @@ test('effect: each message goes by hx.sh agent prompt (which submits), and a fai
   }
 });
 
-test('screen: the NEEDS YOU header shows [ADDRESS ALL] at its right end, and A sends', async () => {
+test('screen: the NEEDS YOU header shows [ADDRESS ALL] at its right end, and N sends', async () => {
   const sent: Effect[] = [];
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async (x) => { sent.push(x); return OK; }}} size={{columns: 80, rows: 30}} mouse={false} />);
   await new Promise((r) => setTimeout(r, 5));
   assert.match(strip(app.lastFrame()), /NEEDS YOU \(\d+\).*\[ADDRESS ALL\]/);
-  app.stdin.write('A');
+  app.stdin.write('N');
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(sent[0]?.type, 'addressAll');
   app.unmount();

@@ -355,11 +355,19 @@ export interface StandupDay {
   readonly day: string;
   readonly done: readonly StandupDone[];
 }
+/** The counts of the standup archive (view-standup.json archive): entries, days, and the window start of the newest run. */
+export interface StandupArchiveCounts {
+  readonly entries: number;
+  readonly days: number;
+  readonly through: string | null;
+}
 export interface StandupSummary {
   readonly since: string;
   readonly today: string;
   readonly still_going: readonly StandupGoing[];
   readonly days: readonly StandupDay[];
+  /** What the standup archive holds (lane.sh standup archive): absent before the first archive run. */
+  readonly archive?: StandupArchiveCounts;
   /** The repositories it holds (one summary per lane folder, merged). */
   readonly roots: readonly string[];
 }
