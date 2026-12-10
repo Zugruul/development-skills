@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
+# section-standupgroup.sh -- sourced by run-tests.sh; do not run standalone.
+# The standup grouped by repository and project (src/standup.sh su_group): each item carries its
+# repository (the name of the lane's repository) and its project (the conventional-commit scope of its
+# pull request title, else the one plugin or package folder its branch changes, else none). The
+# summary (view-standup.json groups), its text and note, the copy note and the archive show one heading
+# per group, "repo (project)", or the repository alone when the item has no project; inside a group
+# the layout stays: Still going, then the days, newest first.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+SG_TMP="$(mktemp -d)"
+SG_REPO="$SG_TMP/repo"
+git init -q -b main "$SG_REPO" && git -C "$SG_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+# a branch that changes one plugin folder only: its project is that folder (no scope in any title)
+git -C "$SG_REPO" checkout -q -b feat/gamma
+mkdir -p "$SG_REPO/plugins/gamma/scripts" && echo x >"$SG_REPO/plugins/gamma/scripts/a.sh" && echo y >"$SG_REPO/plugins/gamma/README.md"
+git -C "$SG_REPO" add -A && git -C "$SG_REPO" -c user.name=t -c user.email=t@t commit -q -m "gamma work"
+# a branch that changes two plugin folders: no single project
+git -C "$SG_REPO" checkout -q main && git -C "$SG_REPO" checkout -q -b feat/both
+mkdir -p "$SG_REPO/plugins/one" "$SG_REPO/plugins/two" && echo 1 >"$SG_REPO/plugins/one/a" && echo 2 >"$SG_REPO/plugins/two/a"
+git -C "$SG_REPO" add -A && git -C "$SG_REPO" -c user.name=t -c user.email=t@t commit -q -m "both"
+git -C "$SG_REPO" checkout -q main
+SG_DIR="$SG_REPO/.git/herdr-graph"
+sg() { (cd "$SG_REPO" && export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SG_TMP" HERDR_GRAPH_IN_TICK=1 NO_COLOR=1 TZ=UTC && bash "$PLUGIN/scripts/lane.sh" "$@" --repo "$SG_REPO" 2>&1); }
+SG_NOW="2026-12-09T15:00:00Z"
+# sgnew LANE WHERE PATCH: a lane file, then its record set (open or closed folder)
+sgnew() {
+    sg new --lane "$1" --pattern solo --idea "make the thing" --gate true --branch "feat/$1" >/dev/null
+    jq -c '.' <<<"$3" >"$SG_TMP/$1.patch.json"
+    yq -i -o=yaml ". *= load(\"$SG_TMP/$1.patch.json\")" "$SG_DIR/$1.yaml"
+    case "$2" in closed) mkdir -p "$SG_DIR/closed"; mv "$SG_DIR/$1.yaml" "$SG_DIR/closed/$1.yaml" ;; esac
+}
+pr() { # number state title [mergedAt] [createdAt] [repo]
+    jq -cn --argjson n "$1" --arg s "$2" --arg t "$3" --arg m "${4:-}" --arg c "${5:-}" --arg r "${6:-mono}" \
+        '{number: $n, url: "https://github.com/o/\($r)/pull/\($n)", title: $t, state: $s} + (if $m != "" then {mergedAt: $m} else {} end) + (if $c != "" then {createdAt: $c} else {} end)'; }
+ent() { # id type at text [ref]
+    jq -cn --argjson i "$1" --arg ty "$2" --arg at "$3" --arg t "$4" --arg r "${5:-}" '{id: $i, type: $ty, at: $at, text: $t, by: "engine"} + (if $r != "" then {ref: $r} else {} end)'; }
+
+echo "== standup group: su_scope, the scope of a pull request title =="
+# shellcheck source=../scripts/src/standup.sh
+. "$PLUGIN/scripts/src/standup.sh"
+sc() { jq -rn --arg t "$1" "$STANDUP_JQ"' $t | su_scope // "-"'; }
+check_eq "feat(x): y gives x" "herdr-graph-engineering" "$(sc "feat(herdr-graph-engineering): standup timeline")"
+check_eq "fix(x)!: y gives x" "panel" "$(sc "fix(panel)!: break it")"
+check_eq "no scope gives none" "-" "$(sc "feat: plain")"
+check_eq "no prefix gives none" "-" "$(sc "Plain words (not a scope): here")"
+
+echo "== standup group: the lanes =="
+# monorepo "mono", project alpha (scope of the merged PR title): done today, and still going
+sgnew a1 closed "$(jq -cn --argjson p "$(pr 1 MERGED 'feat(alpha): ship the parser' 2026-12-09T10:00:00Z 2026-12-08T09:00:00Z)" \
+    --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" --argjson e2 "$(ent 2 done 2026-12-09T10:00:00Z 'PR #1 merged' https://github.com/o/mono/pull/1)" \
+    '{repo: "/w/mono", state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-09T11:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1, $e2]}}')"
+sgnew a2 open "$(jq -cn --argjson p "$(pr 2 OPEN 'feat(alpha): the cache' '' 2026-12-08T12:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T12:00:00Z x)" \
+    '{repo: "/w/mono", state: "working", created: "2026-12-08T11:00:00Z", facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1], in_progress: {at: "2026-12-09T10:00:00Z", text: "writing the cache"}}}')"
+# monorepo "mono", project beta: still going, and done yesterday
+sgnew b1 open "$(jq -cn --argjson p "$(pr 3 OPEN 'fix(beta): retries' '' 2026-12-07T12:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-07T12:00:00Z x)" \
+    '{repo: "/w/mono", state: "working", created: "2026-12-07T11:00:00Z", facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1], in_progress: {at: "2026-12-09T10:00:00Z", text: "adding retries"}}}')"
+sgnew b2 closed "$(jq -cn --argjson p "$(pr 4 MERGED 'chore(beta): logs' 2026-12-08T16:00:00Z 2026-12-08T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" \
+    '{repo: "/w/mono", state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-08T17:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+# monorepo "mono", no scope and no branch of its own: the repository alone
+sgnew n1 open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T08:00:00Z x)" \
+    '{repo: "/w/mono", state: "working", created: "2026-12-09T07:00:00Z", idea: "Plan the release.", standup: {entries: [$e1]}}')"
+# this repository ("repo"): no scope, the branch changes plugins/gamma only: project gamma
+sgnew gamma open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" \
+    '{state: "working", created: "2026-12-09T08:00:00Z", idea: "Gamma work.", standup: {entries: [$e1]}}')"
+# this repository: the branch changes two plugin folders: no project
+sgnew both open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:30:00Z x)" \
+    '{state: "working", created: "2026-12-09T08:30:00Z", idea: "Both folders.", standup: {entries: [$e1]}}')"
+# a second repository "single", one project: no scope anywhere
+sgnew s1 open "$(jq -cn --argjson p "$(pr 5 OPEN 'feat: single thing' '' 2026-12-08T10:00:00Z single)" --argjson e1 "$(ent 1 started 2026-12-08T10:00:00Z x)" \
+    '{repo: "/w/single", state: "working", created: "2026-12-08T09:00:00Z", facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+sgnew s2 closed "$(jq -cn --argjson p "$(pr 6 MERGED 'fix: single fix' 2026-12-09T09:00:00Z 2026-12-08T09:00:00Z single)" --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" \
+    '{repo: "/w/single", state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-09T09:30:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+
+echo "== standup group: the summary object =="
+out="$(sg standup summary --json --now "$SG_NOW")"
+check_eq "the groups, by repository then project, the repository alone first" \
+    '["mono","mono (alpha)","mono (beta)","repo","repo (gamma)","single"]' "$(jq -c '[.groups[].label]' <<<"$out")"
+check_eq "a group names its repository and project" '{"repo":"mono","project":"alpha","label":"mono (alpha)"}' "$(jq -c '.groups[1]' <<<"$out")"
+check_eq "a group with no project has project null" 'null' "$(jq -c '.groups[0].project' <<<"$out")"
+check_eq "still going: each item's repository and project" \
+    '[["a2","mono","alpha"],["b1","mono","beta"],["both","repo",null],["gamma","repo","gamma"],["n1","mono",null],["s1","single",null]]' \
+    "$(jq -c '[.still_going[] | [.lanes[0].lane, .repo, .project]] | sort' <<<"$out")"
+check_eq "done lines: each item's repository and project" '[[1,"mono","alpha"],[4,"mono","beta"],[6,"single",null]]' \
+    "$(jq -c '[.days[].done[] | [.pr.n, .repo, .project]] | sort' <<<"$out")"
+check_eq "the summary matches the contract" "" \
+    "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" <<<"$out" 2>&1)"
+
+echo "== standup group: the text =="
+out="$(sg standup summary --now "$SG_NOW")"
+for g in "mono" "mono (alpha)" "mono (beta)" "repo" "repo (gamma)" "single"; do
+    check_eq "text: heading '$g' once" "1" "$(grep -cxF -- "$g" <<<"$out")"
+done
+# the lines of one group: from its heading to the next blank-line-and-heading
+block() { awk -v h="$1" '$0 == h { on = 1; next } on && /^[^ ]/ && prev == "" { exit } on { print } { prev = $0 }' <<<"$2"; }
+a="$(block "mono (alpha)" "$out")"
+check "text: alpha has its Still going" "Still going" "$a"
+check "text: alpha's going item" "The cache" "$a"
+check "text: alpha's done item under its day" "Today · Wed Dec 9" "$a"
+check "text: alpha's done item" "✓ Ship the parser" "$a"
+check_absent "text: beta's item is not under alpha" "Retries" "$a"
+b="$(block "mono (beta)" "$out")"
+check "text: beta's day block" "Yesterday · Tue Dec 8" "$b"
+check "text: beta's done line" "✓ Logs" "$b"
+check_absent "text: a group with nothing finished shows no day" "Today" "$(block "repo (gamma)" "$out")"
+check_eq "text: the order of the groups" "mono|mono (alpha)|mono (beta)|repo|repo (gamma)|single" \
+    "$(grep -xE 'mono|mono \((alpha|beta)\)|repo|repo \(gamma\)|single' <<<"$out" | paste -sd '|')"
+
+echo "== standup group: the note =="
+out="$(sg standup summary --note --now "$SG_NOW")"
+for g in "mono" "mono (alpha)" "mono (beta)" "repo" "repo (gamma)" "single"; do
+    check_eq "note: heading '$g' once" "1" "$(grep -cxF -- "**$g**" <<<"$out")"
+done
+check "note: alpha's done under alpha" "$(printf '**mono (alpha)**\n_Done_\n- **Ship the parser**: [#1](https://github.com/o/mono/pull/1)')" "$out"
+check "note: single: Done then Working" "$(printf '**single**\n_Done_\n- **Single fix**: [#6](https://github.com/o/single/pull/6)\n\n_Working_\n- **Single thing**: [#5](https://github.com/o/single/pull/5)')" "$out"
+
+echo "== standup group: the copy note =="
+out="$(sg standup copy)"
+for g in "mono" "mono (alpha)" "mono (beta)" "repo" "repo (gamma)" "single"; do
+    check_eq "copy: heading '$g' once" "1" "$(grep -cxF -- "**$g**" <<<"$out")"
+done
+check "copy: alpha's working item under alpha" "$(printf '**mono (alpha)**\n_Working_\n- **feat(alpha): the cache**: [#2](https://github.com/o/mono/pull/2)\n  - **In progress:** writing the cache')" "$out"
+check "copy: a no-ticket, no-PR item is Next in its group" "$(printf '**mono**\n_Next_\n- Plan the release')" "$out"
+
+echo "== standup group: the archive =="
+sg standup archive --run --now 2026-12-30T15:00:00Z >/dev/null
+aj="$(sg standup archive --json)"
+check_eq "archive: the groups" '["mono (alpha)","mono (beta)","single"]' "$(jq -c '[.groups[].label]' <<<"$aj")"
+check_eq "archive: an entry carries its group" '"alpha"' "$(jq -c '[.days[].entries[] | select(.lane == "a1")][0].project' <<<"$aj")"
+check_eq "archive: matches the contract" "" \
+    "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupArchive -f "$PLUGIN/tests/view-schema.jq" <<<"$aj" 2>&1)"
+out="$(sg standup archive)"
+for g in "mono (alpha)" "mono (beta)" "single"; do
+    check_eq "archive text: heading '$g' once" "1" "$(grep -cxF -- "$g" <<<"$out")"
+done
+check "archive text: a done line under its group" "$(printf 'mono (beta)\n  Tue Dec 8\n   ✓ Logs')" "$out"
+# an archive record from before the groups: the repository of the lane folder, no project
+printf '%s\n' '{"kind":"day","day":"2026-11-01","archived_at":"2026-11-20T00:00:00Z","done":[{"key":"k","name":"Old thing","name_from":"pr","pr":null,"lanes":[],"at":"2026-11-01T10:00:00Z"}]}' >>"$SG_DIR/standup-archive.jsonl"
+check "archive text: an old record goes under this repository" "$(printf 'repo\n  Sun Nov 1\n   ✓ Old thing')" "$(sg standup archive)"
+
+rm -rf "${SG_TMP:?}"
