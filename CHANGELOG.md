@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.120.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): group the standup by repository and project (#910) (`52b0c01c`)
+
+### v0.119.1 — 2026-12-09
+
+- perf(herdr-graph-engineering): three bash tick fixes: a skip check that skips, a big-file cache, no ls existence tests (#909) (`a05973c7`)
+
 ### v0.119.0 — 2026-12-09
 
 - fix(herdr-graph-engineering): the panel's [send] submits its prompt; [ADDRESS ALL] on the NEEDS YOU header (#908) (`2ba7d4c4`)
