@@ -133,7 +133,9 @@ check "the lane is landable with its PR facts unknown" "landable unknown" "$(sl 
 # the facts recover: GitHub holds the PR merged
 sgh "{\"https://github.com/o/r/pull/61\": $(spr 61 feat/sm MERGED)}"
 : >"$S_TMP/gh.log"
-out="$(st_ engine facts --refresh --repo "$S_REPO" 2>&1)"
+# the tick above filled the cache with this PR wanted already: inside the 15 s gap the refresh
+# skips it (SKIP fetched Ns ago), so a fast runner read nothing; no gap here, the refresh fetches
+out="$(HERDR_GRAPH_GH_GAP=0 st_ engine facts --refresh --repo "$S_REPO" 2>&1)"
 check_absent "the repository refresh does not skip the lane" "no open lane with a pull request or branch" "$out"
 check "the refresh reads its PR" "p61: pullRequest(number: 61)" "$(cat "$S_TMP/gh.log")"
 st_ engine tick --repo "$S_REPO" >/dev/null 2>&1
