@@ -286,6 +286,18 @@
 #                                                 (src/standup.sh su_summary, the panel's standup tab;
 #                                                 the engine writes the same object to view-standup.json);
 #                                                 --json the object, --note the note to paste into Slack
+#   lane.sh standup summary --since start|window|DAY   the whole history (from the day the oldest CLOSED lane,
+#                                                 else the oldest lane, was made; every lane file and the
+#                                                 archived days) or the window, or from DAY on; without --since what
+#                                                 standup-settings.json asks for. Always without the
+#                                                 projects it excludes, and without bookkeeping lanes (no
+#                                                 PR: action items, a finished investigate or plan lane)
+#   lane.sh standup settings [--since start|window] [--drop-project P] [--keep-project P]
+#                                                 standup-settings.json beside the lane files: since start
+#                                                 shows the whole history in the panel's standup screen too
+#                                                 (the engine writes view-standup.json so); a dropped project
+#                                                 (a removed plugin) is left out of every summary. Prints
+#                                                 STANDUP SETTINGS JSON
 #   lane.sh standup archive [--since DAY] [--json]   read-only: the standup archive (standup-archive.jsonl),
 #                                                 newest day first: the archived summary days (their done
 #                                                 lines) and the archived entries with their change's name;
@@ -335,7 +347,7 @@ shift
 # standup takes a sub-command first: add, progress, mark, unmark, show (and auto, the engine's)
 sub=""
 if [ "$cmd" = standup ]; then sub="${1:-}"; [ $# -eq 0 ] || shift; fi
-sutype="" reviewer="" unshared=0 su_note=0 su_now="" su_since="" su_run=0
+sutype="" reviewer="" unshared=0 su_note=0 su_now="" su_since="" su_run=0 su_drop="" su_keep=""
 # standup summary --note is a flag (elsewhere --note takes a value)
 if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
     su_args=()
@@ -393,6 +405,8 @@ while [ $# -gt 0 ]; do
         --unshared) unshared=1; shift ;;
         --now) need_value "$1" $#; su_now="$2"; shift 2 ;;
         --since) need_value "$1" $#; su_since="$2"; shift 2 ;;
+        --drop-project) need_value "$1" $#; su_drop="$2"; shift 2 ;;
+        --keep-project) need_value "$1" $#; su_keep="$2"; shift 2 ;;
         --run) su_run=1; shift ;;
         --title) need_value "$1" $#
             case "$2" in *[[:cntrl:]]*) die "--title must be one line of text" 2 ;; esac
@@ -2051,12 +2065,41 @@ standup)
         # (src/standup.sh su_summary; the engine writes the same object to view-standup.json): the
         # blocks as text, --json the object, --note the note to paste into Slack of the same items.
         # --now TIME: the summary at that time (RFC 3339 UTC), else now
+        # --since start: the whole history (src/standup.sh standup_summary DAYS start); --since window: the
+        # window; else what standup-settings.json asks for (lane.sh standup settings), the panel's too
         [[ -z "$su_now" || "$su_now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "--now must be an RFC 3339 UTC time (2026-12-09T15:00:00Z)" 2
-        sj="$(standup_summary "$dir" "${su_now:-$(now)}")" || die "could not build the standup summary"
+        # --since DAY: the whole history from that day on (Still going stays whole)
+        case "$su_since" in start) sudays=start ;; window) sudays="$STANDUP_SUMMARY_DAYS" ;; "") sudays="$(standup_days "$dir")" ;;
+            [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) sudays=start ;;
+            *) die "--since must be start, window or a day (YYYY-MM-DD)" 2 ;; esac
+        sj="$(standup_summary "$dir" "${su_now:-$(now)}" "" "$sudays")" || die "could not build the standup summary"
+        case "$su_since" in [0-9]*) sj="$(jq -c --arg d "$su_since" "$STANDUP_JQ"' .since = $d | .days = [.days[] | select(.day >= $d)]
+            | .groups = ([.still_going[], .days[].done[]] | su_gorder)' <<<"$sj")" ;; esac
         if [ "$as_json" -eq 1 ]; then printf '%s\n' "$sj"
         elif [ "$su_note" -eq 1 ]; then
             jq -r --arg title "Standup since $(jq -r "$STANDUP_JQ"' .since | su_day_epoch | strftime("%b %e") | gsub("  +"; " ")' <<<"$sj")" "$STANDUP_JQ"' su_summary_note($title)' <<<"$sj"
         else jq -r "$STANDUP_JQ"' su_summary_text' <<<"$sj"; fi ;;
+    settings)
+        # standup-settings.json of the lane folder (src/standup.sh standup_settings): --since start (the
+        # whole history in the panel's standup screen) or window (the default), --drop-project P (P left
+        # out of the standup, such as a removed plugin) or --keep-project P (back in). Prints the settings
+        case "$su_since" in "" | start | window) ;; *) die "--since must be start or window" 2 ;; esac
+        for x in "$su_drop" "$su_keep"; do
+            [ -z "$x" ] || [[ "$x" =~ ^[A-Za-z0-9._-]+$ ]] || die "a project is one name of letters, digits, dots, dashes or underscores (got: $x)" 2
+        done
+        mkdir -p "$dir"
+        cur="$(standup_settings "$dir")"
+        if [ -n "$su_since$su_drop$su_keep" ]; then
+            lock "$repo"
+            cur="$(standup_settings "$dir" | jq -c --arg s "$su_since" --arg d "$su_drop" --arg k "$su_keep" '
+                (if $s == "start" then .since = "start" elif $s == "window" then del(.since) else . end)
+                | .exclude_projects = (((.exclude_projects // []) + (if $d != "" then [$d] else [] end)) | unique | map(select(. != $k)))
+                | if (.exclude_projects | length) == 0 then del(.exclude_projects) else . end')"
+            tmp="$(mktemp "$dir/standup-settings.json.XXXXXX")" || { unlock; die "could not write the standup settings"; }
+            if printf '%s\n' "$cur" >"$tmp"; then mv "$tmp" "$dir/standup-settings.json"; else rm -f "$tmp"; unlock; die "could not write the standup settings"; fi
+            unlock
+        fi
+        printf 'STANDUP SETTINGS %s\n' "$cur" ;;
     mark)
         # the panel's [x]: shared up to this entry (it and every older one)
         need_lane
