@@ -38,7 +38,7 @@ ent() { # id type at text [ref]
     jq -cn --argjson i "$1" --arg ty "$2" --arg at "$3" --arg t "$4" --arg r "${5:-}" '{id: $i, type: $ty, at: $at, text: $t, by: "engine"} + (if $r != "" then {ref: $r} else {} end)'; }
 
 echo "== standup group: su_scope, the scope of a pull request title =="
-# shellcheck source=../scripts/src/standup.sh
+# shellcheck source=/dev/null
 . "$PLUGIN/scripts/src/standup.sh"
 sc() { jq -rn --arg t "$1" "$STANDUP_JQ"' $t | su_scope // "-"'; }
 check_eq "feat(x): y gives x" "herdr-graph-engineering" "$(sc "feat(herdr-graph-engineering): standup timeline")"
@@ -49,7 +49,7 @@ check_eq "no prefix gives none" "-" "$(sc "Plain words (not a scope): here")"
 echo "== standup group: the lanes =="
 # monorepo "mono", project alpha (scope of the merged PR title): done today, and still going
 sgnew a1 closed "$(jq -cn --argjson p "$(pr 1 MERGED 'feat(alpha): ship the parser' 2026-12-09T10:00:00Z 2026-12-08T09:00:00Z)" \
-    --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" --argjson e2 "$(ent 2 done 2026-12-09T10:00:00Z 'PR #1 merged' https://github.com/o/mono/pull/1)" \
+    --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" --argjson e2 "$(ent 2 'done' 2026-12-09T10:00:00Z 'PR #1 merged' https://github.com/o/mono/pull/1)" \
     '{repo: "/w/mono", state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-09T11:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1, $e2]}}')"
 sgnew a2 open "$(jq -cn --argjson p "$(pr 2 OPEN 'feat(alpha): the cache' '' 2026-12-08T12:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T12:00:00Z x)" \
     '{repo: "/w/mono", state: "working", created: "2026-12-08T11:00:00Z", facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1], in_progress: {at: "2026-12-09T10:00:00Z", text: "writing the cache"}}}')"
