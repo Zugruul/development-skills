@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-10
+
+- test(herdr-graph-engineering): the ingest slow fetch test no longer times out in its first tick on a slow runner (#926) (`6b23bd7c`)
+
 ### v0.123.2 — 2026-12-10
 
 - fix(herdr-graph-engineering): a lock waiter that gives up no longer removes the holder's lock, and the standup summary test passes shellcheck (#925) (`e76316d5`)
