@@ -128,7 +128,7 @@ case "$kind" in
     opencode) args=(--session "$sid") ;;
     *) no_agent "no known way to resume a $kind agent (session id $sid)" ;;
 esac
-[ -n "$ws" ] || no_agent "herdr gave no workspace; start it in a tab made with the lane-agent mark (herdr tab create --env HERDR_GRAPH_LANE_AGENT=1): herdr agent start $name --kind $kind --pane <pane> -- ${args[*]}"
+[ -n "$ws" ] || no_agent "herdr gave no workspace; start it in a tab made with the lane-agent mark (herdr tab create --env HERDR_GRAPH_LANE_AGENT=1), then run in it: herdr agent start $name --kind $kind --pane <pane> -- ${args[*]}"
 # a lane agent carries the mark HERDR_GRAPH_LANE_AGENT (the data guard denies it the user's decisions):
 # it resumes in a tab of its own made with the mark, never in the root pane of the workspace, which has none
 intent tab --workspace "$ws"
