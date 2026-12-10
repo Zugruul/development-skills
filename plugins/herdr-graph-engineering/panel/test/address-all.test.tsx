@@ -1,4 +1,4 @@
-// [ADDRESS ALL] at the right end of the NEEDS YOU header (and key N): one message per orchestrator,
+// [address all] on the NEEDS YOU header, left of [collapse][expand] (and key N): one message per orchestrator,
 // with every open NEEDS YOU item it owns as a "Start NEEDS YOU item v1" block. An orchestrator entry
 // with a prompt (only the user can type it) is left out. It is sent by herdr agent prompt, which submits.
 import assert from 'node:assert/strict';
@@ -32,13 +32,18 @@ function ctxFor(state: PanelState, columns = 80): Context {
 const header = (rows: readonly Row[]) => rows.find((r): r is Extract<Row, {kind: 'header'}> => r.kind === 'header' && r.section === 'needs');
 type AddressAll = Extract<Effect, {type: 'addressAll'}>;
 
-test('header: [ADDRESS ALL] ends the NEEDS YOU header only, right of [collapse][expand]', () => {
+test('header: [address all] on the NEEDS YOU header only, left of [collapse][expand]', () => {
   const ctx = ctxFor(INITIAL);
   const w = ctx.layout.listWidth;
   const h = header(ctx.rows);
   assert.ok(h);
-  assert.deepEqual(addressAllButton(h, w), {text: ADDRESS_ALL_MARK, from: w - ADDRESS_ALL_MARK.length, to: w});
-  for (const b of groupButtons(h, w)) assert.ok(b.to < w - ADDRESS_ALL_MARK.length, 'the fold buttons stay left of it');
+  assert.equal(ADDRESS_ALL_MARK, '[address all]');
+  const all = addressAllButton(h, w);
+  const fold = groupButtons(h, w);
+  assert.ok(all && fold.length > 0, 'both show');
+  assert.equal(fold[fold.length - 1]?.to, w, 'the fold buttons end the header');
+  assert.deepEqual(all, {text: ADDRESS_ALL_MARK, from: fold[0]!.from - 1 - ADDRESS_ALL_MARK.length, to: fold[0]!.from - 1}, 'it sits left of them, one space between');
+  assert.deepEqual(addressAllButton({...h, collapse: false, expand: false}, w), {text: ADDRESS_ALL_MARK, from: w - ADDRESS_ALL_MARK.length, to: w}, 'no fold buttons: it ends the header');
   for (const r of ctx.rows) if (r.kind === 'header' && r.section !== 'needs') assert.equal(addressAllButton(r, w), null, r.section);
   assert.equal(addressAllButton(h, 'NEEDS YOU (9)'.length + 5), null, 'too narrow: it does not show');
 });
@@ -47,7 +52,9 @@ test('intent: a click on it and key N send every open item, one message per orch
   const ctx = ctxFor(INITIAL);
   const h = header(ctx.rows);
   assert.ok(h);
-  const [, click] = update(INITIAL, {type: 'click', line: ctx.rows.indexOf(h), col: ctx.layout.listWidth - 2}, ctx);
+  const btn = addressAllButton(h, ctx.layout.listWidth);
+  assert.ok(btn);
+  const [, click] = update(INITIAL, {type: 'click', line: ctx.rows.indexOf(h), col: btn.from + 1}, ctx);
   const [, key] = update(INITIAL, {type: 'addressAll'}, ctx);
   assert.deepEqual(click, key);
   const e = key as AddressAll;
@@ -94,11 +101,11 @@ test('effect: each message goes by hx.sh agent prompt (which submits), and a fai
   }
 });
 
-test('screen: the NEEDS YOU header shows [ADDRESS ALL] at its right end, and N sends', async () => {
+test('screen: the NEEDS YOU header shows [address all] left of [collapse], and N sends', async () => {
   const sent: Effect[] = [];
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async (x) => { sent.push(x); return OK; }}} size={{columns: 80, rows: 30}} mouse={false} />);
   await new Promise((r) => setTimeout(r, 5));
-  assert.match(strip(app.lastFrame()), /NEEDS YOU \(\d+\).*\[ADDRESS ALL\]/);
+  assert.match(strip(app.lastFrame()), /NEEDS YOU \(\d+\).*\[address all\] \[collapse\]/);
   app.stdin.write('N');
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(sent[0]?.type, 'addressAll');
