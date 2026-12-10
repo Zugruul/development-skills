@@ -71,6 +71,15 @@ else
     load() { echo "http://127.0.0.1:$port/decision/$(uri "$id")?$1"; }
 fi
 
+# stamp pass|fail -- for a hub card, record the checksum of the page that
+# passed: ui-hub.sh publish shows a draft only when it still matches.
+stamp() {
+    [[ -n "$id" && -z "$file$url" ]] || return 0
+    mkdir -p "$S/gate"
+    if [[ "$1" == pass ]]; then cksum <"$S/html/$id.html" | cut -d' ' -f1 >"$S/gate/$id.pass"
+    else rm -f "$S/gate/$id.pass"; fi
+}
+
 work="$(mktemp -d)"
 trap 'rm -rf "${work:?}"' EXIT
 budget="${UI_GATE_BUDGET:-30000}"
@@ -110,9 +119,11 @@ if [[ -z "$result" ]]; then
         jq -cn --args '{option: null, rule: "legacy-a11y-report", wcag: "", selector: "",
             message: "the red A11Y FAILURES bar shows (older template: no issue list; open the page to read it, or upgrade it with ui-options.sh upgrade)",
             severity: "error", runs: $ARGS.positional}' "${legacy[@]}"
+        stamp fail
         echo "GATE FAIL $target issues=1 warnings=0 runs=2 (older template: no #audit-result)" >&2
         exit 1
     fi
+    stamp pass
     echo "GATE PASS $target runs=2 warnings=0 (older template: no #audit-result; only its red bar was checked)" >&2
     exit 0
 fi
@@ -138,8 +149,10 @@ fi
 runs="$(jq '.runs | length' <<<"$result")"
 info="$(jq -r '"axe=\(.axe // "unknown") template=\(.template // "unknown")"' <<<"$result")"
 if [[ "$errors" -gt 0 ]]; then
+    stamp fail
     echo "GATE FAIL $target issues=$errors warnings=$warnings runs=$runs $info" >&2
     exit 1
 fi
+stamp pass
 echo "GATE PASS $target runs=$runs warnings=$warnings $info" >&2
 exit 0

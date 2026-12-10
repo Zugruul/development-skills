@@ -5,7 +5,8 @@
 # exits; every response closes the connection (HTTP/1.0).
 #
 #   GET  /, /index...       the hub page (templates/hub.html)
-#   GET  /api/state         {hubRev, pending[], answered[last 20]}
+#   GET  /api/state         {hubRev, stateDir, hubId, pending[], answered[last 20]}
+#                           (drafts are not pending: they wait in drafts/)
 #   GET  /decision/<id>     the page asked for that card
 #   GET  /vendor/axe.min.js the vendored axe-core the options page loads
 #   POST /api/answer        {id, selection, keep?} — keep=true files partial
@@ -61,7 +62,8 @@ state() {
         for f in "$OUTBOX"/*.json "$ARCHIVE/answers"/*.json; do
             [[ -f "$f" ]] && cat "$f" && echo
         done | jq -s 'sort_by(.answered // 0) | .[-20:]'
-    } | jq -s --arg rev "$hub_rev" '{hubRev: $rev, pending: .[0], answered: .[1]}'
+    } | jq -s --arg rev "$hub_rev" --arg sd "$S" --arg hid "$(cat "$S/hub-id" 2>/dev/null)" \
+        '{hubRev: $rev, stateDir: $sd, hubId: $hid, pending: .[0], answered: .[1]}'
 }
 
 answer() {

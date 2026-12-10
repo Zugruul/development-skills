@@ -119,3 +119,10 @@ check_absent "template: axeSweep swallows no error" "catch {}" "$axe_fn"
 check "template: issues are objects with a rule id" "function mk(option, rule, selector, message" "$tpl"
 check_absent "template: scores never classify by message text" "i.includes('[axe:')" "$tpl"
 check "template: carries its version" "UI_OPTIONS_TEMPLATE_VERSION" "$tpl"
+
+# Phase 2: draft cards and hub safety (D2, D7-D11).
+check "ui-options: asks a draft first" '"$ROOT/docs/ui-options/<design-id>.html" --draft' "$uo"
+check "ui-options: publishes after the gate" '$HUB publish <design-id>-r1' "$uo"
+check "ui-options: names doctor for hub trouble" '$HUB doctor' "$uo"
+check "ui-options: a stopped hub ends wait with exit 4" "HUB GONE" "$uo"
+check "ui-options: a bare --consume is refused" "is refused (exit 2)" "$uo"
