@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.120.4 — 2026-12-09
+
+- fix(herdr-graph-engineering): health engine memory sums only processes that run engine.sh (#913) (`f53496c2`)
+
+### v0.120.3 — 2026-12-09
+
+- fix(herdr-graph-engineering): make main CI green (hold, baseline, panel) (#901) (`09952b42`)
+
 ### v0.120.2 — 2026-12-09
 
 - ci: cancel a pull request's superseded runs; a superseded cancelled check does not block a merge (#912) (`c17b425a`)
