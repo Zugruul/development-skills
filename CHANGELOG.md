@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.123.0 — 2026-12-10
+
+- feat(herdr-graph-engineering): standup by day first, then by project; copy one day and folds in the panel (#921) (`ebb6b7b8`)
+
 ### v0.122.0 — 2026-12-10
 
 - feat(herdr-graph-engineering): plain standup language and a summary on top of every standup (#919) (`249f33df`)
