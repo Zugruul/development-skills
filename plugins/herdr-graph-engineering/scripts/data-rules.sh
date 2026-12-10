@@ -2402,6 +2402,9 @@ cmd_verify() {
     local p="${HERDR_GRAPH_PROFILE:-}" vf="${HERDR_GRAPH_VERIFY_FILE:-}" e="" r res why chk="" dir tmp
     [ "${1:-}" = --self ] && [ $# -eq 1 ] || usage "$USAGE"
     [ -n "$p" ] && [ -n "$vf" ] || return 0
+    # the check's own calls (opencode, aws, claude, codex) run without the two variables: opencode
+    # loads its plugin, which would start this self check again, nested, and overwrite the file
+    unset HERDR_GRAPH_PROFILE HERDR_GRAPH_VERIFY_FILE
     dr_load
     if [ "$DR_STATE" != protected ]; then res=UNKNOWN why="the data rules are not set (state $DR_STATE)"
     else
