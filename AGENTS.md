@@ -90,6 +90,8 @@ claude plugin validate . && claude plugin validate plugins/herdr && claude plugi
 bash .github/scripts/check-marketplaces.sh
 ```
 
+On GitHub, `ci.yml` cancels a pull request's older run when a new push to that pull request starts one (concurrency group `ci-pr-<number>`); a run on `main` is never cancelled, and `semver.yml` and `changelog.yml` have no concurrency group.
+
 `check-marketplaces.sh` also checks, for each maintained plugin: equal versions in both manifests, skill names and descriptions that all three clients accept, an OpenCode plugin beside any `hooks.json`, and a `## Clients` section in its README that names all three.
 
 ## Updating yourself

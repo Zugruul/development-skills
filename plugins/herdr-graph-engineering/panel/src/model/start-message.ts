@@ -112,11 +112,11 @@ export function startMessage(item: StartItem, now: string): string {
   return `${head}\n${body}\n${tail}`;
 }
 
-/** The total cap of one [ADDRESS ALL] message: the items that do not fit are named, not sent. */
+/** The total cap of one [address all] message: the items that do not fit are named, not sent. */
 const ALL_MAX = 64 * 1024;
 
 /**
- * The one message [ADDRESS ALL] sends to an orchestrator: every open NEEDS YOU item it owns, each as
+ * The one message [address all] sends to an orchestrator: every open NEEDS YOU item it owns, each as
  * its own "Start NEEDS YOU item v1" block (the same text [start] sends), in list order. Blocks that
  * would pass ALL_MAX are left out and counted on the last line; at least one block is always sent.
  */

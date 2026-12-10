@@ -140,7 +140,7 @@ export type Effect =
   | {readonly type: 'refresh'}
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
-  /** [ADDRESS ALL] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
+  /** [address all] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
   | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
@@ -496,7 +496,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
 }
 
 /**
- * [ADDRESS ALL]: every open NEEDS YOU item, the same items [start] sends one by one, grouped by the
+ * [address all]: every open NEEDS YOU item, the same items [start] sends one by one, grouped by the
  * orchestrator that owns it, one message per orchestrator. An orchestrator entry with a prompt (a
  * slash command only the user can type, or a grouped need's [send] lines) is left for the user.
  */

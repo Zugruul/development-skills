@@ -47,7 +47,12 @@ ci_verdict() { # pr-json session repo-root lane
     # one line per check that did not pass: its check run's id when it is a failed job whose
     # annotations may say it never started (an Actions job's id is its check run's id), else "-";
     # "bad" when it failed, "run" while it has no verdict yet; its name
-    checks="$(jq -r '(.statusCheckRollup // [])[] | select(if has("conclusion") or has("status")
+    # a CANCELLED check run with a later run of the same name on this head is superseded (a
+    # workflow's concurrency group cancelled it for the newer run): the newer run counts, not it
+    checks="$(jq -r '(.statusCheckRollup // []) as $all | $all[]
+        | select(. as $c | ($c.conclusion // "") != "CANCELLED"
+            or ([$all[] | select((.name // "") == ($c.name // "") and (.startedAt // "") > ($c.startedAt // ""))] | length) == 0)
+        | select(if has("conclusion") or has("status")
             then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
             else (.state != "SUCCESS") end)
         | [(if .status == "COMPLETED" and ((.conclusion // "") | IN("FAILURE", "STARTUP_FAILURE"))

@@ -129,27 +129,36 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
   });
 }
 
-/** The button at the right end of the NEEDS YOU header: every open item to its orchestrator. */
-export const ADDRESS_ALL_MARK = '[ADDRESS ALL]';
-/** The columns of the NEEDS YOU header's [ADDRESS ALL] (right-aligned at `width`), or null: another header, or too narrow. */
+/** The button of the NEEDS YOU header, left of its [collapse][expand]: every open item to its orchestrator. */
+export const ADDRESS_ALL_MARK = '[address all]';
+/** The [collapse] [expand] labels a header has, in order. */
+function foldMarks(row: Extract<Row, {kind: 'header'}>): {readonly open: boolean; readonly text: string}[] {
+  return [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
+}
+/** The columns the fold labels of a non-CLOSED header take at the right end, or 0 when they do not fit (NEEDS YOU: next to [address all]). */
+function foldWidth(row: Extract<Row, {kind: 'header'}>, width: number): number {
+  const len = foldMarks(row).reduce((n, m) => n + m.text.length, 0);
+  const all = row.section === 'needs' && headerLeft(row).length + 1 + ADDRESS_ALL_MARK.length <= width ? ADDRESS_ALL_MARK.length + 1 : 0;
+  return len && headerLeft(row).length + 1 + all + len <= width ? len : 0;
+}
+/** The columns of the NEEDS YOU header's [address all] (left of [collapse][expand], else right-aligned at `width`), or null: another header, or too narrow. */
 export function addressAllButton(row: Extract<Row, {kind: 'header'}>, width: number): {readonly text: string; readonly from: number; readonly to: number} | null {
   if (row.section !== 'needs' || headerLeft(row).length + 1 + ADDRESS_ALL_MARK.length > width) return null;
-  return {text: ADDRESS_ALL_MARK, from: width - ADDRESS_ALL_MARK.length, to: width};
+  const fold = foldWidth(row, width);
+  const to = fold ? width - fold - 1 : width;
+  return {text: ADDRESS_ALL_MARK, from: to - ADDRESS_ALL_MARK.length, to};
 }
 
-/** The [collapse] [expand] labels of a header that show, with their columns; none when they do not fit. */
+/** The [collapse] [expand] labels of a header that show, with their columns, at the right end; none when they do not fit. */
 export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number): {readonly open: boolean; readonly text: string; readonly from: number; readonly to: number}[] {
   if (row.section === 'closed') {
     return closedHeaderParts(row, width).right.filter((p) => p.id === 'collapse' || p.id === 'expand')
       .map((p) => ({open: p.id === 'expand', text: p.text, from: p.from, to: p.to}));
   }
-  const marks2 = [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
-  const len = marks2.reduce((n, m) => n + m.text.length, 0);
-  // NEEDS YOU keeps the right end for [ADDRESS ALL]
-  const end = addressAllButton(row, width) ? width - ADDRESS_ALL_MARK.length - 1 : width;
-  if (!len || headerLeft(row).length + 1 + len > end) return [];
-  let at = end - len;
-  return marks2.map((m) => {
+  const len = foldWidth(row, width);
+  if (!len) return [];
+  let at = width - len;
+  return foldMarks(row).map((m) => {
     const from = at;
     at += m.text.length;
     return {...m, from, to: at};

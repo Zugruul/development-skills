@@ -5,6 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+# Concurrency keys: a pull request run joins the group ci-pr-<number>, so a new push to that pull
+# request cancels its older run only. A push to main joins ci-push-<sha>, a group of its own, so a
+# main run is never cancelled and each main commit keeps its own result. The groups never mix
+# pull requests with each other or with main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('push-{0}', github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     runs-on: ubuntu-latest

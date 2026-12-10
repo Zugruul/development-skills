@@ -5,6 +5,8 @@ name: changelog
 # run on the same history gives the same file. Loop-safe: the script leaves out its own
 # chore(changelog) commits, so this job's push gives no new diff. It runs after the semver
 # job, so a release commit that job pushed is in the history it reads.
+# No concurrency group on purpose: the job pushes to main, and a cancel there would only
+# delay the file: the next run regenerates all of it. Without a group, no run is ever cancelled.
 on:
   workflow_run:
     workflows: [semver]
