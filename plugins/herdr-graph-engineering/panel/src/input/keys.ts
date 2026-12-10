@@ -40,6 +40,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'x': return {type: 'close'};
     case 'z': return {type: 'zoom'};
     case 's': return {type: 'start'};
+    case 'A': return {type: 'addressAll'};
     case 'S': return {type: 'stopMonitor'};
     case 'D': return {type: 'dataPane'};
     case 't': return {type: 'timeView'};
@@ -122,6 +123,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
+  ['A', '[ADDRESS ALL] (the right end of the NEEDS YOU header): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; an INGESTION row: start its proposal or next item now (ingest.sh start)'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed, an ingest lane too (MONITORING, INGESTION or DONE; its button [x move to closed]), after a yes · a note (NOTES): press twice (the first shows a red [confirm deletion?]) to delete it'],
   ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],

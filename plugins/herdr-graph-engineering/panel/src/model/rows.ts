@@ -129,6 +129,14 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
   });
 }
 
+/** The button at the right end of the NEEDS YOU header: every open item to its orchestrator. */
+export const ADDRESS_ALL_MARK = '[ADDRESS ALL]';
+/** The columns of the NEEDS YOU header's [ADDRESS ALL] (right-aligned at `width`), or null: another header, or too narrow. */
+export function addressAllButton(row: Extract<Row, {kind: 'header'}>, width: number): {readonly text: string; readonly from: number; readonly to: number} | null {
+  if (row.section !== 'needs' || headerLeft(row).length + 1 + ADDRESS_ALL_MARK.length > width) return null;
+  return {text: ADDRESS_ALL_MARK, from: width - ADDRESS_ALL_MARK.length, to: width};
+}
+
 /** The [collapse] [expand] labels of a header that show, with their columns; none when they do not fit. */
 export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number): {readonly open: boolean; readonly text: string; readonly from: number; readonly to: number}[] {
   if (row.section === 'closed') {
@@ -137,8 +145,10 @@ export function groupButtons(row: Extract<Row, {kind: 'header'}>, width: number)
   }
   const marks2 = [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
   const len = marks2.reduce((n, m) => n + m.text.length, 0);
-  if (!len || headerLeft(row).length + 1 + len > width) return [];
-  let at = width - len;
+  // NEEDS YOU keeps the right end for [ADDRESS ALL]
+  const end = addressAllButton(row, width) ? width - ADDRESS_ALL_MARK.length - 1 : width;
+  if (!len || headerLeft(row).length + 1 + len > end) return [];
+  let at = end - len;
   return marks2.map((m) => {
     const from = at;
     at += m.text.length;

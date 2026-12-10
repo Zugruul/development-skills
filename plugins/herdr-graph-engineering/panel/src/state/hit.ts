@@ -5,7 +5,7 @@
 // where they are drawn. Ink-only (panel/module-kinds.txt: cell): a front end that draws no terminal
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
-import {DISMISS_MARK, CARET_COLS, SEND_COLS, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
+import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
 import {monitorLine} from '../model/monitor-cells.js';
 import {segAt, standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
 import {windowFor} from '../model/scroll.js';
@@ -158,8 +158,10 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
   const cb = closedButtonAt(state, line, col, ctx);
   if (cb) return () => closedButton(state, cb, ctx);
-  // a section header's [collapse] [expand] fold or unfold every lane card of that section
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section; NEEDS YOU's [ADDRESS ALL] sends every item
   if (target?.kind === 'header') {
+    const all = addressAllButton(target, listWidth);
+    if (all && col >= all.from && col < all.to) return () => update(state, {type: 'addressAll'}, ctx);
     const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
     return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
   }
