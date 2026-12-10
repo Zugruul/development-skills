@@ -1,11 +1,14 @@
 // The top tabs and the standup screen as terminal lines (the layout the user picked: "Day by day").
-// Line 1 of the panel: control │ standup, the active one bold with ▌. The standup screen: Still going
-// first (two lines an item: its mark, name and age; then what happens now, with its PR), then one block
-// per day, newest first (✓, the name, the PR at the right), then the legend and the buttons. A long
-// name ends with …; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
+// Line 1 of the panel: control │ standup, the active one bold with ▌. The standup screen: one bold
+// heading per repository and project (standupGroups: "repo (project)", or the repository alone), and
+// indented under it that group's Still going (two lines an item: its mark, name and age; then what
+// happens now, with its PR; left out when the group has none), then one block per day, newest first
+// (✓, the name, the PR at the right); a blank line between groups only; then the legend and the
+// buttons. A long name ends with …; under 40 columns the age and the PR go first. Ink-only
+// (module-kinds.txt: cell).
 
 import {seg, type Line, type Seg} from './lines.js';
-import {ageText, dayLabel, NEEDS_NEWER_ENGINE, statusMark, weekdayText} from './standup-summary.js';
+import {ageText, dayLabel, NEEDS_NEWER_ENGINE, standupGroups, statusMark, weekdayText} from './standup-summary.js';
 import type {StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
@@ -58,26 +61,34 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
   const itemLines: number[] = [];
   const prSeg = (pr: {n: number; url: string} | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url}] : []);
   let i = 0;
-  lines.push([seg('Still going', 'fg', true), ...(width >= 44 ? [seg('  (started earlier, not finished)', 'dim')] : [])]);
-  if (!summary.still_going.length) lines.push([seg('  nothing', 'dim')]);
-  for (const g of summary.still_going) {
-    itemLines.push(lines.length);
-    const sel = i === cursor;
-    const mark = statusMark(g.status);
-    const blocked = g.status === 'blocked' || g.status === 'needs_you';
-    lines.push(spread([seg(' '), {text: mark, color: blocked ? 'red' : 'amber', bold: blocked}, seg(' '), {text: g.name, bold: true, inverse: sel, item: i}],
-      wide ? [seg(ageText(g.age_days), 'grey')] : [], width));
-    const now: Seg[] = [seg('   '), ...(blocked ? [{text: 'blocked: ', color: 'red', bold: true} as Seg] : []), {text: g.now, color: 'grey', item: i}];
-    lines.push(spread(now, prSeg(g.pr), width));
-    i += 1;
+  const goingHead = (indent: string): Line => [seg(`${indent}Still going`, 'fg', true), ...(width >= 44 + indent.length ? [seg('  (started earlier, not finished)', 'dim')] : [])];
+  const groups = standupGroups(summary);
+  if (!groups.length) {
+    lines.push(goingHead(''));
+    lines.push([seg('  nothing', 'dim')]);
   }
-  for (const d of summary.days) {
-    lines.push([]);
-    lines.push([seg(dayLabel(d.day, summary.today), 'fg', true)]);
-    for (const x of d.done) {
+  for (const [n, grp] of groups.entries()) {
+    if (n > 0) lines.push([]);
+    lines.push([{text: cut(grp.label, width), color: 'cyan', bold: true}]);
+    if (grp.still_going.length) lines.push(goingHead('  '));
+    for (const g of grp.still_going) {
       itemLines.push(lines.length);
-      lines.push(spread([seg(' '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], prSeg(x.pr), width));
+      const sel = i === cursor;
+      const mark = statusMark(g.status);
+      const blocked = g.status === 'blocked' || g.status === 'needs_you';
+      lines.push(spread([seg('   '), {text: mark, color: blocked ? 'red' : 'amber', bold: blocked}, seg(' '), {text: g.name, bold: true, inverse: sel, item: i}],
+        wide ? [seg(ageText(g.age_days), 'grey')] : [], width));
+      const now: Seg[] = [seg('     '), ...(blocked ? [{text: 'blocked: ', color: 'red', bold: true} as Seg] : []), {text: g.now, color: 'grey', item: i}];
+      lines.push(spread(now, prSeg(g.pr), width));
       i += 1;
+    }
+    for (const d of grp.days) {
+      lines.push([seg(`  ${dayLabel(d.day, summary.today)}`, 'fg', true)]);
+      for (const x of d.done) {
+        itemLines.push(lines.length);
+        lines.push(spread([seg('   '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], prSeg(x.pr), width));
+        i += 1;
+      }
     }
   }
   if (!summary.days.length) {

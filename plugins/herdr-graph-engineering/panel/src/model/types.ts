@@ -341,6 +341,10 @@ export interface StandupGoing {
   readonly lanes: readonly StandupLaneRef[];
   /** The repository of the summary it came from. */
   readonly root: string;
+  /** The name of its repository (su_group); '' in a file of an older engine: the name of root's folder counts. */
+  readonly repo: string;
+  /** Its project in a monorepo (the PR title's scope, else the one plugin or package folder it changes); null: the repository alone. */
+  readonly project: string | null;
 }
 /** One finished change: one line under its day. */
 export interface StandupDone {
@@ -350,10 +354,21 @@ export interface StandupDone {
   readonly lanes: readonly StandupLaneRef[];
   readonly at: string;
   readonly root: string;
+  readonly repo: string;
+  readonly project: string | null;
 }
 export interface StandupDay {
   readonly day: string;
   readonly done: readonly StandupDone[];
+}
+/** One repository and project of the standup screen (model/standup-summary.ts standupGroups): its heading, then its Still going, then its days. */
+export interface StandupGroup {
+  readonly repo: string;
+  readonly project: string | null;
+  /** The heading: "repo (project)", or the repository alone. */
+  readonly label: string;
+  readonly still_going: readonly StandupGoing[];
+  readonly days: readonly StandupDay[];
 }
 /** The counts of the standup archive (view-standup.json archive): entries, days, and the window start of the newest run. */
 export interface StandupArchiveCounts {
