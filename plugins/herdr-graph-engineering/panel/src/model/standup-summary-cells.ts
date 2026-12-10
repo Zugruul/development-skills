@@ -4,21 +4,16 @@
 // indented under it that group's Still going (two lines an item: its mark, name and age; then what
 // happens now, with its PR; left out when the group has none), then one block per day, newest first
 // (✓, the name, the PR at the right); a blank line between groups only; then the legend and the
-// buttons. A long name ends with …; under 40 columns the age and the PR go first. Ink-only
+// buttons. A long name or text is never cut: it wraps onto the next lines, indented under the text, and
+// the PR or age stays at the right of its first line; under 40 columns the age and the PR go first. Ink-only
 // (module-kinds.txt: cell).
 
-import {seg, type Line, type Seg} from './lines.js';
+import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {ageText, dayLabel, NEEDS_NEWER_ENGINE, standupGroups, statusMark, weekdayText} from './standup-summary.js';
 import type {StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
 export const SCREEN_KEY = '`';
-
-/** Text cut to `n` columns, with … when cut. */
-function cut(text: string, n: number): string {
-  if (n <= 0) return '';
-  return text.length <= n ? text : `${text.slice(0, Math.max(0, n - 1))}…`;
-}
 
 /** The panel's first line: the two top tabs, the active one bold with ▌; then, faint, since when and the key. */
 export function topTabLine(screen: 'control' | 'standup', summary: StandupSummary | undefined, width: number): Line {
@@ -31,34 +26,33 @@ export function topTabLine(screen: 'control' | 'standup', summary: StandupSummar
   return out;
 }
 
-/** A line with `right` at the right edge of `width`, after the left part cut to fit. */
-function spread(left: readonly Seg[], right: readonly Seg[], width: number): Line {
-  const rw = right.reduce((n, s) => n + s.text.length, 0);
+/** The text of a line, its columns. */
+const lineWidth = (l: readonly Seg[]): number => l.reduce((n, s) => n + s.text.length, 0);
+
+/** The left part wrapped (never cut, the next lines indented by `hang`), with `right` at the right edge of its first line. */
+function spread(left: readonly Seg[], right: readonly Seg[], width: number, hang: number): Line[] {
+  const rw = lineWidth(right);
   const room = Math.max(0, width - rw - (rw ? 1 : 0));
-  const out: Seg[] = [];
-  let used = 0;
-  for (const s of left) {
-    if (used >= room) break;
-    const t = cut(s.text, room - used);
-    out.push({...s, text: t});
-    used += t.length;
-  }
-  if (!rw) return out;
-  return [...out, {text: ' '.repeat(Math.max(1, width - used - rw))}, ...right];
+  const [first = [], ...rest] = fitSegs(left, room, hang);
+  if (!rw) return [first, ...rest];
+  return [[...first, {text: ' '.repeat(Math.max(1, width - lineWidth(first) - rw))}, ...right], ...rest];
 }
 
 export interface StandupScreen {
   readonly lines: readonly Line[];
   /** The first line of each item (standupItems order): the cursor keeps it in view. */
   readonly itemLines: readonly number[];
+  /** The last line of each item (a long item wraps over more lines). */
+  readonly itemLast: readonly number[];
 }
 
 /** The standup screen's body at `width`, the item at `cursor` shown selected. */
 export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number): StandupScreen {
-  if (!summary) return {lines: [[seg(NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: []};
+  if (!summary) return {lines: [[seg(NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: [], itemLast: []};
   const wide = width >= 40;
   const lines: Line[] = [];
   const itemLines: number[] = [];
+  const itemLast: number[] = [];
   const prSeg = (pr: {n: number; url: string} | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url}] : []);
   let i = 0;
   const goingHead = (indent: string): Line => [seg(`${indent}Still going`, 'fg', true), ...(width >= 44 + indent.length ? [seg('  (started earlier, not finished)', 'dim')] : [])];
@@ -69,24 +63,26 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
   }
   for (const [n, grp] of groups.entries()) {
     if (n > 0) lines.push([]);
-    lines.push([{text: cut(grp.label, width), color: 'cyan', bold: true}]);
+    lines.push(...fitSegs([{text: grp.label, color: 'cyan', bold: true}], width, 2));
     if (grp.still_going.length) lines.push(goingHead('  '));
     for (const g of grp.still_going) {
       itemLines.push(lines.length);
       const sel = i === cursor;
       const mark = statusMark(g.status);
       const blocked = g.status === 'blocked' || g.status === 'needs_you';
-      lines.push(spread([seg('   '), {text: mark, color: blocked ? 'red' : 'amber', bold: blocked}, seg(' '), {text: g.name, bold: true, inverse: sel, item: i}],
-        wide ? [seg(ageText(g.age_days), 'grey')] : [], width));
+      lines.push(...spread([seg('   '), {text: mark, color: blocked ? 'red' : 'amber', bold: blocked}, seg(' '), {text: g.name, bold: true, inverse: sel, item: i}],
+        wide ? [seg(ageText(g.age_days), 'grey')] : [], width, 5));
       const now: Seg[] = [seg('     '), ...(blocked ? [{text: 'blocked: ', color: 'red', bold: true} as Seg] : []), {text: g.now, color: 'grey', item: i}];
-      lines.push(spread(now, prSeg(g.pr), width));
+      lines.push(...spread(now, prSeg(g.pr), width, 5));
+      itemLast.push(lines.length - 1);
       i += 1;
     }
     for (const d of grp.days) {
       lines.push([seg(`  ${dayLabel(d.day, summary.today)}`, 'fg', true)]);
       for (const x of d.done) {
         itemLines.push(lines.length);
-        lines.push(spread([seg('   '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], prSeg(x.pr), width));
+        lines.push(...spread([seg('   '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], prSeg(x.pr), width, 5));
+        itemLast.push(lines.length - 1);
         i += 1;
       }
     }
@@ -98,9 +94,9 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
   const line = archiveText(summary);
   if (line) {
     lines.push([]);
-    lines.push([{text: cut(line, width), color: 'dim', archive: true}]);
+    lines.push(...fitSegs([{text: line, color: 'dim', archive: true}], width));
   }
-  return {lines, itemLines};
+  return {lines, itemLines, itemLast};
 }
 
 /** The archive line at the end of the standup screen (A or a click opens it); null while the archive is empty or missing. */

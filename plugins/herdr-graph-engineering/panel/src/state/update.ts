@@ -1036,6 +1036,8 @@ export interface StandupContext {
   readonly items: readonly StandupItem[];
   /** The first line of each item, in items order. */
   readonly itemLines: readonly number[];
+  /** The last line of each item (a long item wraps); absent: a Still going item has two lines, a done item one. */
+  readonly itemLast?: readonly number[];
   /** The screen's lines and the rows that show them. */
   readonly total: number;
   readonly rows: number;
@@ -1054,13 +1056,14 @@ export function switchScreen(state: PanelState, screen: 'control' | 'standup'): 
 /** The standup screen's scroll that shows item `cursor` (both its lines for a Still going item). */
 function standupKeep(state: PanelState, s: StandupContext, cursor: number): number {
   const first = s.itemLines[cursor] ?? 0;
-  const last = first + (s.items[cursor]?.kind === 'going' ? 1 : 0);
+  const lastOf = (c: number): number => s.itemLast?.[c] ?? (s.itemLines[c] ?? 0) + (s.items[c]?.kind === 'going' ? 1 : 0);
+  const last = lastOf(cursor);
   const win = windowFor(s.total, s.rows);
   let scroll = state.standupScroll;
   // up: from the line after the item before it, so the headings above the item (its group, Still
   // going, its day) show too, when they fit with the item
   if (first < scroll) {
-    const prev = cursor > 0 ? (s.itemLines[cursor - 1] ?? 0) + (s.items[cursor - 1]?.kind === 'going' ? 1 : 0) + 1 : 0;
+    const prev = cursor > 0 ? lastOf(cursor - 1) + 1 : 0;
     scroll = last - prev < win.rows ? Math.min(prev, first) : first;
   }
   if (last >= scroll + win.rows) scroll = last - win.rows + 1;
