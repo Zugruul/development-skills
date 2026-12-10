@@ -38,7 +38,7 @@ ent() { # id type at text [ref]
 
 echo "== standup summary: su_name, the PR title without its prefix =="
 nm() { jq -rn --arg t "$1" "$STANDUP_JQ"' $t | su_name(null)'; }
-# shellcheck source=../scripts/src/standup.sh
+# shellcheck source=/dev/null
 . "$PLUGIN/scripts/src/standup.sh"
 check_eq "feat(scope): x gives X" "Standup timeline, the standup tab" "$(nm "feat(herdr-graph-engineering): standup timeline, the standup tab")"
 check_eq "fix!: y gives Y" "Y is fixed" "$(nm "fix!: y is fixed")"
@@ -50,7 +50,7 @@ echo "== standup summary: done, still going, names, own PRs =="
 P1='https://github.com/o/r/pull/1'
 # done today: one own PR merged, the lane CLOSED, a title-less lane: its name from the PR title
 ssnew one closed "$(jq -cn --argjson p "$(pr 1 MERGED 'feat(x): ship the parser' 2026-12-09T10:00:00Z 2026-12-08T09:00:00Z)" \
-    --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z 'ship the parser' "$P1")" --argjson e2 "$(ent 2 done 2026-12-09T10:00:00Z 'PR #1 merged' "$P1")" \
+    --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z 'ship the parser' "$P1")" --argjson e2 "$(ent 2 'done' 2026-12-09T10:00:00Z 'PR #1 merged' "$P1")" \
     '{state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-09T11:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1, $e2]}}')"
 # still going, blocked, with a title in words and an idea that mentions a foreign merged PR
 ssnew two open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-06T09:00:00Z 'data rules')" --argjson e2 "$(ent 2 blocker 2026-12-09T09:00:00Z 'blocked: waits for your choice on the vendor list')" \
@@ -77,7 +77,7 @@ ssnew seven closed "$(jq -cn --argjson p "$(pr 7 CLOSED 'feat: seven')" --argjso
     '{state: "closed", history: ["2026-12-08T12:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1]}}')"
 # excluded done entry: the item is not shown
 ssnew eight closed "$(jq -cn --argjson p "$(pr 8 MERGED 'feat: eight' 2026-12-09T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z 'x')" \
-    --argjson e2 "$(ent 2 done 2026-12-09T09:00:00Z 'PR #8 merged' https://github.com/o/r/pull/8 | jq -c '.excluded = true')" \
+    --argjson e2 "$(ent 2 'done' 2026-12-09T09:00:00Z 'PR #8 merged' https://github.com/o/r/pull/8 | jq -c '.excluded = true')" \
     '{state: "closed", history: ["2026-12-09T09:30:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1, $e2]}}')"
 # cleared lane, merged yesterday; a monitor lane never counts
 ssnew nine cleared "$(jq -cn --argjson p "$(pr 9 MERGED 'chore: nine' 2026-12-08T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T08:00:00Z 'x')" \
@@ -183,7 +183,7 @@ echo "== view-standup.json: the engine writes it, only when it changes =="
 sstick() { (cd "$SS_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$SS_TMP/xs" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SS_TMP" \
     HERDR_GRAPH_NO_SIGNAL=1 NO_COLOR=1 TZ=UTC bash "$PLUGIN/scripts/engine.sh" tick --repo "$SS_REPO" --no-gh >/dev/null 2>&1); }
 sstick
-check_rc "the tick writes view-standup.json beside view.json" 0 "$([ -f "$SS_DIR/view-standup.json" ]; echo $?)"
+check_rc "the tick writes view-standup.json beside view.json" 0 "$([ -f "$SS_DIR/view-standup.json" ] && echo 0 || echo 1)"
 check_eq "it validates against \$defs/standupSummary" "" \
     "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" "$SS_DIR/view-standup.json" 2>&1)"
 check "it holds a CLOSED lane's merge" '"n":1,' "$(cat "$SS_DIR/view-standup.json")"
@@ -214,7 +214,9 @@ SSI="$SS_TMP/ids"
 mkdir -p "$SSI/closed"
 printf 'a\n' >"$SSI/a.yaml"; printf 'c\n' >"$SSI/closed/c.yaml"; printf 'd\n' >"$SSI/closed/d.yaml"
 # ssids: standup_summary_ids over a list with a file that moved away between the listing and the stat
+# shellcheck source=/dev/null
 ssids() { ( . "$PLUGIN/scripts/src/standup.sh"
+    # shellcheck disable=SC2329  # replaces the sourced function, called by standup_summary_ids
     standup_summary_files() { printf 'open\t%s\n' "$SSI/a.yaml" "$SSI/gone.yaml"; printf 'closed\t%s\n' "$SSI/closed/c.yaml" "$SSI/closed/d.yaml"; }
     standup_summary_ids "$SSI" 2>&1 ); }
 out="$(ssids)"
