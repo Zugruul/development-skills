@@ -383,6 +383,7 @@ const RULES = {
   'focus-obscured': ['Keyboard & focus', '2.4.11'],
   'tokens': ['Design system', ''],
   'perf': ['Design system', ''],
+  'audit-error': ['Semantics', ''],
   'testid-changed': ['Testability', ''],
   'lang': ['Semantics', '3.1.1'],
   'label-in-name': ['Semantics', '2.5.3'],
@@ -794,8 +795,10 @@ async function axeSweep() {
       if (clash) issues.push(mk(opt, 'target-size', `${t.el.tagName.toLowerCase()}${t.el.dataset.testid ? '#' + t.el.dataset.testid : ''}`,
         `${Math.round(t.r.width)}×${Math.round(t.r.height)}px < 24×24, and its 24 px circle overlaps a neighbor (enlarge it or space it out)`));
     }
-    issues.push(...panelChecks(p, opt));
-    issues.push(...optInChecks(p, opt));
+    try {   // one option whose mock (or a check) throws must not stop the audit
+      issues.push(...panelChecks(p, opt));
+      issues.push(...optInChecks(p, opt));
+    } catch (e) { issues.push(mk(opt, 'audit-error', 'preview', `audit threw: ${(e && e.message) || e}`)); }
     if (axe) {
       try {
         // N8: WCAG 2.0-2.2 A/AA tags; best-practice (landmarks, headings) only for
@@ -952,7 +955,9 @@ let _auditRun = 0;
 async function auditA11y() {
   if (AUDIT_ALL) return [];   // auditAll owns the page in gate mode
   const run = ++_auditRun;
-  const issues = await collectIssues();
+  let issues;
+  try { issues = await collectIssues(); }
+  catch (e) { issues = [mk(null, 'audit-error', 'page', `audit threw: ${(e && e.message) || e}`)]; showIssues(issues); return issues; }
   if (LANGS.length > 1) {
     if (_curLang !== 'qps-ploc') issues.push(...pseudoIssues());
     if (document.documentElement.dir !== 'rtl') issues.push(...rtlIssues());
@@ -974,21 +979,28 @@ async function auditAll() {
   const runs = [];
   const langs = LANGS.length > 1 ? LANGS : [null];
   let last = [];
-  for (const t of ['light', 'dark']) for (const l of langs) {
-    applyTheme(t, false);
-    if (l) setLang(l, false);
-    last = await collectIssues();
-    runs.push({ theme: t, lang: l || document.documentElement.lang || '', dir: document.documentElement.dir || 'ltr', issues: last });
-  }
-  if (LANGS.length > 1) {   // N13 pseudo-locale and N14 right to left, measured once (light theme)
-    applyTheme('light', false); setLang(langs[0], false);
-    runs.push({ theme: 'light', lang: 'qps', dir: 'ltr', issues: pseudoIssues() });
-    runs.push({ theme: 'light', lang: langs[0], dir: 'rtl', issues: rtlIssues() });
+  try {
+    for (const t of ['light', 'dark']) for (const l of langs) {
+      applyTheme(t, false);
+      if (l) setLang(l, false);
+      last = await collectIssues();
+      runs.push({ theme: t, lang: l || document.documentElement.lang || '', dir: document.documentElement.dir || 'ltr', issues: last });
+    }
+    if (LANGS.length > 1) {   // N13 pseudo-locale and N14 right to left, measured once (light theme)
+      applyTheme('light', false); setLang(langs[0], false);
+      runs.push({ theme: 'light', lang: 'qps', dir: 'ltr', issues: pseudoIssues() });
+      runs.push({ theme: 'light', lang: langs[0], dir: 'rtl', issues: rtlIssues() });
+    }
+  } catch (e) {
+    // the result is still written, so the gate says why instead of finding none
+    last = [mk(null, 'audit-error', 'page', `audit threw: ${(e && e.message) || e}`)];
+    runs.push({ theme: document.documentElement.dataset.theme || 'light', lang: _curLang || '', dir: document.documentElement.dir || 'ltr', issues: last });
   }
   showIssues(last);
   const out = document.createElement('pre');
   out.id = 'audit-result'; out.hidden = true;
-  out.textContent = JSON.stringify({ done: true, template: String(UI_OPTIONS_TEMPLATE_VERSION), axe: _axeState, testids: _testids, runs })
+  out.textContent = JSON.stringify({ done: true, template: String(UI_OPTIONS_TEMPLATE_VERSION), axe: _axeState, testids: _testids,
+                                     options: [...document.querySelectorAll('.option.panel')].map(p => p.dataset.option), runs })
     .replace(/[<>& ]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   out.dataset.done = '1';
   document.body.appendChild(out);

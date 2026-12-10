@@ -75,11 +75,13 @@ Hermetic: the hub's request handler is driven with raw HTTP on stdin, and a stub
 | --- | --- | --- |
 | `ui-gate.sh` exits 2: `no Chrome found` | No Chrome or Chromium on PATH or at the usual app paths | Install one, or set `UI_GATE_CHROME` to its binary (on WSL the Windows `chrome.exe` works). `ui-hub.sh doctor` shows what is found. |
 | `ui-gate.sh` exits 2: `the hub is not running` | The gate loads `/decision/<id>` from the hub | `ui-hub.sh start`, then gate again; or gate the file with `--file`. |
+| `ui-gate.sh` exits 2: `the page's audit did not finish` | The audit stopped before it wrote its result: it ran out of virtual time, or the URL is not an options page | Raise `UI_GATE_BUDGET` (ms, default 30000) for a large page; check the id or URL. An audit that throws is a gate issue `audit-error` instead. |
+| `ui-gate.sh` exits 2: `answers as another hub` / `another program` | The hub port is held by a stale or foreign hub | `ui-hub.sh doctor`, then `ui-hub.sh stop` and `ui-hub.sh start --port auto`. |
 | `ask` or `publish` exits 3 | The hub is stopped, or its port answers as another hub (another state dir) | `ui-hub.sh doctor`, then `ui-hub.sh start` or `ui-hub.sh start --port auto`. |
 | `publish` says `no passing gate` | The page changed after the gate, or the gate failed | Run `ui-gate.sh <id>`, fix what it prints, publish again. |
 | `wait` exits 4 (`HUB GONE`) | The hub stopped while the agent waited | `ui-hub.sh start`, then `wait` again. |
 | `answers --consume` exits 2 | A bare `--consume` would archive every agent's answers | Pass `--id <round id>`. |
-| Gate issue `axe-not-run` or `axe-error` | axe-core did not load or threw | Check that the hub serves `/vendor/axe.min.js`; the gate never passes without an axe run. |
+| Gate issue `axe-not-run` or `axe-error` | axe-core did not load, threw, or had no source (`--url` outside the hub) | Check that the hub serves `/vendor/axe.min.js`, or add `?axe=<url of axe.min.js>` to a `--url` page; the gate never passes without an axe run. |
 | Gate issue `scaffold-empty` | A mockup or chip slot from `ui-options.sh new` is still empty | Fill it with the real mockup or chips. |
 | Gate warning `template-outdated` | The page carries an older audit | `ui-options.sh upgrade <page>`, then gate again. |
 | The human sees an old version of the card | The page was asked again but not published | `ask --draft` hides the card until `publish`; publish after the gate. |

@@ -114,33 +114,10 @@ has_flag() { # <flag> <args...>
 
 # probe <port> — prints the body of GET /api/state on that port; fails when
 # nothing answers. A reply that is not a hub's state prints as it came.
-probe() {
-    if [[ -n "${UI_HUB_PROBE:-}" ]]; then
-        "$UI_HUB_PROBE" "$1" 2>/dev/null
-        return
-    fi
-    ( exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
-      printf 'GET /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3
-      body=0
-      while IFS= read -r -t 3 line <&3 || [[ -n "$line" ]]; do
-          if [[ $body -eq 1 ]]; then printf '%s\n' "$line"
-          elif [[ "${line%$'\r'}" == "" ]]; then body=1; fi
-      done ) 2>/dev/null
-}
+probe() { ui_design_hub_probe "$1"; }
 
 # owner <port> — who answers there: none | self | hub <state dir> | other
-owner() {
-    local body sd hid
-    body="$(probe "$1")" || { echo none; return; }
-    sd="$(jq -r '.stateDir // empty' <<<"$body" 2>/dev/null)"
-    hid="$(jq -r '.hubId // empty' <<<"$body" 2>/dev/null)"
-    if [[ -z "$sd" ]]; then
-        # an older hub (no stateDir) or another program
-        if jq -e 'has("pending")' >/dev/null 2>&1 <<<"$body"; then echo "hub unknown"; else echo other; fi
-    elif [[ "$sd" == "$S" && -n "$hid" && "$hid" == "$(cat "$HUBID" 2>/dev/null)" ]]; then echo self
-    else echo "hub $sd"
-    fi
-}
+owner() { ui_design_hub_owner "$S" "$1"; }
 
 hub_url() { echo "http://127.0.0.1:$(tr -d '[:space:]' <"$PORTFILE")"; }
 
@@ -324,20 +301,24 @@ case "$cmd" in
             exit 1
         fi
         did="$1"; title="$2"; html_file="$3"
-        cp "$html_file" "$HTML/$did.html" || exit 1
         blocking=false
         has_flag --blocking "$@" && blocking=true
         card="$(jq -n --indent 1 --arg id "$did" --arg t "$title" --argjson b "$blocking" --argjson c "$(date +%s)" \
             '{id: $id, title: $t, blocking: $b, created: $c}')"
-        url="$(check_live)"; live=$?
         if has_flag --draft "$@"; then
-            # D2: served for the gate, not shown: a pending card of this id leaves the hub.
+            # D2: served for the gate, not shown. A pending card of this id
+            # leaves the hub BEFORE its page changes, so an open hub tab never
+            # reloads into a page that has not passed the gate.
             printf '%s' "$card" >"$DRAFTS/$did.json"
             rm -f "$INBOX/$did.json"
+            cp "$html_file" "$HTML/$did.html" || exit 1
+            url="$(check_live)"; live=$?
             echo "drafted '$did' — gate it: ui-gate.sh $did, then: ui-hub.sh publish $did — hub: $url"
         else
+            cp "$html_file" "$HTML/$did.html" || exit 1
             printf '%s' "$card" >"$INBOX/$did.json"
             rm -f "$DRAFTS/$did.json"
+            url="$(check_live)"; live=$?
             echo "asked '$did' — hub: $url"
         fi
         exit "$live" ;;

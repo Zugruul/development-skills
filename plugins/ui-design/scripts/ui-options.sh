@@ -34,7 +34,7 @@ DIR="$ROOT/docs/ui-options"
 LETTERS="ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 template_version() { sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$1" | head -1; }
-html_escape() { local s="${1//&/&amp;}"; s="${s//</&lt;}"; printf '%s' "${s//>/&gt;}"; }
+html_escape() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' -e 's/"/\&quot;/g'; }
 
 # The awk helpers every command shares: a literal replace (no regex, no &).
 AWK_LIB='function repl(s, a, b,   i, out) { out = ""; while ((i = index(s, a)) > 0) { out = out substr(s, 1, i - 1) b; s = substr(s, i + length(a)) } return out s }'

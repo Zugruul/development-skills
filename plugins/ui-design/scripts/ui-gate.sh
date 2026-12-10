@@ -93,6 +93,15 @@ else
         die "the hub is not running -- run: ui-hub.sh start"
     fi
     [[ -n "$port" ]] || port="$(tr -d '[:space:]' <"$S/port" 2>/dev/null)"
+    # the port must answer as this hub (the same handshake as ui-hub.sh): a
+    # stale or foreign hub there would serve another page, or a 404, to gate
+    who="$(ui_design_hub_owner "$S" "$port")"
+    case "$who" in
+        self) ;;
+        none) die "nothing answers on port $port -- run: ui-hub.sh stop, then ui-hub.sh start" ;;
+        other) die "another program answers on port $port, not this hub -- run: ui-hub.sh doctor" ;;
+        *) die "port $port answers as another ${who/hub /hub (state dir }) -- run: ui-hub.sh doctor" ;;
+    esac
     [[ -f "$S/html/$id.html" ]] || die "no page for '$id' on the hub -- run: ui-hub.sh ask $id ..."
     target="$id"
     load() { echo "http://127.0.0.1:$port/decision/$(uri "$id")?$1"; }
@@ -135,6 +144,14 @@ result="$(awk 'BEGIN { RS = "\001" }
         printf "%s", substr(rest, 1, end - 1)
     }' "$work/dom.html" | sed -e 's/&lt;/</g' -e 's/&gt;/>/g' -e 's/&nbsp;/ /g' -e 's/&amp;/\&/g')"
 
+if [[ -z "$result" ]] && { grep -q 'UI_OPTIONS_TEMPLATE_VERSION' "$work/dom.html" || ! grep -q 'a11y-report' "$work/dom.html"; }; then
+    # Not an older page (those carry the old audit code, #a11y-report, and no
+    # template version): the audit stopped before it wrote its result.
+    stamp fail
+    tail -5 "$work/chrome.err" >&2
+    die "the page's audit did not finish (no #audit-result): it threw, ran out of time (UI_GATE_BUDGET=$budget ms of virtual time), or this is not an options page: $target"
+fi
+
 if [[ -z "$result" ]]; then
     # An older page: no #audit-result. Its red bar is the only signal.
     legacy=()
@@ -165,6 +182,16 @@ lines="$(jq -c '
     | map(.[0] + {runs: (map(.run) | unique)})
     | .[]
     | {option, rule, wcag: (.wcag // ""), selector: (.selector // ""), message, severity: (.severity // "error"), runs}' <<<"$result")"
+# D3: no pass without an axe run. The page reports axe-not-run when axe fails
+# to load; a page with no axe source at all (a --url outside the hub) says
+# "skipped", which is an error here too.
+axestate="$(jq -r '.axe // "unknown"' <<<"$result")"
+if [[ "$axestate" != ran ]] && ! jq -e 'select(.rule == "axe-not-run" or .rule == "axe-error")' >/dev/null 2>&1 <<<"$lines"; then
+    noaxe="$(jq -cn --arg s "$axestate" '{option: null, rule: "axe-not-run", wcag: "", selector: "",
+        message: "axe: not run (\($s)) -- gate a hub card or --file, or give the page ?axe=<url of axe.min.js>",
+        severity: "error", runs: []}')"
+    lines="${lines:+$lines$'\n'}$noaxe"
+fi
 # D6: a page whose audit is older than the installed template still gates,
 # with a warning that names the upgrade.
 installed="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html" | head -1)"
