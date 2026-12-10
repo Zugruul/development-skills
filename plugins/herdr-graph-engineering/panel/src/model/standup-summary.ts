@@ -163,3 +163,5 @@ export function itemLaneKey(item: StandupGoing | StandupDone, shown: ReadonlyMap
 
 export const LANE_CLEARED = "this change's lane was cleared";
 export const NEEDS_NEWER_ENGINE = 'the standup summary needs a newer engine';
+/** The line shown instead when the engine is current but could not build the summary (view-standup.error). */
+export const standupFailedText = (reason: string): string => `standup summary failed: ${reason}`;

@@ -85,7 +85,7 @@ Rules of a lane entry:
 
 ## view-standup.json
 
-`view-standup.json` (`$defs/standupSummary`) is the standup summary of every lane: open, CLOSED, and cleared lanes (`closed/cleared/`) changed in the last 15 days. Monitor and ingest lanes never count. `src/standup.sh` `su_summary` makes it, and `lane.sh standup summary --json` prints the same object. The engine writes it after `view-panel.json`, only when its content changes.
+`view-standup.json` (`$defs/standupSummary`) is the standup summary of every lane: open, CLOSED, and cleared lanes (`closed/cleared/`) changed in the last 15 days. Monitor and ingest lanes never count. `src/standup.sh` `su_summary` makes it, and `lane.sh standup summary --json` prints the same object. The engine writes it after `view-panel.json`, only when its content changes. When the build fails (a jq error, for example), the engine keeps the last good file, prints one line `standup summary failed: <reason>` and writes the reason, one line, to `view-standup.error` beside it; a good build removes that file. A front end with no summary shows `standup summary failed: <reason>` while `view-standup.error` is there, and says the summary needs a newer engine only when neither file is.
 
 - `since` is the local day of the oldest `started` entry, at most 14 days back (`STANDUP_SUMMARY_DAYS`, a constant). `today` is the local day of the write. Days are local days, by the UTC offset of the engine.
 - `still_going` holds every item that is not done, newest start first. `days` holds one block per day with a finished change, newest first. A front end only lays them out, and makes the `Today`, `Yesterday` and weekday labels from `day` and `today`.

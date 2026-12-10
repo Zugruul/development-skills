@@ -634,4 +634,6 @@ export interface ViewSnapshot {
   readonly repos?: RepoFacts;
   /** The standup summary of every lane folder (view-standup.json, merged); undefined: no folder has it yet (an older engine). */
   readonly standup?: StandupSummary;
+  /** Why the engine could not build the standup summary (view-standup.error), else missing. */
+  readonly standupError?: string;
 }

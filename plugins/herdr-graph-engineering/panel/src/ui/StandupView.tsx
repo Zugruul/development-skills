@@ -20,11 +20,13 @@ interface Props {
   readonly cursor: number;
   readonly scroll: number;
   readonly hoverOpen?: string | null;
+  /** Why the engine could not build the summary (view-standup.error). */
+  readonly error?: string | undefined;
 }
 
 /** One heading per repository and project, each with its Still going, then its days, newest first; the last line: the legend, [? keys], [c copy for Slack]. */
-export const StandupView = memo(function StandupView({summary, width, height, cursor, scroll, hoverOpen = null}: Props) {
-  const {lines} = useMemo(() => standupScreen(summary, width, cursor), [summary, width, cursor]);
+export const StandupView = memo(function StandupView({summary, width, height, cursor, scroll, hoverOpen = null, error = ''}: Props) {
+  const {lines} = useMemo(() => standupScreen(summary, width, cursor, error), [summary, width, cursor, error]);
   const footer = useMemo(() => standupFooterLine(width), [width]);
   const rows = Math.max(1, height - 1);
   return (

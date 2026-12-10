@@ -8,7 +8,7 @@
 // (module-kinds.txt: cell).
 
 import {seg, type Line, type Seg} from './lines.js';
-import {ageText, dayLabel, NEEDS_NEWER_ENGINE, standupGroups, statusMark, weekdayText} from './standup-summary.js';
+import {ageText, dayLabel, NEEDS_NEWER_ENGINE, standupFailedText, standupGroups, statusMark, weekdayText} from './standup-summary.js';
 import type {StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
@@ -54,8 +54,8 @@ export interface StandupScreen {
 }
 
 /** The standup screen's body at `width`, the item at `cursor` shown selected. */
-export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number): StandupScreen {
-  if (!summary) return {lines: [[seg(NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: []};
+export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, error = ''): StandupScreen {
+  if (!summary) return {lines: [[seg(error ? standupFailedText(error) : NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: []};
   const wide = width >= 40;
   const lines: Line[] = [];
   const itemLines: number[] = [];

@@ -77,8 +77,9 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip, state.zoom);
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
-  const screen = standupScreen(su, inp.columns - 2, state.standupCursor);
-  const standup = {items: standupItems(su), itemLines: screen.itemLines, total: screen.lines.length, rows: Math.max(1, listHeight - 1), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines};
+  const screen = standupScreen(su, inp.columns - 2, state.standupCursor, inp.snap.standupError);
+  const standup = {items: standupItems(su), itemLines: screen.itemLines, total: screen.lines.length, rows: Math.max(1, listHeight - 1), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines,
+    ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
   const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const lane = selectedLane(state, base);
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L

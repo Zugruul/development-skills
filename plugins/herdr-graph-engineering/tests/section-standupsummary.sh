@@ -226,7 +226,23 @@ check_eq "a vanished file is left out; every other file keeps its own place (ope
 id1="$(ssids | grep '/a.yaml$')"
 # the same size in the same second, written as lane.sh writes (a new file moved over the old one)
 printf 'b\n' >"$SSI/a.new" && mv "$SSI/a.new" "$SSI/a.yaml"
-check_rc "a rewrite of the same size in the same second gives a new stamp" 1 "$([ "$(ssids | grep '/a.yaml$')" = "$id1" ]; echo $?)"
+check_rc "a rewrite of the same size in the same second gives a new stamp" 1 "$([ "$(ssids | grep '/a.yaml$')" = "$id1" ] && echo 0 || echo 1)"
+
+echo "== view-standup.json: a failed build says why, never \"needs a newer engine\" =="
+# a jq program the jq on PATH cannot compile (the jq 1.7.1 case): one stderr line with the jq error,
+# the reason in view-standup.error for the panel, the last good summary kept; a good build removes it
+SF_DIR="$SS_TMP/failfolder"
+mkdir -p "$SF_DIR" && cp "$SS_DIR"/*.yaml "$SF_DIR/" && printf '{"kept":1}\n' >"$SF_DIR/view-standup.json"
+sfwrite() { (cd "$SS_REPO" && export TZ=UTC && . "$PLUGIN/scripts/src/common.sh" && . "$PLUGIN/scripts/src/standup.sh" && STANDUP_JQ="${1:-$STANDUP_JQ}" && rm -f "$SF_DIR/view-standup.key" && standup_view_write "$SF_DIR"); }
+sferr="$(sfwrite 'def broken: capture("x")? .w; ' 2>&1 >/dev/null)"
+check "the engine prints one line with the jq error" "standup summary failed: jq: error" "$sferr"
+check_eq "one line only" "1" "$(printf '%s\n' "$sferr" | grep -c .)"
+check "the reason is kept for the panel" "jq: error" "$(cat "$SF_DIR/view-standup.error" 2>/dev/null)"
+check_eq "the last good summary is kept" '{"kept":1}' "$(cat "$SF_DIR/view-standup.json")"
+check_eq "the same reason again prints nothing" "" "$(sfwrite 'def broken: capture("x")? .w; ' 2>&1 >/dev/null)"
+check_eq "a good build removes the reason and writes the summary" "absent|true" \
+    "$(sfwrite 2>/dev/null; [ -f "$SF_DIR/view-standup.error" ] && echo present || echo absent)|$(jq -c 'has("still_going")' "$SF_DIR/view-standup.json")"
+check_eq "no temporary file left" "" "$(find "$SF_DIR" -name 'view-standup.err.*' -o -name 'view-standup.error.*' -o -name 'view-standup.json.*')"
 
 stop_loops 2>/dev/null || true
 

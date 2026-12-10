@@ -64,6 +64,19 @@ ssnew inv closed "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)
 printf '%s\n' '{"kind":"day","day":"2026-11-20","archived_at":"2026-12-01T00:00:00Z","done":[{"key":"k9","name":"Archived thing","name_from":"pr","pr":null,"lanes":[],"at":"2026-11-20T10:00:00Z"}]}' \
     '{"kind":"day","day":"2026-11-21","archived_at":"2026-12-01T00:00:00Z","done":[{"key":"https://github.com/o/repo/pull/7","name":"Old parser","name_from":"pr","pr":{"n":7,"url":"https://github.com/o/repo/pull/7"},"lanes":[],"at":"2026-11-21T10:00:00Z"}]}' >"$SS_DIR/standup-archive.jsonl"
 
+echo "== standup since: every jq version compiles the program (jq 1.7.1 rejects \"f? .x\") =="
+check_eq "STANDUP_JQ compiles with $(jq --version 2>&1)" "" "$(jq -n "$STANDUP_JQ"' null' 2>&1 >/dev/null)"
+check_eq "a blocked history line gives its words (su_backfill)" '"blocked: waits for the vendor list"|"blocked"' \
+    "$(jq -c "$STANDUP_JQ"' [su_backfill({}).add[] | select(.type == "blocker") | .text] | "\(.[0] | tojson)|\(.[1] | tojson)"' -r \
+        <<<'{"state": "working", "created": "2026-12-09T08:00:00Z", "history": ["2026-12-09T09:00:00Z impl blocked - waits for the vendor list", "2026-12-09T10:00:00Z review blocked"]}')"
+# blocked and ongoing history on open and CLOSED lanes, with PRs: the summary since the start must build
+ssnew b1 open "$(jq -cn --argjson p "$(pr 9 OPEN 'fix(alpha): the vendor list' '' 2026-12-09T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" \
+    '{state: "working", created: "2026-12-09T08:00:00Z", history: ["2026-12-09T08:30:00Z state queued -> working", "2026-12-09T10:00:00Z impl blocked - waits for the vendor list"],
+      facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+ssnew b2 closed "$(jq -cn --argjson p "$(pr 10 MERGED 'fix(alpha): the retry' 2026-12-08T12:00:00Z 2026-12-08T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" \
+    '{state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-08T10:00:00Z impl blocked - waits for CI", "2026-12-08T11:00:00Z post ready", "2026-12-08T13:00:00Z lane closed"],
+      facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+
 echo "== standup since: the window and the start =="
 win="$(ss standup summary --json --now "$SS_NOW")"
 check_eq "window: a closed lane older than the files window is not read" "false" "$(jq -c '[.days[].day] | index("2026-11-21") != null' <<<"$win")"
@@ -94,6 +107,6 @@ check_eq "settings: the dropped project is left out (scope and folder named in t
 check_eq "settings: --since window still gives the window" "true" "$(ss standup summary --json --since window --now "$SS_NOW" | jq '.since > "2026-11-21"')"
 check_eq "settings: keep the project and back to the window" 'STANDUP SETTINGS {}' "$(ss standup settings --since window --keep-project old-tool)"
 check_eq "settings: a bad project name is refused" "2" "$(ss standup settings --drop-project 'a b' >/dev/null; echo $?)"
-check_eq "the lane files and the archive are untouched" "8|2" "$(find "$SS_DIR" -name '*.yaml' | wc -l | tr -d ' ')|$(grep -c . "$SS_DIR/standup-archive.jsonl")"
+check_eq "the lane files and the archive are untouched" "10|2" "$(find "$SS_DIR" -name '*.yaml' | wc -l | tr -d ' ')|$(grep -c . "$SS_DIR/standup-archive.jsonl")"
 
 rm -rf "${SS_TMP:?}"

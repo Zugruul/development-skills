@@ -28,7 +28,7 @@ import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/o
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
 import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
-import {itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, type StandupItem} from '../model/standup-summary.js';
+import {itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, type StandupItem} from '../model/standup-summary.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -1043,6 +1043,8 @@ export interface StandupContext {
   readonly roots: readonly string[];
   /** False while no lane folder has view-standup.json (an older engine). */
   readonly ready: boolean;
+  /** Why the engine could not build the summary (view-standup.error), when it says so. */
+  readonly error?: string;
 }
 
 /** The top tab: the other screen, kept across restarts. */
@@ -1112,10 +1114,10 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
       return pr ? [state, {type: 'openUrl', url: pr.url}] : [{...state, message: 'no PR for this one'}, null];
     }
     case 'standupNote':
-      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'making the standup note …'}, {type: 'standupNote', roots: s.roots}];
     case 'standupArchive':
-      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
     case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
     default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, A the archive, \` or Esc back`}, null];
