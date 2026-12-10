@@ -47,6 +47,25 @@ check "its shell killed: the watchdog ends within 10 s" "none" "$(lv_alive "$LV_
 lv_waitgone 5 "$LV_TMP/hang.sh"
 check "and its command too" "none" "$(lv_alive "$LV_TMP/hang.sh")"
 
+echo "== leftover: a watchdog stopped with TERM stops its own sleep too (LEFTOVER sleep 5) =="
+printf 'sleep 60\n' >"$LV_TMP/hang2.sh"
+printf '. "%s/scripts/src/proc.sh"\nrun_limit 60 bash "%s/hang2.sh"\n' "$PLUGIN" "$LV_TMP" >"$LV_TMP/rl2.sh"
+bash "$LV_TMP/rl2.sh" &
+lv_rl=$!
+lv_dog="" lv_sl="" lv_i=0
+while [ -z "$lv_sl" ] && [ "$lv_i" -lt 100 ]; do
+    sleep 0.1; lv_i=$((lv_i + 1))
+    # the watchdog: the child of rl2.sh that is a copy of its shell; its sleep: the watchdog's child
+    lv_dog="$(ps -A -o pid=,ppid=,args= 2>/dev/null | awk -v p="$lv_rl" -v s="$LV_TMP/rl2.sh" '$2 == p && index($0, s) { print $1; exit }')"
+    [ -z "$lv_dog" ] || lv_sl="$(ps -A -o pid=,ppid=,args= 2>/dev/null | awk -v p="$lv_dog" '$2 == p && $3 == "sleep" { print $1; exit }')"
+done
+check "the watchdog sleeps" "running" "$([ -n "$lv_sl" ] && echo running || echo none)"
+[ -z "$lv_dog" ] || kill "$lv_dog" 2>/dev/null
+sleep 1
+check "its TERM stops its sleep at once" "gone" "$([ -n "$lv_sl" ] && kill -0 "$lv_sl" 2>/dev/null && echo "alive" || echo gone)"
+kill9_tree "$lv_rl"; [ -z "$lv_sl" ] || kill -9 "$lv_sl" 2>/dev/null; wait "$lv_rl" 2>/dev/null
+lv_waitgone 5 "$LV_TMP/hang2.sh"
+
 echo "== leftover: an engine loop stopped during a tick leaves no process of its copy =="
 LV_E="$LV_TMP/e/herdr-graph-engineering"
 mkdir -p "$LV_E"
