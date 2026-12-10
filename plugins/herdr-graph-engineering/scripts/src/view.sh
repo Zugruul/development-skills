@@ -548,11 +548,11 @@ view_build() {
         rl="$(view_records | jq -cs --slurpfile m <(view_maps) --arg r "$r" "$VIEW_MAPS_JQ$VIEW_LANE_JQ" 2>/dev/null)" &&
             [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
         # each ingest lane's status file (ingest.sh, <lane folder>/ingest/<source>/<instance>/status.json), applied below
-        if ls "$d"/ingest/*/*/status.json >/dev/null 2>&1; then
+        if compgen -G "$d/ingest/*/*/status.json" >/dev/null; then
             istat="$istat$(jq -c --arg r "$r" 'objects | select((.lane // "") != "") | {root: $r, s: .}' "$d"/ingest/*/*/status.json 2>/dev/null)"$'\n'
         fi
         # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
-        if ls "$d"/*-status.json >/dev/null 2>&1; then
+        if compgen -G "$d/*-status.json" >/dev/null; then
             mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
         fi
         lanes="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -cs 'add')"
