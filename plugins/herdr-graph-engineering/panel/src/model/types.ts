@@ -361,11 +361,12 @@ export interface StandupDay {
   readonly day: string;
   readonly done: readonly StandupDone[];
 }
-/** One repository and project of the standup screen (model/standup-summary.ts standupGroups): its heading, then its Still going, then its days. */
+/** One repository of the standup screen (model/standup-summary.ts standupGroups): its heading, then its Still going, then its days, its items by project. */
 export interface StandupGroup {
   readonly repo: string;
+  /** Always null: the screen shows no project heading (kept for the view contract). */
   readonly project: string | null;
-  /** The heading: "repo (project)", or the repository alone. */
+  /** The heading: the repository. */
   readonly label: string;
   readonly still_going: readonly StandupGoing[];
   readonly days: readonly StandupDay[];
