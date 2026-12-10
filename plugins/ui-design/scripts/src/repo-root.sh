@@ -53,3 +53,41 @@ ui_design_repo_root() {
     fi
     pwd -P
 }
+
+# ui_design_hub_state -- the hub's state folder: $UI_HUB_STATE, else
+# <PRIMARY repo root>/.claude/ui-hub (#463: one hub for every worktree).
+ui_design_hub_state() {
+    if [[ -n "${UI_HUB_STATE:-}" ]]; then printf '%s\n' "$UI_HUB_STATE"
+    else printf '%s/.claude/ui-hub\n' "$(ui_design_repo_root)"; fi
+}
+
+# ui_design_hub_probe <port> -- the body of GET /api/state on 127.0.0.1:<port>
+# ($UI_HUB_PROBE <port> instead, for the tests); fails when nothing answers.
+ui_design_hub_probe() {
+    if [[ -n "${UI_HUB_PROBE:-}" ]]; then
+        "$UI_HUB_PROBE" "$1" 2>/dev/null
+        return
+    fi
+    ( exec 3<>"/dev/tcp/127.0.0.1/$1" || exit 1
+      printf 'GET /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3
+      body=0
+      while IFS= read -r -t 3 line <&3 || [[ -n "$line" ]]; do
+          if [[ $body -eq 1 ]]; then printf '%s\n' "$line"
+          elif [[ "${line%$'\r'}" == "" ]]; then body=1; fi
+      done ) 2>/dev/null
+}
+
+# ui_design_hub_owner <state-dir> <port> -- who answers on the port: none,
+# self (the hub of <state-dir>: same stateDir and hub id), "hub unknown" (an
+# older hub that does not say), "hub <its state dir>", or other (not a hub).
+ui_design_hub_owner() {
+    local body sd hid
+    body="$(ui_design_hub_probe "$2")" || { echo none; return; }
+    sd="$(jq -r '.stateDir // empty' <<<"$body" 2>/dev/null)"
+    hid="$(jq -r '.hubId // empty' <<<"$body" 2>/dev/null)"
+    if [[ -z "$sd" ]]; then
+        if jq -e 'has("pending")' >/dev/null 2>&1 <<<"$body"; then echo "hub unknown"; else echo other; fi
+    elif [[ "$sd" == "$1" && -n "$hid" && "$hid" == "$(cat "$1/hub-id" 2>/dev/null)" ]]; then echo self
+    else echo "hub $sd"
+    fi
+}
