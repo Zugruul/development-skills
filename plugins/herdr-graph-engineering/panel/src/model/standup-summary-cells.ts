@@ -56,6 +56,11 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
   const prSeg = (pr: {n: number; url: string} | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url}] : []);
   let i = 0;
   const goingHead = (indent: string): Line => [seg(`${indent}Still going`, 'fg', true), ...(width >= 44 + indent.length ? [seg('  (started earlier, not finished)', 'dim')] : [])];
+  // the plain summary on top (1 to 3 sentences, su_brief), word-wrapped, then a blank line
+  if (summary.summary) {
+    for (const l of wrapWords(summary.summary, Math.max(10, width))) lines.push([seg(l, 'fg')]);
+    lines.push([]);
+  }
   const groups = standupGroups(summary);
   if (!groups.length) {
     lines.push(goingHead(''));
@@ -97,6 +102,18 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
     lines.push(...fitSegs([{text: line, color: 'dim', archive: true}], width));
   }
   return {lines, itemLines, itemLast};
+}
+
+/** Text cut into lines of at most `width` characters at spaces; a longer word is cut. */
+export function wrapWords(text: string, width: number): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (const w of text.split(/\s+/).filter(Boolean)) {
+    const word = w.length > width ? w.slice(0, width) : w;
+    if (cur && cur.length + 1 + word.length > width) { out.push(cur); cur = word; } else cur = cur ? `${cur} ${word}` : word;
+  }
+  if (cur) out.push(cur);
+  return out;
 }
 
 /** The archive line at the end of the standup screen (A or a click opens it); null while the archive is empty or missing. */

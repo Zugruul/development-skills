@@ -52,7 +52,8 @@ export function parseStandupSummary(text: string, root: string): StandupSummary 
     return done.length ? [{day: str(d['day']), done}] : [];
   });
   const archive = archiveCounts(data['archive']);
-  return {since: str(data['since']), today: str(data['today']), still_going: going, days, ...(archive ? {archive} : {}), roots: [root]};
+  const summary = str(data['summary']).trim();
+  return {since: str(data['since']), today: str(data['today']), ...(summary ? {summary} : {}), still_going: going, days, ...(archive ? {archive} : {}), roots: [root]};
 }
 
 /**
@@ -68,11 +69,18 @@ export function mergeStandupSummaries(all: readonly (StandupSummary | null)[]): 
   return {
     since: have.map((s) => s.since).sort()[0] ?? '',
     today: have.map((s) => s.today).sort().at(-1) ?? '',
+    ...mergedSummary(have),
     still_going: have.flatMap((s) => s.still_going).sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')),
     days: [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([day, done]) => ({day, done: [...done].sort((a, b) => b.at.localeCompare(a.at))})),
     ...mergedArchive(have),
     roots: have.flatMap((s) => s.roots),
   };
+}
+
+/** The plain summaries of several repositories as one: each after its repository folder name. Nothing when none has one. */
+function mergedSummary(have: readonly StandupSummary[]): {summary?: string} {
+  const all = have.flatMap((s) => (s.summary ? [`${folderName(s.roots[0] ?? '')}: ${s.summary}`] : []));
+  return all.length ? {summary: all.join(' ')} : {};
 }
 
 /** The archive counts of several summaries added up; through the latest. Nothing when none has an archive. */

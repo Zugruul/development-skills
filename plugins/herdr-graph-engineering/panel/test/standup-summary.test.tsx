@@ -335,3 +335,18 @@ test('groups: moving up into a group shows its heading above the item, when it f
   // item 1 is on screen line 7; its group heading on line 5, Still going on line 6
   assert.equal(st.standupScroll, 4, 'from the blank line after the item before it: the heading shows');
 });
+
+test('the plain summary on top: parsed, word-wrapped above the groups with a blank line; an older file has none; two repositories each say theirs', () => {
+  const text = '2 changes finished since Mon Dec 7, 1 of them today. Still going: 3 changes. Blocked: Data rules phase 7: your choice on the vendor list.';
+  const s = parseStandupSummary(JSON.stringify({...FILE, summary: text}), REPO) as StandupSummary;
+  assert.equal(s.summary, text);
+  assert.equal(SUMMARY.summary, undefined, 'a file of an older engine has no summary');
+  const lines = standupScreen(s, 40, -1).lines.map(lineText);
+  const top = lines.slice(0, lines.indexOf(''));
+  assert.equal(top.join(' '), text, 'the whole summary, nothing added');
+  for (const l of top) assert.ok(l.length <= 40, `fits 40 columns: ${l}`);
+  assert.equal(lines[top.length + 1], 'example-app', 'the groups follow the blank line');
+  assert.equal(standupScreen(SUMMARY, 40, -1).lines.map(lineText)[0], 'example-app', 'no summary: the groups start at once');
+  const other = parseStandupSummary(JSON.stringify({...FILE, summary: 'Nothing finished.'}), '/x/other-repo') as StandupSummary;
+  assert.equal(mergeStandupSummaries([s, other])?.summary, `example-app: ${text} other-repo: Nothing finished.`);
+});
