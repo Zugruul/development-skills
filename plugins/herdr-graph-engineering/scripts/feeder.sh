@@ -168,13 +168,13 @@ pid_field() { awk -v n="$2" 'NR == 1 {printf "%s", $n}' "$fdir/$1.pid" 2>/dev/nu
 lock() { # stream: the stream's start lock, at most 5 s; a lock older than a minute is a dead start's
     local i=0 l="$fdir/$1.lock"
     mkdir -p "$fdir" 2>/dev/null
-    while ! mkdir "$l" 2>/dev/null; do
-        if [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then rmdir "$l" 2>/dev/null; continue; fi
+    while ! lock_mkdir "$l"; do
+        if [ -n "$(find "$l" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then lock_rmdir "$l"; continue; fi
         i=$((i + 1)); [ "$i" -lt 50 ] || return 1
         sleep 0.1
     done
 }
-unlock() { rmdir "$fdir/$1.lock" 2>/dev/null; }
+unlock() { lock_rmdir "$fdir/$1.lock"; }
 
 # verdict SPEC: 0 when the read may run; else prints REFUSED or NEEDS APPROVAL and returns 6
 verdict() {

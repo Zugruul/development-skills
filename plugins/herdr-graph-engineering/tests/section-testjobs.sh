@@ -173,6 +173,8 @@ TJ_C="$FIX/stub-compat"
 check_rc "the timeout stand-in stops a command past its limit with 124" 124 "$("$TJ_C/timeout" 1 sleep 10 >/dev/null 2>&1; echo $?)"
 check_rc "and passes the exit code of one that ends in time" 3 "$("$TJ_C/timeout" 10 sh -c 'exit 3' >/dev/null 2>&1; echo $?)"
 check_eq "and its standard input" "in" "$(echo in | "$TJ_C/timeout" 10 cat)"
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do "$TJ_C/timeout" 37.5 true; done
+check_eq "a command that ends at once leaves no watcher sleep behind" "0" "$(pgrep -fx 'sleep 37\.5' | wc -l | tr -d ' ')"
 check_rc "a bad duration is 125" 125 "$("$TJ_C/timeout" soon true >/dev/null 2>&1; echo $?)"
 tj_s="$("$TJ_C/setsid" sh -c 'ps -o pgid= -p $$; echo $$' 2>/dev/null | tr -s ' \n' ' ')"
 # shellcheck disable=SC2086  # two numbers, split on purpose

@@ -38,7 +38,7 @@ tick_lock_dir() { printf '%s/.tick' "$1"; }
 tick_take() { # dir: mkdir the lock and write the pid; 0 on success
     local l
     l="$(tick_lock_dir "$1")"
-    mkdir "$l" 2>/dev/null || return 1
+    lock_mkdir "$l" || return 1
     lock_pid_write "$l"
 }
 
@@ -73,13 +73,13 @@ tick_wait() {
     local d="$1" end=$((SECONDS + $2)) l mark slot rc=1 p
     self_pid
     l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.$SELF_PID" slot="$1/.tick-wait"
-    if ! mkdir "$slot" 2>/dev/null; then
+    if ! lock_mkdir "$slot"; then
         p="$(cat "$slot/pid" 2>/dev/null)"
         if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then return 1; fi
         # a slot with no pid yet: its waiter is between mkdir and the write
         [ -n "$p" ] || [ -z "$(find "$slot" -maxdepth 0 -mmin -1 2>/dev/null)" ] || return 1
-        rm -f "$slot/pid"; rmdir "$slot" 2>/dev/null
-        mkdir "$slot" 2>/dev/null || return 1
+        rm -f "$slot/pid"; lock_rmdir "$slot"
+        lock_mkdir "$slot" || return 1
     fi
     printf '%s\n' "$SELF_PID" >"$slot/pid"
     : >"$mark"
@@ -89,7 +89,7 @@ tick_wait() {
         if lock_reap "$l"; then tick_take "$d" && { rc=0; break; }; fi
     done
     rm -f "$mark" "$slot/pid"
-    rmdir "$slot" 2>/dev/null
+    lock_rmdir "$slot"
     return "$rc"
 }
 
@@ -123,7 +123,7 @@ tick_finish() { # dir
     local d="$1" l
     l="$(tick_lock_dir "$d")"
     rm -f "$l/ident" "$l/pid"
-    rmdir "$l" 2>/dev/null
+    lock_rmdir "$l"
     tick_pending "$d" || return 1
     if tick_waiter "$d"; then
         # the reader takes the lock within its next polls; a reader that leaves at its deadline,
@@ -147,6 +147,6 @@ tick_release() {
     local d="$1" l
     l="$(tick_lock_dir "$d")"
     rm -f "$l/ident" "$l/pid"
-    rmdir "$l" 2>/dev/null
+    lock_rmdir "$l"
     tick_pending "$d"
 }

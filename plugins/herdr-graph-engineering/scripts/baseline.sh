@@ -118,7 +118,7 @@ while :; do
     if [ "$force" -eq 0 ] && cached; then
         printf 'BASELINE CACHED %s %s FAIL: %s\n' "$sha" "$(count)" "$base.fails"; exit 0
     fi
-    if mkdir "$base.lock" 2>/dev/null; then
+    if lock_mkdir "$base.lock"; then
         lock_pid_write "$base.lock"; held="$base.lock"; break
     fi
     pid="$(cat "$base.lock/pid" 2>/dev/null)"

@@ -129,9 +129,9 @@ cache_write() { # repo JSON
 
 lock_take() {
     mkdir -p "$GHDIR"
-    if ! mkdir "$LOCK" 2>/dev/null; then
+    if ! lock_mkdir "$LOCK"; then
         lock_reap "$LOCK" || return 1
-        mkdir "$LOCK" 2>/dev/null || return 1
+        lock_mkdir "$LOCK" || return 1
     fi
     lock_pid_write "$LOCK"
     trap 'rm -rf "$LOCK"' EXIT

@@ -2315,14 +2315,14 @@ lane_tick() {
 loop_unlock() {
     local p=""
     { read -r p <"$1/loop.lock/pid"; } 2>/dev/null
-    [ "$p" != "$$" ] || { rm -f "$1/loop.lock/ident" "$1/loop.lock/pid"; rmdir "$1/loop.lock" 2>/dev/null; }
+    [ "$p" != "$$" ] || { rm -f "$1/loop.lock/ident" "$1/loop.lock/pid"; lock_rmdir "$1/loop.lock"; }
 }
 
 # loop_lock STATE: 0 when this process now holds loop.lock (taken, or taken over from a dead owner)
 loop_lock() {
     local l="$1/loop.lock"
-    if ! mkdir "$l" 2>/dev/null; then
-        lock_reap "$l" && mkdir "$l" 2>/dev/null || return 1
+    if ! lock_mkdir "$l"; then
+        lock_reap "$l" && lock_mkdir "$l" || return 1
     fi
     if ! lock_pid_write "$l"; then rm -rf "${l:?}"; return 1; fi
 }
@@ -3146,6 +3146,25 @@ start_node() {
         trpane="$(jq -r --arg a "$name" --arg t "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" \
             'if $t == $a then [(.result.agents // .agents // [])[]? | select(.name == $a)][0].pane_id // "" else "" end' <<<"$agents")"
         [ -z "$trpane" ] || mine="$trpane"
+    fi
+    # an agent of that name that a start of this lane left creating (the start stopped after the
+    # agent was made: Addition 8) is the node's own too: engine.sh start made it in a tab with the
+    # lane-agent mark. It gets a new owned entry (the creating one fails as a half-finished start)
+    # and is reused, never a second start. Only of the node's kind and in the lane checkout (else in
+    # the lane's workspace).
+    if [ -z "$mine" ]; then
+        local hent hpane hcwd hkind
+        IFS=$'\x1f' read -r hent hpane hcwd hkind < <(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l
+            | ([($l.owned // [])[] | select(.kind == "agent" and .status == "creating" and (.name // "") == $a) | .n] | last) as $e
+            | if $e == null then empty else ([(.result.agents // .agents // [])[]? | select(.name == $a)][0] // empty)
+              | [($e | tostring), (.pane_id // ""), (.cwd // ""), (.agent // "")] | join("\u001f") end' <<<"$agents")
+        if [ -n "$hpane" ] && [ "$hkind" = "$kind" ] && { { [ -n "$co" ] && { [ "$hcwd" = "$co" ] || [ "${hcwd#"$co"/}" != "$hcwd" ]; }; } ||
+            { [ -z "$co" ] && [ "${hpane#"$ws":}" != "$hpane" ]; }; }; then
+            hent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$hent" --id "$name" --pane "$hpane" >/dev/null
+            settle_half "$name" "$hent"
+            mine="$hpane"
+        fi
     fi
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then disposed of by the prune rules (dispose.sh

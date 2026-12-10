@@ -76,7 +76,7 @@ release_locks() { local l; for l in ${HELD_LOCKS[@]+"${HELD_LOCKS[@]}"}; do rm -
 lock_take() { # lock folder, message when it stays busy
     local tries=0 max="${HERDR_GRAPH_LOCK_TRIES:-30}"
     mkdir -p "$STATE_DIR"
-    while ! mkdir "$1" 2>/dev/null; do
+    while ! lock_mkdir "$1"; do
         lock_reap "$1" && continue
         tries=$((tries + 1))
         [ "$tries" -lt "$max" ] || die "$2" 1

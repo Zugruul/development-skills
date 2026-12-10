@@ -49,13 +49,13 @@ sanew run open "$(jq -cn \
 # a finished lane, CLOSED: every entry is older than the window
 sanew old closed "$(jq -cn --argjson p "$(pr 1 MERGED 'feat: ship the old parser' 2026-11-05T10:00:00Z 2026-11-01T09:00:00Z)" \
     --argjson e1 "$(ent 1 started 2026-11-01T09:00:00Z 'ship the old parser' https://github.com/o/r/pull/1)" \
-    --argjson e2 "$(ent 2 done 2026-11-05T10:00:00Z 'PR #1 merged' https://github.com/o/r/pull/1)" \
+    --argjson e2 "$(ent 2 'done' 2026-11-05T10:00:00Z 'PR #1 merged' https://github.com/o/r/pull/1)" \
     '{state: "closed", created: "2026-11-01T08:00:00Z", history: ["2026-11-05T11:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1, $e2]}}')"
 # a finished lane in the window, shared up to its done entry: two started entries (two PRs)
 sanew recent closed "$(jq -cn --argjson p1 "$(pr 2 MERGED 'feat: first' 2026-12-02T10:00:00Z 2026-12-01T09:00:00Z)" --argjson p2 "$(pr 3 MERGED 'feat: second' 2026-12-07T10:00:00Z 2026-12-03T09:00:00Z)" \
     --argjson e1 "$(ent 1 started 2026-12-01T09:00:00Z 'first' https://github.com/o/r/pull/2)" \
     --argjson e2 "$(ent 2 started 2026-12-03T09:00:00Z 'second' https://github.com/o/r/pull/3)" \
-    --argjson e3 "$(ent 3 done 2026-12-07T10:00:00Z 'PR #3 merged' https://github.com/o/r/pull/3)" \
+    --argjson e3 "$(ent 3 'done' 2026-12-07T10:00:00Z 'PR #3 merged' https://github.com/o/r/pull/3)" \
     '{state: "closed", created: "2026-12-01T08:00:00Z", history: ["2026-12-07T11:00:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p1, $p2]}, standup: {entries: [$e1, $e2, $e3], shared: 3}}')"
 # a monitor lane is never touched
 sanew mon open "$(jq -cn --argjson e1 "$(ent 1 started 2026-11-01T09:00:00Z 'x')" '{pattern: "monitor", state: "monitoring", standup: {entries: [$e1]}}')"

@@ -71,6 +71,29 @@ check_eq "a reused pid: taken" "0" "$( (export XDG_STATE_HOME="$LI_TMP/gst2"; . 
 echo "== lockid: proc_age reads ps etime =="
 check "a process started now is young" "young" "$(a="$(lic proc_age "$s2")"; [ -n "$a" ] && [ "$a" -lt 600 ] && echo young || echo "not: $a")"
 
+echo "== lockid: lock_mkdir gives one holder when mkdir says yes to both =="
+# uutils coreutils mkdir (Ubuntu 26.04) can report success to two callers that create one folder at
+# once (CI: 54 of 200 pairs). This stub mkdir always reports success: the claim must decide.
+LI_BIN="$LI_TMP/lying-mkdir"
+mkdir -p "$LI_BIN"
+printf '#!/bin/sh\n/bin/mkdir "$@" 2>/dev/null\nexit 0\n' >"$LI_BIN/mkdir"
+chmod +x "$LI_BIN/mkdir"
+L="$LI_TMP/l3"
+check_eq "the first taker holds the lock" "0" "$(PATH="$LI_BIN:$PATH" lic lock_mkdir "$L"; echo $?)"
+check_eq "a second taker is refused, though mkdir said yes" "1" "$(PATH="$LI_BIN:$PATH" lic lock_mkdir "$L"; echo $?)"
+check "the loser leaves the holder's folder" "present" "$([ -f "$L/claim" ] && echo present || echo absent)"
+check_eq "lock_rmdir releases it" "0" "$(lic lock_rmdir "$L"; echo $?)"
+check "the folder is gone" "absent" "$([ -d "$L" ] && echo present || echo absent)"
+LI_REPO="$LI_TMP/repo" LI_CNT="$LI_TMP/runs"
+git init -q -b main "$LI_REPO" && git -C "$LI_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+li_bl() { (cd "$LI_REPO" && PATH="$LI_BIN:$PATH" XDG_CACHE_HOME="$LI_TMP/cache" bash "$PLUGIN/scripts/baseline.sh" run --repo "$LI_REPO" --ref main --cmd "sleep 1; echo run >>$LI_CNT; exit 0"); }
+( li_bl >"$LI_TMP/b1" 2>&1 & li_bl >"$LI_TMP/b2" 2>&1 & wait )
+check_eq "two baseline runs at once with that mkdir: the command ran once" "1" "$(wc -l <"$LI_CNT" | tr -d ' ')"
+check "the other reuses the kept list" "BASELINE CACHED" "$(cat "$LI_TMP/b1" "$LI_TMP/b2")"
+unset -f li_bl
+echo "== lockid: no lock folder is taken with a bare mkdir =="
+check_eq "every lock site uses lock_mkdir" "" "$(grep -rnE '(if|while|until) +!? *mkdir +"|(&&|\|\|) *mkdir +"[^"]*(lock|slot|reap|LOCK)' "$PLUGIN/scripts" | grep -v 'src/lockid.sh')"
+
 kill "$s1" "$s2" 2>/dev/null; wait "$s1" "$s2" 2>/dev/null
 rm -rf "${LI_TMP:?}"
 unset -f lic

@@ -104,7 +104,7 @@
         "recent": {"description": "The last 10 history lines.", "$ref": "#/$defs/texts"},
         "audit": {"description": "The last 200 history lines, oldest first.", "$ref": "#/$defs/texts"},
         "history": {"description": "The count of every history line of the lane file.", "$ref": "#/$defs/count"},
-        "last": {"description": "The last history line.", "$ref": "#/$defs/text"},
+        "last": {"description": "The last history line that is not a standup bookkeeping line (standup: ...); the last line when all are.", "$ref": "#/$defs/text"},
         "prs": {"type": "array", "items": {"$ref": "#/$defs/pullRequest"}},
         "status": {"description": "open or closed (the lane file's place); empty when unknown.", "$ref": "#/$defs/text"},
         "recorded_pr": {"description": "The lane's pull request URL; empty when none.", "$ref": "#/$defs/text"},

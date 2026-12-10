@@ -68,6 +68,7 @@ echo "== own_prs: the schema =="
 check_eq "facts.own_prs is in the lane schema" "true" "$(jq -c '[.. | objects | select(has("own_prs"))] | length > 0' "$PLUGIN/references/view.schema.json")"
 echo "== own_prs: a first PR closed unmerged, a later one merged (review round 1) =="
 # sujq PROGRAM LANE_JSON: the standup jq of the plugin on one lane record
+# shellcheck source=/dev/null
 sujq() { (. "$PLUGIN/scripts/src/standup.sh" && jq -c "$STANDUP_JQ $1" <<<"$2"); }
 OP_U="https://github.com/o/r/pull"
 OP_P1='{"number":1,"url":"'"$OP_U"'/1","state":"CLOSED","createdAt":"2026-12-01T11:00:00Z","title":"feat: first try"}'

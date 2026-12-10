@@ -337,7 +337,7 @@ view_d_write() {
     view_d_on && [ -s "$lines" ] || return 0
     mkdir -p "$vd" 2>/dev/null || return 0
     case "$wait" in '' | *[!0-9]*) wait=50 ;; esac
-    while ! mkdir "$vd/.lock" 2>/dev/null; do
+    while ! lock_mkdir "$vd/.lock"; do
         lock_reap "$vd/.lock" && continue
         tries=$((tries + 1))
         [ "$tries" -lt "$wait" ] || return 0
@@ -988,7 +988,9 @@ view_build() {
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
              # that close (the CLOSED snapshot hash of the panel)
              closed: ($l | closed_at), close_id: ($l.close_id // ""),
-             nodes: $nodes, last: ($l.history[-1] // ""),
+             # the last event of the lane: a standup bookkeeping line (lane.sh standup, also the
+             # sync of the engine after a pause) only echoes an event already in the history
+             nodes: $nodes, last: ([($l.history // [])[] | select((type == "string" and test("^[^ ]+ standup: ")) | not)][-1] // $l.history[-1] // ""),
              held: $held_for,
              # the own open pull request of the lane conflicts with its base (src/state.sh conflicting): one event
              conflict: (($l | lstatus) == "open" and ($is_merged | not) and ($l | conflicting)),

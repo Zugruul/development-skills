@@ -51,7 +51,7 @@ state_lock() { # session
     local tries=0
     STATE_LOCK="$(events_file "$1").lock"
     mkdir -p "$(session_dir)"
-    while ! mkdir "$STATE_LOCK" 2>/dev/null; do
+    while ! lock_mkdir "$STATE_LOCK"; do
         lock_reap "$STATE_LOCK" && continue
         tries=$((tries + 1))
         [ "$tries" -lt 200 ] || return 1
@@ -113,8 +113,8 @@ event_log() { # session, old state JSON, new state JSON
 # put a fresh log over LOG.1 and lose the history.
 event_log_rotate() { # log, max bytes
     local l="$1.rotate" size
-    if ! mkdir "$l" 2>/dev/null; then
-        lock_reap "$l" && mkdir "$l" 2>/dev/null || return 0
+    if ! lock_mkdir "$l"; then
+        lock_reap "$l" && lock_mkdir "$l" || return 0
     fi
     lock_pid_write "$l"
     size="$(wc -c <"$1" 2>/dev/null | tr -d ' ')"
@@ -294,8 +294,8 @@ reconcile() { # session, full
     # one scan at a time; a signal that arrives during one is not lost: the scan runs again
     # a holder that is gone (or a pid of another process), or that has run for 10 min, is taken
     # over (lock_reap, src/lockid.sh); else its scan runs again for this signal
-    if ! mkdir "$lock" 2>/dev/null; then
-        if ! { lock_reap "$lock" 600 && mkdir "$lock" 2>/dev/null; }; then
+    if ! lock_mkdir "$lock"; then
+        if ! { lock_reap "$lock" 600 && lock_mkdir "$lock"; }; then
             : >"$rescan"
             return 0
         fi

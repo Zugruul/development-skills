@@ -31,7 +31,9 @@ rm -f "$mark"
 # an explicit <&0: a background command without job control would read /dev/null
 "$@" <&0 &
 c=$!
-( sleep "$d" & s=$!; trap 'kill "$s" 2>/dev/null; exit 0' TERM; wait "$s"
+# the watcher: its trap first, and on $! (set as soon as the sleep starts), so a TERM that comes at
+# once (a command that ends at once) never leaves the sleep running
+( trap 'kill $! 2>/dev/null; exit 0' TERM; sleep "$d" & wait "$!"
   if kill -0 "$c" 2>/dev/null; then : >"$mark"; kill -s "$sig" "$c" 2>/dev/null; fi ) &
 w=$!
 wait "$c" 2>/dev/null
