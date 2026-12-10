@@ -446,7 +446,8 @@ own_pr() { # repo file: writes .facts.pr and .facts.own_prs (and the recorded PR
     local r="$1" f="$2" lj n st pst purl url branch created out nwo found err="" stale
     lj="$(read_json "$f")" || return 0
     # the fields in one jq (a unit separator: read would merge the tabs around an empty field)
-    IFS=$'\x1f' read -r n st pst purl url branch created < <(jq -r "[.lane, (.state // \"\"), (.facts.pr.state // \"\"), (.facts.pr.url // \"\"), ($PR_JQ), (.branch // \"\"), (.created // \"\")]
+    # a MERGED state recorded with an error (the fetch failed as the PR merged) is unknown, not final
+    IFS=$'\x1f' read -r n st pst purl url branch created < <(jq -r "[.lane, (.state // \"\"), (if .facts.pr.error then \"\" else .facts.pr.state // \"\" end), (.facts.pr.url // \"\"), ($PR_JQ), (.branch // \"\"), (.created // \"\")]
         | map(tostring | gsub(\"[\\u001f\\n]\"; \" \")) | join(\"\\u001f\")" <<<"$lj" 2>/dev/null)
     [ "$st" != closed ] || return 0
     # a merged PR is final, while it is still the lane's PR: a newer own PR (the pr node, the
