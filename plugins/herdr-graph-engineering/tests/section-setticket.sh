@@ -15,6 +15,7 @@ tk() { (cd "$TK_REPO" && export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TK
 tkl() { yq -o=json '.' "$TK_DIR/$1.yaml" | jq -c "$2"; }
 
 tk new --lane t --pattern solo --idea "Make the export faster. Then more." --gate true >/dev/null
+tk standup add --lane t --type main --text "stream rows instead of buffering" >/dev/null
 check_eq "a new lane has no ticket" "null" "$(tkl t '.inputs.ticket')"
 out="$(tk standup copy --lane t)"
 check_absent "standup before: no ticket" "PAY-42" "$out"

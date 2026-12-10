@@ -111,7 +111,10 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|stop --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|stop --value V [--gate-unchecked]
+#                                                 ticket: the lane's ticket (.inputs.ticket, as --input ticket=ID; the
+#                                                 standup reads it first), attached after the lane started, changed, or
+#                                                 cleared with --value ""; one line, at most 200 characters (2 else)
 #                                                 targets (a monitor lane): its watched set, .inputs.targets; each
 #                                                 node brief that holds the old set changes with it
 #                                                 until (a monitor lane): its end condition, .inputs.until, the same way
@@ -1492,7 +1495,23 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until | ticket) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket or after" 2 ;; esac
+    # ticket: the lane's ticket, attached after the lane started (made later), changed or cleared ("").
+    # It is .inputs.ticket, the field lane.sh new --input ticket=ID writes and the standup reads first
+    if [ "$key" = ticket ]; then
+        if [ -z "$value" ]; then
+            update 'del(.inputs.ticket)' "ticket cleared"
+            printf 'TICKET %s cleared\n' "$lane"
+            exit 0
+        fi
+        case "$value" in *$'\n'* | *$'\r'*) die "ticket must be one line" 2 ;; esac
+        [ -n "${value//[[:space:]]/}" ] || die "ticket must not be blank; --value \"\" clears it" 2
+        [ "${#value}" -le 200 ] || die "ticket must be at most 200 characters" 2
+        ! looks_secret "$value" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        update '.inputs.ticket = $v' "ticket = $value" --arg v "$value"
+        printf 'TICKET %s %s\n' "$lane" "$value"
+        exit 0
+    fi
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
