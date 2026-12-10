@@ -109,6 +109,8 @@ Both go to `standup-archive.jsonl` beside the lane files, one record a line, app
 
 The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileFacts`), oldest first. Only `engine.sh` `own_pr` writes it, after its identity checks, and an entry is never removed. A lane without it counts `facts.pr`. A pull request that the lane only mentions (`facts.mentioned`) never counts.
 
+The lane's other pull requests, in any repository, are listed too (`prs` of the lane entry, from `facts.mentioned`): every pull request URL in the lane file outside `facts`. The lane file's `attached_prs` keeps the ones the lane made or works on: `lane.sh pr --lane L --add <URL>` (`--remove` drops it), each PR URL of a recorded node result (`lane.sh node --ref`, kept when a retry records another ref) and of a late follow-up result (`report.sh`). A recorded `pr` of another repository (a review lane's target) is read the same way. Each shows with its facts (state, draft, checks) from the same batched query as the repository's own pull requests: the attach's own tick lists it (UNKNOWN until read), its write leaves a refresh request, and a forced refresh (`engine.sh facts --refresh`) inside the 15 s gap still fetches a URL the last query did not hold. A merged or closed one stays listed with its state; none is an own pull request, so none makes the lane merged or done. The standup copy links them beside the own ones, never as a started or done entry. Write a pull request that the orchestrator learns of with `lane.sh pr --add`, never only in a note: a `repo #N` without the URL is not read.
+
 ## view.d and view.seq
 
 A reader that reads at most 1 MiB a file (a Herdr app mod) reads one lane at a time from `view.d/`, and only the lanes that changed.

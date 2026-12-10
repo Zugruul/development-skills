@@ -37,8 +37,10 @@
 # (its own and the ones it mentions, each once), the drift.sh caches, its gates and hook claims, and
 # the record's merge check, branch head, AFK tiers and closed flag.
 VIEW_LANE_JQ='map(.l as $l | .cf as $cf | .mc as $mc | .bh as $bh | .ht as $ht | $l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
-    [$l.facts.pr // empty | select(.url != null)] as $own
-    | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
+    [($l.facts.mentioned // [])[] | select(.url != null)] as $men
+    # a recorded PR of another repository is read as a mentioned one (engine.sh mentioned): its facts win
+    | [$l.facts.pr // empty | select(.url != null) | (k) as $ok | select(any($men[]; k == $ok) | not)] as $own
+    | ($men | reduce .[] as $p ([];
         ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1), lane_file: (.f // "")})'
 
 # view_lane_facts FILE LANE-JSON: sets mc (merge.sh's last verdict, or null), bh (the branch head that

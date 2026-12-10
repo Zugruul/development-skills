@@ -26,7 +26,8 @@ oppr() { # NUMBER STATE BRANCH [CROSS]: the pull request in gh.json
         '.[$u] = {number: $n, url: $u, state: $s, isDraft: false, isCrossRepository: $x, headRefName: $b, headRefOid: "abc", baseRefName: "main",
                   createdAt: "2026-12-0\($n % 9)T10:00:00Z", title: "feat: change \($n)"} + (if $s == "MERGED" then {mergedAt: "2026-12-08T10:00:00Z"} else {} end)' <<<"$j" >"$OP_GH/gh.json"
 }
-optick() { op ghfacts fetch --repo "$OP_REPO" --force >/dev/null 2>&1 || op ghfacts fetch --repo "$OP_REPO" >/dev/null 2>&1
+optick() { jq '.fetched_at = "2000-01-01T00:00:00Z"' "$OP_DIR/gh-facts.json" >"$OP_TMP/c.tmp" 2>/dev/null && mv "$OP_TMP/c.tmp" "$OP_DIR/gh-facts.json"
+    op ghfacts fetch --repo "$OP_REPO" --force >/dev/null 2>&1 || op ghfacts fetch --repo "$OP_REPO" >/dev/null 2>&1
     jq '.fetched_at = "2000-01-01T00:00:00Z"' "$OP_DIR/gh-facts.json" >"$OP_TMP/c.tmp" 2>/dev/null && mv "$OP_TMP/c.tmp" "$OP_DIR/gh-facts.json"
     op engine tick --repo "$OP_REPO" >/dev/null 2>&1; }
 
@@ -64,6 +65,66 @@ oppr 4 OPEN feat/w true
 optick
 check_eq "a PR from a fork: not recorded" '[1,2]' "$(opl w '[.facts.own_prs[].number]')"
 
+echo "== lane PRs of another repository: a node ref, lane.sh pr, a follow-up's result =="
+# a PR of another repository that the lane's agent opened (a node's ref, a follow-up's late result)
+# or the orchestrator attached (lane.sh pr --add) shows under the lane with its facts; none is the
+# lane's own PR, so none makes the lane merged or done
+OP_B="https://github.com/o/b/pull" OP_C="https://github.com/o/c/pull"
+opfx() { # URL NUMBER STATE: a pull request of another repository in gh.json
+    jq -c --arg u "$1" --argjson n "$2" --arg s "$3" '.[$u] = {number: $n, url: $u, state: $s, isDraft: ($s == "OPEN"), headRefName: "x\($n)", headRefOid: "h\($n)", baseRefName: "main", title: "chore: change \($n)"}
+        + (if $s == "MERGED" then {mergedAt: "2026-12-08T10:00:00Z"} else {} end)' "$OP_GH/gh.json" >"$OP_GH/gh.tmp" && mv "$OP_GH/gh.tmp" "$OP_GH/gh.json"; }
+opview() { jq -c --arg l "$1" '[.[] | select(.lane == $l) | .prs[] | [.number, .state]] | sort' "$OP_DIR/view.json"; }
+op lane new --repo "$OP_REPO" --lane x --pattern solo --idea "deploy it" --gate true --branch feat/x >/dev/null 2>&1
+op lane node --repo "$OP_REPO" --lane x --node impl --status "done" --result pass --ref "abc1234 $OP_B/5" >/dev/null 2>&1
+check_eq "a node's ref attaches its PR URL to the lane" "[\"$OP_B/5\"]" "$(opl x '.attached_prs // []')"
+check_eq "lane.sh pr --add attaches a PR of another repository" "PR ADDED x $OP_C/6" "$(op lane pr --repo "$OP_REPO" --lane x --add "$OP_C/6" 2>&1)"
+check_eq "a second --add changes nothing" "PR SAME x $OP_C/6" "$(op lane pr --repo "$OP_REPO" --lane x --add "$OP_C/6" 2>&1)"
+check "lane.sh pr --add refuses a URL that is no pull request" "BAD PR" "$(op lane pr --repo "$OP_REPO" --lane x --add "https://github.com/o/c/issues/6" 2>&1)"
+check_eq "the history names it without its URL" '1' "$(opl x '[.history[] | select(test("attached PR o/c#6$"))] | length')"
+check_eq "the attach's own tick lists it at once, unknown until its facts are read" '[[5,"UNKNOWN"],[6,"UNKNOWN"]]' "$(opview x)"
+opfx "$OP_B/5" 5 OPEN; opfx "$OP_C/6" 6 MERGED
+optick
+check_eq "the view lists both with their facts" '[[5,"OPEN"],[6,"MERGED"]]' "$(opview x)"
+check_eq "and the draft fact" 'true' "$(jq -c '[.[] | select(.lane == "x") | .prs[] | select(.number == 5) | .isDraft][0]' "$OP_DIR/view.json")"
+check_eq "none is an own PR" '[]' "$(opl x '.facts.own_prs // []')"
+check_eq "a merged attached PR does not merge the lane" 'false' "$(opl x '.state | IN("merged", "done")')"
+# a retry records another ref: the first result's PR stays the lane's
+op lane node --repo "$OP_REPO" --lane x --node impl --status running --why rerun --goal "run again" >/dev/null 2>&1
+op lane node --repo "$OP_REPO" --lane x --node impl --status "done" --result pass --ref "def5678" >/dev/null 2>&1
+check_eq "the retry recorded its own ref" '"def5678"' "$(opl x '.nodes.impl.ref')"
+check_eq "a later ref keeps the attached PR" "[\"$OP_B/5\",\"$OP_C/6\"]" "$(opl x '.attached_prs')"
+# a follow-up after the node ended reports its PR: kept late, and the PR attached at once
+check "a follow-up's result is kept late" "LATE x impl pass" "$(op report --repo "$OP_REPO" --lane x --node impl --result pass --ref "aaa1111 $OP_B/8" 2>&1)"
+check_eq "and its PR is attached" "[\"$OP_B/5\",\"$OP_C/6\",\"$OP_B/8\"]" "$(opl x '.attached_prs')"
+check "lane.sh pr --remove detaches it" "PR REMOVED x $OP_C/6" "$(op lane pr --repo "$OP_REPO" --lane x --remove "$OP_C/6" 2>&1)"
+check_eq "it leaves the lane file and the view" '[[5,"OPEN"],[8,"UNKNOWN"]]' "$(opview x)"
+
+echo "== lane PRs of another repository: engine.sh facts --refresh reads a just-attached one =="
+# a gap longer than the section, so the host speed cannot let it pass
+HERDR_GRAPH_GH_GAP=3600 op ghfacts refresh --repo "$OP_REPO" >/dev/null 2>&1
+opfx "$OP_C/9" 9 OPEN
+opfx "$OP_B/8" 8 CLOSED
+op lane pr --repo "$OP_REPO" --lane x --add "$OP_C/9" >/dev/null 2>&1
+HERDR_GRAPH_GH_GAP=3600 op engine facts --refresh --repo "$OP_REPO" >/dev/null 2>&1
+check_eq "a refresh inside the 15 s gap still reads the new PR" '"OPEN"' "$(jq -c --arg u "$OP_C/9" '.foreign[$u].state // null' "$OP_DIR/gh-facts.json")"
+check_eq "and the view shows its state" '[[5,"OPEN"],[8,"CLOSED"],[9,"OPEN"]]' "$(opview x)"
+check "a refresh with nothing new inside the gap still skips" "SKIP" "$(HERDR_GRAPH_GH_GAP=3600 op ghfacts refresh --repo "$OP_REPO" 2>&1)"
+
+echo "== lane PRs of another repository: a lane's pr of another repository, a merged lane =="
+op lane new --repo "$OP_REPO" --lane rv --pattern solo --idea "review it" --gate true >/dev/null 2>&1
+op lane set --repo "$OP_REPO" --lane rv --key pr --value "$OP_B/10" >/dev/null 2>&1
+opfx "$OP_B/10" 10 OPEN
+optick
+check_eq "the lane's pr of another repository shows with its facts" '[[10,"OPEN"]]' "$(opview rv)"
+op lane new --repo "$OP_REPO" --lane m --pattern solo --idea "ship it" --gate true --branch feat/m >/dev/null 2>&1
+op lane set --repo "$OP_REPO" --lane m --key pr --value "https://github.com/o/a/pull/12" >/dev/null 2>&1
+oppr 12 MERGED feat/m; optick
+check_eq "the lane's own PR reads merged" '"MERGED"' "$(opl m '.facts.pr.state')"
+op lane pr --repo "$OP_REPO" --lane m --add "$OP_C/11" >/dev/null 2>&1
+opfx "$OP_C/11" 11 OPEN
+optick
+check_eq "a lane whose own PR merged still reads its attached PR" '"OPEN"' "$(opl m "[.facts.mentioned[] | select(.url == \"$OP_C/11\") | .state][0]")"
+
 echo "== own_prs: the schema =="
 check_eq "facts.own_prs is in the lane schema" "true" "$(jq -c '[.. | objects | select(has("own_prs"))] | length > 0' "$PLUGIN/references/view.schema.json")"
 echo "== own_prs: a first PR closed unmerged, a later one merged (review round 1) =="
@@ -98,6 +159,10 @@ check_eq "copy: a closed unmerged own PR is left out beside the open one" '[2]' 
     "$(sujq 'su_copy | [.prs[].n]' "$(oplane working "$OP_P2O" "[$OP_P1,$OP_P2O]" '[]')")"
 check_eq "copy: a lane whose only PR closed still names it" '[1]' \
     "$(sujq 'su_copy | [.prs[].n]' "$(oplane working "$OP_P1" "[$OP_P1]" '[]')")"
+
+echo "== lane PRs of another repository: the standup copy =="
+check_eq "copy: the lane's attached PRs are linked, the closed one left out" "[5,9]" \
+    "$(sujq 'su_copy | [.prs[].n] | sort' "$(opl x '.')")"
 
 
 op engine stop-loop --repo "$OP_REPO" >/dev/null 2>&1 || true

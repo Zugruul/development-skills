@@ -451,8 +451,8 @@ own_pr() { # repo file: writes .facts.pr and .facts.own_prs (and the recorded PR
     [ "$st" != closed ] || return 0
     # a merged PR is final, while it is still the lane's PR: a newer own PR (the pr node, the
     # implementer's pass, lane.sh set --key pr) is read like any other (URLs compared in lower case, http
-    # read as https)
-    [ "$pst" != MERGED ] || [ "$(pr_url_key "$purl")" != "$(pr_url_key "$url")" ] || return 0
+    # read as https); the PRs it mentions are still read (a follow-up PR in another repository)
+    [ "$pst" != MERGED ] || [ "$(pr_url_key "$purl")" != "$(pr_url_key "$url")" ] || { mentioned "$r" "$f"; return 0; }
     nwo="$GH_NWO"
     [ -n "$nwo" ] || err="$NO_FACTS"
     found=""
@@ -519,16 +519,20 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
     lane_fields "$lj"; n="$LF_LANE"
     own="$(jq -r '.facts.pr.url // ""' <<<"$lj")"
     [ -n "$own" ] || own="$(jq -r "$PR_JQ" <<<"$lj")"
-    urls="$(jq -r --arg own "$own" '[.. | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique_by(ascii_downcase) | map(select(ascii_downcase != ($own | ascii_downcase))) | .[]' <<<"$lj" 2>/dev/null)"
-    [ -n "$urls" ] || return 0
+    # a recorded PR of another repository (a review lane's target) is no own PR: it is read here
+    case "$(pr_url_key "$own")" in "" | "https://github.com/$(printf '%s' "$GH_NWO" | tr '[:upper:]' '[:lower:]')/pull/"*) ;; *) [ -z "$GH_NWO" ] || own="" ;; esac
+    # the lane's own words, results, attached PRs (lane.sh pr) and own PRs, never its last mentioned
+    # facts: a URL that only they hold (lane.sh pr --remove) is no longer listed
+    urls="$(jq -r --arg own "$own" '[(del(.facts) | .. | strings), (.facts.pr.url // empty), ((.facts.own_prs // [])[] | .url // empty) | strings | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] | unique_by(ascii_downcase) | map(select(ascii_downcase != ($own | ascii_downcase))) | .[]' <<<"$lj" 2>/dev/null)"
     old="$(jq -c '.facts.mentioned // []' <<<"$lj")"
+    if [ -z "$urls" ]; then [ "$old" = "[]" ] || facts_write "$r" "$n" mentioned '[]' "$f"; return 0; fi
     while IFS= read -r u; do
         [ -n "$u" ] || continue
         # a final one is not read again
         out="$(jq -c --arg u "$u" '[.[] | select(.url == $u and (.state == "MERGED" or .state == "CLOSED"))][0] // empty' <<<"$old")"
         if [ -z "$out" ]; then
             out="$(cache_pr "$u")" && out="$(jq -ce 'objects | {number, url, state, isDraft, reviewDecision, mergedAt}' <<<"$out" 2>/dev/null)" ||
-                out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {url: $u, state: "UNKNOWN"}) + {error: "no GitHub facts yet"}' <<<"$old")"
+                out="$(jq -c --arg u "$u" '([.[] | select(.url == $u)][0] // {number: ($u | capture("/pull/(?<k>[0-9]+)") | .k | tonumber), url: $u, state: "UNKNOWN"}) + {error: "no GitHub facts yet"}' <<<"$old")"
         fi
         facts="$(jq -c --argjson o "$out" '. + [$o]' <<<"$facts")"
     done <<<"$urls"

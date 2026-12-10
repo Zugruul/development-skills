@@ -229,8 +229,13 @@ STANDUP_JQ='
         | ([$es[] | select(.type == "in_review")] | last) as $rev
         | ($l | su_group) as $g
         | {key: ($ticket // ($pr.url // null) // .lane), ticket: $ticket, name: $name, repo: $g.repo, project: $g.project,
-           prs: ([su_own_prs[] | select((.state // "") | ascii_upcase != "CLOSED")] | if length > 0 then . else [$l | su_own_prs[-1:][]] end
-                 | map({n: (.number // "?"), url})),
+           prs: (([su_own_prs[] | select((.state // "") | ascii_upcase != "CLOSED")] | if length > 0 then . else [$l | su_own_prs[-1:][]] end
+                 | map({n: (.number // "?"), url}))
+                 # the PRs of the lane in any repository (lane.sh pr, a PR URL of a result): links only, never a done
+                 # or started entry; one its facts read CLOSED is left out
+                 | . as $o | reduce (($l.attached_prs // [])[] | ascii_downcase as $a
+                     | select(any(($l.facts.mentioned // [])[]; ((.url // "") | ascii_downcase) == $a and .state == "CLOSED") | not)) as $u
+                     ($o; if any(.[]; ((.url // "") | ascii_downcase) == ($u | ascii_downcase)) then . else . + [{n: ($u | capture("/pull/(?<k>[0-9]+)") | .k | tonumber), url: $u}] end)),
            done: any($es[]; .type == "done"),
            next: ($ticket == null and $pr == null),
            show: (($es | length) > 0 or $now != ""),
