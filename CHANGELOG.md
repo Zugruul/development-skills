@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.123.1 — 2026-12-10
+
+- fix(herdr-graph-engineering): the standup summary builds with jq 1.7.1, and a failed build says why (#922) (`7fd0696e`)
+
 ### v0.123.0 — 2026-12-10
 
 - feat(herdr-graph-engineering): standup by day first, then by project; copy one day and folds in the panel (#921) (`ebb6b7b8`)
