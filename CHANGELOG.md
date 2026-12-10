@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.123.4 — 2026-12-10
+
+- fix(herdr-graph-engineering): main CI green again after #924 (#927) (`44aeb25c`)
+
 ### v0.123.3 — 2026-12-10
 
 - fix(herdr-graph-engineering): list a lane's pull requests of other repositories under it (#924) (`c70467a0`)
