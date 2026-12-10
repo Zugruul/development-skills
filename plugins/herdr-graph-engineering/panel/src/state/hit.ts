@@ -158,7 +158,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
   const cb = closedButtonAt(state, line, col, ctx);
   if (cb) return () => closedButton(state, cb, ctx);
-  // a section header's [collapse] [expand] fold or unfold every lane card of that section; NEEDS YOU's [ADDRESS ALL] sends every item
+  // a section header's [collapse] [expand] fold or unfold every lane card of that section; NEEDS YOU's [address all] sends every item
   if (target?.kind === 'header') {
     const all = addressAllButton(target, listWidth);
     if (all && col >= all.from && col < all.to) return () => update(state, {type: 'addressAll'}, ctx);
