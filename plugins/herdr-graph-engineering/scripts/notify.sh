@@ -24,7 +24,8 @@
 #   notify.sh list --session S         the open events
 #   notify.sh prompt --session S --id N --index I
 #                                      the panel's click: clear the orchestrator's input box and type
-#                                      prompt I (from 0) of its needs entry N, without Enter
+#                                      prompt I (from 0) of its needs entry N, then one Enter (none
+#                                      when the box could not be seen to clear)
 #                                      (src/events.sh click_prompt; exit 1: nothing typed, and why;
 #                                      while the orchestrator works the click waits, and a click
 #                                      on the waiting prompt cancels it)

@@ -521,7 +521,8 @@ box_empty() { # screen text with ANSI styles, client kind
 }
 
 # A click on a prompt line of the orchestrator's NEEDS YOU entry (the panel): put that text in
-# the orchestrator's input box, never submitted. Only into the recorded orchestrator pane, only
+# the orchestrator's input box and submit it with one Enter (only when the box was recognisably
+# empty first; else it is typed and not submitted). Only into the recorded orchestrator pane, only
 # while it is idle or done. The box is cleared with Ctrl+E (end of line) and Ctrl+U (delete to
 # the line's start), which Claude Code, Codex and OpenCode all document; a further pair per
 # extra line. Never Ctrl+C or Esc: they can exit a client or interrupt a turn. Claude Code and
@@ -577,7 +578,11 @@ type_prompt() { # session, entry id, prompt number (from 0)
     pane="$(jq -r .pane_id <<<"$READY_AGENT")"
     orchestrator_ready "$s" || return
     hx pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not typed: herdr could not send the text"; return 1; }
-    if [ "$CLEARED" -eq 1 ]; then echo "typed: press Enter there"; else echo "typed: check the box, then press Enter"; fi
+    # submitted once, as [start] does, only when the box was recognisably empty: then it holds
+    # exactly the prompt the user pressed [send] on, and nothing of their own
+    [ "$CLEARED" -eq 1 ] || { echo "typed: check the box, then press Enter"; return 0; }
+    hx pane send-keys "$pane" enter >/dev/null 2>&1 || { echo "typed: herdr could not press Enter; press Enter there"; return 0; }
+    echo "sent"
 }
 
 # <session>.prompt.json {id, n, text, state: waiting|inserted, since}: the one prompt line of the

@@ -125,7 +125,7 @@ export type Effect =
   | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
-  /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
+  /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
@@ -471,7 +471,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     const {session, id} = row.dismiss;
-    // [send]: a prompt only the user can send is typed into the orchestrator's pane (no Enter), as its prompt line's Enter
+    // [send]: a prompt only the user can send is typed into the orchestrator's pane and submitted, as its prompt line's Enter
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];

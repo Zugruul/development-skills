@@ -54,7 +54,7 @@ function mockLine(effect: Effect): string {
       }
       case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
-      case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
+      case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
         if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
         return effect.target.kind === 'orch'

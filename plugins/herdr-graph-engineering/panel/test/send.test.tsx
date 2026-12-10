@@ -1,5 +1,5 @@
 // [send] on a NEEDS YOU item whose action is a prompt the user sends (a session need with a
-// prompt, e.g. /reload-plugins): it types the prompt into the orchestrator's pane (no Enter),
+// prompt, e.g. /reload-plugins): it types the prompt into the orchestrator's pane and submits it with one Enter,
 // as the prompt line's Enter does, and never sends "Start NEEDS YOU item". Other items keep [start].
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
