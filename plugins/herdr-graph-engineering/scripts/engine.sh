@@ -1688,6 +1688,17 @@ standup_step() {
     lane_sh standup auto --repo "$1" --lane "$3" --text "$4" >/dev/null 2>&1 || true
 }
 
+# standup_archive_step REPO DIR: the standup archive (lane.sh standup archive --run), at the first tick of each
+# local day: entries older than the summary window or already shared, and the summary days before the
+# window, move to standup-archive.jsonl. DIR/standup-archive.day holds the day it last ran
+standup_archive_step() {
+    local day
+    day="$(date +%Y-%m-%d)"
+    [ "$(cat "$2/standup-archive.day" 2>/dev/null)" != "$day" ] || return 0
+    lane_sh standup archive --run --repo "$1" >/dev/null 2>&1 || return 0
+    printf '%s\n' "$day" >"$2/standup-archive.day"
+}
+
 # view_empty_refused DIR NEW: true (0) when NEW is the empty view "[]", DIR/view.json is not empty, and
 # the folder still holds a lane file (open or closed). Then it logs this writer's pid, copy (the scripts
 # folder it runs from) and cwd to DIR/view-guard.log, so the caller keeps the view it has.
@@ -2101,7 +2112,9 @@ tick_repo() { # repo dir
         done < <(closed_unsettled "$d")
         tt_mark closed closed_keep
         closed_keep_step "$r" "$d"
-        tt_mark closed_keep spaces
+        tt_mark closed_keep standup_archive
+        standup_archive_step "$r" "$d"
+        tt_mark standup_archive spaces
         sweep_spaces "$d"
         tt_mark spaces streams
         # the monitors' data streams: repair, age, eviction to the lane budget, closed lanes after

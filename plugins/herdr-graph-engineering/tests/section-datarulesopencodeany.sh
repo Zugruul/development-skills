@@ -141,6 +141,25 @@ check "any with a model of a provider from the environment: VERIFIED" "VERIFIED|
 printf '\033[0m\n\342\224\214  Credentials \033[90m~/.local/share/opencode/auth.json\n\342\224\202\n\342\224\224  0 credentials\n' >"$OA_STUB/providers.txt"
 printf 'opencode/free-model\namazon-bedrock/model-x\namazon-bedrock/model-y\n' >"$OA_STUB/models.txt"
 
+echo "-- verify --self: the check's own opencode calls start no nested self check"
+# opencode loads its plugin, which runs the self check when both variables are set: this stub does
+# the same (bounded), and counts each nested start
+mv "$OA_BIN/opencode" "$OA_BIN/opencode.plain"
+cat >"$OA_BIN/opencode" <<'EOF'
+#!/usr/bin/env bash
+if [ -n "${HERDR_GRAPH_PROFILE:-}" ] && [ -n "${HERDR_GRAPH_VERIFY_FILE:-}" ]; then
+    echo nested >>"$OA_STUB/nested"
+    [ "$(wc -l <"$OA_STUB/nested")" -gt 4 ] || bash "$OA_PLUGIN/scripts/data-rules.sh" verify --self </dev/null >/dev/null 2>&1
+fi
+exec "$0.plain" "$@"
+EOF
+chmod +x "$OA_BIN/opencode"
+rm -f "$OA_STUB/nested"
+out="$(ov opencode-any AWS_PROFILE=work OA_PLUGIN="$PLUGIN")"
+check "no nested self check: the result stands" "VERIFIED|provider amazon-bedrock" "$out"
+check_eq "no nested self check: opencode ran without the self check variables" "0" "$(cat "$OA_STUB/nested" 2>/dev/null | wc -l | tr -d ' ')"
+mv -f "$OA_BIN/opencode.plain" "$OA_BIN/opencode"
+
 echo "-- setup: provider any is the user's choice in the terminal, named in the typed line"
 rm -f "$OA_FILE"
 OA_TTY=0

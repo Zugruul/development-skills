@@ -159,7 +159,7 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
     case 'prompt': return row.send
       ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
-      : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter types it, no Enter sent)</Text></Text>;
+      : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter sends it)</Text></Text>;
     case 'last': return row.open
       ? <Text color={theme.grey} wrap="truncate-end" underline bold={hovered}>{row.first ? '' : '  '}{osc8(linkUrl(row.open), row.text)}</Text>
       : <Text color={theme.grey} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;

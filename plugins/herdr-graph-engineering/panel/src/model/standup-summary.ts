@@ -4,7 +4,7 @@
 // out: Still going first, then one block per day, newest first. What Enter opens and the day labels
 // are decided here, so every front end does the same.
 
-import type {Lane, StandupDay, StandupDone, StandupGoing, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
+import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -20,6 +20,12 @@ function lanes(v: unknown): StandupLaneRef[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((l) => (isObject(l) && typeof l['lane'] === 'string' && (l['where'] === 'open' || l['where'] === 'closed' || l['where'] === 'cleared')
     ? [{lane: l['lane'], where: l['where']}] : []));
+}
+
+/** The archive counts of a summary file; undefined when it has none or they are not counts. */
+function archiveCounts(v: unknown): StandupArchiveCounts | undefined {
+  if (!isObject(v) || typeof v['entries'] !== 'number' || typeof v['days'] !== 'number') return undefined;
+  return {entries: Math.max(0, Math.floor(v['entries'])), days: Math.max(0, Math.floor(v['days'])), through: DAY.test(str(v['through'])) ? str(v['through']) : null};
 }
 
 /** One file's text as a summary of repository `root`; null when it is not one (a bad or newer file). */
@@ -40,7 +46,8 @@ export function parseStandupSummary(text: string, root: string): StandupSummary 
         ? [{key: x['key'], name: x['name'], pr: pr(x['pr']), lanes: lanes(x['lanes']), at: str(x['at']), root}] : []));
     return done.length ? [{day: str(d['day']), done}] : [];
   });
-  return {since: str(data['since']), today: str(data['today']), still_going: going, days, roots: [root]};
+  const archive = archiveCounts(data['archive']);
+  return {since: str(data['since']), today: str(data['today']), still_going: going, days, ...(archive ? {archive} : {}), roots: [root]};
 }
 
 /**
@@ -58,8 +65,17 @@ export function mergeStandupSummaries(all: readonly (StandupSummary | null)[]): 
     today: have.map((s) => s.today).sort().at(-1) ?? '',
     still_going: have.flatMap((s) => s.still_going).sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')),
     days: [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([day, done]) => ({day, done: [...done].sort((a, b) => b.at.localeCompare(a.at))})),
+    ...mergedArchive(have),
     roots: have.flatMap((s) => s.roots),
   };
+}
+
+/** The archive counts of several summaries added up; through the latest. Nothing when none has an archive. */
+function mergedArchive(have: readonly StandupSummary[]): {archive?: StandupArchiveCounts} {
+  const all = have.flatMap((s) => (s.archive ? [s.archive] : []));
+  if (!all.length) return {};
+  const through = all.flatMap((a) => (a.through ? [a.through] : [])).sort().at(-1) ?? null;
+  return {archive: {entries: all.reduce((n, a) => n + a.entries, 0), days: all.reduce((n, a) => n + a.days, 0), through}};
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
