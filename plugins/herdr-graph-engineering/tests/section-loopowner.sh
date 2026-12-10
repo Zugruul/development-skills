@@ -157,6 +157,17 @@ check "a restart request that names the worktree copy keeps the installed copy" 
 check "and a loop is alive" "alive" "$([ -n "$(lolive "$S9")" ] && echo alive || echo gone)"
 lokill "$R9"
 
+echo "== loopowner: an engine command by the path of a linked worktree's copy runs the installed copy =="
+# the copy the timer runs is known (copies): a tick started by the worktree copy's path (an event scan
+# of a lane pane) runs the installed copy's code, never the code of the lane's checkout
+lomark() { awk '/^case "\$cmd" in$/ { print "[ -z \"${LO_MARK:-}\" ] || printf \"%s\\n\" \"$HERE\" >>\"$LO_MARK\"" } { print }' "$PLUGIN/scripts/engine.sh" >"$1/scripts/engine.sh"; }
+lomark "$W"
+lomark "$I"
+rm -f "$LO_TMP/mark"
+LO_MARK="$LO_TMP/mark" HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S9" "$W/scripts" tick --repo "$LO_REPO" --no-gh >/dev/null
+check "the tick runs the installed copy's code" "$I/scripts" "$(sort -u "$LO_TMP/mark" 2>/dev/null)"
+check_absent "and no code of the worktree copy" "$W/scripts" "$(cat "$LO_TMP/mark" 2>/dev/null)"
+
 echo "== loopowner: a loop that runs from a linked worktree hands over at the next --ensure =="
 R10="$LO_TMP/run10" S10="$LO_TMP/st10"
 mkdir -p "$R10" "$S10"
