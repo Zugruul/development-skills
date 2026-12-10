@@ -240,6 +240,13 @@
 #                                                 (the close question stays); records .settled, once per lane
 #   lane.sh facts --lane L --key pr|own_prs|mentioned|follow-up --value JSON   facts the engine read (its own pull
 #                                                 request, the pull requests the lane mentions); never a state
+#   lane.sh pr --lane L --add|--remove PR-URL      a pull request of the lane in any repository, kept in
+#                                                 .attached_prs (a follow-up PR in another repository, a PR
+#                                                 the lane works on): listed under the lane with its facts
+#                                                 (engine.sh mentioned), never its own PR, so it never makes the
+#                                                 lane merged or done. lane.sh node --ref and report.sh attach
+#                                                 each PR URL of a result the same way. Leaves a facts refresh
+#                                                 request (ghfacts.sh request). Prints PR ADDED|REMOVED|SAME L URL
 #   lane.sh pause --lane L --value pause|resume [--text WHY] [--until LANE|PR-URL]   the user's pause (engine.sh pause|resume):
 #                                                 a paused lane is shown, never advanced, never closed
 #   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
@@ -343,7 +350,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|pr|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -357,6 +364,7 @@ if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
     for a in "$@"; do if [ "$a" = --note ]; then su_note=1; else su_args+=("$a"); fi; done
     set -- ${su_args[@]+"${su_args[@]}"}
 fi
+pr_add="" pr_remove=""
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
 review="" urls="[]" djson="" dfrom=""
@@ -398,6 +406,8 @@ while [ $# -gt 0 ]; do
         --status) need_value "$1" $#; status="$2"; shift 2 ;;
         --result) need_value "$1" $#; result="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
+        --add) need_value "$1" $#; pr_add="$2"; shift 2 ;;
+        --remove) need_value "$1" $#; pr_remove="$2"; shift 2 ;;
         --exit) need_value "$1" $#; exitc="$2"; shift 2 ;;
         --agent) need_value "$1" $#; agent="$2"; shift 2 ;;
         --tab) need_value "$1" $#; tab="$2"; shift 2 ;;
@@ -501,6 +511,12 @@ request_tick() {
 }
 # runs at the exit of a write command, whatever its exit code (src/common.sh calls it too)
 exit_hook() { request_tick; }
+
+# attach(TEXT): each pull request URL in TEXT added to .attached_prs once (lower case compared), in
+# order; no key for a text without one (lane.sh pr --add, a node's --ref)
+ATTACH_JQ='def attach($s): [$s | scan("https?://github\\.com/[^/ ]+/[^/ ]+/pull/[0-9]+")] as $u
+    | if ($u | length) == 0 then . else .attached_prs = (reduce $u[] as $x ((.attached_prs // []);
+        if any(.[]; ascii_downcase == ($x | ascii_downcase)) then . else . + [$x] end)) end; '
 
 # The open questions, kept in .questions; .question is their texts for every reader of one
 # line. A lane written before .questions keeps its one question as a legacy entry.
@@ -1108,7 +1124,7 @@ node)
         summary="$(head -c 256 "$ref" | head -1 | sed -nE 's/^browser: ((pass|fail|blocked|skipped)( [0-9]+ screenshots?)?)[[:space:]]*$/\1/p')"
     fi
     msg="$node $status${by:+ by $by}${result:+ $result}${exitc:+ EXIT=$exitc}${ref:+ $ref}${tab:+ tab $tab}${note:+ - $note}"
-    update "$GOAL_JQ"'(.nodes[$n]) as $old
+    update "$GOAL_JQ$ATTACH_JQ"'(.nodes[$n]) as $old
         | (if $s == "running" and ($old.status != "running" or ($old.run // "") == "" or ($a != "" and $a != ($old.agent // "")))
            then .nodes[$n] |= (.run = $run | del(.steps)) else . end)
         | (if $s == "running" then del(.disposed) else . end)
@@ -1132,6 +1148,8 @@ node)
         | (if $s == "done" and ($r | IN("", "pass")) and (.graph[$n] | .pr != null or .access == "write" or ((.agent // "") | test("implementer")))
            then .queued_at //= $now else . end)
         | if $t != "" then .nodes[$n] |= (.tab = $t | del(.tab_closed)) else . end
+        # a PR URL in a result stays attached to the lane when a retry records another ref (lane.sh pr)
+        | attach($ref)
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg bh "$bhead" --arg sum "$summary"
@@ -1916,6 +1934,26 @@ settle)
            + (if ($never | length) > 0 then ["nodes that never ran, skipped by the merge: \($never | join(", "))"] else [] end)) as $fu
         | .notes = ((.notes // []) + [$fu[] | {at: $now, text: "follow-up: \(.)"}])
         | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
+pr)
+    # a pull request of the lane in any repository (.attached_prs): listed with its facts, never its own
+    need_lane
+    if [ -z "$pr_add$pr_remove" ] || { [ -n "$pr_add" ] && [ -n "$pr_remove" ]; }; then usage "lane.sh pr --lane L --add|--remove PR-URL"; fi
+    u="$pr_add$pr_remove"
+    [[ "$u" =~ ^https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+$ ]] || die "BAD PR: $u is not a pull request URL (https://github.com/OWNER/REPO/pull/N)" 2
+    # the history line names the PR without its URL: a URL anywhere in the lane file lists it
+    short="$(sed -E 's#^https?://github\.com/([^/]+/[^/]+)/pull/([0-9]+)$#\1\#\2#' <<<"$u")"
+    has="$(read_json "$file" | jq --arg u "$u" 'any((.attached_prs // [])[]; ascii_downcase == ($u | ascii_downcase))')"
+    if [ -n "$pr_add" ]; then
+        [ "$has" != true ] || { printf 'PR SAME %s %s\n' "$lane" "$u"; exit 0; }
+        update "$ATTACH_JQ"'attach($u)' "attached PR $short" --arg u "$u"
+        printf 'PR ADDED %s %s\n' "$lane" "$u"
+    else
+        [ "$has" = true ] || { printf 'PR SAME %s %s (not attached)\n' "$lane" "$u"; exit 0; }
+        update '.attached_prs |= map(select(ascii_downcase != ($u | ascii_downcase)))' "detached PR $short" --arg u "$u"
+        printf 'PR REMOVED %s %s\n' "$lane" "$u"
+    fi
+    # its facts at the fetcher's next check (no gh call here; the fetcher keeps its limits and backoff)
+    [ -z "$pr_add" ] || bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true ;;
 facts)
     need_lane
     case "$key" in pr | own_prs | mentioned | follow-up | bots) ;; *) die "--key must be pr, own_prs, mentioned, follow-up or bots" 2 ;; esac

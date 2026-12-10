@@ -13,6 +13,8 @@
 # A node that is not running keeps a new result as a late one (<lane folder>/late/<lane>/<node>.json,
 # src/result.sh late_file; prints LATE): every tick says it as a DO line (late-result) until the
 # node's ref is that result or the file is removed. The same ref as the node's recorded one is refused.
+# A pull request URL in a late ref (a follow-up's PR, in any repository) is attached to the lane at
+# once (lane.sh pr --add): listed under the lane with its facts, never its own PR.
 # Then engine.sh tick --lane L records it (auto_record: the next node starts, a changes verdict goes
 # back to the kept worker, each record raises one orchestrator event, every DO line one more), and
 # notify.sh signal runs in the background (a question shows under NEEDS YOU).
@@ -78,6 +80,11 @@ if [ "$st" != running ]; then
         '{result: $res, ref: $ref, status: $st, at: $at}' >"$lf"; then
         die "could not keep the late result of $lane/$node" 1
     fi
+    # a PR a follow-up opened (its RESULT ref names it, in any repository) is the lane's at once (lane.sh pr)
+    while IFS= read -r u; do
+        [ -n "$u" ] || continue
+        bash "$HERE/lane.sh" pr --repo "$repo" --lane "$lane" --add "$u" >/dev/null 2>&1 || true
+    done < <(grep -oE 'https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+' <<<"$ref")
     printf 'LATE %s %s %s: node %s is %s, so the orchestrator records it or starts a follow-up lane\n' "$lane" "$node" "$result" "$node" "$st"
     env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait >/dev/null 2>&1
     (env -u HERDR_GRAPH_IN_TICK bash "$HERE/notify.sh" signal >/dev/null 2>&1 &)

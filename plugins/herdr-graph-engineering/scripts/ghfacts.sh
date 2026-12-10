@@ -14,7 +14,9 @@
 #       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
 #   ghfacts.sh refresh [--repo DIR]...   a forced fetch now (engine.sh facts --refresh): at most once
-#       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Waits up to
+#       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Inside the 15 s it
+#       still fetches a repository whose lanes want a pull request URL its last query did not hold
+#       (a PR just attached to a lane, in any repository: lane.sh pr --add). Waits up to
 #       30 s for a running fetcher.
 #   ghfacts.sh request                   leave the refresh request file; the loop honours it at its
 #       next check (every 5 s), with the same 15 s gap. No gh call (the panel's refresh key).
@@ -369,7 +371,13 @@ cycle() {
         [ -d "$(lane_dir "$r")" ] || continue
         c="$(cache_read "$r")"
         last="$(iso_epoch "$(jq -r '.fetched_at // ""' <<<"$c")")"
-        if [ $((now - last)) -lt "$gap" ]; then printf 'SKIP %s fetched %ss ago\n' "$r" $((now - last)); continue; fi
+        # a forced refresh inside the gap still fetches a pull request URL its last query did not hold
+        # (a PR just attached to a lane, lane.sh pr): read now, not at the timer's next cycle
+        if [ $((now - last)) -lt "$gap" ] && { [ "$force" -eq 0 ] || ! wants "$r" >"$GHDIR/wants.$$" 2>/dev/null ||
+            ! jq -e --argjson c "$(jq -c '.wants.urls // []' <<<"$c")" 'any(.urls[]; . as $u | $c | index($u) | not)' "$GHDIR/wants.$$" >/dev/null 2>&1; }; then
+            rm -f "$GHDIR/wants.$$"
+            printf 'SKIP %s fetched %ss ago\n' "$r" $((now - last)); continue
+        fi
         # a lane file that cannot be read: FAILED, the facts marked unknown (stale, with why), no query
         if ! w="$(wants "$r" 2>&1 >"$GHDIR/wants.$$")"; then
             w="$(printf '%s' "$w" | tr '\n' ' ' | sed 's/ *$//' | cut -c1-300)"
