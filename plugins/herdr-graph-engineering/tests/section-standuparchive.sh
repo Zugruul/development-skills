@@ -45,7 +45,7 @@ sanew run open "$(jq -cn \
     --argjson e5 "$(ent 5 blocker 2026-12-08T09:00:00Z 'blocked: waits for the vendor')" \
     --argjson e6 "$(ent 6 review 2026-12-06T09:00:00Z 'new review words' | jq -c '.reviewer = "rev"')" \
     --argjson t '{"id": 7, "type": "title", "at": "2026-11-01T09:00:01Z", "text": "Run the thing", "by": "orchestrator"}' \
-    '{state: "working", created: "2026-11-01T08:00:00Z", standup: {entries: [$e1, $e2, $e3, $e4, $e5, $e6, $t], shared: 3}}')"
+    '{state: "working", created: "2026-11-01T08:00:00Z", inputs: {ticket: "PAY-1"}, standup: {entries: [$e1, $e2, $e3, $e4, $e5, $e6, $t], shared: 3}}')"
 # a finished lane, CLOSED: every entry is older than the window
 sanew old closed "$(jq -cn --argjson p "$(pr 1 MERGED 'feat: ship the old parser' 2026-11-05T10:00:00Z 2026-11-01T09:00:00Z)" \
     --argjson e1 "$(ent 1 started 2026-11-01T09:00:00Z 'ship the old parser' https://github.com/o/r/pull/1)" \
