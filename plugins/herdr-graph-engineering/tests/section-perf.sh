@@ -49,7 +49,28 @@ check_rc "a missing file fails" 1 "$grc"
 prj "$P_TMP/big.yaml" >/dev/null
 pyq; got="$(prj "$P_TMP/big.yaml" | jq -r '.idea | length')"
 check "a file past 64 KiB is read right" "70000" "$got"
-check "by yq each time (bash's string work on it costs more)" "1" "$(pyqn)"
+# a session file holds over 1,000 decisions (about 700 KB): yq on it on each read was 4-5 % of a tick.
+# A file past 64 KiB is kept by its size, inode and modification time (bash's string work on its
+# text costs more than yq), so an unchanged one is parsed once
+check "and kept: an unchanged one starts no yq" "0" "$(pyqn)"
+pyq; got="$(prj "$P_TMP/big.yaml" | jq -r '.lane')"
+check "the kept JSON is right" "big" "$got"
+check "with no yq again" "0" "$(pyqn)"
+# the same size: only the modification time tells them apart
+{ printf 'lane: bog\nidea: '; head -c 70000 /dev/zero | tr '\0' x; printf '\n'; } >"$P_TMP/big.yaml.new" && mv "$P_TMP/big.yaml.new" "$P_TMP/big.yaml"
+pyq; got="$(prj "$P_TMP/big.yaml" | jq -r '.lane')"
+check "a new text of the same size is read again" "bog" "$got"
+check "by yq" "1" "$(pyqn)"
+# written in place (same inode), the same size
+{ printf 'lane: bug\nidea: '; head -c 70000 /dev/zero | tr '\0' x; printf '\n'; } >"$P_TMP/big.yaml"
+pyq; got="$(prj "$P_TMP/big.yaml" | jq -r '.lane')"
+check "a text written in place is read again" "bug" "$got"
+{ printf 'lane: small\n'; } >"$P_TMP/big.yaml"
+check_eq "a file that shrinks below 64 KiB is read right" "small" "$(prj "$P_TMP/big.yaml" | jq -r '.lane')"
+{ printf 'lane: [\nidea: '; head -c 70000 /dev/zero | tr '\0' x; printf '\n'; } >"$P_TMP/bigbad.yaml"
+prj "$P_TMP/bigbad.yaml" >/dev/null 2>&1; grc=$?
+check "a big file yq refuses fails" "1" "$([ "$grc" -ne 0 ] && echo 1 || echo 0)"
+check "and is never kept" "0" "$(find "$P_TMP/jcache" -name '*bigbad*' | wc -l | tr -d ' ')"
 
 echo "== perf: read_json uses a cache folder only when it is private =="
 # prd FOLDER FILE: read_json with that cache folder, a umask that lets others read new files
