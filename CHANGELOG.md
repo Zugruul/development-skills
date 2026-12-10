@@ -1352,6 +1352,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.4.0 — 2026-12-10
+
+- feat(ui-design): ui-mode DevX plan - gate command, hub safety, scaffold, new checks (#920) (`d94c398e`)
+
 ### v0.3.0 — 2026-12-03
 
 - feat: design-report lane type: a styled report of approved UI options, with an optional swipe step (#766) (`ef57b052`)
