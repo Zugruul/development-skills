@@ -268,10 +268,11 @@
 #   lane.sh standup exclude|include --lane L --id E   the user's toggle (the panel only): entry E left out of
 #                                                 the standup (A, B, show, the skill, the badge) or back in; it
 #                                                 stays in the lane file. The marker keeps its meaning
-#   lane.sh standup copy [--lane L]               read-only: the standup as a note to paste into Slack, grouped by
-#                                                 ticket: Done (merged), Working (one bold status line: In progress,
+#   lane.sh standup copy [--lane L] [--day DAY]   read-only: the standup as a note to paste into Slack, grouped by
+#                                                 ticket, day first: Still going (one bold status line: In progress,
 #                                                 In review or Blocked, then Fixed, Scope change, Review changes,
-#                                                 Approach), Next (no ticket, no PR); PR links as [#N](url); what
+#                                                 Approach), the done tickets day by day, Next (no ticket, no PR),
+#                                                 each by repository and project; --day: that day only; PR links as [#N](url); what
 #                                                 the standup skill prints
 #   lane.sh standup show [--lane L] [--unshared] [--all]  read-only (--all: the excluded entries too, marked): per lane its PR or ticket, A (every entry, never
 #                                                 shared) or B (the entries after the marker), the In progress line;
@@ -283,6 +284,8 @@
 #   lane.sh standup summary [--json | --note] [--now TIME]  read-only: every lane (open, CLOSED, cleared)
 #                                                 since the oldest started change, at most 14 days back:
 #                                                 Still going, then one block per day of finished changes
+#                                                 (day first: each block by repository and project; --day DAY: that
+#                                                 day only, its summary line, then its block)
 #                                                 (src/standup.sh su_summary, the panel's standup tab;
 #                                                 the engine writes the same object to view-standup.json);
 #                                                 --json the object, --note the note to paste into Slack
@@ -347,7 +350,7 @@ shift
 # standup takes a sub-command first: add, progress, mark, unmark, show (and auto, the engine's)
 sub=""
 if [ "$cmd" = standup ]; then sub="${1:-}"; [ $# -eq 0 ] || shift; fi
-sutype="" reviewer="" unshared=0 su_note=0 su_now="" su_since="" su_run=0 su_drop="" su_keep=""
+sutype="" reviewer="" unshared=0 su_note=0 su_now="" su_since="" su_day="" su_run=0 su_drop="" su_keep=""
 # standup summary --note is a flag (elsewhere --note takes a value)
 if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
     su_args=()
@@ -405,6 +408,7 @@ while [ $# -gt 0 ]; do
         --unshared) unshared=1; shift ;;
         --now) need_value "$1" $#; su_now="$2"; shift 2 ;;
         --since) need_value "$1" $#; su_since="$2"; shift 2 ;;
+        --day) need_value "$1" $#; su_day="$2"; shift 2 ;;
         --drop-project) need_value "$1" $#; su_drop="$2"; shift 2 ;;
         --keep-project) need_value "$1" $#; su_keep="$2"; shift 2 ;;
         --run) su_run=1; shift ;;
@@ -2068,6 +2072,9 @@ standup)
         # --since start: the whole history (src/standup.sh standup_summary DAYS start); --since window: the
         # window; else what standup-settings.json asks for (lane.sh standup settings), the panel's too
         [[ -z "$su_now" || "$su_now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "--now must be an RFC 3339 UTC time (2026-12-09T15:00:00Z)" 2
+        # --day DAY: that day only (its finished changes by project, the summary line of that day)
+        [[ -z "$su_day" || "$su_day" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--day must be a day (YYYY-MM-DD)" 2
+        [ -z "$su_day" ] || su_since=start
         # --since DAY: the whole history from that day on (Still going stays whole)
         case "$su_since" in start) sudays=start ;; window) sudays="$STANDUP_SUMMARY_DAYS" ;; "") sudays="$(standup_days "$dir")" ;;
             [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) sudays=start ;;
@@ -2075,7 +2082,10 @@ standup)
         sj="$(standup_summary "$dir" "${su_now:-$(now)}" "" "$sudays")" || die "could not build the standup summary"
         case "$su_since" in [0-9]*) sj="$(jq -c --arg d "$su_since" "$STANDUP_JQ"' .since = $d | .days = [.days[] | select(.day >= $d)]
             | .groups = ([.still_going[], .days[].done[]] | su_gorder)' <<<"$sj")" ;; esac
+        [ -z "$su_day" ] || sj="$(jq -c --arg d "$su_day" "$STANDUP_JQ"' .summary = su_day_brief($d) | .since = $d | .still_going = [] | .days = [.days[] | select(.day == $d)]
+            | .groups = ([.days[].done[]] | su_gorder)' <<<"$sj")"
         if [ "$as_json" -eq 1 ]; then printf '%s\n' "$sj"
+        elif [ "$su_note" -eq 1 ] && [ -n "$su_day" ]; then jq -r --arg d "$su_day" "$STANDUP_JQ"' su_day_note($d)' <<<"$sj"
         elif [ "$su_note" -eq 1 ]; then
             jq -r --arg title "Standup since $(jq -r "$STANDUP_JQ"' .since | su_day_epoch | strftime("%b %e") | gsub("  +"; " ")' <<<"$sj")" "$STANDUP_JQ"' su_summary_note($title)' <<<"$sj"
         else jq -r "$STANDUP_JQ"' su_summary_text' <<<"$sj"; fi ;;
@@ -2201,8 +2211,10 @@ standup)
         [ -z "$ctmp" ] || rm -f "$ctmp" ;;
     copy)
         # read-only: the note to paste into Slack (the standup skill prints it), the user's layout
-        # (src/standup.sh su_copy, su_note): each ticket once; Done, Working (one bold status line each),
-        # Next; a blank line after the title and between sections
+        # (src/standup.sh su_copy, su_note): each ticket once; day first: Still going (one bold status line
+        # each), the done tickets day by day, Next, each by project; a blank line between blocks
+        # --day DAY: that day only, the note of standup summary --day --note (the panel day copy)
+        if [ -n "$su_day" ]; then exec bash "$0" standup summary --note --day "$su_day" ${su_now:+--now "$su_now"} --repo "$repo"; fi
         parts="[]"
         if [ -n "$lane" ]; then need_lane; files="$file"; else files="$(ls "$dir"/*.yaml 2>/dev/null)"; fi
         while IFS= read -r f; do
@@ -2213,7 +2225,7 @@ standup)
             standup_lane_extra <<<"$lj"
             parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$STANDUP_LANE_JSON")" || continue
         done <<<"$files"
-        jq -r --arg title "Standup, $(date '+%b %-d')" "$STANDUP_JQ"' su_note($title)' <<<"$parts" ;;
+        jq -r --arg title "Standup, $(date '+%b %-d')" --argjson off "$(standup_utc_offset)" --arg today "$(date '+%Y-%m-%d')" "$STANDUP_JQ"' su_note($title; $off; $today)' <<<"$parts" ;;
     show)
         # read-only: the full timeline (the standup skill prints it on request), the same in every client
         if [ -n "$lane" ]; then
