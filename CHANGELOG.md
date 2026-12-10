@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.119.0 — 2026-12-09
+
+- fix(herdr-graph-engineering): the panel's [send] submits its prompt; [ADDRESS ALL] on the NEEDS YOU header (#908) (`2ba7d4c4`)
+
+### v0.118.0 — 2026-12-09
+
+- feat(herdr-graph-engineering): archive older standups (#907) (`6510c70d`)
+
 ### v0.117.3 — 2026-12-09
 
 - fix(herdr-graph-engineering): data rules self check starts no nested self check through opencode (#906) (`5bf496ac`)
