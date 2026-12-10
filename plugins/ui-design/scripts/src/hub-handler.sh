@@ -9,6 +9,7 @@
 #                           (drafts are not pending: they wait in drafts/)
 #   GET  /decision/<id>     the page asked for that card
 #   GET  /vendor/axe.min.js the vendored axe-core the options page loads
+#   GET  /shots/<id>/<file>.png  a screenshot ui-gate.sh --shots wrote
 #   POST /api/answer        {id, selection, keep?} — keep=true files partial
 #                           feedback and leaves the card pending
 #
@@ -113,6 +114,11 @@ case "$method" in
         elif [[ "$path" == "/vendor/axe.min.js" ]]; then
             if [[ -f "$AXE" ]]; then send_file 200 "text/javascript; charset=utf-8" "$AXE"
             else send_json 404 '{"error": "axe.min.js not vendored"}'; fi
+        elif [[ "$path" =~ ^/shots/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+\.png)$ && "$path" != *..* ]]; then
+            # N21: per-option screenshots ui-gate.sh --shots wrote into the state dir
+            shot="$S/shots/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}"
+            if [[ -f "$shot" ]]; then send_file 200 "image/png" "$shot"
+            else send_json 404 '{"error": "no such screenshot"}'; fi
         elif [[ "$path" == /decision/* ]]; then
             p="${path%%\?*}"; did="${p##*/}"
             if [[ -n "$did" && -f "$HTML/$did.html" ]]; then send_file 200 "text/html; charset=utf-8" "$HTML/$did.html"

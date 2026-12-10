@@ -5,6 +5,8 @@
 #   ui-gate.sh --file <page.html>  gate a page file (axe loads from the plugin)
 #   ui-gate.sh --url <url>         gate any URL of an options page
 #   options: --timeout SECONDS (default $UI_GATE_TIMEOUT, else 120)
+#            --shots: on a pass, each option in both themes as PNG files in the
+#            hub state (shots/<id>/<option>-<theme>.png) for the Review tab
 #
 # One headless Chrome load with ?audit=all: the page itself loops both themes
 # and every language, runs its whole audit in each, and writes the result as
@@ -27,16 +29,17 @@ source "$HERE/src/chrome.sh"
 # shellcheck source=plugins/ui-design/scripts/src/meta.sh
 source "$HERE/src/meta.sh"
 
-usage() { sed -n '4,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "GATE ERROR: $*" >&2; exit 2; }
 
-id=""; file=""; url=""; port=""; limit="${UI_GATE_TIMEOUT:-120}"
+id=""; file=""; url=""; port=""; shots=0; limit="${UI_GATE_TIMEOUT:-120}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --file) file="${2:-}"; shift ;;
         --url) url="${2:-}"; shift ;;
         --port) port="${2:-}"; shift ;;
         --timeout) limit="${2:-}"; shift ;;
+        --shots) shots=1 ;;
         -h|--help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
         *) id="$1" ;;
@@ -44,6 +47,7 @@ while [[ $# -gt 0 ]]; do
     shift
 done
 if [[ -z "$id$file$url" ]]; then usage >&2; exit 2; fi
+[[ $shots -eq 1 && -n "$file$url" ]] && die "--shots needs a card id: the screenshots go to the hub state, next to the card"
 [[ "$limit" =~ ^[0-9]+$ && "$limit" -gt 0 ]] || die "--timeout needs a whole number of seconds"
 
 chrome="$(ui_design_find_chrome)" || exit 2
@@ -201,4 +205,17 @@ if [[ "$errors" -gt 0 ]]; then
 fi
 stamp pass
 echo "GATE PASS $target runs=$runs warnings=$warnings $info" >&2
+if [[ $shots -eq 1 ]]; then
+    # N21: each option in both themes, for the Review tab (hub state only)
+    sdir="$S/shots/$id"
+    rm -rf "${sdir:?}"; mkdir -p "$sdir"
+    n=0
+    for o in $(jq -r '(.options // (.testids // {} | keys))[]' <<<"$result"); do
+        [[ "$o" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+        for t in light dark; do
+            ui_design_shot "$chrome" "$limit" "$(load "theme=$t&tab=$(uri "$o")&shot=1")" "$sdir/$o-$t.png" && n=$((n + 1))
+        done
+    done
+    echo "SHOTS $n screenshot(s) in $sdir (the Review tab shows them)" >&2
+fi
 exit 0

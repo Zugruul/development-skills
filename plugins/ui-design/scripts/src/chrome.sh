@@ -91,3 +91,14 @@ ui_design_chrome() {
     rm -rf "${profile:?}"
     return "$rc"
 }
+
+# ui_design_shot <chrome> <limit-seconds> <url> <png> -- one screenshot of the
+# URL's viewport into <png> (its folder must exist); 0 when the file is there.
+ui_design_shot() {
+    local chrome="$1" limit="$2" url="$3" png="$4" tmp
+    tmp="$(mktemp -d)"
+    ui_design_chrome "$chrome" "$limit" "$tmp/out" "$tmp/err" "--screenshot=$(ui_design_native_path "$chrome" "$png")" \
+        "--window-size=1100,1400" "--virtual-time-budget=${UI_GATE_BUDGET:-30000}" "$url"
+    rm -rf "${tmp:?}"
+    [[ -s "$png" ]]
+}

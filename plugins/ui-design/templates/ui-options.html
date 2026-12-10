@@ -79,6 +79,16 @@
                 font-size: .8rem; font-weight: 600; color: var(--muted); cursor: pointer; }
   .seg button.on { background: var(--accent-strong); color: #fff; }
   .seg.hidden { display: none; }
+  html[data-vision="protan"] .preview { filter: url(#cvd-protan); }
+  html[data-vision="deutan"] .preview { filter: url(#cvd-deutan); }
+  html[data-vision="tritan"] .preview { filter: url(#cvd-tritan); }
+  html[data-vision="mono"] .preview { filter: url(#cvd-mono); }
+  /* N21 screenshot mode (?shot=1): only the active option, no page chrome */
+  html.shot .toggles, html.shot header, html.shot .hint, html.shot .tabbar, html.shot #a11y-report, html.shot .option > .head, html.shot .aspects { display: none !important; }
+  html.shot body { padding: 0; max-width: none; }
+  .shots-block .shots { display: flex; flex-wrap: wrap; gap: 1rem; margin: .4rem 0 1rem; }
+  .shots-block figure { margin: 0; }
+  .shots-block figure img { width: 260px; height: auto; border: 1px solid var(--border); border-radius: 6px; margin-right: .3rem; }
   .panel.axe-sweep { display: block; position: absolute; left: -9999px; top: 0; width: 1100px; }
   header h1 { margin: 0 0 .1rem; font-size: 1.05rem; }
   header .sub { color: var(--muted); font-size: .8rem; }
@@ -162,11 +172,29 @@
 <body>
 <div class="toggles">
   <div id="lang-toggle" class="seg hidden" role="group" aria-label="Language"></div>
+  <div id="dir-toggle" class="seg hidden" role="group" aria-label="Text direction">
+    <button type="button" data-dir="ltr">LTR</button>
+    <button type="button" data-dir="rtl">RTL</button>
+  </div>
+  <div id="vision-toggle" class="seg" role="group" aria-label="Color vision (simulation)">
+    <button type="button" data-vision="" title="Normal color vision">Normal</button>
+    <button type="button" data-vision="protan" title="Protanopia (no red cones)">Protan</button>
+    <button type="button" data-vision="deutan" title="Deuteranopia (no green cones)">Deutan</button>
+    <button type="button" data-vision="tritan" title="Tritanopia (no blue cones)">Tritan</button>
+    <button type="button" data-vision="mono" title="Achromatopsia (no color)">Mono</button>
+  </div>
   <div id="theme-toggle" class="seg" role="group" aria-label="Theme">
     <button type="button" data-theme-opt="dark">Dark</button>
     <button type="button" data-theme-opt="light">Light</button>
   </div>
 </div>
+<!-- N16 color-vision simulation filters (Machado et al. 2009, full severity), applied to the mockups by the Color vision toggle -->
+<svg id="cvd-filters" width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
+  <filter id="cvd-protan"><feColorMatrix type="matrix" values="0.152286 1.052583 -0.204868 0 0  0.114503 0.786281 0.099216 0 0  -0.003882 -0.048116 1.051998 0 0  0 0 0 1 0"/></filter>
+  <filter id="cvd-deutan"><feColorMatrix type="matrix" values="0.367322 0.860646 -0.227968 0 0  0.280085 0.672501 0.047413 0 0  -0.011820 0.042940 0.968881 0 0  0 0 0 1 0"/></filter>
+  <filter id="cvd-tritan"><feColorMatrix type="matrix" values="1.255528 -0.076749 -0.178779 0 0  -0.078411 0.930809 0.147602 0 0  0.004733 0.691367 0.303900 0 0  0 0 0 1 0"/></filter>
+  <filter id="cvd-mono"><feColorMatrix type="matrix" values="0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0.299 0.587 0.114 0 0  0 0 0 1 0"/></filter>
+</svg>
 <header>
   <h1>UI options — __DESIGN_ID__: __DESIGN_TITLE__</h1>
   <div>Switch between options with the tabs below — <b>Use this one</b> on an option decides it right away. Or explore: mark a <b>Favorite</b>, tick the aspects you like in any option, use <b>Annotate</b> to pin a note to a specific element inside a mockup (click the element, type the note), then open the <b>Review</b> tab to see your picks and send them.</div>
@@ -253,25 +281,57 @@ themeSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.data
 
 const LANGS = Object.keys(I18N);
 const langSeg = document.getElementById('lang-toggle');
+// N13 pseudo-locale "qps": the base language's strings with accents and 40%
+// padding, to show truncation before translators do. Not a language of the
+// coverage checks; the QPS button shows it, the audit measures it.
+function _pseudo(s) {
+  const map = { a: 'á', e: 'é', i: 'í', o: 'ö', u: 'ü', c: 'ç', n: 'ñ', s: 'š', y: 'ý', A: 'Á', E: 'É', I: 'Í', O: 'Ö', U: 'Ü', C: 'Ç', N: 'Ñ', S: 'Š', Y: 'Ý' };
+  return '[' + s.replace(/[aeioucnsyAEIOUCNSY]/g, ch => map[ch]) + ' ' + '~'.repeat(Math.max(3, Math.ceil(s.length * .4))) + ']';
+}
+const PSEUDO_BASE = LANGS.includes('en') ? 'en' : LANGS[0];
+const PSEUDO = PSEUDO_BASE ? Object.fromEntries(Object.entries(I18N[PSEUDO_BASE]).map(([k, v]) => [k, _pseudo(String(v))])) : null;
 let _curLang = null;
 function setLang(l, persist) {
-  if (!I18N[l]) return;
-  _curLang = l;
-  document.documentElement.lang = l;
-  document.querySelectorAll('[data-i18n]').forEach(el => { const v = I18N[l][el.dataset.i18n]; if (v != null) el.textContent = v; });
-  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { const v = I18N[l][el.dataset.i18nPlaceholder]; if (v != null) el.setAttribute('placeholder', v); });
-  document.querySelectorAll('[data-i18n-aria]').forEach(el => { const v = I18N[l][el.dataset.i18nAria]; if (v != null) el.setAttribute('aria-label', v); });
+  const dict = l === 'qps' ? PSEUDO : I18N[l];
+  if (!dict) return;
+  _curLang = l === 'qps' ? 'qps-ploc' : l;
+  document.documentElement.lang = _curLang;
+  document.querySelectorAll('[data-i18n]').forEach(el => { const v = dict[el.dataset.i18n]; if (v != null) el.textContent = v; });
+  document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { const v = dict[el.dataset.i18nPlaceholder]; if (v != null) el.setAttribute('placeholder', v); });
+  document.querySelectorAll('[data-i18n-aria]').forEach(el => { const v = dict[el.dataset.i18nAria]; if (v != null) el.setAttribute('aria-label', v); });
   langSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.lang === l));
   if (persist) { try { localStorage.setItem('ui-options-lang', l); } catch {} setTimeout(auditA11y, 60); }
 }
+// N14 text direction: LTR | RTL beside the language toggle
+const dirSeg = document.getElementById('dir-toggle');
+function setDir(d, persist) {
+  document.documentElement.dir = d;
+  dirSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.dir === d));
+  if (persist) setTimeout(auditA11y, 60);
+}
+dirSeg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => setDir(b.dataset.dir, true)));
 if (LANGS.length > 1) {
   langSeg.classList.remove('hidden');
-  for (const l of LANGS) { const b = document.createElement('button'); b.type = 'button'; b.dataset.lang = l;
-    b.textContent = l.toUpperCase(); b.addEventListener('click', () => setLang(l, true)); langSeg.appendChild(b); }
+  for (const l of [...LANGS, 'qps']) { const b = document.createElement('button'); b.type = 'button'; b.dataset.lang = l;
+    b.textContent = l.toUpperCase(); if (l === 'qps') b.title = 'Pseudo-locale: 40% longer strings with accents';
+    b.addEventListener('click', () => setLang(l, true)); langSeg.appendChild(b); }
   let savedL = null; try { savedL = localStorage.getItem('ui-options-lang'); } catch {}
   const want = _qp.get('lang') || savedL || (navigator.language || 'en').slice(0, 2);
-  setLang(I18N[want] ? want : LANGS[0], false);
+  setLang(I18N[want] || want === 'qps' ? want : LANGS[0], false);
+  dirSeg.classList.remove('hidden');
+  setDir(_qp.get('dir') === 'rtl' ? 'rtl' : 'ltr', false);
 }
+// N16 color vision: a view switch for the human (filters only; the audit reads real colors)
+const visionSeg = document.getElementById('vision-toggle');
+function setVision(v) {
+  if (v) document.documentElement.dataset.vision = v; else delete document.documentElement.dataset.vision;
+  visionSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.vision === v));
+}
+visionSeg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => setVision(b.dataset.vision)));
+setVision('');
+// N21 screenshots: ?shot=1 hides the page chrome, ?tab=X opens one option
+const SHOT = _qp.get('shot') === '1';
+if (SHOT) document.documentElement.classList.add('shot');
 
 // ---- automated a11y + contrast audit --------------------------------------
 // Lints every mockup inside .preview on load, on every theme toggle and on
@@ -321,6 +381,12 @@ const RULES = {
   'testid-name': ['Testability', ''],
   'testid-changed': ['Testability', ''],
   'lang': ['Semantics', '3.1.1'],
+  'label-in-name': ['Semantics', '2.5.3'],
+  'non-text-contrast': ['Contrast (WCAG)', '1.4.11'],
+  'pseudo-overflow': ['i18n coverage', ''],
+  'rtl-overflow': ['i18n coverage', ''],
+  'heading-structure': ['Semantics', '1.3.1'],
+  'color-only': ['Contrast (WCAG)', '1.4.1'],
 };
 const CATEGORIES = ['Contrast (WCAG)', 'Semantics', 'Keyboard & focus', 'Layout & motion', 'Testability', 'i18n coverage', 'axe-core'];
 function ruleCategory(rule) { return rule.startsWith('axe:') ? 'axe-core' : (RULES[rule] || ['Semantics'])[0]; }
@@ -514,8 +580,79 @@ function panelChecks(p, opt) {
     if (!pattern.test(id)) issues.push(mk(opt, 'testid-name', `[data-testid="${id}"]`, `data-testid "${id}" breaks the <option>-<name> pattern (e.g. "${pre}-email")`, { severity: 'warn' }));
   }
   _testids[opt] = Object.keys(seen);
+  // N15 heading and landmark structure (1.3.1, 2.4.6), page-level mocks only
+  if (scopeOf(pv) === 'page') {
+    let last = 0;
+    for (const h of [...pv.querySelectorAll('h1, h2, h3, h4, h5, h6, [role="heading"]')].filter(_vis)) {
+      const lv = h.getAttribute('aria-level') ? +h.getAttribute('aria-level') : +(/^H(\d)$/.exec(h.tagName) || [0, 2])[1];
+      if (last && lv > last + 1) { issues.push(mk(opt, 'heading-structure', elPath(h, pv), `the heading level jumps from h${last} to h${lv}`, { wcag: '1.3.1' })); break; }
+      last = lv;
+    }
+    if (!pv.querySelector('main, [role="main"]'))
+      issues.push(mk(opt, 'heading-structure', 'page', 'a page-level mock (data-scope="page") has no <main> landmark', { wcag: '1.3.1' }));
+  }
+  // N16 color alone (1.4.1): sibling marks with the same text that differ only
+  // by a color of similar lightness (a warning: the human checks the view switch)
+  const groups = new Map();
+  for (const el of pv.querySelectorAll('*')) {
+    if (NOT_CONTENT.has(el.tagName) || el.children.length || !el.parentElement || !_vis(el)) continue;
+    const k = el.parentElement;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(el);
+  }
+  for (const sibs of groups.values()) {
+    const same = sibs.filter(s => s.tagName === sibs[0].tagName && s.className === sibs[0].className && s.textContent.trim() === sibs[0].textContent.trim());
+    if (same.length < 2 || same.length !== sibs.length) continue;
+    const cols = same.map(s => { const cs = getComputedStyle(s), b = parseColor(cs.backgroundColor); return b && b.a > 0 ? b : parseColor(cs.color); }).filter(Boolean);
+    const key = c => `${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)}`;
+    let hit = false;
+    for (let i = 0; i < cols.length && !hit; i++) for (let j = i + 1; j < cols.length && !hit; j++)
+      if (key(cols[i]) !== key(cols[j]) && _ratio({ ...cols[i], a: 1 }, { ...cols[j], a: 1 }) < 3) hit = true;
+    if (hit) issues.push(mk(opt, 'color-only', elPath(same[0], pv), `${same.length} sibling marks differ only by color: add text, an icon or a pattern (check them with the Color vision switch)`, { wcag: '1.4.1', severity: 'warn' }));
+  }
   return issues;
 }
+// N13 / N14: what breaks only with longer strings (pseudo-locale) or right to
+// left. Measures every option before and after apply(), then undo()es it.
+function _layoutState() {
+  const st = new Map();
+  for (const p of document.querySelectorAll('.option.panel')) {
+    const pv = p.querySelector('.preview');
+    if (!pv) continue;
+    const cut = new Set([...pv.querySelectorAll('*')].filter(el => !NOT_CONTENT.has(el.tagName) && el.textContent.trim() && getComputedStyle(el).textOverflow !== 'ellipsis' && clipped(el)));
+    st.set(p, { cut, wide: pv.scrollWidth > pv.clientWidth + 1 });
+  }
+  return st;
+}
+function variantIssues(apply, undo, rule, what) {
+  const hidden = [...document.querySelectorAll('.option.panel:not(.active)')];
+  hidden.forEach(p => p.classList.add('axe-sweep'));
+  const before = _layoutState();
+  apply();
+  const after = _layoutState();
+  undo();
+  hidden.forEach(p => p.classList.remove('axe-sweep'));
+  const issues = [];
+  for (const [p, a] of after) {
+    const b = before.get(p), opt = p.dataset.option, pv = p.querySelector('.preview');
+    for (const el of a.cut) if (!b.cut.has(el)) issues.push(mk(opt, rule, elPath(el, pv), `"${_label(el)}" is cut off ${what}`));
+    if (a.wide && !b.wide) issues.push(mk(opt, rule, 'preview', `the option scrolls sideways ${what}`));
+  }
+  return issues;
+}
+function pseudoIssues() {
+  const back = _curLang;
+  return variantIssues(() => setLang('qps', false), () => setLang(back, false), 'pseudo-overflow', 'with 40% longer strings (pseudo-locale)');
+}
+function rtlIssues() {
+  const back = document.documentElement.dir || 'ltr';
+  return variantIssues(() => { document.documentElement.dir = 'rtl'; }, () => { document.documentElement.dir = back; }, 'rtl-overflow', 'right to left (dir="rtl")');
+}
+// Rules axe judges on the whole document: the page holds several mocks plus
+// its own chrome, so they misfire; the audit checks main and headings per
+// option instead (heading-structure).
+const AXE_DOCUMENT_RULES_OFF = Object.fromEntries(['landmark-no-duplicate-main', 'landmark-no-duplicate-banner', 'landmark-no-duplicate-contentinfo',
+  'landmark-one-main', 'page-has-heading-one', 'bypass', 'document-title', 'html-has-lang', 'html-lang-valid'].map(r => [r, { enabled: false }]));
 async function axeSweep() {
   const axe = await loadAxe();
   const issues = [];
@@ -529,12 +666,19 @@ async function axeSweep() {
     const opt = p.dataset.option;
     const shown = p.classList.contains('active');
     if (!shown) p.classList.add('axe-sweep');   // render offscreen so hidden tabs are measurable
-    // WCAG 2.5.8: interactive targets at least 24x24 CSS px (measurable only while rendered)
-    for (const el of p.querySelectorAll('.preview button, .preview a[href], .preview input, .preview select, .preview textarea, .preview [role="button"]')) {
-      const r = el.getBoundingClientRect();
-      if (r.width && r.height && (r.width < 24 || r.height < 24))
-        issues.push(mk(opt, 'target-size', `${el.tagName.toLowerCase()}${el.dataset.testid ? '#' + el.dataset.testid : ''}`,
-          `${Math.round(r.width)}×${Math.round(r.height)}px < 24×24`));
+    // WCAG 2.5.8: interactive targets at least 24x24 CSS px (measurable only while rendered),
+    // unless spaced (N11): its 24 px circle overlaps no other target or other small target's circle
+    const tg = [...p.querySelectorAll('.preview button, .preview a[href], .preview input, .preview select, .preview textarea, .preview [role="button"]')]
+      .map(el => ({ el, r: el.getBoundingClientRect() })).filter(t => t.r.width && t.r.height);
+    const small = t => t.r.width < 24 || t.r.height < 24;
+    const ctr = t => [t.r.left + t.r.width / 2, t.r.top + t.r.height / 2];
+    const hitsRect = (x, y, r) => Math.hypot(x - Math.max(r.left, Math.min(x, r.right)), y - Math.max(r.top, Math.min(y, r.bottom))) < 12;
+    for (const t of tg) {
+      if (!small(t)) continue;
+      const [x, y] = ctr(t);
+      const clash = tg.some(o => o !== t && (small(o) ? Math.hypot(x - ctr(o)[0], y - ctr(o)[1]) < 24 : hitsRect(x, y, o.r)));
+      if (clash) issues.push(mk(opt, 'target-size', `${t.el.tagName.toLowerCase()}${t.el.dataset.testid ? '#' + t.el.dataset.testid : ''}`,
+        `${Math.round(t.r.width)}×${Math.round(t.r.height)}px < 24×24, and its 24 px circle overlaps a neighbor (enlarge it or space it out)`));
     }
     issues.push(...panelChecks(p, opt));
     if (axe) {
@@ -543,7 +687,7 @@ async function axeSweep() {
         // page-level mocks. color-contrast and target-size: the audit's own checks.
         const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'].concat(scopeOf(p.querySelector('.preview') || p) === 'page' ? ['best-practice'] : []);
         const res = await axe.run(p, { resultTypes: ['violations'], runOnly: { type: 'tag', values: tags },
-                                       rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
+                                       rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false }, ...AXE_DOCUMENT_RULES_OFF } });
         for (const v of res.violations) {
           const nodes = v.nodes.slice(0, 3);
           nodes.forEach((n, k) => issues.push(mk(opt, 'axe:' + v.id, n.target.join(' '),
@@ -624,6 +768,25 @@ async function collectIssues() {
     if (tag === 'BUTTON' || (tag === 'A' && el.hasAttribute('href')) || ['button', 'link'].includes(el.getAttribute('role'))) {
       const named = el.textContent.trim() || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title');
       if (!named) issues.push(mk(opt, 'interactive-name', where, 'interactive element has no accessible text — add text or aria-label'));
+      // N10 label in name (2.5.3): the accessible name contains the visible text
+      const norm = s => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      const vis = norm(el.textContent || ''), al = el.getAttribute('aria-label');
+      if (vis && al && !norm(al).includes(vis))
+        issues.push(mk(opt, 'label-in-name', where, `aria-label "${al}" does not contain the visible text "${el.textContent.trim().slice(0, 30)}" (voice control users say what they see)`));
+    }
+    // N12 non-text contrast (1.4.11): a field's border, unless its own background marks its edge
+    if ((tag === 'INPUT' && !['hidden', 'checkbox', 'radio', 'range', 'color', 'file', 'submit', 'button', 'image', 'reset'].includes(el.type)) || tag === 'SELECT' || tag === 'TEXTAREA') {
+      const side = ['Bottom', 'Top', 'Left', 'Right'].find(s => cs['border' + s + 'Style'] !== 'none' && parseFloat(cs['border' + s + 'Width']) > 0);
+      const outer = _effBg(el.parentElement || el), own = _effBg(el), bc = side && parseColor(cs['border' + side + 'Color']);
+      if (side && outer && own && bc && _ratio(own, outer) < 3) {
+        const r = _ratio(bc, outer);
+        if (r < 3) issues.push(mk(opt, 'non-text-contrast', where, `field border ${r.toFixed(2)}:1 < 3:1 against its background: its edge is hard to see`));
+      }
+    }
+    if (el instanceof SVGSVGElement && el.closest('button, a[href], [role="button"]') && !el.closest('button, a[href], [role="button"]').textContent.trim()) {
+      const paint = [cs.fill, cs.stroke].map(parseColor).filter(c => c && c.a > 0), bg = _effBg(el.parentElement);
+      if (bg && paint.length && paint.every(c => _ratio(c, bg) < 3))
+        issues.push(mk(opt, 'non-text-contrast', where, `icon ${_ratio(paint[0], bg).toFixed(2)}:1 < 3:1 against its background`));
     }
     const interactive = tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'SUMMARY' ||
       (tag === 'INPUT' && el.type !== 'hidden') ||
@@ -674,6 +837,10 @@ async function auditA11y() {
   if (AUDIT_ALL) return [];   // auditAll owns the page in gate mode
   const run = ++_auditRun;
   const issues = await collectIssues();
+  if (LANGS.length > 1) {
+    if (_curLang !== 'qps-ploc') issues.push(...pseudoIssues());
+    if (document.documentElement.dir !== 'rtl') issues.push(...rtlIssues());
+  }
   if (run !== _auditRun) return issues;   // superseded by a newer audit run
   showIssues(issues);
   return issues;
@@ -696,6 +863,11 @@ async function auditAll() {
     if (l) setLang(l, false);
     last = await collectIssues();
     runs.push({ theme: t, lang: l || document.documentElement.lang || '', dir: document.documentElement.dir || 'ltr', issues: last });
+  }
+  if (LANGS.length > 1) {   // N13 pseudo-locale and N14 right to left, measured once (light theme)
+    applyTheme('light', false); setLang(langs[0], false);
+    runs.push({ theme: 'light', lang: 'qps', dir: 'ltr', issues: pseudoIssues() });
+    runs.push({ theme: 'light', lang: langs[0], dir: 'rtl', issues: rtlIssues() });
   }
   showIssues(last);
   const out = document.createElement('pre');
@@ -875,6 +1047,15 @@ function renderSummary() {
   parts.push(`<h3>Liked aspects</h3>${liked.length ? `<ul>${liked.join('')}</ul>` : '<div class="empty">none ticked</div>'}`);
   const notes = elementNotes(document, '');
   parts.push(`<h3>Element notes</h3>${notes.length ? `<ul>${notes.map(n => `<li>${n}</li>`).join('')}</ul>` : '<div class="empty">none pinned</div>'}`);
+  // N21: light and dark screenshots per option, when `ui-gate.sh <id> --shots` made them
+  if (HUB_ID) {
+    const gone = "const f=this.closest('figure'),b=this.closest('.shots-block');if(f)f.remove();if(b&&!b.querySelector('figure'))b.remove();";
+    const src = (o, t) => `/shots/${encodeURIComponent(HUB_ID)}/${encodeURIComponent(o)}-${t}.png`;
+    parts.push('<div class="shots-block"><h3>Light and dark, side by side</h3><div class="shots">' +
+      [...document.querySelectorAll('.option.panel')].map(s => `<figure><figcaption>Option ${s.dataset.option}</figcaption>` +
+        ['light', 'dark'].map(t => `<img src="${src(s.dataset.option, t)}" alt="Option ${s.dataset.option}, ${t} theme" onerror="${gone}">`).join('') +
+        '</figure>').join('') + '</div></div>');
+  }
   el.innerHTML = parts.join('');
 }
 function refreshTabDone() {
@@ -936,9 +1117,10 @@ const optionTabs = tabs.filter(t => t.dataset.tab !== 'review');
 optionTabs.sort(() => Math.random() - 0.5).forEach(t => bar.insertBefore(t, reviewBtn));
 
 // open on the first (post-shuffle) option tab
-showTab(optionTabs[0]?.dataset.tab || 'review');
+const _wantTab = _qp.get('tab');   // ?tab=X opens one option (screenshots)
+showTab(_wantTab && panels.some(p => p.dataset.tab === _wantTab) ? _wantTab : (optionTabs[0]?.dataset.tab || 'review'));
 refreshTabDone();
-if (AUDIT_ALL) auditAll(); else auditA11y();
+if (SHOT) { /* screenshot mode: no audit */ } else if (AUDIT_ALL) auditAll(); else auditA11y();
 </script>
 <!-- END UI-OPTIONS RUNTIME -->
 </body>
