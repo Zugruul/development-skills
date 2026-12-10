@@ -737,7 +737,7 @@ fresh_base() {
     case "$b" in origin/*) b="${b#origin/}" ;; refs/remotes/* | */*/*) printf '%s' "$b"; return 0 ;; esac
     [ -n "$b" ] || b="$(git -C "$r" symbolic-ref -q --short HEAD 2>/dev/null)"
     [ -n "$b" ] || { printf '%s' "$2"; return 0; }
-    GIT_TERMINAL_PROMPT=0 git -C "$r" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" >/dev/null 2>&1 || true
+    git_limit -C "$r" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" >/dev/null 2>&1 || true
     if git -C "$r" rev-parse -q --verify "refs/remotes/origin/$b^{commit}" >/dev/null; then printf 'origin/%s' "$b"; else printf '%s' "$2"; fi
 }
 
@@ -3996,7 +3996,7 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     # in the recorded PR head (a remote branch deleted after the merge); a squash merge leaves the
     # branch's commits off the base
     br="$(jq -r '.branch // ""' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")" seen=()
-    [ -z "$br" ] || run_limit "${HERDR_GRAPH_CLOSE_FETCH_LIMIT:-30}" git -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" </dev/null >/dev/null 2>&1 || true
+    [ -z "$br" ] || git_limit_s "${HERDR_GRAPH_CLOSE_FETCH_LIMIT:-30}" -C "$wt" fetch -q origin "+refs/heads/$br:refs/remotes/origin/$br" </dev/null >/dev/null 2>&1 || true
     [ -z "$br" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" rev-parse --verify -q "refs/remotes/origin/$br^{commit}" >/dev/null 2>&1 || seen+=("refs/remotes/origin/$br")
     [ -z "$head" ] || ! GIT_NO_LAZY_FETCH=1 git -C "$wt" cat-file -e "$head^{commit}" 2>/dev/null || seen+=("$head")
     if [ "${#seen[@]}" -gt 0 ]; then
