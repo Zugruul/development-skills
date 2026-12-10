@@ -67,6 +67,8 @@ out="$(cd "$r" && CLAUDE_CODE_SESSION_ID=abc-123 bash "$UO" new cc --title "CC" 
 check "Claude Code: the resume command" "claude --resume abc-123" "$(cat "$r/docs/ui-options/cc.html")"
 out="$(cd "$r" && env -u CLAUDE_CODE_SESSION_ID CODEX_THREAD_ID=th-9 bash "$UO" new cx --title "CX" 2>&1)"
 check "Codex: the resume command" "codex resume th-9" "$(cat "$r/docs/ui-options/cx.html")"
+out="$(cd "$r" && CLAUDE_CODE_SESSION_ID="a<b>&c" bash "$UO" new esc --title "Esc" 2>&1)"
+check "the resume command is escaped for the page" "claude --resume a&lt;b&gt;&amp;c" "$(cat "$r/docs/ui-options/esc.html")"
 
 # --- next-round -----------------------------------------------------------------
 sed -i.bak 's|data-scaffold="empty">|data-scaffold="filled">|' "$p" && rm -f "$p.bak"

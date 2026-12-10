@@ -127,6 +127,11 @@ out="$(STUB_CHROME_DOM="$_gtmp/unfinished.html" bash "$GATE" --file "$_gtmp/page
 check_rc "a current page whose audit stopped (threw, ran out of time): exit 2" 2 "$rc"
 check "and names UI_GATE_BUDGET" "UI_GATE_BUDGET" "$out"
 
+dom "$_gtmp/noruns.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs":[]}'
+out="$(STUB_CHROME_DOM="$_gtmp/noruns.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "a result with no runs audited nothing: exit 2" 2 "$rc"
+check "and says so" "no audit run" "$out"
+
 # --- axe skipped is not a pass (review #2) --------------------------------------
 out="$(STUB_CHROME_DOM="$_gtmp/axeskipped.html" bash "$GATE" --url "http://127.0.0.1:1/x.html" 2>&1)"; rc=$?
 check_rc "a result with axe skipped fails the gate" 1 "$rc"
