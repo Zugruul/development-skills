@@ -35,7 +35,7 @@ while IFS= read -r ref; do
     check_rc "skills reference an existing file: $ref" 0 "$ok"
 done < <(grep -rhoE '\.\./\.\./(scripts|templates)/[A-Za-z0-9_./-]+\.(sh|html)' "$PLUGIN/skills" | sort -u)
 scripts="$(cd "$PLUGIN/scripts" && find . -name '*.sh' | sort | tr '\n' ' ')"
-check "only the scripts the skills need" "./design-registry.sh ./src/hub-handler.sh ./src/repo-root.sh ./swipe.sh ./ui-hub.sh ./ui-mode.sh " "$scripts"
+check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh " "$scripts"
 r=MISSING; [[ -s "$PLUGIN/scripts/vendor/axe.min.js" ]] && r=VENDORED
 check "axe-core is vendored with the plugin" VENDORED "$r"
 
@@ -106,3 +106,16 @@ check "template: keeps the turn-off hint" ".claude/ITERATIVE_UI_OFF" "$tpl"
 check "template: theme and language via URL for headless checks" "?theme=light|dark and ?lang=xx" "$tpl"
 check "template: the selection heading" "### UI selection — __DESIGN_ID__" "$tpl"
 check "template: the a11y fix heading" "### A11y fixes requested — __DESIGN_ID__" "$tpl"
+
+# Phase 1: one gate command and an honest audit (D1, D3, D16).
+check "ui-options: the gate is one command" 'bash "../../scripts/ui-gate.sh"' "$uo"
+check_absent "ui-options: no hand-built Chrome command lines" "--dump-dom --virtual-time-budget" "$uo"
+check "template: audit=all loops themes and languages in the page" "audit=all" "$tpl"
+check "template: writes its result to #audit-result" "audit-result" "$tpl"
+check "template: an axe load error is a page issue" "axe-not-run" "$tpl"
+check "template: an axe exception is an issue" "axe-error" "$tpl"
+axe_fn="$(awk '/^async function axeSweep/,/^}/' "$PLUGIN/templates/ui-options.html")"
+check_absent "template: axeSweep swallows no error" "catch {}" "$axe_fn"
+check "template: issues are objects with a rule id" "rule:" "$tpl"
+check_absent "template: scores never classify by message text" "i.includes('[axe:')" "$tpl"
+check "template: carries its version" "UI_OPTIONS_TEMPLATE_VERSION" "$tpl"

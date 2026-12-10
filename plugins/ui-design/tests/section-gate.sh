@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# section-gate.sh -- sourced by run-tests.sh; do not run standalone.
+# ui-gate.sh: the one gate command. A stub Chrome prints a canned DOM, so no
+# browser runs: Chrome discovery, the URL it loads, the JSON lines it prints
+# from the page's #audit-result node, its exit codes (0 pass, 1 issues,
+# 2 cannot run) and its time limit.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/ui-design/tests/run-tests.sh" >&2; exit 2; }
+echo "== ui-gate (stub chrome) =="
+
+GATE="$PLUGIN/scripts/ui-gate.sh"
+_gtmp="$(mktemp -d)"
+export UI_HUB_STATE="$_gtmp/hub"
+export STUB_CHROME_DIR="$_gtmp/chrome"; mkdir -p "$STUB_CHROME_DIR"
+STUB="$FIX/stub-chrome/chrome"
+
+# dom <file> <result-json> -- a dumped DOM whose #audit-result holds the JSON.
+dom() {
+    printf '<html><head></head><body><main>page</main><pre id="audit-result" hidden="" data-done="1">%s</pre></body></html>\n' "$2" >"$1"
+}
+dom "$_gtmp/clean.html" '{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[]}]}'
+dom "$_gtmp/bad.html" '{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[{"option":"B","rule":"contrast","wcag":"1.4.3","selector":"div > p","message":"contrast 2.10:1 < 4.5:1","severity":"error"}]}]}'
+dom "$_gtmp/warn.html" '{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[{"option":"A","rule":"focus-order","wcag":"2.4.3","selector":"button","message":"order jumps","severity":"warn"}]}]}'
+dom "$_gtmp/noaxe.html" '{"done":true,"template":"2","axe":"not-run","runs":[{"theme":"light","lang":"en","issues":[{"option":null,"rule":"axe-not-run","wcag":"","selector":"","message":"axe: not run (could not load /vendor/axe.min.js)","severity":"error"}]}]}'
+printf '<html><body><div class="toggles"></div></body></html>\n' >"$_gtmp/legacy-clean.html"
+printf '<html><body><div id="a11y-report">failures</div></body></html>\n' >"$_gtmp/legacy-bad.html"
+echo '<h1>page</h1>' >"$_gtmp/page.html"
+
+# --- Chrome discovery -------------------------------------------------------
+out="$(UI_GATE_CHROME_NAMES="" UI_GATE_CHROME_PATHS="" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "no Chrome found: exit 2" 2 "$rc"
+check "no Chrome found: says so" "no Chrome found" "$out"
+check "no Chrome found: names UI_GATE_CHROME" "UI_GATE_CHROME" "$out"
+out="$(UI_GATE_CHROME=/nonexistent/chrome bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "UI_GATE_CHROME that is not executable: exit 2" 2 "$rc"
+check "UI_GATE_CHROME that is not executable: names it" "/nonexistent/chrome" "$out"
+mkdir -p "$_gtmp/bin"; cp "$STUB" "$_gtmp/bin/chromium"
+out="$(PATH="$_gtmp/bin:$PATH" UI_GATE_CHROME_PATHS="" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "finds a Chrome by its name on PATH" 0 "$rc"
+mkdir -p "$_gtmp/apps/Google Chrome.app/Contents/MacOS"; cp "$STUB" "$_gtmp/apps/Google Chrome.app/Contents/MacOS/Google Chrome"
+out="$(UI_GATE_CHROME_NAMES="" UI_GATE_CHROME_PATHS="$_gtmp/apps/Google Chrome.app/Contents/MacOS/Google Chrome" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "finds a Chrome at a fixed path with spaces (the macOS app)" 0 "$rc"
+
+export UI_GATE_CHROME="$STUB"
+# --- a clean page -------------------------------------------------------------
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
+err="$(cat "$_gtmp/err")"
+check_rc "a clean page passes: exit 0" 0 "$rc"
+check "a clean page prints GATE PASS" "GATE PASS" "$err"
+check "and the runs it checked" "runs=2" "$err"
+check_rc "a clean page prints no issue line" 0 "${#out}"
+args="$(cat "$STUB_CHROME_DIR/args")"
+check "one headless run" "--headless" "$args"
+check "it dumps the DOM" "--dump-dom" "$args"
+check "with a virtual time budget" "--virtual-time-budget=" "$args"
+check "in a scratch profile" "--user-data-dir=" "$args"
+check "a file loads as a file URL with audit=all" "file://$_gtmp/page.html?audit=all" "$args"
+check "a file loads axe from the plugin" "axe=file" "$args"
+check_rc "one Chrome run loops themes and languages inside the page" 1 "$(grep -c -- '--dump-dom' <<<"$args")"
+
+# --- a failing page -----------------------------------------------------------
+out="$(STUB_CHROME_DOM="$_gtmp/bad.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
+err="$(cat "$_gtmp/err")"
+check_rc "a page with issues fails: exit 1" 1 "$rc"
+check "it prints GATE FAIL with the count" "GATE FAIL" "$err"
+check "issues=1" "issues=1" "$err"
+line="$(head -1 <<<"$out")"
+check "an issue is one JSON line: rule" '"rule":"contrast"' "$line"
+check "an issue line: option" '"option":"B"' "$line"
+check "an issue line: WCAG reference" '"wcag":"1.4.3"' "$line"
+check "an issue line: selector" '"selector":"div > p"' "$line"
+check "an issue line: the run it failed in" '"runs":["dark/en"]' "$line"
+check "an issue line: the message" "contrast 2.10:1" "$line"
+r=OK; jq -e . >/dev/null 2>&1 <<<"$out" || r=BAD
+check "every issue line parses as JSON" OK "$r"
+
+# --- warnings only --------------------------------------------------------------
+out="$(STUB_CHROME_DOM="$_gtmp/warn.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
+check_rc "warnings alone do not fail the gate" 0 "$rc"
+check "a warning is still printed" '"severity":"warn"' "$out"
+check "the summary counts warnings" "warnings=1" "$(cat "$_gtmp/err")"
+
+# --- axe that did not run is an issue (D3) ------------------------------------
+out="$(STUB_CHROME_DOM="$_gtmp/noaxe.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
+check_rc "axe not run fails the gate" 1 "$rc"
+check "and says so" "axe: not run" "$out"
+
+# --- a page without the audit result (older template) --------------------------
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/legacy-clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
+check_rc "an older page with no red bar passes" 0 "$rc"
+check "with a note that it is an older page" "older template" "$(cat "$_gtmp/err")"
+check_rc "an older page is loaded once per theme" 2 "$(grep -c -- '--dump-dom' "$STUB_CHROME_DIR/args")"
+out="$(STUB_CHROME_DOM_light="$_gtmp/legacy-clean.html" STUB_CHROME_DOM_dark="$_gtmp/legacy-bad.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
+check_rc "an older page with the red bar in one theme fails" 1 "$rc"
+check "naming the theme" '"runs":["dark"]' "$out"
+
+# --- Chrome that prints nothing, or runs too long ------------------------------
+out="$(STUB_CHROME_DOM="" STUB_CHROME_EXIT=1 bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "Chrome that prints no DOM: exit 2" 2 "$rc"
+check "and says the page did not load" "no DOM" "$out"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" STUB_CHROME_SLEEP=5 UI_GATE_TIMEOUT=1 bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "Chrome over the time limit: exit 2" 2 "$rc"
+check "and says it timed out" "timed out after 1s" "$out"
+
+# --- a card on the hub ---------------------------------------------------------
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" d1 2>&1)"; rc=$?
+check_rc "a card id with the hub stopped: exit 2" 2 "$rc"
+check "and says how to start it" "ui-hub.sh start" "$out"
+mkdir -p "$UI_HUB_STATE/html"; cp "$_gtmp/page.html" "$UI_HUB_STATE/html/d1.html"
+sleep 300 & _gpid=$!
+echo "$_gpid" >"$UI_HUB_STATE/pid"; echo 4799 >"$UI_HUB_STATE/port"
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" d1 2>&1)"; rc=$?
+check_rc "a card id with the hub running passes a clean page" 0 "$rc"
+check "it loads the page the hub serves" "http://127.0.0.1:4799/decision/d1?audit=all" "$(cat "$STUB_CHROME_DIR/args")"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" nope 2>&1)"; rc=$?
+check_rc "an id the hub does not have: exit 2" 2 "$rc"
+check "and says so" "no page for 'nope'" "$out"
+kill "$_gpid" 2>/dev/null; wait "$_gpid" 2>/dev/null
+
+# --- WSL: chrome.exe gets Windows paths ----------------------------------------
+cp "$STUB" "$_gtmp/bin/chrome.exe"
+: >"$STUB_CHROME_DIR/args"
+out="$(PATH="$FIX/stub-wsl:$PATH" UI_GATE_CHROME="$_gtmp/bin/chrome.exe" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "WSL chrome.exe runs" 0 "$rc"
+args="$(cat "$STUB_CHROME_DIR/args")"
+check "WSL: the page is a Windows file URL" "file://wsl.localhost/Distro$_gtmp/page.html" "$args"
+check "WSL: the profile is a Windows path" '--user-data-dir=\\wsl.localhost\Distro' "$args"
+
+# --- usage ---------------------------------------------------------------------
+out="$(bash "$GATE" 2>&1)"; rc=$?
+check_rc "no target: exit 2" 2 "$rc"
+check "no target: prints the usage" "ui-gate.sh <id>" "$out"
+
+unset UI_GATE_CHROME UI_HUB_STATE STUB_CHROME_DIR
+rm -rf "${_gtmp:?}"

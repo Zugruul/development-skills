@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Stub headless Chrome for the hermetic gate tests. It records its arguments
+# (one per line, one run after another) in $STUB_CHROME_DIR/args and:
+#   --dump-dom          prints $STUB_CHROME_DOM (a file), else nothing;
+#                       $STUB_CHROME_DOM_<theme> (light|dark) wins for a URL
+#                       with theme=<theme>, so a test can fail one theme only
+#   --screenshot=<png>  writes a small PNG there
+# $STUB_CHROME_SLEEP seconds of delay first (to test the time limit) and
+# $STUB_CHROME_EXIT as the exit code.
+set -u
+dir="${STUB_CHROME_DIR:?STUB_CHROME_DIR must be set}"
+{ printf '%s\n' "$@"; echo "--"; } >>"$dir/args"
+[[ -n "${STUB_CHROME_SLEEP:-}" ]] && sleep "$STUB_CHROME_SLEEP"
+url="${*: -1}"
+dom="${STUB_CHROME_DOM:-}"
+case "$url" in
+    *theme=light*) [[ -n "${STUB_CHROME_DOM_light:-}" ]] && dom="$STUB_CHROME_DOM_light" ;;
+    *theme=dark*) [[ -n "${STUB_CHROME_DOM_dark:-}" ]] && dom="$STUB_CHROME_DOM_dark" ;;
+esac
+for a in "$@"; do
+    case "$a" in
+        --dump-dom) [[ -n "$dom" && -f "$dom" ]] && cat "$dom" ;;
+        --screenshot=*) printf '\211PNG\r\n\032\nstub' >"${a#--screenshot=}" ;;
+    esac
+done
+exit "${STUB_CHROME_EXIT:-0}"
