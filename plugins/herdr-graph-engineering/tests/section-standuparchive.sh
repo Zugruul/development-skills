@@ -117,12 +117,23 @@ satick() { (cd "$SA_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$SA_TMP/
     HERDR_GRAPH_NO_SIGNAL=1 NO_COLOR=1 TZ=UTC bash "$PLUGIN/scripts/engine.sh" tick --repo "$SA_REPO" --no-gh >/dev/null 2>&1); }
 # an entry older than any window, in a finished lane
 sanew ancient open "$(jq -cn --argjson e1 "$(ent 1 main 2000-01-03T09:00:00Z 'ancient words')" '{state: "done", state_since: "2000-01-04T09:00:00Z", created: "2000-01-01T08:00:00Z", standup: {entries: [$e1]}}')"
+# the archive runs as a detached job outside the tick lock: with the repo lock held, the tick ends while
+# the job still waits for that lock; the day is written only when the run is done
+mkdir -p "$SA_DIR/.lock"; sleep 300 & sa_hold=$!; printf '%s\n' "$sa_hold" >"$SA_DIR/.lock/pid"
 satick
+check_rc "the tick ends without the archive: its job still runs, outside the tick lock" 0 \
+    "$([ -d "$SA_DIR/.standup-archive" ] && [ ! -d "$SA_DIR/.tick" ] && [ ! -f "$SA_DIR/standup-archive.day" ]; echo $?)"
+check_eq "the archive has not run yet" "[1]" "$(sal ancient.yaml '[.standup.entries[].id]')"
+kill "$sa_hold" 2>/dev/null; wait "$sa_hold" 2>/dev/null; rm -rf "${SA_DIR:?}/.lock"
+bash "$PLUGIN/scripts/wait.sh" --timeout 60 --gone "$SA_DIR/.standup-archive" >/dev/null 2>&1
+# a job that gave up on the held lock (a slow host) leaves no day: the next tick runs it again
+[ -f "$SA_DIR/standup-archive.day" ] || { satick; bash "$PLUGIN/scripts/wait.sh" --timeout 60 --gone "$SA_DIR/.standup-archive" >/dev/null 2>&1; }
 check_eq "the first tick of the day archives it" "[]" "$(sal ancient.yaml '[.standup.entries[].id]')"
 check_eq "the tick records the day it ran" "$(TZ=UTC date +%Y-%m-%d)" "$(cat "$SA_DIR/standup-archive.day")"
 check "view-standup.json carries the archive's counts" '"archive":' "$(cat "$SA_DIR/view-standup.json")"
 yq -i -o=yaml '.standup.entries += [{"id": 2, "type": "main", "at": "2000-01-03T10:00:00Z", "text": "more ancient words", "by": "agent"}]' "$SA_DIR/ancient.yaml"
 satick
+bash "$PLUGIN/scripts/wait.sh" --timeout 60 --gone "$SA_DIR/.standup-archive" >/dev/null 2>&1
 check_eq "a later tick of the same day does not run it again" "[2]" "$(sal ancient.yaml '[.standup.entries[].id]')"
 check_rc "a monitor lane is still never touched" 0 "$([ "$(sal mon.yaml '[.standup.entries[].id]')" = "[1]" ]; echo $?)"
 
