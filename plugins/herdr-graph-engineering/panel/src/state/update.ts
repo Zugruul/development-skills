@@ -22,13 +22,13 @@ import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.j
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js';
+import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
 import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
-import {itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, type StandupItem} from '../model/standup-summary.js';
+import {dayItemCount, foldIdOf, itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, standupItems, weekdayText, type StandupItem} from '../model/standup-summary.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -118,6 +118,8 @@ export interface PanelState {
   /** The standup screen's selected item (model/standup-summary.ts standupItems) and its first line on screen. */
   readonly standupCursor: number;
   readonly standupScroll: number;
+  /** The fold ids of the collapsed standup blocks (Still going, a day) and projects under a day (model/standup-summary.ts standupItems); kept in panel-ui.json. */
+  readonly standupCollapsed: ReadonlySet<string>;
 }
 
 export type Effect =
@@ -148,8 +150,11 @@ export type Effect =
   | {readonly type: 'saveLayout'; readonly layout: MapLayout}
   /** ` or a top tab: keep the screen across restarts (source/ui-state.ts). */
   | {readonly type: 'saveScreen'; readonly screen: 'control' | 'standup'}
-  /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it. */
-  | {readonly type: 'standupNote'; readonly roots: readonly string[]}
+  /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it.
+   * day: [copy] of a day heading (or c on it): lane.sh standup copy --day of each repository, that day only; items: its change count, for the footer. */
+  | {readonly type: 'standupNote'; readonly roots: readonly string[]; readonly day?: string; readonly items?: number}
+  /** A fold on the standup screen: keep the collapsed blocks and projects across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
   | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
@@ -258,6 +263,7 @@ export const INITIAL: PanelState = {
   screen: 'control',
   standupCursor: 0,
   standupScroll: 0,
+  standupCollapsed: new Set(),
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -316,6 +322,7 @@ export function effectTarget(e: Effect): string {
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
     case 'standupNote': return 'standup-note';
+    case 'saveStandupFold': return 'save-standup-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
@@ -353,7 +360,9 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   // the standup note: shown in its popup once lane.sh printed it
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
-  return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
+  // a kept fold says nothing: the footer keeps what the fold said
+  const message = effect.type === 'saveStandupFold' && outcome.ok && !outcome.message ? state.message : outcome.message;
+  return {...state, pending, outcomes, popup, addressed, standupShared, message};
 }
 
 const WHEEL_STEP = 3;
@@ -710,7 +719,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
   }
-  if (intent.type === 'standupNote' || intent.type === 'standupItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
+  if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
@@ -1036,6 +1045,8 @@ export interface StandupContext {
   readonly items: readonly StandupItem[];
   /** The first line of each item, in items order. */
   readonly itemLines: readonly number[];
+  /** The last line of each item (a long item wraps); absent: a Still going item has two lines, a done item one. */
+  readonly itemLast?: readonly number[];
   /** The screen's lines and the rows that show them. */
   readonly total: number;
   readonly rows: number;
@@ -1045,6 +1056,12 @@ export interface StandupContext {
   readonly ready: boolean;
   /** Why the engine could not build the summary (view-standup.error), when it says so. */
   readonly error?: string;
+  /** The fold ids of every block (Still going, each day): what collapse all folds. */
+  readonly blockIds?: readonly string[];
+  /** The first and last line of each stop and the line count with other folds (state/context.ts lays them out). */
+  /** The summary the screen shows: the day copy counts its changes. */
+  readonly summary?: StandupSummary;
+  readonly relayout?: (collapsed: ReadonlySet<string>) => {readonly itemLines: readonly number[]; readonly itemLast: readonly number[]; readonly total: number};
 }
 
 /** The top tab: the other screen, kept across restarts. */
@@ -1056,13 +1073,14 @@ export function switchScreen(state: PanelState, screen: 'control' | 'standup'): 
 /** The standup screen's scroll that shows item `cursor` (both its lines for a Still going item). */
 function standupKeep(state: PanelState, s: StandupContext, cursor: number): number {
   const first = s.itemLines[cursor] ?? 0;
-  const last = first + (s.items[cursor]?.kind === 'going' ? 1 : 0);
+  const lastOf = (c: number): number => s.itemLast?.[c] ?? (s.itemLines[c] ?? 0) + (s.items[c]?.kind === 'going' ? 1 : 0);
+  const last = lastOf(cursor);
   const win = windowFor(s.total, s.rows);
   let scroll = state.standupScroll;
   // up: from the line after the item before it, so the headings above the item (its group, Still
   // going, its day) show too, when they fit with the item
   if (first < scroll) {
-    const prev = cursor > 0 ? (s.itemLines[cursor - 1] ?? 0) + (s.items[cursor - 1]?.kind === 'going' ? 1 : 0) + 1 : 0;
+    const prev = cursor > 0 ? lastOf(cursor - 1) + 1 : 0;
     scroll = last - prev < win.rows ? Math.min(prev, first) : first;
   }
   if (last >= scroll + win.rows) scroll = last - win.rows + 1;
@@ -1071,11 +1089,44 @@ function standupKeep(state: PanelState, s: StandupContext, cursor: number): numb
   return Math.max(0, Math.min(win.max, scroll));
 }
 
+/** The collapsed set after a change, and its save: the set kept in panel-ui.json, the cursor on the stop with `id` (or the first one). */
+function withFolds(state: PanelState, ctx: Context, collapsed: ReadonlySet<string>, focus: string | null, message = ''): [PanelState, Effect | null] {
+  const s = ctx.standup;
+  const items = standupItems(s?.summary, collapsed);
+  const at = focus === null ? -1 : items.findIndex((x) => (x.kind === 'block' || x.kind === 'group') && x.id === focus);
+  const cursor = Math.max(0, Math.min(Math.max(0, items.length - 1), at >= 0 ? at : state.standupCursor));
+  const next = {...state, standupCollapsed: collapsed, standupCursor: cursor, message};
+  // the scroll of the new screen keeps the cursor in view (its lines from the context: a cell module lays them out)
+  const lay = s?.relayout?.(collapsed);
+  const scroll = s ? standupKeep(next, lay ? {...s, items, ...lay} : s, cursor) : 0;
+  return [{...next, standupScroll: scroll}, {type: 'saveStandupFold', collapsed: [...collapsed]}];
+}
+
+/** Folds (open false), unfolds (true) or toggles (null) the heading with fold id `id`. */
+function foldStandup(state: PanelState, ctx: Context, id: string, open: boolean | null): [PanelState, Effect | null] {
+  const shut = state.standupCollapsed.has(id);
+  const close = open === null ? !shut : !open;
+  if (close === shut) return [state, null];
+  const next = new Set(state.standupCollapsed);
+  if (close) next.add(id); else next.delete(id);
+  return withFolds(state, ctx, next, id);
+}
+
+/** The day copy: lane.sh standup copy --day of each repository; the footer says the day and how many changes. */
+function copyDay(state: PanelState, ctx: Context, day: string): [PanelState, Effect | null] {
+  const s = ctx.standup;
+  if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
+  const items = dayItemCount(s?.summary, day);
+  return [{...state, message: `copying the standup of ${weekdayText(day)} …`}, {type: 'standupNote', roots: s.roots, day, items}];
+}
+
 /**
- * The standup screen's keys: ↑ ↓ j k PgUp PgDn g G and the wheel move and scroll, Enter (or a second
- * click) opens the item's lane on the control screen at its standup tab, o opens its PR, c shows the
- * note, Esc goes back to control. null: the intent is not the screen's (help, alerts, stats, refresh,
- * a link) and runs as on the control screen. Any other key says what the screen takes.
+ * The standup screen's keys: ↑ ↓ j k PgUp PgDn g G and the wheel move and scroll; Enter (or a second
+ * click) on a change opens its lane on the control screen at its standup tab, on a heading folds or
+ * unfolds it; Space toggles the selected heading, ← folds (on a change: its project), → unfolds; - and
+ * + collapse and expand every block; o opens the PR; c shows the note (on a day heading: that day
+ * only); Esc goes back to control. null: the intent is not the screen's (help, alerts, stats,
+ * refresh, a link) and runs as on the control screen. Any other key says what the screen takes.
  */
 export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] | null {
   const s = ctx.standup;
@@ -1086,6 +1137,7 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     return [{...state, standupCursor: cursor, standupScroll: standupKeep(state, s, cursor), message: ''}, null];
   };
   const item = s?.items[Math.max(0, Math.min(n - 1, state.standupCursor))];
+  const change = item && (item.kind === 'going' || item.kind === 'done') ? item : undefined;
   switch (intent.type) {
     case 'move': return move(state.standupCursor + intent.delta);
     case 'page': return move(state.standupCursor + intent.direction * Math.max(1, Math.floor((s?.rows ?? 4) / 3)));
@@ -1101,25 +1153,50 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
       if (intent.index !== state.standupCursor) return move(intent.index);
       return standupUpdate(state, {type: 'activate'}, ctx);
     }
+    case 'standupFold': {
+      const at = s?.items[intent.index];
+      if (!at || (at.kind !== 'block' && at.kind !== 'group')) return [state, null];
+      return foldStandup({...state, standupCursor: intent.index}, ctx, at.id, null);
+    }
+    case 'fold': {
+      if (!item) return [state, null];
+      // on a change: ← folds its project and selects the project's heading; → and Space say what they take
+      if (item.kind === 'block' || item.kind === 'group') return foldStandup(state, ctx, item.id, intent.open);
+      if (intent.open === false && change) return foldStandup(state, ctx, foldIdOf(change), false);
+      return [{...state, message: 'standup: Space, ← or → fold a heading (a day or a project); ← on a change folds its project'}, null];
+    }
+    case 'foldGroup': case 'standupFoldAll': {
+      const open = intent.open ?? false;
+      if (open) return withFolds(state, ctx, new Set(), null, 'standup: every day and project expanded');
+      // collapse all: every block (Still going and each day); the cursor on the block of the selected stop
+      const ids = s?.blockIds ?? [];
+      const focus = !item ? null : item.kind === 'block' ? item.id : item.kind === 'group' ? item.block.id
+        : (s?.items.find((x) => x.kind === 'group' && x.id === item.group) as {block?: {id: string}} | undefined)?.block?.id ?? null;
+      return withFolds(state, ctx, new Set([...state.standupCollapsed, ...ids]), focus, 'standup: every day collapsed');
+    }
     case 'activate': case 'submit': {
       if (!item) return [state, null];
-      const key = itemLaneKey(item.item, ctx.lanes);
+      if (item.kind === 'block' || item.kind === 'group') return foldStandup(state, ctx, item.id, null);
+      if (!change) return [state, null];
+      const key = itemLaneKey(change.item, ctx.lanes);
       if (!key) return [{...state, message: LANE_CLEARED}, null];
       const lane = ctx.lanes.get(key);
       return [{...state, screen: 'control', mode: 'detail', tab: 'standup', detailScroll: 0, cursorId: `L${key}`, filter: '',
         allClosed: lane?.section === 'closed' ? true : state.allClosed, message: ''}, {type: 'saveScreen', screen: 'control'}];
     }
     case 'openPr': {
-      const pr = item?.item.pr;
+      const pr = change?.item.pr;
       return pr ? [state, {type: 'openUrl', url: pr.url}] : [{...state, message: 'no PR for this one'}, null];
     }
+    case 'standupCopyDay': return copyDay(state, ctx, intent.day);
     case 'standupNote':
+      if (!intent.all && item?.kind === 'block' && item.block.kind === 'day') return copyDay(state, ctx, item.block.day);
       if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'making the standup note …'}, {type: 'standupNote', roots: s.roots}];
     case 'standupArchive':
       if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
     case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
-    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, A the archive, \` or Esc back`}, null];
+    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane or folds a heading, Space ← → fold, - + all, o the PR, c the Slack note (a day heading: that day), A the archive, \` or Esc back`}, null];
   }
 }

@@ -38,6 +38,20 @@ check_eq "no User DATE: prefix, no quotes" "Don${q}t ask again" "$(nm "User 2026
 check_eq "no new lane instruction" "Migrate the engine to rust" "$(nm "User 2026-12-09: ${q}new lane investigate ONLY: migrate the engine to rust. More words")"
 check_eq "no Hotfix (user ...) label" "Close the panes" "$(nm "Hotfix (user 2026-12-01): close the panes")"
 check_eq "a plain idea stays" "Plan the release" "$(nm "Plan the release.")"
+check_eq "reopen lane X: X, then its words" "Herdr-gui: works one PR for everything" "$(nm "User 2026-12-10: ${q}reopen lane herdr-gui, it works one PR for everything. single lane${q}")"
+check_eq "no note for the orchestrator in brackets" "Finish the GUI front end, phase by phase" "$(nm "Finish the GUI front end, phase by phase (G2 now; later phases after the user${q}s decisions) (user 2026-12-09)")"
+check_eq "no (user ..., need N) note" "Show the cost" "$(nm "Show the cost (user 2026-12-09, need 397)")"
+check_eq "only the part before a semicolon: the rest is instructions" "Adjust the standup language" "$(nm "User 2026-12-10: adjust the standup language; keep technical terms natural")"
+pn() { jq -rn --arg t "$1" "$STANDUP_JQ"' $t | su_name(null)'; }
+check_eq "a PR title: no lint code, \$? in words" "Rewrite the tick check without the exit status after a condition" "$(pn "fix(x): rewrite the tick check without \$? after a condition (SC2319)")"
+check_eq "a PR title: a [label] in quotes, no backticks, no (#N)" "\"address all\" in lower case, left of collapse" "$(pn "feat(x): [address all] in lower case, left of \`collapse\` (#911)")"
+check_eq "a PR title: its own quotes and brackets stay" "Facts read ${q}no pull request yet${q}, not ${q}#null null${q} (macOS, Linux)" "$(pn "fix(x): facts read ${q}no pull request yet${q}, not ${q}#null null${q} (macOS, Linux)")"
+echo "== standup since: the summary on top (su_brief) =="
+br() { jq -rn --argjson g "$4" "$STANDUP_JQ"" su_brief($1; $2; $3; \$g)"; }
+check_eq "brief: done, today, going named, no blockers" "3 changes finished since Mon Dec 7, 1 of them today. Still going: A (in review). No blockers." "$(br '"Mon Dec 7"' 3 1 '[{"name":"A","status":"in_review"}]')"
+check_eq "brief: a blocker with what it waits for" "Nothing finished. Still going: B (blocked). Blocked: B: the security review." "$(br null 0 null '[{"name":"B","status":"blocked","now":"blocked: the security review"}]')"
+check_eq "brief: more than 3 going are counted by status" "1 change finished. 4 changes still going: 1 in review and 3 in progress. No blockers." "$(br null 1 null '[{"name":"a","status":"in_progress"},{"name":"b","status":"in_progress"},{"name":"c","status":"in_review"},{"name":"d","status":"in_progress"}]')"
+check_eq "brief: nothing at all still says so" "Nothing finished. Nothing is in progress. No blockers." "$(br null 0 null '[]')"
 
 echo "== standup since: the lanes =="
 # the oldest lane, CLOSED, made Nov 20, with no entries left (archived): only its day counts
@@ -60,6 +74,9 @@ ssnew ai open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" \
     '{state: "working", created: "2026-12-09T08:00:00Z", idea: "action items of lane h1", standup: {entries: [$e1]}}')"
 ssnew inv closed "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" --arg i "User 2026-12-08: ${q}new lane investigate ONLY: why${q}" \
     '{state: "closed", pattern: "investigate", created: "2026-12-08T08:00:00Z", idea: $i, history: ["2026-12-08T11:00:00Z lane closed"], standup: {entries: [$e1]}}')"
+# bookkeeping: a lane of no ticket and no PR, closed while it was working, with no work of its own
+ssnew reo closed "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" --arg i "User 2026-12-08: ${q}reopen lane h2, one PR${q}" \
+    '{state: "closed", created: "2026-12-08T08:00:00Z", idea: $i, history: ["2026-12-08T10:00:00Z state working -> closed: the lane file is closed"], standup: {entries: [$e1]}}')"
 # an archived day older than every lane entry: one line no lane gives, one the lane p7 gives again
 printf '%s\n' '{"kind":"day","day":"2026-11-20","archived_at":"2026-12-01T00:00:00Z","done":[{"key":"k9","name":"Archived thing","name_from":"pr","pr":null,"lanes":[],"at":"2026-11-20T10:00:00Z"}]}' \
     '{"kind":"day","day":"2026-11-21","archived_at":"2026-12-01T00:00:00Z","done":[{"key":"https://github.com/o/repo/pull/7","name":"Old parser","name_from":"pr","pr":{"n":7,"url":"https://github.com/o/repo/pull/7"},"lanes":[],"at":"2026-11-21T10:00:00Z"}]}' >"$SS_DIR/standup-archive.jsonl"
@@ -93,10 +110,14 @@ check_eq "--since DAY: from that day on" '"2026-11-21"|["2026-11-21"]' "$(ss sta
 
 echo "== standup since: names and bookkeeping =="
 names="$(jq -c '[.still_going[].name, .days[].done[].name]' <<<"$out")"
-check_eq "no User DATE: name, no action items lane, no finished investigate lane" "0" \
-    "$(jq '[.[] | select(test("^User [0-9]|action items|investigate ONLY|^Why$"; "i"))] | length' <<<"$names")"
+check_eq "no User DATE: name, no action items lane, no finished investigate lane, no lane closed with no work" "0" \
+    "$(jq '[.[] | select(test("^User [0-9]|action items|investigate ONLY|^Why$|^H2"; "i"))] | length' <<<"$names")"
 check_eq "an idea that names plugins/herdr goes under herdr" '"herdr"' "$(jq -c '[.still_going[] | select(.name == "Make plugins/herdr faster" or .name == "Make faster")][0].project' <<<"$out")"
 check_eq "the plain word herdr names no project" 'null' "$(jq -c '[.still_going[] | select(.name == "Make the herdr tabs nicer")][0].project' <<<"$out")"
+check_eq "summary: the plain summary is in the object" "true" "$(jq '.summary | test("^[0-9]+ changes? finished since .*[.]$")' <<<"$out")"
+txt="$(ss standup summary --since start --now "$SS_NOW")"
+check_eq "summary: the text says it on its third line" "$(jq -r .summary <<<"$out")" "$(sed -n 3p <<<"$txt")"
+check_eq "summary: the note says it under its title" "$(jq -r .summary <<<"$out")" "$(ss standup summary --note --since start --now "$SS_NOW" | sed -n 3p)"
 
 echo "== standup since: the settings =="
 check_eq "before: the killed project shows" "2" "$(jq -c '[.still_going[], .days[].done[] | select(.project == "old-tool")] | length' <<<"$out")"
@@ -107,6 +128,6 @@ check_eq "settings: the dropped project is left out (scope and folder named in t
 check_eq "settings: --since window still gives the window" "true" "$(ss standup summary --json --since window --now "$SS_NOW" | jq '.since > "2026-11-21"')"
 check_eq "settings: keep the project and back to the window" 'STANDUP SETTINGS {}' "$(ss standup settings --since window --keep-project old-tool)"
 check_eq "settings: a bad project name is refused" "2" "$(ss standup settings --drop-project 'a b' >/dev/null; echo $?)"
-check_eq "the lane files and the archive are untouched" "10|2" "$(find "$SS_DIR" -name '*.yaml' | wc -l | tr -d ' ')|$(grep -c . "$SS_DIR/standup-archive.jsonl")"
+check_eq "the lane files and the archive are untouched" "11|2" "$(find "$SS_DIR" -name '*.yaml' | wc -l | tr -d ' ')|$(grep -c . "$SS_DIR/standup-archive.jsonl")"
 
 rm -rf "${SS_TMP:?}"

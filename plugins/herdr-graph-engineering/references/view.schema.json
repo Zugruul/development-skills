@@ -432,6 +432,7 @@
         "still_going": {"description": "Every item that is not done, newest start first.", "type": "array", "items": {"$ref": "#/$defs/standupGoing"}},
         "days": {"description": "One block per local day with a finished change, newest first; a day with none is left out.", "type": "array", "items": {"$ref": "#/$defs/standupDay"}},
         "groups": {"description": "The groups of the items, one heading each, in order: by repository, then project, the repository alone first. A front end shows each group's Still going, then its days. Absent in a file of an older engine.", "type": "array", "items": {"$ref": "#/$defs/standupGroup"}},
+        "summary": {"description": "The plain summary on top of the standup, 1 to 3 sentences (src/standup.sh su_brief): what finished, what is still going, each blocker or No blockers. A front end shows it above the groups. Absent in a file of an older engine.", "type": "string"},
         "archive": {"description": "What the standup archive holds (standup-archive.json, lane.sh standup archive); absent before the first archive run.", "$ref": "#/$defs/standupArchiveCounts"}
       }
     },

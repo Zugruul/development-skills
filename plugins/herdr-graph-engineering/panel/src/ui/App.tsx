@@ -242,7 +242,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {state.screen === 'standup'
-        ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} error={snap.standupError} />
+        ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} />
         : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
       <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}

@@ -379,6 +379,8 @@ export interface StandupArchiveCounts {
 export interface StandupSummary {
   readonly since: string;
   readonly today: string;
+  /** The plain summary on top (1 to 3 sentences, written by the engine); absent in a file of an older engine. */
+  readonly summary?: string;
   readonly still_going: readonly StandupGoing[];
   readonly days: readonly StandupDay[];
   /** What the standup archive holds (lane.sh standup archive): absent before the first archive run. */
