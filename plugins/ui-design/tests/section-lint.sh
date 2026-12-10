@@ -36,7 +36,7 @@ while IFS= read -r ref; do
     check_rc "skills reference an existing file: $ref" 0 "$ok"
 done < <(grep -rhoE '\.\./\.\./(scripts|templates)/[A-Za-z0-9_./-]+\.(sh|html)' "$PLUGIN/skills" | sort -u)
 scripts="$(cd "$PLUGIN/scripts" && find . -name '*.sh' | sort | tr '\n' ' ')"
-check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh " "$scripts"
+check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh ./ui-options.sh " "$scripts"
 r=MISSING; [[ -s "$PLUGIN/scripts/vendor/axe.min.js" ]] && r=VENDORED
 check "axe-core is vendored with the plugin" VENDORED "$r"
 
@@ -126,3 +126,20 @@ check "ui-options: publishes after the gate" '$HUB publish <design-id>-r1' "$uo"
 check "ui-options: names doctor for hub trouble" '$HUB doctor' "$uo"
 check "ui-options: a stopped hub ends wait with exit 4" "HUB GONE" "$uo"
 check "ui-options: a bare --consume is refused" "is refused (exit 2)" "$uo"
+
+# Phase 3: scaffold and rounds (D4, D5, D6, D15).
+check "ui-options: scaffolds the page with one command" 'bash "../../scripts/ui-options.sh" new' "$uo"
+check "ui-options: the next round in one call" 'ui-options.sh" next-round' "$uo"
+check "ui-options: upgrades an older page" 'ui-options.sh" upgrade' "$uo"
+check "ui-options: a quick reference at the top" "## Quick reference" "$uo"
+qr_line="$(grep -n '^## Quick reference' "$PLUGIN/skills/ui-options/SKILL.md" | cut -d: -f1)"
+first_step="$(grep -n '^## 1\. ' "$PLUGIN/skills/ui-options/SKILL.md" | cut -d: -f1)"
+r=AFTER; [[ -n "$qr_line" && -n "$first_step" && "$qr_line" -lt "$first_step" ]] && r=BEFORE
+check "ui-options: the quick reference comes before step 1" BEFORE "$r"
+readme="$(cat "$PLUGIN/README.md")"
+check "README: a troubleshooting table" "## Troubleshooting" "$readme"
+check "README: symptom, cause and fix" "| Symptom | Cause | Fix |" "$readme"
+check "template: unfilled scaffold slots fail the audit" "scaffold-empty" "$tpl"
+check "template: style block markers for upgrade" "BEGIN UI-OPTIONS STYLE" "$tpl"
+check "template: runtime markers for upgrade" "BEGIN UI-OPTIONS RUNTIME" "$tpl"
+check "template: the I18N dictionary is its own block" 'id="ui-options-i18n"' "$tpl"
