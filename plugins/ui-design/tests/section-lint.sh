@@ -143,3 +143,12 @@ check "template: unfilled scaffold slots fail the audit" "scaffold-empty" "$tpl"
 check "template: style block markers for upgrade" "BEGIN UI-OPTIONS STYLE" "$tpl"
 check "template: runtime markers for upgrade" "BEGIN UI-OPTIONS RUNTIME" "$tpl"
 check "template: the I18N dictionary is its own block" 'id="ui-options-i18n"' "$tpl"
+
+# Phase 5: new checks, batch 1 (N1-N9).
+for rule in focus-visible focus-order keyboard-reach reflow text-spacing reduced-motion canvas-fit testid-duplicate testid-name lang; do
+    check "template: rule $rule" "'$rule'" "$tpl"
+done
+check "template: axe runs the WCAG 2.2 tags (N8)" "wcag22aa" "$tpl"
+check "template: best-practice rules only for page mocks (N8)" "best-practice" "$tpl"
+check "ui-options: declares the real canvas (N6)" 'data-canvas="466x466 round"' "$uo"
+check "ui-options: page-level mocks are marked (N8)" 'data-scope="page"' "$uo"

@@ -58,6 +58,7 @@ check "in a scratch profile" "--user-data-dir=" "$args"
 check "a file loads as a file URL with audit=all" "file://$_gtmp/page.html?audit=all" "$args"
 check "a file loads axe from the plugin" "axe=file" "$args"
 check_rc "one Chrome run loops themes and languages inside the page" 1 "$(grep -c -- '--dump-dom' <<<"$args")"
+check "the gate emulates prefers-reduced-motion (N5)" "--force-prefers-reduced-motion" "$args"
 
 # --- a page from an older template (D6) ----------------------------------------
 dom "$_gtmp/old.html" '{"done":true,"template":"1","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]}]}'
@@ -65,6 +66,18 @@ out="$(STUB_CHROME_DOM="$_gtmp/old.html" bash "$GATE" --file "$_gtmp/page.html" 
 check_rc "an older audit alone does not fail the gate" 0 "$rc"
 check "it warns that the page is older than the template" '"rule":"template-outdated"' "$out"
 check "and names the upgrade command" "ui-options.sh upgrade" "$out"
+
+# --- N7: test ids that change between rounds ---------------------------------------
+mkdir -p "$_gtmp/rounds"
+printf '<html><head><script type="application/json" id="design-meta">{"designId": "demo", "round": 1}</script></head><body>\n<section class="option panel" data-option="A">\n<button data-testid="a-email"></button><button data-testid="a-submit"></button>\n</section>\n<section class="option panel" data-option="B">\n<button data-testid="b-go"></button>\n</section>\n</body></html>\n' >"$_gtmp/rounds/demo.html"
+printf '<html><head><script type="application/json" id="design-meta">{"designId": "demo", "round": 2}</script></head><body></body></html>\n' >"$_gtmp/rounds/demo-r2.html"
+dom "$_gtmp/r2.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","testids":{"A":["a-email"],"C":["c-new"]},"runs":[{"theme":"light","lang":"en","issues":[]}]}'
+out="$(STUB_CHROME_DOM="$_gtmp/r2.html" bash "$GATE" --file "$_gtmp/rounds/demo-r2.html" 2>"$_gtmp/err")"; rc=$?
+check_rc "a changed test id alone does not fail the gate" 0 "$rc"
+check "a test id gone since the last round is a warning" '"rule":"testid-changed"' "$out"
+check "naming the id" "a-submit" "$out"
+check "and the option" '"option":"A"' "$out"
+check_absent "an option that is not in this round is not compared" "b-go" "$out"
 
 # --- a failing page -----------------------------------------------------------
 out="$(STUB_CHROME_DOM="$_gtmp/bad.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
