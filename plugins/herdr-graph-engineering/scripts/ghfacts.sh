@@ -173,7 +173,7 @@ wants() {
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
         if ! one="$(yq -o=json '.' "$f" 2>"$ef" | jq -c "objects | ($PR_JQ)"' as $url | select((.lane // "") != "" and (.state // "") != "closed")
-            | (.facts.pr.state // "") as $ps
+            | (if .facts.pr.error then "" else .facts.pr.state // "" end) as $ps
             | ([(.facts.mentioned // [])[] | select(.state == "MERGED" or .state == "CLOSED") | .url]) as $final
             | (.facts.pr.url // $url) as $own
             | (([(.graph // {}) | to_entries[] | select(.key == "pr" or (.value | objects | .pr != null or .access == "write" or ((.agent // "") | test("implementer"))))] | length > 0)

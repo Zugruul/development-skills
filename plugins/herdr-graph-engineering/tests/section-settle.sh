@@ -120,6 +120,31 @@ check "its post step has no round to post: skipped by when" "skipped when its re
 check "the lane is landable" "landable" "$(sl ws .state)"
 check_absent "merge.sh counts the skip as passed" "nodes not passed" "$(st_ merge check --repo "$S_REPO" --lane ws 2>&1)"
 
+echo "== settle: a PR merged while the facts fetch failed settles once the facts recover =="
+# the fetch failed as the PR merged: the lane holds the merged state with the error (unknown)
+slane sm 61
+st_ lane node --repo "$S_REPO" --lane sm --node impl --status "done" --result pass >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane sm --node tests --status skipped --by user --text "skip the gate, CI is down" >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane sm --node review --status "done" --result pass >/dev/null 2>&1
+st_ lane node --repo "$S_REPO" --lane sm --node review-post --status skipped >/dev/null 2>&1
+st_ engine tick --repo "$S_REPO" --no-gh >/dev/null 2>&1
+st_ lane facts --repo "$S_REPO" --lane sm --key pr --value "$(spr 61 feat/sm MERGED | jq -c '. + {error: "GitHub facts stale since 2000-01-01T00:00:00Z: connection reset"}')" >/dev/null
+check "the lane is landable with its PR facts unknown" "landable unknown" "$(sl sm '.state + " " + (if .facts.pr.error then "unknown" else "known" end)')"
+# the facts recover: GitHub holds the PR merged
+sgh "{\"https://github.com/o/r/pull/61\": $(spr 61 feat/sm MERGED)}"
+: >"$S_TMP/gh.log"
+out="$(st_ engine facts --refresh --repo "$S_REPO" 2>&1)"
+check_absent "the repository refresh does not skip the lane" "no open lane with a pull request or branch" "$out"
+check "the refresh reads its PR" "p61: pullRequest(number: 61)" "$(cat "$S_TMP/gh.log")"
+st_ engine tick --repo "$S_REPO" >/dev/null 2>&1
+check "one tick settles it: merged, the facts known" "MERGED known" "$(sl sm '.facts.pr.state + " " + (if .facts.pr.error then "unknown" else "known" end)')"
+check "the lane is merged" "merged" "$(sl sm .state)"
+# auto-merge on: a landable lane past its limit with unknown PR facts would get the refresh DO line
+st_ session automerge on --repo "$S_REPO" --lane sm >/dev/null 2>&1
+out="$(HERDR_GRAPH_TEST_SKEW=7200 st_ engine tick --repo "$S_REPO" 2>&1)"
+check_absent "no refresh asked again once settled" "refresh the GitHub facts: engine.sh facts --refresh --lane sm" "$out"
+check "no stuck question for it" "0" "$(sl sm '[.questions[] | select((.kind // "") == "stuck" and (.answer // null) == null)] | length')"
+
 echo "== settle: close needs permission, never while paused (M12) =="
 st_ lane new --repo "$S_REPO" --lane inv --pattern investigate --idea x >/dev/null
 st_ lane node --repo "$S_REPO" --lane inv --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
