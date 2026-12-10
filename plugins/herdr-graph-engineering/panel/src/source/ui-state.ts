@@ -2,7 +2,7 @@
 // (auto, tall or wide), kept across panel restarts in
 // ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json as
 // {"graph_view": "map", "map_layout": "auto"}, with the top tab (screen) and the collapsed standup
-// days and projects (standup_collapsed, at most 100 fold ids). Read once at start with the bounded reader;
+// days and repositories (standup_collapsed, at most 100 fold ids). Read once at start with the bounded reader;
 // written only when the user changes one (t or a click), atomically (a temporary file in the
 // same folder, then a rename), never on a poll. A write keeps the other key of the file.
 // A missing, broken or unknown value means "map" and "auto": the file is never needed to draw.
@@ -69,7 +69,7 @@ export function readScreen(path: string): 'control' | 'standup' {
 /** At most this many fold ids are kept: the file stays far under the 16 KiB the reader takes. */
 const MAX_FOLDS = 100;
 
-/** The saved collapsed standup days and projects (fold ids, model/standup-summary.ts standupItems); none when the file is missing, too big, broken or holds anything else. */
+/** The saved collapsed standup days and repositories (fold ids, model/standup-summary.ts standupItems); none when the file is missing, too big, broken or holds anything else. */
 export function readStandupFolds(path: string): Set<string> {
   const v = readState(path)['standup_collapsed'];
   return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS) : []);
@@ -109,7 +109,7 @@ export function writeScreen(path: string, screen: 'control' | 'standup'): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), screen});
 }
 
-/** Writes the collapsed standup days and projects and keeps the view, the map layout and the screen. */
+/** Writes the collapsed standup days and repositories and keeps the view, the map layout and the screen. */
 export function writeStandupFolds(path: string, collapsed: readonly string[]): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), standup_collapsed: collapsed});
 }

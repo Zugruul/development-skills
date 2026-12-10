@@ -36,7 +36,7 @@ export interface Seg {
   readonly archive?: true;
   /** A click on this footer button opens the keys popup ([? keys]). */
   readonly keys?: true;
-  /** A click on this standup heading (a day block or a project under it) or its marker folds or unfolds it: its fold id (model/standup-summary.ts standupItems). */
+  /** A click on this standup heading (a day block or a repository under it) or its marker folds or unfolds it: its fold id (model/standup-summary.ts standupItems). */
   readonly fold?: string;
   /** A click on this [copy] of a standup day heading copies that day only (lane.sh standup copy --day). */
   readonly copyDay?: string;

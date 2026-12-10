@@ -118,7 +118,7 @@ export interface PanelState {
   /** The standup screen's selected item (model/standup-summary.ts standupItems) and its first line on screen. */
   readonly standupCursor: number;
   readonly standupScroll: number;
-  /** The fold ids of the collapsed standup blocks (Still going, a day) and projects under a day (model/standup-summary.ts standupItems); kept in panel-ui.json. */
+  /** The fold ids of the collapsed standup blocks (Still going, a day) and repositories under a day (model/standup-summary.ts standupItems); kept in panel-ui.json. */
   readonly standupCollapsed: ReadonlySet<string>;
 }
 
@@ -153,7 +153,7 @@ export type Effect =
   /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it.
    * day: [copy] of a day heading (or c on it): lane.sh standup copy --day of each repository, that day only; items: its change count, for the footer. */
   | {readonly type: 'standupNote'; readonly roots: readonly string[]; readonly day?: string; readonly items?: number}
-  /** A fold on the standup screen: keep the collapsed blocks and projects across restarts (source/ui-state.ts). */
+  /** A fold on the standup screen: keep the collapsed blocks and repositories across restarts (source/ui-state.ts). */
   | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
   | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
@@ -1123,7 +1123,7 @@ function copyDay(state: PanelState, ctx: Context, day: string): [PanelState, Eff
 /**
  * The standup screen's keys: ↑ ↓ j k PgUp PgDn g G and the wheel move and scroll; Enter (or a second
  * click) on a change opens its lane on the control screen at its standup tab, on a heading folds or
- * unfolds it; Space toggles the selected heading, ← folds (on a change: its project), → unfolds; - and
+ * unfolds it; Space toggles the selected heading, ← folds (on a change: its repository), → unfolds; - and
  * + collapse and expand every block; o opens the PR; c shows the note (on a day heading: that day
  * only); Esc goes back to control. null: the intent is not the screen's (help, alerts, stats,
  * refresh, a link) and runs as on the control screen. Any other key says what the screen takes.
@@ -1160,14 +1160,14 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     }
     case 'fold': {
       if (!item) return [state, null];
-      // on a change: ← folds its project and selects the project's heading; → and Space say what they take
+      // on a change: ← folds its repository and selects the repository heading; → and Space say what they take
       if (item.kind === 'block' || item.kind === 'group') return foldStandup(state, ctx, item.id, intent.open);
       if (intent.open === false && change) return foldStandup(state, ctx, foldIdOf(change), false);
-      return [{...state, message: 'standup: Space, ← or → fold a heading (a day or a project); ← on a change folds its project'}, null];
+      return [{...state, message: 'standup: Space, ← or → fold a heading (a day or a repository); ← on a change folds its repository'}, null];
     }
     case 'foldGroup': case 'standupFoldAll': {
       const open = intent.open ?? false;
-      if (open) return withFolds(state, ctx, new Set(), null, 'standup: every day and project expanded');
+      if (open) return withFolds(state, ctx, new Set(), null, 'standup: every day and repository expanded');
       // collapse all: every block (Still going and each day); the cursor on the block of the selected stop
       const ids = s?.blockIds ?? [];
       const focus = !item ? null : item.kind === 'block' ? item.id : item.kind === 'group' ? item.block.id

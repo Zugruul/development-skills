@@ -447,7 +447,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return {ok: true, message, text: parts.join('\n\n')};
         }
         case 'saveStandupFold': {
-          // the collapsed standup days and projects, kept like the screen; the choice stays in memory when it fails
+          // the collapsed standup days and repositories, kept like the screen; the choice stays in memory when it fails
           if (!epochOk(env)) return bad('standup folds (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
           try {
             writeStandupFolds(uiStatePath(env), effect.collapsed);

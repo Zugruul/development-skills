@@ -2,7 +2,7 @@
 // engine wrote it (src/standup.sh su_summary), checked and merged. No file read here: the source
 // (source/file-source.ts) reads the files and gives their text. A front end only lays the summary
 // out: day first: Still going, then one block per day, newest first, each with one group per
-// repository and project; a block and a group fold (standupItems). What Enter opens and the day labels
+// repository, its items by project (no project heading); a block and a group fold (standupItems). What Enter opens and the day labels
 // are decided here, so every front end does the same.
 
 import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
@@ -131,21 +131,28 @@ const repoOf = (x: StandupGoing | StandupDone): string => x.repo || folderName(x
 const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * The groups of the screen: one per repository and project, by repository, then project, the
- * repository alone first (as su_gorder). Each holds its Still going items and its days, in the
- * summary's order; a day with none of its changes is left out. Empty when nothing is going or done.
+ * The items of one repository ordered by project, an item with no project last; the order inside a
+ * project kept (as su_porder: Array.prototype.sort is stable).
+ */
+function byProject<T extends StandupGoing | StandupDone>(items: readonly T[]): T[] {
+  return [...items].sort((a, b) => Number(a.project === null) - Number(b.project === null) || byCode(a.project ?? '', b.project ?? ''));
+}
+
+/**
+ * The groups of the screen: one per repository, by repository (as su_gorder); project is null and
+ * the label is the repository. Each holds its Still going items and its days, its items by project
+ * (byProject); a day with none of its changes is left out. Empty when nothing is going or done.
  */
 export function standupGroups(s: StandupSummary | undefined): StandupGroup[] {
   if (!s) return [];
-  const keyOf = (x: StandupGoing | StandupDone): string => `${repoOf(x)}\u0000${x.project ?? ''}`;
-  const seen = new Map<string, {repo: string; project: string | null}>();
-  for (const x of [...s.still_going, ...s.days.flatMap((d) => d.done)]) if (!seen.has(keyOf(x))) seen.set(keyOf(x), {repo: repoOf(x), project: x.project});
-  return [...seen].sort((a, b) => byCode(a[1].repo, b[1].repo) || byCode(a[1].project ?? '', b[1].project ?? '')).map(([k, g]) => ({
-    ...g,
-    label: g.project !== null ? `${g.repo} (${g.project})` : g.repo,
-    still_going: s.still_going.filter((x) => keyOf(x) === k),
+  const repos = [...new Set([...s.still_going, ...s.days.flatMap((d) => d.done)].map(repoOf))].sort(byCode);
+  return repos.map((repo) => ({
+    repo,
+    project: null,
+    label: repo,
+    still_going: byProject(s.still_going.filter((x) => repoOf(x) === repo)),
     days: s.days.flatMap((d) => {
-      const done = d.done.filter((x) => keyOf(x) === k);
+      const done = byProject(d.done.filter((x) => repoOf(x) === repo));
       return done.length ? [{day: d.day, done}] : [];
     }),
   }));
@@ -153,7 +160,8 @@ export function standupGroups(s: StandupSummary | undefined): StandupGroup[] {
 
 /** One day block of the screen (Still going first, then each day, newest first) and its groups. */
 export interface StandupBlockGroup<T> {
-  /** The fold id: the block id, a slash, then the group label. */
+  /** The fold id: the block id, a slash, then the repository. A kept fold id of an older panel
+   * (block/repo (project)) matches no group and is ignored. */
   readonly id: string;
   readonly label: string;
   readonly items: readonly T[];
@@ -162,21 +170,16 @@ export type StandupBlock =
   | {readonly kind: 'going'; readonly id: 'going'; readonly day: null; readonly groups: readonly StandupBlockGroup<StandupGoing>[]; readonly count: number}
   | {readonly kind: 'day'; readonly id: string; readonly day: string; readonly groups: readonly StandupBlockGroup<StandupDone>[]; readonly count: number};
 
-/** The groups of a list of items, one per repository and project, in the su_gorder order, with their fold ids under `block`. */
+/** The groups of a list of items, one per repository, in the su_gorder order, its items by project, with their fold ids under `block`. */
 function groupsOf<T extends StandupGoing | StandupDone>(block: string, items: readonly T[]): StandupBlockGroup<T>[] {
-  const keyOf = (x: T): string => `${repoOf(x)}\u0000${x.project ?? ''}`;
-  const seen = new Map<string, {repo: string; project: string | null}>();
-  for (const x of items) if (!seen.has(keyOf(x))) seen.set(keyOf(x), {repo: repoOf(x), project: x.project});
-  return [...seen].sort((a, b) => byCode(a[1].repo, b[1].repo) || byCode(a[1].project ?? '', b[1].project ?? '')).map(([k, g]) => {
-    const label = g.project !== null ? `${g.repo} (${g.project})` : g.repo;
-    return {id: `${block}/${label}`, label, items: items.filter((x) => keyOf(x) === k)};
-  });
+  const repos = [...new Set(items.map(repoOf))].sort(byCode);
+  return repos.map((repo) => ({id: `${block}/${repo}`, label: repo, items: byProject(items.filter((x) => repoOf(x) === repo))}));
 }
 
 /**
  * The blocks of the screen, day first (as src/standup.sh su_summary_text): Still going (left out
  * when nothing goes), then one block per day with changes, newest first. Under each block, one group
- * per repository and project (su_gorder order), its items in the summary's order.
+ * per repository (su_gorder order), its items by project, else in the summary's order.
  */
 export function standupBlocks(s: StandupSummary | undefined): StandupBlock[] {
   if (!s) return [];

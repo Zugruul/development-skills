@@ -1,8 +1,8 @@
 // The top tabs and the standup screen as terminal lines (the layout the user picked: "Day by day").
 // Line 1 of the panel: control │ standup, the active one bold with ▌. The standup screen, day first:
 // one bold block heading for Still going, then one per day, newest first (a day heading has [copy] at
-// the right: that day only); under each, one cyan heading per repository and project (standupBlocks:
-// "repo (project)", or the repository alone), and indented under it its items: a Still going item in
+// the right: that day only); under each, one cyan heading per repository (standupBlocks; no project
+// heading), and indented under it its items, by project: a Still going item in
 // two lines (its mark, name and age; then what happens now, with its PR), a done change in one (✓, the
 // name, the PR at the right). Each heading has a marker, ▾ open or ▸ folded; a folded one shows its
 // count. A blank line between blocks only; then the legend and the buttons. A long name or text is

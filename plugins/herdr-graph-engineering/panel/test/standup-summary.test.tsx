@@ -2,8 +2,8 @@
 // picked ("Day by day"), the ` key and a click on a tab name, Esc back, the screen kept across a
 // restart, Enter on an item (its first listed lane on the standup tab, or "cleared"), a click on #N,
 // c and its command (lane.sh standup summary --note), the missing-file message, the source's read.
-// Day first: Still going, then each day, each with its projects; [copy] of a day (lane.sh standup copy
-// --day), a fold per day and per project, collapse all and expand all, the folds kept in panel-ui.json.
+// Day first: Still going, then each day, each with its repositories (items by project, no project heading); [copy] of a day (lane.sh standup copy
+// --day), a fold per day and per repository, collapse all and expand all, the folds kept in panel-ui.json.
 import assert from 'node:assert/strict';
 import {chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -288,9 +288,7 @@ const MONO = {view_version: 1, since: '2026-12-07', today: '2026-12-09',
       done('d2', 'Hub fallback server', 'development-skills', 'ui-design', '2026-12-09T10:00:00Z', 905)]},
     {day: '2026-12-08', done: [done('d3', 'Standup summary tab', 'development-skills', 'herdr-graph-engineering', '2026-12-08T10:00:00Z', 902)]},
   ],
-  groups: [{repo: 'development-skills', project: null, label: 'development-skills'},
-    {repo: 'development-skills', project: 'herdr-graph-engineering', label: 'development-skills (herdr-graph-engineering)'},
-    {repo: 'development-skills', project: 'ui-design', label: 'development-skills (ui-design)'}],
+  groups: [{repo: 'development-skills', project: null, label: 'development-skills'}],
 };
 const OLD = {view_version: 1, since: '2026-12-08', today: '2026-12-09',
   still_going: [going('g4', 'Faster checkout', undefined, undefined, '2026-12-08', 'measuring', 31)],
@@ -298,79 +296,79 @@ const OLD = {view_version: 1, since: '2026-12-08', today: '2026-12-09',
 };
 const GROUPED = mergeStandupSummaries([parseStandupSummary(JSON.stringify(MONO), '/w/development-skills'), parseStandupSummary(JSON.stringify(OLD), '/w/other-app')]) as StandupSummary;
 
-test('blocks: Still going, then each day newest first; under each one group per repository and project, the repository alone first; an older file under its folder name', () => {
+test('blocks: Still going, then each day newest first; under each one group per repository, its items by project, no project last; an older file under its folder name', () => {
   const blocks = standupBlocks(GROUPED);
   assert.deepEqual(blocks.map((b) => [b.id, b.count, b.groups.map((g) => g.label)]), [
-    ['going', 4, ['development-skills', 'development-skills (herdr-graph-engineering)', 'development-skills (ui-design)', 'other-app']],
-    ['2026-12-09', 3, ['development-skills (herdr-graph-engineering)', 'development-skills (ui-design)', 'other-app']],
-    ['2026-12-08', 1, ['development-skills (herdr-graph-engineering)']],
+    ['going', 4, ['development-skills', 'other-app']],
+    ['2026-12-09', 3, ['development-skills', 'other-app']],
+    ['2026-12-08', 1, ['development-skills']],
   ]);
   assert.equal(GROUPED.still_going.find((g) => g.key === 'g3')?.project, null);
-  assert.deepEqual(blocks[1]?.groups.map((g) => g.id), ['2026-12-09/development-skills (herdr-graph-engineering)', '2026-12-09/development-skills (ui-design)', '2026-12-09/other-app'],
-    'a group fold id: its day, then its label');
-  assert.deepEqual(standupItems(GROUPED).flatMap((i) => (i.kind === 'going' || i.kind === 'done' ? [i.item.key] : [])), ['g3', 'g1', 'g2', 'g4', 'd1', 'd2', 'd4', 'd3'],
-    'the cursor follows the days, then the projects');
+  assert.deepEqual(blocks[1]?.groups.map((g) => g.id), ['2026-12-09/development-skills', '2026-12-09/other-app'],
+    'a group fold id: its day, then its repository');
+  assert.deepEqual(standupItems(GROUPED).flatMap((i) => (i.kind === 'going' || i.kind === 'done' ? [i.item.key] : [])), ['g1', 'g2', 'g3', 'g4', 'd1', 'd2', 'd4', 'd3'],
+    'the cursor follows the days, then the repositories, each by project, no project last');
+  assert.equal(standupItems(GROUPED, new Set(['2026-12-09/development-skills (ui-design)'])).length, standupItems(GROUPED).length,
+    'a kept project fold id of an older panel matches no group: ignored');
   const one = parseStandupSummary(JSON.stringify({...OLD, still_going: [], days: []}), '/w/other-app') as StandupSummary;
   assert.deepEqual(standupBlocks(one), [], 'nothing: no block');
 });
 
-test('a day holds several projects, in order, each heading once; a blank line between blocks only', () => {
+test('one heading per repository, its items by project with no project heading; a blank line between blocks only', () => {
   const screen = standupScreen(GROUPED, 60, -1);
   const text = screen.lines.map(lineText);
   assert.deepEqual(text, [
     '▾ Still going  (started earlier, not finished)',
     '  ▾ development-skills',
-    row('    ◐ Plan the release', 'today'),
-    '      writing the plan',
-    '  ▾ development-skills (herdr-graph-engineering)',
     row('    ◐ Group the standup', 'today'),
     row('      grouping the tab', '#910'),
-    '  ▾ development-skills (ui-design)',
     row('    ◐ Theme toggle', 'today'),
     row('      adding the toggle', '#911'),
+    row('    ◐ Plan the release', 'today'),
+    '      writing the plan',
     '  ▾ other-app',
     row('    ◐ Faster checkout', 'today'),
     row('      measuring', '#31'),
     '',
     row('▾ Today · Wed Dec 9', '[copy]'),
-    '  ▾ development-skills (herdr-graph-engineering)',
+    '  ▾ development-skills',
     row('    ✓ Archive older standups', '#907'),
-    '  ▾ development-skills (ui-design)',
     row('    ✓ Hub fallback server', '#905'),
     '  ▾ other-app',
     row('    ✓ Fix the cart', '#30'),
     '',
     row('▾ Yesterday · Tue Dec 8', '[copy]'),
-    '  ▾ development-skills (herdr-graph-engineering)',
+    '  ▾ development-skills',
     row('    ✓ Standup summary tab', '#902'),
   ]);
-  assert.deepEqual(screen.itemLines, [0, 1, 2, 4, 5, 7, 8, 10, 11, 14, 15, 16, 17, 18, 19, 20, 22, 23, 24], 'each stop where the cursor finds it');
-  assert.ok(screen.lines[14]?.some((s) => s.text.includes('Today') && s.bold), 'a day heading is bold');
-  assert.ok(screen.lines[15]?.some((s) => s.text.includes('development-skills') && s.color === 'cyan'), 'a project heading is cyan');
+  assert.deepEqual(screen.itemLines, [0, 1, 2, 4, 6, 8, 9, 12, 13, 14, 15, 16, 17, 19, 20, 21], 'each stop where the cursor finds it');
+  assert.ok(screen.lines[12]?.some((s) => s.text.includes('Today') && s.bold), 'a day heading is bold');
+  assert.ok(screen.lines[13]?.some((s) => s.text.includes('development-skills') && s.color === 'cyan'), 'a repository heading is cyan');
+  assert.ok(!text.some((l) => l.includes('(herdr-graph-engineering)') || l.includes('(ui-design)')), 'no project heading');
   for (const l of text) assert.ok(l.length <= 60, `fits 60 columns: ${l}`);
   for (const w of [40, 30]) for (const l of standupScreen(GROUPED, w, -1).lines.map(lineText)) assert.ok(l.length <= w, `fits ${w}: ${l}`);
 });
 
-test('moving up from a change goes to its project heading, then its day heading, each kept in view', () => {
+test('moving up from a change goes to its repository heading, then its day heading, each kept in view', () => {
   const snap: ViewSnapshot = {...FIXTURE, standup: GROUPED};
   // 12 rows: a window of 10 screen lines
   let st = update({...ON}, {type: 'edge', to: 'last'}, ctxOf(ON, snap, 60, 12))[0];
-  assert.equal(st.standupCursor, 18);
+  assert.equal(st.standupCursor, 15);
   const up = (s: PanelState): PanelState => update(s, {type: 'move', delta: -1}, ctxOf(s, snap, 60, 12))[0];
   const lines = standupScreen(GROUPED, 58, -1).itemLines;
-  for (const want of [17, 16, 15]) {
+  for (const want of [14, 13, 12]) {
     st = up(st);
     assert.equal(st.standupCursor, want);
     const at = lines[want] ?? 0;
     assert.ok(at >= st.standupScroll && at < st.standupScroll + 10, `stop ${want} (line ${at}) in view from ${st.standupScroll}`);
   }
-  assert.equal(standupItems(GROUPED)[16]?.kind, 'block', 'the day heading is a stop');
+  assert.equal(standupItems(GROUPED)[13]?.kind, 'block', 'the day heading is a stop');
 });
 
-// the folds: a day, a project under a day, collapse all and expand all, kept in panel-ui.json
+// the folds: a day, a repository under a day, collapse all and expand all, kept in panel-ui.json
 const GSNAP: ViewSnapshot = {...FIXTURE, standup: GROUPED};
 const gctx = (st: PanelState) => ctxOf(st, GSNAP, 60, 40);
-const TODAY = 9; // the stop of the Today block in GROUPED
+const TODAY = 7; // the stop of the Today block in GROUPED
 
 test('fold a day: Space, Enter or a click on its heading or marker; a folded day shows its count; the folds are saved', () => {
   const at = {...ON, standupCursor: TODAY};
@@ -381,31 +379,31 @@ test('fold a day: Space, Enter or a click on its heading or marker; a folded day
   const text = standupScreen(GROUPED, 60, -1, shut.standupCollapsed).lines.map(lineText);
   assert.ok(text.includes(row('▸ Today · Wed Dec 9  (3)', '[copy]')), 'folded: ▸ and its count');
   assert.doesNotMatch(text.join('\n'), /Archive older standups|Hub fallback server|Fix the cart/, 'its changes are hidden');
-  assert.equal(standupItems(GROUPED, shut.standupCollapsed).length, standupItems(GROUPED).length - 6);
+  assert.equal(standupItems(GROUPED, shut.standupCollapsed).length, standupItems(GROUPED).length - 5);
   const [again] = update(shut, {type: 'activate'}, gctx(shut));
   assert.deepEqual([...again.standupCollapsed], [], 'Enter on a heading unfolds it');
   assert.deepEqual([...update(at, {type: 'fold', open: false}, gctx(at))[0].standupCollapsed], ['2026-12-09'], '← folds');
   assert.equal(update(at, {type: 'fold', open: true}, gctx(at))[1], null, '→ on an open heading changes nothing');
   // a click on the marker (col 1 of its line; line 0 is the top tabs, the screen starts on line 1)
   const ctx = gctx(ON);
-  const [clicked] = update(ON, {type: 'click', line: 1 + 14, col: 1}, ctx);
+  const [clicked] = update(ON, {type: 'click', line: 1 + 12, col: 1}, ctx);
   assert.deepEqual([...clicked.standupCollapsed], ['2026-12-09'], 'a click on the marker folds it');
-  const [label] = update(ON, {type: 'click', line: 1 + 14, col: 5}, ctx);
+  const [label] = update(ON, {type: 'click', line: 1 + 12, col: 5}, ctx);
   assert.deepEqual([...label.standupCollapsed], ['2026-12-09'], 'a click on the heading folds it too');
 });
 
-test('fold a project under a day: ← on a change folds its project and selects the project heading; Space toggles it', () => {
+test('fold a repository under a day: ← on a change folds its repository and selects the repository heading; Space toggles it', () => {
   const items = standupItems(GROUPED);
   const d2 = items.findIndex((i) => i.kind === 'done' && i.item.key === 'd2');
   const at = {...ON, standupCursor: d2};
   const [shut] = update(at, {type: 'fold', open: false}, gctx(at));
-  assert.deepEqual([...shut.standupCollapsed], ['2026-12-09/development-skills (ui-design)']);
+  assert.deepEqual([...shut.standupCollapsed], ['2026-12-09/development-skills']);
   const now = standupItems(GROUPED, shut.standupCollapsed)[shut.standupCursor];
-  assert.equal(now?.kind === 'group' ? now.id : '', '2026-12-09/development-skills (ui-design)', 'the cursor on the project heading');
+  assert.equal(now?.kind === 'group' ? now.id : '', '2026-12-09/development-skills', 'the cursor on the repository heading');
   const text = standupScreen(GROUPED, 60, -1, shut.standupCollapsed).lines.map(lineText);
-  assert.ok(text.includes('  ▸ development-skills (ui-design)  (1)'), 'folded: ▸ and its count');
-  assert.ok(text.includes('  ▾ development-skills (ui-design)'), 'the same project in Still going stays open');
-  assert.doesNotMatch(text.join('\n'), /Hub fallback server/);
+  assert.ok(text.includes('  ▸ development-skills  (2)'), 'folded: ▸ and its count');
+  assert.ok(text.includes('  ▾ development-skills'), 'the same repository in Still going stays open');
+  assert.doesNotMatch(text.join('\n'), /Hub fallback server|Archive older standups/);
   const [open2] = update(shut, {type: 'fold', open: null}, gctx(shut));
   assert.deepEqual([...open2.standupCollapsed], [], 'Space on the heading unfolds it');
 });
@@ -420,7 +418,7 @@ test('collapse all and expand all: - and + (and the footer buttons) fold every b
   assert.deepEqual(standupScreen(GROUPED, 60, -1, shut.standupCollapsed).lines.map(lineText),
     ['▸ Still going  (4)', '', row('▸ Today · Wed Dec 9  (3)', '[copy]'), '', row('▸ Yesterday · Tue Dec 8  (1)', '[copy]')]);
   const [all] = update({...shut, standupCollapsed: new Set([...shut.standupCollapsed, '2026-12-08/x'])}, {type: 'foldGroup', section: null, open: true}, gctx(shut));
-  assert.deepEqual([...all.standupCollapsed], [], 'expand all clears every fold, a project one too');
+  assert.deepEqual([...all.standupCollapsed], [], 'expand all clears every fold, a repository one too');
   // the footer buttons, on the last line of the screen (100 columns: the whole footer fits)
   const wide = ctxOf(ON, GSNAP, 100, 40);
   const foot = wide.layout.listTop + wide.listHeight - 1;
@@ -457,15 +455,15 @@ test('the folds are kept across a restart in panel-ui.json; every other write ke
 test('[copy] of a day, and c on a day heading: that day only (lane.sh standup copy --day); the footer says it copied and how many changes', async () => {
   const ctx = gctx(ON);
   const want = {type: 'standupNote', roots: ['/w/development-skills', '/w/other-app'], day: '2026-12-09', items: 3};
-  const col = lineText(standupScreen(GROUPED, 58, -1).lines[14] ?? []).indexOf('[copy]');
-  const [st, e] = update(ON, {type: 'click', line: 1 + 14, col: col + 2}, ctx);
+  const col = lineText(standupScreen(GROUPED, 58, -1).lines[12] ?? []).indexOf('[copy]');
+  const [st, e] = update(ON, {type: 'click', line: 1 + 12, col: col + 2}, ctx);
   assert.deepEqual(e, want, 'a click on [copy]');
   assert.match(st.message, /copying the standup of Wed Dec 9/);
   const at = {...ON, standupCursor: TODAY};
   assert.deepEqual(update(at, {type: 'standupNote'}, gctx(at))[1], want, 'c on the day heading');
   assert.deepEqual(update(at, {type: 'standupNote', all: true}, gctx(at))[1], {type: 'standupNote', roots: ['/w/development-skills', '/w/other-app']},
     '[c copy for Slack] is always the whole note');
-  assert.deepEqual(update({...ON, standupCursor: 11}, {type: 'standupNote'}, gctx(ON))[1], {type: 'standupNote', roots: ['/w/development-skills', '/w/other-app']},
+  assert.deepEqual(update({...ON, standupCursor: 12}, {type: 'standupNote'}, gctx(ON))[1], {type: 'standupNote', roots: ['/w/development-skills', '/w/other-app']},
     'c on a change: the whole note');
   // the real effect: the plugin's copy of that day, the footer line, then the popup
   const scripts = join(root, 'scripts-day');

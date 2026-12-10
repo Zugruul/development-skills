@@ -46,16 +46,19 @@ STANDUP_JQ='
                   // ([su_own_prs[] | .url // "" | capture("github[.]com/[^/]+/(?<r>[^/]+)/") | .r] | .[0])
                   // ""),
            project: ($sc // (($l._project // "") | su_nz))};
-    # su_glabel: a group heading: "repo (project)", or the repository alone when there is no project
-    def su_glabel: if (.project // null) != null then "\(.repo) (\(.project))" else .repo end;
-    # su_gorder: the groups of a list of items (each with repo and project), by repository then project,
-    # the repository alone first: [{repo, project, label}]
-    def su_gorder: map({repo: (.repo // ""), project: (.project // null)}) | unique_by([.repo, (.project // "")])
-        | map(. + {label: su_glabel});
-    # su_ingroup($g): the item belongs to group $g
-    def su_ingroup($g): (.repo // "") == $g.repo and (.project // null) == $g.project;
-    # su_bygroup: a list of items as [{group, items}], one per repository and project (su_gorder order)
-    def su_bygroup: . as $is | [($is | su_gorder)[] as $g | {group: $g, items: [$is[] | select(su_ingroup($g))]}];
+    # su_glabel: a group heading: the repository alone (the items under it show no project heading)
+    def su_glabel: .repo;
+    # su_gorder: the groups of a list of items (each with repo and project), one per repository, by
+    # repository: [{repo, project: null, label}]
+    def su_gorder: map({repo: (.repo // ""), project: null}) | unique_by(.repo) | map(. + {label: su_glabel});
+    # su_ingroup($g): the item belongs to group $g (its repository)
+    def su_ingroup($g): (.repo // "") == $g.repo;
+    # su_porder: the items of one repository ordered by project, an item with no project last; the order
+    # inside a project kept (sort_by is stable)
+    def su_porder: sort_by([((.project // null) == null), (.project // "")]);
+    # su_bygroup: a list of items as [{group, items}], one per repository (su_gorder order), its items in
+    # su_porder order
+    def su_bygroup: . as $is | [($is | su_gorder)[] as $g | {group: $g, items: ([$is[] | select(su_ingroup($g))] | su_porder)}];
     # the entries a key list has not seen: the key of an entry, or one of its also keys (the old key of the
     # same event), in $seen
     def su_unseen($seen): map(. as $e | ([$e.key] + ($e.also // [])) as $ks
@@ -547,8 +550,8 @@ STANDUP_JQ='
         "     \(if (.status | IN("blocked", "needs_you")) then "blocked: " else "" end)\(if .now != "" then .now else "started" end)\(if .pr then "  #\(.pr.n)" else "" end)";
     # the plain text of the standup summary (lane.sh standup summary): the blocks of the panel screen
     # Day first: Still going (started earlier, not finished; left out when it has none), then one block
-    # per day, newest first; under each block one heading per repository and project (su_gorder), its
-    # items under it; a blank line between blocks only
+    # per day, newest first; under each block one heading per repository (su_gorder), its
+    # items under it by project (su_porder); a blank line between blocks only
     def su_summary_text:
         . as $s
         | ([(if (.still_going | length) > 0 then
@@ -625,7 +628,7 @@ STANDUP_JQ='
             | "Standup archive\(if .through then " (before \(.through | su_wday))" else "" end)",
             ((.groups // ([.days[] | .done[], .entries[]] | su_gorder))[] as $g
                 | "", $g.label,
-                  ($a.days[] | {day, done: [.done[] | select(su_ingroup($g))], entries: [.entries[] | select(su_ingroup($g))]}
+                  ($a.days[] | {day, done: ([.done[] | select(su_ingroup($g))] | su_porder), entries: [.entries[] | select(su_ingroup($g))]}
                    | select((.done | length) + (.entries | length) > 0)
                    | "  \(if .day == "" then "No date" else (.day | su_wday) end)",
                      (.done[] | "   ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)"),
@@ -636,7 +639,7 @@ STANDUP_JQ='
     # Day first: Still going (Working: one bold status line, then context), then one block per day of the
     # tickets done (merged, no summary; the local day of their newest done update, else $today), newest
     # first, then Next (work tied to no ticket and no PR). Under each bold block heading one italic
-    # heading per repository and project (su_gorder), its items under it
+    # heading per repository (su_gorder), its items under it by project
     def su_note($title; $off; $today):
         map(select(.show)) as $rs
         | ([$rs | group_by(.key)[] | select(all(.[]; .done)) | .[0].key]) as $dk
@@ -661,7 +664,7 @@ STANDUP_JQ='
           (if ($blocks | length) == 0 then "nothing new since the last share" else ($blocks | join("\n\n")) end);
     # the note to paste into Slack of the same items (lane.sh standup summary --note): Still going (one
     # bold status line each), then one block per day of finished changes, newest first.
-    # Day first: one bold heading per block, under it one italic heading per repository and project
+    # Day first: one bold heading per block, under it one italic heading per repository, its items by project
     def su_sum_head: "- **\(.name)**\(if .pr then ": [#\(.pr.n)](\(.pr.url))" else "" end)";
     def su_day_block($today): "**\(.day | su_dlabel($today))**\n"
         + ([.done | su_bygroup | .[] | (["_\(.group.label)_"] + [.items[] | su_sum_head]) | join("\n")] | join("\n"));

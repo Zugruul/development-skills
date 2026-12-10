@@ -21,13 +21,13 @@ interface Props {
   readonly cursor: number;
   readonly scroll: number;
   readonly hoverOpen?: string | null;
-  /** The fold ids of the collapsed blocks and projects. */
+  /** The fold ids of the collapsed blocks and repositories. */
   readonly collapsed?: ReadonlySet<string>;
   /** Why the engine could not build the summary (view-standup.error). */
   readonly error?: string | undefined;
 }
 
-/** Day first: Still going, then each day, newest first, each with one heading per repository and project (a block and a project fold); the last line: the legend and the buttons. */
+/** Day first: Still going, then each day, newest first, each with one heading per repository, its items by project (a block and a repository fold); the last line: the legend and the buttons. */
 export const StandupView = memo(function StandupView({summary, width, height, cursor, scroll, hoverOpen = null, collapsed = NO_FOLDS, error = ''}: Props) {
   const {lines} = useMemo(() => standupScreen(summary, width, cursor, collapsed, error), [summary, width, cursor, collapsed, error]);
   const footer = useMemo(() => standupFooterLine(width), [width]);

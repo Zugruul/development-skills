@@ -458,7 +458,7 @@
       }
     },
     "standupGroup": {
-      "description": "One repository and project of the standup (src/standup.sh su_gorder): label is the heading, \"repo (project)\", or the repository alone when project is null.",
+      "description": "One repository of the standup (src/standup.sh su_gorder): label is the heading, the repository; project is null (no project heading). The items under it are ordered by project, an item with no project last.",
       "type": "object",
       "required": ["repo", "project", "label"],
       "properties": {

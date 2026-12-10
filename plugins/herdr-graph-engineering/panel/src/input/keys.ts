@@ -109,7 +109,7 @@ export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
 /** The key help, one source for the footer and the help popup. */
 export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['`', 'the top tabs: control (the lanes) or standup (everything done since the start, what still goes); a click on a name too'],
-  ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a project or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a project (← on a change: its project) · - + collapse, expand every day · o its PR · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
+  ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
   ['n', 'next lane that needs you'],
