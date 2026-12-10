@@ -124,7 +124,7 @@ Left: the orchestrator chat. Middle: the graph panel, with the lanes by group an
 
 ![The lane list with the graph tab of a reviewing lane](docs/images/graph-graph.png)
 
-- **NEEDS YOU**: a lane waits for your answer. Press `a` to answer.
+- **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. `[ADDRESS ALL]` at the right end of its header (or `N`) hands every open item to its orchestrator in one message.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.

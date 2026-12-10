@@ -5,7 +5,7 @@
 // the Ink panel's (state/hit.ts maps it to the same transitions); where a transition needs the drawing
 // of the graph tab's map, it asks ctx.map.
 
-import {laneKey} from '../model/derive.js';
+import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
@@ -19,7 +19,7 @@ import {laneNeedsStart, reportFiles} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
-import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
+import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js';
@@ -126,7 +126,7 @@ export type Effect =
   | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
-  /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
+  /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
@@ -140,6 +140,8 @@ export type Effect =
   | {readonly type: 'refresh'}
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
+  /** [ADDRESS ALL] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
+  | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
   /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
@@ -309,6 +311,7 @@ export function effectTarget(e: Effect): string {
     case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
+    case 'addressAll': return 'address-all';
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
@@ -476,7 +479,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     const {session, id} = row.dismiss;
-    // [send]: a prompt only the user can send is typed into the orchestrator's pane (no Enter), as its prompt line's Enter
+    // [send]: a prompt only the user can send is typed into the orchestrator's pane and submitted, as its prompt line's Enter
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];
@@ -490,6 +493,40 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
   }
   return [{...state, message: 's starts a NEEDS YOU item'}, null];
+}
+
+/**
+ * [ADDRESS ALL]: every open NEEDS YOU item, the same items [start] sends one by one, grouped by the
+ * orchestrator that owns it, one message per orchestrator. An orchestrator entry with a prompt (a
+ * slash command only the user can type, or a grouped need's [send] lines) is left for the user.
+ */
+export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effect | null] {
+  const now = ctx.now ?? new Date().toISOString();
+  const byOwner = new Map<string, StartItem[]>();
+  let ownerless = 0;
+  const add = (item: StartItem, owner: string | undefined): void => {
+    if (!owner) { ownerless++; return; }
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
+  };
+  for (const n of ctx.needs ?? []) {
+    if (n.prompts.length || n.group) continue;
+    const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
+    add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
+      title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null}, n.orchestrator ?? n.session);
+  }
+  for (const l of ctx.lanes.values()) {
+    if (l.section !== 'needs') continue;
+    const reqs = openRequests(l);
+    for (const r of reqs) {
+      if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+      else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+      else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
+    }
+    if (!reqs.length) add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: [l.question, ...l.attention].filter(Boolean).join('\n'), since: l.state_since}, l.owner);
+  }
+  if (!byOwner.size) return [{...state, message: ownerless ? 'no orchestrator owns the NEEDS YOU items; address them in its chat' : 'no NEEDS YOU item for an orchestrator to address'}, null];
+  const sends = [...byOwner].map(([owner, items]) => ({owner, count: items.length, message: addressAllMessage(items, now)}));
+  return [state, {type: 'addressAll', sends}];
 }
 
 /** The answer popup for one open request of a lane. */
@@ -818,6 +855,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const standupShared = withExcludeWrite(state.standupShared, intent.key, intent.id, exclude, Date.now());
       return [{...state, message: '', standupShared}, {type: 'standupExclude', lane: target, id: intent.id, exclude}];
     }
+    case 'addressAll': return addressAllOf(state, ctx);
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
       if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];

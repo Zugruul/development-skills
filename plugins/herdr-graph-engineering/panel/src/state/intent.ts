@@ -45,6 +45,8 @@ export type Intent =
   | {readonly type: 'zoom'}
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
+  /** [ADDRESS ALL] on the NEEDS YOU header (key N): every open NEEDS YOU item to its orchestrator, one message each. */
+  | {readonly type: 'addressAll'}
   | {readonly type: 'hover'; readonly line: number; readonly col: number}
   /** The report tab: the previous or next report file (keys , and ., its ‹ › arrows). */
   | {readonly type: 'reportFile'; readonly delta: -1 | 1}
