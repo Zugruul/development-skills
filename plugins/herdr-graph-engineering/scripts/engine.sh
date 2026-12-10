@@ -1694,13 +1694,22 @@ standup_step() {
 
 # standup_archive_step REPO DIR: the standup archive (lane.sh standup archive --run), at the first tick of each
 # local day: entries older than the summary window or already shared, and the summary days before the
-# window, move to standup-archive.jsonl. DIR/standup-archive.day holds the day it last ran
+# window, move to standup-archive.jsonl. DIR/standup-archive.day holds the day it last ran. It runs as a
+# detached job, outside the tick lock (a run on a large repository takes minutes): the lock folder
+# DIR/.standup-archive keeps a second job from starting while one runs; the run takes the repo lock itself
 standup_archive_step() {
-    local day
+    local day g="$2/.standup-archive"
     day="$(date +%Y-%m-%d)"
     [ "$(cat "$2/standup-archive.day" 2>/dev/null)" != "$day" ] || return 0
-    lane_sh standup archive --run --repo "$1" >/dev/null 2>&1 || return 0
-    printf '%s\n' "$day" >"$2/standup-archive.day"
+    lock_mkdir "$g" || { lock_reap "$g" && lock_mkdir "$g"; } || return 0
+    ( (
+        exec </dev/null >/dev/null 2>&1
+        self_pid
+        lock_pid_write "$g" "$SELF_PID"
+        if lane_sh standup archive --run --repo "$1"; then printf '%s\n' "$day" >"$2/standup-archive.day"; fi
+        rm -f "$g/pid" "$g/ident"
+        lock_rmdir "$g"
+    ) & )
 }
 
 # view_empty_refused DIR NEW: true (0) when NEW is the empty view "[]", DIR/view.json is not empty, and

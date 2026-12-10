@@ -379,6 +379,8 @@ export interface StandupArchiveCounts {
 export interface StandupSummary {
   readonly since: string;
   readonly today: string;
+  /** The plain summary on top (1 to 3 sentences, written by the engine); absent in a file of an older engine. */
+  readonly summary?: string;
   readonly still_going: readonly StandupGoing[];
   readonly days: readonly StandupDay[];
   /** What the standup archive holds (lane.sh standup archive): absent before the first archive run. */
@@ -634,4 +636,6 @@ export interface ViewSnapshot {
   readonly repos?: RepoFacts;
   /** The standup summary of every lane folder (view-standup.json, merged); undefined: no folder has it yet (an older engine). */
   readonly standup?: StandupSummary;
+  /** Why the engine could not build the standup summary (view-standup.error), else missing. */
+  readonly standupError?: string;
 }

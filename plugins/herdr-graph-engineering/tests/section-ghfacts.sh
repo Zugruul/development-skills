@@ -360,6 +360,14 @@ gq facts --repo "$G_REPO" --lane dup --key mentioned --value '[{"number": 668, "
 gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
 check "view.json lists each pull request of the lane once" "count 2: 668 669" "$(jq -r '[.[] | select(.lane == "dup") | .prs[].number] | sort | map(tostring) | "count \(length): \(join(" "))"' "$G_DIR/view.json")"
 
+echo "== ghfacts: PR facts with no pull request read 'no pull request yet', never '#null null' =="
+gq new --repo "$G_REPO" --lane nopr --pattern pair --idea x --gate true --branch feat/nopr >/dev/null
+gq facts --repo "$G_REPO" --lane nopr --key pr --value '{}' >/dev/null
+check "no PR: the history line says so" "PR facts: no pull request yet" "$(yq -r '.history[-1]' "$G_DIR/nopr.yaml")"
+check_absent "no PR: no '#null' in the history" "#null" "$(yq -r '.history[]' "$G_DIR/nopr.yaml")"
+gq facts --repo "$G_REPO" --lane nopr --key pr --value '{"number": 7, "url": "https://github.com/o/r/pull/7", "state": "OPEN"}' >/dev/null
+check "a PR: the history line is unchanged" "PR facts: #7 OPEN" "$(yq -r '.history[-1]' "$G_DIR/nopr.yaml")"
+
 echo "== ghfacts: engine.sh facts expands its repository list with a guard (bash 3.2, set -u) =="
 # shellcheck disable=SC2016  # the literal text of an unguarded expansion
 check_absent "no bare \"\${rargs[@]}\" in engine.sh facts" '"${rargs[@]}"' "$(sed -n '/^facts)/,/^done)/p' "$PLUGIN/scripts/engine.sh" | sed 's/\${rargs\[@\]+"\${rargs\[@\]}"}/GUARDED/g')"

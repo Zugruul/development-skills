@@ -180,7 +180,10 @@ lock_in() { # folder: take the lock folder inside it
         tries=$((tries + 1))
         if [ "$tries" -ge 100 ]; then
             [ ! -d "$LOCK_DIR.reap" ] || hint="; if no script is running, remove the folder $LOCK_DIR.reap"
-            die "LOCKED: $LOCK_DIR is held by process ${pid:-?}$hint"
+            # not ours: clear LOCK_DIR first, so an EXIT trap's unlock never removes the holder's lock
+            hint="LOCKED: $LOCK_DIR is held by process ${pid:-?}$hint"
+            LOCK_DIR=""
+            die "$hint"
         fi
         sleep 0.1
     done

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal SKILL.md text
 # section-lint.sh -- sourced by run-tests.sh; do not run standalone.
 # Static contracts: no Python, portable skill frontmatter, scripts the skills
 # name exist, both manifests agree, the skills keep what makes a mock worth
@@ -35,7 +36,7 @@ while IFS= read -r ref; do
     check_rc "skills reference an existing file: $ref" 0 "$ok"
 done < <(grep -rhoE '\.\./\.\./(scripts|templates)/[A-Za-z0-9_./-]+\.(sh|html)' "$PLUGIN/skills" | sort -u)
 scripts="$(cd "$PLUGIN/scripts" && find . -name '*.sh' | sort | tr '\n' ' ')"
-check "only the scripts the skills need" "./design-registry.sh ./src/hub-handler.sh ./src/repo-root.sh ./swipe.sh ./ui-hub.sh ./ui-mode.sh " "$scripts"
+check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/meta.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh ./ui-options.sh " "$scripts"
 r=MISSING; [[ -s "$PLUGIN/scripts/vendor/axe.min.js" ]] && r=VENDORED
 check "axe-core is vendored with the plugin" VENDORED "$r"
 
@@ -69,7 +70,7 @@ check "ui-options: testability via data-testid" "data-testid" "$uo"
 check "ui-options: WCAG target size" "WCAG 2.5.8" "$uo"
 check "ui-options: input purpose" "WCAG 1.3.5" "$uo"
 check "ui-options: axe-core served by the hub" "/vendor/axe.min.js" "$uo"
-check "ui-options: headless gate in both themes" "?theme=dark" "$uo"
+check "ui-options: one view by hand through the URL" "?theme=dark" "$uo"
 check "ui-options: never weakens the audit" "never worked around by deleting or weakening the audit" "$uo"
 # shellcheck disable=SC2016  # literal SKILL.md text
 check "ui-options: i18n with en, pt and es" '`en` + `pt` + `es`' "$uo"
@@ -87,7 +88,6 @@ check "ui-options: other skills may call it" "Called by another skill" "$uo"
 # the way back into the session is each client's own command, and is omitted, never invented
 # shellcheck disable=SC2016  # the literal SKILL.md prose, not an expansion
 check "ui-options: Claude Code's resume command" '`claude --resume <the value of CLAUDE_CODE_SESSION_ID>`' "$uo"
-# shellcheck disable=SC2016
 check "ui-options: Codex's resume command" '`codex resume <the value of CODEX_THREAD_ID>`' "$uo"
 check "ui-options: OpenCode gives its shell no session id" "OpenCode gives its shell no session id" "$uo"
 check "ui-options: omits the resume sentence when there is no session id" "replace the whole resume sentence with nothing" "$uo"
@@ -100,9 +100,82 @@ tpl="$(cat "$PLUGIN/templates/ui-options.html" 2>/dev/null)"
 for ph in __DESIGN_ID__ __DESIGN_TITLE__ __RESUME_COMMAND__ __OPTION_ID__ __OPTION_NAME__ __OPTION_SUMMARY__ __ASPECT_KEYWORD__; do
     check "template: placeholder $ph" "$ph" "$tpl"
 done
-check "template: loads axe-core from the hub" "sc.src = '/vendor/axe.min.js'" "$tpl"
+check "template: loads axe-core from the hub" "'/vendor/axe.min.js'" "$tpl"
 check "template: posts the answer to the hub" "fetch('/api/answer'" "$tpl"
 check "template: keeps the turn-off hint" ".claude/ITERATIVE_UI_OFF" "$tpl"
 check "template: theme and language via URL for headless checks" "?theme=light|dark and ?lang=xx" "$tpl"
 check "template: the selection heading" "### UI selection — __DESIGN_ID__" "$tpl"
 check "template: the a11y fix heading" "### A11y fixes requested — __DESIGN_ID__" "$tpl"
+
+# Phase 1: one gate command and an honest audit (D1, D3, D16).
+check "ui-options: the gate is one command" 'bash "../../scripts/ui-gate.sh"' "$uo"
+check_absent "ui-options: no hand-built Chrome command lines" "--dump-dom --virtual-time-budget" "$uo"
+check "template: audit=all loops themes and languages in the page" "audit=all" "$tpl"
+check "template: writes its result to #audit-result" "audit-result" "$tpl"
+check "template: an axe load error is a page issue" "axe-not-run" "$tpl"
+check "template: an axe exception is an issue" "axe-error" "$tpl"
+axe_fn="$(awk '/^async function axeSweep/,/^}/' "$PLUGIN/templates/ui-options.html")"
+check_absent "template: axeSweep swallows no error" "catch {}" "$axe_fn"
+check "template: issues are objects with a rule id" "function mk(option, rule, selector, message" "$tpl"
+check_absent "template: scores never classify by message text" "i.includes('[axe:')" "$tpl"
+check "template: carries its version" "UI_OPTIONS_TEMPLATE_VERSION" "$tpl"
+
+# Phase 2: draft cards and hub safety (D2, D7-D11). Single quotes: literal SKILL.md text.
+check "ui-options: asks a draft first" '"$ROOT/docs/ui-options/<design-id>.html" --draft' "$uo"
+check "ui-options: publishes after the gate" '$HUB publish <design-id>-r1' "$uo"
+check "ui-options: names doctor for hub trouble" '$HUB doctor' "$uo"
+check "ui-options: a stopped hub ends wait with exit 4" "HUB GONE" "$uo"
+check "ui-options: a bare --consume is refused" "is refused (exit 2)" "$uo"
+
+# Phase 3: scaffold and rounds (D4, D5, D6, D15).
+check "ui-options: scaffolds the page with one command" 'bash "../../scripts/ui-options.sh" new' "$uo"
+check "ui-options: the next round in one call" 'ui-options.sh" next-round' "$uo"
+check "ui-options: upgrades an older page" 'ui-options.sh" upgrade' "$uo"
+check "ui-options: a quick reference at the top" "## Quick reference" "$uo"
+qr_line="$(grep -n '^## Quick reference' "$PLUGIN/skills/ui-options/SKILL.md" | cut -d: -f1)"
+first_step="$(grep -n '^## 1\. ' "$PLUGIN/skills/ui-options/SKILL.md" | cut -d: -f1)"
+r=AFTER; [[ -n "$qr_line" && -n "$first_step" && "$qr_line" -lt "$first_step" ]] && r=BEFORE
+check "ui-options: the quick reference comes before step 1" BEFORE "$r"
+readme="$(cat "$PLUGIN/README.md")"
+check "README: a troubleshooting table" "## Troubleshooting" "$readme"
+check "README: symptom, cause and fix" "| Symptom | Cause | Fix |" "$readme"
+check "template: unfilled scaffold slots fail the audit" "scaffold-empty" "$tpl"
+check "template: style block markers for upgrade" "BEGIN UI-OPTIONS STYLE" "$tpl"
+check "template: runtime markers for upgrade" "BEGIN UI-OPTIONS RUNTIME" "$tpl"
+check "template: the I18N dictionary is its own block" 'id="ui-options-i18n"' "$tpl"
+
+# Phase 5: new checks, batch 1 (N1-N9).
+for rule in focus-visible focus-order keyboard-reach reflow text-spacing reduced-motion canvas-fit testid-duplicate testid-name lang; do
+    check "template: rule $rule" "'$rule'" "$tpl"
+done
+check "template: axe runs the WCAG 2.2 tags (N8)" "wcag22aa" "$tpl"
+check "template: best-practice rules only for page mocks (N8)" "best-practice" "$tpl"
+check "ui-options: declares the real canvas (N6)" 'data-canvas="466x466 round"' "$uo"
+check "ui-options: page-level mocks are marked (N8)" 'data-scope="page"' "$uo"
+
+# Phase 6: new checks, batch 2 and parity screenshots (N10-N16, N21).
+for rule in label-in-name non-text-contrast pseudo-overflow rtl-overflow heading-structure color-only; do
+    check "template: rule $rule" "'$rule'" "$tpl"
+done
+check "template: a pseudo-locale (N13)" "qps" "$tpl"
+check "template: a text direction toggle (N14)" 'id="dir-toggle"' "$tpl"
+check "template: a color-vision view switch (N16)" 'id="cvd-protan"' "$tpl"
+check "template: screenshots on the Review tab (N21)" "/shots/" "$tpl"
+check "ui-options: per-option screenshots with the gate" "--shots" "$uo"
+
+# Phase 7: snapshots and registry (D12, D13, N22).
+reg="$(cat "$PLUGIN/scripts/design-registry.sh")"
+check "design-registry: pick renders screenshots (D12)" "docs/ui-options/screenshots" "$reg"
+check "design-registry: a check verb (D13)" "check)" "$reg"
+check "chrome.sh: a pixel diff in Chrome (N22)" "ui_design_pixel_diff()" "$(cat "$PLUGIN/scripts/src/chrome.sh")"
+check "ui-options: the registry check is documented" "design-registry.sh\" check" "$uo"
+check "ui-options: the visual-change warning is documented" "visual-change" "$uo"
+
+# Phase 8: P3 checks, opt-in and warn-only (N17-N20).
+for rule in forced-colors focus-obscured tokens perf; do
+    check "template: opt-in rule $rule" "'$rule'" "$tpl"
+done
+check "template: the page opts in with data-checks" "data-checks" "$tpl"
+check "ui-options: the opt-in checks are documented" 'data-checks="' "$uo"
+check "ui-options: the gate flag is documented" "--checks" "$uo"
+check "ui-options: design tokens are documented" "--tokens" "$uo"

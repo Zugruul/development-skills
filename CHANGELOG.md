@@ -61,6 +61,52 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-10
+
+- test(herdr-graph-engineering): the ingest slow fetch test no longer times out in its first tick on a slow runner (#926) (`6b23bd7c`)
+
+### v0.123.2 — 2026-12-10
+
+- fix(herdr-graph-engineering): a lock waiter that gives up no longer removes the holder's lock, and the standup summary test passes shellcheck (#925) (`e76316d5`)
+- fix(herdr-graph-engineering): the settings guard test no longer counts standup-settings.json as a Claude settings file (#923) (`1782c322`)
+
+### v0.123.1 — 2026-12-10
+
+- fix(herdr-graph-engineering): the standup summary builds with jq 1.7.1, and a failed build says why (#922) (`7fd0696e`)
+
+### v0.123.0 — 2026-12-10
+
+- feat(herdr-graph-engineering): standup by day first, then by project; copy one day and folds in the panel (#921) (`ebb6b7b8`)
+
+### v0.122.0 — 2026-12-10
+
+- feat(herdr-graph-engineering): plain standup language and a summary on top of every standup (#919) (`249f33df`)
+
+### v0.121.1 — 2026-12-10
+
+- fix(herdr-graph-engineering): never cut standup text in the middle; wrap long standup lines (#918) (`f386a0b1`)
+
+### v0.121.0 — 2026-12-10
+
+- feat(herdr-graph-engineering): regenerate the standup since the start (#914) (`7279b4c9`)
+- fix(herdr-graph-engineering): rewrite the standup archive tick check without $? after a condition (SC2319) (#917) (`f3e0102d`)
+
+### v0.120.6 — 2026-12-10
+
+- fix(herdr-graph-engineering): PR facts with no pull request read 'no pull request yet', not '#null null' (#916) (`8656c496`)
+
+### v0.120.5 — 2026-12-10
+
+- fix(herdr-graph-engineering): run the daily standup archive as a detached job outside the tick lock (#915) (`90c3f5cd`)
+
+### v0.120.4 — 2026-12-09
+
+- fix(herdr-graph-engineering): health engine memory sums only processes that run engine.sh (#913) (`f53496c2`)
+
+### v0.120.3 — 2026-12-09
+
+- fix(herdr-graph-engineering): make main CI green (hold, baseline, panel) (#901) (`09952b42`)
+
 ### v0.120.2 — 2026-12-09
 
 - ci: cancel a pull request's superseded runs; a superseded cancelled check does not block a merge (#912) (`c17b425a`)
@@ -1318,6 +1364,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.4.0 — 2026-12-10
+
+- feat(ui-design): ui-mode DevX plan - gate command, hub safety, scaffold, new checks (#920) (`d94c398e`)
 
 ### v0.3.0 — 2026-12-03
 

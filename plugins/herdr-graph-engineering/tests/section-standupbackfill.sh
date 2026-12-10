@@ -64,7 +64,7 @@ bfnew nopr "tidy the docs" '{"state": "reviewing", "history": [
     "2026-11-05T10:00:00Z state working -> reviewing: current node review"]}'
 bf standup backfill --lane nopr >/dev/null
 check_eq "started and in_review, no done" '["started","in_review"]' "$(bfl nopr '[.standup.entries[].type]')"
-check_eq "started: the idea" '"tidy the docs"' "$(bfl nopr '.standup.entries[0].text')"
+check_eq "started: the idea as a name" '"Tidy the docs"' "$(bfl nopr '.standup.entries[0].text')"
 check_eq "no ref without a PR" '[null,null]' "$(bfl nopr '[.standup.entries[].ref]')"
 check_eq "the open review period is the engine's: it adds no second one" "true" "$(bfl nopr '.standup.auto.review')"
 
@@ -96,7 +96,7 @@ bfnew longidea "Add the standup timeline to the panel and the engine. Then also 
   "facts": {"pr": {"number": 9, "url": "https://github.com/o/r/pull/9", "state": "OPEN", "headRefOid": "f00d",
     "checks": [{"name": "a", "conclusion": "FAILURE"}, {"name": "b", "conclusion": "FAILURE"}, {"name": "c", "conclusion": "TIMED_OUT"}]}}}'
 bf standup backfill --lane longidea >/dev/null
-check_eq "started: the first sentence of the idea (no PR title)" '"Add the standup timeline to the panel and the engine."' "$(bfl longidea '[.standup.entries[] | select(.type == "started")][0].text')"
+check_eq "started: the first sentence of the idea as a name (no PR title)" '"Add the standup timeline to the panel and the engine"' "$(bfl longidea '[.standup.entries[] | select(.type == "started")][0].text')"
 check_eq "no engine entry holds an absolute path" "[]" "$(bfl longidea '[.standup.entries[] | select(.text | test("(^|[^A-Za-z0-9])/[A-Za-z0-9._-]+/"))]')"
 check_eq "no engine entry points to a brief" "[]" "$(bfl longidea '[.standup.entries[] | select(.text | test("Full brief"; "i"))]')"
 check_eq "every engine entry is one short line (at most 120 characters)" "[]" "$(bfl longidea '[.standup.entries[] | select((.text | length) > 120 or (.text | test("\n")))]')"

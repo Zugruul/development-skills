@@ -110,7 +110,11 @@ done
 echo "== settings guard: nothing outside autocompact.sh writes the variable or the settings files =="
 # every script that names a settings file or the variable, outside autocompact.sh, only reads it or
 # passes it on a lane agent's command line (--settings) or clears it (hx -u)
-w="$(grep -lE 'settings(\.local)?\.json|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|model_auto_compact_token_limit|"compaction"' "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/opencode/*.js 2>/dev/null | sed "s|$PLUGIN/||" | LC_ALL=C sort | tr '\n' ' ')"
+sg_re='(^|[^A-Za-z0-9_-])settings(\.local)?\.json|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|model_auto_compact_token_limit|"compaction"'
+# a name that only ends with settings.json (standup-settings.json, the standup's own file) is no Claude settings file
+check "standup-settings.json alone does not count" "0" "$(printf '%s\n' "f=lanes/standup-settings.json" | grep -cE "$sg_re")"
+check "settings.local.json counts" "1" "$(printf '%s\n' "f=.claude/settings.local.json" | grep -cE "$sg_re")"
+w="$(grep -lE "$sg_re" "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/opencode/*.js 2>/dev/null | sed "s|$PLUGIN/||" | LC_ALL=C sort | tr '\n' ' ')"
 check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/fetch.sh scripts/merge-permission.sh scripts/reopen.sh scripts/restore.sh scripts/src/common.sh " "$w"
 check_absent "the OpenCode adapter writes no file" "writeFile" "$(cat "$PLUGIN/opencode/herdr-graph.js")"
 for f in engine fetch reopen restore; do
