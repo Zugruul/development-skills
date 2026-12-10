@@ -8,6 +8,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 echo "== ui-gate (stub chrome) =="
 
 GATE="$PLUGIN/scripts/ui-gate.sh"
+_tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
 _gtmp="$(mktemp -d)"
 export UI_HUB_STATE="$_gtmp/hub"
 export STUB_CHROME_DIR="$_gtmp/chrome"; mkdir -p "$STUB_CHROME_DIR"
@@ -17,10 +18,10 @@ STUB="$FIX/stub-chrome/chrome"
 dom() {
     printf '<html><head></head><body><main>page</main><pre id="audit-result" hidden="" data-done="1">%s</pre></body></html>\n' "$2" >"$1"
 }
-dom "$_gtmp/clean.html" '{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[]}]}'
-dom "$_gtmp/bad.html" '{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[{"option":"B","rule":"contrast","wcag":"1.4.3","selector":"div > p","message":"contrast 2.10:1 < 4.5:1","severity":"error"}]}]}'
-dom "$_gtmp/warn.html" '{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[{"option":"A","rule":"focus-order","wcag":"2.4.3","selector":"button","message":"order jumps","severity":"warn"}]}]}'
-dom "$_gtmp/noaxe.html" '{"done":true,"template":"2","axe":"not-run","runs":[{"theme":"light","lang":"en","issues":[{"option":null,"rule":"axe-not-run","wcag":"","selector":"","message":"axe: not run (could not load /vendor/axe.min.js)","severity":"error"}]}]}'
+dom "$_gtmp/clean.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[]}]}'
+dom "$_gtmp/bad.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[{"option":"B","rule":"contrast","wcag":"1.4.3","selector":"div > p","message":"contrast 2.10:1 < 4.5:1","severity":"error"}]}]}'
+dom "$_gtmp/warn.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[{"option":"A","rule":"focus-order","wcag":"2.4.3","selector":"button","message":"order jumps","severity":"warn"}]}]}'
+dom "$_gtmp/noaxe.html" '{"done":true,"template":"'"$_tplv"'","axe":"not-run","runs":[{"theme":"light","lang":"en","issues":[{"option":null,"rule":"axe-not-run","wcag":"","selector":"","message":"axe: not run (could not load /vendor/axe.min.js)","severity":"error"}]}]}'
 printf '<html><body><div class="toggles"></div></body></html>\n' >"$_gtmp/legacy-clean.html"
 printf '<html><body><div id="a11y-report">failures</div></body></html>\n' >"$_gtmp/legacy-bad.html"
 echo '<h1>page</h1>' >"$_gtmp/page.html"

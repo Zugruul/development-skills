@@ -36,7 +36,7 @@ while IFS= read -r ref; do
     check_rc "skills reference an existing file: $ref" 0 "$ok"
 done < <(grep -rhoE '\.\./\.\./(scripts|templates)/[A-Za-z0-9_./-]+\.(sh|html)' "$PLUGIN/skills" | sort -u)
 scripts="$(cd "$PLUGIN/scripts" && find . -name '*.sh' | sort | tr '\n' ' ')"
-check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh ./ui-options.sh " "$scripts"
+check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/meta.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh ./ui-options.sh " "$scripts"
 r=MISSING; [[ -s "$PLUGIN/scripts/vendor/axe.min.js" ]] && r=VENDORED
 check "axe-core is vendored with the plugin" VENDORED "$r"
 

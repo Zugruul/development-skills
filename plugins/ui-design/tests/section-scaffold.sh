@@ -50,7 +50,7 @@ check "the registry finds the new page" "login-form r1 tags=[auth,login]" "$out"
 out="$(uo "$r" new login-form --title "Again")"; rc=$?
 check_rc "new refuses to overwrite a page" 1 "$rc"
 check "and says --force" "--force" "$out"
-out="$(uo "$r" new login-form --title "Again" --force)"; rc=$?
+out="$(uo "$r" new login-form --title "Again" --tags auth,login --force)"; rc=$?
 check_rc "new --force overwrites" 0 "$rc"
 check "with the default of 3 options" "3" "$(grep -c '<section class="option panel"' "$p")"
 out="$(uo "$r" new five --title "Five" --options 5)"; rc=$?

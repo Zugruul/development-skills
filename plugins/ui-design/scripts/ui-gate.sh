@@ -139,6 +139,16 @@ lines="$(jq -c '
     | map(.[0] + {runs: (map(.run) | unique)})
     | .[]
     | {option, rule, wcag: (.wcag // ""), selector: (.selector // ""), message, severity: (.severity // "error"), runs}' <<<"$result")"
+# D6: a page whose audit is older than the installed template still gates,
+# with a warning that names the upgrade.
+installed="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html" | head -1)"
+pv="$(jq -r '.template // ""' <<<"$result")"
+if [[ "$pv" =~ ^[0-9]+$ && "$installed" =~ ^[0-9]+$ && "$pv" -lt "$installed" ]]; then
+    outdated="$(jq -cn --arg pv "$pv" --arg v "$installed" '{option: null, rule: "template-outdated", wcag: "", selector: "",
+        message: "the page runs audit v\($pv); the installed template is v\($v) -- run: ui-options.sh upgrade <page>, then gate again",
+        severity: "warn", runs: []}')"
+    lines="${lines:+$lines$'\n'}$outdated"
+fi
 [[ -n "$lines" ]] && printf '%s\n' "$lines"
 
 errors=0; warnings=0

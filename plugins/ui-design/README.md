@@ -37,6 +37,7 @@ The plugin has no hooks. A sandbox that turns the network off (Codex `workspace-
 | `scripts/ui-mode.sh status\|on\|off` | The mode is ON unless `.claude/ITERATIVE_UI_OFF` exists in the main checkout (local, gitignored; every worktree sees the same flag). |
 | `scripts/ui-gate.sh <id>\|--file <page>\|--url <url>` | The accessibility gate in one command: one headless Chrome load with `?audit=all` runs the page's audit in both themes and every language, prints each issue as a JSON line and exits 0 (pass), 1 (errors) or 2 (cannot run). Chrome: `$UI_GATE_CHROME`, else found on PATH, in the macOS apps, or as `chrome.exe` under WSL. |
 | `scripts/ui-hub.sh start\|status\|stop\|doctor\|ask\|publish\|answers\|wait` | The decision hub on `http://127.0.0.1:4747` (`--port N` or `--port auto`, or `$UI_HUB_PORT`). State is plain files under `.claude/ui-hub/` in the main checkout (or `$UI_HUB_STATE`). `ask --draft` serves a page for the gate without a card; `publish` shows it once `ui-gate.sh` passed on that page. `doctor` prints one table of what the hub and the gate need. `status --json` lists pending cards, drafts and answers for other tools. `ask` and `publish` exit 3 when the hub is stopped or its port answers as another hub (`/api/state` names its state dir and hub id); `wait` exits 4 when the hub stops. `answers --consume` needs `--id` (or `--all`). |
+| `scripts/ui-options.sh new\|next-round\|upgrade` | Writes an options page from the template in one command (`new`: tabs, sections, resume command, `design-meta`; each empty slot fails the audit until filled), the next round's page from the last one (`next-round --keep A,C --slots N`), and re-splices the installed audit into a page from an older template (`upgrade`). Pages record `templateVersion`; the gate warns when a page is older. |
 | `scripts/design-registry.sh index\|find --tags\|pick` | Finds past designs by tag and records the final pick in the page's own `design-meta` block. |
 | `scripts/swipe.sh build\|scores` | Builds the optional swipe page (one card at a time, Like / Dislike / Skip, its own a11y audit) from a cards file, and turns its answer into trait scores. |
 
@@ -62,3 +63,18 @@ shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh 
 ```
 
 Hermetic: the hub's request handler is driven with raw HTTP on stdin, and a stub `socat` stands in for the listener (a stub `server` for the node and python3 fallback), so no port is bound and no network is used.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| `ui-gate.sh` exits 2: `no Chrome found` | No Chrome or Chromium on PATH or at the usual app paths | Install one, or set `UI_GATE_CHROME` to its binary (on WSL the Windows `chrome.exe` works). `ui-hub.sh doctor` shows what is found. |
+| `ui-gate.sh` exits 2: `the hub is not running` | The gate loads `/decision/<id>` from the hub | `ui-hub.sh start`, then gate again; or gate the file with `--file`. |
+| `ask` or `publish` exits 3 | The hub is stopped, or its port answers as another hub (another state dir) | `ui-hub.sh doctor`, then `ui-hub.sh start` or `ui-hub.sh start --port auto`. |
+| `publish` says `no passing gate` | The page changed after the gate, or the gate failed | Run `ui-gate.sh <id>`, fix what it prints, publish again. |
+| `wait` exits 4 (`HUB GONE`) | The hub stopped while the agent waited | `ui-hub.sh start`, then `wait` again. |
+| `answers --consume` exits 2 | A bare `--consume` would archive every agent's answers | Pass `--id <round id>`. |
+| Gate issue `axe-not-run` or `axe-error` | axe-core did not load or threw | Check that the hub serves `/vendor/axe.min.js`; the gate never passes without an axe run. |
+| Gate issue `scaffold-empty` | A mockup or chip slot from `ui-options.sh new` is still empty | Fill it with the real mockup or chips. |
+| Gate warning `template-outdated` | The page carries an older audit | `ui-options.sh upgrade <page>`, then gate again. |
+| The human sees an old version of the card | The page was asked again but not published | `ask --draft` hides the card until `publish`; publish after the gate. |
