@@ -61,8 +61,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-10
+### v0.123.3 — 2026-12-10
 
+- fix(herdr-graph-engineering): list a lane's pull requests of other repositories under it (#924) (`c70467a0`)
 - test(herdr-graph-engineering): the ingest slow fetch test no longer times out in its first tick on a slow runner (#926) (`6b23bd7c`)
 
 ### v0.123.2 — 2026-12-10
