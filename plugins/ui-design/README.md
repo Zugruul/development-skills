@@ -64,6 +64,8 @@ shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh 
 
 Hermetic: the hub's request handler is driven with raw HTTP on stdin, and a stub `socat` stands in for the listener (a stub `server` for the node and python3 fallback), so no port is bound and no network is used.
 
+`run-tests.sh <section>...` runs only the named sections (`run-tests.sh ui-hub gate`). `section-audit.sh` runs the template's own audit in a real headless Chrome through `ui-gate.sh --file`: each folder under `tests/fixtures/audit/` is one page, each file one option with one seeded violation and the rule ids it must yield (`<!-- expect: ... -->`), plus a clean option that must yield nothing in both themes. Without Chrome, or with `UI_DESIGN_AUDIT_SKIP=1`, it prints SKIP and passes.
+
 ## Troubleshooting
 
 | Symptom | Cause | Fix |
