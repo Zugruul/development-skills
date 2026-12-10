@@ -21,7 +21,7 @@ import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
 import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
-import {readGraphView, readMapLayout, readScreen, uiStatePath} from './source/ui-state.js';
+import {readGraphView, readMapLayout, readScreen, readStandupFolds, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
 import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
 import {crashLogPath, installCrashLog} from './source/crash-log.js';
@@ -148,7 +148,7 @@ let firstFrame = true;
 const renderLogFile = process.env['HERDR_GRAPH_PANEL_RENDER_LOG'];
 const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) : null;
 const app = render(
-  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout, screen: readScreen(uiStatePath())}} eventsPath={mock ? null : join(state, 'events.jsonl')}
+  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout, screen: readScreen(uiStatePath()), standupCollapsed: readStandupFolds(uiStatePath())}} eventsPath={mock ? null : join(state, 'events.jsonl')}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')}
     selection={mock ? null : new SelectionWriter(selectDir(), selectionKey(process.env))} />,
   {

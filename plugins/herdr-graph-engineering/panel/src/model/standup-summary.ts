@@ -1,7 +1,8 @@
 // The standup screen's data (the top tab "standup"): view-standup.json of each lane folder, as the
 // engine wrote it (src/standup.sh su_summary), checked and merged. No file read here: the source
 // (source/file-source.ts) reads the files and gives their text. A front end only lays the summary
-// out: Still going first, then one block per day, newest first. What Enter opens and the day labels
+// out: day first: Still going, then one block per day, newest first, each with one group per
+// repository and project; a block and a group fold (standupItems). What Enter opens and the day labels
 // are decided here, so every front end does the same.
 
 import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
@@ -150,11 +151,80 @@ export function standupGroups(s: StandupSummary | undefined): StandupGroup[] {
   }));
 }
 
-/** The items of the screen in order, each one cursor stop: group by group, its Still going, then each day's changes. */
-export type StandupItem = {readonly kind: 'going'; readonly item: StandupGoing} | {readonly kind: 'done'; readonly item: StandupDone; readonly day: string};
-export function standupItems(s: StandupSummary | undefined): StandupItem[] {
-  return standupGroups(s).flatMap((g) => [...g.still_going.map((item): StandupItem => ({kind: 'going', item})),
-    ...g.days.flatMap((d) => d.done.map((item): StandupItem => ({kind: 'done', item, day: d.day})))]);
+/** One day block of the screen (Still going first, then each day, newest first) and its groups. */
+export interface StandupBlockGroup<T> {
+  /** The fold id: the block id, a slash, then the group label. */
+  readonly id: string;
+  readonly label: string;
+  readonly items: readonly T[];
+}
+export type StandupBlock =
+  | {readonly kind: 'going'; readonly id: 'going'; readonly day: null; readonly groups: readonly StandupBlockGroup<StandupGoing>[]; readonly count: number}
+  | {readonly kind: 'day'; readonly id: string; readonly day: string; readonly groups: readonly StandupBlockGroup<StandupDone>[]; readonly count: number};
+
+/** The groups of a list of items, one per repository and project, in the su_gorder order, with their fold ids under `block`. */
+function groupsOf<T extends StandupGoing | StandupDone>(block: string, items: readonly T[]): StandupBlockGroup<T>[] {
+  const keyOf = (x: T): string => `${repoOf(x)}\u0000${x.project ?? ''}`;
+  const seen = new Map<string, {repo: string; project: string | null}>();
+  for (const x of items) if (!seen.has(keyOf(x))) seen.set(keyOf(x), {repo: repoOf(x), project: x.project});
+  return [...seen].sort((a, b) => byCode(a[1].repo, b[1].repo) || byCode(a[1].project ?? '', b[1].project ?? '')).map(([k, g]) => {
+    const label = g.project !== null ? `${g.repo} (${g.project})` : g.repo;
+    return {id: `${block}/${label}`, label, items: items.filter((x) => keyOf(x) === k)};
+  });
+}
+
+/**
+ * The blocks of the screen, day first (as src/standup.sh su_summary_text): Still going (left out
+ * when nothing goes), then one block per day with changes, newest first. Under each block, one group
+ * per repository and project (su_gorder order), its items in the summary's order.
+ */
+export function standupBlocks(s: StandupSummary | undefined): StandupBlock[] {
+  if (!s) return [];
+  const out: StandupBlock[] = [];
+  if (s.still_going.length) out.push({kind: 'going', id: 'going', day: null, groups: groupsOf('going', s.still_going), count: s.still_going.length});
+  for (const d of s.days) if (d.done.length) out.push({kind: 'day', id: d.day, day: d.day, groups: groupsOf(d.day, d.done), count: d.done.length});
+  return out;
+}
+
+/** The fold ids of every block: what collapse all collapses. */
+export function standupBlockIds(s: StandupSummary | undefined): string[] {
+  return standupBlocks(s).map((b) => b.id);
+}
+
+/**
+ * The stops of the cursor in order: each block heading, then (when the block is open) each group
+ * heading, then (when the group is open) its items. `collapsed`: the fold ids of the collapsed
+ * blocks and groups (panel-ui.json standup_collapsed).
+ */
+export type StandupItem =
+  | {readonly kind: 'block'; readonly id: string; readonly block: StandupBlock}
+  | {readonly kind: 'group'; readonly id: string; readonly block: StandupBlock; readonly label: string; readonly count: number}
+  | {readonly kind: 'going'; readonly item: StandupGoing; readonly group: string}
+  | {readonly kind: 'done'; readonly item: StandupDone; readonly day: string; readonly group: string};
+export function standupItems(s: StandupSummary | undefined, collapsed: ReadonlySet<string> = NO_FOLDS): StandupItem[] {
+  const out: StandupItem[] = [];
+  for (const b of standupBlocks(s)) {
+    out.push({kind: 'block', id: b.id, block: b});
+    if (collapsed.has(b.id)) continue;
+    for (const g of b.groups) {
+      out.push({kind: 'group', id: g.id, block: b, label: g.label, count: g.items.length});
+      if (collapsed.has(g.id)) continue;
+      if (b.kind === 'going') for (const item of b.groups.find((x) => x.id === g.id)?.items ?? []) out.push({kind: 'going', item, group: g.id});
+      else for (const item of b.groups.find((x) => x.id === g.id)?.items ?? []) out.push({kind: 'done', item, day: b.day, group: g.id});
+    }
+  }
+  return out;
+}
+export const NO_FOLDS: ReadonlySet<string> = new Set();
+
+/** The fold id a stop belongs to: a heading its own, an item its group. */
+export function foldIdOf(item: StandupItem): string {
+  return item.kind === 'block' || item.kind === 'group' ? item.id : item.group;
+}
+
+/** How many changes finished on `day`: the count the footer gives when that day is copied. */
+export function dayItemCount(s: StandupSummary | undefined, day: string): number {
+  return s?.days.find((d) => d.day === day)?.done.length ?? 0;
 }
 
 /**
