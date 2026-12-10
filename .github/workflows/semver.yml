@@ -8,6 +8,8 @@ name: semver
 # (base all zeros) is skipped; a force push fails the job, with nothing committed.
 # Loop-safe from content: a release commit changes only version values, a changelog commit
 # no plugin.
+# No concurrency group on purpose: each run bumps only the push it compares (github.event.before
+# to its head), so a cancelled run would leave that push's plugins without their bump.
 on:
   push:
     branches: [main]
