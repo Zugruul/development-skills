@@ -24,6 +24,8 @@ PLUGIN="$(cd "$HERE/.." && pwd)"
 source "$HERE/src/repo-root.sh"
 # shellcheck source=plugins/ui-design/scripts/src/chrome.sh
 source "$HERE/src/chrome.sh"
+# shellcheck source=plugins/ui-design/scripts/src/meta.sh
+source "$HERE/src/meta.sh"
 
 usage() { sed -n '4,8p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "GATE ERROR: $*" >&2; exit 2; }
@@ -86,9 +88,11 @@ budget="${UI_GATE_BUDGET:-30000}"
 
 # dump <query> <out> -- one Chrome run; dies on a time limit or an empty DOM.
 dump() {
-    local rc flags=()
-    # $UI_GATE_CHROME_FLAGS: extra Chrome flags, split on spaces
-    read -ra flags <<<"${UI_GATE_CHROME_FLAGS:-}"
+    local rc flags=(--force-prefers-reduced-motion)
+    # always reduced motion (N5); $UI_GATE_CHROME_FLAGS: extra flags, split on spaces
+    local extra=()
+    read -ra extra <<<"${UI_GATE_CHROME_FLAGS:-}"
+    flags+=(${extra[@]+"${extra[@]}"})
     ui_design_chrome "$chrome" "$limit" "$2" "$work/chrome.err" \
         --dump-dom "--virtual-time-budget=$budget" ${flags[@]+"${flags[@]}"} "$(load "$1")"; rc=$?
     [[ $rc -eq 124 ]] && die "Chrome timed out after ${limit}s on $target"
@@ -148,6 +152,38 @@ if [[ "$pv" =~ ^[0-9]+$ && "$installed" =~ ^[0-9]+$ && "$pv" -lt "$installed" ]]
         message: "the page runs audit v\($pv); the installed template is v\($v) -- run: ui-options.sh upgrade <page>, then gate again",
         severity: "warn", runs: []}')"
     lines="${lines:+$lines$'\n'}$outdated"
+fi
+# N7: test ids gone since the previous round, for options in both rounds
+# (the previous round's page: beside this one, in docs/ui-options/ or on the hub).
+page_file=""
+if [[ -n "$file" ]]; then page_file="$file"; elif [[ -z "$url" ]]; then page_file="$S/html/$id.html"; fi
+if [[ -n "$page_file" ]]; then
+    m="$(meta_of "$page_file")"
+    did="$(jq -r '.designId // empty' <<<"$m" 2>/dev/null)"; round="$(jq -r '.round // 1' <<<"$m" 2>/dev/null)"
+    if [[ -n "$did" && "$round" =~ ^[0-9]+$ && "$round" -gt 1 ]]; then
+        prev=""
+        top="$(git -C "$(dirname "$page_file")" rev-parse --show-toplevel 2>/dev/null)"
+        for d in "$(dirname "$page_file")" "${top:+$top/docs/ui-options}" "$(ui_design_hub_state)/html"; do
+            [[ -n "$d" && -d "$d" ]] || continue
+            for f in "$d"/*.html; do
+                [[ -f "$f" ]] || continue
+                pm="$(meta_of "$f")"
+                if [[ "$(jq -r '.designId // empty' <<<"$pm" 2>/dev/null)" == "$did" && "$(jq -r '.round // 1' <<<"$pm" 2>/dev/null)" == $((round - 1)) ]]; then prev="$f"; break 2; fi
+            done
+        done
+        if [[ -n "$prev" ]]; then
+            prevmap="$(awk '
+                /<section class="option panel"/ { o = $0; sub(/.*data-option="/, "", o); sub(/".*/, "", o) }
+                { l = $0; while (match(l, /data-testid="[^"]*"/)) { if (o != "") print o "\t" substr(l, RSTART + 13, RLENGTH - 14); l = substr(l, RSTART + RLENGTH) } }
+            ' "$prev" | jq -Rsc 'split("\n") | map(select(. != "") | split("\t")) | group_by(.[0]) | map({(.[0][0]): map(.[1])}) | add // {}')"
+            changed="$(jq -c -n --argjson p "$prevmap" --argjson c "$(jq -c '.testids // {}' <<<"$result")" --arg r "$((round - 1))" '
+                $c | keys[] as $o | select($p[$o]) | (($p[$o] | unique) - $c[$o])[]
+                | {option: $o, rule: "testid-changed", wcag: "", selector: "[data-testid=\"\(.)\"]",
+                   message: "data-testid \"\(.)\" of option \($o) was in round \($r) and is gone: keep test ids stable between rounds",
+                   severity: "warn", runs: []}')"
+            [[ -n "$changed" ]] && lines="${lines:+$lines$'\n'}$changed"
+        fi
+    fi
 fi
 [[ -n "$lines" ]] && printf '%s\n' "$lines"
 

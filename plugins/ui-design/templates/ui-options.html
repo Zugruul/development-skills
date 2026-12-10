@@ -153,6 +153,9 @@
   .a11y-actions input { flex: 1; border: 1px solid #ffffff59; background: #ffffff1a; color: #fff; border-radius: 6px; padding: .3rem .55rem; font: inherit; font-size: 13px; }
   .a11y-actions input::placeholder { color: #ffffffb3; }
   .a11y-actions button { background: #fff; color: #7a1712; border: 0; border-radius: 6px; padding: .32rem .7rem; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  /* N4 text-spacing probe (WCAG 1.4.12 values), on for a moment during the audit */
+  .preview.ts-probe, .preview.ts-probe * { line-height: 1.5 !important; letter-spacing: .12em !important; word-spacing: .16em !important; }
+  .preview.ts-probe p { margin-bottom: 2em !important; }
 </style>
 <!-- END UI-OPTIONS STYLE -->
 </head>
@@ -250,8 +253,10 @@ themeSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.data
 
 const LANGS = Object.keys(I18N);
 const langSeg = document.getElementById('lang-toggle');
+let _curLang = null;
 function setLang(l, persist) {
   if (!I18N[l]) return;
+  _curLang = l;
   document.documentElement.lang = l;
   document.querySelectorAll('[data-i18n]').forEach(el => { const v = I18N[l][el.dataset.i18n]; if (v != null) el.textContent = v; });
   document.querySelectorAll('[data-i18n-placeholder]').forEach(el => { const v = I18N[l][el.dataset.i18nPlaceholder]; if (v != null) el.setAttribute('placeholder', v); });
@@ -305,8 +310,19 @@ const RULES = {
   'axe-not-run': ['axe-core', ''],
   'axe-error': ['axe-core', ''],
   'scaffold-empty': ['Semantics', ''],
+  'focus-visible': ['Keyboard & focus', '2.4.7'],
+  'focus-order': ['Keyboard & focus', '2.4.3'],
+  'keyboard-reach': ['Keyboard & focus', '2.1.1'],
+  'reflow': ['Layout & motion', '1.4.10'],
+  'text-spacing': ['Layout & motion', '1.4.12'],
+  'reduced-motion': ['Layout & motion', '2.3.3'],
+  'canvas-fit': ['Layout & motion', ''],
+  'testid-duplicate': ['Testability', ''],
+  'testid-name': ['Testability', ''],
+  'testid-changed': ['Testability', ''],
+  'lang': ['Semantics', '3.1.1'],
 };
-const CATEGORIES = ['Contrast (WCAG)', 'Semantics', 'Testability', 'i18n coverage', 'axe-core'];
+const CATEGORIES = ['Contrast (WCAG)', 'Semantics', 'Keyboard & focus', 'Layout & motion', 'Testability', 'i18n coverage', 'axe-core'];
 function ruleCategory(rule) { return rule.startsWith('axe:') ? 'axe-core' : (RULES[rule] || ['Semantics'])[0]; }
 // mk(option, rule, selector, message[, {wcag, severity}]) -- one issue object
 function mk(option, rule, selector, message, extra) {
@@ -368,6 +384,138 @@ function axeWcag(tags) {
   for (const t of tags) { const m = /^wcag(\d)(\d)(\d+)$/.exec(t); if (m) return `${m[1]}.${m[2]}.${m[3]}`; }
   return '';
 }
+// ---- checks that need the option rendered (run per panel inside the sweep) ----
+// N1 visible focus, N2 keyboard reach and order, N3 reflow, N4 text spacing,
+// N5 reduced motion, N6 canvas fit, N7 test ids. A mockup declares its real
+// canvas with data-canvas="466x466 round" (or "responsive" for a web viewport)
+// and a page-level mock with data-scope="page", on .preview or its root.
+const FOCUSABLE = 'button, a[href], input:not([type="hidden"]), select, textarea, summary, [tabindex], [role="button"], [role="link"]';
+let _testids = {};
+function _vis(el) { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }
+function _rootOf(pv) { return [...pv.children].find(c => !NOT_CONTENT.has(c.tagName)) || pv; }
+function canvasOf(pv) { return pv.dataset.canvas ? pv : pv.querySelector(':scope > [data-canvas]'); }
+function scopeOf(pv) { const s = pv.dataset.scope ? pv : pv.querySelector(':scope > [data-scope]'); return s ? s.dataset.scope : 'component'; }
+function _label(el) { return (el.textContent || el.getAttribute('aria-label') || el.tagName.toLowerCase()).trim().replace(/\s+/g, ' ').slice(0, 24); }
+function _sel(el, pv) { return elPath(el, pv) + (el.dataset.testid ? '#' + el.dataset.testid : ''); }
+function textRects(root) { // one rect per line of every text node under root
+  const out = [], w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n = w.nextNode(); n; n = w.nextNode()) {
+    if (!n.textContent.trim() || NOT_CONTENT.has(n.parentElement.tagName)) continue;
+    const rg = document.createRange(); rg.selectNodeContents(n);
+    for (const r of rg.getClientRects()) if (r.width && r.height) out.push(r);
+  }
+  return out;
+}
+function focusLook(el) { const cs = getComputedStyle(el); return [cs.outlineStyle, cs.outlineWidth, cs.outlineColor, cs.boxShadow, cs.borderColor, cs.backgroundColor, cs.color, cs.textDecorationLine].join('|'); }
+function clipped(el) {
+  const cs = getComputedStyle(el);
+  return (/hidden|clip/.test(cs.overflowX) && el.scrollWidth > el.clientWidth + 1) || (/hidden|clip/.test(cs.overflowY) && el.scrollHeight > el.clientHeight + 1);
+}
+function panelChecks(p, opt) {
+  const issues = [], pv = p.querySelector('.preview');
+  if (!pv) return issues;
+  const els = [...pv.querySelectorAll(FOCUSABLE)].filter(_vis);
+  // N1 visible focus (2.4.7): focus each control; nothing may look the same.
+  // Measured only while the browser shows focus rings (:focus-visible), as in
+  // the headless gate; after a mouse click the human's tab may skip it.
+  const prevFocus = document.activeElement;
+  for (const el of els) {
+    if (el.disabled || el.getAttribute('tabindex') === '-1') continue;
+    const before = focusLook(el);
+    try { el.focus({ preventScroll: true, focusVisible: true }); } catch (e) { el.focus(); }
+    if (document.activeElement !== el) continue;
+    const measurable = el.matches(':focus-visible'), after = focusLook(el), cs = getComputedStyle(el);
+    const ostyle = cs.outlineStyle, owidth = parseFloat(cs.outlineWidth), ocol = cs.outlineColor;
+    el.blur();
+    if (!measurable) continue;
+    if (before === after) { issues.push(mk(opt, 'focus-visible', _sel(el, pv), 'no visible focus indicator: focused, the control looks the same (add a :focus-visible outline)')); continue; }
+    if (ostyle !== 'none' && ostyle !== 'auto' && owidth > 0) {
+      const oc = parseColor(ocol), bg = _effBg(el.parentElement || el);
+      if (oc && bg) { const r = _ratio(oc, bg); if (r < 3) issues.push(mk(opt, 'focus-visible', _sel(el, pv), `focus outline contrast ${r.toFixed(2)}:1 < 3:1 against its background`, { wcag: '2.4.7, 1.4.11' })); }
+    }
+  }
+  if (prevFocus && prevFocus !== document.body && prevFocus.focus) { try { prevFocus.focus({ preventScroll: true }); } catch (e) { /* not focusable any more */ } }
+  // N2 keyboard reach (2.1.1) and focus order (2.4.3): warnings for one release
+  for (const el of pv.querySelectorAll('[tabindex]')) {
+    const t = parseInt(el.getAttribute('tabindex'), 10);
+    if (t > 0) issues.push(mk(opt, 'focus-order', _sel(el, pv), `tabindex="${t}" changes the Tab order: use 0 and the DOM order`, { severity: 'warn' }));
+  }
+  for (const el of pv.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="link"]')) {
+    if (el.disabled || !_vis(el)) continue;
+    const ti = el.getAttribute('tabindex'), native = /^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
+    if (ti === '-1' || (!native && ti == null))
+      issues.push(mk(opt, 'keyboard-reach', _sel(el, pv), `Tab never reaches "${_label(el)}" (tabindex="-1", or a role without tabindex)`, { severity: 'warn' }));
+  }
+  const seq = els.filter(el => !el.disabled && el.tabIndex >= 0 && el.getAttribute('tabindex') !== '-1');
+  for (let k = 1; k < seq.length; k++) {
+    const a = seq[k - 1].getBoundingClientRect(), b = seq[k].getBoundingClientRect();
+    if (b.left < a.right && a.left < b.right && b.bottom <= a.top - 4) {
+      issues.push(mk(opt, 'focus-order', _sel(seq[k], pv), `Tab moves up from "${_label(seq[k - 1])}" to "${_label(seq[k])}": the focus order runs against the reading order`, { severity: 'warn' }));
+      break;
+    }
+  }
+  const cv = canvasOf(pv);
+  // N3 reflow (1.4.10), responsive canvases only: the mock at a 320 px viewport
+  if (cv && /^(responsive|web)/.test(cv.dataset.canvas)) {
+    const probe = document.createElement('div');
+    probe.className = 'reflow-probe';
+    probe.style.cssText = 'position:absolute;left:-10000px;top:0;width:320px;';
+    for (const c of (cv === pv ? [...pv.children] : [cv])) probe.appendChild(c.cloneNode(true));
+    pv.appendChild(probe);
+    const wide = probe.scrollWidth;
+    probe.remove();
+    if (wide > 321) issues.push(mk(opt, 'reflow', 'canvas', `the mock is ${wide}px wide in a 320 px viewport: it scrolls sideways at 400% zoom`, { severity: 'warn' }));
+  }
+  // N4 text spacing (1.4.12): text that is cut off once spacing is raised
+  const boxes = [...pv.querySelectorAll('*')].filter(el => !NOT_CONTENT.has(el.tagName) && el.textContent.trim() && /hidden|clip/.test(getComputedStyle(el).overflow));
+  const cutBefore = new Set(boxes.filter(clipped));
+  pv.classList.add('ts-probe');
+  for (const el of boxes) if (!cutBefore.has(el) && clipped(el))
+    issues.push(mk(opt, 'text-spacing', elPath(el, pv), `"${_label(el)}" is cut off with WCAG text spacing (line height 1.5, letters 0.12em, words 0.16em)`));
+  pv.classList.remove('ts-probe');
+  // N5 reduced motion (2.3.3, 2.2.2): long or endless animations that still
+  // run while the browser asks for reduced motion (the gate always does)
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches && document.getAnimations) {
+    for (const a of document.getAnimations()) {
+      const t = a.effect && a.effect.target;
+      if (!t || !pv.contains(t) || ['idle', 'finished', 'paused'].includes(a.playState)) continue;
+      const end = a.effect.getComputedTiming().endTime;
+      if (end === Infinity || end >= 5000)
+        issues.push(mk(opt, 'reduced-motion', elPath(t, pv), `animation ${a.animationName ? '"' + a.animationName + '" ' : ''}still runs under prefers-reduced-motion: reduce${end === Infinity ? ' (endless)' : ''}: stop it in @media (prefers-reduced-motion: reduce)`, { wcag: '2.3.3, 2.2.2' }));
+    }
+  }
+  // N6 canvas fit: the mock is exactly its declared canvas, and no text falls
+  // outside it (or outside the circle of a round canvas)
+  const cm = cv && /^(\d+)x(\d+)/.exec(cv.dataset.canvas);
+  if (cm) {
+    const W = +cm[1], H = +cm[2], round = /\bround\b/.test(cv.dataset.canvas);
+    const root = cv === pv ? _rootOf(pv) : cv, r = root.getBoundingClientRect(), cs = getComputedStyle(root);
+    if (Math.abs(r.width - W) > 1 || Math.abs(r.height - H) > 1)
+      issues.push(mk(opt, 'canvas-fit', 'canvas', `the mock is ${Math.round(r.width)}×${Math.round(r.height)}px but data-canvas says ${W}×${H}px (true scale: 1 CSS px = 1 device px)`));
+    const sx = /auto|scroll/.test(cs.overflowX), sy = /auto|scroll/.test(cs.overflowY);
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2, rad = Math.min(r.width, r.height) / 2;
+    let outside = 0, cut = 0;
+    for (const t of textRects(root)) {
+      if (!sx && (t.left < r.left - 1 || t.right > r.right + 1)) outside++;
+      else if (!sy && (t.top < r.top - 1 || t.bottom > r.bottom + 1)) outside++;
+      else if (round && !(t.bottom < r.top || t.top > r.bottom) &&
+               [[t.left, t.top], [t.right, t.top], [t.left, t.bottom], [t.right, t.bottom]].some(([x, y]) => Math.hypot(x - cx, y - cy) > rad + 1)) cut++;
+    }
+    if (outside) issues.push(mk(opt, 'canvas-fit', 'canvas', `${outside} line(s) of text fall outside the ${W}×${H} canvas`));
+    if (cut) issues.push(mk(opt, 'canvas-fit', 'canvas', `${cut} line(s) of text are clipped by the round ${W}×${H} canvas`));
+  }
+  // N7 test ids: unique in the option, named <option>-<name>
+  const seen = {};
+  for (const el of pv.querySelectorAll('[data-testid]')) seen[el.dataset.testid] = (seen[el.dataset.testid] || 0) + 1;
+  const pre = String(opt).toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const pattern = new RegExp(`^${pre}-[a-z0-9]+(-[a-z0-9]+)*$`);
+  for (const [id, n] of Object.entries(seen)) {
+    if (n > 1) issues.push(mk(opt, 'testid-duplicate', `[data-testid="${id}"]`, `data-testid "${id}" is used ${n} times in this option: test ids must be unique`));
+    if (!pattern.test(id)) issues.push(mk(opt, 'testid-name', `[data-testid="${id}"]`, `data-testid "${id}" breaks the <option>-<name> pattern (e.g. "${pre}-email")`, { severity: 'warn' }));
+  }
+  _testids[opt] = Object.keys(seen);
+  return issues;
+}
 async function axeSweep() {
   const axe = await loadAxe();
   const issues = [];
@@ -388,9 +536,14 @@ async function axeSweep() {
         issues.push(mk(opt, 'target-size', `${el.tagName.toLowerCase()}${el.dataset.testid ? '#' + el.dataset.testid : ''}`,
           `${Math.round(r.width)}×${Math.round(r.height)}px < 24×24`));
     }
+    issues.push(...panelChecks(p, opt));
     if (axe) {
       try {
-        const res = await axe.run(p, { resultTypes: ['violations'], rules: { 'color-contrast': { enabled: false } } });
+        // N8: WCAG 2.0-2.2 A/AA tags; best-practice (landmarks, headings) only for
+        // page-level mocks. color-contrast and target-size: the audit's own checks.
+        const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'].concat(scopeOf(p.querySelector('.preview') || p) === 'page' ? ['best-practice'] : []);
+        const res = await axe.run(p, { resultTypes: ['violations'], runOnly: { type: 'tag', values: tags },
+                                       rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false } } });
         for (const v of res.violations) {
           const nodes = v.nodes.slice(0, 3);
           nodes.forEach((n, k) => issues.push(mk(opt, 'axe:' + v.id, n.target.join(' '),
@@ -506,6 +659,13 @@ async function collectIssues() {
     });
     for (const l of LANGS) for (const k of used) if (I18N[l][k] == null) issues.push(mk(null, 'i18n-missing-key', '', `i18n: key "${k}" missing in language "${l}"`));
   }
+  // N9 language of the page and of parts (3.1.1, 3.1.2)
+  const hl = document.documentElement.lang;
+  if (!hl) issues.push(mk(null, 'lang', 'html', '<html> has no lang attribute'));
+  else if (LANGS.length > 1 && _curLang && hl !== _curLang) issues.push(mk(null, 'lang', 'html', `<html lang="${hl}"> but the page shows "${_curLang}"`));
+  for (const el of document.querySelectorAll('.option .preview [lang]'))
+    if (!/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{1,8})*$/.test(el.getAttribute('lang')))
+      issues.push(mk(el.closest('.option').dataset.option, 'lang', elPath(el, el.closest('.preview')), `lang="${el.getAttribute('lang')}" is not a language tag (e.g. "pt", "en-GB")`, { wcag: '3.1.2' }));
   issues.push(...await axeSweep());
   return issues;
 }
@@ -540,7 +700,7 @@ async function auditAll() {
   showIssues(last);
   const out = document.createElement('pre');
   out.id = 'audit-result'; out.hidden = true;
-  out.textContent = JSON.stringify({ done: true, template: String(UI_OPTIONS_TEMPLATE_VERSION), axe: _axeState, runs })
+  out.textContent = JSON.stringify({ done: true, template: String(UI_OPTIONS_TEMPLATE_VERSION), axe: _axeState, testids: _testids, runs })
     .replace(/[<>& ]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
   out.dataset.done = '1';
   document.body.appendChild(out);

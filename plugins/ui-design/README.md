@@ -5,7 +5,8 @@ Mock a UI before it is built, and let the human decide. The agent designs 2–4 
 Every page is held to the same bar before the human sees it:
 
 - **Accessibility, in both themes.** WCAG contrast (4.5:1, 3:1 for large text, placeholders included), real semantics (buttons, links, labels, alt text), 24×24 px targets (WCAG 2.5.8), input purpose on email and password fields (WCAG 1.3.5), and an [axe-core](https://github.com/dequelabs/axe-core) sweep over every option. The audit runs on load, on each theme switch and on each language switch, and `ui-gate.sh` runs it in every theme and language in one command; a failing page is fixed, never shown. An axe engine that does not load or throws is a failure, never a silent pass.
-- **Testability.** Every interactive element carries a stable `data-testid`, which becomes the real implementation's end-to-end hook.
+- **Keyboard, layout and motion.** A visible focus indicator on every control (WCAG 2.4.7), keyboard reach and focus order (warnings), text that survives WCAG text spacing (1.4.12), no endless animation under reduced motion (2.3.3), the declared canvas (`data-canvas="466x466 round"`) fits, a responsive canvas reflows at 320 px (1.4.10, warning), valid `lang` attributes, and axe with the WCAG 2.0 to 2.2 A/AA tags.
+- **Testability.** Every interactive element carries a stable, unique `data-testid` named `<option>-<name>`, which becomes the real implementation's end-to-end hook; the gate warns when one disappears between rounds.
 - **Internationalization when asked.** Text and attributes are keyed (`data-i18n`); English, Portuguese and Spanish plus any language the requirements name; the audit fails on hardcoded or missing strings.
 - **True scale.** Each mockup is drawn inside the target's real canvas (a round watch face, a phone viewport, a default window).
 
