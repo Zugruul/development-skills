@@ -5,12 +5,13 @@
 # Usage: reopen.sh --lane L --agent NAME [--repo DIR] [--pane P]
 # The agent's kind and session id come from the lane (.agents.<name>, recorded by lane.sh agents
 # before every disposal); an open or closed lane. Where it starts:
-#   --pane P   in that pane (yours: nothing is recorded as the lane's)
+#   --pane P   in a new tab of that pane's workspace (yours: nothing is recorded as the lane's)
 #   otherwise  in a new tab of the lane's own workspace, at the agent's old folder when it still
 #              exists; the tab and the agent are recorded as the lane's own entries (lane.sh own), so
 #              close releases them again; prune leaves an agent reopened here alone (owned_by: reopened)
 #              until the lane closes or you dispose of it (dispose.sh --entry N --yes). A lane with no workspace of its own (a closed
-#              one) needs --pane.
+#              one) needs --pane. Either tab is made with the lane-agent mark (HERDR_GRAPH_LANE_AGENT=1),
+#              as every lane agent's.
 # A new pane answers agent_pane_busy while its shell starts: retried every second, for up to
 # HERDR_GRAPH_START_WAIT seconds (30). Prints REOPENED <lane> <name> (<kind>, session <id>, pane P),
 # or ALREADY LIVE <name> in pane P. Exit codes: 0 ok, 1 error, 2 usage, 6 nothing to reopen.
@@ -57,15 +58,26 @@ live="$(jq -r --arg a "$name" '[.result.agents[]? | select(.name == $a) | .pane_
 
 own() { bash "$HERE/lane.sh" own --repo "$repo" --lane "$lane" ${closed[@]+"${closed[@]}"} "$@"; }
 record=0
-if [ -z "$pane" ]; then
-    [ "${#closed[@]}" -eq 0 ] || die "NOT REOPENED: lane $lane is closed and owns no workspace: pass --pane P (herdr agent start $name --kind $kind --pane P -- ${args[*]})" 6
+if [ -n "$pane" ]; then
+    # a lane agent carries the mark HERDR_GRAPH_LANE_AGENT (the data guard denies it the user's
+    # decisions), and a given pane may have none: the agent starts in a new tab made with the mark, in
+    # that pane's workspace; yours, as the pane is: nothing is recorded as the lane's
+    pws="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane | .workspace_id // ((.pane_id // "") | if contains(":") then split(":")[0] else "" end)' 2>/dev/null)"
+    [ -n "$pws" ] || die "NOT REOPENED: herdr does not say the workspace of pane $pane"
+    [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
+    out="$(hx tab create --workspace "$pws" --cwd "$cwd" --label "$name" --no-focus --env HERDR_GRAPH_LANE_AGENT=1 2>&1)" ||
+        die "NOT REOPENED: herdr tab create: $(head -1 <<<"$out")"
+    pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out")"
+    [ -n "$pane" ] || die "NOT REOPENED: herdr gave no pane for the new tab in workspace $pws"
+else
+    [ "${#closed[@]}" -eq 0 ] || die "NOT REOPENED: lane $lane is closed and owns no workspace: pass --pane P (reopen.sh opens a new tab with the lane-agent mark in the workspace of P)" 6
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
     [ -n "$ws" ] || die "NOT REOPENED: lane $lane owns no workspace: pass --pane P" 6
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree")][-1].path // ""' <<<"$lj")"
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
     entry="$(own --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     [ -n "$entry" ] || die "the intent of a tab create could not be recorded; nothing was created"
-    if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus 2>&1)"; then
+    if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus --env HERDR_GRAPH_LANE_AGENT=1 2>&1)"; then
         own --kind tab --entry "$entry" --failed "$(head -1 <<<"$out")" >/dev/null
         die "NOT REOPENED: herdr tab create: $(head -1 <<<"$out")"
     fi

@@ -28,6 +28,7 @@ import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/o
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
 import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
+import {itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, type StandupItem} from '../model/standup-summary.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -49,7 +50,9 @@ export type Popup =
   /** w: why the lane is where it is (model/flow-cells.ts whyLines). */
   | {readonly kind: 'why'; readonly key: string; readonly scroll: number}
   /** l: the kept rounds of one station (model/flow-cells.ts roundsLines); Enter opens the lane file. */
-  | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number};
+  | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
+  /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it. */
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number};
 
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
@@ -109,6 +112,11 @@ export interface PanelState {
   readonly noteArmed: string | null;
   /** The panel's own standup marker writes, shown until view.json agrees (model/standup.ts StandupShared). In memory only. */
   readonly standupShared: StandupShared;
+  /** The top tab: the control screen (the list and the detail) or the standup screen; kept in panel-ui.json. */
+  readonly screen: 'control' | 'standup';
+  /** The standup screen's selected item (model/standup-summary.ts standupItems) and its first line on screen. */
+  readonly standupCursor: number;
+  readonly standupScroll: number;
 }
 
 export type Effect =
@@ -135,6 +143,10 @@ export type Effect =
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
   /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
   | {readonly type: 'saveLayout'; readonly layout: MapLayout}
+  /** ` or a top tab: keep the screen across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveScreen'; readonly screen: 'control' | 'standup'}
+  /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it. */
+  | {readonly type: 'standupNote'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
    * the next only when Herdr says the one before does not exist. what: the status line's words. */
   /** [confirm deletion?] of a note: session.sh idea del (the user's own note, the note skill). */
@@ -184,6 +196,8 @@ export interface Context {
   readonly repos?: RepoFacts;
   /** The graph tab: the files of the node the detail shows (source/node-files.ts), for P H R J U F T L. */
   readonly nodeFiles?: readonly NodeFile[];
+  /** The standup screen: its summary's items in order, the first line of each, the lines and the rows it shows. */
+  readonly standup?: StandupContext;
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
    * cursor moves with ↑ ↓, and the detail does not scroll to it). */
   readonly map?: MapDrawing;
@@ -236,6 +250,9 @@ export const INITIAL: PanelState = {
   armSeq: 0,
   noteArmed: null,
   standupShared: new Map(),
+  screen: 'control',
+  standupCursor: 0,
+  standupScroll: 0,
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -291,6 +308,8 @@ export function effectTarget(e: Effect): string {
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
+    case 'saveScreen': return 'save-screen';
+    case 'standupNote': return 'standup-note';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
@@ -304,7 +323,7 @@ export function dismissTarget(d: Dismiss): string {
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
-export function settle(state: PanelState, effect: Effect, outcome: {readonly ok: boolean; readonly message: string}, now = Date.now()): PanelState {
+export function settle(state: PanelState, effect: Effect, outcome: {readonly ok: boolean; readonly message: string; readonly text?: string}, now = Date.now()): PanelState {
   const key = effectTarget(effect);
   const pending = new Map(state.pending);
   pending.delete(key);
@@ -324,6 +343,8 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   let standupShared = state.standupShared;
   if (effect.type === 'standupMark' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane));
   if (effect.type === 'standupExclude' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane), effect.id);
+  // the standup note: shown in its popup once lane.sh printed it
+  if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
 }
 
@@ -641,6 +662,13 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // A popup takes every intent first (a click on its buttons: state/hit.ts).
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
   if (state.filterEditing) return [updateFilter(state, intent), null];
+  // the top tabs: the standup screen takes its own keys; the control screen is the panel as before
+  if (intent.type === 'screen') return switchScreen(state, intent.screen === 'toggle' ? (state.screen === 'control' ? 'standup' : 'control') : intent.screen);
+  if (state.screen === 'standup') {
+    const st = standupUpdate(state, intent, ctx);
+    if (st) return st;
+  }
+  if (intent.type === 'standupNote' || intent.type === 'standupItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
   if (intent.type === 'stats') return [{...state, popup: {kind: 'stats', scroll: 0}}, null];
@@ -926,6 +954,8 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       return [intent.type === 'stats' || intent.type === 'submit' ? closed : state, null];
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
+    case 'note':
+      return [intent.type === 'standupNote' || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];
@@ -954,5 +984,88 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       // the popup stays open, locked, until the send exits: closed on exit 0, kept with its draft on a failure
       return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, ref: popup.ref, title: questionTitle(lane, popup.ref), text: popup.draft.trim()}];
     }
+  }
+}
+
+/** What a transition needs of the standup screen (state/context.ts gives it). */
+export interface StandupContext {
+  readonly items: readonly StandupItem[];
+  /** The first line of each item, in items order. */
+  readonly itemLines: readonly number[];
+  /** The screen's lines and the rows that show them. */
+  readonly total: number;
+  readonly rows: number;
+  /** The repositories of the summary: the note is asked of each. */
+  readonly roots: readonly string[];
+  /** False while no lane folder has view-standup.json (an older engine). */
+  readonly ready: boolean;
+}
+
+/** The top tab: the other screen, kept across restarts. */
+export function switchScreen(state: PanelState, screen: 'control' | 'standup'): [PanelState, Effect | null] {
+  if (state.screen === screen) return [state, null];
+  return [{...state, screen, message: ''}, {type: 'saveScreen', screen}];
+}
+
+/** The standup screen's scroll that shows item `cursor` (both its lines for a Still going item). */
+function standupKeep(state: PanelState, s: StandupContext, cursor: number): number {
+  const first = s.itemLines[cursor] ?? 0;
+  const last = first + (s.items[cursor]?.kind === 'going' ? 1 : 0);
+  const win = windowFor(s.total, s.rows);
+  let scroll = state.standupScroll;
+  if (first < scroll) scroll = first;
+  if (last >= scroll + win.rows) scroll = last - win.rows + 1;
+  // the first item: the screen's own header shows too
+  if (cursor === 0) scroll = 0;
+  return Math.max(0, Math.min(win.max, scroll));
+}
+
+/**
+ * The standup screen's keys: ↑ ↓ j k PgUp PgDn g G and the wheel move and scroll, Enter (or a second
+ * click) opens the item's lane on the control screen at its standup tab, o opens its PR, c shows the
+ * note, Esc goes back to control. null: the intent is not the screen's (help, alerts, stats, refresh,
+ * a link) and runs as on the control screen. Any other key says what the screen takes.
+ */
+export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] | null {
+  const s = ctx.standup;
+  const n = s?.items.length ?? 0;
+  const move = (to: number): [PanelState, Effect | null] => {
+    if (!s || !n) return [state, null];
+    const cursor = Math.max(0, Math.min(n - 1, to));
+    return [{...state, standupCursor: cursor, standupScroll: standupKeep(state, s, cursor), message: ''}, null];
+  };
+  const item = s?.items[Math.max(0, Math.min(n - 1, state.standupCursor))];
+  switch (intent.type) {
+    case 'move': return move(state.standupCursor + intent.delta);
+    case 'page': return move(state.standupCursor + intent.direction * Math.max(1, Math.floor((s?.rows ?? 4) / 3)));
+    case 'edge': return move(intent.to === 'first' ? 0 : n - 1);
+    case 'wheel': {
+      if (!s) return [state, null];
+      const win = windowFor(s.total, s.rows);
+      return [{...state, standupScroll: Math.max(0, Math.min(win.max, state.standupScroll + intent.lines * 3))}, null];
+    }
+    case 'back': return switchScreen(state, 'control');
+    case 'standupItem': {
+      if (!s || intent.index < 0 || intent.index >= n) return [state, null];
+      if (intent.index !== state.standupCursor) return move(intent.index);
+      return standupUpdate(state, {type: 'activate'}, ctx);
+    }
+    case 'activate': case 'submit': {
+      if (!item) return [state, null];
+      const key = itemLaneKey(item.item, ctx.lanes);
+      if (!key) return [{...state, message: LANE_CLEARED}, null];
+      const lane = ctx.lanes.get(key);
+      return [{...state, screen: 'control', mode: 'detail', tab: 'standup', detailScroll: 0, cursorId: `L${key}`, filter: '',
+        allClosed: lane?.section === 'closed' ? true : state.allClosed, message: ''}, {type: 'saveScreen', screen: 'control'}];
+    }
+    case 'openPr': {
+      const pr = item?.item.pr;
+      return pr ? [state, {type: 'openUrl', url: pr.url}] : [{...state, message: 'no PR for this one'}, null];
+    }
+    case 'standupNote':
+      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      return [{...state, message: 'making the standup note …'}, {type: 'standupNote', roots: s.roots}];
+    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
+    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, \` or Esc back`}, null];
   }
 }

@@ -11,10 +11,11 @@
 #      any open lane.
 
 #   3. The agent: the last node's one, started from its recorded kind and session id
-#      (lane.sh agents) in the new workspace, resuming its chat. A new pane answers
+#      (lane.sh agents) in a new tab of the new workspace, made with the lane-agent mark
+#      (HERDR_GRAPH_LANE_AGENT=1, as every lane agent), resuming its chat. A new pane answers
 #      agent_pane_busy while its shell starts: retried every second, for up to
 #      HERDR_GRAPH_RESTORE_WAIT seconds (default 30).
-# Each create (worktree, or the workspace of an opened one, and the agent) is recorded in the lane's
+# Each create (worktree, or the workspace of an opened one, the agent's tab and the agent) is recorded in the lane's
 # `owned` entries: the intent before the call, the ids after it (lane.sh own), so a close releases it.
 # A lane with no kept branch, or an adopted one, gets its record back only. Prints RESTORED,
 # WORKTREE <path> <workspace>, and AGENT <name> or AGENT NOT RESTORED: <why>.
@@ -102,7 +103,6 @@ else
     co="$(git -C "$repo" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
 fi
 ws="$(jq -r '.result.workspace.workspace_id // ""' <<<"$out" 2>/dev/null)"
-pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out" 2>/dev/null)"
 if [ -z "$ws" ]; then not_made "$kind" "herdr gave no workspace id: $out"
 elif [ "$kind" = worktree ]; then made worktree --workspace "$ws" --path "$co"
 else made workspace --workspace "$ws"; fi
@@ -128,7 +128,18 @@ case "$kind" in
     opencode) args=(--session "$sid") ;;
     *) no_agent "no known way to resume a $kind agent (session id $sid)" ;;
 esac
-[ -n "$pane" ] || no_agent "herdr gave no pane; start it: herdr agent start $name --kind $kind --pane <pane> -- ${args[*]}"
+[ -n "$ws" ] || no_agent "herdr gave no workspace; start it in a tab made with the lane-agent mark (herdr tab create --env HERDR_GRAPH_LANE_AGENT=1): herdr agent start $name --kind $kind --pane <pane> -- ${args[*]}"
+# a lane agent carries the mark HERDR_GRAPH_LANE_AGENT (the data guard denies it the user's decisions):
+# it resumes in a tab of its own made with the mark, never in the root pane of the workspace, which has none
+intent tab --workspace "$ws"
+if ! out="$(hx tab create --workspace "$ws" ${co:+--cwd "$co"} --label "$name" --no-focus --env HERDR_GRAPH_LANE_AGENT=1 2>&1)"; then
+    not_made tab "$(head -1 <<<"$out")"
+    no_agent "herdr tab create failed: $(head -1 <<<"$out")"
+fi
+pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out" 2>/dev/null)"
+tab="$(jq -r '.result.tab.tab_id // ""' <<<"$out" 2>/dev/null)"
+made tab --id "$tab" --workspace "$ws"
+[ -n "$pane" ] || no_agent "herdr gave no pane for tab $tab"
 wait_s="${HERDR_GRAPH_RESTORE_WAIT:-30}"
 case "$wait_s" in '' | *[!0-9]*) wait_s=30 ;; esac
 deadline=$((SECONDS + wait_s))

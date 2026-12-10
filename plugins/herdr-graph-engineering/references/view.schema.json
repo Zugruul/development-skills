@@ -94,6 +94,9 @@
         "owner": {"description": "The orchestrator agent that owns the lane; empty when none.", "$ref": "#/$defs/text"},
         "idea": {"$ref": "#/$defs/text"},
         "cleanup": {"$ref": "#/$defs/text"},
+        "data_requests": {"description": "The lane's data requests (data-rules.sh request, references/data-rules.md \"Data requests\"): ids, node, source and state only, never what, why or fetched data. A node with an open request waits for data (next_step.waits_for).", "type": "array",
+          "items": {"type": "object", "required": ["id", "node", "source", "state"], "properties": {"id": {"$ref": "#/$defs/text"}, "node": {"type": ["string", "null"]}, "source": {"$ref": "#/$defs/text"},
+            "state": {"enum": ["asked", "allowed", "starting", "fetching", "written", "handed-over", "denied", "failed", "refused", "direct", "withdrawn"]}}}},
         "data": {"description": "The lane's data mark (lane.sh mark, references/data-rules.md): its tags only, never where they came from; null when the lane is not marked. Cross-lane watchers skip a marked lane.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["tags"], "properties": {"tags": {"$ref": "#/$defs/texts"}}}]},
         "branch": {"$ref": "#/$defs/text"},
         "gate": {"description": "The lane's gate command.", "$ref": "#/$defs/text"},
@@ -387,7 +390,7 @@
       "required": ["id", "type", "text"],
       "properties": {
         "id": {"type": "integer"},
-        "type": {"enum": ["started", "main", "scope", "review", "blocker", "in_review", "done"]},
+        "type": {"description": "title (lane.sh standup title, by the orchestrator) is the name of the item in the standup summary: never shown or counted as an entry.", "enum": ["started", "main", "scope", "review", "blocker", "in_review", "done", "title"]},
         "at": {"$ref": "#/$defs/time"},
         "text": {"type": "string"},
         "by": {"enum": ["engine", "orchestrator", "agent"]},
@@ -397,6 +400,80 @@
         "excluded": {"description": "The user left this entry out of the standup (lane.sh standup exclude): kept here, left out of unshared, A and B.", "type": "boolean"},
         "backfilled": {"description": "Rebuilt by lane.sh standup backfill from what the lane file recorded before the timeline, at the event's own time.", "type": "boolean"}
       }
+    },
+    "laneFileFacts": {
+      "description": "The facts of a lane file that view-standup.json is built from (not a view field).",
+      "type": "object",
+      "properties": {
+        "own_prs": {"description": "The lane's own pull requests, oldest first: written only by engine.sh own_pr after its identity checks (this repository, not a fork, the lane's branch), by URL; an entry is never removed. A lane without it counts facts.pr. A PR the lane only mentions is never in it.", "type": "array", "items": {"$ref": "#/$defs/ownPr"}}
+      }
+    },
+    "ownPr": {
+      "description": "One own pull request of a lane (facts.own_prs).",
+      "type": "object",
+      "required": ["number", "url", "state"],
+      "properties": {
+        "number": {"type": "integer"},
+        "url": {"type": "string"},
+        "title": {"type": "string"},
+        "state": {"type": "string"},
+        "createdAt": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "mergedAt": {"anyOf": [{"type": "null"}, {"type": "string"}]}
+      }
+    },
+    "standupSummary": {
+      "description": "view-standup.json: the standup summary of every lane, open, CLOSED and cleared (src/standup.sh su_summary). A front end only lays it out: Still going first, then one block per day, newest first.",
+      "type": "object",
+      "required": ["view_version", "since", "today", "still_going", "days"],
+      "properties": {
+        "view_version": {"const": 1},
+        "since": {"description": "The local day of the oldest started change, at most 14 days back (YYYY-MM-DD).", "type": "string"},
+        "today": {"description": "The local day the summary was made (YYYY-MM-DD). A front end makes Today, Yesterday and the weekday labels from it.", "type": "string"},
+        "still_going": {"description": "Every item that is not done, newest start first.", "type": "array", "items": {"$ref": "#/$defs/standupGoing"}},
+        "days": {"description": "One block per local day with a finished change, newest first; a day with none is left out.", "type": "array", "items": {"$ref": "#/$defs/standupDay"}}
+      }
+    },
+    "standupGoing": {
+      "type": "object",
+      "required": ["key", "name", "name_from", "status", "age_days", "now", "pr", "lanes"],
+      "properties": {
+        "key": {"description": "The item: the ticket, else the first own PR URL, else the lane.", "type": "string"},
+        "name": {"type": "string"},
+        "name_from": {"description": "Where the name comes from; not shown.", "enum": ["title", "pr", "idea"]},
+        "status": {"description": "The glyph: in_progress and in_review a half circle, blocked and needs_you a square, with the word blocked.", "enum": ["in_progress", "in_review", "blocked", "needs_you"]},
+        "started": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "age_days": {"type": "integer"},
+        "now": {"description": "One line: what happens now, or what it waits for.", "type": "string"},
+        "pr": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/standupPr"}]},
+        "lanes": {"type": "array", "items": {"$ref": "#/$defs/standupLane"}}
+      }
+    },
+    "standupDay": {
+      "type": "object",
+      "required": ["day", "done"],
+      "properties": {
+        "day": {"type": "string"},
+        "done": {"description": "The finished changes of the day, newest first.", "type": "array", "items": {"$ref": "#/$defs/standupDone"}}
+      }
+    },
+    "standupDone": {
+      "type": "object",
+      "required": ["key", "name", "name_from", "pr", "lanes", "at"],
+      "properties": {
+        "key": {"type": "string"},
+        "name": {"type": "string"},
+        "name_from": {"enum": ["title", "pr", "idea"]},
+        "pr": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/standupPr"}]},
+        "lanes": {"type": "array", "items": {"$ref": "#/$defs/standupLane"}},
+        "at": {"$ref": "#/$defs/time"}
+      }
+    },
+    "standupPr": {"type": "object", "required": ["n", "url"], "properties": {"n": {"type": "integer"}, "url": {"type": "string"}}},
+    "standupLane": {
+      "description": "A lane of the item, in a fixed order: open lanes first, then CLOSED, then cleared, each newest first. where is the folder only.",
+      "type": "object",
+      "required": ["lane", "where"],
+      "properties": {"lane": {"type": "string"}, "where": {"enum": ["open", "closed", "cleared"]}}
     },
     "pullRequest": {
       "description": "A pull request of the lane, from the facts cache. The panel never calls gh: these facts are the only source.",

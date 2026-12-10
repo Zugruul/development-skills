@@ -17,6 +17,9 @@ import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_FILES, type NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
+import {standupItems} from '../model/standup-summary.js';
+import {standupScreen} from '../model/standup-summary-cells.js';
+import {notePopupLines} from '../model/popup-lines.js';
 import {chosenNode, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
 import {INK_MAP, type Context} from './hit.js';
 
@@ -56,20 +59,27 @@ export function footerRows(alerts: readonly string[]): number {
 /** A pane this tall or taller shows the overview strip (m); a shorter one keeps every row for the list. */
 export const STRIP_MIN_ROWS = 10;
 
-/** Rows of the overview strip above the list: 1 while it is on and the pane is tall enough, else 0. */
+/** Rows of the overview strip above the list: 1 while it is on, the control screen shows and the pane is tall enough, else 0. */
 export function stripRows(state: PanelState, paneRows: number): number {
-  return state.strip && paneRows >= STRIP_MIN_ROWS ? 1 : 0;
+  return state.strip && state.screen === 'control' && paneRows >= STRIP_MIN_ROWS ? 1 : 0;
 }
+
+/** Rows of the top tabs (control │ standup): the panel's first line, on both screens. */
+export const TOP_TAB_ROWS = 1;
 
 export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const strip = stripRows(state, inp.paneRows);
-  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip);
-  // the list (and the detail beside or under it) starts below the strip: clicks follow listTop
-  const layout = panelLayout(inp.columns, listHeight, state.mode, strip, state.zoom);
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip - TOP_TAB_ROWS);
+  // the list (and the detail beside or under it) starts below the top tabs and the strip: clicks follow listTop
+  const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip, state.zoom);
+  // the standup screen: its lines above its own last line (the legend and buttons)
+  const su = inp.snap.standup;
+  const screen = standupScreen(su, inp.columns - 2, state.standupCursor);
+  const standup = {items: standupItems(su), itemLines: screen.itemLines, total: screen.lines.length, rows: Math.max(1, listHeight - 1), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const lane = selectedLane(state, base);
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
   const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
@@ -113,6 +123,9 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     const pl = inp.lanes.get(p.key);
     const lines = pl ? whyLines(pl, tw) : [];
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.why};
+  } else if (p?.kind === 'note') {
+    const lines = notePopupLines(p.text, tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.note};
   } else if (p?.kind === 'rounds') {
     const pl = inp.lanes.get(p.key);
     const lines = pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines : [];
@@ -120,6 +133,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
+  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
 }
 

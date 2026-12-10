@@ -21,8 +21,9 @@ function mount(snap: ViewSnapshot = FIXTURE, columns = 70, rows = 30) {
 test('the first frame starts with NEEDS YOU and the orchestrator need', () => {
   const app = mount();
   const frame = strip(app.lastFrame());
-  assert.match(frame.split('\n')[0] ?? '', /●2 need/, 'the overview strip on top (m hides it)');
-  assert.match(frame.split('\n')[1] ?? '', /NEEDS YOU \(3\)/);
+  assert.match(frame.split('\n')[0] ?? '', /▌control│standup/, 'the top tabs on top');
+  assert.match(frame.split('\n')[1] ?? '', /●2 need/, 'the overview strip under them (m hides it)');
+  assert.match(frame.split('\n')[2] ?? '', /NEEDS YOU \(3\)/);
   assert.match(frame, /▶ \/reload-plugins/);
   app.unmount();
 });

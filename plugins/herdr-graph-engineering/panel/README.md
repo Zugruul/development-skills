@@ -9,6 +9,7 @@ It shows your real lanes (`src/source/live-source.ts`):
 | Lanes | `view.json` of each lane folder; `scripts/panel-sources.sh` finds the folders (`lane_repos`) | the folders at the start and when the repository registry (`$XDG_STATE_HOME/herdr-graph/repos`) changes; each `view.json` when it changes (watch, and a `stat` every second) |
 | Orchestrator needs | `needs` of each session file (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`), through `yq -o=json` | once per changed session file |
 | GitHub stale line | the facts fetcher's `$XDG_STATE_HOME/herdr-graph/gh/status.json`, as `ghfacts.sh stale-line` words it; an alert line in the footer | when the file changes |
+| Standup summary | `view-standup.json` of each lane folder (the engine's `standup_view_write`, `scripts/src/standup.sh` `su_summary`; `references/view-contract.md`) | when it changes, on its own stamp beside `view.json`; a missing file is no error |
 | Durations | a clock that moves "now" every 30 s | no file, no spawn |
 
 The engine also writes `view-panel.json` beside `view.json` (`scripts/src/view.sh` `view_slim`): every lane, a CLOSED lane only as its summary (name, pattern, repository, closed time, pull requests with only their checks that do not pass, a short idea and reason, the run times of each node's newest 10 runs, stats fields and cost totals). The panel reads that file while it is there and at most 30 s older than `view.json`; else it reads `view.json`. A CLOSED lane you open (the cursor on it, or unfolded) gets its full record from `view.json` once the cursor rests on it for 150 ms, read once and kept while it stays open and its summary (without its GitHub facts times) is the same; the scripts read only `view.json`. Just before `view.json`, the engine writes `view-repos.json`: the live orchestrators and each repository's `closed-keep`, also for a repository with no lane file. The CLOSED section reads its `keep N`, `[configure]` and the request's orchestrator from it (an older engine without the file: from the copies on the lanes).
@@ -81,6 +82,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 
 | Key | Action |
 | --- | --- |
+| ` (backtick), a click on a top tab | top tabs: the control screen and the standup screen (see "Top tabs: control and standup") |
 | ↑ ↓ or j k | move |
 | PgUp PgDn, g G | page, first, last |
 | n | next lane that needs you |
@@ -159,7 +161,7 @@ The graph tab opens on the lane flow map (`src/model/flow.ts`): the lane's whole
   - `tall`: the tall map at every width.
   - `wide`: the wide map at every width. In a detail narrower than the wide map, the panel cuts each line at the width and does not wrap it. The `map │ time` switch stays at the right edge.
   - Only the map view changes. The time view, the other tabs and the boxes under the map stay the same.
-- **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map", "map_layout": "auto"}`), written only on `t` or a click on a map layout choice, atomically (a temporary file, then a rename); a write keeps the other key. The panel never writes it on a poll. A missing or broken file means `map` and `auto`; an unknown map layout means `auto`. A failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
+- **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map", "map_layout": "auto"}`), written only on `t`, a click on a map layout choice or a top tab switch (key `screen`), atomically (a temporary file, then a rename); a write keeps the other keys. The panel never writes it on a poll. A missing or broken file means `map` and `auto`; an unknown map layout means `auto`. A failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
 
 ## Time view, strip and stats
 
@@ -181,6 +183,23 @@ Tab 5 (key `5`) holds one lane's metrics, history, charts and costs. Its sub-tab
 - **costs**: the estimated cost and tokens of the lane up to DONE. See "Costs".
 
 The overview strip (`m`) and the stats popup (`M`) stay where they were: they count every lane in view, and the keys do not change.
+
+## Top tabs: control and standup
+
+The first line of the panel is always the top tabs: `▌control│standup`. The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
+
+The standup screen shows `view-standup.json`: every change since the start, in plain words, for a standup. "The start" is the oldest started change, at most 14 days back (`su_summary`). The layout is "Day by day" (`docs/ui-options/graph-standup-summary-r3.html`, Option A):
+
+- **Still going** (started earlier, not finished): two lines each. Line 1: the mark (`◐` ongoing, `■` blocked), the name and its age on the right (`today`, `1 day`, `N days`). Line 2: where it stands now in words, `blocked:` first for a blocked one, and its `#N` on the right.
+- Then one block per day, newest first: `Today · Wed Dec 9`, `Yesterday · Tue Dec 8`, then `Mon Dec 7`; each done change as `✓ <name>  #N`.
+- The last line: the legend `✓ done  ◐ ongoing  ■ blocked`, `[? keys]` and `[c copy for Slack]`.
+- A change's name is the title its implementer wrote (`lane.sh standup title`), else its PR title, else the first sentence of its idea. Changes of every lane count, closed and cleared ones too; a monitor or ingest lane, an abandoned change and an excluded entry do not.
+- ↑ ↓, PgUp PgDn, g G and the wheel move the cursor over the changes. Enter (or a click on the selected change) opens its first lane on the control screen, at its standup tab (6); a lane that was cleared says `this change's lane was cleared`. A click on `#N` (or `o`) opens the pull request.
+- `c` (or `[c copy for Slack]`) runs `lane.sh standup summary --note` for each repository and shows the note in a popup, to select and copy; `c` or Esc closes it. Esc on the screen goes back to control.
+- Under 40 columns the age and the PR number go first; names end with `…` when they do not fit.
+- An engine without the file: the screen says `the standup summary needs a newer engine`; the tabs still work.
+
+The GUI front end does not have the top tabs yet: they are CLI-only until it is added.
 
 ## Standup tab
 

@@ -37,6 +37,7 @@ data model/mermaid.ts
 data model/costs.ts
 data model/markdown.ts
 data model/standup.ts
+data model/standup-summary.ts
 data state/update.ts
 data state/store.ts
 data state/intent.ts
@@ -65,5 +66,6 @@ cell model/markdown-cells.ts
 cell model/monitor-cells.ts
 cell model/ingest-cells.ts
 cell model/standup-cells.ts
+cell model/standup-summary-cells.ts
 cell state/context.ts
 cell state/hit.ts

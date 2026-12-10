@@ -289,6 +289,95 @@ A command source may read any system. It is every ingest lane but a built-in sou
 
 `data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]` reads the task text on stdin (in a terminal: the lines up to one that holds only a dot). Unless the rules are `none`, the text goes through the free-text step before anything is stored. The lane's idea is the first line of the sanitized text, and its brief holds the sanitized text. It prints `NEW LANE NAME: <idea>`.
 
+## Data requests
+
+A lane whose profile may not read a marked source can ask for the data. The user allows each request. A separate fetch agent, on a profile that may read the source, fetches the data and anonymizes it. The requesting lane gets only the anonymized result. It never sees raw data.
+
+### The request
+
+1. The lane agent writes, on a line of its own, `NEED DATA: <source or vendor> | <what: query, ids or item> | <why>`, and ends its turn with the `question` RESULT line.
+2. The engine reads that ask on its next tick (the agent's Stop hook claim or its screen) and runs `data-rules.sh request --lane L --node N --line "<the ask>"`. The orchestrator can run the same command with `--source S --what W --why Y`.
+3. The request text names the source, ids and fields only, never client data. It gets the same scan as a question of a marked lane: a request with a PII shape, or a key, is refused (`PROTECTED TEXT`, exit 6). Its text is not stored; the lane is told to ask again with ids and fields only.
+4. The same ask of the same run of the node is the same request: a tick that reads it again prints `(already recorded)` and does nothing.
+
+| State of the rules, source | What `request` does |
+| --- | --- |
+| `missing`, `unconfirmed` | refuses: `NOT CONFIRMED: Set the data rules first` (exit 3) |
+| `none` | no request is needed: `DATA DIRECT <id>: rules none: read the source directly`. The lane agent gets that answer. |
+| `protected`, a source or vendor with no mark | `DATA DIRECT <id>: <source> has no mark: read the source directly` |
+| `protected`, a marked source or vendor | one NEEDS YOU item (next section): `DATA REQUEST <id> asked` |
+| `protected`, a standing rule for this lane and source | allowed at once, with no item: `DATA REQUEST <id> allowed by the standing rule` |
+
+The request id is `<lane>-dr<n>`. The lane file records each request in `.data_requests`: the id, the node and its run, the source, what, why, the tags, the profile that would fetch, the anonymizer rules and the state. It never holds fetched data.
+
+### The action item
+
+The NEEDS YOU item is a question of kind `data-request`, with the request id as its source. It names the lane, the node, the source and its tags, what, why, the profile that would fetch (or `none`: then an allow ends with `NO PROFILE`) and the anonymizer rules (the source's allow-list, the placeholders, the refusal check). Its options are `Allow once (Recommended)` and `Deny`. The lane shows `waits for data <id>`.
+
+- Only the user decides it. The orchestrator puts it to the user (auto-ask puts it in a dialog when AFK is off) and records the user's own words: `data-rules.sh allow --lane L --id ID --words "<their words>"`, or `data-rules.sh deny ...`.
+- It is never decided under AFK (tier 3): `allow` and `deny` refuse while AFK is on, and `lane.sh answer --by afk` refuses the question. A plain `lane.sh answer` of it is refused too: it would start nothing.
+- The panel's `[x]` on it withdraws the request (state `withdrawn`): nothing is fetched.
+- **A standing rule.** Only the user's own command makes one, for one lane and one source: `data-rules.sh allow-fetch --lane L --source S --words "<their words>"`. It is saved in the rule file (`fetch_allow`), under the content hash, never under AFK. Nothing else makes one. Then each request of that lane for that source is allowed with no question.
+
+| Command | Prints | Exit |
+| --- | --- | --- |
+| `allow` | `ALLOWED <id>: profile P (kind) fetches; next: fetch.sh start ...`, or `NO PROFILE <id>: ...` (the request fails; tell the user) | 0, 6 refused (`NO WORDS`, `TIER 3`, `NOT OPEN`, `NO PROFILE`) |
+| `deny` | `DENIED <id>: denied by the user`. The lane agent is told `denied by the user`. | 0, 6 refused |
+| `allow-fetch` | `STANDING FETCH L S: ...` | 0, 2 usage, 3 `NOT CONFIRMED`, 6 nothing saved |
+
+### The fetch agent
+
+On allow, `fetch.sh start --lane L --id ID` starts the fetch agent (role `fetcher`, `roles/fetcher.md`). The engine tick does it too, for an allowed request; a claim under the lane lock lets only one start go on.
+
+1. It picks the request's profile again (`data-rules.sh pick`). A profile that may no longer read the source fails the request with `NO PROFILE`.
+2. It opens a tab of its own in the lane's workspace with `herdr tab create --env`: the profile's env, `HERDR_GRAPH_PROFILE`, `HERDR_GRAPH_VERIFY_FILE`, and the engine's `XDG_CONFIG_HOME` and `HOME`. The lane owns the agent, with its profile.
+3. The brief goes only after the agent's own check says `VERIFIED` for that profile. Any other result: the agent is stopped, the request fails, and the user gets one NEEDS YOU item, `Data request failed: <id>`.
+4. The fetcher:
+   1. fetches only what the request names, with the source's declared command, its CLI or its MCP server;
+   2. keeps raw data in memory, or in a `mktemp -d` folder under `protected/tmp/<id>/` that a `trap` in the same shell removes. Nothing raw goes to its brief, report, RESULT line, logs, lane files, events or the panel;
+   3. pipes the fetch into `data-rules.sh fetch-write --lane L --id ID [--format json|md]`. It may add its own anonymization step before it, never in place of it;
+   4. ends with `NODE fetch RESULT: pass <inbox file>` or `fail <reason>`.
+5. A fetch whose agent is gone, or ended with a fail, fails the request; the user gets the NEEDS YOU item. So does a fetch that `fetch-write` refuses: the next tick stops the fetch agent and adds the item, once (`fetcher_stopped_at`).
+
+`fetch-write` reads the raw data on stdin and keeps it in the process. Only a session whose profile (`HERDR_GRAPH_PROFILE`) may read the source writes, and only for a request in state `allowed` or `fetching`. It runs `data-rules.sh sanitize --source S` (JSON lines, one record each; `md`: the free-text step), and the refusal check on the result: a PII shape left writes nothing. It writes `<lane folder>/inbox/<id>.json` (or `.md`), mode 600, with a header: `source`, `request`, `at`, `fields_dropped`, `placeholders`, `refused` (ids only). It also writes the SHA-256 of each raw word (4 characters or more) and each pair of raw words that the result does not hold to `protected/fetch/<id>/raw.sha` (700/600), for the hand-off check. It prints `WRITTEN <id> <inbox file>`.
+
+`data-rules.sh sanitize --check` is the refusal check alone, in every state: exit 3 with one `PROTECTED TEXT line N: <kinds>` line per line with a PII shape (never the value), else 0.
+
+### The hand-off
+
+`fetch.sh handoff --lane L --id ID` (the engine tick runs it for a written request):
+
+1. `data-rules.sh handoff` checks the file again: it is the request's inbox file, it passes `sanitize --check`, and none of its words or pairs of words has a hash in `raw.sha` (no raw value of the fetch). Then the protected fetch folder goes.
+2. The requesting agent gets one prompt (`fetch.sh deliver`, `brief.sh send`): the inbox path and the header. The request is `handed-over`.
+3. The fetch agent is stopped at once (`dispose.sh --data-rules`).
+4. A failed check: the file is removed, the request fails, the lane is told that nothing is handed over, and the user gets one NEEDS YOU item.
+
+Each text for the requesting agent (direct read, refused, denied, failed, handed over) waits in the request's `tell` until `fetch.sh deliver` sends it, once (`told_at`).
+
+### The audit
+
+Each request, each allow or deny (with the user's words), the fetch and the hand-off is one line in the lane history and one `decide.sh` record of class `data-request` (`--by data-rules`), ids only. `decide.sh list` shows them.
+
+### The guard
+
+Every lane agent carries the mark `HERDR_GRAPH_LANE_AGENT=1`, with or without a profile. Each path that starts or resumes one makes its tab with `herdr tab create --env HERDR_GRAPH_LANE_AGENT=1`: the engine (a start, a retry, a new kind), `fetch.sh`, `restore.sh` (a new tab in the restored workspace, never its root pane) and `reopen.sh` (also with `--pane P`: a new tab in the workspace of P). A retry reuses only the node's own agent, in a pane that one of these paths made with the mark (also an agent at its folder trust dialog, which the engine started). The engine never adopts an agent that the lane does not own (one started outside these paths, with the node's name, also in the lane checkout): its pane may have no mark, and a running process cannot get one. The engine disposes of it (a working or blocked one is a WAIT) and starts a fresh one in a tab with the mark. A session with the mark or with `HERDR_GRAPH_VERIFY_FILE` is a lane agent.
+
+The mark limits the lane agent's own tool calls only. `engine.sh` clears it (and `HERDR_GRAPH_VERIFY_FILE` and `HERDR_GRAPH_PROFILE`) at its entry: an engine process that a lane agent's session starts (`report.sh`'s tick, the SessionStart hook's `loop --ensure`) is no lane agent, so its loop, its ticks and their fetch steps run. The guard still denies the agent a direct `fetch.sh` call.
+
+The tool guard denies a lane agent:
+
+- `data-rules.sh allow`, `deny`, `allow-fetch` and `handoff`;
+- a state write of a request (`lane.sh data-request`) and a fetch step (`fetch.sh start`, `handoff`, `deliver` or `tick`);
+- a call that clears or sets the mark (`env -u`, `unset`, an assignment), or that sets the internal mark of `data-rules.sh` (`HERDR_GRAPH_DR_INTERNAL`).
+
+Only the subcommand counts: the first word after `data-rules.sh`. A word inside a value (`--what "the allow list"`) is no subcommand. A lane agent may still run `request`, and the fetch agent runs `fetch-write`. Any session's `allow`, `deny` and `allow-fetch` need `--words` in the same part of the call.
+
+The scripts check it again behind the guard. In a lane agent's session, `allow`, `deny`, `allow-fetch`, `handoff`, `fetch.sh` and `lane.sh data-request` exit 6 with `LANE AGENT: ...`. `data-rules.sh` itself writes the state of a request for the fetch agent (`fetch-write`). Like every rule of the guard, these checks read the call and the session's env. They stop an agent that follows its brief, not one that hides the call (section "The tool guard", the limits).
+
+### The limit
+
+The free-text step of the sanitizer is a heuristic: it catches common PII shapes, never every name or a diagnosis in plain words. The allow-list is the main control: a field that is not on it never reaches the inbox. The hand-off check finds a raw word of the fetch that the result did not hold, by its hash; it cannot find a raw value that the sanitizer kept. It hashes every word, with no cap: one file per word in a `mktemp -d` folder under the protected fetch folder, one hash run, then the folder goes. A word of 4 characters or more has a short hash input: the hash file is under the protected folder (700/600, guard rule 1) and goes at the hand-off.
+
 ## The state at the orchestrator's start
 
 `start.sh` and the orchestrator's SessionStart hook run `data-rules.sh needs --session S`. It prints `DATA RULES <state>`. In `missing` and `unconfirmed` the line also says what to do, for example `DATA RULES missing: Set the data rules for this computer. Run: /herdr-graph-engineering:data-rules`, and it adds one NEEDS YOU item, `Set the data rules`, with the skill as its prompt (once). When the rules are set, the item goes.
@@ -322,6 +411,12 @@ data-rules.sh sanitize --source NAME [--reads NAME]
 data-rules.sh sanitize --text [--source NAME] [--own ID]...
 data-rules.sh purge --repo DIR --lane L
 data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
+data-rules.sh request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR]
+data-rules.sh allow|deny --lane L --id ID --words W [--repo DIR]
+data-rules.sh allow-fetch --lane L --source S [--words W]
+data-rules.sh sanitize --check
+data-rules.sh fetch-write --lane L --id ID [--format json|md] [--repo DIR]
+data-rules.sh handoff --lane L --id ID [--repo DIR]
 ```
 
 | Command | Prints | Exit |
@@ -352,6 +447,11 @@ data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
 | `sanitize` | the sanitized items, one JSON line each; with `--text`, the text through the placeholders (section "The intake sanitizer") | 0, 2 usage |
 | `purge` | `PURGED L: ...`, or `PURGE WAITS: ...` (section "The intake sanitizer") | 0, 6 waits |
 | `new-lane` | `NEW LANE NAME: <idea>`, or `NOT CREATED: ...` | 0, 2 usage, 6 not created |
+| `request` | `DATA REQUEST <id> asked: ...`, `DATA REQUEST <id> allowed by the standing rule ...`, `DATA DIRECT <id>: ...`, or `PROTECTED TEXT: ...` (section "Data requests") | 0, 2 usage, 3 `NOT CONFIRMED`, 6 refused |
+| `allow`, `deny`, `allow-fetch` | section "Data requests" | 0, 2 usage, 6 refused |
+| `sanitize --check` | nothing, or one `PROTECTED TEXT line N: <kinds>` line each | 0, 3 a PII shape |
+| `fetch-write` | `WRITTEN <id> <inbox file>`, or `NOT ALLOWED: ...` / `NOT WRITTEN: ...` | 0, 6 nothing written |
+| `handoff` | `HANDOFF <id> <inbox file>`, or `NOT HANDED OVER <id>: ...` | 0, 6 not handed over |
 
 `check` answers one question per call. A flag given twice, the flags of two questions (`--profile`/`--tags`, `--source`, `--vendor`, `--declared`/`--key`/`--read`), or `--tags`, `--key` or `--read` without its question, exits 2 and prints no `ALLOWED`, `MARK` or `DECLARED` line.
 
@@ -375,7 +475,7 @@ PROFILE opencode-any | opencode | any provider | any provider opencode can use
 | --- | --- | --- |
 | Claude Code | the normal login (`~/.claude.json` or `~/.claude`); each folder `~/.claude-<name>` that holds a `.claude.json`; `CLAUDE_CONFIG_DIR` of the shell; `CLAUDE_CODE_USE_BEDROCK=1` or `CLAUDE_CODE_USE_VERTEX=1` of the shell | `claude auth status --json` in that environment: `loggedIn`, `apiProvider`, `orgName`, `subscriptionType`, `email` |
 | Codex | `CODEX_HOME` (default `~/.codex`); each `$CODEX_HOME/<name>.config.toml` (the form of the current `codex --profile`); each `[profiles.<name>]` of `config.toml` (older Codex) | `codex login status` with that `CODEX_HOME` |
-| OpenCode | each provider of `opencode providers list` (stored logins); each other provider of `opencode models`, but opencode's own free models (credentials from the environment or an SDK, such as Amazon Bedrock through an AWS profile; `AWS_PROFILE` of the shell goes into its env); and `opencode-any`, any provider opencode can use | the provider list, the model list |
+| OpenCode | each provider of `opencode providers list` (stored logins); each other provider of `opencode models`, but opencode's own free models (credentials from the environment or an SDK, such as Amazon Bedrock through an AWS profile; `AWS_PROFILE` of the shell goes into its env; with no `AWS_PROFILE`, an Amazon Bedrock whose AWS profile is in opencode's own config, `provider.amazon-bedrock.options.profile`, shows `provider amazon-bedrock, AWS profile from the opencode config`, without the profile's name); and `opencode-any`, any provider opencode can use | the provider list, the model list |
 
 - Each name is printed once, so a name tells one profile apart. A folder `~/.claude-<name>` whose name is a fixed one (`default`, `env`, `bedrock`, `vertex`) gets `claude-dir-<name>`. A name that was printed before gets `-2`, `-3` and so on (for example the folders `~/.claude-Work` and `~/.claude-work`, or two OpenCode providers with one slug).
 - It never prints a token. It masks emails (`a***@example.com`) and API keys (`sk-***`).
@@ -443,14 +543,18 @@ The result:
 | `claude-auth` | `claude auth status --json`: logged in, provider `firstParty`, organization id equal to `verify.org_id` | not logged in, another provider, another organization, `ANTHROPIC_API_KEY` set | no answer, no organization id in it, no `org_id` in the profile |
 | `claude-bedrock`, `claude-vertex` | the provider flag is 1, `AWS_PROFILE` and `AWS_REGION` (Vertex: project and region) equal the profile's, and `claude auth status --json` says provider `bedrock` (`vertex`) | another value, another provider, `ANTHROPIC_API_KEY` set | no answer |
 | `codex-login` | `codex login status` says `Logged in` (`Logged in using ChatGPT`), or `API key configured` (an API-key login, codex-cli 0.173) | `Not logged in` | any other answer |
-| `opencode-provider` | `opencode providers list` shows `verify.provider` (a stored login); or `opencode models` lists models of it (credentials from the environment or an SDK), and for `amazon-bedrock` the AWS credential chain works (`aws sts get-caller-identity`, its answer dropped). `any`: the same for the provider of the profile's model, else for one provider opencode can use (opencode's own free models do not count) | another provider only; the AWS credential chain fails | no answer, no provider in the profile; the AWS CLI is missing or gives no answer |
+| `opencode-provider` | `opencode providers list` shows `verify.provider` (a stored login); or `opencode models` lists models of it (credentials from the environment or an SDK), and for `amazon-bedrock` the AWS credential chain works (`aws sts get-caller-identity`, its answer dropped; with no `AWS_PROFILE` in the env and an AWS profile in opencode's own config, `aws sts get-caller-identity --profile <that profile>`, with `--region` when the config sets one). `any`: the same for the provider of the profile's model, else for one provider opencode can use (opencode's own free models do not count) | another provider only; the AWS credential chain, or the AWS profile of the opencode config, fails | no answer, no provider in the profile; the AWS CLI is missing or gives no answer |
 | any other | | | always |
+
+Amazon Bedrock in OpenCode takes its AWS profile from `AWS_PROFILE` or from its own config. When the env sets no `AWS_PROFILE`, the check reads only `provider.amazon-bedrock.options.profile` and `region` from opencode's config files: the global ones (`$XDG_CONFIG_HOME/opencode`, default `~/.config/opencode`: `config.json`, `opencode.json`, `opencode.jsonc`), then `OPENCODE_CONFIG`, then the project's `opencode.json` and `opencode.jsonc` from the git root down to the agent's folder. A later file wins. JSONC comments (`//`, `/* */`) and trailing commas are allowed. A value that opencode substitutes (`{env:...}`, `{file:...}`) is skipped, and the check falls back to the default credential chain. It never reads an AWS credential or SSO cache file, and it never prints the account, the profile's name or the config. `AWS_PROFILE` in the env always wins over the config.
+
+When the check still says `MISMATCH` while `opencode models` lists `amazon-bedrock`, the AWS login has usually expired. Log in again with the AWS CLI (`aws sso login --profile <profile>` for an SSO profile), make sure `aws sts get-caller-identity --profile <profile>` works in a terminal, and start the lane's agent again.
 
 The tool guard denies a write to the session's own verify file (a write tool whose path resolves to it, a shell call that names it). While `HERDR_GRAPH_VERIFY_FILE` is set, it also denies a shell call whose text, read with its quotes and backslashes removed, names the variable `HERDR_GRAPH_VERIFY_FILE` (also `${HERDR_GRAPH_VERIFY_FILE%/*}`), names the verify folder `protected/verify` (also with backslashes), or runs `data-rules` with `verify` as its next word in one part of the call, split at `|`, `;`, `&`, a new line, `$(`, a backtick and brackets (a second verify check with an env the agent chose). It joins line continuations (a backslash before a new line) first. It also denies, in a part split at `|`, `;`, `&` and a new line, the words `verify --self` (the only form of a verify check, also in a commit message), and the word `verify` after a variable (`bash $S verify`) or after the end of a command substitution (`$(echo x) verify`, a backtick): a variable may name the script, so the guard fails closed. A read or a `grep` that names the variable or the folder is denied too: read the file with the client's own read tool. A commit message such as `fix(data-rules): verify the profile` passes. Only the agent's own session start runs that check. The engine removes an old verify file before each start.
 
 ### Reuse, adopt and a new mark
 
-- A node that runs again reuses its agent, and an agent the lane does not own is adopted, only when the agent's recorded profile covers the lane's mark and its verify file says `VERIFIED` for that profile. Any other agent (no recorded profile, another profile, not verified) is disposed of (`dispose.sh --data-rules`, also a working one), and a fresh one starts on an allowed profile. An agent that waits on its folder trust dialog keeps its turn: it verifies once it is past the dialog.
+- An agent the lane does not own is never adopted (section "The guard": it has no lane-agent mark). A node that runs again reuses its agent only when the agent's recorded profile covers the lane's mark and its verify file says `VERIFIED` for that profile. Any other agent (no recorded profile, another profile, not verified) is disposed of (`dispose.sh --data-rules`, also a working one), and a fresh one starts on an allowed profile. An agent that waits on its folder trust dialog keeps its turn: it verifies once it is past the dialog.
 - A mark added to a running lane (`lane.sh mark`): on each tick, the engine stops every owned agent of the lane whose profile does not cover the mark or was never verified, and the node it ran goes back to waiting. The node starts again only on an allowed profile, else it waits with `No allowed profile`.
 
 ### Second opinions

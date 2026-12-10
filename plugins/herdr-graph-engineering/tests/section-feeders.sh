@@ -173,6 +173,12 @@ pid2="$(cut -d' ' -f1 "$FD_DIR/feeders/mon/rss.pid")"
 rc=0; [ "$pid1" != "$pid2" ] || rc=1; check_rc "a new process" 0 "$rc"
 out="$(fd ensure --monitor mon 2>&1)"
 check_eq "ensure is quiet when every feeder runs" "" "$out"
+# a tick started from a terminal pane carries COLUMNS: ps then cuts each command line to that width,
+# the feeder's marker is lost, and each tick started a second feeder (a restart loop with overlap)
+out="$(COLUMNS=40 fd ensure --monitor mon 2>&1)"
+check_eq "ensure with a narrow COLUMNS still finds the running feeder" "" "$out"
+check_eq "it keeps the same process" "$pid2" "$(cut -d' ' -f1 "$FD_DIR/feeders/mon/rss.pid")"
+check_eq "one feeder runs" "1" "$(fd_procs mon rss)"
 lane_done "$FD_DIR/mon.yaml"
 fd_wait 8 fd_gone mon rss
 check_eq "a DONE lane's feeder ends itself" "0" "$(fd_procs mon rss)"

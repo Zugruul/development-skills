@@ -146,8 +146,8 @@ const motion = (x: number, y: number): string => `\x1b[<35;${x};${y}M`;
 
 test('PTY: pointer once on enter, default on leave, default on exit', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const rows = buildRows(FIXTURE, {flipped: new Set(), allClosed: false, filter: '', width: 58});
-  const laneLine = rows.findIndex((r) => r.kind === 'lane') + 1;
-  const blank = rows.findIndex((r) => r.kind === 'header') + 1; // a section header's title: no target
+  const laneLine = rows.findIndex((r) => r.kind === 'lane') + 2; // under the top tabs
+  const blank = rows.findIndex((r) => r.kind === 'header') + 2; // a section header's title: no target
   let afterLeave = '';
   const out = await pty({}, async (send, cur) => {
     await send(motion(2, laneLine));

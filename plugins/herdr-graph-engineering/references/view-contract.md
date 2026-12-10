@@ -63,7 +63,8 @@ Rules of a lane entry:
 - `orchestrators`, `closed_keep` and `gh` are the same on every entry of the folder.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
-- `standup` is the lane's standup timeline (`lane.sh standup`, `src/standup.sh`): `entries` (every entry, oldest first, each `{id, type, at, text, by, node?, reviewer?, ref?, backfilled?, excluded?}`), `in_progress` (the pinned line, or null), `shared` (the id of the newest entry the user marked shared, or null) and `unshared` (the entries after `shared`, or every entry when `shared` is null, excluded entries left out: the standup tab's badge). A lane with no timeline has `entries: []`, `in_progress: null`, `shared: null`, `unshared: 0`. Only `lane.sh standup mark` and `unmark` change `shared`, and only `exclude` and `include` change an entry's `excluded`; a front end calls them for the user's `[x]` click and never writes the lane file. A CLOSED lane's summary in `view-panel.json` leaves it out.
+- `standup` is the lane's standup timeline (`lane.sh standup`, `src/standup.sh`): `entries` (every entry but a `title` entry, which only names the item in `view-standup.json`, oldest first, each `{id, type, at, text, by, node?, reviewer?, ref?, backfilled?, excluded?}`), `in_progress` (the pinned line, or null), `shared` (the id of the newest entry the user marked shared, or null) and `unshared` (the entries after `shared`, or every entry when `shared` is null, excluded entries left out: the standup tab's badge). A lane with no timeline has `entries: []`, `in_progress: null`, `shared: null`, `unshared: 0`. Only `lane.sh standup mark` and `unmark` change `shared`, and only `exclude` and `include` change an entry's `excluded`; a front end calls them for the user's `[x]` click and never writes the lane file. A CLOSED lane's summary in `view-panel.json` leaves it out.
+- `data_requests` lists the lane's data requests ([`data-rules.md`](data-rules.md), "Data requests"): `id`, `node`, `source` and `state` only, never what, why or fetched data. A node with an open request (`asked`, `allowed`, `starting`, `fetching`, `written`) shows `waits for data <id>` in `next_step.waits_for`. The data-request question itself is in `questions` (kind `data-request`) and so under NEEDS YOU.
 - `prs` and `flow.post` come from the GitHub facts cache. A front end never calls `gh`. To get new facts, it runs `ghfacts.sh request`.
 
 **A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention`, `prs` and `gh`. A front end shows the error.
@@ -81,6 +82,18 @@ Rules of a lane entry:
 ## view-repos.json
 
 `view-repos.json` is one object: `view_version`, `orchestrators` (the live orchestrators, by name) and `repos` (each repository root with its `closed_keep`). It also names a repository that has no lane file. The engine writes it before `view.json`, so a reader that reads it when `view.json` changes gets the facts of the same tick or a newer one.
+
+## view-standup.json
+
+`view-standup.json` (`$defs/standupSummary`) is the standup summary of every lane: open, CLOSED, and cleared lanes (`closed/cleared/`) changed in the last 15 days. Monitor and ingest lanes never count. `src/standup.sh` `su_summary` makes it, and `lane.sh standup summary --json` prints the same object. The engine writes it after `view-panel.json`, only when its content changes.
+
+- `since` is the local day of the oldest `started` entry, at most 14 days back (`STANDUP_SUMMARY_DAYS`, a constant). `today` is the local day of the write. Days are local days, by the UTC offset of the engine.
+- `still_going` holds every item that is not done, newest start first. `days` holds one block per day with a finished change, newest first. A front end only lays them out, and makes the `Today`, `Yesterday` and weekday labels from `day` and `today`.
+- An item is one ticket, else one own pull request, else one lane. Its `name` is the newest `title` entry (`lane.sh standup title`), else the title of its first own pull request without its `type(scope):` prefix, else the first sentence of the idea. `name_from` says which one; a front end does not show it.
+- An item is done when every lane of it is finished (state `merged`, `done` or `closed`, or a file in `closed/`) and, with own pull requests, each one is merged or closed and at least one is merged. Each merged own pull request is one line in the day of its `done` entry, else its `mergedAt`, else the finish time. An excluded `done` entry hides its line. An item whose own pull requests all closed unmerged is left out.
+- `lanes` lists the item's lanes: open first, then CLOSED, then cleared, each newest first. `where` is the folder only.
+
+The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileFacts`), oldest first. Only `engine.sh` `own_pr` writes it, after its identity checks, and an entry is never removed. A lane without it counts `facts.pr`. A pull request that the lane only mentions (`facts.mentioned`) never counts.
 
 ## view.d and view.seq
 
