@@ -1057,7 +1057,12 @@ function standupKeep(state: PanelState, s: StandupContext, cursor: number): numb
   const last = first + (s.items[cursor]?.kind === 'going' ? 1 : 0);
   const win = windowFor(s.total, s.rows);
   let scroll = state.standupScroll;
-  if (first < scroll) scroll = first;
+  // up: from the line after the item before it, so the headings above the item (its group, Still
+  // going, its day) show too, when they fit with the item
+  if (first < scroll) {
+    const prev = cursor > 0 ? (s.itemLines[cursor - 1] ?? 0) + (s.items[cursor - 1]?.kind === 'going' ? 1 : 0) + 1 : 0;
+    scroll = last - prev < win.rows ? Math.min(prev, first) : first;
+  }
   if (last >= scroll + win.rows) scroll = last - win.rows + 1;
   // the first item: the screen's own header shows too
   if (cursor === 0) scroll = 0;

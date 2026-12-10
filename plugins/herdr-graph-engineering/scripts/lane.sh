@@ -2166,7 +2166,9 @@ standup)
             [ -n "$f" ] && [ -f "$f" ] || continue
             lj="$(read_json "$f" 2>/dev/null)" || continue
             jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
-            parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$lj")" || continue
+            # its repository and project (su_group): what only git knows first
+            standup_lane_extra <<<"$lj"
+            parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$STANDUP_LANE_JSON")" || continue
         done <<<"$files"
         jq -r --arg title "Standup, $(date '+%b %-d')" "$STANDUP_JQ"' su_note($title)' <<<"$parts" ;;
     show)
@@ -2193,7 +2195,8 @@ standup)
         [[ -z "$su_since" || "$su_since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--since must be a day (YYYY-MM-DD)" 2
         [[ -z "$su_now" || "$su_now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "--now must be an RFC 3339 UTC time (2026-12-09T15:00:00Z)" 2
         if [ "$su_run" -eq 0 ]; then
-            aj="$(standup_archive_view "$dir" "$su_since")" || die "could not read the standup archive"
+            standup_repo_name "$repo"
+            aj="$(standup_archive_view "$dir" "$su_since" "$STANDUP_REPO_NAME")" || die "could not read the standup archive"
             if [ "$as_json" -eq 1 ]; then printf '%s\n' "$aj"; else jq -r "$STANDUP_JQ"' su_archive_text' <<<"$aj"; fi
             exit 0
         fi
@@ -2215,7 +2218,9 @@ standup)
         while IFS=$'\t' read -r w f; do
             [ -n "$f" ] && [ -f "$f" ] || continue
             lj="$(read_json "$f" 2>/dev/null)" || continue
-            recs="$(printf '%s\n' "$lj" | jq -c --arg w "$w" --arg fl "$floor" --argjson off "$off" --arg t "$at" \
+            # each record names its repository and project (su_group): what only git knows first
+            standup_lane_extra <<<"$lj"
+            recs="$(printf '%s\n' "$STANDUP_LANE_JSON" | jq -c --arg w "$w" --arg fl "$floor" --argjson off "$off" --arg t "$at" \
                 "$STANDUP_JQ"' . + {_where: $w} | su_archive_records($fl; $off; $t)' 2>/dev/null)" || continue
             [ -n "$recs" ] || continue
             have="$af"; [ -f "$have" ] || have=/dev/null

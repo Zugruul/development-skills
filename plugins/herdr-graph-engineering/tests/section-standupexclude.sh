@@ -124,9 +124,10 @@ ex standup add --lane c5 --type main --text "index by prefix" >/dev/null
 ex standup progress --lane c5 --text "tuning the cache" >/dev/null
 out="$(ex standup copy)"
 want="$(printf '%s\n' "**Standup, $(date '+%b %-d')**" "" \
-    "**Done**" \
+    "**${EX_REPO##*/}**" \
+    "_Done_" \
     "- **Fix the export**: [#3090](https://github.com/o/r/pull/3090)" "" \
-    "**Working**" \
+    "_Working_" \
     "- **Rate limit the API** (PAY-12): [#3083](https://github.com/o/r/pull/3083)" \
     "  - **Blocked:** waits for the security review" \
     "  - Review changes: renamed the flag (from alice)" \
@@ -137,22 +138,22 @@ want="$(printf '%s\n' "**Standup, $(date '+%b %-d')**" "" \
     "  - **In progress:** tuning the cache" \
     "  - Fixed: waits on the infra team" \
     "  - Approach: index by prefix" "" \
-    "**Next**" \
+    "_Next_" \
     "- Tidy the docs")"
-check_eq "copy: the user's final layout, grouped by ticket" "$want" "$out"
+check_eq "copy: the user's final layout, under its repository, grouped by ticket" "$want" "$out"
 check_absent "copy: an excluded entry is left out" "an old idea" "$out"
 check_eq "copy: each ticket once" "1" "$(grep -c 'PAY-20' <<<"$out")"
-check_eq "copy: every line is a title, a section, an item, a sub-line or a blank" "" "$(grep -vE '^(\*\*[^*].*\*\*|- .+|  - .+|)$' <<<"$out")"
+check_eq "copy: every line is a title or heading, a section, an item, a sub-line or a blank" "" "$(grep -vE '^(\*\*[^*].*\*\*|_[A-Z][a-z]+_|- .+|  - .+|)$' <<<"$out")"
 check_eq "copy: one bold status line per Working item" "3" "$(grep -cE '^  - \*\*(In progress|In review|Blocked):\*\* ' <<<"$out")"
 out="$(ex standup copy --lane c2)"
-check_absent "copy: an empty section is left out" "**Working**" "$out"
+check_absent "copy: an empty section is left out" "_Working_" "$out"
 cp "$EX_DIR/c1.yaml" "$EX_TMP/c1.before"
 ex standup copy --lane c1 >/dev/null
 check_eq "copy writes nothing" "same" "$(cmp -s "$EX_DIR/c1.yaml" "$EX_TMP/c1.before" && echo same || echo changed)"
 EX_REPO="$EX_REPO_SAVE" EX_DIR="$EX_DIR_SAVE"
 check "skill: prints the copy block" "lane.sh\" standup copy" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
 check "README: the copy format" "standup copy" "$(cat "$PLUGIN/README.md")"
-check "skill: the final layout, Working with one bold status line" "**Working**" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
+check "skill: the final layout, Working with one bold status line" "_Working_" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
 
 echo "== the blocker meaning, in the role text and the skill =="
 for f in roles/implementer.md roles/fast-implementer.md roles/hotfix-implementer.md roles/atomic-implementer.md skills/standup/SKILL.md; do

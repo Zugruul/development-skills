@@ -22,7 +22,7 @@ interface Props {
   readonly hoverOpen?: string | null;
 }
 
-/** Still going, then one block per day, newest first; the last line: the legend, [? keys], [c copy for Slack]. */
+/** One heading per repository and project, each with its Still going, then its days, newest first; the last line: the legend, [? keys], [c copy for Slack]. */
 export const StandupView = memo(function StandupView({summary, width, height, cursor, scroll, hoverOpen = null}: Props) {
   const {lines} = useMemo(() => standupScreen(summary, width, cursor), [summary, width, cursor]);
   const footer = useMemo(() => standupFooterLine(width), [width]);
