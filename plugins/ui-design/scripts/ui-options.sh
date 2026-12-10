@@ -112,7 +112,7 @@ cmd_new() {
     meta="$(jq -cn --arg id "$id" --arg t "$tags" --arg d "$(date +%F)" --argjson v "$(template_version "$TPL")" \
         '{designId: $id, round: 1, tags: [$t | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "")],
           createdDate: $d, finalizedOption: null, pickDate: null, templateVersion: $v}')"
-    TABS="$tabs" SLOTS="$slots" ID="$id" TITLE="$(html_escape "$title")" RESUME="$resume" \
+    TABS="$tabs" SLOTS="$slots" ID="$id" TITLE="$(html_escape "$title")" RESUME="$(html_escape "$resume")" \
     META="<script type=\"application/json\" id=\"design-meta\">$meta</script>" awk "$AWK_LIB"'
         !started && /^<!--$/ { skip = 3; next }
         skip == 3 { if (/^-->$/) { skip = 0; started = 1; print "<!-- Options page written by ui-options.sh new from the ui-design template. Fill each data-scaffold=\"empty\" slot; the audit fails until every one is filled. -->" } next }

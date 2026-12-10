@@ -173,6 +173,10 @@ fi
 
 jq -e 'type == "object" and (.runs | type == "array")' >/dev/null 2>&1 <<<"$result" \
     || die "the page's #audit-result is not a result object: $(head -c 200 <<<"$result")"
+if [[ "$(jq '.runs | length' <<<"$result")" -eq 0 ]]; then
+    stamp fail
+    die "the page's #audit-result holds no audit run: nothing was checked on $target"
+fi
 
 lines="$(jq -c '
     [.runs[] as $r | ($r.issues // [])[]
