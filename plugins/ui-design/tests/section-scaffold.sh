@@ -30,6 +30,11 @@ check_rc "one option section per option" 3 "$(grep -c '<section class="option pa
 check_rc "one tab button per option, plus Review" 4 "$(grep -c '<button class="tab"' "$p")"
 for o in A B C; do check "option $o has its section" "data-option=\"$o\"" "$pg"; done
 check "option names come from --names" 'data-name="Airy"' "$pg"
+# review #4: option names are escaped for the data-name attribute
+out="$(uo "$r" new quoted --title "Quoted" --options 2 --names 'The "Bold" & <new>,B')"
+qp="$(cat "$r/docs/ui-options/quoted.html" 2>/dev/null)"
+check "a name with a double quote, & and < is escaped in data-name" 'data-name="The &quot;Bold&quot; &amp; &lt;new&gt;"' "$qp"
+check_absent "the attribute is not cut at the quote" 'data-name="The "Bold"' "$qp"
 check "the title is filled" "login-form: Login form" "$pg"
 check "the selection heading names the design" "### UI selection — login-form" "$pg"
 check "empty mockup slots are marked for the audit" 'data-scaffold="empty"' "$pg"

@@ -60,10 +60,11 @@ else
         [[ -f "$_adir/tokens.json" ]] && _aargs+=(--tokens "$_adir/tokens.json")
         _aout="$(UI_GATE_CHROME_FLAGS="$_audit_flags" UI_GATE_TIMEOUT="${UI_GATE_TIMEOUT:-120}" \
             bash "$PLUGIN/scripts/ui-gate.sh" --file "$_atmp/$_apage.html" ${_aargs[@]+"${_aargs[@]}"} 2>"$_atmp/$_apage.err")"; _arc=$?
-        if [[ $_arc -eq 2 ]]; then
+        if [[ $_arc -eq 2 ]] && grep -qE "no Chrome found|Chrome timed out|Chrome printed no DOM" "$_atmp/$_apage.err"; then
             echo "SKIP audit page $_apage: Chrome could not run ($(tail -1 "$_atmp/$_apage.err"))"
             continue
         fi
+        check_rc "audit page $_apage: the gate ran (exit 0 or 1, not 2: $(tail -1 "$_atmp/$_apage.err"))" 0 "$(( _arc == 2 ? 1 : 0 ))"
         check "audit page $_apage: the gate read the page's result" "GATE " "$(cat "$_atmp/$_apage.err")"
         check_absent "audit page $_apage: axe ran" "axe=skipped" "$(cat "$_atmp/$_apage.err")"
         for _af in "$_adir"/*.html; do

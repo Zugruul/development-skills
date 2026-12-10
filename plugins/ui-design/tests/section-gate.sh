@@ -22,7 +22,10 @@ dom "$_gtmp/clean.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs"
 dom "$_gtmp/bad.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]},{"theme":"dark","lang":"en","issues":[{"option":"B","rule":"contrast","wcag":"1.4.3","selector":"div > p","message":"contrast 2.10:1 < 4.5:1","severity":"error"}]}]}'
 dom "$_gtmp/warn.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[{"option":"A","rule":"focus-order","wcag":"2.4.3","selector":"button","message":"order jumps","severity":"warn"}]}]}'
 dom "$_gtmp/noaxe.html" '{"done":true,"template":"'"$_tplv"'","axe":"not-run","runs":[{"theme":"light","lang":"en","issues":[{"option":null,"rule":"axe-not-run","wcag":"","selector":"","message":"axe: not run (could not load /vendor/axe.min.js)","severity":"error"}]}]}'
-printf '<html><body><div class="toggles"></div></body></html>\n' >"$_gtmp/legacy-clean.html"
+printf '<html><body><div class="toggles"></div><script>function audit() { /* draws #a11y-report */ document.getElementById("a11y-report"); }</script></body></html>\n' >"$_gtmp/legacy-clean.html"
+printf '<html><body><h1>404 Not Found</h1></body></html>\n' >"$_gtmp/noresult.html"
+printf '<html><body><script>const UI_OPTIONS_TEMPLATE_VERSION = 3; /* #a11y-report */</script></body></html>\n' >"$_gtmp/unfinished.html"
+dom "$_gtmp/axeskipped.html" '{"done":true,"template":"'"$_tplv"'","axe":"skipped","runs":[{"theme":"light","lang":"en","issues":[]}]}'
 printf '<html><body><div id="a11y-report">failures</div></body></html>\n' >"$_gtmp/legacy-bad.html"
 echo '<h1>page</h1>' >"$_gtmp/page.html"
 
@@ -116,6 +119,20 @@ out="$(STUB_CHROME_DOM_light="$_gtmp/legacy-clean.html" STUB_CHROME_DOM_dark="$_
 check_rc "an older page with the red bar in one theme fails" 1 "$rc"
 check "naming the theme" '"runs":["dark"]' "$out"
 
+# --- a page whose audit never finished is not an older page (review #1) ------
+out="$(STUB_CHROME_DOM="$_gtmp/noresult.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "a page that is not an options page cannot be gated: exit 2" 2 "$rc"
+check "and says the audit did not finish" "audit did not finish" "$out"
+out="$(STUB_CHROME_DOM="$_gtmp/unfinished.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "a current page whose audit stopped (threw, ran out of time): exit 2" 2 "$rc"
+check "and names UI_GATE_BUDGET" "UI_GATE_BUDGET" "$out"
+
+# --- axe skipped is not a pass (review #2) --------------------------------------
+out="$(STUB_CHROME_DOM="$_gtmp/axeskipped.html" bash "$GATE" --url "http://127.0.0.1:1/x.html" 2>&1)"; rc=$?
+check_rc "a result with axe skipped fails the gate" 1 "$rc"
+check "with an axe-not-run issue" '"rule":"axe-not-run"' "$out"
+check "naming the way out" "?axe=" "$out"
+
 # --- Chrome that prints nothing, or runs too long ------------------------------
 out="$(STUB_CHROME_DOM="" STUB_CHROME_EXIT=1 bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
 check_rc "Chrome that prints no DOM: exit 2" 2 "$rc"
@@ -131,6 +148,20 @@ check "and says how to start it" "ui-hub.sh start" "$out"
 mkdir -p "$UI_HUB_STATE/html"; cp "$_gtmp/page.html" "$UI_HUB_STATE/html/d1.html"
 sleep 300 & _gpid=$!
 echo "$_gpid" >"$UI_HUB_STATE/pid"; echo 4799 >"$UI_HUB_STATE/port"
+# the gate loads a card only from a port that answers as this hub (review #1)
+printf 'hub-test-id\n' >"$UI_HUB_STATE/hub-id"
+export UI_HUB_PROBE="$FIX/stub-probe/probe"
+printf '{"pending": [], "stateDir": "%s", "hubId": "hub-test-id"}\n' "$UI_HUB_STATE" >"$_gtmp/self.json"
+printf '{"pending": [], "stateDir": "/elsewhere/ui-hub", "hubId": "x"}\n' >"$_gtmp/foreign.json"
+export STUB_PROBE_ANSWER="$_gtmp/self.json"
+rm -f "$UI_HUB_STATE/gate/d1.pass"
+out="$(STUB_PROBE_ANSWER="$_gtmp/foreign.json" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" d1 2>&1)"; rc=$?
+check_rc "a port that answers as another hub: exit 2" 2 "$rc"
+check "and names that hub's state dir" "/elsewhere/ui-hub" "$out"
+r=NONE; [[ -f "$UI_HUB_STATE/gate/d1.pass" ]] && r=STAMPED
+check "and stamps nothing for publish" NONE "$r"
+out="$(STUB_PROBE_ANSWER="$_gtmp/noresult.html" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" d1 2>&1)"; rc=$?
+check_rc "a port that answers as another program: exit 2" 2 "$rc"
 : >"$STUB_CHROME_DIR/args"
 out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" d1 2>&1)"; rc=$?
 check_rc "a card id with the hub running passes a clean page" 0 "$rc"
@@ -177,6 +208,7 @@ printf '<html><body><pre id="diff-result" data-done="1">{"A-light": 0, "A-dark":
 out="$(STUB_CHROME_DOM="$_gtmp/opts.html" STUB_CHROME_DOM_diff="$_gtmp/diff.html" bash "$GATE" dz-r2 --shots 2>&1)"
 check_absent "unchanged options give no visual-change warning" "visual-change" "$out"
 kill "$_gpid" 2>/dev/null; wait "$_gpid" 2>/dev/null
+unset UI_HUB_PROBE STUB_PROBE_ANSWER
 
 # Phase 8: opt-in checks (--checks) and design tokens (--tokens), off by default
 : >"$STUB_CHROME_DIR/args"

@@ -247,6 +247,10 @@ out="$(bash "$HUB" publish nope 2>&1)"; rc=$?
 check_rc "publish of an unknown id exits 1" 1 "$rc"
 bash "$HUB" ask d5 "Five" "$_hubtmp/d.html" --draft >/dev/null
 check_absent "a re-ask with --draft takes a pending card off the hub" '"id": "d5"' "$(req GET /api/state)"
+# review #3: a re-ask with --draft hides the open card before it changes the served page
+bash "$HUB" ask d7 "Seven" "$_hubtmp/d.html" >/dev/null
+bash "$HUB" ask d7 "Seven" "$_hubtmp/no-such-page.html" --draft >/dev/null 2>&1
+check_absent "a re-ask with --draft hides the open card first (even when the copy fails)" '"id": "d7"' "$(req GET /api/state)"
 
 # D7: doctor -- one table of what the hub and the gate need.
 out="$(UI_GATE_CHROME="$FIX/stub-chrome/chrome" bash "$HUB" doctor 2>&1)"; rc=$?
