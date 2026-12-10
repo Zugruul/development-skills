@@ -10,6 +10,9 @@ HUB="$PLUGIN/scripts/ui-hub.sh"
 HANDLER="$PLUGIN/scripts/src/hub-handler.sh"
 _hubtmp="$(mktemp -d)"
 export UI_HUB_STATE="$_hubtmp/hub"
+# The handshake probe (GET /api/state on the port) answers only for a port a
+# stub listener holds, so no test opens a socket.
+export UI_HUB_PROBE="$FIX/stub-probe/probe"
 
 # req METHOD PATH [BODY] -- one raw HTTP/1.1 request through the handler.
 req() {
@@ -31,12 +34,15 @@ for d in inbox outbox html archive/asked archive/answers; do
     check "state dir has $d/" PRESENT "$r"
 done
 # --- wait: what every client can run to catch the human's Send ----------------
+# A live process stands in for the hub: wait ends with exit 4 once it is gone.
+sleep 300 & _fakehub=$!
+echo "$_fakehub" >"$UI_HUB_STATE/pid"; echo 4798 >"$UI_HUB_STATE/port"
 out="$(bash "$HUB" wait --id w1 --timeout 1 2>&1)"; rc=$?
 check_rc "wait with no answer ends at its timeout with exit 5" 5 "$rc"
 check "and says it is still waiting" "WAITING w1" "$out"
-( sleep 1; echo '{"id":"w1"}' >"$UI_HUB_STATE/outbox/w1.json" ) &
+( sleep 1; echo '{"id":"w1"}' >"$UI_HUB_STATE/outbox/w1.json" ) & _w=$!
 out="$(UI_HUB_WAIT_TICK=0.2 bash "$HUB" wait --id w1 --timeout 20 2>&1)"; rc=$?
-wait
+wait "$_w"
 check_rc "wait ends with exit 0 when the answer arrives" 0 "$rc"
 check "naming the round" "ANSWERED w1" "$out"
 check "and leaves the answer for answers --consume" "w1" "$(bash "$HUB" answers --consume --id w1)"
@@ -48,11 +54,24 @@ bash "$HUB" wait --timeout 1 >/dev/null 2>&1; rc=$?
 check_rc "wait needs --id" 1 "$rc"
 bash "$HUB" wait --id w1 --timeout soon >/dev/null 2>&1; rc=$?
 check_rc "and a whole number of seconds" 1 "$rc"
+# D10: a hub that dies while wait runs ends it with exit 4, never a wait forever.
+( sleep 1; kill "$_fakehub" ) & _w=$!
+out="$(UI_HUB_WAIT_TICK=0.2 bash "$HUB" wait --id w2 --timeout 0 2>&1)"; rc=$?
+wait "$_w"; wait "$_fakehub" 2>/dev/null
+check_rc "wait exits 4 when the hub stops while it waits" 4 "$rc"
+check "and says the hub is gone" "HUB GONE" "$out"
+out="$(bash "$HUB" wait --id w2 --timeout 0 2>&1)"; rc=$?
+check_rc "wait --timeout 0 on a stopped hub exits 4 at once" 4 "$rc"
+echo '{"id":"w3"}' >"$UI_HUB_STATE/outbox/w3.json"
+out="$(bash "$HUB" wait --id w3 --timeout 0 2>&1)"; rc=$?
+check_rc "an answer already there ends wait with 0, hub or not" 0 "$rc"
+rm -f "$UI_HUB_STATE/outbox/w3.json" "$UI_HUB_STATE/pid"
 
 echo '<h1>d</h1>' >"$_hubtmp/d.html"
-out="$(bash "$HUB" ask d1 "T" "$_hubtmp/d.html" --blocking)"
+out="$(bash "$HUB" ask d1 "T" "$_hubtmp/d.html" --blocking)"; rc=$?
 check "hub ask" "asked 'd1'" "$out"
 check "ask with no server says how to start it" "server STOPPED" "$out"
+check_rc "ask with no server exits 3 (D10)" 3 "$rc"
 check "ask copies the page into html/" "<h1>d</h1>" "$(cat "$UI_HUB_STATE/html/d1.html" 2>/dev/null)"
 card="$(cat "$UI_HUB_STATE/inbox/d1.json" 2>/dev/null)"
 check "ask writes the card id" '"id": "d1"' "$card"
@@ -104,7 +123,11 @@ check "the answer carries the selection" '"selection": "- Use: Option A"' "$ans"
 check "the answer is time-stamped" '"answered": ' "$ans"
 out="$(req GET /api/state)"
 check "an answered card shows under answered" "Use: Option A" "$out"
-out="$(bash "$HUB" answers --consume)"
+out="$(bash "$HUB" answers --consume 2>&1)"; rc=$?
+check_rc "a bare answers --consume is refused (D9)" 2 "$rc"
+check "and names --id and --all" "--id" "$out"
+check "the refused consume archived nothing" "Use: Option A" "$(bash "$HUB" answers)"
+out="$(bash "$HUB" answers --consume --all)"
 check "hub answer collected" "Use: Option A" "$out"
 check_rc "an answer prints on one line" 1 "$(wc -l <<<"$out" | tr -d ' ')"
 out="$(bash "$HUB" answers)"
@@ -162,6 +185,74 @@ check "start is idempotent" "RUNNING http://127.0.0.1:$port" "$out"
 out="$(bash "$HUB" ask d3 "Three" "$_hubtmp/d.html")"
 check "ask names the running hub" "hub: http://127.0.0.1:$port" "$out"
 
+# D8 (#298): /api/state names its state dir and hub id; ask checks them.
+st="$(req GET /api/state)"
+check "/api/state names the state dir" "\"stateDir\": \"$UI_HUB_STATE\"" "$st"
+check "/api/state carries the hub id" "\"hubId\": \"$(cat "$UI_HUB_STATE/hub-id" 2>/dev/null)\"" "$st"
+r=EMPTY; [[ -s "$UI_HUB_STATE/hub-id" ]] && r=SET
+check "start writes a hub id" SET "$r"
+printf '{"hubRev": "1", "stateDir": "/elsewhere/ui-hub", "hubId": "other", "pending": [], "answered": []}' >"$_hubtmp/other-state.json"
+out="$(STUB_PROBE_ANSWER="$_hubtmp/other-state.json" bash "$HUB" ask d4 "Four" "$_hubtmp/d.html" 2>&1)"; rc=$?
+check_rc "ask to a port that answers as another hub exits 3" 3 "$rc"
+check "and names the other hub's state dir" "/elsewhere/ui-hub" "$out"
+out="$(UI_HUB_PROBE=false bash "$HUB" ask d4 "Four" "$_hubtmp/d.html" 2>&1)"; rc=$?
+check_rc "ask to a live pid whose port answers nothing exits 3" 3 "$rc"
+check "and says nothing answers" "nothing answers on port $port" "$out"
+
+# D11: status --json for callers (pending cards with ids and ages).
+out="$(bash "$HUB" status --json)"; rc=$?
+check_rc "status --json exits 0 while running" 0 "$rc"
+check "status --json: running" '"running":true' "$(jq -c '{running}' <<<"$out")"
+check "status --json: the url" "\"url\":\"http://127.0.0.1:$port\"" "$(jq -c '{url}' <<<"$out")"
+check "status --json: pending ids" '"d3"' "$(jq -c '[.pending[].id]' <<<"$out")"
+check "status --json: each card has an age" "number" "$(jq -r '.pending[0].ageSeconds | type' <<<"$out")"
+check "status --json: the state dir" "$UI_HUB_STATE" "$(jq -r .stateDir <<<"$out")"
+
+# D2: a draft card is served but not shown, until the gate passed and publish.
+out="$(bash "$HUB" ask d5 "Five" "$_hubtmp/d.html" --draft)"; rc=$?
+check_rc "ask --draft exits 0" 0 "$rc"
+check "ask --draft says it is a draft and what comes next" "drafted 'd5'" "$out"
+check "ask --draft names the gate" "ui-gate.sh d5" "$out"
+check_absent "a draft is not pending on the hub" '"id": "d5"' "$(req GET /api/state)"
+check "a draft page is served for the gate" "<h1>d</h1>" "$(req GET /decision/d5)"
+check "status --json lists drafts" '"d5"' "$(bash "$HUB" status --json | jq -c '[.drafts[].id]')"
+out="$(bash "$HUB" publish d5 2>&1)"; rc=$?
+check_rc "publish without a passing gate is refused" 1 "$rc"
+check "and says to run the gate" "ui-gate.sh d5" "$out"
+_dom="$_hubtmp/clean-dom.html"
+printf '<html><body><pre id="audit-result" hidden="" data-done="1">{"done":true,"template":"2","axe":"ran","runs":[{"theme":"light","lang":"en","issues":[]}]}</pre></body></html>\n' >"$_dom"
+mkdir -p "$_hubtmp/chrome"
+STUB_CHROME_DIR="$_hubtmp/chrome" STUB_CHROME_DOM="$_dom" UI_GATE_CHROME="$FIX/stub-chrome/chrome" bash "$PLUGIN/scripts/ui-gate.sh" d5 >/dev/null 2>&1
+out="$(bash "$HUB" publish d5 2>&1)"; rc=$?
+check_rc "publish after a passing gate exits 0" 0 "$rc"
+check "publish names the hub" "published 'd5'" "$out"
+check "a published card is pending" '"id": "d5"' "$(req GET /api/state)"
+r=STILL; [[ -f "$UI_HUB_STATE/drafts/d5.json" ]] || r=GONE
+check "publish moves the card out of drafts" GONE "$r"
+bash "$HUB" ask d6 "Six" "$_hubtmp/d.html" --draft >/dev/null
+STUB_CHROME_DIR="$_hubtmp/chrome" STUB_CHROME_DOM="$_dom" UI_GATE_CHROME="$FIX/stub-chrome/chrome" bash "$PLUGIN/scripts/ui-gate.sh" d6 >/dev/null 2>&1
+echo '<h1>changed after the gate</h1>' >"$_hubtmp/d6.html"
+bash "$HUB" ask d6 "Six" "$_hubtmp/d6.html" --draft >/dev/null
+out="$(bash "$HUB" publish d6 2>&1)"; rc=$?
+check_rc "a page changed after its gate cannot be published" 1 "$rc"
+out="$(bash "$HUB" publish d6 --force 2>&1)"; rc=$?
+check_rc "publish --force publishes anyway" 0 "$rc"
+check "and says it skipped the gate" "without a passing gate" "$out"
+out="$(bash "$HUB" publish nope 2>&1)"; rc=$?
+check_rc "publish of an unknown id exits 1" 1 "$rc"
+bash "$HUB" ask d5 "Five" "$_hubtmp/d.html" --draft >/dev/null
+check_absent "a re-ask with --draft takes a pending card off the hub" '"id": "d5"' "$(req GET /api/state)"
+
+# D7: doctor -- one table of what the hub and the gate need.
+out="$(UI_GATE_CHROME="$FIX/stub-chrome/chrome" bash "$HUB" doctor 2>&1)"; rc=$?
+check_rc "doctor exits 0 when the gate can run" 0 "$rc"
+for row in jq server chrome state hub port; do check "doctor shows the $row row" "$row" "$out"; done
+check "doctor names the server type" "socat" "$out"
+check "doctor names the port owner" "this hub" "$out"
+out="$(UI_GATE_CHROME=/nonexistent/chrome bash "$HUB" doctor 2>&1)"; rc=$?
+check_rc "doctor exits 1 when no Chrome can run the gate" 1 "$rc"
+check "and says the gate cannot run" "gate cannot run" "$out"
+
 # #55: start must fail loudly when its port is held by someone else.
 out="$(UI_HUB_STATE="$_hubtmp/other" bash "$HUB" start --port "$port" 2>&1)"; rc=$?
 check_rc "hub start reports failure on an already-bound port" 1 "$rc"
@@ -171,12 +262,25 @@ check "a failed start writes no pid file" NONE "$r"
 
 out="$(bash "$HUB" stop)"; check "hub stop confirms exit (normal path)" "stopped" "$out"
 out="$(bash "$HUB" status)"; check "hub status shows STOPPED after confirmed exit" "STOPPED" "$out"
+out="$(bash "$HUB" status --json)"; rc=$?
+check_rc "status --json exits 1 when stopped" 1 "$rc"
+check "status --json says it is not running" '"running":false' "$(jq -c '{running}' <<<"$out")"
 out="$(bash "$HUB" stop)"; check "stop with nothing running" "not running" "$out"
 
 # The port defaults to $UI_HUB_PORT, then 4747.
 port2=$((20000 + RANDOM % 20000)); [[ "$port2" == "$port" ]] && port2=$((port + 1))
 out="$(UI_HUB_PORT="$port2" bash "$HUB" start)"
 check "start honours UI_HUB_PORT" "RUNNING http://127.0.0.1:$port2" "$out"
+# D8: --port auto skips a held port; a port another hub holds fails loudly.
+out="$(UI_HUB_STATE="$_hubtmp/auto" UI_HUB_PORT="$port2" bash "$HUB" start --port auto 2>&1)"; rc=$?
+check_rc "start --port auto exits 0" 0 "$rc"
+check "start --port auto takes the next free port" "RUNNING http://127.0.0.1:$((port2 + 1))" "$out"
+UI_HUB_STATE="$_hubtmp/auto" bash "$HUB" stop >/dev/null
+_main_state="$UI_HUB_STATE"
+out="$(STUB_PROBE_STATE="$_main_state" UI_HUB_STATE="$_hubtmp/third" bash "$HUB" start --port "$port2" 2>&1)"; rc=$?
+check_rc "start on a port another hub holds exits 1" 1 "$rc"
+check "and names that hub's state dir" "another hub (state dir $UI_HUB_STATE)" "$out"
+check "and offers --port auto" "--port auto" "$out"
 bash "$HUB" stop >/dev/null
 
 # #98: stop is truthful against a process that ignores SIGTERM.
