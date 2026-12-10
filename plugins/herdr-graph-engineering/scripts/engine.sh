@@ -3134,6 +3134,25 @@ start_node() {
             'if $t == $a then [(.result.agents // .agents // [])[]? | select(.name == $a)][0].pane_id // "" else "" end' <<<"$agents")"
         [ -z "$trpane" ] || mine="$trpane"
     fi
+    # an agent of that name that a start of this lane left creating (the start stopped after the
+    # agent was made: Addition 8) is the node's own too: engine.sh start made it in a tab with the
+    # lane-agent mark. It gets a new owned entry (the creating one fails as a half-finished start)
+    # and is reused, never a second start. Only of the node's kind and in the lane checkout (else in
+    # the lane's workspace).
+    if [ -z "$mine" ]; then
+        local hent hpane hcwd hkind
+        IFS=$'\x1f' read -r hent hpane hcwd hkind < <(jq -r --arg a "$name" --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l
+            | ([($l.owned // [])[] | select(.kind == "agent" and .status == "creating" and (.name // "") == $a) | .n] | last) as $e
+            | if $e == null then empty else ([(.result.agents // .agents // [])[]? | select(.name == $a)][0] // empty)
+              | [($e | tostring), (.pane_id // ""), (.cwd // ""), (.agent // "")] | join("\u001f") end' <<<"$agents")
+        if [ -n "$hpane" ] && [ "$hkind" = "$kind" ] && { { [ -n "$co" ] && { [ "$hcwd" = "$co" ] || [ "${hcwd#"$co"/}" != "$hcwd" ]; }; } ||
+            { [ -z "$co" ] && [ "${hpane#"$ws":}" != "$hpane" ]; }; }; then
+            hent="$(lane_sh own --repo "$r" --lane "$n" --kind agent --intent --id "$name" | awk '/^ENTRY/ {print $2}')"
+            lane_sh own --repo "$r" --lane "$n" --kind agent --entry "$hent" --id "$name" --pane "$hpane" >/dev/null
+            settle_half "$name" "$hent"
+            mine="$hpane"
+        fi
+    fi
     # an agent of that name the lane does not own (started or briefed outside engine.sh start): first
     # recorded as the lane's (lane.sh own), then disposed of by the prune rules (dispose.sh
     # --superseded: never a working or blocked one) and a fresh one starts. It is never adopted: its
