@@ -237,6 +237,7 @@ echo "== view-standup.json: a failed build says why, never \"needs a newer engin
 # the reason in view-standup.error for the panel, the last good summary kept; a good build removes it
 SF_DIR="$SS_TMP/failfolder"
 mkdir -p "$SF_DIR" && cp "$SS_DIR"/*.yaml "$SF_DIR/" && printf '{"kept":1}\n' >"$SF_DIR/view-standup.json"
+# shellcheck source=/dev/null
 sfwrite() { (cd "$SS_REPO" && export TZ=UTC && . "$PLUGIN/scripts/src/common.sh" && . "$PLUGIN/scripts/src/standup.sh" && STANDUP_JQ="${1:-$STANDUP_JQ}" && rm -f "$SF_DIR/view-standup.key" && standup_view_write "$SF_DIR"); }
 sferr="$(sfwrite 'def broken: capture("x")? .w; ' 2>&1 >/dev/null)"
 check "the engine prints one line with the jq error" "standup summary failed: jq: error" "$sferr"

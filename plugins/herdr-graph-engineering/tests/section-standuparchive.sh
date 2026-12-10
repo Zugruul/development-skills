@@ -120,6 +120,10 @@ sanew ancient open "$(jq -cn --argjson e1 "$(ent 1 main 2000-01-03T09:00:00Z 'an
 # the archive runs as a detached job outside the tick lock: with the repo lock held, the tick ends while
 # the job still waits for that lock; the day is written only when the run is done
 mkdir -p "$SA_DIR/.lock"; sleep 300 & sa_hold=$!; printf '%s\n' "$sa_hold" >"$SA_DIR/.lock/pid"
+# a waiter that gives up on the held lock (LOCKED, after about 10 s) leaves the holder's lock in place:
+# before the fix its EXIT trap removed it, and a waiting archive job then ran under the held lock
+sa standup archive --run >/dev/null || true
+check_eq "a waiter that gives up leaves the holder's lock" "$sa_hold" "$(cat "$SA_DIR/.lock/pid" 2>/dev/null)"
 satick
 check_rc "the tick ends without the archive: its job still runs, outside the tick lock" 0 \
     "$(if [ -d "$SA_DIR/.standup-archive" ] && [ ! -d "$SA_DIR/.tick" ] && [ ! -f "$SA_DIR/standup-archive.day" ]; then echo 0; else echo 1; fi)"
