@@ -6,7 +6,9 @@
 #   ui-gate.sh --url <url>         gate any URL of an options page
 #   options: --timeout SECONDS (default $UI_GATE_TIMEOUT, else 120)
 #            --shots: on a pass, each option in both themes as PNG files in the
-#            hub state (shots/<id>/<option>-<theme>.png) for the Review tab
+#            hub state (shots/<id>/<option>-<theme>.png) for the Review tab; from
+#            round 2 on, options kept from the last round that look different
+#            are visual-change warnings (a pixel diff in Chrome)
 #
 # One headless Chrome load with ?audit=all: the page itself loops both themes
 # and every language, runs its whole audit in each, and writes the result as
@@ -29,7 +31,7 @@ source "$HERE/src/chrome.sh"
 # shellcheck source=plugins/ui-design/scripts/src/meta.sh
 source "$HERE/src/meta.sh"
 
-usage() { sed -n '4,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "GATE ERROR: $*" >&2; exit 2; }
 
 id=""; file=""; url=""; port=""; shots=0; limit="${UI_GATE_TIMEOUT:-120}"
@@ -92,13 +94,10 @@ budget="${UI_GATE_BUDGET:-30000}"
 
 # dump <query> <out> -- one Chrome run; dies on a time limit or an empty DOM.
 dump() {
-    local rc flags=(--force-prefers-reduced-motion)
-    # always reduced motion (N5); $UI_GATE_CHROME_FLAGS: extra flags, split on spaces
-    local extra=()
-    read -ra extra <<<"${UI_GATE_CHROME_FLAGS:-}"
-    flags+=(${extra[@]+"${extra[@]}"})
+    local rc
+    # always reduced motion (N5); ui_design_chrome adds $UI_GATE_CHROME_FLAGS
     ui_design_chrome "$chrome" "$limit" "$2" "$work/chrome.err" \
-        --dump-dom "--virtual-time-budget=$budget" ${flags[@]+"${flags[@]}"} "$(load "$1")"; rc=$?
+        --dump-dom "--virtual-time-budget=$budget" --force-prefers-reduced-motion "$(load "$1")"; rc=$?
     [[ $rc -eq 124 ]] && die "Chrome timed out after ${limit}s on $target"
     if [[ ! -s "$2" ]]; then
         tail -5 "$work/chrome.err" >&2
@@ -217,5 +216,28 @@ if [[ $shots -eq 1 ]]; then
         done
     done
     echo "SHOTS $n screenshot(s) in $sdir (the Review tab shows them)" >&2
+    # N22: options kept from the last round, compared with its screenshots
+    m="$(meta_of "$S/html/$id.html")"
+    did="$(jq -r '.designId // empty' <<<"$m" 2>/dev/null)"; round="$(jq -r '.round // 1' <<<"$m" 2>/dev/null)"
+    if [[ -n "$did" && "$round" =~ ^[0-9]+$ && "$round" -gt 1 ]]; then
+        pdir=""
+        for c in "$did-r$((round - 1))" $([[ $((round - 1)) -eq 1 ]] && echo "$did"); do
+            [[ -d "$S/shots/$c" ]] && { pdir="$S/shots/$c"; break; }
+        done
+        pairs=()
+        if [[ -n "$pdir" ]]; then
+            for f in "$sdir"/*.png; do
+                [[ -f "$f" && -f "$pdir/$(basename "$f")" ]] && pairs+=("$(basename "$f" .png)" "$pdir/$(basename "$f")" "$f")
+            done
+        fi
+        if [[ ${#pairs[@]} -gt 0 ]] && diffs="$(ui_design_pixel_diff "$chrome" "$limit" "${pairs[@]}")"; then
+            jq -c --arg r "$((round - 1))" 'to_entries[] | select(.value >= 0.01)
+                | (.key | capture("^(?<o>.*)-(?<t>light|dark)$")) as $k
+                | {option: $k.o, rule: "visual-change", wcag: "", selector: "",
+                   message: "option \($k.o) changed \(.value * 1000 | round / 10)% of its pixels in the \($k.t) theme since round \($r): check the human wanted that change",
+                   severity: "warn", runs: []}' <<<"$diffs"
+            echo "VISUAL $(jq '[.[] | select(. >= 0.01)] | length' <<<"$diffs") of $(jq length <<<"$diffs") view(s) changed since round $((round - 1))" >&2
+        fi
+    fi
 fi
 exit 0

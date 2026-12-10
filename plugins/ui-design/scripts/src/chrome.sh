@@ -87,6 +87,10 @@ ui_design_chrome() {
     local base=(--headless=new --disable-gpu --no-first-run --no-default-browser-check --hide-scrollbars
         "--window-size=1280,900" "--user-data-dir=$(ui_design_native_path "$chrome" "$profile")")
     [[ "$(id -u 2>/dev/null)" == 0 ]] && base+=(--no-sandbox)
+    # $UI_GATE_CHROME_FLAGS: extra flags for every run, split on spaces
+    local extra=()
+    read -ra extra <<<"${UI_GATE_CHROME_FLAGS:-}"
+    base+=(${extra[@]+"${extra[@]}"})
     ui_design_run_limit "$limit" "$out" "$err" "$chrome" "${base[@]}" "$@"; rc=$?
     rm -rf "${profile:?}"
     return "$rc"
@@ -101,4 +105,54 @@ ui_design_shot() {
         "--window-size=1100,1400" "--virtual-time-budget=${UI_GATE_BUDGET:-30000}" "$url"
     rm -rf "${tmp:?}"
     [[ -s "$png" ]]
+}
+
+# ui_design_pixel_diff <chrome> <limit-seconds> <key> <a.png> <b.png> [<key> <a> <b>]...
+# -- prints one JSON object {key: share of changed pixels, 0 to 1} for each
+# pair; a pair of different sizes counts as 1. Both images go into one page as
+# data URLs and a canvas compares them in Chrome: no image tool needed. A pixel
+# counts as changed when a channel moves by more than 16 of 255 (anti-aliasing
+# stays out). Returns 1 when Chrome gave no result.
+ui_design_pixel_diff() {
+    local chrome="$1" limit="$2" tmp pairs="" k a b res
+    shift 2
+    tmp="$(mktemp -d)"
+    while [[ $# -ge 3 ]]; do
+        k="$1"; a="$2"; b="$3"; shift 3
+        [[ -s "$a" && -s "$b" ]] || continue
+        pairs+="$(jq -cn --arg k "$k" --arg a "data:image/png;base64,$(base64 <"$a" | tr -d '\n')" \
+            --arg b "data:image/png;base64,$(base64 <"$b" | tr -d '\n')" '{k: $k, a: $a, b: $b}'),"
+    done
+    {
+        printf '<!doctype html><html><head><meta charset="utf-8"><title>pixel-diff</title></head><body>\n'
+        printf '<script type="application/json" id="pairs">[%s]</script>\n' "${pairs%,}"
+        cat <<'HTML'
+<script>
+const load = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+const px = img => { const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height).data; };
+(async () => {
+  const out = {};
+  for (const p of JSON.parse(document.getElementById('pairs').textContent)) {
+    try {
+      const [a, b] = await Promise.all([load(p.a), load(p.b)]);
+      if (a.naturalWidth !== b.naturalWidth || a.naturalHeight !== b.naturalHeight) { out[p.k] = 1; continue; }
+      const da = px(a), db = px(b); let n = 0;
+      for (let i = 0; i < da.length; i += 4)
+        if (Math.abs(da[i] - db[i]) > 16 || Math.abs(da[i + 1] - db[i + 1]) > 16 || Math.abs(da[i + 2] - db[i + 2]) > 16 || Math.abs(da[i + 3] - db[i + 3]) > 16) n++;
+      out[p.k] = Math.round(n / (da.length / 4) * 10000) / 10000;
+    } catch (e) { /* an image that does not decode: no value */ }
+  }
+  const r = document.createElement('pre'); r.id = 'diff-result'; r.textContent = JSON.stringify(out); r.dataset.done = '1';
+  document.body.appendChild(r);
+})();
+</script>
+</body></html>
+HTML
+    } >"$tmp/pixel-diff.html"
+    ui_design_chrome "$chrome" "$limit" "$tmp/out" "$tmp/err" --dump-dom "--virtual-time-budget=${UI_GATE_BUDGET:-30000}" \
+        "$(ui_design_file_url "$chrome" "$tmp/pixel-diff.html")"
+    res="$(sed -n 's/.*<pre id="diff-result"[^>]*data-done="1"[^>]*>\([^<]*\)<\/pre>.*/\1/p' "$tmp/out" 2>/dev/null | head -1)"
+    rm -rf "${tmp:?}"
+    [[ -n "$res" ]] && jq -c . <<<"$res" 2>/dev/null
 }

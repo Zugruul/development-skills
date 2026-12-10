@@ -142,8 +142,8 @@ check "no Chrome: it says the screenshots were skipped" "no screenshots" "$out"
 check "no Chrome: the pick is in the block" '"finalizedOption":"C"' "$(cat "$d5/docs/ui-options/AST-990.html")"
 page "$d5/docs/ui-options/AST-990-r2.html" '{"designId": "AST-990", "round": 2, "tags": ["chat"], "finalizedOption": null}'
 drg_run "$d5" pick AST-990 "Option A" >/dev/null
-r=MISSING; [[ -s "$d5/docs/ui-options/screenshots/AST-990-r2/Option-A-light.png" ]] && r=WRITTEN
-check "a later round goes to screenshots/<id>-r<N>/, with a safe file name" WRITTEN "$r"
+r=MISSING; [[ -s "$d5/docs/ui-options/screenshots/AST-990-r2/A-light.png" ]] && r=WRITTEN
+check "a later round goes to screenshots/<id>-r<N>/; \"Option A\" is tab A" WRITTEN "$r"
 
 # D13: check compares the hub copy and the tracked copy of each design and
 # round (the design-meta block left out) and names the newer one.
