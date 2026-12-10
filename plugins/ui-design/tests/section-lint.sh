@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: literal SKILL.md text
 # section-lint.sh -- sourced by run-tests.sh; do not run standalone.
 # Static contracts: no Python, portable skill frontmatter, scripts the skills
 # name exist, both manifests agree, the skills keep what makes a mock worth
@@ -87,7 +88,6 @@ check "ui-options: other skills may call it" "Called by another skill" "$uo"
 # the way back into the session is each client's own command, and is omitted, never invented
 # shellcheck disable=SC2016  # the literal SKILL.md prose, not an expansion
 check "ui-options: Claude Code's resume command" '`claude --resume <the value of CLAUDE_CODE_SESSION_ID>`' "$uo"
-# shellcheck disable=SC2016
 check "ui-options: Codex's resume command" '`codex resume <the value of CODEX_THREAD_ID>`' "$uo"
 check "ui-options: OpenCode gives its shell no session id" "OpenCode gives its shell no session id" "$uo"
 check "ui-options: omits the resume sentence when there is no session id" "replace the whole resume sentence with nothing" "$uo"
@@ -120,7 +120,7 @@ check "template: issues are objects with a rule id" "function mk(option, rule, s
 check_absent "template: scores never classify by message text" "i.includes('[axe:')" "$tpl"
 check "template: carries its version" "UI_OPTIONS_TEMPLATE_VERSION" "$tpl"
 
-# Phase 2: draft cards and hub safety (D2, D7-D11).
+# Phase 2: draft cards and hub safety (D2, D7-D11). Single quotes: literal SKILL.md text.
 check "ui-options: asks a draft first" '"$ROOT/docs/ui-options/<design-id>.html" --draft' "$uo"
 check "ui-options: publishes after the gate" '$HUB publish <design-id>-r1' "$uo"
 check "ui-options: names doctor for hub trouble" '$HUB doctor' "$uo"
