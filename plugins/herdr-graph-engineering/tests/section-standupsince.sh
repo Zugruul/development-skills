@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
+# section-standupsince.sh -- sourced by run-tests.sh; do not run standalone.
+# The standup since the start (lane.sh standup summary --since start, lane.sh standup settings;
+# src/standup.sh su_summary_opts): every lane file whatever its age, from the day the oldest CLOSED lane
+# was made, with the archived days; the projects standup-settings.json excludes left out; the item names
+# (no "User DATE:" idea text, the PR title from the main branch log); the bookkeeping lanes left out.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+SS_TMP="$(mktemp -d)"
+SS_REPO="$SS_TMP/repo"
+git init -q -b main "$SS_REPO"
+mkdir -p "$SS_REPO/plugins/alpha" "$SS_REPO/plugins/herdr" "$SS_REPO/archived/old-tool"
+echo a >"$SS_REPO/plugins/alpha/a" && echo h >"$SS_REPO/plugins/herdr/a" && echo o >"$SS_REPO/archived/old-tool/a"
+git -C "$SS_REPO" add -A && git -C "$SS_REPO" -c user.name=t -c user.email=t@t commit -q -m init
+# a squash merge on main names its PR: the title of an old own PR the lane file kept without it
+git -C "$SS_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "feat(alpha): the old parser (#7)"
+SS_DIR="$SS_REPO/.git/herdr-graph"
+ss() { (cd "$SS_REPO" && export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SS_TMP" HERDR_GRAPH_IN_TICK=1 NO_COLOR=1 TZ=UTC && bash "$PLUGIN/scripts/lane.sh" "$@" --repo "$SS_REPO" 2>&1); }
+SS_NOW="2026-12-09T15:00:00Z"
+ssnew() { # LANE WHERE PATCH [PATTERN]
+    ss new --lane "$1" --pattern "${4:-solo}" --idea "make the thing" --gate true --branch "feat/$1" >/dev/null
+    jq -c '.' <<<"$3" >"$SS_TMP/$1.patch.json"
+    yq -i -o=yaml ". *= load(\"$SS_TMP/$1.patch.json\")" "$SS_DIR/$1.yaml"
+    case "$2" in closed) mkdir -p "$SS_DIR/closed"; mv "$SS_DIR/$1.yaml" "$SS_DIR/closed/$1.yaml" ;; esac
+}
+pr() { # number state title [mergedAt] [createdAt]
+    jq -cn --argjson n "$1" --arg s "$2" --arg t "$3" --arg m "${4:-}" --arg c "${5:-}" \
+        '{number: $n, url: "https://github.com/o/repo/pull/\($n)", state: $s} + (if $t != "" then {title: $t} else {} end) + (if $m != "" then {mergedAt: $m} else {} end) + (if $c != "" then {createdAt: $c} else {} end)'; }
+ent() { jq -cn --argjson i "$1" --arg ty "$2" --arg at "$3" --arg t "$4" '{id: $i, type: $ty, at: $at, text: $t, by: "engine"}'; }
+
+echo "== standup since: the idea as a name (su_idea_name) =="
+# shellcheck source=/dev/null
+. "$PLUGIN/scripts/src/standup.sh"
+q="'"
+nm() { jq -rn --arg t "$1" "$STANDUP_JQ"' $t | su_idea_name'; }
+check_eq "no User DATE: prefix, no quotes" "Don${q}t ask again" "$(nm "User 2026-12-10: ${q}Don${q}t ask again${q}")"
+check_eq "no new lane instruction" "Migrate the engine to rust" "$(nm "User 2026-12-09: ${q}new lane investigate ONLY: migrate the engine to rust. More words")"
+check_eq "no Hotfix (user ...) label" "Close the panes" "$(nm "Hotfix (user 2026-12-01): close the panes")"
+check_eq "a plain idea stays" "Plan the release" "$(nm "Plan the release.")"
+
+echo "== standup since: the lanes =="
+# the oldest lane, CLOSED, made Nov 20, with no entries left (archived): only its day counts
+ssnew old closed '{"state": "closed", "created": "2026-11-20T08:00:00Z", "history": ["2026-11-20T12:00:00Z lane closed"]}'
+# merged Nov 21, PR title only in the main branch log
+ssnew p7 closed "$(jq -cn --argjson p "$(pr 7 MERGED '' 2026-11-21T10:00:00Z 2026-11-21T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-11-21T09:00:00Z x)" --arg i "User 2026-11-21: ${q}fix the parser${q}" \
+    '{state: "closed", created: "2026-11-21T08:00:00Z", idea: $i, history: ["2026-11-21T11:00:00Z lane closed"], facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+# a killed project: its scope, and an idea that names its folder
+ssnew k1 closed "$(jq -cn --argjson p "$(pr 8 MERGED 'feat(old-tool): more' 2026-12-08T10:00:00Z 2026-12-08T09:00:00Z)" --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" \
+    '{state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-08T11:00:00Z lane closed"], facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+ssnew k2 open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" \
+    '{state: "working", created: "2026-12-09T08:00:00Z", idea: "Fix the old-tool installer", standup: {entries: [$e1]}}')"
+# an idea that names a project folder: under that project; a plain word (herdr) alone names none
+ssnew h1 open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" --arg i "User 2026-12-09: ${q}make plugins/herdr faster${q}" \
+    '{state: "working", created: "2026-12-09T08:00:00Z", idea: $i, standup: {entries: [$e1]}}')"
+ssnew h2 open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" \
+    '{state: "working", created: "2026-12-09T08:00:00Z", idea: "Make the herdr tabs nicer", standup: {entries: [$e1]}}')"
+# bookkeeping: the action items of another lane (no PR), a finished investigate lane (no PR)
+ssnew ai open "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-09T09:00:00Z x)" \
+    '{state: "working", created: "2026-12-09T08:00:00Z", idea: "action items of lane h1", standup: {entries: [$e1]}}')"
+ssnew inv closed "$(jq -cn --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" --arg i "User 2026-12-08: ${q}new lane investigate ONLY: why${q}" \
+    '{state: "closed", pattern: "investigate", created: "2026-12-08T08:00:00Z", idea: $i, history: ["2026-12-08T11:00:00Z lane closed"], standup: {entries: [$e1]}}')"
+# an archived day older than every lane entry: one line no lane gives, one the lane p7 gives again
+printf '%s\n' '{"kind":"day","day":"2026-11-20","archived_at":"2026-12-01T00:00:00Z","done":[{"key":"k9","name":"Archived thing","name_from":"pr","pr":null,"lanes":[],"at":"2026-11-20T10:00:00Z"}]}' \
+    '{"kind":"day","day":"2026-11-21","archived_at":"2026-12-01T00:00:00Z","done":[{"key":"https://github.com/o/repo/pull/7","name":"Old parser","name_from":"pr","pr":{"n":7,"url":"https://github.com/o/repo/pull/7"},"lanes":[],"at":"2026-11-21T10:00:00Z"}]}' >"$SS_DIR/standup-archive.jsonl"
+
+echo "== standup since: the window and the start =="
+win="$(ss standup summary --json --now "$SS_NOW")"
+check_eq "window: a closed lane older than the files window is not read" "false" "$(jq -c '[.days[].day] | index("2026-11-21") != null' <<<"$win")"
+out="$(ss standup summary --json --since start --now "$SS_NOW")"
+check_eq "start: since the day the oldest CLOSED lane was made" '"2026-11-20"' "$(jq -c '.since' <<<"$out")"
+check_eq "start: an old PR named by the main branch log, under its scope" '{"name":"The old parser","project":"alpha"}' \
+    "$(jq -c '[.days[] | select(.day == "2026-11-21") | .done[]][0] | {name, project}' <<<"$out")"
+check_eq "start: an archived day line no lane gives is shown, a line a lane gives is not twice" '["Archived thing"]|1' \
+    "$(jq -c '[.days[] | select(.day == "2026-11-20") | .done[].name]' <<<"$out")|$(jq -c '[.days[].done[] | select(.pr.n == 7)] | length' <<<"$out")"
+check_eq "start: matches the contract" "" \
+    "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" <<<"$out" 2>&1)"
+check_eq "a bad --since is refused" "2" "$(ss standup summary --since yesterday >/dev/null; echo $?)"
+check_eq "--since DAY: from that day on" '"2026-11-21"|["2026-11-21"]' "$(ss standup summary --json --since 2026-11-21 --now "$SS_NOW" | jq -r '"\(.since | tojson)|\([.days[].day | select(. < "2026-12-01")] | tojson)"')"
+
+echo "== standup since: names and bookkeeping =="
+names="$(jq -c '[.still_going[].name, .days[].done[].name]' <<<"$out")"
+check_eq "no User DATE: name, no action items lane, no finished investigate lane" "0" \
+    "$(jq '[.[] | select(test("^User [0-9]|action items|investigate ONLY|^Why$"; "i"))] | length' <<<"$names")"
+check_eq "an idea that names plugins/herdr goes under herdr" '"herdr"' "$(jq -c '[.still_going[] | select(.name == "Make plugins/herdr faster" or .name == "Make faster")][0].project' <<<"$out")"
+check_eq "the plain word herdr names no project" 'null' "$(jq -c '[.still_going[] | select(.name == "Make the herdr tabs nicer")][0].project' <<<"$out")"
+
+echo "== standup since: the settings =="
+check_eq "before: the killed project shows" "2" "$(jq -c '[.still_going[], .days[].done[] | select(.project == "old-tool")] | length' <<<"$out")"
+check "settings: drop a project and since start" 'STANDUP SETTINGS {"since":"start","exclude_projects":["old-tool"]}' "$(ss standup settings --since start --drop-project old-tool)"
+out="$(ss standup summary --json --now "$SS_NOW")"
+check_eq "settings: since start is the default of the summary" '"2026-11-20"' "$(jq -c '.since' <<<"$out")"
+check_eq "settings: the dropped project is left out (scope and folder named in the idea)" "0" "$(jq -c '[.still_going[], .days[].done[] | select(.project == "old-tool")] | length' <<<"$out")"
+check_eq "settings: --since window still gives the window" "true" "$(ss standup summary --json --since window --now "$SS_NOW" | jq '.since > "2026-11-21"')"
+check_eq "settings: keep the project and back to the window" 'STANDUP SETTINGS {}' "$(ss standup settings --since window --keep-project old-tool)"
+check_eq "settings: a bad project name is refused" "2" "$(ss standup settings --drop-project 'a b' >/dev/null; echo $?)"
+check_eq "the lane files and the archive are untouched" "8|2" "$(find "$SS_DIR" -name '*.yaml' | wc -l | tr -d ' ')|$(grep -c . "$SS_DIR/standup-archive.jsonl")"
+
+rm -rf "${SS_TMP:?}"

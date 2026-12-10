@@ -289,6 +289,17 @@ STANDUP_JQ='
     # su_name($ticket): a pull request title as a human name, by mechanical rules only: one leading
     # type(scope)!: prefix and the ticket key left out, su_short, no final full stop, first letter upper
     # case. No word is invented
+    # su_idea_name: the idea as an item name: no "User DATE:" prefix of a pasted ask, no quotes around it,
+    # no "new lane ...:" instruction before the work, no "Hotfix (user ...):" label
+    def su_idea_name: (. // "") | tostring
+        | sub("^\\s*[Uu]ser,? [0-9]{4}-[0-9]{2}-[0-9]{2}[):,]*\\s*"; "")
+        | sub("^[\"\u0027“‘]+"; "")
+        | sub("^(new lane|lane)( (investigate|plan|fix|fast|hotfix)( only)?)?: *"; ""; "i")
+        | sub("^(investigate|plan) only: *"; ""; "i")
+        | sub("^(hotfix|fix)? *\\([^)]*\\): *"; ""; "i")
+        | gsub("(?<p>[.!?])[\"\u0027”’]+"; "\(.p)")
+        | su_short | sub("[\"\u0027”’]+$"; "") | sub("[.]$"; "")
+        | (.[0:1] | ascii_upcase) + .[1:];
     def su_name($ticket): (. // "") | tostring
         | sub("^[a-z]+(\\([^)]*\\))?!?: *"; "")
         | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end)
@@ -313,9 +324,11 @@ STANDUP_JQ='
         | ($given // $found) as $ticket
         | ([$own[] | select((.title // "") != "")][0]) as $tpr
         | su_title as $title
+        | ([$es[] | select(.type == "main") | .text // ""] | map(select(test("\\S"))) | .[0]) as $main
         | (if ($title // "") != "" then {name: ($title | su_short), from: "title"}
            elif $tpr != null then {name: ($tpr.title | su_name($ticket)), from: "pr"}
-           else {name: (($l.idea // "") | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end) | su_short | sub("[.]$"; "")),
+           elif $main != null then {name: ($main | su_name($ticket)), from: "main"}
+           else {name: (($l.idea // "") | (if $ticket != null then gsub("[\\[(]?" + $ticket + "[\\])]?[:. -]*"; "") else . end) | su_idea_name),
                  from: "idea"} end) as $nm
         | ((($l.state // "") | IN("merged", "done", "closed")) or ($l._where // "open") != "open") as $fin
         | ([($l.history // [])[] | strings | select(test(" lane closed( \\(.*\\))?$"))][-1] // "" | split(" ")[0] // "") as $closed
@@ -345,7 +358,13 @@ STANDUP_JQ='
            status: $status, now: $now, start: ($st0 // ([$own[] | (.createdAt // "") | su_nz | select(. != null)] | min) // ($l.created | su_nz)),
            started_ats: [$all[] | select(.type == "started") | .at // empty],
            dones: [$all[] | select(.type == "done") | {ref: (.ref // null), at: ((.at // "") | su_nz), excluded: ((.excluded // false) == true)}],
-           has: ((($all | length) > 0 or $ip != "" or ($own | length) > 0) and ($l.state // "") != "queued")};
+           has: ((($all | length) > 0 or $ip != "" or ($own | length) > 0) and ($l.state // "") != "queued"),
+           # a bookkeeping lane holds no change: no own PR, and the action items of another lane, or an
+           # investigate or plan lane that finished (su_sum_part leaves it out)
+           book: (($own | length) == 0 and ((($l.idea // "") | test("^\\W*action items of lane"; "i"))
+                  or ($fin and ((($l.pattern // "") | IN("investigate", "plan")) or (($l.idea // "") | test("investigate only"; "i")))))),
+           # what su_summary_opts reads for the project of an item with none: its idea, branch and lane name
+           hint: ([(($l.idea // "") | tostring | .[0:400]), ($l.branch // ""), ($l.lane // "")] | join(" ") | ascii_downcase)};
     def su_where_rank: {open: 0, closed: 1, cleared: 2}[.] // 3;
     # su_sum_item: the lanes of one item key, as su_sum_lane gives them: done (every lane finished; with
     # own PRs, each one merged or closed and at least one merged), abandoned (every lane finished, every
@@ -389,18 +408,52 @@ STANDUP_JQ='
     # lines, newest first). A monitor or ingest lane never counts
     # su_sum_part: the part of one lane record in the summary (null: it adds nothing). It reads only the lane
     # (and its _where), never the time, so the engine keeps it per lane file (view-standup.lanes)
-    def su_sum_part:
+    def su_sum_part: . as $l0 |
         if (((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring") then null
-        else (su_sum_lane | if .has then . else null end) end;
+        else (su_sum_lane | if .has and (.book | not) then . else null end) end
+        # a lane that adds nothing still counts for the start day (su_summary_opts $opt.start)
+        | if . == null then {skip: true, created: ($l0.created // ""), where: ($l0._where // "open")} else . end;
     def su_summary($now; $off; $days): map(su_sum_part) | su_summary_parts($now; $off; $days);
     # su_summary_parts: the summary from the lane parts (su_sum_part; a null is left out)
-    def su_summary_parts($now; $off; $days):
+    def su_summary_parts($now; $off; $days): su_summary_opts($now; $off; $days; {});
+    # su_hint_project($known): the one known project the hint names as a whole word, else null
+    # A name with a dash counts as a whole word; a plain word (herdr) only as a folder (plugins/herdr) or
+    # a scope ((herdr)), since it is also an everyday word of the ideas
+    def su_hint_project($known): (.hint // "") as $h
+        | [$known[] | . as $p | ($p | gsub("[^a-z0-9-]"; ".")) as $q
+           | select(if ($p | test("-")) then ($h | test("(^|[^a-z0-9-])" + $q + "($|[^a-z0-9-])"))
+                    else ($h | test("(^|[^a-z0-9-])[a-z]+/" + $q + "($|[^a-z0-9-])|[(]" + $q + "[)]")) end)]
+        | if length == 1 then .[0] else null end;
+    # su_summary_opts($now; $off; $days; $opt): su_summary_parts with options. $opt.start: since the start
+    # (the day the oldest CLOSED lane was made, else the oldest lane; no window), with the done lines of
+    # the archived days ($opt.archive_days, the "day" records of standup-archive.jsonl) no lane gives.
+    # $opt.exclude: projects left out (a killed project: every item and archived line of it). An item
+    # with no project gets the one project of its repository its idea, branch or lane name names
+    def su_summary_opts($now; $off; $days; $opt):
         (($now | su_epoch) + $off | strftime("%Y-%m-%d")) as $today
         | ($today | su_day_epoch) as $t0
-        | [.[] | select(. != null)] as $ls
+        | ($opt.exclude // []) as $ex
+        | ($opt.titles // {}) as $tt
+        | [.[] | select(. != null)] as $all
+        # $opt.titles: the subject of each merged PR on the main branch by number (a squash merge "feat(x):
+        # title (#N)"), for an own PR the lane file knows without its title: the name and the project
+        | [$all[] | select((.skip // false) | not)
+            | .ticket as $tk
+            | .own = [(.own // [])[] | (($tt[((.number // 0) | tostring)]) // null) as $t
+                | if (.title // "") == "" and $t != null then .title = $t else . end]
+            | ([.own[] | select((.title // "") != "")][0]) as $tp
+            | (if ((.from // "") | IN("idea", "main")) and $tp != null then .name = ($tp.title | su_name($tk)) | .from = "pr" else . end)
+            | (if .project == null then .project = ([.own[] | .title | su_scope] | map(select(. != null)) | .[0]) else . end)] as $ps
+        | ($ps | map(select(.project != null)) | group_by(.repo) | map({key: .[0].repo, value: ([.[].project] + $ex + ($opt.projects // []) | unique)}) | from_entries) as $known
+        | [$ps[] | if .project == null then . + {project: su_hint_project($known[.repo] // ($ex + ($opt.projects // []) | unique))} else . end
+            | select((.project // null) as $p | $p == null or ($ex | index($p) | not))] as $ls
         | ([$ls[].started_ats[] | su_day($off) // empty] | min) as $first
         | (($t0 - $days * 86400) | strftime("%Y-%m-%d")) as $floor
-        | (if $first == null then $today elif $first < $floor then $floor else $first end) as $since
+        | (if ($opt.start // false) then
+               (([$all[] | select(.where != "open") | .created | su_day($off) // empty] | min)
+                // ([$all[] | .created | su_day($off) // empty] | min) // $first // $today) as $s0
+               | ([$s0] + [$first // empty] | min)
+           elif $first == null then $today elif $first < $floor then $floor else $first end) as $since
         | [$ls | group_by(.key)[] | su_sum_item($off)] as $items
         | {view_version: 1, since: $since, today: $today,
            still_going: ([$items[] | select(.kind == "going")] | sort_by(.start // "") | reverse
@@ -412,6 +465,20 @@ STANDUP_JQ='
                    | select(.day != null and .day >= $since)]
                | group_by(.day) | reverse
                | map({day: .[0].day, done: (sort_by(.at) | reverse | map({key, name, name_from, repo, project, pr, lanes, at}))}))}
+        # since the start: the done lines of the archived days that no lane gives (by PR, else key), kept out
+        # of an excluded project
+        | if ($opt.start // false) and (($opt.archive_days // []) | length) > 0 then
+            ([.days[].done[] | (.pr.url // .key // "") | ascii_downcase]) as $have
+            | ([($opt.archive_days // [])[] | .day as $d | (.done // [])[] | . + {day: $d}
+                | . + {repo: (.repo // $opt.repo // ($ls[0].repo) // ""), project: (.project // null)}
+                | select((.project // null) as $p | $p == null or ($ex | index($p) | not))
+                | select(((.pr.url // .key // "") | ascii_downcase) as $k | $k == "" or ($have | index($k) | not))]
+               | unique_by([.day, (.pr.url // .key // .name)])) as $old
+            | .days = ((.days | map({day, done: .done}))
+                + ($old | group_by(.day) | map({day: .[0].day, done: map(del(.day))}))
+                | group_by(.day) | map({day: .[0].day, done: ([.[].done[]] | sort_by(.at // "") | reverse)})
+                | sort_by(.day) | reverse | map(select(.day >= $since)))
+          else . end
         # the groups the items fall in (su_gorder): a front end shows one heading for each, in this order
         | . + {groups: ([.still_going[], .days[].done[]] | su_gorder)};
     def su_glyph: {in_progress: "◐", in_review: "◐", blocked: "■", needs_you: "■"}[.] // "◐";
@@ -634,9 +701,12 @@ standup_summary_ids() {
 # version of the jq program; a part of another version is built again. Without CACHE every file is read
 # and nothing is written (lane.sh standup summary). DAYS: the window, STANDUP_SUMMARY_DAYS by default.
 # The counts of the archive (standup-archive.json, standup_archive_meta), when there is one, as .archive
+# DAYS "start": since the start (su_summary_opts): every CLOSED and cleared lane file, whatever its age,
+# and the archived days. The projects of standup-settings.json exclude_projects are left out always
 standup_summary() {
-    local d="$1" t="$2" c="${3:-}" n="${4:-$STANDUP_SUMMARY_DAYS}" arch ids ver have="" keep built id rest f j tmp
-    ids="$(standup_summary_ids "$d")"
+    local d="$1" t="$2" c="${3:-}" n="${4:-$STANDUP_SUMMARY_DAYS}" arch ids ver have="" keep built id rest f j tmp start="" opt
+    [ "$n" != start ] || { start=1; n=36500; }
+    ids="$(STANDUP_SUMMARY_ALL="${start:-${STANDUP_SUMMARY_ALL:-}}" standup_summary_ids "$d")"
     ver="v$(printf '%s' "$STANDUP_JQ" | cksum | cut -d ' ' -f1)"
     if [ -n "$c" ] && [ -f "$c" ] && [ "$(head -n 1 "$c" 2>/dev/null)" = "$ver" ]; then have="$(tail -n +2 "$c")"; fi
     # the parts of unchanged files, then the files to read
@@ -657,9 +727,56 @@ standup_summary() {
     fi
     arch="$(jq -c 'select(type == "object") | {entries: (.entries // 0), days: (.days // 0), through: (.through // null)}' "$d/standup-archive.json" 2>/dev/null)"
     [ -n "$arch" ] || arch=null
+    # the titles go through a file, not an argument: they can pass the size limit of one argument
+    opt="$(standup_settings "$d" | jq -c --arg s "$start" --slurpfile t <(standup_main_titles "$d") --slurpfile p <(standup_main_projects "$d") \
+        '{start: ($s != ""), exclude: (.exclude_projects // []), titles: ($t[0] // {}), projects: ($p[0] // [])}')"
     { [ -z "$keep" ] || printf '%s\n' "$keep"; [ -z "$built" ] || printf '%s\n' "$built"; } | cut -f2- |
-        jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$n" --argjson arch "$arch" \
-            "$STANDUP_JQ"' su_summary_parts($now; $off; $days) + (if $arch != null then {archive: $arch} else {} end)'
+        jq -cs --arg now "$t" --argjson off "$(standup_utc_offset)" --argjson days "$n" --argjson arch "$arch" --slurpfile opt <(printf '%s\n' "$opt") \
+            --slurpfile ad <(if [ -n "$start" ] && [ -f "$d/standup-archive.jsonl" ]; then jq -c 'objects | select(.kind == "day")' "$d/standup-archive.jsonl" 2>/dev/null; fi) \
+            "$STANDUP_JQ"' su_summary_opts($now; $off; $days; $opt[0] + {archive_days: $ad}) + (if $arch != null then {archive: $arch} else {} end)'
+}
+
+# standup_main_ref DIR: the main branch of the repository whose git common dir holds the lane folder
+# DIR (origin/main, else main, else origin/master, else master); nothing when DIR is in no git dir
+standup_main_ref() {
+    local r
+    for r in origin/main main origin/master master; do
+        git --git-dir "$1/.." rev-parse -q --verify "$r^{commit}" >/dev/null 2>&1 && { echo "$r"; return 0; }
+    done
+    return 0
+}
+
+# standup_main_titles DIR: {"N": subject} of each commit on the main branch whose subject ends "(#N)"
+# (a squash merge names its PR so), the newest 5000; {} without git. The titles of old own PRs, which
+# the lane files kept without them
+standup_main_titles() {
+    local m
+    m="$(standup_main_ref "$1")"
+    [ -n "$m" ] || { echo '{}'; return 0; }
+    git --git-dir "$1/.." log -n 5000 --format=%s "$m" 2>/dev/null |
+        jq -cRn '[inputs | capture("^(?<t>.*) [(]#(?<n>[0-9]+)[)]$") | {key: .n, value: .t}] | reverse | from_entries' 2>/dev/null || echo '{}'
+}
+
+# standup_main_projects DIR: the plugin and package folders on the main branch (plugins/X, packages/X,
+# apps/X, libs/X, services/X, crates/X, modules/X, archived/X) as a JSON list; [] without git
+standup_main_projects() {
+    local m
+    m="$(standup_main_ref "$1")"
+    [ -n "$m" ] || { echo '[]'; return 0; }
+    git --git-dir "$1/.." ls-tree -d --name-only "$m" plugins/ packages/ apps/ libs/ services/ crates/ modules/ archived/ 2>/dev/null |
+        jq -cRn '[inputs | split("/") | select(length == 2) | .[1]] | unique' 2>/dev/null || echo '[]'
+}
+
+# standup_settings DIR: standup-settings.json of the lane folder DIR, else {}: since ("start" for the
+# whole history in the panel and lane.sh standup summary, else the window) and exclude_projects (the
+# projects the standup leaves out, such as a removed plugin). lane.sh standup settings writes it
+standup_settings() {
+    jq -c 'if type == "object" then . else {} end' "$1/standup-settings.json" 2>/dev/null || echo '{}'
+}
+
+# standup_days DIR: the DAYS of standup_summary the settings ask for: start, else STANDUP_SUMMARY_DAYS
+standup_days() {
+    if [ "$(standup_settings "$1" | jq -r '.since // ""')" = start ]; then echo start; else echo "$STANDUP_SUMMARY_DAYS"; fi
 }
 
 # standup_view_write DIR: view-standup.json beside view.json (the object of su_summary), written only
@@ -667,10 +784,10 @@ standup_summary() {
 # (standup_summary_ids, in view-standup.key); the same key builds nothing
 standup_view_write() {
     local d="$1" key out tmp
-    key="$(date +%Y-%m-%d) $(cat "$d/standup-archive.json" 2>/dev/null)
-$(standup_summary_ids "$d")"
+    key="$(date +%Y-%m-%d) $(cat "$d/standup-archive.json" 2>/dev/null) $(standup_settings "$d")
+$(STANDUP_SUMMARY_ALL="$([ "$(standup_days "$d")" != start ] || echo 1)" standup_summary_ids "$d")"
     if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
-    out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes")" && [ -n "$out" ] || return 0
+    out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes" "$(standup_days "$d")")" && [ -n "$out" ] || return 0
     if [ "$(cat "$d/view-standup.json" 2>/dev/null)" != "$out" ]; then
         tmp="$(mktemp "$d/view-standup.json.XXXXXX")" || return 0
         if printf '%s\n' "$out" >"$tmp"; then mv "$tmp" "$d/view-standup.json"; else rm -f "$tmp"; fi
