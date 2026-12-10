@@ -58,6 +58,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '?': return {type: 'help'};
     case '`': return {type: 'screen', screen: 'toggle'};
     case 'c': return {type: 'standupNote'};
+    case 'A': return {type: 'standupArchive'};
     case '!': return {type: 'alerts'};
     case '/': return {type: 'filterStart'};
     case '1': return {type: 'tabTo', tab: 'graph'};
@@ -107,7 +108,7 @@ export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
 /** The key help, one source for the footer and the help popup. */
 export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['`', 'the top tabs: control (the lanes) or standup (everything done since the start, what still goes); a click on a name too'],
-  ['standup screen', '↑↓ j k PgUp PgDn g G select · Enter opens the lane at its standup tab · o its PR · c the note to paste into Slack · Esc back to control'],
+  ['standup screen', '↑↓ j k PgUp PgDn g G select · Enter opens the lane at its standup tab · o its PR · c the note to paste into Slack · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
   ['n', 'next lane that needs you'],

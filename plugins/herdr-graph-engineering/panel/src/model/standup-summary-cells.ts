@@ -84,7 +84,20 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
     lines.push([]);
     lines.push([seg(`Nothing finished since ${weekdayText(summary.since)}`, 'dim')]);
   }
+  const line = archiveText(summary);
+  if (line) {
+    lines.push([]);
+    lines.push([{text: cut(line, width), color: 'dim', archive: true}]);
+  }
   return {lines, itemLines};
+}
+
+/** The archive line at the end of the standup screen (A or a click opens it); null while the archive is empty or missing. */
+export function archiveText(summary: StandupSummary): string | null {
+  const a = summary.archive;
+  if (!a || a.entries + a.days === 0) return null;
+  const plural = (n: number, w: string): string => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return `Archive: ${plural(a.entries, 'update')}, ${plural(a.days, 'day')}${a.through ? ` before ${weekdayText(a.through)}` : ''} · A opens`;
 }
 
 /** The standup screen's last line: the legend, then [? keys] and [c copy for Slack]. */
