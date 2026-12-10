@@ -61,8 +61,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-10
+### v0.123.2 — 2026-12-10
 
+- fix(herdr-graph-engineering): a lock waiter that gives up no longer removes the holder's lock, and the standup summary test passes shellcheck (#925) (`e76316d5`)
 - fix(herdr-graph-engineering): the settings guard test no longer counts standup-settings.json as a Claude settings file (#923) (`1782c322`)
 
 ### v0.123.1 — 2026-12-10
