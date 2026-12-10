@@ -285,6 +285,8 @@ if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
 fi
 # the mark is only for that one exec: what this run starts checks again
 unset HERDR_GRAPH_NEWEST
+# the arguments as given, for the handover of a lane checkout's copy below (copy_linked)
+ENGINE_ARGS=("$@")
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -4509,6 +4511,15 @@ why_lane() { # one line: shown, reason, next, since
         why_text($v.section // shown; $am)'
     if [ -f "$(lane_dir "$r")/.tick/pid" ]; then printf 'tick lock held by %s since %s\n' "$(cat "$(lane_dir "$r")/.tick/pid")" "$(date -r "$(lane_dir "$r")/.tick" -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; fi
 }
+
+# a copy in a lane's checkout (a linked worktree: copy_linked) runs no engine command on the shared
+# state: it hands over to the copy the timer runs (loop_newest: the installed copy), with the same
+# arguments. A script of the checkout starts a tick by its own path (signal.sh's event scan, lane.sh,
+# merge.sh, resume.sh), and that tick took the shared tick lock. With no other copy known it runs as it is.
+if copy_linked "$HERE"; then
+    newest="$(loop_newest)"
+    [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+fi
 
 case "$cmd" in
 tick)
