@@ -428,10 +428,13 @@ function updateScores(issues) {
       `<div class="note">Re-scored on every theme/language change. Details in the red banner when failing.${axeNote}</div>`;
   });
 }
+// elements whose text is code, not content: never audited as text
+const NOT_CONTENT = new Set(['STYLE', 'SCRIPT', 'TEMPLATE', 'NOSCRIPT']);
 // collectIssues -- one full audit of the page as it renders now (theme, language)
 async function collectIssues() {
   const issues = [];
   document.querySelectorAll('.option .preview *').forEach(el => {
+    if (NOT_CONTENT.has(el.tagName)) return;
     const s = el.closest('.option');
     const opt = s.dataset.option;
     const cs = getComputedStyle(el);
@@ -490,6 +493,7 @@ async function collectIssues() {
   });
   if (LANGS.length > 1) {
     document.querySelectorAll('.option .preview *').forEach(el => {
+      if (NOT_CONTENT.has(el.tagName)) return;
       const s = el.closest('.option');
       if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !el.closest('[data-i18n]'))
         issues.push(mk(s.dataset.option, 'i18n-hardcoded', elPath(el, s.querySelector('.preview')), `hardcoded text "${el.textContent.trim().slice(0, 20)}" — add data-i18n for multi-language`));
