@@ -52,6 +52,13 @@ check "on for the session" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --
 qc session setting ignore-ci clear >/dev/null
 check "ci_verdict is the one place: merge.sh reads no check itself" "0" "$(grep -c 'statusCheckRollup // \[\])\[\]' "$PLUGIN/scripts/merge.sh")"
 
+echo "== ci: a superseded cancelled run does not block =="
+qgh c '[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "CANCELLED", "name": "test", "startedAt": "2026-01-01T00:00:00Z"},
+        {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS", "name": "test", "startedAt": "2026-01-01T00:05:00Z"}]'
+check "a cancelled run with a newer run of the same name: the newer run counts" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+qgh c '[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "CANCELLED", "name": "test", "startedAt": "2026-01-01T00:00:00Z"}]'
+check "a cancelled run with no newer run still blocks" "CI checks not passed: test" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+
 echo "== ci: test_repo_settings_allowlist (G.1) =="
 mkdir -p "$Q_REPO/.herdr-graph"
 printf 'ignore-ci: on\nauto-merge: on\nafk: on\nci-local: on\n' >"$Q_REPO/.herdr-graph/settings.yaml"
