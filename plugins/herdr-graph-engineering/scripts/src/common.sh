@@ -173,7 +173,7 @@ lock_in() { # folder: take the lock folder inside it
     local dir="$1" tries=0 pid seen="" hint=""
     mkdir -p "$dir"
     LOCK_DIR="$dir/.lock"
-    while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+    while ! lock_mkdir "$LOCK_DIR"; do
         pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
         lock_reap "$LOCK_DIR" && continue
         if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then seen="$pid" tries=0; fi
@@ -217,7 +217,7 @@ lock_all() {
         [ -n "$d" ] || continue
         mkdir -p "$d"
         l="$d/.lock" end=$(($(date +%s) + wait))
-        while ! mkdir "$l" 2>/dev/null; do
+        while ! lock_mkdir "$l"; do
             lock_reap "$l" && continue
             if [ "$(date +%s)" -ge "$end" ]; then
                 LOCK_BUSY="$d"

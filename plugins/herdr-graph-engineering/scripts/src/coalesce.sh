@@ -35,7 +35,7 @@ coalesce() { # [--gap S] name cmd...
     self_pid; me="$SELF_PID"
     : >"$flag"
     while :; do
-        if ! mkdir "$lock" 2>/dev/null; then
+        if ! lock_mkdir "$lock"; then
             lock_reap "$lock" "$max" && continue
             return 0
         fi
@@ -53,7 +53,7 @@ coalesce() { # [--gap S] name cmd...
         # taken over while CMD ran (past the maximum age): that holder runs the pending flag
         [ "$(cat "$lock/pid" 2>/dev/null)" = "$me" ] || return 0
         rm -f "$lock/ident" "$lock/pid" "$lock/since"
-        rmdir "$lock" 2>/dev/null
+        lock_rmdir "$lock"
         # a caller that came between the last check and the release: its run is ours to make
         [ -e "$flag" ] || return 0
     done

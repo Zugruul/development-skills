@@ -94,9 +94,9 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
         [ $((now - ${fetched:-0})) -ge "$max_age" ] || return 0
     fi
     # one reader per repository at a time; a lock left by a reader that died is taken after a minute
-    if ! mkdir "$lock" 2>/dev/null; then
+    if ! lock_mkdir "$lock"; then
         [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 0
-        rm -rf "$lock" && mkdir "$lock" 2>/dev/null || return 0
+        rm -rf "$lock" && lock_mkdir "$lock" || return 0
     fi
     entries="{}"
     # a unit separator, not a tab: read would merge the tabs around an empty field
@@ -133,7 +133,7 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
     { read -r old <"$cache"; } 2>/dev/null
     case "$entries/$old" in "{}/" | "{}/"*'"agents":{}}') ;; *) LIVE_CHANGED=1 ;; esac
     jq -cn --argjson t "$now" --argjson a "$entries" '{fetched: $t, agents: $a}' >"$cache.tmp" && mv "$cache.tmp" "$cache"
-    rmdir "$lock" 2>/dev/null
+    lock_rmdir "$lock"
     return 0
 }
 

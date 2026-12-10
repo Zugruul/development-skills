@@ -74,7 +74,7 @@ gh_budget_lock() {
     dir="$(gh_state_dir)"
     l="$dir/budget.lock"
     mkdir -p "$dir" 2>/dev/null || return 1
-    until mkdir "$l" 2>/dev/null; do
+    until lock_mkdir "$l"; do
         # a dead owner, or a live pid of another process (src/lockid.sh): one remover
         lock_reap "$l" && continue
         tries=$((tries + 1))

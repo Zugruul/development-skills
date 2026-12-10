@@ -438,7 +438,7 @@ status_read() { jq -c 'objects' "$(status_file)" 2>/dev/null || printf '{}'; }
 status_lock() {
     local l n=0
     l="$(status_file).lock"
-    until mkdir "$l" 2>/dev/null; do
+    until lock_mkdir "$l"; do
         # a lock older than 30 s is left by a stopped writer
         if [ -n "$(find "$l" -maxdepth 0 -mmin +0.5 2>/dev/null)" ]; then rm -rf "${l:?}"; continue; fi
         n=$((n + 1))

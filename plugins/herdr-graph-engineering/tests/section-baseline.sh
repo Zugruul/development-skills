@@ -90,13 +90,3 @@ check "running.md's compare line passes the gate exit code" "baseline.sh compare
 check "running.md names the shared baseline" "**One baseline per main commit.**" "$(cat "$PLUGIN/references/running.md")"
 rm -rf "$B_TMP"
 unset -f bl
-# DIAG (temporary): which mkdir and find, and does a mkdir race give two successes here
-echo "DIAG mkdir: $(mkdir --version 2>&1 | head -1) | find: $(find --version 2>&1 | head -1) | $(readlink -f "$(command -v mkdir)")"
-B_P="$(mktemp -d)" both=0; B_D="$B_P/probe"
-for i in $(seq 200); do
-    rm -rf "${B_D:?}"; : >"$B_P/r"
-    ( mkdir "$B_D" 2>/dev/null && echo a >>"$B_P/r" & mkdir "$B_D" 2>/dev/null && echo b >>"$B_P/r" & wait )
-    [ "$(wc -l <"$B_P/r" | tr -d ' ')" -lt 2 ] || both=$((both + 1))
-done
-echo "DIAG mkdir race: both succeeded in $both of 200"
-rm -rf "${B_P:?}"

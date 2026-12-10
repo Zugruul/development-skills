@@ -337,7 +337,7 @@ view_d_write() {
     view_d_on && [ -s "$lines" ] || return 0
     mkdir -p "$vd" 2>/dev/null || return 0
     case "$wait" in '' | *[!0-9]*) wait=50 ;; esac
-    while ! mkdir "$vd/.lock" 2>/dev/null; do
+    while ! lock_mkdir "$vd/.lock"; do
         lock_reap "$vd/.lock" && continue
         tries=$((tries + 1))
         [ "$tries" -lt "$wait" ] || return 0

@@ -375,7 +375,7 @@ case "$cmd" in
         case "$last" in '' | *[!0-9]*) last=0 ;; esac
         [ "$(($(date +%s) - last))" -ge "$every" ] || { echo "SKIP not due"; exit 0; }
         busy="$(dirname "$stamp")/costs.lock"
-        mkdir "$busy" 2>/dev/null || { lock_reap "$busy" && mkdir "$busy" 2>/dev/null; } || { echo BUSY; exit 5; }
+        lock_mkdir "$busy" || { lock_reap "$busy" && lock_mkdir "$busy"; } || { echo BUSY; exit 5; }
         lock_pid_write "$busy"
         trap 'rm -rf "${busy:?}"' EXIT
         date +%s >"$stamp"

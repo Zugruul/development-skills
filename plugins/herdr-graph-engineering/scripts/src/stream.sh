@@ -131,7 +131,7 @@ stream_io() {
 stream_lock_take() {
     local l="$1" wait="${2:-$STREAM_LOCK_WAIT}" end
     end=$((SECONDS + wait))
-    while ! mkdir "$l" 2>/dev/null; do
+    while ! lock_mkdir "$l"; do
         [ -d "${l%/*}" ] || return 5
         lock_reap "$l" && continue
         [ "$SECONDS" -lt "$end" ] || return 4

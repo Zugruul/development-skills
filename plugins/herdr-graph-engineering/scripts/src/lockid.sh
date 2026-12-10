@@ -47,6 +47,22 @@ proc_ident() { # pid
     printf '%s\n' "$*"
 }
 
+# lock_mkdir LOCK: take the lock folder LOCK; 0 for one taker only. mkdir alone is not exclusive
+# everywhere: uutils coreutils mkdir (Ubuntu 26.04's default) can report success to two callers
+# that create one folder at the same moment. A claim file made by the shell itself with noclobber
+# (an exclusive create, no external tool) decides: only its maker holds the lock. A loser leaves
+# the folder alone. Release a lock with rm -rf, or with lock_rmdir.
+lock_mkdir() { # lock folder
+    mkdir "$1" 2>/dev/null || return 1
+    (set -C; : >"$1/claim") 2>/dev/null
+}
+
+# lock_rmdir LOCK: remove a lock folder taken with lock_mkdir and emptied of its other files
+lock_rmdir() { # lock folder
+    rm -f "$1/claim"
+    rmdir "$1" 2>/dev/null
+}
+
 # lock_pid_write LOCK [PID]: the owner's identity, then its pid (PID, else $$), each by a rename,
 # so a reader never sees half a file
 lock_pid_write() { # lock folder [pid]
@@ -103,8 +119,8 @@ lock_reap() { # lock folder [max age]
     else
         [ -n "$(find "$l" -maxdepth 0 -mmin +2 2>/dev/null)" ] || return 1
     fi
-    if ! mkdir "$l.reap" 2>/dev/null; then
-        reap_guard_stale "$l.reap" && mkdir "$l.reap" 2>/dev/null || return 1
+    if ! lock_mkdir "$l.reap"; then
+        reap_guard_stale "$l.reap" && lock_mkdir "$l.reap" || return 1
     fi
     printf '%s\n' "$$" >"$l.reap/pid" 2>/dev/null
     if [ "$(cat "$l/pid" 2>/dev/null)" = "$pid" ]; then
