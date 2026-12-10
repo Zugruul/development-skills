@@ -10,7 +10,7 @@
 // right of its first line; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
 
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
-import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, standupBlocks, statusMark, weekdayText} from './standup-summary.js';
+import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
 import type {StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
@@ -47,9 +47,9 @@ export interface StandupScreen {
   readonly itemLast: readonly number[];
 }
 
-/** The standup screen's body at `width`, the stop at `cursor` shown selected, the fold ids in `collapsed` folded. */
-export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS): StandupScreen {
-  if (!summary) return {lines: [[seg(NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: [], itemLast: []};
+/** The standup screen's body at `width`, the stop at `cursor` shown selected, the fold ids in `collapsed` folded; with no summary, `error` (view-standup.error) when the engine says why. */
+export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error = ''): StandupScreen {
+  if (!summary) return {lines: [[seg(error ? standupFailedText(error) : NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: [], itemLast: []};
   const wide = width >= 40;
   const lines: Line[] = [];
   const itemLines: number[] = [];

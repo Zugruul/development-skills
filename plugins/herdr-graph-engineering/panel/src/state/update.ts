@@ -28,7 +28,7 @@ import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/o
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
 import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
-import {dayItemCount, foldIdOf, itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupItems, weekdayText, type StandupItem} from '../model/standup-summary.js';
+import {dayItemCount, foldIdOf, itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, standupItems, weekdayText, type StandupItem} from '../model/standup-summary.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -1054,6 +1054,8 @@ export interface StandupContext {
   readonly roots: readonly string[];
   /** False while no lane folder has view-standup.json (an older engine). */
   readonly ready: boolean;
+  /** Why the engine could not build the summary (view-standup.error), when it says so. */
+  readonly error?: string;
   /** The fold ids of every block (Still going, each day): what collapse all folds. */
   readonly blockIds?: readonly string[];
   /** The first and last line of each stop and the line count with other folds (state/context.ts lays them out). */
@@ -1113,7 +1115,7 @@ function foldStandup(state: PanelState, ctx: Context, id: string, open: boolean 
 /** The day copy: lane.sh standup copy --day of each repository; the footer says the day and how many changes. */
 function copyDay(state: PanelState, ctx: Context, day: string): [PanelState, Effect | null] {
   const s = ctx.standup;
-  if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+  if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
   const items = dayItemCount(s?.summary, day);
   return [{...state, message: `copying the standup of ${weekdayText(day)} …`}, {type: 'standupNote', roots: s.roots, day, items}];
 }
@@ -1189,10 +1191,10 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     case 'standupCopyDay': return copyDay(state, ctx, intent.day);
     case 'standupNote':
       if (!intent.all && item?.kind === 'block' && item.block.kind === 'day') return copyDay(state, ctx, item.block.day);
-      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'making the standup note …'}, {type: 'standupNote', roots: s.roots}];
     case 'standupArchive':
-      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
     case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
     default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane or folds a heading, Space ← → fold, - + all, o the PR, c the Slack note (a day heading: that day), A the archive, \` or Esc back`}, null];

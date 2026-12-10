@@ -15,7 +15,7 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
-import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parseStandupSummary, standupBlocks, standupItems} from '../src/model/standup-summary.js';
+import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parseStandupSummary, standupBlocks, standupFailedText, standupItems} from '../src/model/standup-summary.js';
 import {standupFooterLine, standupScreen, topTabLine} from '../src/model/standup-summary-cells.js';
 import type {Lane, StandupSummary, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -250,6 +250,24 @@ test('the source reads view-standup.json beside view.json, on its own stamp', ()
   src.refresh();
   assert.equal(src.current().standup?.still_going.length, 3);
   assert.equal(src.current().standup?.days[0]?.day, '2026-12-09');
+});
+
+test('a failed build: the screen and the keys say why, never that the engine is too old', () => {
+  const dir = join(root, 'failed');
+  mkdirSync(dir, {recursive: true});
+  writeFileSync(join(dir, 'view.json'), JSON.stringify([]));
+  writeFileSync(join(dir, 'view-standup.error'), 'jq: error: syntax error, unexpected FIELD\n');
+  const src = new FileSource([dir], {debounceMs: 5, pollMs: 50, watch: false});
+  const why = src.current().standupError ?? '';
+  assert.equal(why, 'jq: error: syntax error, unexpected FIELD');
+  const lines = standupScreen(undefined, 80, 0, undefined, why).lines.map(lineText);
+  assert.equal(lines[0], 'standup summary failed: jq: error: syntax error, unexpected FIELD');
+  const s = ctxOf(ON, {...FIXTURE, standupError: why});
+  assert.equal(s.standup?.error, why, 'the context carries the reason');
+  assert.equal(update(ON, {type: 'standupNote'}, s)[0].message, standupFailedText(why));
+  rmSync(join(dir, 'view-standup.error'));
+  src.refresh();
+  assert.equal(src.current().standupError, undefined, 'a good build removes it');
 });
 
 // the groups: two repositories, one a monorepo with two projects and an item with no project, the other

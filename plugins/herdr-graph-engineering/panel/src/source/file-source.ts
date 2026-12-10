@@ -40,6 +40,8 @@ const REPOS_MAX = 1024 * 1024;
 /** The standup summary beside view.json (engine.sh write_view, src/standup.sh), read when its own stamp changes. */
 export const STANDUP_FILE = 'view-standup.json';
 const STANDUP_MAX = 1024 * 1024;
+/** Why the engine could not build it (src/standup.sh standup_view_write), one line; gone after a good build. */
+export const STANDUP_ERROR_FILE = 'view-standup.error';
 
 export const FILE_SOURCE_DEFAULTS: FileSourceOptions = {debounceMs: 20, pollMs: 1000, watch: true};
 
@@ -56,6 +58,9 @@ interface FileState {
   /** view-standup.json's stamp and its summary as last read; null when it is missing or bad (an older engine). */
   standupStamp: string;
   standup: StandupSummary | null;
+  /** view-standup.error's stamp and its first line as last read; empty when it is missing. */
+  standupErrorStamp: string;
+  standupError: string;
 }
 
 /**
@@ -138,7 +143,7 @@ export class FileSource implements ViewSource {
     if (!this.opt.watch || st.watcher) return;
     try {
       st.watcher = watch(dir, (_event, name) => {
-        if (name !== null && String(name) !== 'view.json' && String(name) !== SLIM_FILE && String(name) !== STANDUP_FILE) return;
+        if (name !== null && String(name) !== 'view.json' && String(name) !== SLIM_FILE && String(name) !== STANDUP_FILE && String(name) !== STANDUP_ERROR_FILE) return;
         if (this.debounce) clearTimeout(this.debounce);
         this.debounce = setTimeout(() => this.check(), this.opt.debounceMs);
       });
@@ -218,6 +223,13 @@ export class FileSource implements ViewSource {
         const r = ss === 'missing' ? null : readBoundedSync(join(dir, STANDUP_FILE), STANDUP_MAX);
         st.standup = r && r.ok && !r.cut ? parseStandupSummary(r.text, rootOf(st.lanes, '')) : null;
       }
+      const es = stampOf(join(dir, STANDUP_ERROR_FILE));
+      if (es !== st.standupErrorStamp) {
+        any = true;
+        st.standupErrorStamp = es;
+        const r = es === 'missing' ? null : readBoundedSync(join(dir, STANDUP_ERROR_FILE), 4096);
+        st.standupError = r && r.ok ? (r.text.split('\n')[0] ?? '').trim() : '';
+      }
       const {path, stamp, mtimeMs} = pick(dir);
       if (stamp === st.stamp) continue;
       any = true;
@@ -265,6 +277,7 @@ export class FileSource implements ViewSource {
       problems: states.map((s) => s.problem).filter(Boolean),
       ...mergeRepos(states.map((s) => s.repos)),
       ...((st) => (st ? {standup: st} : {}))(mergeStandupSummaries(states.map((s) => s.standup && s.standup.roots[0] === '' && s.lanes.length ? withRoot(s.standup, rootOf(s.lanes, '')) : s.standup))),
+      ...((e) => (e ? {standupError: e} : {}))(states.map((s) => s.standupError).find(Boolean)),
     };
   }
 }
@@ -283,7 +296,7 @@ function mergeRepos(all: readonly (RepoFacts | null)[]): {repos?: RepoFacts} {
 }
 
 function newState(): FileState {
-  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map(), repos: null, standupStamp: '', standup: null};
+  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map(), repos: null, standupStamp: '', standup: null, standupErrorStamp: '', standupError: ''};
 }
 
 /** The file to read in a lane folder: view-panel.json when it is there and current, else view.json; its stamp. */

@@ -264,7 +264,7 @@ STANDUP_JQ='
             ($h[] | . as $e | (.t | capture("^(?<n>[A-Za-z0-9_.-]+) blocked( |$)")?) as $m
                | select(any($nq[]; .node == $m.n and .at == $e.at) | not)
                | {key: "blocker:\($m.n):@\($e.at)", type: "blocker", node: $m.n, at: $e.at,
-                  text: ($e.t | capture(" - (?<w>.+)$")? .w // null | if . == null then "blocked" else "blocked: \(.)" end)}),
+                  text: ($e.t | (capture(" - (?<w>.+)$")? | .w) // null | if . == null then "blocked" else "blocked: \(.)" end)}),
             ($h[] | . as $e | (.t | capture("^paused(: (?<w>.*?))? [(]until (?<u>.+) merges[)]$")?) as $m
                | {key: "paused:\($e.at)", type: "blocker", at: $e.at, text: "on hold until \($m.u) merges\(if ($m.w // "") != "" then ": \($m.w)" else "" end)"}),
             (if $pr != null and ($pr.state // "") == "OPEN" and ($red | length) > 0 then
@@ -878,13 +878,27 @@ standup_days() {
 
 # standup_view_write DIR: view-standup.json beside view.json (the object of su_summary), written only
 # when its content changes. A cheap key first: the local day and each lane file's place, stamp and path
-# (standup_summary_ids, in view-standup.key); the same key builds nothing
+# (standup_summary_ids, in view-standup.key); the same key builds nothing. A build that fails keeps the
+# last good view-standup.json and writes its reason (the first jq error line) to view-standup.error, which
+# the panel shows; the engine prints that one line to stderr once per new reason. A good build removes it
 standup_view_write() {
-    local d="$1" key out tmp
+    local d="$1" key out tmp err why
     key="$(date +%Y-%m-%d) $(cat "$d/standup-archive.json" 2>/dev/null) $(standup_settings "$d")
 $(STANDUP_SUMMARY_ALL="$([ "$(standup_days "$d")" != start ] || echo 1)" standup_summary_ids "$d")"
     if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
-    out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes" "$(standup_days "$d")")" && [ -n "$out" ] || return 0
+    err="$(mktemp "$d/view-standup.err.XXXXXX")" || return 0
+    if ! out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes" "$(standup_days "$d")" 2>"$err")" || [ -z "$out" ]; then
+        why="$(grep -m 1 '^jq: error' "$err" || head -n 1 "$err")"
+        why="${why:-the jq program printed nothing}"
+        rm -f "$err"
+        if [ "$(cat "$d/view-standup.error" 2>/dev/null)" != "$why" ]; then
+            echo "standup summary failed: $why" >&2
+            tmp="$(mktemp "$d/view-standup.error.XXXXXX")" || return 0
+            if printf '%s\n' "$why" >"$tmp"; then mv "$tmp" "$d/view-standup.error"; else rm -f "$tmp"; fi
+        fi
+        return 0
+    fi
+    rm -f "$err" "$d/view-standup.error"
     if [ "$(cat "$d/view-standup.json" 2>/dev/null)" != "$out" ]; then
         tmp="$(mktemp "$d/view-standup.json.XXXXXX")" || return 0
         if printf '%s\n' "$out" >"$tmp"; then mv "$tmp" "$d/view-standup.json"; else rm -f "$tmp"; fi
