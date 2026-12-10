@@ -15,7 +15,7 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
-import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parseStandupSummary, standupBlocks, standupFailedText, standupItems} from '../src/model/standup-summary.js';
+import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parseStandupSummary, standupBlocks, standupFailedText, standupItems, standupShareable} from '../src/model/standup-summary.js';
 import {standupFooterLine, standupScreen, topTabLine} from '../src/model/standup-summary-cells.js';
 import type {Lane, StandupSummary, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -494,4 +494,51 @@ test('the plain summary on top: parsed, word-wrapped above the groups with a bla
   assert.equal(standupScreen(SUMMARY, 40, -1).lines.map(lineText)[0], '▾ Still going', 'no summary: the blocks start at once');
   const other = parseStandupSummary(JSON.stringify({...FILE, summary: 'Nothing finished.'}), '/x/other-repo') as StandupSummary;
   assert.equal(mergeStandupSummaries([s, other])?.summary, `example-app: ${text} other-repo: Nothing finished.`);
+});
+
+// share all on the standup screen: [share] beside a change that has updates not shared yet (one click shares all of them)
+const SHARE_LANE: Lane = {...open, standup: {entries: [
+  {id: 1, type: 'started', at: '2026-12-09T09:00:00Z', text: 'started', by: 'engine'},
+  {id: 2, type: 'main', at: '2026-12-09T10:00:00Z', text: 'a token bucket per client', by: 'agent'},
+], in_progress: null, shared: null, unshared: 2}};
+const SHARE_SNAP: ViewSnapshot = {...SNAP, lanes: FIXTURE.lanes.map((l) => (l.lane === open.lane ? SHARE_LANE : l))};
+
+test('share: [share] beside a change with updates not shared yet; a click or s shares all of them through lane.sh', async () => {
+  const lanes = new Map(SHARE_SNAP.lanes.map((l) => [laneKey(l), l]));
+  const text = standupScreen(SUMMARY, 60, -1, undefined, '', standupShareable(SUMMARY, lanes)).lines.map(lineText);
+  assert.equal(text[2], row('    ◐ Standup summary tab in the panel', '[share] today'));
+  assert.equal(text.filter((l) => l.includes('[share]')).length, 1, 'only the change with something not shared; a cleared one has none');
+  assert.equal(standupScreen(SUMMARY, 60, -1).lines.map(lineText).some((l) => l.includes('[share]')), false, 'nothing to share: no button');
+  const ctx = ctxOf(ON, SHARE_SNAP);
+  const col = (text[2] ?? '').indexOf('[share]');
+  const [, e] = update(ON, {type: 'click', line: 3, col: col + 2}, ctx);
+  assert.deepEqual(e && e.type === 'standupShare' ? e.lanes.map((l) => l.lane) : null, [open.lane]);
+  assert.deepEqual(keyToIntent('s', {} as Key, 'list'), {type: 'start'});
+  const [, viaKey] = update({...ON, standupCursor: 2}, {type: 'start'}, ctx);
+  assert.deepEqual(viaKey && viaKey.type === 'standupShare' ? viaKey.lanes.map((l) => l.lane) : null, [open.lane], 's shares the selected change');
+  const [nothing, none] = update({...ON, standupCursor: 3}, {type: 'start'}, ctx);
+  assert.equal(none, null);
+  assert.match(nothing.message, /nothing new to share/);
+  // the real effect: lane.sh standup share --all, per lane
+  const scripts = join(root, 'share-scripts');
+  mkdirSync(scripts, {recursive: true});
+  writeFileSync(join(scripts, 'lane.sh'), `#!/usr/bin/env bash\nprintf '%s\\n' "$*" >>"${join(root, 'share-calls')}"\necho "STANDUP x shared 2"\n`);
+  chmodSync(join(scripts, 'lane.sh'), 0o755);
+  const fx = realEffects({scriptsDir: scripts, sessionDir: root, env: {...process.env, XDG_STATE_HOME: join(root, 'st')}});
+  const out = await fx.run({type: 'standupShare', lanes: [SHARE_LANE], what: 'x'});
+  assert.equal(out.ok, true, out.message);
+  assert.equal(readFileSync(join(root, 'share-calls'), 'utf8').trim(), `standup share --all --repo ${REPO} --lane ${open.lane}`);
+});
+
+test('share: [share] on a day heading, beside [copy], shares every change of that day', () => {
+  const day = {...FILE, still_going: [], days: [{day: '2026-12-09', done: [{key: 'd', name: 'Done today', pr: null, lanes: [{lane: open.lane, where: 'open'}], at: '2026-12-09T10:00:00Z'}]}]};
+  const sum = parseStandupSummary(JSON.stringify(day), REPO) as StandupSummary;
+  const snap: ViewSnapshot = {...SHARE_SNAP, standup: sum};
+  const lanes = new Map(snap.lanes.map((l) => [laneKey(l), l]));
+  const text = standupScreen(sum, 60, -1, undefined, '', standupShareable(sum, lanes)).lines.map(lineText);
+  assert.equal(text[0], row('▾ Today · Wed Dec 9', '[share] [copy]'));
+  const [, e] = update(ON, {type: 'click', line: 1, col: (text[0] ?? '').indexOf('[share]') + 2}, ctxOf(ON, snap));
+  assert.deepEqual(e && e.type === 'standupShare' ? e.lanes.map((l) => l.lane) : null, [open.lane]);
+  const [, copy] = update(ON, {type: 'click', line: 1, col: (text[0] ?? '').indexOf('[copy]') + 2}, ctxOf(ON, snap));
+  assert.equal(copy?.type, 'standupNote', '[copy] still copies the day');
 });
