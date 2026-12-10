@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.120.2 — 2026-12-09
+
+- ci: cancel a pull request's superseded runs; a superseded cancelled check does not block a merge (#912) (`c17b425a`)
+
+### v0.120.1 — 2026-12-09
+
+- fix(herdr-graph-engineering): [address all] in lower case, left of [collapse] on the NEEDS YOU header (#911) (`3338791a`)
+
 ### v0.120.0 — 2026-12-09
 
 - feat(herdr-graph-engineering): group the standup by repository and project (#910) (`52b0c01c`)
