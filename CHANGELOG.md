@@ -61,6 +61,11 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.123.7 — 2026-12-10
+
+- fix(herdr-graph-engineering): an engine command by the path of a lane checkout's copy runs the installed copy (#931) (`e3719490`)
+- fix(herdr-graph-engineering): the settle refresh test reads its PR on a fast runner too (#930) (`2be02638`)
+
 ### v0.123.6 — 2026-12-10
 
 - fix(herdr-graph-engineering): a PR that merged while the facts fetch failed settles once the facts recover (#929) (`2977abc9`)
