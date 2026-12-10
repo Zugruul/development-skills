@@ -93,6 +93,10 @@ export type Intent =
   | {readonly type: 'standupMark'; readonly key: string; readonly id: number}
   /** A click on the [-] or [+] toggle of standup entry `id` of lane `key`: leave it out of the standup, or put it back. */
   | {readonly type: 'standupExclude'; readonly key: string; readonly id: number}
+  /** [share all] of the standup tab (keys: its lane): every entry of each lane shared (lane.sh standup share --all). */
+  | {readonly type: 'standupShare'; readonly keys: readonly string[]}
+  /** [share] of the standup screen at stop `index`: every update of that change, or of every change under that heading, shared. */
+  | {readonly type: 'standupShareItem'; readonly index: number}
   /** ` or a click on a top tab: the control screen or the standup screen; toggle: the other one. */
   | {readonly type: 'screen'; readonly screen: 'control' | 'standup' | 'toggle'}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */

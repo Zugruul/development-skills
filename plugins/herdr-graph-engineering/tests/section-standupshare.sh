@@ -34,8 +34,8 @@ check "share --all: says so" "STANDUP s shared 3" "$out"
 check_eq "share --all: the marker is the newest entry" "3" "$(shl s '.standup.shared')"
 check "share --all: one history line" "standup: every entry shared (up to entry 3)" "$(shl s '.history[-1]')"
 check_eq "share --all: the excluded entry stays excluded, the others untouched" '[null,true,null]' "$(shl s '[.standup.entries[].excluded]')"
-out="$(sh_ standup show --lane s --unshared)"
-check "show --unshared: nothing new" "NO STANDUP" "$out"
+out="$(sh_ standup show --lane s)"
+check_absent "show: nothing new listed" "renamed the flag" "$out"
 
 echo "== share --all: a newer entry moves it again; a second call changes nothing =="
 sh_ standup add --lane s --type main --text "a second approach" >/dev/null

@@ -264,6 +264,9 @@
 #   lane.sh standup progress --lane L --text WORDS  the pinned In progress line (.standup.in_progress), replaced in place
 #   lane.sh standup mark --lane L --id E          shared up to entry E (.standup.shared): the panel's [x] only
 #   lane.sh standup unmark --lane L               no entry shared: the panel's [x] on the first entry only
+#   lane.sh standup share --lane L --all [--closed]   every entry shared: the marker at the newest entry, as
+#                                                 the [ ] click on it (the panel's [share all] and [share]);
+#                                                 excluded entries stay as they are; nothing new: says so
 #   lane.sh standup auto --lane L [--text HOLD]   the engine's entries (engine.sh reconcile, inside a tick): started,
 #                                                 in_review, done and the blocker trigger, each once per event
 #   lane.sh standup backfill --lane L | --all     the automatic entries (started, in_review, done, the blocker
@@ -2176,6 +2179,22 @@ standup)
         update_locked '.standup.shared = $i' "standup: shared up to entry $id" --argjson i "$id"
         unlock
         printf 'STANDUP %s shared %s\n' "$lane" "$id" ;;
+    share)
+        # the panel's [share all] (and [share] on the standup screen): every entry of the lane shared, the
+        # same marker as the [ ] click on its newest entry; an excluded entry stays as it is
+        need_lane
+        [ "$all" -eq 1 ] || usage "lane.sh standup share --lane L --all"
+        lock "$repo"
+        newest="$(read_json "$file" | jq -r '[(.standup.entries // [])[].id] | max // empty')"
+        cur="$(read_json "$file" | jq -r '.standup.shared // empty')"
+        if [ -z "$newest" ] || [ "$cur" = "$newest" ]; then
+            unlock
+            printf 'STANDUP %s nothing to share\n' "$lane"
+            exit 0
+        fi
+        update_locked '.standup.shared = $i' "standup: every entry shared (up to entry $newest)" --argjson i "$newest"
+        unlock
+        printf 'STANDUP %s shared %s\n' "$lane" "$newest" ;;
     exclude | include)
         # the user's toggle in the panel: an entry left out of the standup (it stays in the file), or back in
         need_lane

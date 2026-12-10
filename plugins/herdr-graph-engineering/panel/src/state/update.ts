@@ -27,8 +27,8 @@ import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
-import {isExcluded, markWrite, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
-import {dayItemCount, foldIdOf, itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, standupItems, weekdayText, type StandupItem} from '../model/standup-summary.js';
+import {canShareAll, isExcluded, markWrite, newestEntry, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
+import {dayItemCount, foldIdOf, itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, standupItems, stopShareLanes, weekdayText, type StandupItem} from '../model/standup-summary.js';
 
 /** A mouse pointer shape (CSS cursor names, as OSC 22 takes them). */
 export type PointerShape = 'pointer' | 'default';
@@ -165,6 +165,8 @@ export type Effect =
   | {readonly type: 'standupMark'; readonly lane: Lane; readonly write: MarkWrite; readonly entry: number}
   /** A click on a standup entry's [-] or [+]: lane.sh standup exclude or include --id (the user's only). */
   | {readonly type: 'standupExclude'; readonly lane: Lane; readonly id: number; readonly exclude: boolean}
+  /** [share all] or [share]: lane.sh standup share --all of each lane (the marker at its newest entry). what: the change, for the footer. */
+  | {readonly type: 'standupShare'; readonly lanes: readonly Lane[]; readonly what: string}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /**
@@ -328,6 +330,7 @@ export function effectTarget(e: Effect): string {
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
     case 'standupExclude': return `${standupTargetPrefix(e.lane)}x${e.id}`;
+    case 'standupShare': return `${e.lanes[0] ? standupTargetPrefix(e.lanes[0]) : 'standup::'}all`;
   }
 }
 
@@ -357,6 +360,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   let standupShared = state.standupShared;
   if (effect.type === 'standupMark' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane));
   if (effect.type === 'standupExclude' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane), effect.id);
+  if (effect.type === 'standupShare' && !outcome.ok) for (const l of effect.lanes) standupShared = withoutWrite(standupShared, laneKey(l));
   // the standup note: shown in its popup once lane.sh printed it
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
@@ -719,7 +723,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
   }
-  if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
+  if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll' || intent.type === 'standupShareItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
@@ -864,6 +868,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const standupShared = withExcludeWrite(state.standupShared, intent.key, intent.id, exclude, Date.now());
       return [{...state, message: '', standupShared}, {type: 'standupExclude', lane: target, id: intent.id, exclude}];
     }
+    case 'standupShare': return shareLanes(state, intent.keys.flatMap((k) => { const l = ctx.lanes.get(k); return l ? [l] : []; }), '');
     case 'addressAll': return addressAllOf(state, ctx);
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
@@ -1112,6 +1117,22 @@ function foldStandup(state: PanelState, ctx: Context, id: string, open: boolean 
   return withFolds(state, ctx, next, id);
 }
 
+/**
+ * [share all] (the standup tab) and [share] or s (the standup screen): every entry of each lane with
+ * something not shared yet gets shared, the marker at its newest entry (as the [ ] click on it). The
+ * marker shows at once, until the view agrees or the write fails. One write per lane at a time.
+ */
+function shareLanes(state: PanelState, lanes: readonly Lane[], what: string): [PanelState, Effect | null] {
+  const todo = lanes.filter(canShareAll);
+  if (!todo.length) return [{...state, message: `standup: nothing new to share${what ? ` for ${what}` : ''}`}, null];
+  const pending = [...state.pending.keys()];
+  if (todo.some((l) => pending.some((k) => k.startsWith(standupTargetPrefix(l))))) return [{...state, message: 'the last standup write still runs'}, null];
+  let standupShared = state.standupShared;
+  const now = Date.now();
+  for (const l of todo) standupShared = withMarkerWrite(standupShared, laneKey(l), newestEntry(l), now);
+  return [{...state, message: '', standupShared}, {type: 'standupShare', lanes: todo, what: what || todo.map((l) => l.lane).join(', ')}];
+}
+
 /** The day copy: lane.sh standup copy --day of each repository; the footer says the day and how many changes. */
 function copyDay(state: PanelState, ctx: Context, day: string): [PanelState, Effect | null] {
   const s = ctx.standup;
@@ -1189,6 +1210,13 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
       return pr ? [state, {type: 'openUrl', url: pr.url}] : [{...state, message: 'no PR for this one'}, null];
     }
     case 'standupCopyDay': return copyDay(state, ctx, intent.day);
+    case 'standupShareItem': case 'start': {
+      // [share] of a change or a heading, or s on the selected stop: every update under it shared
+      const at = intent.type === 'standupShareItem' ? s?.items[intent.index] : item;
+      if (!at) return [state, null];
+      const what = at.kind === 'going' || at.kind === 'done' ? at.item.name : at.kind === 'block' ? (at.block.kind === 'day' ? weekdayText(at.block.day) : 'Still going') : at.label;
+      return shareLanes(state, stopShareLanes(at, ctx.lanes), what);
+    }
     case 'standupNote':
       if (!intent.all && item?.kind === 'block' && item.block.kind === 'day') return copyDay(state, ctx, item.block.day);
       if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];

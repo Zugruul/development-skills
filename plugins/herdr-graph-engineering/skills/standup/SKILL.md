@@ -12,7 +12,7 @@ allowed-tools: Bash
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a lane name, or nothing for every open lane.
 
-This skill writes nothing: no entry, no In progress line and no shared marker (only `standup archive --run`, when the user asks to archive now, moves older updates; it changes no words). Only the user marks entries shared, with the `[x]` of the panel's standup tab (6).
+This skill writes nothing: no entry, no In progress line and no shared marker (only `standup archive --run`, when the user asks to archive now, moves older updates; it changes no words). Only the user marks entries shared: the `[x]` or `[share all]` of the panel's standup tab (6), `[share]` (or `s`) beside a change or a day on the standup screen, or `lane.sh standup share --lane <lane> --all` (every entry of the lane, the marker at its newest entry).
 
 ## What to do
 
@@ -70,7 +70,7 @@ This skill writes nothing: no entry, no In progress line and no shared marker (o
 4. When the user asks for the full timeline (every update with its time), print it with `bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared] [--all]` (`--all`: the excluded entries too, marked).
 5. When the user asks for everything since the start (a reminder, day by day), print `bash "../../scripts/lane.sh" standup summary --repo <repository>`: the summary sentences first, then Still going, then one block per day, newest first, each with one heading per repository (as in step 2) and its items under it, ordered by project. With `--note` it is a Slack note (`**Standup since <Mon D>**`, then `**Still going**` and one bold block per day, with italic repository headings), shown in a ````text```` block as in step 2. The panel's standup screen (`` ` ``) shows the same. For one day only, `standup copy --day <YYYY-MM-DD>` prints that day as a Slack note: its title, a line with how many changes finished that day, then the day block (the panel's `[copy]` on a day heading copies the same).
 6. When the user asks for older standups (older than the 14 days of the summary, or already shared), print `bash "../../scripts/lane.sh" standup archive --repo <repository> [--since <YYYY-MM-DD>]` exactly as it prints it, in a ````text```` block: one heading per repository, and under each its archived days, newest first, with its done changes and its archived updates. The engine moves them there once a day; nothing is deleted. Only when the user asks to archive now, run it with `--run`; it changes no words. The panel's standup screen opens the same with `A`.
-7. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
+7. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. To share every update of a change at once: `[share]` beside it on the standup screen, or `[share all]` in its standup tab. This skill never sets the marker.
 
 `NO STANDUP` means no open lane (or none with anything new, with `--unshared`).
 

@@ -6,6 +6,7 @@ import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {applyStandupShared} from '../model/standup.js';
+import {standupShareable} from '../model/standup-summary.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {itemButtons, reportFiles} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart} from '../model/targets-cells.js';
@@ -133,6 +134,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   useEffect(() => store.reconcile(snap), [snap, store]);
   const view = shownFor(state, inputs);
   const ctx = contextFor(state, view);
+  // the changes and days with standup updates not shared yet: each shows [share] on the standup screen
+  const shareable = useMemo(() => standupShareable(view.snap.standup, view.lanes), [view.snap.standup, view.lanes]);
   const {rows, listHeight, alerts, alertsAll, layout} = ctx;
 
   // --timings: input to React layout only. Ink writes the frame after this
@@ -242,7 +245,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {state.screen === 'standup'
-        ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} />
+        ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} shareable={shareable} />
         : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
       <Footer width={size.columns - 2} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
