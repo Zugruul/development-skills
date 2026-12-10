@@ -230,18 +230,21 @@ health)
     # the data rules, phase 5: a marked lane (lane.sh mark) is never watched; only their count shows here
     np="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] && read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.data.tags // []) | length) > 0 and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null; done | grep -c .)"
     [ "$np" -eq 0 ] || add "protected lanes not watched: $np"
-    # main's last CI run: read-only, one gh call; unknown without gh or an answer
+    # main's CI: the newest run of each workflow on main (gh lists newest first), the worst of them;
+    # read-only, one gh call; unknown without gh or an answer
     main="$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"
     main="${main#origin/}"
     main="${main:-main}"
     ci=""
     if command -v gh >/dev/null 2>&1; then
-        ci="$(cd "$r" && { if command -v timeout >/dev/null 2>&1; then timeout 20 gh run list --branch "$main" --limit 1 --json status,conclusion,headSha,workflowName; else gh run list --branch "$main" --limit 1 --json status,conclusion,headSha,workflowName; fi; } 2>/dev/null |
-            jq -r '.[0] // empty | "\(if (.conclusion // "") != "" then .conclusion else .status end) (\(.workflowName // "?"), \((.headSha // "")[0:7]))"' 2>/dev/null)"
+        ci="$(cd "$r" && { if command -v timeout >/dev/null 2>&1; then timeout 20 gh run list --branch "$main" --limit 30 --json status,conclusion,headSha,workflowName; else gh run list --branch "$main" --limit 30 --json status,conclusion,headSha,workflowName; fi; } 2>/dev/null |
+            jq -r 'reduce .[] as $x ([]; if any(.[]; .workflowName == $x.workflowName) then . else . + [$x] end)
+                | map(. + {rank: (if ((.conclusion // "") | IN("", "success", "skipped", "neutral")) | not then 0 elif (.conclusion // "") == "" then 1 else 2 end)})
+                | (map(.rank) | min) as $m | map(select(.rank == $m)) | .[0] // empty | "\(if (.conclusion // "") != "" then .conclusion else .status end) (\(.workflowName // "?"), \((.headSha // "")[0:7]))"' 2>/dev/null)"
     fi
     case "$ci" in
         "") add "$main CI: unknown (no gh answer)" ;;
-        success* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci" ;;
+        success* | skipped* | neutral* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci" ;;
         *) warn=1; add "$main CI: $ci WARN" ;;
     esac
     if [ "$warn" -eq 1 ]; then echo "HEALTH WARN"; else echo "HEALTH ok"; fi
