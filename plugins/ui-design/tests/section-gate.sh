@@ -8,6 +8,9 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 echo "== ui-gate (stub chrome) =="
 
 GATE="$PLUGIN/scripts/ui-gate.sh"
+# The host's own Chrome settings never reach these cases (a CI runner has a
+# real Chrome on PATH): each discovery case pins what it needs.
+unset UI_GATE_CHROME UI_GATE_CHROME_NAMES UI_GATE_CHROME_PATHS UI_GATE_CHROME_FLAGS
 _tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
 _gtmp="$(mktemp -d)"
 export UI_HUB_STATE="$_gtmp/hub"
@@ -38,7 +41,7 @@ out="$(UI_GATE_CHROME=/nonexistent/chrome bash "$GATE" --file "$_gtmp/page.html"
 check_rc "UI_GATE_CHROME that is not executable: exit 2" 2 "$rc"
 check "UI_GATE_CHROME that is not executable: names it" "/nonexistent/chrome" "$out"
 mkdir -p "$_gtmp/bin"; cp "$STUB" "$_gtmp/bin/chromium"
-out="$(PATH="$_gtmp/bin:$PATH" UI_GATE_CHROME_PATHS="" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+out="$(PATH="$_gtmp/bin:$PATH" UI_GATE_CHROME_NAMES="chromium" UI_GATE_CHROME_PATHS="" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
 check_rc "finds a Chrome by its name on PATH" 0 "$rc"
 mkdir -p "$_gtmp/apps/Google Chrome.app/Contents/MacOS"; cp "$STUB" "$_gtmp/apps/Google Chrome.app/Contents/MacOS/Google Chrome"
 out="$(UI_GATE_CHROME_NAMES="" UI_GATE_CHROME_PATHS="$_gtmp/apps/Google Chrome.app/Contents/MacOS/Google Chrome" STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?

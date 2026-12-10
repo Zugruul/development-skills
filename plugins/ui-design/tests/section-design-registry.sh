@@ -8,6 +8,8 @@ echo "== design-registry (tags, discovery, pick) =="
 DRG="$PLUGIN/scripts/design-registry.sh"
 # Screenshots on pick come from the stub Chrome (never a real one) unless a test says otherwise.
 _drchrome="$(mktemp -d)"
+# The host's own Chrome never reaches these cases: the stub renders, unless a case names one.
+unset UI_GATE_CHROME UI_GATE_CHROME_NAMES UI_GATE_CHROME_PATHS UI_GATE_CHROME_FLAGS
 drg_run() { local dir="$1"; shift; DESIGN_REGISTRY_ROOT="$dir" UI_GATE_CHROME="${UI_GATE_CHROME:-$FIX/stub-chrome/chrome}" STUB_CHROME_DIR="$_drchrome" bash "$DRG" "$@" 2>&1; }
 drg_repo() { git_repo "$1"; mkdir -p "$1/docs/ui-options"; }
 page() { # <file> <meta-json> [body]
