@@ -96,10 +96,16 @@ export type Intent =
   /** ` or a click on a top tab: the control screen or the standup screen; toggle: the other one. */
   | {readonly type: 'screen'; readonly screen: 'control' | 'standup' | 'toggle'}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
-  | {readonly type: 'standupNote'}
+  | {readonly type: 'standupNote'; readonly all?: true}
   /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */
   | {readonly type: 'standupArchive'}
   /** A click on item `index` of the standup screen: it selects it; a click on the selected one opens its lane. */
   | {readonly type: 'standupItem'; readonly index: number}
+  /** A click on a standup heading or its marker (stop `index`): it selects it and folds or unfolds it. */
+  | {readonly type: 'standupFold'; readonly index: number}
+  /** [copy] of a standup day heading: that day only (lane.sh standup copy --day). */
+  | {readonly type: 'standupCopyDay'; readonly day: string}
+  /** [- collapse all] or [+ expand all] of the standup screen footer (- and + are foldGroup). */
+  | {readonly type: 'standupFoldAll'; readonly open: boolean}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
   | {readonly type: 'disarm'; readonly seq: number};

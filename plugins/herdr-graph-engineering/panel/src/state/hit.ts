@@ -169,7 +169,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   return () => rowClick(state, target, idx, line, col, ctx);
 }
 
-/** A click on the standup screen: an item selects it (a second click opens its lane), #N opens the PR, the last line's buttons act. */
+/** A click on the standup screen: a change selects it (a second click opens its lane), a heading or its marker folds or unfolds it, [copy] copies its day, #N opens the PR, the last line's buttons act. */
 function standupHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
   const s = ctx.standup;
   if (!s) return null;
@@ -177,7 +177,8 @@ function standupHit(state: PanelState, line: number, col: number, ctx: Context):
   const width = (ctx.columns ?? 80) - 2;
   if (line === listTop + ctx.listHeight - 1) {
     const b = segAt(standupFooterLine(width), col);
-    if (b?.slack) return () => update(state, {type: 'standupNote'}, ctx);
+    if (b?.slack) return () => update(state, {type: 'standupNote', all: true}, ctx);
+    if (b?.foldAll !== undefined) { const open = b.foldAll; return () => update(state, {type: 'standupFoldAll', open}, ctx); }
     if (b?.keys) return () => update(state, {type: 'help'}, ctx);
     return null;
   }
@@ -185,7 +186,9 @@ function standupHit(state: PanelState, line: number, col: number, ctx: Context):
   const win = windowFor(s.total, s.rows);
   if (r < 0 || r >= win.rows) return null;
   const first = Math.max(0, Math.min(state.standupScroll, win.max));
-  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor).lines[first + r], col);
+  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor, state.standupCollapsed).lines[first + r], col);
+  if (at?.copyDay) { const day = at.copyDay; return () => update(state, {type: 'standupCopyDay', day}, ctx); }
+  if (at?.fold !== undefined && at.item !== undefined) { const index = at.item; return () => update(state, {type: 'standupFold', index}, ctx); }
   if (at?.open) { const url = at.open; return () => update(state, {type: 'open', url}, ctx); }
   if (at?.item !== undefined) { const index = at.item; return () => update(state, {type: 'standupItem', index}, ctx); }
   if (at?.archive) return () => update(state, {type: 'standupArchive'}, ctx);

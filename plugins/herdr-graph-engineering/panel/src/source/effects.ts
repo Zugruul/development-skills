@@ -16,7 +16,8 @@ import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeGraphView, writeMapLayout, writeScreen} from './ui-state.js';
+import {epochOk, uiStatePath, writeGraphView, writeMapLayout, writeScreen, writeStandupFolds} from './ui-state.js';
+import {weekdayText} from '../model/standup-summary.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
 export interface Outcome {
@@ -77,7 +78,8 @@ function mockLine(effect: Effect): string {
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
-      case 'standupNote': return `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
+      case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
+      case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
@@ -431,14 +433,31 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           }
         }
         case 'standupNote': {
-          // the note of what the standup screen shows: lane.sh standup summary --note, one per repository
+          // the note of what the standup screen shows: lane.sh standup summary --note, one per repository;
+          // a day ([copy] of a day heading): lane.sh standup copy --day, that day only
           const parts: string[] = [];
           for (const root of effect.roots) {
-            const {code, out} = await script('lane.sh', ['standup', 'summary', '--note', '--repo', root]);
+            const args = effect.day ? ['standup', 'copy', '--day', effect.day, '--repo', root] : ['standup', 'summary', '--note', '--repo', root];
+            const {code, out} = await script('lane.sh', args);
             if (code !== 0) return bad(`could not make the standup note (exit ${code})${tail(out)}`);
             parts.push(out.trim());
           }
-          return {ok: true, message: 'standup note: select it and copy it', text: parts.join('\n\n')};
+          const n = effect.items ?? 0;
+          const message = effect.day ? `copied the standup of ${weekdayText(effect.day)}: ${n} change${n === 1 ? '' : 's'}; select it and copy it` : 'standup note: select it and copy it';
+          return {ok: true, message, text: parts.join('\n\n')};
+        }
+        case 'saveStandupFold': {
+          // the collapsed standup days and projects, kept like the screen; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('standup folds (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
+          try {
+            writeStandupFolds(uiStatePath(env), effect.collapsed);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`standup folds (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
         }
         case 'standupArchive': {
           // the standup archive (older and shared updates): lane.sh standup archive, one per repository

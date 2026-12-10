@@ -5,6 +5,7 @@ import {Box, Text} from 'ink';
 import {memo, useMemo} from 'react';
 import type {StandupSummary} from '../model/types.js';
 import {standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
+import {NO_FOLDS} from '../model/standup-summary.js';
 import {LinesView, SegText} from './LinesView.js';
 
 /** control │ standup, the active one bold with ▌, then since when and the switch key. */
@@ -20,11 +21,13 @@ interface Props {
   readonly cursor: number;
   readonly scroll: number;
   readonly hoverOpen?: string | null;
+  /** The fold ids of the collapsed blocks and projects. */
+  readonly collapsed?: ReadonlySet<string>;
 }
 
-/** One heading per repository and project, each with its Still going, then its days, newest first; the last line: the legend, [? keys], [c copy for Slack]. */
-export const StandupView = memo(function StandupView({summary, width, height, cursor, scroll, hoverOpen = null}: Props) {
-  const {lines} = useMemo(() => standupScreen(summary, width, cursor), [summary, width, cursor]);
+/** Day first: Still going, then each day, newest first, each with one heading per repository and project (a block and a project fold); the last line: the legend and the buttons. */
+export const StandupView = memo(function StandupView({summary, width, height, cursor, scroll, hoverOpen = null, collapsed = NO_FOLDS}: Props) {
+  const {lines} = useMemo(() => standupScreen(summary, width, cursor, collapsed), [summary, width, cursor, collapsed]);
   const footer = useMemo(() => standupFooterLine(width), [width]);
   const rows = Math.max(1, height - 1);
   return (

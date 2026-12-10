@@ -54,6 +54,8 @@ STANDUP_JQ='
         | map(. + {label: su_glabel});
     # su_ingroup($g): the item belongs to group $g
     def su_ingroup($g): (.repo // "") == $g.repo and (.project // null) == $g.project;
+    # su_bygroup: a list of items as [{group, items}], one per repository and project (su_gorder order)
+    def su_bygroup: . as $is | [($is | su_gorder)[] as $g | {group: $g, items: [$is[] | select(su_ingroup($g))]}];
     # the entries a key list has not seen: the key of an entry, or one of its also keys (the old key of the
     # same event), in $seen
     def su_unseen($seen): map(. as $e | ([$e.key] + ($e.also // [])) as $ks
@@ -298,6 +300,7 @@ STANDUP_JQ='
            prs: ([su_own_prs[] | select((.state // "") | ascii_upcase != "CLOSED")] | if length > 0 then . else [$l | su_own_prs[-1:][]] end
                  | map({n: (.number // "?"), url})),
            done: any($es[]; .type == "done"),
+           done_at: ([$es[] | select(.type == "done") | .at // empty] | max),
            next: ($ticket == null and $pr == null),
            # the action items of another lane, with no PR of their own, are bookkeeping, no change
            show: ((($es | length) > 0 or $now != "") and (($pr == null and (($l.idea // "") | test("^\\W*action items of lane"; "i"))) | not)),
@@ -325,24 +328,6 @@ STANDUP_JQ='
                             (.review[] | "  - Review changes: \(.)"), (.approach[] | "  - Approach: \(.)")]] | flatten) as $work
         | ([.[] | select((.done | not) and .next) | "- \(.name)"]) as $next
         | [["Done", $done], ["Working", $work], ["Next", $next]] | map(select((.[1] | length) > 0));
-    # su_note($title): the note from a list of su_copy records: each ticket once (its changes and PR links
-    # together), Done (merged, no summary), Working (one bold status line, then context), Next (work tied
-    # to no ticket and no PR); an empty section left out; a blank line after the title and between sections.
-    # Grouped: one bold heading per repository and project (su_gorder), its sections in italics under it
-    def su_note($title):
-        map(select(.show)) as $rs
-        | [($rs | su_gorder)[] as $g | ([$rs[] | select(su_ingroup($g))] | su_note_secs) as $secs
-            | select(($secs | length) > 0)
-            | "**\($g.label)**\n" + ([$secs[] | (["_\(.[0])_"] + .[1]) | join("\n")] | join("\n\n"))] as $blocks
-        # the summary on top (su_brief): each ticket once, done when all its parts are, else its status as
-        # in su_note_secs (Blocked, then In progress, then In review)
-        | ([$rs | group_by(.key)[] | {name: .[0].name, done: all(.[]; .done),
-               st: ([.[] | select(.done | not) | .status] as $st | first(($st[] | select(.kind == "Blocked")), ($st[] | select(.kind == "In progress")), ($st[] | select(.kind == "In review"))) // {kind: "In progress", text: ""})}]) as $its
-        | su_brief(null; [$its[] | select(.done)] | length; null;
-                   [$its[] | select(.done | not) | {name, status: ({"Blocked": "blocked", "In review": "in_review"}[.st.kind] // "in_progress"), now: .st.text}]) as $brief
-        | "**\($title)**", "",
-          $brief, "",
-          (if ($blocks | length) == 0 then "nothing new since the last share" else ($blocks | join("\n\n")) end);
     # the plain-text timeline of one change (lane.sh standup show), for humans: its PR (or ticket, or its
     # own words), not shared yet or new since the last share, the In progress line, then the entries
     # oldest first with a human label. $all: the excluded entries too, marked
@@ -553,24 +538,23 @@ STANDUP_JQ='
     def su_dlabel($today): . as $d | ((($today | su_day_epoch) - ($d | su_day_epoch)) / 86400) as $n
         | if $n == 0 then "Today · \($d | su_wday)" elif $n == 1 then "Yesterday · \($d | su_wday)" else ($d | su_wday) end;
     def su_status_label: {in_progress: "In progress", in_review: "In review", blocked: "Blocked", needs_you: "Waits for you"}[.] // .;
+    def su_going_lines: "   \(.status | su_glyph) \(.name)  \(.age_days | su_age)",
+        "     \(if (.status | IN("blocked", "needs_you")) then "blocked: " else "" end)\(if .now != "" then .now else "started" end)\(if .pr then "  #\(.pr.n)" else "" end)";
     # the plain text of the standup summary (lane.sh standup summary): the blocks of the panel screen
-    # Grouped: one heading per repository and project (groups), then, indented under it, its Still going
-    # (left out when it has none) and its days, newest first; a blank line between groups only
+    # Day first: Still going (started earlier, not finished; left out when it has none), then one block
+    # per day, newest first; under each block one heading per repository and project (su_gorder), its
+    # items under it; a blank line between blocks only
     def su_summary_text:
         . as $s
-        | (.groups // ([.still_going[], .days[].done[]] | su_gorder)) as $gs
+        | ([(if (.still_going | length) > 0 then
+                [["Still going (started earlier, not finished)"] + [.still_going | su_bygroup | .[] | "  \(.group.label)", (.items[] | su_going_lines)]]
+             else [] end)[],
+            (.days[] | select((.done | length) > 0)
+                | [.day | su_dlabel($s.today)] + [.done | su_bygroup | .[] | "  \(.group.label)", (.items[] | "   ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)")])]) as $blocks
         | "Standup since \(.since | su_wday)", "",
         (.summary // su_summary_brief), "",
-        (if ($gs | length) == 0 then "Still going (started earlier, not finished)", " nothing"
-         else ($gs | to_entries[]) | .key as $i | .value as $g
-            | [$s.still_going[] | select(su_ingroup($g))] as $go
-            | [$s.days[] | {day, done: [.done[] | select(su_ingroup($g))]} | select((.done | length) > 0)] as $ds
-            | (if $i > 0 then "" else empty end), $g.label,
-              (if ($go | length) > 0 then "  Still going (started earlier, not finished)" else empty end),
-              ($go[] | "   \(.status | su_glyph) \(.name)  \(.age_days | su_age)",
-                  "     \(if (.status | IN("blocked", "needs_you")) then "blocked: " else "" end)\(if .now != "" then .now else "started" end)\(if .pr then "  #\(.pr.n)" else "" end)"),
-              ($ds[] | "  \(.day | su_dlabel($s.today))", (.done[] | "   ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)"))
-         end),
+        (if ($blocks | length) == 0 then "Still going (started earlier, not finished)", " nothing"
+         else ($blocks | to_entries[] | (if .key > 0 then "" else empty end), .value[]) end),
         (.archive // null | select(. != null and ((.entries // 0) + (.days // 0)) > 0)
             | "", "Archive: \(.entries) update\(if .entries == 1 then "" else "s" end), \(.days) day\(if .days == 1 then "" else "s" end)\(if .through then " before \(.through | su_wday)" else "" end) (lane.sh standup archive)");
     # The archive (lane.sh standup archive; standup_archive_run): standup-archive.jsonl beside the lane
@@ -642,21 +626,65 @@ STANDUP_JQ='
                      (.done[] | "   ✓ \(.name)\(if .pr then "  #\(.pr.n)" else "" end)"),
                      (.entries[] | "   · \(.type | su_label) · \(.name): \(.text)\(if .reviewer then " (from \(.reviewer))" else "" end)\(if .excluded then " (excluded)" else "" end)")))
         end;
-    # the note to paste into Slack of the same items (lane.sh standup summary --note): Done (the day
-    # blocks), then Working (Still going, one bold status line each)
-    # Grouped as su_note: one bold heading per repository and project, its sections in italics under it
+    # su_note($title; $off; $today): the note from a list of su_copy records: each ticket once (its changes
+    # and PR links together); an empty block left out; a blank line after the title and between blocks.
+    # Day first: Still going (Working: one bold status line, then context), then one block per day of the
+    # tickets done (merged, no summary; the local day of their newest done update, else $today), newest
+    # first, then Next (work tied to no ticket and no PR). Under each bold block heading one italic
+    # heading per repository and project (su_gorder), its items under it
+    def su_note($title; $off; $today):
+        map(select(.show)) as $rs
+        | ([$rs | group_by(.key)[] | select(all(.[]; .done)) | .[0].key]) as $dk
+        | ([$rs[] | select(.key as $k | $dk | index([$k]))] | group_by(.key)
+            | map(([.[].done_at // empty] | max) as $at | (($at // "") | su_day($off)) as $d | map(. + {day: ($d // $today)})) | flatten) as $done
+        | ([$rs[] | select(.key as $k | $dk | index([$k]) | not)]) as $open
+        | def blk($h; $sec; $items):
+            [$items | su_bygroup | .[] | (.items | su_note_secs | map(select(.[0] == $sec)) | (.[0][1] // [])) as $ls
+                | .group.label as $gl | select(($ls | length) > 0) | (["_\($gl)_"] + $ls) | join("\n")] as $ps
+            | if ($ps | length) == 0 then empty else "**\($h)**\n" + ($ps | join("\n")) end;
+          ([blk("Still going"; "Working"; $open),
+            ([$done[].day] | unique | reverse | .[] as $d | blk($d | su_dlabel($today); "Done"; [$done[] | select(.day == $d)])),
+            blk("Next"; "Next"; $open)]) as $blocks
+        # the summary on top (su_brief): each ticket once, done when all its parts are, else its status as
+        # in su_note_secs (Blocked, then In progress, then In review)
+        | ([$rs | group_by(.key)[] | {name: .[0].name, done: all(.[]; .done),
+               st: ([.[] | select(.done | not) | .status] as $st | first(($st[] | select(.kind == "Blocked")), ($st[] | select(.kind == "In progress")), ($st[] | select(.kind == "In review"))) // {kind: "In progress", text: ""})}]) as $its
+        | su_brief(null; [$its[] | select(.done)] | length; null;
+                   [$its[] | select(.done | not) | {name, status: ({"Blocked": "blocked", "In review": "in_review"}[.st.kind] // "in_progress"), now: .st.text}]) as $brief
+        | "**\($title)**", "",
+          $brief, "",
+          (if ($blocks | length) == 0 then "nothing new since the last share" else ($blocks | join("\n\n")) end);
+    # the note to paste into Slack of the same items (lane.sh standup summary --note): Still going (one
+    # bold status line each), then one block per day of finished changes, newest first.
+    # Day first: one bold heading per block, under it one italic heading per repository and project
+    def su_sum_head: "- **\(.name)**\(if .pr then ": [#\(.pr.n)](\(.pr.url))" else "" end)";
+    def su_day_block($today): "**\(.day | su_dlabel($today))**\n"
+        + ([.done | su_bygroup | .[] | (["_\(.group.label)_"] + [.items[] | su_sum_head]) | join("\n")] | join("\n"));
     def su_summary_note($title):
-        def head: "- **\(.name)**\(if .pr then ": [#\(.pr.n)](\(.pr.url))" else "" end)";
         . as $s
-        | [(.groups // ([.still_going[], .days[].done[]] | su_gorder))[] as $g
-            | ([$s.days[].done[] | select(su_ingroup($g)) | head]) as $done
-            | ([$s.still_going[] | select(su_ingroup($g)) | head, "  - **\(.status | su_status_label):** \(if .now != "" then .now else "started" end)"]) as $work
-            | ([["Done", $done], ["Working", $work]] | map(select((.[1] | length) > 0))) as $secs
-            | select(($secs | length) > 0)
-            | "**\($g.label)**\n" + ([$secs[] | (["_\(.[0])_"] + .[1]) | join("\n")] | join("\n\n"))] as $blocks
+        | ([(if (.still_going | length) > 0 then
+                "**Still going**\n" + ([.still_going | su_bygroup | .[] | (["_\(.group.label)_"]
+                    + [.items[] | su_sum_head, "  - **\(.status | su_status_label):** \(if .now != "" then .now else "started" end)"]) | join("\n")] | join("\n"))
+             else empty end),
+            (.days[] | select((.done | length) > 0) | su_day_block($s.today))]) as $blocks
         | "**\($title)**", "",
           (.summary // su_summary_brief), "",
           (if ($blocks | length) == 0 then "nothing done or going since \(.since | su_wday)" else ($blocks | join("\n\n")) end);
+    # su_day_brief($d): the summary line of one day of a standup summary object: how many changes
+    # finished that day, in how many projects
+    def su_day_brief($d):
+        ([.days[] | select(.day == $d) | .done[]]) as $ds
+        | ($ds | su_gorder | length) as $np
+        | if ($ds | length) == 0 then "Nothing finished on \($d | su_wday)."
+          else "\($ds | length) change\(if ($ds | length) == 1 then "" else "s" end) finished on \($d | su_wday)\(if $np > 1 then ", in \($np) projects" else "" end)." end;
+    # su_day_note($d): the note to paste into Slack of one day (lane.sh standup copy --day, standup summary
+    # --day --note; the panel day copy): a bold title, the summary line of that day, then the day block
+    def su_day_note($d):
+        . as $s
+        | ([.days[] | select(.day == $d and (.done | length) > 0)]) as $ds
+        | "**Standup, \($d | su_wday)**", "",
+          su_day_brief($d),
+          ($ds[] | "", su_day_block($s.today));
 '
 
 # standup_utc_offset: the local UTC offset in seconds (date +%z), for the local days of su_summary
