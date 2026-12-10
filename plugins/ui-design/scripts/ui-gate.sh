@@ -9,6 +9,9 @@
 #            hub state (shots/<id>/<option>-<theme>.png) for the Review tab; from
 #            round 2 on, options kept from the last round that look different
 #            are visual-change warnings (a pixel diff in Chrome)
+#            --checks a,b: turn on opt-in warnings (forced-colors focus-obscured
+#            tokens perf, or all); --tokens FILE: design tokens as JSON
+#            ({"color": [...], "radius": [...], "space": [...]}) for the tokens check
 #
 # One headless Chrome load with ?audit=all: the page itself loops both themes
 # and every language, runs its whole audit in each, and writes the result as
@@ -31,10 +34,10 @@ source "$HERE/src/chrome.sh"
 # shellcheck source=plugins/ui-design/scripts/src/meta.sh
 source "$HERE/src/meta.sh"
 
-usage() { sed -n '4,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '4,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 die() { echo "GATE ERROR: $*" >&2; exit 2; }
 
-id=""; file=""; url=""; port=""; shots=0; limit="${UI_GATE_TIMEOUT:-120}"
+id=""; file=""; url=""; port=""; shots=0; checks=""; tokens=""; limit="${UI_GATE_TIMEOUT:-120}"
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --file) file="${2:-}"; shift ;;
@@ -42,6 +45,8 @@ while [[ $# -gt 0 ]]; do
         --port) port="${2:-}"; shift ;;
         --timeout) limit="${2:-}"; shift ;;
         --shots) shots=1 ;;
+        --checks) checks="${2:-}"; shift ;;
+        --tokens) tokens="${2:-}"; shift ;;
         -h|--help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
         *) id="$1" ;;
@@ -56,6 +61,20 @@ chrome="$(ui_design_find_chrome)" || exit 2
 
 # uri <text> -- percent-encoded for a query value.
 uri() { jq -rn --arg v "$1" '$v | @uri'; }
+
+# Opt-in checks (N17-N20) and design tokens: passed to the page as query values.
+extra_q=""
+if [[ -n "$checks" ]]; then
+    for c in ${checks//,/ }; do
+        case "$c" in forced-colors|focus-obscured|tokens|perf|all) ;;
+            *) die "unknown check '$c' for --checks; known: forced-colors focus-obscured tokens perf all" ;; esac
+    done
+    extra_q="&checks=$(uri "$checks")"
+fi
+if [[ -n "$tokens" ]]; then
+    tj="$(jq -ce 'select(type == "object")' "$tokens" 2>/dev/null)" || die "--tokens $tokens is not a JSON object"
+    extra_q="$extra_q&tokens=$(uri "$tj")"
+fi
 
 if [[ -n "$file" ]]; then
     [[ -f "$file" ]] || die "no file $file"
@@ -97,7 +116,7 @@ dump() {
     local rc
     # always reduced motion (N5); ui_design_chrome adds $UI_GATE_CHROME_FLAGS
     ui_design_chrome "$chrome" "$limit" "$2" "$work/chrome.err" \
-        --dump-dom "--virtual-time-budget=$budget" --force-prefers-reduced-motion "$(load "$1")"; rc=$?
+        --dump-dom "--virtual-time-budget=$budget" --force-prefers-reduced-motion "$(load "$1$extra_q")"; rc=$?
     [[ $rc -eq 124 ]] && die "Chrome timed out after ${limit}s on $target"
     if [[ ! -s "$2" ]]; then
         tail -5 "$work/chrome.err" >&2

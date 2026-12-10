@@ -379,6 +379,10 @@ const RULES = {
   'canvas-fit': ['Layout & motion', ''],
   'testid-duplicate': ['Testability', ''],
   'testid-name': ['Testability', ''],
+  'forced-colors': ['Contrast (WCAG)', '1.4.11'],
+  'focus-obscured': ['Keyboard & focus', '2.4.11'],
+  'tokens': ['Design system', ''],
+  'perf': ['Design system', ''],
   'testid-changed': ['Testability', ''],
   'lang': ['Semantics', '3.1.1'],
   'label-in-name': ['Semantics', '2.5.3'],
@@ -388,7 +392,7 @@ const RULES = {
   'heading-structure': ['Semantics', '1.3.1'],
   'color-only': ['Contrast (WCAG)', '1.4.1'],
 };
-const CATEGORIES = ['Contrast (WCAG)', 'Semantics', 'Keyboard & focus', 'Layout & motion', 'Testability', 'i18n coverage', 'axe-core'];
+const CATEGORIES = ['Contrast (WCAG)', 'Semantics', 'Keyboard & focus', 'Layout & motion', 'Testability', 'i18n coverage', 'Design system', 'axe-core'];
 function ruleCategory(rule) { return rule.startsWith('axe:') ? 'axe-core' : (RULES[rule] || ['Semantics'])[0]; }
 // mk(option, rule, selector, message[, {wcag, severity}]) -- one issue object
 function mk(option, rule, selector, message, extra) {
@@ -612,6 +616,116 @@ function panelChecks(p, opt) {
   }
   return issues;
 }
+// Opt-in checks (N17-N20): warnings only, off unless asked for, by
+// ?checks=a,b (ui-gate.sh --checks), data-checks="a b" on <html> (the whole
+// page) or on the preview or any element in it (that option), or "all".
+// Design tokens: ?tokens=<JSON> (ui-gate.sh --tokens) or a
+// <script type="application/json" id="design-tokens"> block; tokens turn the
+// tokens check on.
+const OPT_IN = ['forced-colors', 'focus-obscured', 'tokens', 'perf'];
+const _words = s => (s || '').split(/[\s,]+/).filter(Boolean);
+const PAGE_CHECKS = new Set([..._words(_qp.get('checks')), ..._words(document.documentElement.dataset.checks)]);
+let TOKENS = null;
+try { TOKENS = JSON.parse(_qp.get('tokens') || document.getElementById('design-tokens')?.textContent || 'null'); } catch (e) { TOKENS = null; }
+function checksFor(pv) {
+  const on = new Set(PAGE_CHECKS);
+  for (const el of [pv, ...pv.querySelectorAll('[data-checks]')]) _words(el.dataset.checks).forEach(c => on.add(c));
+  if (on.has('all')) OPT_IN.forEach(c => on.add(c));
+  if (TOKENS && typeof TOKENS === 'object') on.add('tokens');
+  return on;
+}
+let _cls = 0;   // N20 layout shift, summed since load
+try { new PerformanceObserver(l => { for (const e of l.getEntries()) if (!e.hadRecentInput) _cls += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch (e) { /* not supported */ }
+const _hasBorder = cs => ['Top', 'Right', 'Bottom', 'Left'].some(s => cs['border' + s + 'Style'] !== 'none' && parseFloat(cs['border' + s + 'Width']) > 0);
+const _ckey = c => `${Math.round(c.r)},${Math.round(c.g)},${Math.round(c.b)},${c.a}`;
+function optInChecks(p, opt) {
+  const issues = [], pv = p.querySelector('.preview');
+  if (!pv) return issues;
+  const on = checksFor(pv);
+  const warn = (rule, el, msg, wcag) => issues.push(mk(opt, rule, el ? _sel(el, pv) : 'preview', msg, { severity: 'warn', ...(wcag ? { wcag } : {}) }));
+  const controls = [...pv.querySelectorAll('button, a[href], input:not([type="hidden"]), select, textarea, [role="button"], [role="tab"], [role="checkbox"], [role="switch"], [role="radio"]')].filter(_vis);
+  // N17 forced colors (1.4.11): a control whose edge is only its background
+  // loses its shape when Windows High Contrast removes backgrounds
+  if (on.has('forced-colors')) for (const el of controls) {
+    const cs = getComputedStyle(el), own = parseColor(cs.backgroundColor), outer = _effBg(el.parentElement || el);
+    if (_hasBorder(cs) || (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0)) continue;
+    if (!own || own.a === 0 || !outer || _ckey(own) === _ckey(outer)) continue;
+    warn('forced-colors', el, 'its edge is only its background color: in forced colors (Windows High Contrast) the background goes and the control loses its shape; add a border (1px solid transparent shows only there)', '1.4.11');
+  }
+  // N18 focus not obscured (2.4.11): focused, the control is not entirely
+  // under a fixed or sticky box (a toast, a sticky header) painted above it
+  if (on.has('focus-obscured')) {
+    const boxes = [...pv.querySelectorAll('*')].filter(e => ['fixed', 'sticky'].includes(getComputedStyle(e).position) && _vis(e));
+    if (boxes.length) {
+      const scrolled = [...pv.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight || e.scrollWidth > e.clientWidth).map(e => [e, e.scrollTop, e.scrollLeft]);
+      const z = e => { const v = parseInt(getComputedStyle(e).zIndex, 10); return Number.isNaN(v) ? 0 : v; };
+      for (const el of controls) {
+        try { el.focus({ preventScroll: false }); } catch (e) { continue; }
+        const r = el.getBoundingClientRect();
+        const cover = boxes.find(b => {
+          if (b.contains(el)) return false;
+          const q = b.getBoundingClientRect();
+          if (!(q.left <= r.left + 0.5 && q.right >= r.right - 0.5 && q.top <= r.top + 0.5 && q.bottom >= r.bottom - 0.5)) return false;
+          return z(b) > z(el) || (z(b) === z(el) && (el.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+        });
+        el.blur();
+        if (cover) warn('focus-obscured', el, `focused, "${_label(el)}" is entirely under a ${getComputedStyle(cover).position} box ("${_label(cover)}"): keep focused controls in view (scroll-padding, or move the box)`, '2.4.11');
+      }
+      scrolled.forEach(([e, t, l]) => { e.scrollTop = t; e.scrollLeft = l; });
+    }
+  }
+  // N19 design tokens: colors, radii and spacing the mock sets that are not
+  // tokens of the repository (the page's own theme colors count as tokens)
+  if (on.has('tokens') && TOKENS && typeof TOKENS === 'object') {
+    const probe = document.createElement('span');
+    probe.style.display = 'none'; document.body.appendChild(probe);
+    const asColor = v => { probe.style.color = ''; probe.style.color = String(v); return probe.style.color ? getComputedStyle(probe).color : null; };
+    const list = (...ks) => ks.flatMap(k => Array.isArray(TOKENS[k]) ? TOKENS[k] : []);
+    const colors = new Set(list('color', 'colors').map(asColor).filter(Boolean));
+    const rootCs = getComputedStyle(document.documentElement);
+    for (const prop of rootCs) if (prop.startsWith('--')) { const c = asColor(rootCs.getPropertyValue(prop).trim()); if (c) colors.add(c); }
+    const radii = new Set(list('radius', 'radii').map(String)), space = new Set(list('space', 'spacing').map(String));
+    probe.remove();
+    const seen = new Set();
+    const off = (kind, val, el) => { const k = kind + ' ' + val; if (seen.has(k) || seen.size >= 8) return; seen.add(k); warn('tokens', el, `${kind} ${val} is not a design token`); };
+    const okColor = c => c === 'rgba(0, 0, 0, 0)' || c === 'transparent' || colors.has(c);
+    for (const el of pv.querySelectorAll('*')) {
+      if (NOT_CONTENT.has(el.tagName) || !_vis(el)) continue;
+      const cs = getComputedStyle(el);
+      if (list('color', 'colors').length) {
+        if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !okColor(cs.color)) off('color', cs.color, el);
+        if (!okColor(cs.backgroundColor)) off('background-color', cs.backgroundColor, el);
+        if (_hasBorder(cs) && !okColor(cs.borderTopColor)) off('border-color', cs.borderTopColor, el);
+      }
+      if (radii.size) for (const c of ['TopLeft', 'TopRight', 'BottomRight', 'BottomLeft']) {
+        const v = cs['border' + c + 'Radius'];
+        if (v && v !== '0px' && !radii.has(v)) off('border-radius', v, el);
+      }
+      if (space.size && !/^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(el.tagName)) {
+        for (const v of [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft, cs.rowGap, cs.columnGap])
+          if (v && v !== '0px' && v !== 'normal' && !space.has(v)) off('spacing', v, el);
+      }
+    }
+  }
+  // N20 performance budget: a heavy mock makes the comparison slow
+  if (on.has('perf')) {
+    const n = pv.querySelectorAll('*').length;
+    if (n > 1500) warn('perf', null, `the mock has ${n} elements (budget 1500): a heavy DOM slows the page down`);
+    let bytes = 0;
+    for (const img of pv.querySelectorAll('img[src^="data:"], source[srcset^="data:"]')) bytes += (img.getAttribute('src') || img.getAttribute('srcset') || '').length;
+    if (bytes > 500000) warn('perf', null, `${Math.round(bytes / 1024)} KB of inline images (budget 500 KB): link smaller images or use CSS`);
+  }
+  return issues;
+}
+// N20, page-wide: total page size and layout shift (only when perf is on for the page)
+function pagePerfIssues() {
+  const on = new Set(PAGE_CHECKS);
+  if (!on.has('perf') && !on.has('all')) return [];
+  const out = [], bytes = document.documentElement.outerHTML.length;
+  if (bytes > 2000000) out.push(mk(null, 'perf', 'page', `the page is ${Math.round(bytes / 1024)} KB (budget 2 MB)`, { severity: 'warn' }));
+  if (_cls > 0.1) out.push(mk(null, 'perf', 'page', `layout shift ${_cls.toFixed(2)} since load (budget 0.1): content moves while the human compares`, { severity: 'warn' }));
+  return out;
+}
 // N13 / N14: what breaks only with longer strings (pseudo-locale) or right to
 // left. Measures every option before and after apply(), then undo()es it.
 function _layoutState() {
@@ -681,6 +795,7 @@ async function axeSweep() {
         `${Math.round(t.r.width)}×${Math.round(t.r.height)}px < 24×24, and its 24 px circle overlaps a neighbor (enlarge it or space it out)`));
     }
     issues.push(...panelChecks(p, opt));
+    issues.push(...optInChecks(p, opt));
     if (axe) {
       try {
         // N8: WCAG 2.0-2.2 A/AA tags; best-practice (landmarks, headings) only for
@@ -829,6 +944,7 @@ async function collectIssues() {
   for (const el of document.querySelectorAll('.option .preview [lang]'))
     if (!/^[a-zA-Z]{2,3}(-[a-zA-Z0-9]{1,8})*$/.test(el.getAttribute('lang')))
       issues.push(mk(el.closest('.option').dataset.option, 'lang', elPath(el, el.closest('.preview')), `lang="${el.getAttribute('lang')}" is not a language tag (e.g. "pt", "en-GB")`, { wcag: '3.1.2' }));
+  issues.push(...pagePerfIssues());
   issues.push(...await axeSweep());
   return issues;
 }
