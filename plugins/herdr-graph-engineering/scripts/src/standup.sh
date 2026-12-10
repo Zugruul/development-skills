@@ -72,7 +72,15 @@ STANDUP_JQ='
         | ([($st.entries // [])[].id] + [($st.archived.top // 0)] | max // 0) as $top
         | $st + {entries: (($st.entries // []) + [$es | to_entries[] | {id: ($top + .key + 1), at: $now} + .value])});
     # su_short: an engine-written text as one short human line: no brief pointer, no absolute path (a
-    # GitHub pull request URL becomes "PR #N"), its first line and first sentence, at most 100 characters
+    # GitHub pull request URL becomes "PR #N"), its first line and first sentence. Never cut in the middle:
+    # a text over 100 characters ends at its last clause boundary (";" or " - ") that keeps it at 100 or
+    # fewer, else it stays whole.
+    def su_clause:
+        if length <= 100 then .
+        else . as $t
+            | ([match("; | - "; "g") | .offset | select(. > 0 and . <= 100)] | max) as $at
+            | if $at == null then $t else $t[0:$at] | sub("[ ,;]+$"; "") end
+        end;
     def su_short:
         (. // "") | tostring
         | gsub("Full brief[^\n]*"; ""; "i")
@@ -81,7 +89,7 @@ STANDUP_JQ='
         | gsub("(?<b>^|[ (\"`=])~?/[^ )\"`]+"; "\(.b)")
         | ((capture("^(?<x>.*?[.!?])( [A-Z]|$)") | .x) // .)
         | gsub("[ ]+"; " ") | sub("^ "; "") | sub(" $"; "")
-        | if length > 100 then (.[0:100] | sub(" [^ ]*$"; "")) + "…" else . end;
+        | su_clause;
     # su_unquote: a pasted ask without its "User DATE:" prefix and the quotes around it
     def su_unquote: sub("^\\s*[Uu]ser,? [0-9]{4}-[0-9]{2}-[0-9]{2}[):,]*\\s*"; "")
         | sub("^[\"\u0027\u201c\u2018]+"; "")

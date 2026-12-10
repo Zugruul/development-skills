@@ -61,6 +61,15 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.121.1 — 2026-12-10
+
+- fix(herdr-graph-engineering): never cut standup text in the middle; wrap long standup lines (#918) (`f386a0b1`)
+
+### v0.121.0 — 2026-12-10
+
+- feat(herdr-graph-engineering): regenerate the standup since the start (#914) (`7279b4c9`)
+- fix(herdr-graph-engineering): rewrite the standup archive tick check without $? after a condition (SC2319) (#917) (`f3e0102d`)
+
 ### v0.120.6 — 2026-12-10
 
 - fix(herdr-graph-engineering): PR facts with no pull request read 'no pull request yet', not '#null null' (#916) (`8656c496`)

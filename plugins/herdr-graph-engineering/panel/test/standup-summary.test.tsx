@@ -94,21 +94,27 @@ test('layout A at 60 columns, under its repository: Still going with its age and
     '  Still going  (started earlier, not finished)',
     row('   ◐ Standup summary tab in the panel', 'today'),
     '     planning the layout; you pick it on the hub',
-    row('   ◐ Opencode profiles with environment credentials …', '2 days'),
+    row('   ◐ Opencode profiles with environment credentials', '2 days'),
+    '     or any provider',
     row('     in review: waiting on CI or human review', '#900'),
     row('   ■ Data rules phase 7', '3 days'),
-    '     blocked: waits for your choice on the vendor list',
   ]);
-  assert.deepEqual(text.slice(8), ['  Today · Wed Dec 9', row('   ✓ Standup timeline, the standup tab and the standup…', '#899'),
-    '  Yesterday · Tue Dec 8', row('   ✓ No test process or event outlives or escapes its …', '#894')]);
+  // a long name is never cut: it wraps under the text, the PR stays at the right of its first line
+  assert.deepEqual(text.slice(8), ['     blocked: waits for your choice on the vendor list', '  Today · Wed Dec 9', row('   ✓ Standup timeline, the standup tab and the standup', '#899'), '     skill',
+    '  Yesterday · Tue Dec 8', row('   ✓ No test process or event outlives or escapes its', '#894'), '     test']);
+  assert.doesNotMatch(text.join('\n'), /…/, 'no name or text is cut with …');
+  const screen = standupScreen(SUMMARY, 60, -1);
+  assert.deepEqual([screen.itemLines, screen.itemLast], [[2, 4, 7, 10, 13], [3, 6, 8, 11, 14]], 'each item from its first to its last wrapped line');
   for (const l of text) assert.ok(l.length <= 60, `fits 60 columns: ${l}`);
   assert.equal(lineText(standupFooterLine(60)), '✓ done  ◐ ongoing  ■ blocked   [? keys] [c copy for Slack]');
 });
 
-test('layout A at 40 and 30 columns: names cut with …, under 40 the age and the PR go first', () => {
+test('layout A at 40 and 30 columns: names wrap, never cut; under 40 the age and the PR go first', () => {
   const at40 = standupScreen(SUMMARY, 40, -1).lines.map(lineText);
   for (const l of at40) assert.ok(l.length <= 40, `fits 40: ${l}`);
-  assert.match(at40[5] ?? '', /#900$/);
+  assert.deepEqual(at40.slice(6, 11), [row('   ◐ Opencode profiles with', '2 days', 40), '     environment credentials or', '     any provider',
+    row('     in review: waiting on CI or', '#900', 40), '     human review'], 'the whole name, wrapped under the text; the PR on the first line of its text');
+  assert.doesNotMatch(at40.join('\n'), /…/);
   const at30 = standupScreen(SUMMARY, 30, -1).lines.map(lineText);
   for (const l of at30) assert.ok(l.length <= 30, `fits 30: ${l}`);
   assert.doesNotMatch(at30.join('\n'), /#900|2 days/, 'no age and no PR under 40 columns');
