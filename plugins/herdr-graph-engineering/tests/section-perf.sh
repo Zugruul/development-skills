@@ -145,6 +145,22 @@ pyq; pg engine tick --repo "$P_REPO" >/dev/null 2>&1
 n="$(pyqn)"
 check "a tick of 3 unchanged lanes starts at most 20 yq (one per read: 93)" "few" "$([ "$n" -le 20 ] && echo few || echo "$n yq")"
 
+echo "== perf: a tick tests that lane files exist without ls =="
+# ls "$d"/closed/*.yaml read the metadata of every closed lane file (332 on a slow network drive,
+# about 3 % of a tick); the glob alone (compgen -G) answers whether one exists
+P_LD="$(git -C "$P_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+mkdir -p "$P_LD/closed"
+for l in c1 c2 c3; do sed "s/^lane: .*/lane: $l/; s/^state: .*/state: closed/" "$P_LD/a.yaml" >"$P_LD/closed/$l.yaml"; done
+printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/ls.log"\nexec "%s" "$@"\n' "$P_TMP" "$(command -v ls)" >"$P_TMP/shim/ls"
+chmod +x "$P_TMP/shim/ls"
+: >"$P_TMP/ls.log"
+pg engine tick --repo "$P_REPO" >/dev/null 2>&1
+check_eq "a tick runs no ls on the lane files" "0" "$(grep -cE '\.yaml( |$)|status\.json( |$)' "$P_TMP/ls.log")"
+check_eq "and the tick scripts hold no ls existence test" "" \
+    "$(grep -nE '(^|[^-])\bls "\$[A-Za-z_]+"[^|]*>/dev/null' "$PLUGIN/scripts/engine.sh" "$PLUGIN/scripts/src/view.sh" | cut -c1-200)"
+rm -f "$P_TMP/shim/ls"
+rm -rf "${P_LD:?}/closed"
+
 echo "== perf: notify.sh reconcile runs no tick after drift.sh's last read =="
 # each tick builds the view, which lists the agents once (herdr agent list); so do drift.sh and the events
 : >"$P_TMP/calls.log"
