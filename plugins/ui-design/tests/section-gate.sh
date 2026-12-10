@@ -138,6 +138,27 @@ check "it loads the page the hub serves" "http://127.0.0.1:4799/decision/d1?audi
 out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" nope 2>&1)"; rc=$?
 check_rc "an id the hub does not have: exit 2" 2 "$rc"
 check "and says so" "no page for 'nope'" "$out"
+# N21: --shots renders each option in both themes into the hub state
+dom "$_gtmp/opts.html" '{"done":true,"template":"'"$_tplv"'","axe":"ran","options":["A","B"],"runs":[{"theme":"light","lang":"en","issues":[]}]}'
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/opts.html" bash "$GATE" d1 --shots 2>&1)"; rc=$?
+check_rc "a passing gate with --shots exits 0" 0 "$rc"
+for _s in A-light A-dark B-light B-dark; do
+    r=MISSING; [[ -s "$UI_HUB_STATE/shots/d1/$_s.png" ]] && r=WRITTEN
+    check "--shots writes $_s.png in the hub state" WRITTEN "$r"
+done
+args="$(cat "$STUB_CHROME_DIR/args")"
+check "a screenshot run takes a screenshot" "--screenshot=" "$args"
+check "of one option" "tab=B" "$args"
+check "in shot mode" "shot=1" "$args"
+check "in the dark theme too" "theme=dark" "$args"
+check "--shots says where the screenshots are" "shots/d1" "$out"
+rm -rf "$UI_HUB_STATE/shots"
+out="$(STUB_CHROME_DOM="$_gtmp/bad.html" bash "$GATE" d1 --shots 2>&1)"; rc=$?
+r=NONE; [[ -d "$UI_HUB_STATE/shots/d1" ]] && r=WRITTEN
+check "a failing gate takes no screenshots" NONE "$r"
+out="$(STUB_CHROME_DOM="$_gtmp/opts.html" bash "$GATE" --file "$_gtmp/page.html" --shots 2>&1)"; rc=$?
+check_rc "--shots needs a card id" 2 "$rc"
 kill "$_gpid" 2>/dev/null; wait "$_gpid" 2>/dev/null
 
 # --- WSL: chrome.exe gets Windows paths ----------------------------------------

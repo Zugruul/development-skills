@@ -152,3 +152,13 @@ check "template: axe runs the WCAG 2.2 tags (N8)" "wcag22aa" "$tpl"
 check "template: best-practice rules only for page mocks (N8)" "best-practice" "$tpl"
 check "ui-options: declares the real canvas (N6)" 'data-canvas="466x466 round"' "$uo"
 check "ui-options: page-level mocks are marked (N8)" 'data-scope="page"' "$uo"
+
+# Phase 6: new checks, batch 2 and parity screenshots (N10-N16, N21).
+for rule in label-in-name non-text-contrast pseudo-overflow rtl-overflow heading-structure color-only; do
+    check "template: rule $rule" "'$rule'" "$tpl"
+done
+check "template: a pseudo-locale (N13)" "qps" "$tpl"
+check "template: a text direction toggle (N14)" 'id="dir-toggle"' "$tpl"
+check "template: a color-vision view switch (N16)" 'id="cvd-protan"' "$tpl"
+check "template: screenshots on the Review tab (N21)" "/shots/" "$tpl"
+check "ui-options: per-option screenshots with the gate" "--shots" "$uo"
