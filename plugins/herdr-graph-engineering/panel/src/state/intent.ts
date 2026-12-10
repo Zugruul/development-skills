@@ -95,6 +95,8 @@ export type Intent =
   | {readonly type: 'screen'; readonly screen: 'control' | 'standup' | 'toggle'}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'}
+  /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */
+  | {readonly type: 'standupArchive'}
   /** A click on item `index` of the standup screen: it selects it; a click on the selected one opens its lane. */
   | {readonly type: 'standupItem'; readonly index: number}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
