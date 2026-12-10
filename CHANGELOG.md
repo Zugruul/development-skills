@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.124.0 — 2026-12-10
+
+- feat(herdr-graph-engineering): the standup shows one heading per repository, its items ordered by project (#932) (`c9146223`)
+
 ### v0.123.7 — 2026-12-10
 
 - fix(herdr-graph-engineering): an engine command by the path of a lane checkout's copy runs the installed copy (#931) (`e3719490`)
