@@ -293,12 +293,12 @@ STANDUP_JQ='
     # no "new lane ...:" instruction before the work, no "Hotfix (user ...):" label
     def su_idea_name: (. // "") | tostring
         | sub("^\\s*[Uu]ser,? [0-9]{4}-[0-9]{2}-[0-9]{2}[):,]*\\s*"; "")
-        | sub("^[\"\u0027“‘]+"; "")
+        | sub("^[\"\u0027\u201c\u2018]+"; "")
         | sub("^(new lane|lane)( (investigate|plan|fix|fast|hotfix)( only)?)?: *"; ""; "i")
         | sub("^(investigate|plan) only: *"; ""; "i")
         | sub("^(hotfix|fix)? *\\([^)]*\\): *"; ""; "i")
-        | gsub("(?<p>[.!?])[\"\u0027”’]+"; "\(.p)")
-        | su_short | sub("[\"\u0027”’]+$"; "") | sub("[.]$"; "")
+        | gsub("(?<p>[.!?])[\"\u0027\u201d\u2019]+"; "\(.p)")
+        | su_short | sub("[\"\u0027\u201d\u2019]+$"; "") | sub("[.]$"; "")
         | (.[0:1] | ascii_upcase) + .[1:];
     def su_name($ticket): (. // "") | tostring
         | sub("^[a-z]+(\\([^)]*\\))?!?: *"; "")
