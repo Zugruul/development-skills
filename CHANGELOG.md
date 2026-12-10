@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.117.2 — 2026-12-09
+
+- fix(herdr-graph-engineering): feeder ensure finds a running feeder when COLUMNS is set, no restart loop (#905) (`2ea3f516`)
+
 ### v0.117.1 — 2026-12-09
 
 - fix(herdr-graph-engineering): lane-agent mark on restored and reopened agents, never on engine processes (#903) (`40f3cf30`)
