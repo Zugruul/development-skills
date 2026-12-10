@@ -44,7 +44,11 @@ check_eq "feat(scope): x gives X" "Standup timeline, the standup tab" "$(nm "fea
 check_eq "fix!: y gives Y" "Y is fixed" "$(nm "fix!: y is fixed")"
 check_eq "no prefix: the words, first letter upper case" "Plain words" "$(nm "plain words")"
 check_eq "a ticket key is left out" "Pay faster" "$(jq -rn "$STANDUP_JQ"' "feat: PAY-12 pay faster" | su_name("PAY-12")')"
-check_eq "a long title ends with …" "true" "$(nm "feat: $(printf 'word %.0s' $(seq 1 40))" | jq -R 'endswith("…") and length <= 101')"
+check_eq "a long title with no clause boundary stays whole, no …" "true" "$(nm "feat: $(printf 'word %.0s' $(seq 1 40))" | jq -R 'endswith("…") | not' )"
+check_eq "a long title with no clause boundary keeps every word" "40" "$(nm "feat: $(printf 'word %.0s' $(seq 1 40))" | wc -w | tr -d ' ')"
+SS_LONG="adjust standup language to be concise, coherent and good for standups; keep the PR column aligned; wrap long lines under the text"
+check_eq "a long text ends at its last clause boundary within 100 characters" "Adjust standup language to be concise, coherent and good for standups; keep the PR column aligned" "$(nm "$SS_LONG")"
+check_eq "a long text before a dash ends at the dash" "Complete the system health monitor (monitors-extended) with the GPU, swap, disk and temperatures" "$(nm "complete the system health monitor (monitors-extended) with the GPU, swap, disk and temperatures - alias monitor-system-health for the old name")"
 
 echo "== standup summary: done, still going, names, own PRs =="
 P1='https://github.com/o/r/pull/1'
