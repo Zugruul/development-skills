@@ -170,3 +170,12 @@ check "design-registry: a check verb (D13)" "check)" "$reg"
 check "chrome.sh: a pixel diff in Chrome (N22)" "ui_design_pixel_diff()" "$(cat "$PLUGIN/scripts/src/chrome.sh")"
 check "ui-options: the registry check is documented" "design-registry.sh\" check" "$uo"
 check "ui-options: the visual-change warning is documented" "visual-change" "$uo"
+
+# Phase 8: P3 checks, opt-in and warn-only (N17-N20).
+for rule in forced-colors focus-obscured tokens perf; do
+    check "template: opt-in rule $rule" "'$rule'" "$tpl"
+done
+check "template: the page opts in with data-checks" "data-checks" "$tpl"
+check "ui-options: the opt-in checks are documented" 'data-checks="' "$uo"
+check "ui-options: the gate flag is documented" "--checks" "$uo"
+check "ui-options: design tokens are documented" "--tokens" "$uo"

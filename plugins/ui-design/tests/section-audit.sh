@@ -55,8 +55,11 @@ else
     for _adir in "$FIX"/audit/*/; do
         _adir="${_adir%/}"; _apage="$(basename "$_adir")"
         audit_page "$_atmp/$_apage.html" "$_adir"
+        _aargs=()   # a folder may opt in to checks (gate.args) or bring design tokens (tokens.json)
+        [[ -f "$_adir/gate.args" ]] && read -ra _aargs <"$_adir/gate.args"
+        [[ -f "$_adir/tokens.json" ]] && _aargs+=(--tokens "$_adir/tokens.json")
         _aout="$(UI_GATE_CHROME_FLAGS="$_audit_flags" UI_GATE_TIMEOUT="${UI_GATE_TIMEOUT:-120}" \
-            bash "$PLUGIN/scripts/ui-gate.sh" --file "$_atmp/$_apage.html" 2>"$_atmp/$_apage.err")"; _arc=$?
+            bash "$PLUGIN/scripts/ui-gate.sh" --file "$_atmp/$_apage.html" ${_aargs[@]+"${_aargs[@]}"} 2>"$_atmp/$_apage.err")"; _arc=$?
         if [[ $_arc -eq 2 ]]; then
             echo "SKIP audit page $_apage: Chrome could not run ($(tail -1 "$_atmp/$_apage.err"))"
             continue

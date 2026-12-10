@@ -178,6 +178,27 @@ out="$(STUB_CHROME_DOM="$_gtmp/opts.html" STUB_CHROME_DOM_diff="$_gtmp/diff.html
 check_absent "unchanged options give no visual-change warning" "visual-change" "$out"
 kill "$_gpid" 2>/dev/null; wait "$_gpid" 2>/dev/null
 
+# Phase 8: opt-in checks (--checks) and design tokens (--tokens), off by default
+: >"$STUB_CHROME_DIR/args"
+STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" >/dev/null 2>&1
+check_absent "the opt-in checks are off by default" "checks=" "$(cat "$STUB_CHROME_DIR/args")"
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" --checks forced-colors,perf 2>&1)"; rc=$?
+check_rc "--checks with known names runs" 0 "$rc"
+check "--checks turns them on in the page" "checks=forced-colors%2Cperf" "$(cat "$STUB_CHROME_DIR/args")"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" --checks bogus 2>&1)"; rc=$?
+check_rc "--checks with an unknown name exits 2" 2 "$rc"
+check "--checks with an unknown name lists the known ones" "forced-colors focus-obscured tokens perf all" "$out"
+printf '{"color": ["#0b5cd5"], "radius": ["6px"]}\n' >"$_gtmp/tokens.json"
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" --tokens "$_gtmp/tokens.json" 2>&1)"; rc=$?
+check_rc "--tokens with a JSON file runs" 0 "$rc"
+check "--tokens passes the tokens to the page" "tokens=%7B%22color%22" "$(cat "$STUB_CHROME_DIR/args")"
+printf '{not json\n' >"$_gtmp/bad-tokens.json"
+out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" --tokens "$_gtmp/bad-tokens.json" 2>&1)"; rc=$?
+check_rc "--tokens with a file that is not JSON exits 2" 2 "$rc"
+check "and says so" "not a JSON object" "$out"
+
 # --- WSL: chrome.exe gets Windows paths ----------------------------------------
 cp "$STUB" "$_gtmp/bin/chrome.exe"
 : >"$STUB_CHROME_DIR/args"
