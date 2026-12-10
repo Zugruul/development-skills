@@ -53,3 +53,10 @@ ui_design_repo_root() {
     fi
     pwd -P
 }
+
+# ui_design_hub_state -- the hub's state folder: $UI_HUB_STATE, else
+# <PRIMARY repo root>/.claude/ui-hub (#463: one hub for every worktree).
+ui_design_hub_state() {
+    if [[ -n "${UI_HUB_STATE:-}" ]]; then printf '%s\n' "$UI_HUB_STATE"
+    else printf '%s/.claude/ui-hub\n' "$(ui_design_repo_root)"; fi
+}

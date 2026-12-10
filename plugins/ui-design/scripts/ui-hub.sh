@@ -34,13 +34,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=plugins/ui-design/scripts/src/repo-root.sh
 source "$HERE/src/repo-root.sh"
 
-if [[ -n "${UI_HUB_STATE:-}" ]]; then
-    S="$UI_HUB_STATE"
-else
-    # #463: the PRIMARY repo root, so a hub asked from a linked worktree is the
-    # same hub the main checkout and every other worktree see.
-    S="$(ui_design_repo_root)/.claude/ui-hub"
-fi
+# #463: the PRIMARY repo root, so a hub asked from a linked worktree is the
+# same hub the main checkout and every other worktree see.
+S="$(ui_design_hub_state)"
 INBOX="$S/inbox"; OUTBOX="$S/outbox"; ARCHIVE="$S/archive"; HTML="$S/html"
 PIDFILE="$S/pid"; PORTFILE="$S/port"
 DEFAULT_PORT="${UI_HUB_PORT:-4747}"

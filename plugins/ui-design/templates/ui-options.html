@@ -136,6 +136,7 @@
   .score-panel .note { color: var(--muted); margin-top: .4rem; font-size: .75rem; }
   #a11y-report { position: fixed; inset: auto 0 0 0; z-index: 200; background: #b3261e; color: #fff;
                  font: 13px/1.4 system-ui, sans-serif; }
+  #a11y-report.warn-only { background: #7a4a00; }
   #a11y-toggle { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 0;
                  color: #fff; font: 600 13px/1.4 system-ui, sans-serif; padding: .45rem 1rem; cursor: pointer; }
   #a11y-body { max-height: 40vh; overflow: auto; padding: 0 1rem .6rem; }
@@ -261,7 +262,8 @@ if (LANGS.length > 1) {
 }
 
 // ---- automated a11y + contrast audit --------------------------------------
-// Lints every mockup inside .preview on load and on every theme toggle:
+// Lints every mockup inside .preview on load, on every theme toggle and on
+// every language switch:
 //  • contrast: all text + input placeholders vs the composited effective
 //    background (WCAG 4.5:1, or 3:1 for large/bold text). Gradient/image
 //    backgrounds are unverifiable per-pixel — declare data-bg="#rrggbb"
@@ -271,8 +273,41 @@ if (LANGS.length > 1) {
 //    count); <img> needs alt; buttons/links need text or aria-label; anything
 //    styled clickable (cursor:pointer) must be a real interactive element or
 //    carry role + tabindex.
-// Failures show a fixed red banner and land in window.__a11yIssues. A page
-// whose banner shows (in either theme) must NOT be served to the human.
+// Each issue is an object {option, rule, wcag, selector, message, severity};
+// the red bar, the Score panels and ui-gate.sh all read the same objects.
+// Failures show a fixed red banner and land in window.__a11yIssues (text) and
+// window.__a11yIssueObjects. A page whose banner shows (in either theme) must
+// NOT be served to the human. ?audit=all (ui-gate.sh) loops both themes and
+// every language in one load and writes the result into #audit-result.
+const UI_OPTIONS_TEMPLATE_VERSION = 2;
+const AUDIT_ALL = _qp.get('audit') === 'all';
+// rule id -> [score category, WCAG reference]
+const RULES = {
+  'contrast': ['Contrast (WCAG)', '1.4.3'],
+  'contrast-unverifiable': ['Contrast (WCAG)', '1.4.3'],
+  'img-alt': ['Semantics', '1.1.1'],
+  'control-name': ['Semantics', '4.1.2'],
+  'interactive-name': ['Semantics', '4.1.2'],
+  'clickable-not-focusable': ['Semantics', '2.1.1'],
+  'testid-missing': ['Testability', ''],
+  'target-size': ['Testability', '2.5.8'],
+  'autocomplete': ['Testability', '1.3.5'],
+  'i18n-hardcoded': ['i18n coverage', ''],
+  'i18n-placeholder': ['i18n coverage', ''],
+  'i18n-missing-key': ['i18n coverage', ''],
+  'axe-not-run': ['axe-core', ''],
+  'axe-error': ['axe-core', ''],
+};
+const CATEGORIES = ['Contrast (WCAG)', 'Semantics', 'Testability', 'i18n coverage', 'axe-core'];
+function ruleCategory(rule) { return rule.startsWith('axe:') ? 'axe-core' : (RULES[rule] || ['Semantics'])[0]; }
+// mk(option, rule, selector, message[, {wcag, severity}]) -- one issue object
+function mk(option, rule, selector, message, extra) {
+  return { option: option == null ? null : String(option), rule, wcag: (extra && extra.wcag) || (RULES[rule] || ['', ''])[1],
+           selector: selector || '', message, severity: (extra && extra.severity) || 'error' };
+}
+function issueText(i) {
+  return `${i.option != null ? 'Option ' + i.option + ' ' : ''}[${i.rule}] ${i.selector ? i.selector + ': ' : ''}${i.message}${i.wcag ? ' (WCAG ' + i.wcag + ')' : ''}${i.severity === 'warn' ? ' [warning]' : ''}`;
+}
 const _probe = document.createElement('div'); _probe.style.display = 'none'; document.body.appendChild(_probe);
 function parseColor(str) {
   if (!str) return null;
@@ -305,75 +340,94 @@ function _effBg(el) {
 }
 function _ratio(fg, bg) { const l1 = _lum(_over(fg, bg)), l2 = _lum(bg); return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05); }
 // axe-core (industry-standard rules engine, vendored in the plugin) runs on
-// every option panel when the page is served by the hub; its color-contrast
-// rule stays off because the composited data-bg-aware checker below covers it.
-const _axeCan = location.pathname.startsWith('/decision/');
-let _axeLoad = null;
+// every option panel when the page is served by the hub (or ?axe=<url> names
+// the engine, as ui-gate.sh --file does); its color-contrast rule stays off
+// because the composited data-bg-aware checker covers it. An engine that does
+// not load, or throws, is an issue: the gate never passes without an axe run.
+// Opened as a plain file, axe is skipped and the Score panel says so.
+const _axeSrc = _qp.get('axe') || (location.pathname.startsWith('/decision/') ? '/vendor/axe.min.js' : null);
+let _axeLoad = null, _axeState = 'skipped';
 function loadAxe() {
-  if (!_axeCan) return Promise.resolve(null);
+  if (!_axeSrc) return Promise.resolve(null);
   if (!_axeLoad) _axeLoad = new Promise(res => {
-    const sc = document.createElement('script'); sc.src = '/vendor/axe.min.js';
-    sc.onload = () => res(window.axe); sc.onerror = () => res(null);
+    const sc = document.createElement('script'); sc.src = _axeSrc;
+    sc.onload = () => res(window.axe || null); sc.onerror = () => res(null);
     document.head.appendChild(sc);
   });
   return _axeLoad;
 }
+function axeWcag(tags) {
+  for (const t of tags) { const m = /^wcag(\d)(\d)(\d+)$/.exec(t); if (m) return `${m[1]}.${m[2]}.${m[3]}`; }
+  return '';
+}
 async function axeSweep() {
-  const axe = await loadAxe();   // null when opened as a plain file — the size checks below still run
+  const axe = await loadAxe();
   const issues = [];
+  if (_axeSrc && !axe) {
+    _axeState = 'not-run';
+    issues.push(mk(null, 'axe-not-run', '', `axe: not run (could not load ${_axeSrc})`));
+  } else {
+    _axeState = axe ? 'ran' : 'skipped';
+  }
   for (const p of document.querySelectorAll('.option.panel')) {
+    const opt = p.dataset.option;
     const shown = p.classList.contains('active');
     if (!shown) p.classList.add('axe-sweep');   // render offscreen so hidden tabs are measurable
     // WCAG 2.5.8: interactive targets at least 24x24 CSS px (measurable only while rendered)
     for (const el of p.querySelectorAll('.preview button, .preview a[href], .preview input, .preview select, .preview textarea, .preview [role="button"]')) {
       const r = el.getBoundingClientRect();
       if (r.width && r.height && (r.width < 24 || r.height < 24))
-        issues.push(`Option ${p.dataset.option} [target-size] ${el.tagName.toLowerCase()}${el.dataset.testid ? '#' + el.dataset.testid : ''}: ${Math.round(r.width)}\u00D7${Math.round(r.height)}px < 24\u00D724 (WCAG 2.5.8)`);
+        issues.push(mk(opt, 'target-size', `${el.tagName.toLowerCase()}${el.dataset.testid ? '#' + el.dataset.testid : ''}`,
+          `${Math.round(r.width)}×${Math.round(r.height)}px < 24×24`));
     }
-    if (axe) try {
-      const res = await axe.run(p, { resultTypes: ['violations'], rules: { 'color-contrast': { enabled: false } } });
-      for (const v of res.violations)
-        for (const n of v.nodes.slice(0, 3))
-          issues.push(`Option ${p.dataset.option} [axe:${v.id}] ${n.target.join(' ')}: ${v.help}`);
-    } catch {}
+    if (axe) {
+      try {
+        const res = await axe.run(p, { resultTypes: ['violations'], rules: { 'color-contrast': { enabled: false } } });
+        for (const v of res.violations) {
+          const nodes = v.nodes.slice(0, 3);
+          nodes.forEach((n, k) => issues.push(mk(opt, 'axe:' + v.id, n.target.join(' '),
+            v.help + (k === nodes.length - 1 && v.nodes.length > 3 ? ` (+${v.nodes.length - 3} more like this)` : ''), { wcag: axeWcag(v.tags) })));
+        }
+      } catch (e) {
+        _axeState = 'not-run';
+        issues.push(mk(opt, 'axe-error', '', `axe: not run (error: ${(e && e.message) || e})`));
+      }
+    }
     if (!shown) p.classList.remove('axe-sweep');
   }
   return issues;
 }
 
 // per-option Score panel (hover/focus the Score button): category scores fed by
-// the audit; new categories (performance, semantics depth, ...) plug in here.
+// the audit's rule ids (RULES); new categories plug in through CATEGORIES.
 function updateScores(issues) {
+  const page = issues.filter(i => i.option == null);
   document.querySelectorAll('.option').forEach(s => {
     const btn = s.querySelector('.score'), panel = s.querySelector('.score-panel');
     if (!btn || !panel) return;
-    const mine = issues.filter(i => i.startsWith(`Option ${s.dataset.option} `) || i.startsWith(`Option ${s.dataset.option}:`) || i.startsWith(`Option ${s.dataset.option}[`));
-    const cat = { 'Contrast (WCAG)': 0, 'Semantics': 0, 'Testability': 0, 'i18n coverage': 0, 'axe-core': 0 };
-    for (const i of mine) {
-      if (i.includes('[axe:')) cat['axe-core']++;
-      else if (i.includes('data-testid') || i.includes('[target-size]') || i.includes('autocomplete')) cat['Testability']++;
-      else if (i.includes('contrast') || i.includes('data-bg')) cat['Contrast (WCAG)']++;
-      else if (i.includes('data-i18n')) cat['i18n coverage']++;
-      else cat['Semantics']++;
-    }
-    const globalI18n = issues.filter(i => i.startsWith('i18n:')).length;
+    const mine = issues.filter(i => i.option === s.dataset.option && i.severity === 'error');
+    const warns = issues.filter(i => i.option === s.dataset.option && i.severity !== 'error');
+    const cat = Object.fromEntries(CATEGORIES.map(c => [c, 0]));
+    for (const i of mine) { const c = ruleCategory(i.rule); cat[c] = (cat[c] || 0) + 1; }
     btn.classList.toggle('bad', mine.length > 0);
     btn.classList.toggle('good', mine.length === 0);
     btn.textContent = mine.length ? `Score · ${mine.length}✗` : 'Score ✓';
+    const axeNote = _axeState === 'skipped' ? ' axe: skipped (opened as a file; the hub runs it).' : '';
     panel.innerHTML = `<h4>Option ${s.dataset.option} — audit scores</h4>` +
       Object.entries(cat).map(([k, v]) => `<div class="row"><span>${k}</span><span class="${v ? 'fail' : 'ok'}">${v ? v + ' issue' + (v > 1 ? 's' : '') : '✓ pass'}</span></div>`).join('') +
-      (globalI18n ? `<div class="row"><span>i18n dictionary (page-wide)</span><span class="fail">${globalI18n} missing</span></div>` : '') +
-      '<div class="note">Re-scored on every theme/language change. Details in the red banner when failing.</div>';
+      (warns.length ? `<div class="row"><span>Warnings</span><span>${warns.length}</span></div>` : '') +
+      (page.length ? `<div class="row"><span>Page-wide</span><span class="fail">${page.length} issue${page.length > 1 ? 's' : ''}</span></div>` : '') +
+      `<div class="note">Re-scored on every theme/language change. Details in the red banner when failing.${axeNote}</div>`;
   });
 }
-let _auditRun = 0;
-async function auditA11y() {
-  const run = ++_auditRun;
+// collectIssues -- one full audit of the page as it renders now (theme, language)
+async function collectIssues() {
   const issues = [];
   document.querySelectorAll('.option .preview *').forEach(el => {
     const s = el.closest('.option');
+    const opt = s.dataset.option;
     const cs = getComputedStyle(el);
-    const where = `Option ${s.dataset.option} [${elPath(el, s.querySelector('.preview'))}]`;
+    const where = elPath(el, s.querySelector('.preview'));
     const tag = el.tagName;
     // contrast
     const checks = [];
@@ -385,64 +439,98 @@ async function auditA11y() {
     }
     if (checks.length) {
       const bg = _effBg(el);
-      if (!bg) issues.push(`${where}: gradient/image background without data-bg — add data-bg="#rrggbb" so contrast can be verified`);
+      if (!bg) issues.push(mk(opt, 'contrast-unverifiable', where, 'gradient/image background without data-bg — add data-bg="#rrggbb" so contrast can be verified'));
       else {
         const fs = parseFloat(cs.fontSize), bold = parseInt(cs.fontWeight, 10) >= 700;
         const min = fs >= 24 || (fs >= 18.66 && bold) ? 3 : 4.5;
         for (const ch of checks) {
           if (!ch.col) continue;
           const r = _ratio(ch.col, bg);
-          if (r < min) issues.push(`${where} "${ch.label}": contrast ${r.toFixed(2)}:1 < ${min}:1`);
+          if (r < min) issues.push(mk(opt, 'contrast', where, `"${ch.label}": contrast ${r.toFixed(2)}:1 < ${min}:1`));
         }
       }
     }
     // semantics
     if (tag === 'IMG' && !el.hasAttribute('alt'))
-      issues.push(`${where}: <img> without alt`);
+      issues.push(mk(opt, 'img-alt', where, '<img> without alt'));
     if (((tag === 'INPUT' && !['hidden', 'submit', 'button', 'image'].includes(el.type)) || tag === 'TEXTAREA' || tag === 'SELECT')) {
       const named = (el.labels && el.labels.length) || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title');
-      if (!named) issues.push(`${where}: form control has no accessible name — add a <label for>, aria-label, or title (placeholder alone is not one)`);
+      if (!named) issues.push(mk(opt, 'control-name', where, 'form control has no accessible name — add a <label for>, aria-label, or title (placeholder alone is not one)'));
     }
     if (tag === 'BUTTON' || (tag === 'A' && el.hasAttribute('href')) || ['button', 'link'].includes(el.getAttribute('role'))) {
       const named = el.textContent.trim() || el.getAttribute('aria-label') || el.getAttribute('aria-labelledby') || el.getAttribute('title');
-      if (!named) issues.push(`${where}: interactive element has no accessible text — add text or aria-label`);
+      if (!named) issues.push(mk(opt, 'interactive-name', where, 'interactive element has no accessible text — add text or aria-label'));
     }
     const interactive = tag === 'SELECT' || tag === 'TEXTAREA' || tag === 'SUMMARY' ||
       (tag === 'INPUT' && el.type !== 'hidden') ||
       (tag === 'LABEL' && (el.control || el.querySelector('input,select,textarea'))) ||
       el.closest('button, a[href], [tabindex], label');
     if (cs.cursor === 'pointer' && !interactive)
-      issues.push(`${where}: styled clickable (cursor:pointer) but not keyboard-accessible — use <button>/<a href> or add role="button" tabindex="0"`);
+      issues.push(mk(opt, 'clickable-not-focusable', where, 'styled clickable (cursor:pointer) but not keyboard-accessible — use <button>/<a href> or add role="button" tabindex="0"'));
     // testability + input-purpose standards
     const isInteractive = tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA' ||
       (tag === 'A' && el.hasAttribute('href')) || (tag === 'INPUT' && el.type !== 'hidden') || el.getAttribute('role') === 'button';
     if (isInteractive && !el.dataset.testid)
-      issues.push(`${where}: interactive element missing data-testid — add a stable test id for e2e hooks`);
+      issues.push(mk(opt, 'testid-missing', where, 'interactive element missing data-testid — add a stable test id for e2e hooks'));
     if (tag === 'INPUT' && (el.type === 'password' || el.type === 'email' || /email|e-?mail|correo|邮箱/i.test((el.getAttribute('placeholder') || '') + (el.getAttribute('aria-label') || ''))) && !el.getAttribute('autocomplete'))
-      issues.push(`${where}: email/password input missing autocomplete (WCAG 1.3.5 Identify Input Purpose)`);
+      issues.push(mk(opt, 'autocomplete', where, 'email/password input missing autocomplete (Identify Input Purpose)'));
   });
   if (LANGS.length > 1) {
     document.querySelectorAll('.option .preview *').forEach(el => {
       const s = el.closest('.option');
       if ([...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) && !el.closest('[data-i18n]'))
-        issues.push(`Option ${s.dataset.option} [${elPath(el, s.querySelector('.preview'))}]: hardcoded text "${el.textContent.trim().slice(0, 20)}" — add data-i18n for multi-language`);
+        issues.push(mk(s.dataset.option, 'i18n-hardcoded', elPath(el, s.querySelector('.preview')), `hardcoded text "${el.textContent.trim().slice(0, 20)}" — add data-i18n for multi-language`));
       if (el.getAttribute('placeholder') && !el.dataset.i18nPlaceholder)
-        issues.push(`Option ${s.dataset.option}: placeholder "${el.getAttribute('placeholder')}" not translatable — add data-i18n-placeholder`);
+        issues.push(mk(s.dataset.option, 'i18n-placeholder', elPath(el, s.querySelector('.preview')), `placeholder "${el.getAttribute('placeholder')}" not translatable — add data-i18n-placeholder`));
     });
     const used = new Set();
     document.querySelectorAll('[data-i18n],[data-i18n-placeholder],[data-i18n-aria]').forEach(el => {
       for (const k of ['i18n', 'i18nPlaceholder', 'i18nAria']) if (el.dataset[k]) used.add(el.dataset[k]);
     });
-    for (const l of LANGS) for (const k of used) if (I18N[l][k] == null) issues.push(`i18n: key "${k}" missing in language "${l}"`);
+    for (const l of LANGS) for (const k of used) if (I18N[l][k] == null) issues.push(mk(null, 'i18n-missing-key', '', `i18n: key "${k}" missing in language "${l}"`));
   }
   issues.push(...await axeSweep());
-  if (run !== _auditRun) return issues;   // superseded by a newer audit run
-  window.__a11yIssues = issues;
-  updateScores(issues);
-  renderA11yReport(issues);
   return issues;
 }
-// red failure bar: collapsible, grouped per option (A, B, C..., plus Page-wide)
+let _auditRun = 0;
+async function auditA11y() {
+  if (AUDIT_ALL) return [];   // auditAll owns the page in gate mode
+  const run = ++_auditRun;
+  const issues = await collectIssues();
+  if (run !== _auditRun) return issues;   // superseded by a newer audit run
+  showIssues(issues);
+  return issues;
+}
+function showIssues(issues) {
+  window.__a11yIssueObjects = issues;
+  window.__a11yIssues = issues.map(issueText);
+  updateScores(issues);
+  renderA11yReport(issues);
+}
+// ?audit=all: every theme x language in one load, for ui-gate.sh. The JSON
+// goes into the #audit-result pre with <, >, & escaped, so a dumped DOM
+// holds it verbatim.
+async function auditAll() {
+  const runs = [];
+  const langs = LANGS.length > 1 ? LANGS : [null];
+  let last = [];
+  for (const t of ['light', 'dark']) for (const l of langs) {
+    applyTheme(t, false);
+    if (l) setLang(l, false);
+    last = await collectIssues();
+    runs.push({ theme: t, lang: l || document.documentElement.lang || '', dir: document.documentElement.dir || 'ltr', issues: last });
+  }
+  showIssues(last);
+  const out = document.createElement('pre');
+  out.id = 'audit-result'; out.hidden = true;
+  out.textContent = JSON.stringify({ done: true, template: String(UI_OPTIONS_TEMPLATE_VERSION), axe: _axeState, runs })
+    .replace(/[<>& ]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+  out.dataset.done = '1';
+  document.body.appendChild(out);
+}
+// red failure bar: collapsible, grouped per option (A, B, C..., plus Page-wide);
+// warnings alone turn it amber. Each line is tickable: the human sends the
+// ticked ones back as "### A11y fixes requested".
 let _a11yCollapsed = false;
 function renderA11yReport(issues) {
   let bar = document.getElementById('a11y-report');
@@ -455,32 +543,34 @@ function renderA11yReport(issues) {
       _a11yCollapsed = !_a11yCollapsed;
       bar.classList.toggle('collapsed', _a11yCollapsed);
       bar.querySelector('#a11y-toggle').setAttribute('aria-expanded', String(!_a11yCollapsed));
-      renderA11yReport(window.__a11yIssues || []);
+      renderA11yReport(window.__a11yIssueObjects || []);
     });
   }
   bar.classList.toggle('collapsed', _a11yCollapsed);
+  const errors = issues.filter(i => i.severity === 'error').length;
+  bar.classList.toggle('warn-only', errors === 0);
   const groups = {};
-  for (const i of issues) {
-    const m = i.match(/^Option (\S+?)[\s:\[]/);
-    (groups[m ? m[1] : 'Page'] = groups[m ? m[1] : 'Page'] || []).push(i);
-  }
+  for (const i of issues) { const k = i.option != null ? i.option : 'Page'; (groups[k] = groups[k] || []).push(i); }
   const names = Object.keys(groups).sort();
-  bar.querySelector('#a11y-toggle').textContent = (_a11yCollapsed ? '\u25B8 ' : '\u25BE ') +
-    '\u26A0 A11y failures \u2014 ' + names.map(k => `${k === 'Page' ? 'page' : k} ${groups[k].length}`).join(' \u00B7 ');
+  const warns = issues.length - errors;
+  bar.querySelector('#a11y-toggle').textContent = (_a11yCollapsed ? '▸ ' : '▾ ') +
+    '⚠ ' + (errors ? 'A11y failures' : 'A11y warnings') + ' — ' + names.map(k => `${k === 'Page' ? 'page' : k} ${groups[k].length}`).join(' · ') +
+    (errors && warns ? ` (${warns} warning${warns > 1 ? 's' : ''})` : '');
   const body = bar.querySelector('#a11y-body');
   body.innerHTML = '';
   for (const k of names) {
     const d = document.createElement('details'); d.open = true;
     const su = document.createElement('summary');
-    su.textContent = (k === 'Page' ? 'Page-wide' : 'Option ' + k) + ' \u2014 ' + groups[k].length;
+    su.textContent = (k === 'Page' ? 'Page-wide' : 'Option ' + k) + ' — ' + groups[k].length;
     d.appendChild(su);
     const ul = document.createElement('ul');
     for (const i of groups[k]) {
+      const text = issueText(i);
       const li = document.createElement('li');
       const lab = document.createElement('label');
       const cb = document.createElement('input');
-      cb.type = 'checkbox'; cb.value = i; cb.className = 'a11y-pick'; cb.setAttribute('aria-label', 'select issue to fix');
-      lab.appendChild(cb); lab.appendChild(document.createTextNode(i));
+      cb.type = 'checkbox'; cb.value = text; cb.className = 'a11y-pick'; cb.setAttribute('aria-label', 'select issue to fix');
+      lab.appendChild(cb); lab.appendChild(document.createTextNode(text));
       li.appendChild(lab); ul.appendChild(li);
     }
     d.appendChild(ul); body.appendChild(d);
@@ -498,7 +588,7 @@ function renderA11yReport(issues) {
     const n = note.value.trim();
     if (n) lines.push('- Notes: ' + n);
     deliver(lines.join('\n'), false, true);
-    send.textContent = 'Sent \u2713';
+    send.textContent = 'Sent ✓';
     setTimeout(() => { send.textContent = 'Send selected to agent'; }, 2000);
   });
 }
@@ -671,7 +761,7 @@ optionTabs.sort(() => Math.random() - 0.5).forEach(t => bar.insertBefore(t, revi
 // open on the first (post-shuffle) option tab
 showTab(optionTabs[0]?.dataset.tab || 'review');
 refreshTabDone();
-auditA11y();
+if (AUDIT_ALL) auditAll(); else auditA11y();
 </script>
 </body>
 </html>

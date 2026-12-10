@@ -85,7 +85,7 @@ shellcheck -x plugins/herdr/scripts/*.sh plugins/herdr/scripts/src/*.sh plugins/
 shellcheck -x plugins/herdr-graph-engineering/scripts/*.sh plugins/herdr-graph-engineering/scripts/src/*.sh plugins/herdr-graph-engineering/tests/*.sh plugins/herdr-graph-engineering/tests/fixtures/stub-herdr/herdr
 shellcheck -x plugins/monitors-extended/scripts/*.sh plugins/monitors-extended/tests/*.sh plugins/monitors-extended/tests/fixtures/stub-ps/ps
 shellcheck -x plugins/monitors-datadog/scripts/*.sh plugins/monitors-datadog/tests/*.sh plugins/monitors-datadog/tests/fixtures/pup
-shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh plugins/ui-design/tests/*.sh plugins/ui-design/tests/fixtures/stub-socat/socat plugins/ui-design/tests/fixtures/stub-server/server
+shellcheck -x plugins/ui-design/scripts/*.sh plugins/ui-design/scripts/src/*.sh plugins/ui-design/tests/*.sh plugins/ui-design/tests/fixtures/stub-socat/socat plugins/ui-design/tests/fixtures/stub-server/server plugins/ui-design/tests/fixtures/stub-chrome/chrome plugins/ui-design/tests/fixtures/stub-wsl/wslpath
 claude plugin validate . && claude plugin validate plugins/herdr && claude plugin validate plugins/herdr-graph-engineering && claude plugin validate plugins/monitors-extended && claude plugin validate plugins/monitors-datadog && claude plugin validate plugins/ui-design
 bash .github/scripts/check-marketplaces.sh
 ```
