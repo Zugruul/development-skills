@@ -152,7 +152,7 @@ ms lane set --repo "$M_REPO" --lane monitor-session-graph --key targets --value 
 echo "== session monitor: host health, read-only =="
 cat >"$M_TMP/bin/ps" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' " 101  2000 bash /p/scripts/engine.sh loop" " 102  3000 bash /p/scripts/engine.sh tick --act" " 103  500 vim notes"
+printf '%s\n' " 101  2000 bash /p/scripts/engine.sh loop" " 102  3000 bash /p/scripts/engine.sh tick --act" " 103  500 vim notes" " 105  2200000 shellcheck -x /p/scripts/engine.sh /p/scripts/lane.sh" " 106  900 grep engine.sh x"
 [ -z "${M_TWO_LOOPS:-}" ] || printf '%s\n' " 104  2500 bash /q/scripts/engine.sh loop"
 EOF
 cat >"$M_TMP/bin/gh" <<'EOF'

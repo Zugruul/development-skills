@@ -204,8 +204,9 @@ health)
     r="$(repo_root "${repo:-$(pwd)}")" || die "not a git repository: ${repo:-$(pwd)}" 2
     warn=0 lines=""
     add() { lines="$lines$1"$'\n'; }
-    # engine processes: the loops (engine.sh loop, no flag) and their memory (resident KB)
-    procs="$(ps -eo pid=,rss=,args= 2>/dev/null | awk '$0 ~ /engine\.sh( |$)/')"
+    # engine processes: the loops (engine.sh loop, no flag) and their memory (resident KB);
+    # only a process that runs engine.sh (its command, or a shell's script), never one that names it (shellcheck engine.sh)
+    procs="$(ps -eo pid=,rss=,args= 2>/dev/null | awk '{ c = $3; sub(/.*\//, "", c); s = $4; sub(/.*\//, "", s) } c == "engine.sh" || (c ~ /^(ba|z|da|k)?sh$/ && s == "engine.sh")')"
     loops="$(awk '$NF == "loop" && $(NF-1) ~ /engine\.sh$/' <<<"$procs" | grep -c .)"
     if [ "$loops" -eq 1 ]; then add "engine loops: 1 (ok)"; else warn=1; add "engine loops: $loops (WARN: exactly 1 expected)"; fi
     add "engine memory: $(awk '{s += $2; n++} END {printf "%d KB in %d processes", s, n}' <<<"$procs")"
