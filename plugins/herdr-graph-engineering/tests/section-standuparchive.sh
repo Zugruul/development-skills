@@ -122,7 +122,7 @@ sanew ancient open "$(jq -cn --argjson e1 "$(ent 1 main 2000-01-03T09:00:00Z 'an
 mkdir -p "$SA_DIR/.lock"; sleep 300 & sa_hold=$!; printf '%s\n' "$sa_hold" >"$SA_DIR/.lock/pid"
 satick
 check_rc "the tick ends without the archive: its job still runs, outside the tick lock" 0 \
-    "$([ -d "$SA_DIR/.standup-archive" ] && [ ! -d "$SA_DIR/.tick" ] && [ ! -f "$SA_DIR/standup-archive.day" ]; echo $?)"
+    "$(if [ -d "$SA_DIR/.standup-archive" ] && [ ! -d "$SA_DIR/.tick" ] && [ ! -f "$SA_DIR/standup-archive.day" ]; then echo 0; else echo 1; fi)"
 check_eq "the archive has not run yet" "[1]" "$(sal ancient.yaml '[.standup.entries[].id]')"
 kill "$sa_hold" 2>/dev/null; wait "$sa_hold" 2>/dev/null; rm -rf "${SA_DIR:?}/.lock"
 bash "$PLUGIN/scripts/wait.sh" --timeout 60 --gone "$SA_DIR/.standup-archive" >/dev/null 2>&1

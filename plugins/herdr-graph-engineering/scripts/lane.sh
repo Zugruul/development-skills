@@ -1930,7 +1930,7 @@ facts)
                 (if $v.state == "MERGED" and ($o.state // "") != "MERGED" then "post merged #\($v.number)" else empty end) ]
            else [] end) as $post
         | .history += [$post[] | "\($now) \(.)"]
-        | .facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" else "#\(.number) \(.state)" end)
+        | .facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" elif .number == null then "no pull request yet" else "#\(.number) \(.state)" end)
         elif $k == "mentioned" then "mentioned PRs: " + (map("#\(.number // "?") \(.state // "unknown")") | join(", "))
         else "follow-up: " + (map(.text) | join("; ")) end' <<<"$value")" --arg k "$key" --argjson v "$value" ;;
 pause)

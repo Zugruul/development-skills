@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.120.6 — 2026-12-10
+
+- fix(herdr-graph-engineering): PR facts with no pull request read 'no pull request yet', not '#null null' (#916) (`8656c496`)
+
+### v0.120.5 — 2026-12-10
+
+- fix(herdr-graph-engineering): run the daily standup archive as a detached job outside the tick lock (#915) (`90c3f5cd`)
+
 ### v0.120.4 — 2026-12-09
 
 - fix(herdr-graph-engineering): health engine memory sums only processes that run engine.sh (#913) (`f53496c2`)
