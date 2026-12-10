@@ -115,6 +115,7 @@
 #                                                 ticket: the lane's ticket (.inputs.ticket, as --input ticket=ID; the
 #                                                 standup reads it first), attached after the lane started, changed, or
 #                                                 cleared with --value ""; one line, at most 200 characters (2 else)
+#                                                 (what a ticket is: README.md, "Tickets" #tickets)
 #                                                 targets (a monitor lane): its watched set, .inputs.targets; each
 #                                                 node brief that holds the old set changes with it
 #                                                 until (a monitor lane): its end condition, .inputs.until, the same way

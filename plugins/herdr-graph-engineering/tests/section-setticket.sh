@@ -61,7 +61,17 @@ check_absent "standup after clear: no ticket" "PAY-43" "$out"
 echo "== docs: usage, README and the skills name it =="
 check "lane.sh usage names --key ticket" "ticket" "$(sed -n '/lane.sh set --lane L --key/p' "$PLUGIN/scripts/lane.sh")"
 check "README: set --key ticket" "set --lane <lane> --key ticket" "$(cat "$PLUGIN/README.md")"
-check "orchestrate skill: set --key ticket" "--key ticket" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "orchestrate skill: the ticket input" "--input ticket=" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "router: set --key ticket" "--key ticket" "$(cat "$PLUGIN/references/router.md")"
+
+echo "== docs: one definition of a ticket, and every other place points to it =="
+check "README: the Tickets section" "## Tickets" "$(cat "$PLUGIN/README.md")"
+check "README: a ticket is the deliverable" "A **ticket** is a unit of work: the deliverable" "$(cat "$PLUGIN/README.md")"
+for f in skills/orchestrate/SKILL.md skills/standup/SKILL.md references/router.md scripts/lane.sh; do
+    check "$f points to the definition" "README.md" "$(grep "#tickets" "$PLUGIN/$f")"
+done
+check "AGENTS.md points to the definition" "README.md#tickets" "$(cat "$PLUGIN/../../AGENTS.md")"
+check_eq "the definition is written once" "1" "$(cat "$PLUGIN/README.md" "$PLUGIN"/skills/*/SKILL.md "$PLUGIN"/references/*.md "$PLUGIN/../../AGENTS.md" | grep -c "is a unit of work")"
 check "standup skill: set --key ticket" "--key ticket" "$(cat "$PLUGIN/skills/standup/SKILL.md")"
 
 [ -n "$TK_TMP" ] && [ -d "$TK_TMP" ] && rm -rf "${TK_TMP:?}"

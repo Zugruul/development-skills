@@ -23,6 +23,8 @@ Specs and history in `docs/` and `SPEC*.md` also name plugins that were removed:
 | [`monitors-datadog`](plugins/monitors-datadog/README.md) | Ready-made Datadog monitor lane (preset) for the `monitor` pattern of herdr-graph-engineering: `datadog-slo`, a pup/install/login preflight, then SLO state, error budget left, burn and links through the user's own `pup` login, with generic filters and thresholds and no organization or personal data. Renders the preset; the orchestrator starts the lane. | `herdr-graph-engineering` plugin, `pup`, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options before implementation and lets the human decide on a local hub; accessibility in both themes, test ids, i18n. No workflow, no knowledge of other plugins. | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
+A `herdr-graph-engineering` lane may carry a **ticket**: the deliverable it works toward, which several lanes can share. The one definition is in that plugin's README, [Tickets](plugins/herdr-graph-engineering/README.md#tickets); point to it, never repeat it.
+
 ## Three clients: Claude Code, Codex and OpenCode
 
 **Every plugin, skill, script and hook must work with Claude Code, Codex and OpenCode.**

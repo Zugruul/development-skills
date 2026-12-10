@@ -85,7 +85,7 @@ Ideas arrive at any time. **One idea is one lane** (several ideas: several lanes
    3. `lane.sh own --lane <lane> --kind worktree --entry <n> --workspace <workspace id> --path <checkout>` and `lane.sh set --lane <lane> --key workspace --value <workspace id>`. When the create fails: `lane.sh own --lane <lane> --kind worktree --entry <n> --failed "<its error>"`. A worktree that existed before is never the lane's: record only the workspace you opened on it (`--kind workspace`).
    An `atomic` lane adds `--input quick="<approved command>" --input base=<ref> --input remote=<push remote>`.
    A browser check adds `--input url=<url> --not-production "<the user's words>"` (section "Browser check" of running.md).
-   A review passes `--input pr=<url>`; a ticket `--input ticket=<id>`, later `lane.sh set --key ticket`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
+   A review passes `--input pr=<url>`; a [ticket](../../README.md#tickets) `--input ticket=<id>`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
 
 ## 3. The loop: `engine.sh tick`, then its lines
 

@@ -114,6 +114,18 @@ To do or fix something that is not a code change, type `task renew the expired T
 
 To explore UI options with your picks and no code, ask for a design report: `design report for the billing screen`. The `design-report` pattern researches the design system and prior art, asks you on the ui-design hub, and writes a report in `docs/` with only the options you approved. It needs the [`ui-design`](../ui-design/README.md) plugin: install it for each client, because this plugin does not install it. The hub wait differs per client: Claude Code waits in the background, Codex and OpenCode in the foreground (see the ui-design README).
 
+## Tickets
+
+This is the one definition of a ticket; the skills, `lane.sh` and the repository's `AGENTS.md` point here.
+
+A **ticket** is a unit of work: the deliverable. It holds every effort from the investigation (unless the ticket says otherwise) to completion or deployment. It can live in any tracker; a lane keeps only its id.
+
+A **lane** is one step of work toward a ticket. Several lanes can carry the same ticket: an `investigate` lane looks into an implementation, then a `pair` or `solo` lane builds it, then follow-up lanes finish it. The standup reports by ticket: the entries of every lane of a ticket go under that one ticket, with all of its pull requests.
+
+- Give a lane its ticket when it starts: `lane.sh new --input ticket=<id>`.
+- A ticket made after the lane started (for example by its investigation) is attached with `lane.sh set --lane <lane> --key ticket --value <id>`. The same command changes it; `--value ""` clears it. The lane and its agents keep running.
+- A ticket is optional. Work with no ticket (personal or open-source work) runs the same; the standup then names it by its pull request, else by its idea.
+
 ## What you see in the panel
 
 Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Without the Herdr plugin, `display` prints the same picture as text.
@@ -174,7 +186,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | The standup since the start of the work (or a day), regenerated from every lane file and the archive, without removed projects | `/herdr-graph-engineering:regenerate-standup [start\|YYYY-MM-DD]`, or `bash scripts/lane.sh standup summary --since start\|YYYY-MM-DD` (read-only); `bash scripts/lane.sh standup settings --since start` shows the whole history in the panel's standup screen, `--drop-project <project>` leaves a removed project out |
 | Older standups: the archive of updates older than 14 days or already shared, and of older days | `bash scripts/lane.sh standup archive [--since <YYYY-MM-DD>] [--json]` (read-only), or `A` on the panel's standup screen; `bash scripts/lane.sh standup archive --run` archives now (the engine does it once a day) |
 | Name a change for the standup (implementers, at lane start) | `bash scripts/lane.sh standup title --lane <lane> --text <short name in words>` |
-| Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>` |
+| Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
