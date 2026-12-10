@@ -81,3 +81,12 @@ else
     rm -rf "${_atmp:?}"
 fi
 unset -f audit_page
+
+# N22: the Chrome pixel diff on real PNG files: none, a quarter, a new size.
+if [[ -z "$_audit_skip" ]]; then
+    _pd="$FIX/pixel-diff"
+    res="$(UI_GATE_CHROME_FLAGS="${_audit_flags:-}" bash -c 'source "$1/scripts/src/chrome.sh"; ui_design_pixel_diff "$2" 90 same "$3/base.png" "$3/same.png" quarter "$3/base.png" "$3/changed.png" size "$3/base.png" "$3/wider.png"' _ "$PLUGIN" "$_audit_chrome" "$_pd" 2>&1)"
+    check "pixel diff: identical images differ by 0" "0" "$(jq -r '.same' <<<"$res" 2>/dev/null)"
+    check "pixel diff: a changed quarter differs by 0.25" "0.25" "$(jq -r '.quarter' <<<"$res" 2>/dev/null)"
+    check "pixel diff: a new size counts as all changed" "1" "$(jq -r '.size' <<<"$res" 2>/dev/null)"
+fi

@@ -159,6 +159,23 @@ r=NONE; [[ -d "$UI_HUB_STATE/shots/d1" ]] && r=WRITTEN
 check "a failing gate takes no screenshots" NONE "$r"
 out="$(STUB_CHROME_DOM="$_gtmp/opts.html" bash "$GATE" --file "$_gtmp/page.html" --shots 2>&1)"; rc=$?
 check_rc "--shots needs a card id" 2 "$rc"
+# N22: --shots on round 2 compares each kept option with round 1's screenshots
+printf '<html><head><script type="application/json" id="design-meta">{"designId": "dz", "round": 2}</script></head><body>page</body></html>\n' >"$UI_HUB_STATE/html/dz-r2.html"
+mkdir -p "$UI_HUB_STATE/shots/dz-r1"
+for _s in A-light A-dark C-light C-dark; do printf '\211PNG\r\n\032\nold' >"$UI_HUB_STATE/shots/dz-r1/$_s.png"; done
+printf '<html><body><pre id="diff-result" data-done="1">{"A-light": 0.234, "A-dark": 0.001}</pre></body></html>\n' >"$_gtmp/diff.html"
+: >"$STUB_CHROME_DIR/args"
+out="$(STUB_CHROME_DOM="$_gtmp/opts.html" STUB_CHROME_DOM_diff="$_gtmp/diff.html" bash "$GATE" dz-r2 --shots 2>&1)"; rc=$?
+check_rc "a visual change is a warning: the gate still passes" 0 "$rc"
+check "a changed option since the last round is a visual-change warning (N22)" '"rule":"visual-change"' "$out"
+check "the warning names the option" '"option":"A"' "$out"
+check "and how much changed" "23.4%" "$out"
+check "and the theme" "light theme" "$out"
+check_absent "a change under 1% is no warning" "dark theme" "$out"
+check "the comparison runs in Chrome (a pixel-diff page)" "pixel-diff" "$(cat "$STUB_CHROME_DIR/args")"
+printf '<html><body><pre id="diff-result" data-done="1">{"A-light": 0, "A-dark": 0}</pre></body></html>\n' >"$_gtmp/diff.html"
+out="$(STUB_CHROME_DOM="$_gtmp/opts.html" STUB_CHROME_DOM_diff="$_gtmp/diff.html" bash "$GATE" dz-r2 --shots 2>&1)"
+check_absent "unchanged options give no visual-change warning" "visual-change" "$out"
 kill "$_gpid" 2>/dev/null; wait "$_gpid" 2>/dev/null
 
 # --- WSL: chrome.exe gets Windows paths ----------------------------------------

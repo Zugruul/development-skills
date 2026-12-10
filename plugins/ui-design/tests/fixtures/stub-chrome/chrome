@@ -4,6 +4,7 @@
 #   --dump-dom          prints $STUB_CHROME_DOM (a file), else nothing;
 #                       $STUB_CHROME_DOM_<theme> (light|dark) wins for a URL
 #                       with theme=<theme>, so a test can fail one theme only
+#                       and $STUB_CHROME_DOM_diff for the pixel-diff page
 #   --screenshot=<png>  writes a small PNG there
 # $STUB_CHROME_SLEEP seconds of delay first (to test the time limit) and
 # $STUB_CHROME_EXIT as the exit code.
@@ -15,6 +16,7 @@ url="${*: -1}"
 dom="${STUB_CHROME_DOM:-}"
 case "$url" in
     *theme=light*) [[ -n "${STUB_CHROME_DOM_light:-}" ]] && dom="$STUB_CHROME_DOM_light" ;;
+    *pixel-diff*) dom="${STUB_CHROME_DOM_diff:-}" ;;
     *theme=dark*) [[ -n "${STUB_CHROME_DOM_dark:-}" ]] && dom="$STUB_CHROME_DOM_dark" ;;
 esac
 for a in "$@"; do

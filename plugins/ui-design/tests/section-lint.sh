@@ -162,3 +162,11 @@ check "template: a text direction toggle (N14)" 'id="dir-toggle"' "$tpl"
 check "template: a color-vision view switch (N16)" 'id="cvd-protan"' "$tpl"
 check "template: screenshots on the Review tab (N21)" "/shots/" "$tpl"
 check "ui-options: per-option screenshots with the gate" "--shots" "$uo"
+
+# Phase 7: snapshots and registry (D12, D13, N22).
+reg="$(cat "$PLUGIN/scripts/design-registry.sh")"
+check "design-registry: pick renders screenshots (D12)" "docs/ui-options/screenshots" "$reg"
+check "design-registry: a check verb (D13)" "check)" "$reg"
+check "chrome.sh: a pixel diff in Chrome (N22)" "ui_design_pixel_diff()" "$(cat "$PLUGIN/scripts/src/chrome.sh")"
+check "ui-options: the registry check is documented" "design-registry.sh\" check" "$uo"
+check "ui-options: the visual-change warning is documented" "visual-change" "$uo"

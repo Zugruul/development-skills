@@ -6,7 +6,9 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 echo "== design-registry (tags, discovery, pick) =="
 
 DRG="$PLUGIN/scripts/design-registry.sh"
-drg_run() { local dir="$1"; shift; DESIGN_REGISTRY_ROOT="$dir" bash "$DRG" "$@" 2>&1; }
+# Screenshots on pick come from the stub Chrome (never a real one) unless a test says otherwise.
+_drchrome="$(mktemp -d)"
+drg_run() { local dir="$1"; shift; DESIGN_REGISTRY_ROOT="$dir" UI_GATE_CHROME="${UI_GATE_CHROME:-$FIX/stub-chrome/chrome}" STUB_CHROME_DIR="$_drchrome" bash "$DRG" "$@" 2>&1; }
 drg_repo() { git_repo "$1"; mkdir -p "$1/docs/ui-options"; }
 page() { # <file> <meta-json> [body]
     mkdir -p "$(dirname "$1")"
@@ -106,13 +108,67 @@ r=ABSENT; [[ -d "$d4-wt/.claude/ui-hub" ]] && r=EXISTS
 check "control: the worktree has no hub dir of its own" ABSENT "$r"
 out="$(cd "$d4-wt" && bash "$DRG" find --tags chat 2>&1)"
 check "from a worktree, a hub page asked in the main checkout is found" "AST-980 r1" "$out"
-out="$(cd "$d4-wt" && bash "$DRG" pick AST-980 A 2>&1)"
+out="$(cd "$d4-wt" && UI_GATE_CHROME="$FIX/stub-chrome/chrome" STUB_CHROME_DIR="$_drchrome" bash "$DRG" pick AST-980 A 2>&1)"
 check "pick from a worktree archives into the worktree" "archived a tracked copy to docs/ui-options/AST-980.html" "$out"
 r=MISSING; [[ -f "$d4-wt/docs/ui-options/AST-980.html" ]] && r=ARCHIVED
 check "the archived copy is in the worktree's docs/ui-options/" ARCHIVED "$r"
+
+# D12: pick renders the chosen option in both themes into
+# docs/ui-options/screenshots/<id>/ (round 1) or <id>-r<N>/, recorded in the block.
+d5="$_drtmp/d5"; drg_repo "$d5"
+page "$d5/docs/ui-options/AST-990.html" '{"designId": "AST-990", "round": 1, "tags": ["chat"], "finalizedOption": null}'
+: >"$_drchrome/args"
+out="$(drg_run "$d5" pick AST-990 B)"; rc=$?
+check_rc "pick with screenshots exits 0" 0 "$rc"
+for _t in light dark; do
+    r=MISSING; [[ -s "$d5/docs/ui-options/screenshots/AST-990/B-$_t.png" ]] && r=WRITTEN
+    check "pick renders the chosen option in the $_t theme (D12)" WRITTEN "$r"
+done
+check "pick says where the screenshots are" "docs/ui-options/screenshots/AST-990" "$out"
+args="$(cat "$_drchrome/args")"
+check "the screenshot shows the chosen option" "tab=B" "$args"
+check "in screenshot mode" "shot=1" "$args"
+check "in the dark theme too" "theme=dark" "$args"
+meta="$(sed -n 's/.*<script type="application\/json" id="design-meta">\(.*\)<\/script>.*/\1/p' "$d5/docs/ui-options/AST-990.html")"
+check "the block records the screenshot paths" "docs/ui-options/screenshots/AST-990/B-light.png docs/ui-options/screenshots/AST-990/B-dark.png" "$(jq -r '.screenshots | join(" ")' <<<"$meta")"
+out="$(drg_run "$d5" pick AST-990 A --no-shots)"
+r=NONE; [[ -e "$d5/docs/ui-options/screenshots/AST-990/A-light.png" ]] && r=WRITTEN
+check "--no-shots renders nothing" NONE "$r"
+meta="$(sed -n 's/.*<script type="application\/json" id="design-meta">\(.*\)<\/script>.*/\1/p' "$d5/docs/ui-options/AST-990.html")"
+check "a new pick without screenshots drops the old paths" "false" "$(jq 'has("screenshots")' <<<"$meta")"
+out="$(UI_GATE_CHROME=/nonexistent/chrome drg_run "$d5" pick AST-990 C)"; rc=$?
+check_rc "no Chrome: the pick is still recorded (exit 0)" 0 "$rc"
+check "no Chrome: it says the screenshots were skipped" "no screenshots" "$out"
+check "no Chrome: the pick is in the block" '"finalizedOption":"C"' "$(cat "$d5/docs/ui-options/AST-990.html")"
+page "$d5/docs/ui-options/AST-990-r2.html" '{"designId": "AST-990", "round": 2, "tags": ["chat"], "finalizedOption": null}'
+drg_run "$d5" pick AST-990 "Option A" >/dev/null
+r=MISSING; [[ -s "$d5/docs/ui-options/screenshots/AST-990-r2/Option-A-light.png" ]] && r=WRITTEN
+check "a later round goes to screenshots/<id>-r<N>/, with a safe file name" WRITTEN "$r"
+
+# D13: check compares the hub copy and the tracked copy of each design and
+# round (the design-meta block left out) and names the newer one.
+d6="$_drtmp/d6"; drg_repo "$d6"
+out="$(drg_run "$d6" check)"; rc=$?
+check_rc "check with nothing to compare exits 0" 0 "$rc"
+check "check with nothing to compare says so" "nothing to compare" "$out"
+page "$d6/docs/ui-options/AST-995.html" '{"designId": "AST-995", "round": 1, "finalizedOption": "A", "pickDate": "2026-02-01"}' 'the same mockup'
+page "$d6/.claude/ui-hub/html/AST-995-r1.html" '{"designId": "AST-995", "round": 1, "finalizedOption": null}' 'the same mockup'
+out="$(drg_run "$d6" check)"; rc=$?
+check_rc "copies that differ only in the block are in sync (exit 0)" 0 "$rc"
+check "check reports them in sync" "1 in sync" "$out"
+page "$d6/.claude/ui-hub/html/AST-995-r1.html" '{"designId": "AST-995", "round": 1, "finalizedOption": null}' 'the mockup, edited on the hub'
+touch -t 202601010000 "$d6/docs/ui-options/AST-995.html"; touch -t 202602010000 "$d6/.claude/ui-hub/html/AST-995-r1.html"
+out="$(drg_run "$d6" check)"; rc=$?
+check_rc "diverged copies exit 1" 1 "$rc"
+check "check names the diverged design and round" "AST-995 r1 diverged" "$out"
+check "check names the newer copy: the hub" "the hub copy is newer" "$out"
+check "check names both pages" ".claude/ui-hub/html/AST-995-r1.html" "$out"
+touch -t 202603010000 "$d6/docs/ui-options/AST-995.html"
+out="$(drg_run "$d6" check)"
+check "check names the newer copy: the tracked one" "the tracked copy is newer" "$out"
 
 out="$(bash "$DRG" 2>&1)"; rc=$?
 check_rc "no verb exits 2" 2 "$rc"
 check "no verb prints the usage" "usage: design-registry.sh" "$out"
 
-rm -rf "$_drtmp"
+rm -rf "${_drtmp:?}" "${_drchrome:?}"
