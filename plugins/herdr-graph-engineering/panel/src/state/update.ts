@@ -5,7 +5,7 @@
 // the Ink panel's (state/hit.ts maps it to the same transitions); where a transition needs the drawing
 // of the graph tab's map, it asks ctx.map.
 
-import {laneKey} from '../model/derive.js';
+import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
@@ -19,7 +19,7 @@ import {laneNeedsStart, reportFiles} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
-import {itemKey, startMessage, type StartItem} from '../model/start-message.js';
+import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section} from '../model/types.js';
@@ -51,8 +51,9 @@ export type Popup =
   | {readonly kind: 'why'; readonly key: string; readonly scroll: number}
   /** l: the kept rounds of one station (model/flow-cells.ts roundsLines); Enter opens the lane file. */
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
-  /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number};
+  /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
+   * title archive: A, the standup archive as lane.sh standup archive printed it. */
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive'};
 
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
@@ -125,7 +126,7 @@ export type Effect =
   | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
-  /** Type prompt `index` of the orchestrator's needs entry `entry`, without Enter (notify.sh prompt). */
+  /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
@@ -139,6 +140,8 @@ export type Effect =
   | {readonly type: 'refresh'}
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
+  /** [ADDRESS ALL] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
+  | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
   /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
@@ -147,6 +150,8 @@ export type Effect =
   | {readonly type: 'saveScreen'; readonly screen: 'control' | 'standup'}
   /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it. */
   | {readonly type: 'standupNote'; readonly roots: readonly string[]}
+  /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
+  | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
    * the next only when Herdr says the one before does not exist. what: the status line's words. */
   /** [confirm deletion?] of a note: session.sh idea del (the user's own note, the note skill). */
@@ -306,10 +311,12 @@ export function effectTarget(e: Effect): string {
     case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
+    case 'addressAll': return 'address-all';
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
     case 'standupNote': return 'standup-note';
+    case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
@@ -345,6 +352,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupExclude' && !outcome.ok) standupShared = withoutWrite(standupShared, laneKey(effect.lane), effect.id);
   // the standup note: shown in its popup once lane.sh printed it
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
+  if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   return {...state, pending, outcomes, popup, addressed, standupShared, message: outcome.message};
 }
 
@@ -471,7 +479,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     const {session, id} = row.dismiss;
-    // [send]: a prompt only the user can send is typed into the orchestrator's pane (no Enter), as its prompt line's Enter
+    // [send]: a prompt only the user can send is typed into the orchestrator's pane and submitted, as its prompt line's Enter
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
     if (!n) return [{...state, message: 'that item is gone'}, null];
@@ -485,6 +493,40 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
   }
   return [{...state, message: 's starts a NEEDS YOU item'}, null];
+}
+
+/**
+ * [ADDRESS ALL]: every open NEEDS YOU item, the same items [start] sends one by one, grouped by the
+ * orchestrator that owns it, one message per orchestrator. An orchestrator entry with a prompt (a
+ * slash command only the user can type, or a grouped need's [send] lines) is left for the user.
+ */
+export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effect | null] {
+  const now = ctx.now ?? new Date().toISOString();
+  const byOwner = new Map<string, StartItem[]>();
+  let ownerless = 0;
+  const add = (item: StartItem, owner: string | undefined): void => {
+    if (!owner) { ownerless++; return; }
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
+  };
+  for (const n of ctx.needs ?? []) {
+    if (n.prompts.length || n.group) continue;
+    const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
+    add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
+      title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null}, n.orchestrator ?? n.session);
+  }
+  for (const l of ctx.lanes.values()) {
+    if (l.section !== 'needs') continue;
+    const reqs = openRequests(l);
+    for (const r of reqs) {
+      if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+      else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+      else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
+    }
+    if (!reqs.length) add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: [l.question, ...l.attention].filter(Boolean).join('\n'), since: l.state_since}, l.owner);
+  }
+  if (!byOwner.size) return [{...state, message: ownerless ? 'no orchestrator owns the NEEDS YOU items; address them in its chat' : 'no NEEDS YOU item for an orchestrator to address'}, null];
+  const sends = [...byOwner].map(([owner, items]) => ({owner, count: items.length, message: addressAllMessage(items, now)}));
+  return [state, {type: 'addressAll', sends}];
 }
 
 /** The answer popup for one open request of a lane. */
@@ -669,6 +711,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (st) return st;
   }
   if (intent.type === 'standupNote' || intent.type === 'standupItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
+  if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
   if (intent.type === 'stats') return [{...state, popup: {kind: 'stats', scroll: 0}}, null];
@@ -812,6 +855,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const standupShared = withExcludeWrite(state.standupShared, intent.key, intent.id, exclude, Date.now());
       return [{...state, message: '', standupShared}, {type: 'standupExclude', lane: target, id: intent.id, exclude}];
     }
+    case 'addressAll': return addressAllOf(state, ctx);
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
       if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];
@@ -955,7 +999,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
     case 'note':
-      return [intent.type === 'standupNote' || intent.type === 'submit' ? closed : state, null];
+      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];
@@ -1013,7 +1057,12 @@ function standupKeep(state: PanelState, s: StandupContext, cursor: number): numb
   const last = first + (s.items[cursor]?.kind === 'going' ? 1 : 0);
   const win = windowFor(s.total, s.rows);
   let scroll = state.standupScroll;
-  if (first < scroll) scroll = first;
+  // up: from the line after the item before it, so the headings above the item (its group, Still
+  // going, its day) show too, when they fit with the item
+  if (first < scroll) {
+    const prev = cursor > 0 ? (s.itemLines[cursor - 1] ?? 0) + (s.items[cursor - 1]?.kind === 'going' ? 1 : 0) + 1 : 0;
+    scroll = last - prev < win.rows ? Math.min(prev, first) : first;
+  }
   if (last >= scroll + win.rows) scroll = last - win.rows + 1;
   // the first item: the screen's own header shows too
   if (cursor === 0) scroll = 0;
@@ -1065,7 +1114,10 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     case 'standupNote':
       if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'making the standup note …'}, {type: 'standupNote', roots: s.roots}];
+    case 'standupArchive':
+      if (!s?.ready || !s.roots.length) return [{...state, message: NEEDS_NEWER_ENGINE}, null];
+      return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
     case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
-    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, \` or Esc back`}, null];
+    default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane, o the PR, c the Slack note, A the archive, \` or Esc back`}, null];
   }
 }

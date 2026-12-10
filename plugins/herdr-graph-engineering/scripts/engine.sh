@@ -540,7 +540,7 @@ mentioned() { # repo file: each pull request URL the lane holds that is not its 
 # user's answer owns, releases or leaves one alone; AFK does not answer it.
 old_resources() { # repo dir: the question, once
     local r="$1" d="$2" al wl f n lj live lines="" ent kind
-    ls "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    { compgen -G "$d/*.yaml" || compgen -G "$d/closed/*.yaml"; } >/dev/null || return 0
     grep -l 'status: unconfirmed' "$d"/*.yaml "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
     herdr_bin || return 0
     al="$(hx agent list 2>/dev/null)" && jq -e '.result.agents | arrays' >/dev/null 2>&1 <<<"$al" || return 0
@@ -1688,6 +1688,17 @@ standup_step() {
     lane_sh standup auto --repo "$1" --lane "$3" --text "$4" >/dev/null 2>&1 || true
 }
 
+# standup_archive_step REPO DIR: the standup archive (lane.sh standup archive --run), at the first tick of each
+# local day: entries older than the summary window or already shared, and the summary days before the
+# window, move to standup-archive.jsonl. DIR/standup-archive.day holds the day it last ran
+standup_archive_step() {
+    local day
+    day="$(date +%Y-%m-%d)"
+    [ "$(cat "$2/standup-archive.day" 2>/dev/null)" != "$day" ] || return 0
+    lane_sh standup archive --run --repo "$1" >/dev/null 2>&1 || return 0
+    printf '%s\n' "$day" >"$2/standup-archive.day"
+}
+
 # view_empty_refused DIR NEW: true (0) when NEW is the empty view "[]", DIR/view.json is not empty, and
 # the folder still holds a lane file (open or closed). Then it logs this writer's pid, copy (the scripts
 # folder it runs from) and cwd to DIR/view-guard.log, so the caller keeps the view it has.
@@ -1754,7 +1765,7 @@ write_view() {
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
 ordered() {
     local d="$1" f n j out
-    ls "$d"/*.yaml >/dev/null 2>&1 || return 0
+    compgen -G "$d/*.yaml" >/dev/null || return 0
     # read_json's cache: one jq for the folder, not one yq and one jq per lane
     if out="$(for f in "$d"/*.yaml; do
             [ -f "$f" ] || continue
@@ -1791,7 +1802,7 @@ tick_same() {
 # A lane the closed-lane cache holds unchanged is closed (src/view.sh view_cache_same).
 closed_unsettled() {
     local d="$1" f n j out same=""
-    ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    compgen -G "$d/closed/*.yaml" >/dev/null || return 0
     [ -n "$lane" ] || same="$(tick_same "$d")"$'\n'
     out="$(for f in "$d"/closed/*.yaml; do
             [ -f "$f" ] || continue
@@ -2101,7 +2112,9 @@ tick_repo() { # repo dir
         done < <(closed_unsettled "$d")
         tt_mark closed closed_keep
         closed_keep_step "$r" "$d"
-        tt_mark closed_keep spaces
+        tt_mark closed_keep standup_archive
+        standup_archive_step "$r" "$d"
+        tt_mark standup_archive spaces
         sweep_spaces "$d"
         tt_mark spaces streams
         # the monitors' data streams: repair, age, eviction to the lane budget, closed lanes after
@@ -4033,7 +4046,7 @@ space_close() {
 sweep_spaces() {
     local d="$1" f o wl ws n out mine
     herdr_bin || return 0
-    ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    compgen -G "$d/closed/*.yaml" >/dev/null || return 0
     wl="$(hx workspace list 2>/dev/null)" && jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl" || return 0
     while IFS=$'\t' read -r n ws; do
         [ -n "$n" ] && [ -n "$ws" ] || continue
@@ -4057,7 +4070,7 @@ sweep_spaces() {
 # stream jq cannot read (a lane file of two YAML documents) takes one yq per lane, as before.
 closed_spaces() {
     local d="$1" wl="$2" f n j out ws same paths
-    ls "$d"/closed/*.yaml >/dev/null 2>&1 || return 0
+    compgen -G "$d/closed/*.yaml" >/dev/null || return 0
     # "<lane file> TAB <workspace,...>" for each cached lane, and the set of those files
     same="$(tick_same "$d" spaces)"
     paths=$'\n'"$(printf '%s\n' "$same" | cut -f1)"$'\n'

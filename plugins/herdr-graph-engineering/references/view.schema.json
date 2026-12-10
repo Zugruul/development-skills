@@ -430,16 +430,78 @@
         "since": {"description": "The local day of the oldest started change, at most 14 days back (YYYY-MM-DD).", "type": "string"},
         "today": {"description": "The local day the summary was made (YYYY-MM-DD). A front end makes Today, Yesterday and the weekday labels from it.", "type": "string"},
         "still_going": {"description": "Every item that is not done, newest start first.", "type": "array", "items": {"$ref": "#/$defs/standupGoing"}},
-        "days": {"description": "One block per local day with a finished change, newest first; a day with none is left out.", "type": "array", "items": {"$ref": "#/$defs/standupDay"}}
+        "days": {"description": "One block per local day with a finished change, newest first; a day with none is left out.", "type": "array", "items": {"$ref": "#/$defs/standupDay"}},
+        "groups": {"description": "The groups of the items, one heading each, in order: by repository, then project, the repository alone first. A front end shows each group's Still going, then its days. Absent in a file of an older engine.", "type": "array", "items": {"$ref": "#/$defs/standupGroup"}},
+        "archive": {"description": "What the standup archive holds (standup-archive.json, lane.sh standup archive); absent before the first archive run.", "$ref": "#/$defs/standupArchiveCounts"}
+      }
+    },
+    "standupArchiveCounts": {
+      "type": "object",
+      "required": ["entries", "days"],
+      "properties": {
+        "entries": {"description": "The archived entries a reader sees (a title entry is not counted).", "$ref": "#/$defs/count"},
+        "days": {"description": "The archived summary days.", "$ref": "#/$defs/count"},
+        "through": {"description": "The window start of the newest archive run (YYYY-MM-DD): the summary days before it are archived; null when no run moved anything. Always in view-standup.json; in lane.sh standup archive --json it is the object's own through.", "anyOf": [{"type": "null"}, {"type": "string"}]}
+      }
+    },
+    "standupArchive": {
+      "description": "lane.sh standup archive --json: the standup archive of a lane folder (src/standup.sh su_archive_view), from standup-archive.jsonl. Not a view file: a front end asks lane.sh for it.",
+      "type": "object",
+      "required": ["view_version", "through", "counts", "days"],
+      "properties": {
+        "view_version": {"const": 1},
+        "through": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "counts": {"$ref": "#/$defs/standupArchiveCounts"},
+        "days": {"description": "One block per local day, newest first (an entry with no time in a last block, day \"\"); with --since DAY only that day and later.", "type": "array", "items": {"$ref": "#/$defs/standupArchiveDay"}},
+        "groups": {"description": "The groups of the done lines and entries shown, in order (as in standupSummary); a record from before the groups counts for the repository of the lane folder.", "type": "array", "items": {"$ref": "#/$defs/standupGroup"}}
+      }
+    },
+    "standupGroup": {
+      "description": "One repository and project of the standup (src/standup.sh su_gorder): label is the heading, \"repo (project)\", or the repository alone when project is null.",
+      "type": "object",
+      "required": ["repo", "project", "label"],
+      "properties": {
+        "repo": {"type": "string"},
+        "project": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "label": {"type": "string"}
+      }
+    },
+    "standupArchiveDay": {
+      "type": "object",
+      "required": ["day", "done", "entries"],
+      "properties": {
+        "day": {"type": "string"},
+        "done": {"description": "The finished changes of an archived summary day.", "type": "array", "items": {"$ref": "#/$defs/standupDone"}},
+        "entries": {"description": "The archived entries of the day, oldest first, each with its lane and item.", "type": "array", "items": {"$ref": "#/$defs/standupArchiveEntry"}}
+      }
+    },
+    "standupArchiveEntry": {
+      "type": "object",
+      "required": ["lane", "key", "name", "repo", "project", "id", "type", "at", "text"],
+      "properties": {
+        "lane": {"type": "string"},
+        "key": {"type": "string"},
+        "name": {"type": "string"},
+        "repo": {"description": "The name of the item's repository (su_group): the folder of its main checkout.", "type": "string"},
+        "project": {"description": "The item's project in a monorepo: the scope of its PR title, else the one plugin or package folder its branch changes; null: the repository alone.", "anyOf": [{"type": "null"}, {"type": "string"}]},
+        "id": {"$ref": "#/$defs/count"},
+        "type": {"enum": ["started", "main", "scope", "review", "blocker", "in_review", "done"]},
+        "at": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "text": {"type": "string"},
+        "reviewer": {"type": "string"},
+        "ref": {"type": "string"},
+        "excluded": {"type": "boolean"}
       }
     },
     "standupGoing": {
       "type": "object",
-      "required": ["key", "name", "name_from", "status", "age_days", "now", "pr", "lanes"],
+      "required": ["key", "name", "name_from", "repo", "project", "status", "age_days", "now", "pr", "lanes"],
       "properties": {
         "key": {"description": "The item: the ticket, else the first own PR URL, else the lane.", "type": "string"},
         "name": {"type": "string"},
         "name_from": {"description": "Where the name comes from; not shown.", "enum": ["title", "pr", "idea"]},
+        "repo": {"description": "The name of the item's repository (su_group): the folder of its main checkout.", "type": "string"},
+        "project": {"description": "The item's project in a monorepo: the scope of its PR title, else the one plugin or package folder its branch changes; null: the repository alone.", "anyOf": [{"type": "null"}, {"type": "string"}]},
         "status": {"description": "The glyph: in_progress and in_review a half circle, blocked and needs_you a square, with the word blocked.", "enum": ["in_progress", "in_review", "blocked", "needs_you"]},
         "started": {"anyOf": [{"type": "null"}, {"type": "string"}]},
         "age_days": {"type": "integer"},
@@ -458,11 +520,13 @@
     },
     "standupDone": {
       "type": "object",
-      "required": ["key", "name", "name_from", "pr", "lanes", "at"],
+      "required": ["key", "name", "name_from", "repo", "project", "pr", "lanes", "at"],
       "properties": {
         "key": {"type": "string"},
         "name": {"type": "string"},
         "name_from": {"enum": ["title", "pr", "idea"]},
+        "repo": {"description": "The name of the item's repository (su_group): the folder of its main checkout.", "type": "string"},
+        "project": {"description": "The item's project in a monorepo: the scope of its PR title, else the one plugin or package folder its branch changes; null: the repository alone.", "anyOf": [{"type": "null"}, {"type": "string"}]},
         "pr": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/standupPr"}]},
         "lanes": {"type": "array", "items": {"$ref": "#/$defs/standupLane"}},
         "at": {"$ref": "#/$defs/time"}

@@ -4,7 +4,7 @@
 // out: Still going first, then one block per day, newest first. What Enter opens and the day labels
 // are decided here, so every front end does the same.
 
-import type {Lane, StandupDay, StandupDone, StandupGoing, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
+import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const str = (v: unknown): string => (typeof v === 'string' ? v : '');
@@ -22,6 +22,17 @@ function lanes(v: unknown): StandupLaneRef[] {
     ? [{lane: l['lane'], where: l['where']}] : []));
 }
 
+/** The archive counts of a summary file; undefined when it has none or they are not counts. */
+function archiveCounts(v: unknown): StandupArchiveCounts | undefined {
+  if (!isObject(v) || typeof v['entries'] !== 'number' || typeof v['days'] !== 'number') return undefined;
+  return {entries: Math.max(0, Math.floor(v['entries'])), days: Math.max(0, Math.floor(v['days'])), through: DAY.test(str(v['through'])) ? str(v['through']) : null};
+}
+
+/** The repository and project of an item in the file: repo '' when the file has none (an older engine). */
+function group(v: Record<string, unknown>): {repo: string; project: string | null} {
+  return {repo: str(v['repo']), project: typeof v['project'] === 'string' && v['project'] !== '' ? v['project'] : null};
+}
+
 /** One file's text as a summary of repository `root`; null when it is not one (a bad or newer file). */
 export function parseStandupSummary(text: string, root: string): StandupSummary | null {
   let data: unknown;
@@ -31,16 +42,17 @@ export function parseStandupSummary(text: string, root: string): StandupSummary 
     if (!isObject(g) || typeof g['key'] !== 'string' || typeof g['name'] !== 'string') return [];
     const status = STATUSES.includes(g['status'] as StandupStatus) ? g['status'] as StandupStatus : 'in_progress';
     return [{key: g['key'], name: g['name'], status, started: DAY.test(str(g['started'])) ? str(g['started']) : null,
-      age_days: typeof g['age_days'] === 'number' && g['age_days'] >= 0 ? Math.floor(g['age_days']) : 0, now: str(g['now']), pr: pr(g['pr']), lanes: lanes(g['lanes']), root}];
+      age_days: typeof g['age_days'] === 'number' && g['age_days'] >= 0 ? Math.floor(g['age_days']) : 0, now: str(g['now']), pr: pr(g['pr']), lanes: lanes(g['lanes']), root, ...group(g)}];
   });
   const days: StandupDay[] = (Array.isArray(data['days']) ? data['days'] : []).flatMap((d): StandupDay[] => {
     if (!isObject(d) || !DAY.test(str(d['day']))) return [];
     const done: StandupDone[] = (Array.isArray(d['done']) ? d['done'] : []).flatMap((x): StandupDone[] => (
       isObject(x) && typeof x['key'] === 'string' && typeof x['name'] === 'string'
-        ? [{key: x['key'], name: x['name'], pr: pr(x['pr']), lanes: lanes(x['lanes']), at: str(x['at']), root}] : []));
+        ? [{key: x['key'], name: x['name'], pr: pr(x['pr']), lanes: lanes(x['lanes']), at: str(x['at']), root, ...group(x)}] : []));
     return done.length ? [{day: str(d['day']), done}] : [];
   });
-  return {since: str(data['since']), today: str(data['today']), still_going: going, days, roots: [root]};
+  const archive = archiveCounts(data['archive']);
+  return {since: str(data['since']), today: str(data['today']), still_going: going, days, ...(archive ? {archive} : {}), roots: [root]};
 }
 
 /**
@@ -58,8 +70,17 @@ export function mergeStandupSummaries(all: readonly (StandupSummary | null)[]): 
     today: have.map((s) => s.today).sort().at(-1) ?? '',
     still_going: have.flatMap((s) => s.still_going).sort((a, b) => (b.started ?? '').localeCompare(a.started ?? '')),
     days: [...byDay].sort((a, b) => b[0].localeCompare(a[0])).map(([day, done]) => ({day, done: [...done].sort((a, b) => b.at.localeCompare(a.at))})),
+    ...mergedArchive(have),
     roots: have.flatMap((s) => s.roots),
   };
+}
+
+/** The archive counts of several summaries added up; through the latest. Nothing when none has an archive. */
+function mergedArchive(have: readonly StandupSummary[]): {archive?: StandupArchiveCounts} {
+  const all = have.flatMap((s) => (s.archive ? [s.archive] : []));
+  if (!all.length) return {};
+  const through = all.flatMap((a) => (a.through ? [a.through] : [])).sort().at(-1) ?? null;
+  return {archive: {entries: all.reduce((n, a) => n + a.entries, 0), days: all.reduce((n, a) => n + a.days, 0), through}};
 }
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -91,12 +112,41 @@ export function statusMark(status: StandupStatus): '◐' | '■' {
   return status === 'blocked' || status === 'needs_you' ? '■' : '◐';
 }
 
-/** The items of the screen in order, each one cursor stop: Still going, then each day's changes. */
+/** The last folder of a path: the repository's name for an item of an older engine's file. */
+const folderName = (path: string): string => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path;
+
+/** An item's repository: its repo, else the name of its root's folder. */
+const repoOf = (x: StandupGoing | StandupDone): string => x.repo || folderName(x.root);
+
+/** A plain order of strings, by code point, as jq sorts them (src/standup.sh su_gorder). */
+const byCode = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * The groups of the screen: one per repository and project, by repository, then project, the
+ * repository alone first (as su_gorder). Each holds its Still going items and its days, in the
+ * summary's order; a day with none of its changes is left out. Empty when nothing is going or done.
+ */
+export function standupGroups(s: StandupSummary | undefined): StandupGroup[] {
+  if (!s) return [];
+  const keyOf = (x: StandupGoing | StandupDone): string => `${repoOf(x)}\u0000${x.project ?? ''}`;
+  const seen = new Map<string, {repo: string; project: string | null}>();
+  for (const x of [...s.still_going, ...s.days.flatMap((d) => d.done)]) if (!seen.has(keyOf(x))) seen.set(keyOf(x), {repo: repoOf(x), project: x.project});
+  return [...seen].sort((a, b) => byCode(a[1].repo, b[1].repo) || byCode(a[1].project ?? '', b[1].project ?? '')).map(([k, g]) => ({
+    ...g,
+    label: g.project !== null ? `${g.repo} (${g.project})` : g.repo,
+    still_going: s.still_going.filter((x) => keyOf(x) === k),
+    days: s.days.flatMap((d) => {
+      const done = d.done.filter((x) => keyOf(x) === k);
+      return done.length ? [{day: d.day, done}] : [];
+    }),
+  }));
+}
+
+/** The items of the screen in order, each one cursor stop: group by group, its Still going, then each day's changes. */
 export type StandupItem = {readonly kind: 'going'; readonly item: StandupGoing} | {readonly kind: 'done'; readonly item: StandupDone; readonly day: string};
 export function standupItems(s: StandupSummary | undefined): StandupItem[] {
-  if (!s) return [];
-  return [...s.still_going.map((item): StandupItem => ({kind: 'going', item})),
-    ...s.days.flatMap((d) => d.done.map((item): StandupItem => ({kind: 'done', item, day: d.day})))];
+  return standupGroups(s).flatMap((g) => [...g.still_going.map((item): StandupItem => ({kind: 'going', item})),
+    ...g.days.flatMap((d) => d.done.map((item): StandupItem => ({kind: 'done', item, day: d.day})))]);
 }
 
 /**

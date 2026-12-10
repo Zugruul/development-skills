@@ -1,6 +1,6 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
-import {closedHeaderParts, CONFIRM_MARK, groupButtons, headerLeft, type ClosedPart, type Row} from '../model/rows.js';
+import {addressAllButton, closedHeaderParts, CONFIRM_MARK, groupButtons, headerLeft, type ClosedPart, type Row} from '../model/rows.js';
 import {sectionColor, theme} from './theme.js';
 
 interface Props {
@@ -9,8 +9,8 @@ interface Props {
 }
 
 /**
- * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end, grey italic. CLOSED adds
- * its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
+ * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end, grey italic; NEEDS YOU
+ * ends with [ADDRESS ALL], green. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
  */
 export const SectionHeader = memo(function SectionHeader({row, width}: Props) {
   if (row.section === 'closed') {
@@ -29,12 +29,18 @@ export const SectionHeader = memo(function SectionHeader({row, width}: Props) {
     );
   }
   const buttons = groupButtons(row, width);
+  const all = addressAllButton(row, width);
   return (
     <Box width={width} justifyContent="space-between">
       <Box>
         <Text bold color={sectionColor[row.section]}>{row.title} ({row.count})</Text>
       </Box>
-      {buttons.length > 0 && <Text italic color={theme.grey}>{buttons.map((b) => b.text).join('')}</Text>}
+      {(buttons.length > 0 || all) && (
+        <Text>
+          {buttons.length > 0 && <Text italic color={theme.grey}>{buttons.map((b) => b.text).join('')}</Text>}
+          {all && <Text color={theme.green}>{buttons.length > 0 ? ' ' : ''}{all.text}</Text>}
+        </Text>
+      )}
     </Box>
   );
 });

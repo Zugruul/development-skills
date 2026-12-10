@@ -37,23 +37,27 @@ nprompt() { ng notify prompt --session graph --id 1 --index "${1:-0}" 2>&1; }
 nstate idle
 out="$(nprompt)"
 check "the clear keys go first" "w1:p1 keys ctrl+e ctrl+u" "$(nsent | head -1)"
-check "then the text, in the orchestrator's pane" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
+check "then the text, in the orchestrator's pane" "w1:p1 text /reload-plugins" "$(nsent | sed -n 2p)"
 check "the text is sent once" "1" "$(nsent | grep -c ' text ')"
-check_absent "no Enter" "enter" "$(nsent | tr '[:upper:]' '[:lower:]')"
-check_absent "nothing is submitted" "agent prompt" "$(cat "$N_TMP/calls.log")"
+check "then it is submitted with one Enter, as [start] submits" "w1:p1 keys enter" "$(nsent | tail -1)"
+check "Enter is pressed once" "1" "$(nsent | grep -c ' keys enter$')"
+check "it says it was sent" "sent" "$out"
 check_absent "never ctrl+c or esc" "ctrl+c" "$(cat "$N_TMP/calls.log")"
 nstate "done" opencode
-nprompt >/dev/null
+out="$(nprompt)"
 check "OpenCode: the same keys and text" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
+check_absent "OpenCode: a box that cannot be seen empty is not submitted" "keys enter" "$(nsent)"
+check "OpenCode: it says to check the box" "typed: check the box, then press Enter" "$out"
 nstate idle codex
 nprompt 1 >/dev/null
-check "the second index sends the second prompt" "w1:p1 text go on with the lanes" "$(nsent | tail -1)"
+check "the second index sends the second prompt" "w1:p1 text go on with the lanes" "$(nsent | grep " text " | tail -1)"
 nstate working
 nprompt >/dev/null
 check "working: nothing is sent yet" "0" "$(nsent | grep -c .)"
 nstate idle
 ng notify prompt --session graph --retry >/dev/null 2>&1
-check "idle again: the waiting prompt is typed" "w1:p1 text /reload-plugins" "$(nsent | tail -1)"
+check "idle again: the waiting prompt is typed" "w1:p1 text /reload-plugins" "$(nsent | grep " text " | tail -1)"
+check "and submitted with one Enter" "w1:p1 keys enter" "$(nsent | tail -1)"
 for st in blocked unknown; do
     nstate "$st"
     out="$(nprompt)"

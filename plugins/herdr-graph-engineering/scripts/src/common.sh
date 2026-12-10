@@ -278,8 +278,8 @@ write_session() { # path, json
 
 # read_json YAML-PATH: the file as JSON on stdout (yq -o=json '.'), from a cache when the file's text
 # is the text the cache holds. A tick reads the same lane and session files many times; yq is the
-# costly process, and a cache hit starts none (the text is read with the read builtin). The text
-# decides, never a time stamp: a write in the same second, or of the same size, is a miss. The cache
+# costly process, and a cache hit starts none (the text is read with the read builtin). Up to 64
+# KiB the text decides, never a time stamp: a write in the same second, or of the same size, is a miss. The cache
 # is one file per folder and file name, "<text> NL RS <key> NL <json>" (the whole text is compared, so
 # a text with that separator in it is no problem), under HERDR_GRAPH_JSON_CACHE, else
 # ${TMPDIR:-/tmp}/herdr-graph-json-<uid>. The folder is used only when it is private: this user
@@ -291,7 +291,10 @@ write_session() { # path, json
 # without the key, or a file this user does not own, is a miss: a folder whose mode changes after
 # its check, or that is removed and made again, gives no forged entry (the key is in the memory of
 # the process, and an entry written by anyone else does not hold it). A file
-# larger than 64 KiB is always read by yq: bash's string work on it costs more than yq does.
+# larger than 64 KiB (a session file of many decisions) is kept by its stat instead: size, inode,
+# change and modification times (json_stat), as "<key> <stat> NL <json>" in <entry>.big, written only
+# when the stat did not change while yq read it. Its text is never compared: bash's string work on it
+# costs more than yq does. An unchanged one is parsed once.
 # A file that cannot be read, or that yq refuses, is yq's answer as before (its message, its exit).
 JSON_CACHE_RS=$'\n\036'
 JSON_CACHE_KEY="" JSON_CACHE_KEY_DIR=""
@@ -334,18 +337,39 @@ json_cache_key() { # folder
     [ "${#key}" -eq 32 ] || return 1
     JSON_CACHE_KEY="$key"
 }
+# json_stat FILE: its size, inode, change and modification times (sub-second where the file system
+# has them), one line from one stat: the key of a file past 64 KiB in read_json. GNU stat, else BSD
+# stat (macOS), chosen by the shell's OSTYPE (no process)
+json_stat() {
+    case "${OSTYPE:-}" in
+        darwin* | *bsd* | dragonfly*) stat -f '%z %i %Fc %Fm' "$1" 2>/dev/null ;;
+        *) stat -c '%s %i %z %y' "$1" 2>/dev/null ;;
+    esac
+}
 read_json() { # yaml path -> JSON on stdout
-    local c k rs text="" again="" entry="" out rc LC_ALL=C
+    local c k rs text="" again="" entry="" out rc big=0 sk="" hd="" line LC_ALL=C
     c="${HERDR_GRAPH_JSON_CACHE:-${TMPDIR:-/tmp}/herdr-graph-json-${UID:-0}}"
     k="${1%/*}"; [ "$k" != "$1" ] || k=.
     k="${k##*/}_${1##*/}"; k="${k//[^A-Za-z0-9._-]/_}"
     if [ -f "$1" ] && [ -r "$1" ] && json_cache_private "$c" &&
         { [ "$JSON_CACHE_KEY_DIR" = "$c" ] || json_cache_key "$c"; } && [ -n "$JSON_CACHE_KEY" ]; then
         rs="$JSON_CACHE_RS$JSON_CACHE_KEY"$'\n'
-        # read stops at a NUL byte with status 0: such a file is never cached (its text would be cut).
-        # A text past 64 KiB is never cached either: bash's string work on it costs more than yq
-        ! IFS= read -r -d '' text <"$1" || text=""
-        [ "${#text}" -le 65536 ] || text=""
+        # read stops at a NUL byte with status 0: such a file is never cached by its text (it would be
+        # cut). It stops after 64 KiB + 1 byte with status 0 too: a text past 64 KiB is kept by its
+        # stat (json_stat) in <entry>.big, "<key> <stat> NL <json>": bash's string work on its text
+        # costs more than yq
+        if IFS= read -r -d '' -n 65537 text <"$1"; then
+            [ "${#text}" -le 65536 ] || big=1
+            text=""
+        fi
+        if [ "$big" -eq 1 ]; then
+            sk="$(json_stat "$1")" || sk=""
+            hd="$JSON_CACHE_KEY $sk"
+            if [ -n "$sk" ] && [ -f "$c/$k.big" ] && [ ! -L "$c/$k.big" ] && [ -O "$c/$k.big" ] &&
+                { IFS= read -r line && [ "$line" = "$hd" ] && cat; } <"$c/$k.big" 2>/dev/null; then
+                return 0
+            fi
+        fi
         # substrings only: a pattern removal (%% or #*) is quadratic on a large lane file
         if [ -n "$text" ] && [ -f "$c/$k" ] && [ ! -L "$c/$k" ] && [ -O "$c/$k" ]; then
             IFS= read -r -d '' entry <"$c/$k"
@@ -358,6 +382,12 @@ read_json() { # yaml path -> JSON on stdout
     out="$(yq -o=json '.' "$1")"; rc=$?
     [ "$rc" -eq 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; return "$rc"; }
     printf '%s\n' "$out"
+    if [ -n "$sk" ]; then
+        # kept only when the file did not change while yq read it
+        [ "$(json_stat "$1")" = "$sk" ] || return 0
+        { (umask 077 && set -C && printf '%s\n%s\n' "$hd" "$out" >"$c/$k.big.$$") && mv -f "$c/$k.big.$$" "$c/$k.big"; } 2>/dev/null || rm -f "$c/$k.big.$$" 2>/dev/null
+        return 0
+    fi
     [ -n "$text" ] || return 0
     ! IFS= read -r -d '' again <"$1" 2>/dev/null || return 0
     [ "$again" = "$text" ] || return 0

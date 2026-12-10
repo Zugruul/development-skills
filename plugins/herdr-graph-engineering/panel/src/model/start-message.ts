@@ -111,3 +111,26 @@ export function startMessage(item: StartItem, now: string): string {
   if (platform().utf8Bytes(body) > room) body = `${cutBytes(body, room - platform().utf8Bytes(CUT_NOTE) - 1)}\n${CUT_NOTE}`;
   return `${head}\n${body}\n${tail}`;
 }
+
+/** The total cap of one [ADDRESS ALL] message: the items that do not fit are named, not sent. */
+const ALL_MAX = 64 * 1024;
+
+/**
+ * The one message [ADDRESS ALL] sends to an orchestrator: every open NEEDS YOU item it owns, each as
+ * its own "Start NEEDS YOU item v1" block (the same text [start] sends), in list order. Blocks that
+ * would pass ALL_MAX are left out and counted on the last line; at least one block is always sent.
+ */
+export function addressAllMessage(items: readonly StartItem[], now: string): string {
+  const blocks = items.map((it) => startMessage(it, now));
+  const head = `Address all NEEDS YOU items v1\ncount: ${items.length}\nAddress every block below, one at a time, each by "Start NEEDS YOU item" in the orchestrate skill.`;
+  const kept: string[] = [];
+  let bytes = platform().utf8Bytes(head);
+  for (const b of blocks) {
+    const n = platform().utf8Bytes(b) + 2;
+    if (kept.length && bytes + n > ALL_MAX) break;
+    kept.push(b);
+    bytes += n;
+  }
+  const left = blocks.length - kept.length;
+  return [head, ...kept, ...(left ? [`${left} more item(s) not in this message (too large): lane.sh item and session.sh show have them.`] : [])].join('\n\n');
+}

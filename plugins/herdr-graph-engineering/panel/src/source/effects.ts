@@ -42,6 +42,7 @@ export const mockEffects: Effects = {
   async run(effect) {
     const message = mockLine(effect);
     if (effect.type === 'standupNote') return {ok: true, message, text: '**Standup since Dec 7**\n\n**Done**\n- **Standup timeline**: [#899](https://github.com/o/r/pull/899)'};
+    if (effect.type === 'standupArchive') return {ok: true, message, text: 'Standup archive (before Wed Nov 25)\n\nThu Nov 5\n ✓ Ship the old parser  #1'};
     return {ok: !message.startsWith('no '), message};
   },
 };
@@ -54,7 +55,7 @@ function mockLine(effect: Effect): string {
       }
       case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
-      case 'typePrompt': return `mock: typed "${effect.text}" in ${effect.session} (no Enter)`;
+      case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
         if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
         return effect.target.kind === 'orch'
@@ -72,10 +73,12 @@ function mockLine(effect: Effect): string {
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
+      case 'addressAll': return effect.sends.map((s) => `mock: herdr agent prompt ${s.owner} "Address all NEEDS YOU items v1 …" (${s.count} items)`).join('; ');
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
       case 'standupNote': return `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
+      case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
       case 'standupMark': return effect.write.action === 'mark'
@@ -389,6 +392,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await herdr(['agent', 'prompt', effect.owner, effect.message]);
           return code === 0 ? ok(`started "${effect.item.title}" with ${effect.owner}`) : bad(`could not reach ${effect.owner} (exit ${code})${fenced(code, out)}; start it in its chat`);
         }
+        case 'addressAll': {
+          // one message per orchestrator, typed and submitted by herdr agent prompt, as [start]; a failure
+          // stops the rest, so nothing is sent twice when the user presses it again
+          const done: string[] = [];
+          for (const s of effect.sends) {
+            const {code, out} = await herdr(['agent', 'prompt', s.owner, s.message]);
+            if (code !== 0) return bad(`${done.length ? `${done.join(', ')}; ` : ''}could not reach ${s.owner} (exit ${code})${fenced(code, out)}; address its items in its chat`);
+            done.push(`${s.count} item${s.count === 1 ? '' : 's'} sent to ${s.owner}`);
+          }
+          return ok(`address all: ${done.join(', ')}`);
+        }
         case 'saveView': {
           // D7: the one file the panel writes, only on t, atomically; the choice stays in memory when it fails
           // a later storage epoch (multi-server P1): the panel writes nothing, checked at the key
@@ -425,6 +439,16 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             parts.push(out.trim());
           }
           return {ok: true, message: 'standup note: select it and copy it', text: parts.join('\n\n')};
+        }
+        case 'standupArchive': {
+          // the standup archive (older and shared updates): lane.sh standup archive, one per repository
+          const parts: string[] = [];
+          for (const root of effect.roots) {
+            const {code, out} = await script('lane.sh', ['standup', 'archive', '--repo', root]);
+            if (code !== 0) return bad(`could not read the standup archive (exit ${code})${tail(out)}`);
+            parts.push(out.trim());
+          }
+          return {ok: true, message: 'standup archive', text: parts.join('\n\n')};
         }
         case 'saveLayout': {
           // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails

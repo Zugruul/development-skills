@@ -46,6 +46,8 @@ const MAPPED: Record<string, readonly string[]> = {
   StandupSummary: ['standupSummary'],
   StandupGoing: ['standupGoing'],
   StandupDay: ['standupDay'],
+  StandupGroup: ['standupGroup'],
+  StandupArchiveCounts: ['standupArchiveCounts'],
   StandupDone: ['standupDone'],
   StandupPr: ['standupPr'],
   StandupLaneRef: ['standupLane'],
@@ -79,6 +81,8 @@ const PANEL_ONLY: Record<string, readonly string[]> = {
   StandupGoing: ['root'],
   StandupDone: ['root'],
   StandupSummary: ['roots'],
+  // the items of the group, which the panel files under it itself (model/standup-summary.ts standupGroups)
+  StandupGroup: ['still_going', 'days'],
 };
 
 /** Fields parse-view.ts renames: the panel's name and the name in the view file. */

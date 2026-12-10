@@ -286,6 +286,18 @@
 #                                                 (src/standup.sh su_summary, the panel's standup tab;
 #                                                 the engine writes the same object to view-standup.json);
 #                                                 --json the object, --note the note to paste into Slack
+#   lane.sh standup archive [--since DAY] [--json]   read-only: the standup archive (standup-archive.jsonl),
+#                                                 newest day first: the archived summary days (their done
+#                                                 lines) and the archived entries with their change's name;
+#                                                 --since DAY only that day and later, --json the object
+#   lane.sh standup archive --run [--now TIME]    archive now (the engine runs it at the first tick of each
+#                                                 local day): entries older than the summary window (14 days)
+#                                                 or already shared, and the summary days before the window,
+#                                                 move out of the lane files into standup-archive.jsonl; never
+#                                                 deleted. A lane keeps the newest entry of each type while it
+#                                                 runs or while that entry is in the window, and its newest
+#                                                 title. Prints ARCHIVED N entries, M days or ARCHIVE NOTHING;
+#                                                 a second run changes nothing
 # After every write, lane.sh runs `engine.sh tick --lane L --no-gh` (not while HERDR_GRAPH_IN_TICK=1:
 # the engine's own writes, which its running tick already reads).
 # Exit codes: 0 ok, 1 error, 2 usage, 6 invalid pattern or lane, 7 retry limit reached.
@@ -323,7 +335,7 @@ shift
 # standup takes a sub-command first: add, progress, mark, unmark, show (and auto, the engine's)
 sub=""
 if [ "$cmd" = standup ]; then sub="${1:-}"; [ $# -eq 0 ] || shift; fi
-sutype="" reviewer="" unshared=0 su_note=0 su_now=""
+sutype="" reviewer="" unshared=0 su_note=0 su_now="" su_since="" su_run=0
 # standup summary --note is a flag (elsewhere --note takes a value)
 if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
     su_args=()
@@ -380,6 +392,8 @@ while [ $# -gt 0 ]; do
         --reviewer) need_value "$1" $#; reviewer="$2"; shift 2 ;;
         --unshared) unshared=1; shift ;;
         --now) need_value "$1" $#; su_now="$2"; shift 2 ;;
+        --since) need_value "$1" $#; su_since="$2"; shift 2 ;;
+        --run) su_run=1; shift ;;
         --title) need_value "$1" $#
             case "$2" in *[[:cntrl:]]*) die "--title must be one line of text" 2 ;; esac
             title="$2"; shift 2 ;;
@@ -2110,6 +2124,9 @@ standup)
             if jq -e '(.standup.shared // null) != null' >/dev/null <<<"$lj"; then
                 unlock; printf 'SKIPPED %s: its standup has a shared marker; backfill never moves it\n' "$lane"; return 0
             fi
+            if jq -e '(.standup.archived // null) != null' >/dev/null <<<"$lj"; then
+                unlock; printf 'SKIPPED %s: its standup has archived entries; backfill never moves their ids\n' "$lane"; return 0
+            fi
             due="$(jq -c --slurpfile c "$cfile" "$STANDUP_JQ"' su_backfill($c[0] // {})' <<<"$lj")" || { unlock; die "could not read $file"; }
             if [ "$(jq '.add | length' <<<"$due")" -eq 0 ]; then unlock; printf 'BACKFILL NOTHING %s\n' "$lane"; return 0; fi
             add="[]"
@@ -2149,7 +2166,9 @@ standup)
             [ -n "$f" ] && [ -f "$f" ] || continue
             lj="$(read_json "$f" 2>/dev/null)" || continue
             jq -e '((.pattern // "") | IN("monitor", "ingest")) or (.state // "") == "monitoring"' >/dev/null <<<"$lj" && continue
-            parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$lj")" || continue
+            # its repository and project (su_group): what only git knows first
+            standup_lane_extra <<<"$lj"
+            parts="$(jq -c --argjson p "$parts" "$STANDUP_JQ"' $p + [su_copy]' <<<"$STANDUP_LANE_JSON")" || continue
         done <<<"$files"
         jq -r --arg title "Standup, $(date '+%b %-d')" "$STANDUP_JQ"' su_note($title)' <<<"$parts" ;;
     show)
@@ -2170,7 +2189,58 @@ standup)
             done
             [ "$n" -gt 0 ] || echo "NO STANDUP: no open lane$([ "$unshared" -eq 0 ] || echo " with anything new since its last share")"
         fi ;;
-    *) usage "lane.sh standup add|progress|title|mark|unmark|exclude|include|backfill|copy|show|summary [options] (see the header of lane.sh)" ;;
+    archive)
+        # the archive of older and shared entries and of the summary days older than the window
+        # (src/standup.sh su_archive_*): printed, or (--run) archived now; the engine runs it once a day
+        [[ -z "$su_since" || "$su_since" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "--since must be a day (YYYY-MM-DD)" 2
+        [[ -z "$su_now" || "$su_now" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || die "--now must be an RFC 3339 UTC time (2026-12-09T15:00:00Z)" 2
+        if [ "$su_run" -eq 0 ]; then
+            standup_repo_name "$repo"
+            aj="$(standup_archive_view "$dir" "$su_since" "$STANDUP_REPO_NAME")" || die "could not read the standup archive"
+            if [ "$as_json" -eq 1 ]; then printf '%s\n' "$aj"; else jq -r "$STANDUP_JQ"' su_archive_text' <<<"$aj"; fi
+            exit 0
+        fi
+        at="${su_now:-$(now)}" off="$(standup_utc_offset)" af="$dir/standup-archive.jsonl"
+        floor="$(jq -rn --arg t "$at" --argjson off "$off" --argjson n "$STANDUP_SUMMARY_DAYS" "$STANDUP_JQ"' su_floor($t; $off; $n)')"
+        mkdir -p "$dir"
+        lock "$repo"
+        # the summary days before the window that no run archived yet (a run archives the days before its
+        # window start, its through), read before any entry moves (a done entry places its line)
+        since="$(standup_summary "$dir" "$at" | jq -r '.since')"
+        through=""
+        [ ! -f "$af" ] || through="$(jq -rs '[.[] | objects | select(.kind == "run") | .through // empty] | max // ""' "$af")"
+        drecs="$(STANDUP_SUMMARY_ALL=1 standup_summary "$dir" "$at" "" 36500 |
+            jq -c --arg s "$since" --arg th "$through" --arg t "$at" '.days[] | select(.day < $s and ($th == "" or .day >= $th))
+                | {kind: "day", day, archived_at: $t, done}')"
+        nd=0 ne=0
+        [ -z "$drecs" ] || { printf '%s\n' "$drecs" >>"$af"; nd="$(grep -c . <<<"$drecs")"; }
+        # each lane file, open, CLOSED and cleared: its records first (never twice), then the lane without them
+        while IFS=$'\t' read -r w f; do
+            [ -n "$f" ] && [ -f "$f" ] || continue
+            lj="$(read_json "$f" 2>/dev/null)" || continue
+            # each record names its repository and project (su_group): what only git knows first
+            standup_lane_extra <<<"$lj"
+            recs="$(printf '%s\n' "$STANDUP_LANE_JSON" | jq -c --arg w "$w" --arg fl "$floor" --argjson off "$off" --arg t "$at" \
+                "$STANDUP_JQ"' . + {_where: $w} | su_archive_records($fl; $off; $t)' 2>/dev/null)" || continue
+            [ -n "$recs" ] || continue
+            have="$af"; [ -f "$have" ] || have=/dev/null
+            printf '%s\n' "$recs" | jq -c --slurpfile h "$have" '([$h[] | objects | select(.kind == "entry") | [.lane, .created, .entry.id]]) as $k
+                | select(([.lane, .created, .entry.id]) as $me | any($k[]; . == $me) | not)' >>"$af"
+            n="$(grep -c . <<<"$recs")"
+            file="$f"
+            update_locked "$STANDUP_JQ"' . + {_where: $w} | su_archive_apply($fl; $off; $t) | del(._where)' "standup: $n entries archived" \
+                --arg w "$w" --arg fl "$floor" --argjson off "$off" --arg t "$at"
+            ne=$((ne + n))
+        done < <(STANDUP_SUMMARY_ALL=1 standup_summary_files "$dir")
+        file=""
+        if [ $((ne + nd)) -gt 0 ]; then
+            jq -cn --arg t "$at" --arg s "$since" --argjson e "$ne" --argjson d "$nd" '{kind: "run", at: $t, through: $s, entries: $e, days: $d}' >>"$af"
+            standup_archive_meta "$dir"
+        fi
+        unlock
+        if [ $((ne + nd)) -eq 0 ]; then echo "ARCHIVE NOTHING"
+        else printf 'ARCHIVED %s entr%s, %s day%s\n' "$ne" "$([ "$ne" -eq 1 ] && echo y || echo ies)" "$nd" "$([ "$nd" -eq 1 ] || echo s)"; fi ;;
+    *) usage "lane.sh standup add|progress|title|mark|unmark|exclude|include|backfill|copy|show|summary|archive [options] (see the header of lane.sh)" ;;
     esac ;;
 *) usage "$USAGE" ;;
 esac

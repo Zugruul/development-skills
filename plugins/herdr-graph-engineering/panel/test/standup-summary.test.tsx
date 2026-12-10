@@ -13,7 +13,7 @@ import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
-import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parseStandupSummary, standupItems} from '../src/model/standup-summary.js';
+import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parseStandupSummary, standupGroups, standupItems} from '../src/model/standup-summary.js';
 import {standupFooterLine, standupScreen, topTabLine} from '../src/model/standup-summary-cells.js';
 import type {Lane, StandupSummary, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -84,19 +84,23 @@ test('top tabs: control │ standup, the active one bold with ▌, since when on
   assert.equal(lineText(topTabLine('standup', SUMMARY, 18)), 'control│▌standup', 'both names at every width');
 });
 
-test('layout A at 60 columns: Still going with its age and now line, then the days newest first, the legend and buttons', () => {
+// a line with `right` at the right edge of 60 columns
+const row = (left: string, right: string, width = 60): string => `${left}${' '.repeat(width - left.length - right.length)}${right}`;
+
+test('layout A at 60 columns, under its repository: Still going with its age and now line, then the days newest first, the legend and buttons', () => {
   const text = standupScreen(SUMMARY, 60, -1).lines.map(lineText);
-  assert.deepEqual(text.slice(0, 7), [
-    'Still going  (started earlier, not finished)',
-    ' ◐ Standup summary tab in the panel                    today',
-    '   planning the layout; you pick it on the hub',
-    ' ◐ Opencode profiles with environment credentials or… 2 days',
-    '   in review: waiting on CI or human review             #900',
-    ' ■ Data rules phase 7                                 3 days',
-    '   blocked: waits for your choice on the vendor list',
+  assert.deepEqual(text.slice(0, 8), [
+    'example-app',
+    '  Still going  (started earlier, not finished)',
+    row('   ◐ Standup summary tab in the panel', 'today'),
+    '     planning the layout; you pick it on the hub',
+    row('   ◐ Opencode profiles with environment credentials …', '2 days'),
+    row('     in review: waiting on CI or human review', '#900'),
+    row('   ■ Data rules phase 7', '3 days'),
+    '     blocked: waits for your choice on the vendor list',
   ]);
-  assert.deepEqual(text.slice(7), ['', 'Today · Wed Dec 9', ' ✓ Standup timeline, the standup tab and the standup s… #899',
-    '', 'Yesterday · Tue Dec 8', ' ✓ No test process or event outlives or escapes its te… #894']);
+  assert.deepEqual(text.slice(8), ['  Today · Wed Dec 9', row('   ✓ Standup timeline, the standup tab and the standup…', '#899'),
+    '  Yesterday · Tue Dec 8', row('   ✓ No test process or event outlives or escapes its …', '#894')]);
   for (const l of text) assert.ok(l.length <= 60, `fits 60 columns: ${l}`);
   assert.equal(lineText(standupFooterLine(60)), '✓ done  ◐ ongoing  ■ blocked   [? keys] [c copy for Slack]');
 });
@@ -104,7 +108,7 @@ test('layout A at 60 columns: Still going with its age and now line, then the da
 test('layout A at 40 and 30 columns: names cut with …, under 40 the age and the PR go first', () => {
   const at40 = standupScreen(SUMMARY, 40, -1).lines.map(lineText);
   for (const l of at40) assert.ok(l.length <= 40, `fits 40: ${l}`);
-  assert.match(at40[4] ?? '', /#900$/);
+  assert.match(at40[5] ?? '', /#900$/);
   const at30 = standupScreen(SUMMARY, 30, -1).lines.map(lineText);
   for (const l of at30) assert.ok(l.length <= 30, `fits 30: ${l}`);
   assert.doesNotMatch(at30.join('\n'), /#900|2 days/, 'no age and no PR under 40 columns');
@@ -142,7 +146,8 @@ test('the mounted panel: the standup screen from the start (initial), the first 
   await tick();
   let lines = strip(app.lastFrame()).split('\n');
   assert.match(lines[0] ?? '', /control│▌standup {2}since Mon Dec 7/);
-  assert.match(lines[1] ?? '', /Still going/);
+  assert.match(lines[1] ?? '', /example-app/, 'the repository heading first');
+  assert.match(lines[2] ?? '', /Still going/);
   assert.ok(lines.some((l) => /Today · Wed Dec 9/.test(l)));
   assert.ok(lines.some((l) => /\[c copy for Slack\]/.test(l)), 'the buttons line');
   app.stdin.write('\x1b');
@@ -184,10 +189,10 @@ test('Enter opens the first listed lane on the control screen at its standup tab
 
 test('a click on an item selects it, a second click opens it; a click on #N opens the PR', () => {
   const ctx = ctxOf(ON);
-  // line 0: the top tabs; the screen starts on line 1: the header, then item 0 on line 2, its now line 3, item 1 on line 4
-  const [sel] = update(ON, {type: 'click', line: 4, col: 5}, ctx);
+  // line 0: the top tabs; the screen starts on line 1: the group heading, Still going, then item 0 on line 3, its now line 4, item 1 on line 5
+  const [sel] = update(ON, {type: 'click', line: 5, col: 7}, ctx);
   assert.equal(sel.standupCursor, 1);
-  const [, open2] = update(ON, {type: 'click', line: 2, col: 5}, ctx);
+  const [, open2] = update(ON, {type: 'click', line: 3, col: 7}, ctx);
   assert.deepEqual(open2, {type: 'saveScreen', screen: 'control'}, 'a click on the selected item opens its lane');
   const prLine = standupScreen(SUMMARY, 58, 0).lines.findIndex((l) => lineText(l).endsWith('#900'));
   const col = lineText(standupScreen(SUMMARY, 58, 0).lines[prLine] ?? []).indexOf('#900');
@@ -231,4 +236,96 @@ test('the source reads view-standup.json beside view.json, on its own stamp', ()
   src.refresh();
   assert.equal(src.current().standup?.still_going.length, 3);
   assert.equal(src.current().standup?.days[0]?.day, '2026-12-09');
+});
+
+// the groups: two repositories, one a monorepo with two projects and an item with no project, the other
+// from an older engine (no repo field: the name of its repository folder)
+const going = (key: string, name: string, repo: string | undefined, project: string | null | undefined, started: string, now: string, pr: number | null) => ({
+  key, name, name_from: 'title', ...(repo !== undefined ? {repo, project} : {}), status: 'in_progress', started, age_days: 0, now,
+  pr: pr ? {n: pr, url: `https://github.com/o/r/pull/${pr}`} : null, lanes: []});
+const done = (key: string, name: string, repo: string | undefined, project: string | null | undefined, at: string, pr: number) => ({
+  key, name, name_from: 'pr', ...(repo !== undefined ? {repo, project} : {}), pr: {n: pr, url: `https://github.com/o/r/pull/${pr}`}, lanes: [], at});
+const MONO = {view_version: 1, since: '2026-12-07', today: '2026-12-09',
+  still_going: [
+    going('g1', 'Group the standup', 'development-skills', 'herdr-graph-engineering', '2026-12-09', 'grouping the tab', 910),
+    going('g2', 'Theme toggle', 'development-skills', 'ui-design', '2026-12-08', 'adding the toggle', 911),
+    going('g3', 'Plan the release', 'development-skills', null, '2026-12-07', 'writing the plan', null),
+  ],
+  days: [
+    {day: '2026-12-09', done: [done('d1', 'Archive older standups', 'development-skills', 'herdr-graph-engineering', '2026-12-09T12:00:00Z', 907),
+      done('d2', 'Hub fallback server', 'development-skills', 'ui-design', '2026-12-09T10:00:00Z', 905)]},
+    {day: '2026-12-08', done: [done('d3', 'Standup summary tab', 'development-skills', 'herdr-graph-engineering', '2026-12-08T10:00:00Z', 902)]},
+  ],
+  groups: [{repo: 'development-skills', project: null, label: 'development-skills'},
+    {repo: 'development-skills', project: 'herdr-graph-engineering', label: 'development-skills (herdr-graph-engineering)'},
+    {repo: 'development-skills', project: 'ui-design', label: 'development-skills (ui-design)'}],
+};
+const OLD = {view_version: 1, since: '2026-12-08', today: '2026-12-09',
+  still_going: [going('g4', 'Faster checkout', undefined, undefined, '2026-12-08', 'measuring', 31)],
+  days: [{day: '2026-12-09', done: [done('d4', 'Fix the cart', undefined, undefined, '2026-12-09T11:00:00Z', 30)]}],
+};
+const GROUPED = mergeStandupSummaries([parseStandupSummary(JSON.stringify(MONO), '/w/development-skills'), parseStandupSummary(JSON.stringify(OLD), '/w/other-app')]) as StandupSummary;
+
+test('groups: one per repository and project, by repository then project, the repository alone first; an older file under its folder name', () => {
+  assert.deepEqual(standupGroups(GROUPED).map((g) => g.label),
+    ['development-skills', 'development-skills (herdr-graph-engineering)', 'development-skills (ui-design)', 'other-app']);
+  const hge = standupGroups(GROUPED)[1];
+  assert.deepEqual(hge?.still_going.map((g) => g.key), ['g1']);
+  assert.deepEqual(hge?.days.map((d) => [d.day, d.done.map((x) => x.key)]), [['2026-12-09', ['d1']], ['2026-12-08', ['d3']]]);
+  assert.equal(GROUPED.still_going.find((g) => g.key === 'g3')?.project, null);
+  assert.deepEqual(standupGroups(GROUPED)[0]?.days, [], 'a group with nothing finished has no day');
+  assert.deepEqual(standupItems(GROUPED).map((i) => i.item.key), ['g3', 'g1', 'd1', 'd3', 'g2', 'd2', 'g4', 'd4'], 'the cursor follows the groups');
+  const one = parseStandupSummary(JSON.stringify({...OLD, still_going: [], days: []}), '/w/other-app') as StandupSummary;
+  assert.deepEqual(standupGroups(one), [], 'nothing: no group');
+});
+
+test('groups at 60 columns: each heading once, its items under it, a blank line between groups only', () => {
+  const screen = standupScreen(GROUPED, 60, -1);
+  const text = screen.lines.map(lineText);
+  assert.deepEqual(text, [
+    'development-skills',
+    '  Still going  (started earlier, not finished)',
+    row('   ◐ Plan the release', 'today'),
+    '     writing the plan',
+    '',
+    'development-skills (herdr-graph-engineering)',
+    '  Still going  (started earlier, not finished)',
+    row('   ◐ Group the standup', 'today'),
+    row('     grouping the tab', '#910'),
+    '  Today · Wed Dec 9',
+    row('   ✓ Archive older standups', '#907'),
+    '  Yesterday · Tue Dec 8',
+    row('   ✓ Standup summary tab', '#902'),
+    '',
+    'development-skills (ui-design)',
+    '  Still going  (started earlier, not finished)',
+    row('   ◐ Theme toggle', 'today'),
+    row('     adding the toggle', '#911'),
+    '  Today · Wed Dec 9',
+    row('   ✓ Hub fallback server', '#905'),
+    '',
+    'other-app',
+    '  Still going  (started earlier, not finished)',
+    row('   ◐ Faster checkout', 'today'),
+    row('     measuring', '#31'),
+    '  Today · Wed Dec 9',
+    row('   ✓ Fix the cart', '#30'),
+  ]);
+  assert.deepEqual(screen.itemLines, [2, 7, 10, 12, 16, 19, 23, 26], 'each item where the cursor finds it');
+  assert.equal(screen.lines[0]?.[0]?.bold, true, 'a heading is bold');
+  for (const l of text) assert.ok(l.length <= 60, `fits 60 columns: ${l}`);
+  for (const w of [40, 30]) for (const l of standupScreen(GROUPED, w, -1).lines.map(lineText)) assert.ok(l.length <= w, `fits ${w}: ${l}`);
+});
+
+test('groups: moving up into a group shows its heading above the item, when it fits', () => {
+  const snap: ViewSnapshot = {...FIXTURE, standup: GROUPED};
+  // 12 rows: a window of 10 screen lines; the cursor at the last item, then up to the first item of other-app
+  const at = (st: PanelState): PanelState => update(st, {type: 'edge', to: 'last'}, ctxOf(st, snap, 60, 12))[0];
+  let st = at({...ON});
+  assert.equal(st.standupCursor, 7);
+  const up = (s: PanelState): PanelState => update(s, {type: 'move', delta: -1}, ctxOf(s, snap, 60, 12))[0];
+  for (let k = 0; k < 6; k += 1) st = up(st);
+  assert.equal(st.standupCursor, 1, 'Group the standup: the first item of herdr-graph-engineering');
+  // item 1 is on screen line 7; its group heading on line 5, Still going on line 6
+  assert.equal(st.standupScroll, 4, 'from the blank line after the item before it: the heading shows');
 });
