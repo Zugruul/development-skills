@@ -36,13 +36,19 @@ run_limit() {
     "$@" &
     pid=$!
     # exit 9 only when the sleep ran out and the watchdog stopped CMD: a watchdog stopped by the
-    # caller exits by its signal. Its stderr goes nowhere: a stopped sleep is reported there
-    # ("Terminated") when the subshell runs between kill_tree's two kills
+    # caller exits 0 by its TERM trap. Its stderr goes nowhere: a stopped sleep is reported there
+    # ("Terminated") when the subshell runs between kill_tree's two kills. The trap stops its current
+    # sleep ($! is set before a trap can run): a TERM that came while it started its next sleep, after
+    # kill_tree or stop_loops listed its children, left that sleep with no parent (LEFTOVER sleep 5)
     (
+        : &
+        # $! is now this subshell's own (it was CMD's), so a TERM before the first sleep spares CMD
+        trap 'kill $! 2>/dev/null; exit 0' TERM
         w=0
         while [ "$w" -lt "$lim" ]; do
             s=$((lim - w)); [ "$s" -le 5 ] || s=5
-            sleep "$s"
+            sleep "$s" &
+            wait $!
             w=$((w + s))
             kill -0 "$top" 2>/dev/null || { kill_tree "$pid"; exit 0; }
         done

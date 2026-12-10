@@ -140,7 +140,7 @@ check "every open lane: done ones add nothing" "BACKFILL NOTHING old" "$out"
 check "a skipped one says so" "SKIPPED marked" "$out"
 bf standup backfill >/dev/null 2>&1; rc=$?
 check_rc "without --lane or --all: usage" 2 "$rc"
-check "lane.sh usage names backfill" "standup backfill" "$(sed -n '1,260p' "$PLUGIN/scripts/lane.sh")"
+check "lane.sh usage names backfill" "standup backfill" "$(sed -n '1,/^set -uo pipefail/p' "$PLUGIN/scripts/lane.sh")"
 check "README: backfill" "standup backfill" "$(cat "$PLUGIN/README.md")"
 
 [ -n "$BF_TMP" ] && [ -d "$BF_TMP" ] && rm -rf "${BF_TMP:?}"
