@@ -94,13 +94,13 @@ test('layout A at 60 columns, under its repository: Still going with its age and
     '  Still going  (started earlier, not finished)',
     row('   ◐ Standup summary tab in the panel', 'today'),
     '     planning the layout; you pick it on the hub',
-    row('   ◐ Opencode profiles with environment credentials o…', '2 days'),
+    row('   ◐ Opencode profiles with environment credentials …', '2 days'),
     row('     in review: waiting on CI or human review', '#900'),
     row('   ■ Data rules phase 7', '3 days'),
     '     blocked: waits for your choice on the vendor list',
   ]);
   assert.deepEqual(text.slice(8), ['  Today · Wed Dec 9', row('   ✓ Standup timeline, the standup tab and the standup…', '#899'),
-    '  Yesterday · Tue Dec 8', row('   ✓ No test process or event outlives or escapes its t…', '#894')]);
+    '  Yesterday · Tue Dec 8', row('   ✓ No test process or event outlives or escapes its …', '#894')]);
   for (const l of text) assert.ok(l.length <= 60, `fits 60 columns: ${l}`);
   assert.equal(lineText(standupFooterLine(60)), '✓ done  ◐ ongoing  ■ blocked   [? keys] [c copy for Slack]');
 });
@@ -108,7 +108,7 @@ test('layout A at 60 columns, under its repository: Still going with its age and
 test('layout A at 40 and 30 columns: names cut with …, under 40 the age and the PR go first', () => {
   const at40 = standupScreen(SUMMARY, 40, -1).lines.map(lineText);
   for (const l of at40) assert.ok(l.length <= 40, `fits 40: ${l}`);
-  assert.match(at40[4] ?? '', /#900$/);
+  assert.match(at40[5] ?? '', /#900$/);
   const at30 = standupScreen(SUMMARY, 30, -1).lines.map(lineText);
   for (const l of at30) assert.ok(l.length <= 30, `fits 30: ${l}`);
   assert.doesNotMatch(at30.join('\n'), /#900|2 days/, 'no age and no PR under 40 columns');
@@ -146,7 +146,8 @@ test('the mounted panel: the standup screen from the start (initial), the first 
   await tick();
   let lines = strip(app.lastFrame()).split('\n');
   assert.match(lines[0] ?? '', /control│▌standup {2}since Mon Dec 7/);
-  assert.match(lines[1] ?? '', /Still going/);
+  assert.match(lines[1] ?? '', /example-app/, 'the repository heading first');
+  assert.match(lines[2] ?? '', /Still going/);
   assert.ok(lines.some((l) => /Today · Wed Dec 9/.test(l)));
   assert.ok(lines.some((l) => /\[c copy for Slack\]/.test(l)), 'the buttons line');
   app.stdin.write('\x1b');
@@ -314,4 +315,17 @@ test('groups at 60 columns: each heading once, its items under it, a blank line 
   assert.equal(screen.lines[0]?.[0]?.bold, true, 'a heading is bold');
   for (const l of text) assert.ok(l.length <= 60, `fits 60 columns: ${l}`);
   for (const w of [40, 30]) for (const l of standupScreen(GROUPED, w, -1).lines.map(lineText)) assert.ok(l.length <= w, `fits ${w}: ${l}`);
+});
+
+test('groups: moving up into a group shows its heading above the item, when it fits', () => {
+  const snap: ViewSnapshot = {...FIXTURE, standup: GROUPED};
+  // 12 rows: a window of 10 screen lines; the cursor at the last item, then up to the first item of other-app
+  const at = (st: PanelState): PanelState => update(st, {type: 'edge', to: 'last'}, ctxOf(st, snap, 60, 12))[0];
+  let st = at({...ON});
+  assert.equal(st.standupCursor, 7);
+  const up = (s: PanelState): PanelState => update(s, {type: 'move', delta: -1}, ctxOf(s, snap, 60, 12))[0];
+  for (let k = 0; k < 6; k += 1) st = up(st);
+  assert.equal(st.standupCursor, 1, 'Group the standup: the first item of herdr-graph-engineering');
+  // item 1 is on screen line 7; its group heading on line 5, Still going on line 6
+  assert.equal(st.standupScroll, 4, 'from the blank line after the item before it: the heading shows');
 });
