@@ -6,6 +6,8 @@ allowed-tools: Bash
 
 # Standup
 
+**Language.** Every standup text follows [the language rules](references/language.md): a summary on top, outcome first, one plain line per item, technical terms as engineers say them (PR, commit, branch, merge, deploy, CI, test), no internal notes, ids or code tokens, blockers as needs, no bookkeeping items. They come from the most used standup guides and skills; the file says which and why.
+
 **Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. Claude Code and Codex list this skill as `herdr-graph-engineering:standup`. OpenCode lists it as `standup`, or as `herdr-graph-engineering-standup` when another skill named `standup` was already installed in the same skills folder (the installer renames the later one).
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a lane name, or nothing for every open lane.
@@ -25,6 +27,8 @@ This skill writes nothing: no entry, no In progress line and no shared marker (o
 
    ```text
    **Standup, <Mon D>**
+
+   <summary: 1 to 3 plain sentences: what finished, what is still going, each blocker or "No blockers.">
 
    **<repository> (<project>)**
    _Done_
@@ -47,6 +51,7 @@ This skill writes nothing: no entry, no In progress line and no shared marker (o
    - ...
    ```
 
+   - The summary comes first, always, also when nothing is new: what finished, what is still going (named when 3 or fewer, else counted by status) and each blocker with what it waits for, else "No blockers." The engine writes it from the items (`su_brief`); it adds no word of its own.
    - Grouped by repository and project first: one bold heading for each, `<repository> (<project>)`, then its sections in italics. The project is the conventional-commit scope of the pull request title (`feat(herdr-graph-engineering): ...` gives `herdr-graph-engineering`), else the one plugin or package folder (`plugins/X`, `packages/X`, `apps/X`, `libs/X`, `services/X`, `crates/X`, `modules/X`) its branch changes. With neither, the heading is the repository alone: a repository with one project has no `(project)`. The groups are sorted by repository, then project, the repository alone first.
 
    - Grouped by ticket: each ticket appears exactly once, with every pull request of it as a link `[#N](url)`. The ticket is the lane's ticket input or ingest item, else a ticket key (like `ABC-123`) in its branch, PR title or idea; its name is the PR title, else the first sentence of the idea.
@@ -56,9 +61,9 @@ This skill writes nothing: no entry, no In progress line and no shared marker (o
    - **Next**: only work tied to no ticket and no pull request; left out otherwise. An empty section is left out.
    - A blank line after the title, between groups and between sections; a bold title and group headings, section names in italics; items start with `- `, context lines with two spaces then `- `.
    - It tells only what was not shared yet (every update when nothing was ever shared). The user can exclude an entry they judge unnecessary (the panel's `[-]` toggle; `[+]` puts it back): it stays recorded but never shows here.
-3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. When the user wants another wording, they say it at the standup themselves.
+3. Do not reword, summarise or merge the entries, and do not add any of your own: they are the words of the agent, the orchestrator or the engine that recorded them. The script already cleans the names by mechanical rules (no "User <date>:" prefix, no quoted chat, no notes in brackets, no lint ids or code tokens; see [the language rules](references/language.md)); do not clean them further by hand. When the user wants another wording, they say it at the standup themselves.
 4. When the user asks for the full timeline (every update with its time), print it with `bash "../../scripts/lane.sh" standup show --repo <repository> [--lane <lane>] [--unshared] [--all]` (`--all`: the excluded entries too, marked).
-5. When the user asks for everything since the start (a reminder, day by day), print `bash "../../scripts/lane.sh" standup summary --repo <repository>`: one heading per repository and project (as in step 2), and under each its Still going, then one block per day, newest first. With `--note` it is a Slack note (`**Standup since <Mon D>**`, then per group `_Done_` and `_Working_`), shown in a ````text```` block as in step 2. The panel's standup screen (`` ` ``) shows the same.
+5. When the user asks for everything since the start (a reminder, day by day), print `bash "../../scripts/lane.sh" standup summary --repo <repository>`: the summary sentences first, then one heading per repository and project (as in step 2), and under each its Still going, then one block per day, newest first. With `--note` it is a Slack note (`**Standup since <Mon D>**`, then per group `_Done_` and `_Working_`), shown in a ````text```` block as in step 2. The panel's standup screen (`` ` ``) shows the same.
 6. When the user asks for older standups (older than the 14 days of the summary, or already shared), print `bash "../../scripts/lane.sh" standup archive --repo <repository> [--since <YYYY-MM-DD>]` exactly as it prints it, in a ````text```` block: one heading per repository and project, and under each its archived days, newest first, with its done changes and its archived updates. The engine moves them there once a day; nothing is deleted. Only when the user asks to archive now, run it with `--run`; it changes no words. The panel's standup screen opens the same with `A`.
 7. When the user says they shared the update, tell them to tick it in the panel: the standup tab (6), a click on the `[ ]` of the newest entry they shared. This skill never sets the marker.
 
@@ -82,4 +87,4 @@ A lane with several pull requests of its own branch gets one `started` and one `
 
 **The title.** One short name for the change, in words, written once by its implementer at the lane's start (the orchestrator may write it too): `bash "../../scripts/lane.sh" standup title --repo <repository> --lane <lane> --text "<name>"`. It names the change in the standup summary over the PR title; it is no entry of the timeline and never shows in `standup show` or `copy`. A later title replaces it.
 
-**For the orchestrator.** When what a lane's pull request covers changes, record it beside your `lane.sh note --goal`: `bash "../../scripts/lane.sh" standup add --repo <repository> --lane <lane> --type scope --by orchestrator --text "<what it now covers, in words>"`. A blocker's reason, in words, the same way with `--type blocker`. A change that answers review feedback is the lane agent's `review` entry, not scope. Write only what happened, in words for humans (PR, ticket, change, review; never lane, node, gate, worktree, agent or orchestrator): never copy history, never summarise or rewrite an entry. The engine writes `started`, `in_review`, `done` and the blocker trigger itself; the shared marker is the user's.
+**For the orchestrator.** When what a lane's pull request covers changes, record it beside your `lane.sh note --goal`: `bash "../../scripts/lane.sh" standup add --repo <repository> --lane <lane> --type scope --by orchestrator --text "<what it now covers, in words>"`. A blocker's reason, in words, the same way with `--type blocker`. A change that answers review feedback is the lane agent's `review` entry, not scope. Write only what happened, in words for humans (PR, ticket, change, review; never lane, node, gate, worktree, agent or orchestrator), in the style of [the language rules](references/language.md): never copy history, never summarise or rewrite an entry. The engine writes `started`, `in_review`, `done` and the blocker trigger itself; the shared marker is the user's.

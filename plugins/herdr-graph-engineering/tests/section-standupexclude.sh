@@ -124,6 +124,7 @@ ex standup add --lane c5 --type main --text "index by prefix" >/dev/null
 ex standup progress --lane c5 --text "tuning the cache" >/dev/null
 out="$(ex standup copy)"
 want="$(printf '%s\n' "**Standup, $(date '+%b %-d')**" "" \
+    "1 change finished. 4 changes still going: 1 blocked and 3 in progress. Blocked: Rate limit the API: waits for the security review." "" \
     "**${EX_REPO##*/}**" \
     "_Done_" \
     "- **Fix the export**: [#3090](https://github.com/o/r/pull/3090)" "" \
@@ -143,7 +144,7 @@ want="$(printf '%s\n' "**Standup, $(date '+%b %-d')**" "" \
 check_eq "copy: the user's final layout, under its repository, grouped by ticket" "$want" "$out"
 check_absent "copy: an excluded entry is left out" "an old idea" "$out"
 check_eq "copy: each ticket once" "1" "$(grep -c 'PAY-20' <<<"$out")"
-check_eq "copy: every line is a title or heading, a section, an item, a sub-line or a blank" "" "$(grep -vE '^(\*\*[^*].*\*\*|_[A-Z][a-z]+_|- .+|  - .+|)$' <<<"$out")"
+check_eq "copy: every line is a title or heading, the summary, a section, an item, a sub-line or a blank" "" "$(grep -vE '^([A-Z0-9][^*]*[.]|\*\*[^*].*\*\*|_[A-Z][a-z]+_|- .+|  - .+|)$' <<<"$out")"
 check_eq "copy: one bold status line per Working item" "3" "$(grep -cE '^  - \*\*(In progress|In review|Blocked):\*\* ' <<<"$out")"
 out="$(ex standup copy --lane c2)"
 check_absent "copy: an empty section is left out" "_Working_" "$out"
