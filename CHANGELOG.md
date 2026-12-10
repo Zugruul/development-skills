@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.123.6 — 2026-12-10
+
+- fix(herdr-graph-engineering): a PR that merged while the facts fetch failed settles once the facts recover (#929) (`2977abc9`)
+
 ### v0.123.5 — 2026-12-10
 
 - fix(herdr-graph-engineering): the health line reports the worst newest run of each workflow on main, so a failed ci run behind a changelog success shows (#928) (`afc13dcc`)
