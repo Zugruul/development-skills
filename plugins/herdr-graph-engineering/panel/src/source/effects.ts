@@ -82,7 +82,8 @@ function mockLine(effect: Effect): string {
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
-      case 'standupShare': return `mock: lane.sh standup share --all --lane ${effect.lanes.map((l) => l.lane).join(' ')}`;
+      // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
+      case 'standupShare': return effect.lanes.map((l) => `mock: lane.sh standup share --all --repo ${shellWord(l.root)} --lane ${shellWord(l.lane)}${l.section === 'closed' ? ' --closed' : ''}`).join('; ');
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
       case 'standupMark': return effect.write.action === 'mark'
         ? `mock: lane.sh standup mark --lane ${effect.lane.lane} --id ${effect.write.id}`

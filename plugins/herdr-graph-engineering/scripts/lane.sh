@@ -377,7 +377,7 @@ goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -434,7 +434,7 @@ while [ $# -gt 0 ]; do
             title="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --key) need_value "$1" $#; key="$2"; shift 2 ;;
-        --value) need_value "$1" $#; value="$2"; shift 2 ;;
+        --value) need_value "$1" $#; value="$2"; value_set=1; shift 2 ;;
         --met) need_value "$1" $#; met="$2"; shift 2 ;;
         --gen) need_value "$1" $#; gen="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
@@ -1503,6 +1503,7 @@ set)
     # ticket: the lane's ticket, attached after the lane started (made later), changed or cleared ("").
     # It is .inputs.ticket, the field lane.sh new --input ticket=ID writes and the standup reads first
     if [ "$key" = ticket ]; then
+        [ "$value_set" = 1 ] || die "--key ticket needs --value ID; --value \"\" clears it" 2
         if [ -z "$value" ]; then
             update 'del(.inputs.ticket)' "ticket cleared"
             printf 'TICKET %s cleared\n' "$lane"
