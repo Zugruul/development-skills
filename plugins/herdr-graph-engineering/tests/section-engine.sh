@@ -191,3 +191,7 @@ check "a cached read makes no gh call" "" "$(grep -c '/gh ' "$E_TMP/mstub/calls.
 check "a cached read of 50 lanes takes under 300 ms (took $ms ms)" "yes" "$([ "$ms" -lt 300 ] && echo yes)"
 check "status.sh derives nothing: no stage, merged or section code" "" "$(grep -nE 'STAGE_JQ|MERGED_JQ|def stage|own_merged' "$PLUGIN/scripts/status.sh")"
 check "src/stage.sh and src/merged.sh are gone" "00" "$([ -e "$PLUGIN/scripts/src/stage.sh" ] && echo 1 || echo 0)$([ -e "$PLUGIN/scripts/src/merged.sh" ] && echo 1 || echo 0)"
+# the 50-lane tick hands work to detached jobs (a tick past its budget or round, the standup archive
+# run of the day): stop them before the section ends (run-tests.sh: LEFTOVER)
+stop_loops "$P_REPO"
+check_eq "no detached tick or standup archive run of the 50 lanes is left" "" "$(loop_pids "$P_REPO")"
