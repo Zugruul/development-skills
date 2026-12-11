@@ -64,7 +64,7 @@ probes:
     requires: [dig]
     approve: true
     read: |-
-      cmd: dig +tries=1 +time=2 @{name} {dns_name} | awk '/Query time:/ {print $4; c++} END {if (c == 0) print "fail: no answer"}' | head -n 1
+      cmd: dig +tries=1 +time=2 @{name} {dns_name} | awk '/->>HEADER<<-/ {s = $6; sub(/,$/, "", s)} /flags:/ {for (i = 1; i <= NF; i++) if ($i == "ANSWER:") {a = $(i + 1); sub(/,$/, "", a)}} /Query time:/ {t = $4} END {if (t == "") print "fail: no answer"; else if (s != "NOERROR") print "fail: " s; else if (a + 0 == 0) print "fail: no answer"; else print t}' | head -n 1
     parse: 'regex:^([0-9.]+)'
     test: "< {dns_ms}"
     stage: dns
@@ -75,9 +75,9 @@ probes:
       cmd: awk 'BEGIN {print "n/a: monitor-networking reads Linux and WSL in this version (no ping feeder or DNS read for this platform yet)"}'
     stage: path
 checks: |
-  The gateway is {gateway} (found at render time, or set). IPv6 at render time: ipv6={ipv6}. Feeders ping each target every {sample_every} s ({pings} pings a target; IPv6 every {sample6_every} s) and push one line a sample to the stream of that target: loss=P min=A avg=B max=C in ms, or loss=100 alone when no reply came (never an error), or n/a: why.
+  The gateway is {gateway} (found at render time, or set). IPv6 at render time: ipv6={ipv6}. Feeders ping each target every {sample_every} s ({pings} pings a target; IPv6 every {sample6_every} s) and push one line a sample to the stream of that target: loss=P min=A avg=B max=C in ms, or loss=100 alone when no reply came (ping exit 1 is a value, never an error). A failed ping read (exit 2 or more, for example no route, or a timeout) pushes no sample: the feeder's last error shows in feeder.sh check --monitor M.
   1. Read the samples since the last check: monitor.sh streams --monitor M --show ping-gw --tail N (N = the samples since the last check), and the same for ping-isp (when isp_hop is set), each ping-tN, and each ping6-tN (when ipv6 is true). The title of each stream names its target.
-  2. A coverage gap: the time since the last check line is more than 3 x {interval}, or a ping stream has no sample for 3 x {sample_every} s (a host restart, a sleep, a stopped feeder). Push it to the log stream and raise an information finding with the start and end of the gap.
+  2. A silent ping stream: no sample for 3 x {sample_every} s for ping-gw, ping-isp and each ping-tN; 3 x {sample6_every} s for each ping6-tN. First run feeder.sh check --monitor M. When the check lines are on time (the host was awake) and a ping feeder's last error is exit 2 from ping, count each missed sample as loss=100 for that target: the target joins the episode rules of steps 4-6, and a silent gateway feeder is class `local`. Else it is a coverage gap: the time since the last check line is more than 3 x {interval} (a host restart, a sleep), or the feeder stopped. Push the gap to the log stream and raise an information finding with the start and end of the gap.
   3. The baseline of a target: the median of its RTT avg over the last 30 min of samples.
   4. Episode start: any lost ping on any target; or an RTT max over {rtt_ms} ms, or an RTT avg over {rtt_rise_x} x its baseline, for {rtt_checks} samples in a row. Give the episode the next id (E1, E2, ...) and push a row to the episodes stream.
   5. Episode end: {episode_quiet} with no loss and no RTT bar passed on any target. one finding per episode: raise it at the start, update it while the episode runs (raise it again only when the loss share grows by 10 points or the duration doubles), and close it at the end.
@@ -91,13 +91,14 @@ checks: |
      - `v4-only`, `v6-only`: one IP family lost and the other is clean to the same provider. Advice: the router's IPv6 (or IPv4) path, the ISP.
   7. A baseline step (information): an internet target's baseline moves by 3 ms or more and holds 10 min. Record it in the log stream with the time: it often marks an ISP routing change.
   8. DNS: run monitor.sh probe on the probes file. dns-system asks the host's resolver without its cache, each dns-N asks one server with dig; the value is the query time in ms. A read that prints fail: no answer, or a probe in state error, is a failed query. Push one row a resolver to the dns stream: resolver, ms or fail. A probe that prints n/a: (no resolvectl, no dig) is not a failure and is never a finding.
-  9. gateway and gateway6: the default routes. A change of the gateway since the last check is an event: record it in the log stream and tie it to an episode that starts within 2 min.
+  9. gateway and gateway6: the default routes. A change of the gateway since the last check is an event: record it in the log stream and tie it to an episode that starts within 2 min. When the gateway probe shows a default gateway other than {gateway}, the ping-gw feeder still pings the old address: the ping-gw samples from that time on are not gateway loss, so do not class an episode `local` from them. Raise one finding (tier user): the gateway changed from {gateway} to the new address, and the lane must be rendered again so that ping-gw pings the new gateway.
   10. Push one line a check to the log stream: per target the lost of sent pings and the RTT avg since the last check, the DNS times, and the open episode (id, class). Push to the ping stream one point a target: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms).
 findings: |
   - A loss episode: one finding per episode, updated while it runs. Tier safe while it is short; tier user when it lasts 60 s or more with 100% loss on every internet target, or when there are 2 or more episodes in one hour.
   - A DNS resolver failed 3 checks in a row while the pings were clean (tier user).
   - A coverage gap (tier safe, information).
-  - A baseline step, a gateway change and an `isp-hop-only` episode are information in the log stream, never a finding by themselves.
+  - A default gateway other than {gateway} (tier user): render the lane again. One finding, not one a check.
+  - A baseline step, a gateway change back to {gateway} and an `isp-hop-only` episode are information in the log stream, never a finding by themselves.
   The finding format of an episode: symptom | evidence | proposed action (tier, confidence) | undo. The evidence holds these fields in this order: id and class; time (start and end in UTC and local time, the duration, the samples with loss of all samples); per target the lost of sent pings and RTT min/avg/max against its baseline; the split in one sentence (for example: gateway clean, ISP hop clean, 1.1.1.1 clean: the loss is past the ISP edge, on the path to one provider); DNS (each resolver's ms or fail during the episode); the verdict and its confidence; what to do, numbered, with the exact times to give the ISP; the streams and the time range to open in the data pane.
   Example: E4 one-provider (8.8.8.8): loss to 8.8.8.8 only, 34 min, 24 of 68 samples. | 8.8.8.8 lost 112/340, avg 21 ms (base 21); 1.1.1.1 0/340, avg 22.5 ms; 9.9.9.9 0/340; gateway 0/340, avg 2.0 ms. Split: the gateway and the other providers are clean: the loss is on the path to one provider. DNS: system 18 ms, 1.1.1.1 19 ms, 8.8.8.8 21 ms. | Proposed: not the Wi-Fi, not the router. Send the ISP the times; ask about its peering to that provider. (user, high) | undo: none
 streams:
