@@ -1,7 +1,7 @@
 # monitor-networking: packet loss and RTT to the gateway and to internet hosts on different networks,
 # sampled by feeders every sample_every seconds (5 pings a target), and the DNS query time of each
 # resolver. The agent reads the samples at each check, groups lost pings into episodes, gives each
-# episode a class (local, WAN, one provider, DNS, IPv4-only or IPv6-only) and writes one finding per
+# episode a class (local, Wi-Fi, WAN, one provider, DNS, IPv4-only or IPv6-only) and writes one finding per
 # episode with every fact the user needs to act. Its second name (aliases:) is monitor-net.
 # Render time: gateway=auto reads the IPv4 default route, ipv6=auto turns the IPv6 feeders on when an
 # IPv6 default route exists. each: makes one feeder and one stream per name of internet and
@@ -32,6 +32,9 @@ options:
   - {key: rtt_rise_x, default: "3", type: int, help: RTT avg over this many times its baseline (the median of the last 30 min)}
   - {key: rtt_checks, default: "3", type: int, help: samples in a row over an RTT bar before they start an episode}
   - {key: episode_quiet, default: 5m, type: duration, help: an episode ends after this time with no loss and no RTT bar passed}
+  - {key: wifi, default: "true", type: bool, help: "Wi-Fi state every 60 s (signal, channel, rate) and the neighbour networks on the same channel every 15 min"}
+  - {key: wifi_signal_pct, default: "60", type: int, help: a Wi-Fi signal bar in percent}
+  - {key: windows_host, default: "true", type: bool, help: "WSL and Windows: read the Wi-Fi and the adapters of the Windows host through netsh.exe and powershell.exe (each read needs your approval once); false drops those reads"}
 targets:
   - "cmd: cat '/proc/net/dev' | head -n 20 | cut -c1-300"
 probes:
@@ -68,6 +71,66 @@ probes:
     parse: 'regex:^([0-9.]+)'
     test: "< {dns_ms}"
     stage: dns
+  # --- Wi-Fi: the state with the BSSID (a roam) and the neighbour networks per channel ---
+  # Linux: nmcli (NetworkManager) without a new scan; the /proc/net/wireless feeder gives the signal
+  - name: wifi
+    os: linux
+    absent: [netsh.exe]
+    when: wifi
+    requires: [nmcli]
+    approve: true
+    read: |-
+      cmd: nmcli --terse --escape no --fields IN-USE,CHAN,RATE,SIGNAL,BSSID dev wifi list --rescan no | awk -F: '$1 == "*" {r = $3; sub(/ .*/, "", r); b = $5; for (i = 6; i <= NF; i++) b = b ":" $i; print "state=connected signal=" $4 " channel=" $2 " rate=" r " bssid=" b; c = 1; exit} END {if (c == 0) print "state=disconnected"}' | head -n 4 | cut -c1-300
+    stage: wifi
+  - name: wifi-neighbours
+    os: linux
+    absent: [netsh.exe]
+    when: wifi
+    requires: [nmcli]
+    approve: true
+    every: 900
+    read: |-
+      cmd: nmcli --terse --escape no --fields IN-USE,CHAN,RATE,SIGNAL,BSSID dev wifi list --rescan no | awk -F: 'function ov(a, b) {if (a <= 14) {if (b <= 14) return (a - b <= 4) * (b - a <= 4); return 0} if (b <= 14) return 0; return int((a - 36) / 16) == int((b - 36) / 16)} $1 == "*" {if (oc == "") oc = $2; next} NF >= 4 {m++; c[m] = $2; s[m] = $4} END {if (oc == "") {print "n/a: no connected Wi-Fi network (nmcli shows none in use)"; exit} for (j = 1; j <= m; j++) {tot++; if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0)) over++; if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (best > 0) o = o " strongest=" best "% channel " bc; print o}' | head -n 2 | cut -c1-300
+    stage: wifi
+  # WSL and Windows: netsh of the Windows host reads the cached state and changes no setting. Every
+  # field of the whole output is parsed (a loop that kept only the last line lost RSSI, channel and
+  # rate). The keys are English: another display language gives n/a.
+  - name: wifi
+    os: [wsl, windows]
+    when: [wifi, windows_host]
+    requires: [netsh.exe]
+    approve: true
+    read: |-
+      cmd: netsh.exe wlan show interfaces | tr -d '\r' | awk 'function t(s) {sub(/^ +/, "", s); sub(/ +$/, "", s); return s} function f(k, v) {if (v != "") o = o " " k "=" v} {i = index($0, ":"); if (i == 0) next; k = t(substr($0, 1, i - 1)); v = t(substr($0, i + 1))} k == "Name" {n++; nm[n] = v; gsub(/ /, "_", nm[n])} k == "State" {st[n] = v} k == "Signal" {sub(/%/, "", v); sg[n] = v} k == "Rssi" {rs[n] = v} k == "Channel" {ch[n] = v} k == "Band" {sub(/ .*/, "", v); bd[n] = v} k == "Radio type" {ra[n] = v} k ~ /^Receive rate/ {rx[n] = v} k ~ /^Transmit rate/ {tx[n] = v} k ~ /BSSID$/ {bs[n] = v} END {if (n == 0) {print "n/a: netsh found no Wi-Fi interface (or its output is not in English)"; exit} for (j = 1; j <= n; j++) {o = nm[j]; f("state", st[j]); f("signal", sg[j]); f("rssi", rs[j]); f("channel", ch[j]); f("band", bd[j]); f("radio", ra[j]); f("rx", rx[j]); f("tx", tx[j]); f("bssid", bs[j]); print o}}' | head -n 8 | cut -c1-300
+    stage: wifi
+  # one powershell.exe call prints the interface (the own channel and BSSID) and then the networks
+  - name: wifi-neighbours
+    os: [wsl, windows]
+    when: [wifi, windows_host]
+    requires: [powershell.exe]
+    approve: true
+    every: 900
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'netsh wlan show interfaces; netsh wlan show networks mode=bssid' | tr -d '\r' | awk 'function t(s) {sub(/^ +/, "", s); sub(/ +$/, "", s); return s} function ov(a, b) {if (a <= 14) {if (b <= 14) return (a - b <= 4) * (b - a <= 4); return 0} if (b <= 14) return 0; return int((a - 36) / 16) == int((b - 36) / 16)} {i = index($0, ":"); if (i == 0) next; k = t(substr($0, 1, i - 1)); v = t(substr($0, i + 1))} k ~ /^BSSID [0-9]+$/ {m++; b[m] = tolower(v); next} k ~ /BSSID$/ {own = tolower(v); next} k == "Signal" {sub(/%/, "", v); if (m > 0) s[m] = v} k == "Channel" {if (m == 0) {if (oc == "") oc = v} else c[m] = v} END {if (oc == "") {print "n/a: no connected Wi-Fi interface (no own channel)"; exit} for (j = 1; j <= m; j++) {if (b[j] == own) continue; tot++; if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0)) over++; if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (best > 0) o = o " strongest=" best "% channel " bc; print o}' | head -n 2 | cut -c1-300
+    stage: wifi
+  # --- adapters: state and error counters; the agent compares each read with the last ---
+  - name: adapters
+    os: linux
+    files: "/sys/class/net/*/operstate /sys/class/net/*/statistics/rx_errors /sys/class/net/*/statistics/rx_dropped /sys/class/net/*/statistics/tx_errors"
+    read: |-
+      cmd: grep -H . {files} | awk -F: '{n = split($1, p, "/"); i = p[n - 1]; if (i == "statistics") i = p[n - 2]; if (i != "lo") a[i] = a[i] " " p[n] "=" $2} END {for (k in a) print k a[k]}' | sort | head -n 20 | cut -c1-300
+    stage: adapter
+  # Get-NetAdapter of the Windows host: the status, VPN and Hyper-V adapters, the link speed and the
+  # error counters of Get-NetAdapterStatistics, in one powershell.exe call every 15 min
+  - name: win-adapters
+    os: [wsl, windows]
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    every: 900
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object { $s = Get-NetAdapterStatistics -Name $_.Name -ErrorAction SilentlyContinue; [string]::Join(";", @($_.Name, $_.InterfaceDescription, $_.LinkSpeed, $_.Virtual, $s.ReceivedPacketErrors, $s.ReceivedDiscardedPackets, $s.OutboundPacketErrors, $_.Status)) }' | tr -d '\r' | awk -F';' 'NF >= 8 {n = $1; gsub(/ /, "_", n); d = $2; k = "physical"; if ((d ~ /VPN/) + (d ~ /TAP-/) + (d ~ /WireGuard/) + (d ~ /Wintun/) + (d ~ /Tunnel/) + (d ~ /AnyConnect/) + (d ~ /Fortinet/) + (d ~ /Tailscale/) + (d ~ /ZeroTier/) > 0) k = "vpn"; else if (d ~ /Hyper-V/) k = "hyper-v"; else if ($4 == "True") k = "virtual"; sp = $3; gsub(/ /, "", sp); print n, "status=" $8, "kind=" k, "speed=" sp, "rx_errors=" $5 + 0, "rx_discards=" $6 + 0, "tx_errors=" $7 + 0; c++} END {if (c == 0) print "n/a: Get-NetAdapter listed no adapter"}' | head -n 20 | cut -c1-300
+    stage: adapter
   # --- macOS and Windows (Git Bash): the reads of this version are for Linux and WSL ---
   - name: platform
     os: [macos, windows]
@@ -79,7 +142,7 @@ checks: |
   1. Read the samples since the last check: monitor.sh streams --monitor M --show ping-gw --tail N (N = the samples since the last check), and the same for ping-isp (when isp_hop is set), each ping-tN, and each ping6-tN (when ipv6 is true). The title of each stream names its target.
   2. A silent ping stream: no sample for 3 x {sample_every} s for ping-gw, ping-isp and each ping-tN; 3 x {sample6_every} s for each ping6-tN. First run feeder.sh check --monitor M. When the check lines are on time (the host was awake) and a ping feeder's last error is exit 2 from ping, count each missed sample as loss=100 for that target: the target joins the episode rules of steps 4-6, and a silent gateway feeder is class `local`. Else it is a coverage gap: the time since the last check line is more than 3 x {interval} (a host restart, a sleep), or the feeder stopped. Push the gap to the log stream and raise an information finding with the start and end of the gap.
   3. The baseline of a target: the median of its RTT avg over the last 30 min of samples.
-  4. Episode start: any lost ping on any target; or an RTT max over {rtt_ms} ms, or an RTT avg over {rtt_rise_x} x its baseline, for {rtt_checks} samples in a row. Give the episode the next id (E1, E2, ...) and push a row to the episodes stream.
+  4. Episode start: any lost ping on any target; or an RTT max over {rtt_ms} ms, or an RTT avg over {rtt_rise_x} x its baseline, for {rtt_checks} samples in a row. Give the episode the next id (E1, E2, ...) and push a row to the episodes stream. At the start, run monitor.sh probe --monitor M --name wifi-neighbours (when wifi is true) and keep its output and the last wifi read for the finding.
   5. Episode end: {episode_quiet} with no loss and no RTT bar passed on any target. one finding per episode: raise it at the start, update it while the episode runs (raise it again only when the loss share grows by 10 points or the duration doubles), and close it at the end.
   6. The class of each episode, from the samples in it:
      - `local`: the gateway lost pings, or its RTT passed a bar. Advice: the Wi-Fi channel and placement, a cable test, the router's own load.
@@ -89,17 +152,20 @@ checks: |
      - `isp-hop-only`: only the ISP hop lost, every internet target is clean. That hop limits ICMP: information only, never a finding.
      - `dns`: a resolver failed or passed {dns_ms} ms while the pings were clean. Advice: change the resolver, or tell the ISP about its DNS.
      - `v4-only`, `v6-only`: one IP family lost and the other is clean to the same provider. Advice: the router's IPv6 (or IPv4) path, the ISP.
+     - `wifi`: a `local` episode with a Wi-Fi cause: the signal under {wifi_signal_pct}%, a BSSID or channel change (a roam), or an rx rate under half its median together with a gateway RTT rise. Advice: the Wi-Fi placement, roaming, the channel (with the neighbours on it).
   7. A baseline step (information): an internet target's baseline moves by 3 ms or more and holds 10 min. Record it in the log stream with the time: it often marks an ISP routing change.
   8. DNS: run monitor.sh probe on the probes file. dns-system asks the host's resolver without its cache, each dns-N asks one server with dig; the value is the query time in ms. A read that prints fail: no answer, or a probe in state error, is a failed query. Push one row a resolver to the dns stream: resolver, ms or fail. A probe that prints n/a: (no resolvectl, no dig) is not a failure and is never a finding.
   9. gateway and gateway6: the default routes. A change of the gateway since the last check is an event: record it in the log stream and tie it to an episode that starts within 2 min. When the gateway probe shows a default gateway other than {gateway}, the ping-gw feeder still pings the old address: the ping-gw samples from that time on are not gateway loss, so do not class an episode `local` from them. Raise one finding (tier user): the gateway changed from {gateway} to the new address, and the lane must be rendered again so that ping-gw pings the new gateway.
-  10. Push one line a check to the log stream: per target the lost of sent pings and the RTT avg since the last check, the DNS times, and the open episode (id, class). Push to the ping stream one point a target: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms).
+  10. Push one line a check to the log stream: per target the lost of sent pings and the RTT avg since the last check, the DNS times, the Wi-Fi signal and channel, and the open episode (id, class). Push to the ping stream one point a target: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms).
+  11. Wi-Fi (when wifi is true): read the wifi stream since the last check (one point every 60 s: connected, signal, rssi, channel, band, rx and tx; on Linux connected, link and level) and the wifi probe (each adapter's state with its BSSID). A BSSID or channel change since the last check is a roam: record it in the log stream with the time. The signal under {wifi_signal_pct}% is a Wi-Fi fact for the class `wifi`, never a finding by itself. wifi-neighbours (every 15 min, and at an episode start) gives the own channel, the other networks on it (same), those on overlapping channels (overlap: 2.4 GHz channels 4 or fewer apart, 5 GHz channels in the same 80 MHz block) and the strongest. A read that prints n/a: (no nmcli, no Wi-Fi, another display language) is no failure.
+  12. Adapters: adapters (/sys/class/net, Linux and WSL, no approval) and win-adapters (Get-NetAdapter of the Windows host, every 15 min) give each adapter's state, kind (physical, vpn, hyper-v, virtual), link speed and error counters. An adapter event: an adapter goes up or down (a VPN, a Hyper-V switch), its link speed changes, or an error counter grows since the last read. Record each event in the log stream with the time, push the adapters table, and tie the event to an episode that starts within 2 min.
 findings: |
   - A loss episode: one finding per episode, updated while it runs. Tier safe while it is short; tier user when it lasts 60 s or more with 100% loss on every internet target, or when there are 2 or more episodes in one hour.
   - A DNS resolver failed 3 checks in a row while the pings were clean (tier user).
   - A coverage gap (tier safe, information).
   - A default gateway other than {gateway} (tier user): render the lane again. One finding, not one a check.
   - A baseline step, a gateway change back to {gateway} and an `isp-hop-only` episode are information in the log stream, never a finding by themselves.
-  The finding format of an episode: symptom | evidence | proposed action (tier, confidence) | undo. The evidence holds these fields in this order: id and class; time (start and end in UTC and local time, the duration, the samples with loss of all samples); per target the lost of sent pings and RTT min/avg/max against its baseline; the split in one sentence (for example: gateway clean, ISP hop clean, 1.1.1.1 clean: the loss is past the ISP edge, on the path to one provider); DNS (each resolver's ms or fail during the episode); the verdict and its confidence; what to do, numbered, with the exact times to give the ISP; the streams and the time range to open in the data pane.
+  The finding format of an episode: symptom | evidence | proposed action (tier, confidence) | undo. The evidence holds these fields in this order: id and class; time (start and end in UTC and local time, the duration, the samples with loss of all samples); per target the lost of sent pings and RTT min/avg/max against its baseline; the split in one sentence (for example: gateway clean, ISP hop clean, 1.1.1.1 clean: the loss is past the ISP edge, on the path to one provider); Wi-Fi at the start (signal, RSSI, channel, band, BSSID, rx and tx rate, a roam yes or no, the neighbours on the channel); adapters (error growth, adapter events within 2 min); DNS (each resolver's ms or fail during the episode); the verdict and its confidence; what to do, numbered, with the exact times to give the ISP; the streams and the time range to open in the data pane.
   Example: E4 one-provider (8.8.8.8): loss to 8.8.8.8 only, 34 min, 24 of 68 samples. | 8.8.8.8 lost 112/340, avg 21 ms (base 21); 1.1.1.1 0/340, avg 22.5 ms; 9.9.9.9 0/340; gateway 0/340, avg 2.0 ms. Split: the gateway and the other providers are clean: the loss is on the path to one provider. DNS: system 18 ms, 1.1.1.1 19 ms, 8.8.8.8 21 ms. | Proposed: not the Wi-Fi, not the router. Send the ISP the times; ask about its peering to that provider. (user, high) | undo: none
 streams:
   - {id: ping, kind: line, title: Loss and RTT per target, unit: ms, from: "the agent at each check: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms) for each target"}
@@ -107,6 +173,8 @@ streams:
   - {id: ping-isp, kind: line, title: "Ping ISP hop {isp_hop}", unit: ms, when: isp_hop, from: "a feeder: ping {isp_hop} every {sample_every} s, series loss (%), min, avg and max (ms)"}
   - {id: "ping-t{n}", kind: line, title: "Ping {name}", unit: ms, each: internet, from: "a feeder: ping {name} every {sample_every} s, series loss (%), min, avg and max (ms)"}
   - {id: "ping6-t{n}", kind: line, title: "Ping IPv6 {name}", unit: ms, each: internet6, when: ipv6, from: "a feeder: ping -6 {name} every {sample6_every} s, series loss (%), min, avg and max (ms)"}
+  - {id: wifi, kind: line, title: Wi-Fi signal and rate, unit: "", when: wifi, from: "a feeder every 60 s: series connected (1 or 0), signal (%), rssi (dBm), channel, band (GHz), rx and tx (Mbps) from netsh on WSL and Windows; connected, link and level from /proc/net/wireless on Linux"}
+  - {id: adapters, kind: table, title: Adapters, unit: "", from: "adapters and win-adapters as a table: adapter, state, kind (physical, vpn, hyper-v, virtual), link speed, error counters and their growth since the last read", writeback: summary}
   - {id: dns, kind: table, title: DNS query time per resolver, unit: ms, from: "dns-system and each dns-N as a table: resolver, ms or fail, or the n/a line", writeback: summary}
   - {id: episodes, kind: table, title: Loss episodes, unit: "", from: "one row an episode: id, class, start, end, the loss share", writeback: summary}
   - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with the loss and RTT per target, the DNS times and the open episode; coverage gaps, baseline steps and gateway changes", writeback: summary}
@@ -152,4 +220,26 @@ feeders:
     as: lines
     read: |-
       cmd: ping -6 -n -c {pings} -i 0.5 -W 2 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  # Wi-Fi every 60 s. WSL and Windows: netsh.exe of the Windows host, the first connected interface,
+  # every field of the whole output. Linux: /proc/net/wireless (no approval); dropped where netsh.exe
+  # is installed (WSL: the VM has no Wi-Fi of its own).
+  - stream: wifi
+    os: [wsl, windows]
+    when: [wifi, windows_host]
+    requires: [netsh.exe]
+    approve: true
+    every: 60
+    limit: 15
+    as: lines
+    read: |-
+      cmd: netsh.exe wlan show interfaces | tr -d '\r' | awk 'function t(s) {sub(/^ +/, "", s); sub(/ +$/, "", s); return s} function f(k, v) {if (v != "") o = o " " k "=" v} {i = index($0, ":"); if (i == 0) next; k = t(substr($0, 1, i - 1)); v = t(substr($0, i + 1))} k == "Name" {n++} k == "State" {st[n] = v} k == "Signal" {sub(/%/, "", v); sg[n] = v} k == "Rssi" {rs[n] = v} k == "Channel" {ch[n] = v} k == "Band" {sub(/ .*/, "", v); bd[n] = v} k ~ /^Receive rate/ {rx[n] = v} k ~ /^Transmit rate/ {tx[n] = v} END {if (n == 0) {print "n/a: netsh found no Wi-Fi interface (or its output is not in English)"; exit} for (j = 1; j <= n; j++) if (st[j] == "connected") {o = "connected=1"; f("signal", sg[j]); f("rssi", rs[j]); f("channel", ch[j]); f("band", bd[j]); f("rx", rx[j]); f("tx", tx[j]); print o; exit} print "connected=0"}'
+  - stream: wifi
+    os: linux
+    when: wifi
+    absent: [netsh.exe]
+    every: 60
+    limit: 10
+    as: lines
+    read: |-
+      cmd: awk 'NR > 2 {if (NF >= 4) {l = $3; v = $4; sub(/\.$/, "", l); sub(/\.$/, "", v); if (l + 0 > 0) print "connected=1 link=" l " level=" v; else print "connected=0"; c = 1; exit}} END {if (c == 0) print "n/a: no Wi-Fi interface in /proc/net/wireless"}' /proc/net/wireless
 approvals: []

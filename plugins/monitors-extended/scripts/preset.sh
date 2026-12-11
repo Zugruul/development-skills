@@ -51,7 +51,8 @@
 # read that prints "n/a: TOOL is not installed (install it, then start the monitor again)" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
-# A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent)
+# A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent),
+# absent: (dropped when one of its tools is installed: a fallback reader)
 # and approve: true (its read joins approvals), as a probe does.
 # when: may be a list, and may name any option (a bool holds when true, another when not empty).
 # absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
@@ -190,6 +191,7 @@ check_json() {
           ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
           ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
           ((.feeders // [])[]? | select(.requires != null and ([.requires] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): requires lists tool names"),
+          ((.feeders // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): absent lists tool names"),
           ((.feeders // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "feeders: \(.stream): approve is true or false"),
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
@@ -502,11 +504,13 @@ render)
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
     done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
-    # feeders with requires: the index of each one whose tool is not installed
+    # feeders with requires: and absent: the index of each one whose tool is not installed, or whose
+    # absent: tool is (a fallback reader, as for a probe)
     fdrop="[]"
-    while IFS=$'\037' read -r i reqs; do
+    while IFS=$'\037' read -r i reqs abs; do
+        for t in $abs; do has_tool "$t" && { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue 2; }; done
         for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; break; }; done
-    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
@@ -551,7 +555,7 @@ render)
       # requires: a feeder whose tool is not installed is dropped (its stream stays with the agent);
       # approve: true adds the feeder read to approvals
       | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not) | .value
-          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .approve)
+          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .absent, .approve)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
           # every: {KEY} of an int option becomes its number
           | (if (.every | type) == "string" then .every |= tonumber else . end)
