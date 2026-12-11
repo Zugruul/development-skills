@@ -88,16 +88,32 @@ else
     check_rc "wait: --every 09 stops after the first look, as bash does (under 3 s)" 0 "$(( SECONDS - P_START < 3 ? 0 : 1 ))"
 
     echo "== parity: wait.sh into a reader that went away =="
-    # closed ENGINE: the exit code of wait.sh whose stdout reader closed its stdin first; the reader
-    # makes the file only after it closed, so the DONE line always meets a closed pipe
+    # closed ENGINE PIPE [make]: the exit code of wait.sh whose stdout reader closed its stdin
+    # first, with SIGPIPE at its default action (PIPE default) or ignored (PIPE ignore: a caller such
+    # as a CI runner or nohup leaves it so). perl sets SIGPIPE, as bash cannot undo an ignore that it
+    # started with. With make, the reader makes the file only after it closed, so the DONE line
+    # always meets a closed pipe; without it, the wait times out and the TIMEOUT line meets it.
     closed() {
-        local later="$P_TMP/later.$1"
+        local later="$P_TMP/later.$1.$2" make="" limit=1
         rm -f "$later"
-        bash -c 'HERDR_GRAPH_ENGINE="$1" HERDR_GRAPH_BIN="$2" bash "$3/scripts/wait.sh" --timeout 10 --every 1 --file "$4" 2>/dev/null | (exec 0<&-; : >"$4"; sleep 3); echo "${PIPESTATUS[0]}"' _ "$1" "$P_BIN" "$PLUGIN" "$later"
+        [ -z "${3:-}" ] || make="$later" limit=10
+        perl -e '$SIG{PIPE} = shift eq "ignore" ? "IGNORE" : "DEFAULT"; exec @ARGV or exit 127' "$2" \
+            bash -c 'HERDR_GRAPH_ENGINE="$1" HERDR_GRAPH_BIN="$2" bash "$3/scripts/wait.sh" --timeout "$5" --every 1 --file "$4" 2>/dev/null | (exec 0<&-; [ -z "$6" ] || : >"$6"; sleep 3); echo "${PIPESTATUS[0]}"' \
+            _ "$1" "$P_BIN" "$PLUGIN" "$later" "$limit" "$make"
     }
-    b_rc="$(closed bash)" r_rc="$(closed rust)"
-    check_eq "wait into a closed pipe: bash dies of SIGPIPE (141)" 141 "$b_rc"
-    check_eq "wait into a closed pipe: the same exit code" "$b_rc" "$r_rc"
+    if command -v perl >/dev/null 2>&1; then
+        b_rc="$(closed bash default make)" r_rc="$(closed rust default make)"
+        check_eq "wait into a closed pipe: bash dies of SIGPIPE (141)" 141 "$b_rc"
+        check_eq "wait into a closed pipe: the same exit code" "$b_rc" "$r_rc"
+        b_rc="$(closed bash ignore make)" r_rc="$(closed rust ignore make)"
+        check_eq "wait into a closed pipe, SIGPIPE ignored: bash goes on to exit 0" 0 "$b_rc"
+        check_eq "wait into a closed pipe, SIGPIPE ignored: the same exit code" "$b_rc" "$r_rc"
+        b_rc="$(closed bash ignore)" r_rc="$(closed rust ignore)"
+        check_eq "wait TIMEOUT into a closed pipe, SIGPIPE ignored: bash goes on to exit 124" 124 "$b_rc"
+        check_eq "wait TIMEOUT into a closed pipe, SIGPIPE ignored: the same exit code" "$b_rc" "$r_rc"
+    else
+        echo "SKIP wait into a closed pipe: no perl to set SIGPIPE"
+    fi
     unset -f closed
 
     echo "== wait: the pid check without kill in PATH (the binary alone: wait.sh needs PATH) =="

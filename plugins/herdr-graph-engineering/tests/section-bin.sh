@@ -62,6 +62,34 @@ check_rc "rust, a binary that cannot run: exit 126" 126 "$rc"
 check "rust, a binary that cannot run: one line says so" "herdr-graph: HERDR_GRAPH_ENGINE=rust but $B_TMP/bin/broken cannot run (exec failed)" "$out"
 check_absent "rust, a binary that cannot run: the bash body does not run" "DONE file" "$out"
 
+echo "== bin: the binary learns how the caller left SIGPIPE =="
+# bash cannot trap a signal that was ignored when it started, and keeps it ignored; the Rust runtime
+# ignores SIGPIPE in every case, so bin_exec tells the binary in HERDR_GRAPH_SIGPIPE
+printf '#!/usr/bin/env bash\nprintf "SIGPIPE %%s\\n" "${HERDR_GRAPH_SIGPIPE-unset}"\n' >"$B_TMP/bin/sigpipe"
+chmod +x "$B_TMP/bin/sigpipe"
+# bp default|ignore ENV...: bw with SIGPIPE at its default action or ignored (perl sets it, as bash
+# cannot undo an ignore that it started with)
+bp() {
+    local pipe="$1"
+    shift
+    perl -e '$SIG{PIPE} = shift eq "ignore" ? "IGNORE" : "DEFAULT"; exec @ARGV or exit 127' "$pipe" \
+        env -u HERDR_GRAPH_ENGINE -u HERDR_GRAPH_BIN -u HERDR_GRAPH_ENGINE_BASH "$@" \
+        bash "$PLUGIN/scripts/wait.sh" --timeout 5 --file "$B_TMP/done" 2>&1
+}
+if command -v perl >/dev/null 2>&1; then
+    out="$(bp default HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$B_TMP/bin/sigpipe")"
+    check_eq "SIGPIPE at its default action: HERDR_GRAPH_SIGPIPE=default" "SIGPIPE default" "$out"
+    out="$(bp ignore HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$B_TMP/bin/sigpipe")"
+    check_eq "SIGPIPE ignored by the caller: HERDR_GRAPH_SIGPIPE=ignore" "SIGPIPE ignore" "$out"
+    out="$(bp default HERDR_GRAPH_ENGINE=auto HERDR_GRAPH_BIN="$B_TMP/bin/sigpipe" HERDR_GRAPH_SIGPIPE=ignore)"
+    check_eq "a stale HERDR_GRAPH_SIGPIPE of the caller is replaced" "SIGPIPE default" "$out"
+    out="$(bp ignore HERDR_GRAPH_ENGINE=auto HERDR_GRAPH_BIN="$B_TMP/bin/none")"
+    check_eq "auto falls back to bash: the bash body runs" "DONE file $B_TMP/done" "$out"
+else
+    echo "SKIP bin SIGPIPE: no perl to set SIGPIPE"
+fi
+unset -f bp
+
 echo "== bin: one command back to bash =="
 out="$(bw HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$B_TMP/bin/herdr-graph" HERDR_GRAPH_ENGINE_BASH="lane wait" --)"; rc=$?
 check_rc "HERDR_GRAPH_ENGINE_BASH names wait: the bash body" 0 "$rc"
