@@ -18,10 +18,10 @@ import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js
 import {laneNeedsStart, reportFiles} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
-import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
+import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {KIND_NONE, kindLine, nextOfKind} from '../model/next-move.js';
+import {KIND_NONE, kindLine, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -121,6 +121,8 @@ export interface PanelState {
   readonly standupScroll: number;
   /** The fold ids of the collapsed standup blocks (Still going, a day) and repositories under a day (model/standup-summary.ts standupItems); kept in panel-ui.json. */
   readonly standupCollapsed: ReadonlySet<string>;
+  /** The next move card's armed [x] ([confirm?]): the move's key (model/next-move.ts moveKey) and its arm number. In memory only. */
+  readonly cardArmed: {readonly move: string; readonly seq: number} | null;
 }
 
 export type Effect =
@@ -212,6 +214,10 @@ export interface Context {
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
    * cursor moves with ↑ ↓, and the detail does not scroll to it). */
   readonly map?: MapDrawing;
+  /** The next move card's moves (model/next-move.ts moves of the shown snapshot and the filter). */
+  readonly moves?: readonly Move[];
+  /** The rows for another fold set (the same snapshot, filter and width): [›] unfolds a lane and lands on its title row. */
+  readonly rowsWith?: (flipped: ReadonlySet<string>) => readonly Row[];
 }
 
 /** A heading of the shown report file and where the front end shows it: a scroll line of the detail (Context.detail). */
@@ -265,6 +271,7 @@ export const INITIAL: PanelState = {
   standupCursor: 0,
   standupScroll: 0,
   standupCollapsed: new Set(),
+  cardArmed: null,
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -687,7 +694,19 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'click' || intent.type === 'hover') return [state, null];
   // an armed CLOSED button: its timer, its own second press or click and the mouse moving keep it;
   // Esc only disarms; any other key or click disarms it and then acts (a click: state/hit.ts)
-  if (intent.type === 'disarm') return [state.armed?.seq === intent.seq ? {...state, armed: null, message: ''} : state, null];
+  if (intent.type === 'disarm') {
+    if (state.cardArmed?.seq === intent.seq) return [{...state, cardArmed: null, message: ''}, null];
+    return [state.armed?.seq === intent.seq ? {...state, armed: null, message: ''} : state, null];
+  }
+  // the card's armed [x]: its own second press and the mouse moving keep it; Esc only disarms; any other key or click disarms it and then acts
+  if (state.cardArmed) {
+    const keeps = intent.type === 'wheel'
+      || (intent.type === 'card' && intent.act === 'dismiss' && moveKey(intent.move) === state.cardArmed.move);
+    if (!keeps) {
+      const off = {...state, cardArmed: null, message: ''};
+      return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
+    }
+  }
   if (state.armed) {
     const keeps = intent.type === 'wheel'
       || (intent.type === 'closedButton' && intent.button === state.armed.button);
@@ -720,6 +739,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
   }
+  if (intent.type === 'card') return cardAct(state, intent, ctx);
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -927,6 +947,62 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'text': case 'erase': case 'submit':
       return [state, null];
+  }
+}
+
+/** The cursor on a move's row: a folded NEEDS YOU lane unfolds first (by the fold rule), in the same state, so its title row is drawn. */
+export function focusMove(state: PanelState, ctx: Context, m: Move): PanelState {
+  const flipped = m.ref.kind === 'request' && m.lane ? unfolded(state.flipped, m.lane) : state.flipped;
+  const rows = flipped === state.flipped ? ctx.rows : ctx.rowsWith?.(flipped) ?? ctx.rows;
+  const id = moveRowId(m);
+  let idx = rows.findIndex((r) => r.id === id);
+  if (idx < 0) idx = rows.findIndex((r) => r.id === `L${moveLaneKey(m) ?? ''}`);
+  if (idx < 0) return {...state, flipped, cursorId: id, message: ''};
+  return moveTo({...state, flipped}, {...ctx, rows}, idx);
+}
+
+/** A button of the next move card: resolved against the card's move (ctx.moves), never against the cursor row. */
+function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx: Context): [PanelState, Effect | null] {
+  const ms = ctx.moves ?? [];
+  const k = moveKey(intent.move);
+  const at = ms.findIndex((x) => moveKey(x.ref) === k);
+  const m = ms[at];
+  if (!m) return [{...state, message: 'that item is gone'}, null];
+  const lane = m.lane;
+  const qid = m.ref.kind === 'request' && m.ref.ref.kind === 'question' ? m.ref.ref.id : null;
+  switch (intent.act) {
+    case 'choose':
+      if (m.ref.kind !== 'request' || qid === null || !intent.label) return [{...state, message: 'that approval question is gone or changed; nothing sent'}, null];
+      return choose(state, {type: 'choose', key: m.ref.key, id: qid, label: intent.label}, ctx);
+    case 'openHtml': {
+      const b = lane && qid !== null ? approvalBanners(lane, ctx.real ?? new Map<string, string>()).find((x) => x.id === qid) : undefined;
+      return b ? [state, {type: 'openUrl', url: planHtml(b.ref), missing: 'no HTML yet: plan-view.sh render'}] : [{...state, message: 'no plan file for this question'}, null];
+    }
+    case 'answer':
+      return lane && m.ref.kind === 'request' ? answerPopup(state, lane, m.ref.ref) : [{...state, message: 'nothing to answer here'}, null];
+    case 'start':
+      return startOf(state, moveTitleRow(m) ?? undefined, lane, ctx);
+    case 'focus':
+      return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'no lane agent for this one'}, null];
+    case 'dismiss': {
+      const title = moveTitleRow(m);
+      if (!title) return [{...state, message: 'nothing to dismiss here'}, null];
+      if (state.cardArmed?.move === k) return dismissOf({...state, cardArmed: null, message: ''}, title, ctx);
+      if (title.dismiss.kind === 'none') return dismissOf(state, title, ctx);
+      const seq = state.armSeq + 1;
+      return [{...state, cardArmed: {move: k, seq}, armSeq: seq, message: 'a second click on [confirm?] dismisses it; Esc cancels'}, null];
+    }
+    case 'openPr': {
+      const url = movePrUrl(lane);
+      return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
+    }
+    case 'show':
+      return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];
+    case 'step': {
+      const n = ms.length;
+      const to = ms[(at + (intent.delta ?? 1) + n) % n] as Move;
+      return [focusMove(state, ctx, to), null];
+    }
   }
 }
 

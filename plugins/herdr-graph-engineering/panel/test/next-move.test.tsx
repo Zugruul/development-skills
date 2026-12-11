@@ -225,7 +225,7 @@ test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the qu
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
   assert.match(lines[1] as string, /^▌ Reload the plugins/);
   assert.match(lines[2] as string, /^▌ \[send\] \[x\]/);
-  assert.match(lines[3] as string, /^─+$/);
+  assert.match(lines[3] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
   for (const l of lines) assert.ok(l.length <= COLS - 2, `fits: ${l}`);
 });
 

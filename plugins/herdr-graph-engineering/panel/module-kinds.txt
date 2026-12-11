@@ -68,5 +68,6 @@ cell model/monitor-cells.ts
 cell model/ingest-cells.ts
 cell model/standup-cells.ts
 cell model/standup-summary-cells.ts
+cell model/next-move-cells.ts
 cell state/context.ts
 cell state/hit.ts

@@ -5,7 +5,7 @@
 import type {Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
-import type {NextKind} from '../model/next-move.js';
+import type {CardAct, MoveRef, NextKind} from '../model/next-move.js';
 
 export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe' | 'standup';
 export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe', 'standup'];
@@ -16,6 +16,9 @@ export type Intent =
   | {readonly type: 'edge'; readonly to: 'first' | 'last'}
   /** n b e d: the cursor to the next (delta 1) or previous lane head of that kind, wrapping (model/next-move.ts). */
   | {readonly type: 'nextKind'; readonly kind: NextKind; readonly delta: 1 | -1}
+  /** A button of the next move card: it acts on the card's move (by its data, never the cursor row); label: the option of
+   * a plan approval (act choose); delta: [‹] -1, [›] 1 (act step). */
+  | {readonly type: 'card'; readonly move: MoveRef; readonly act: CardAct; readonly label?: string; readonly delta?: 1 | -1}
   | {readonly type: 'activate'}
   | {readonly type: 'back'}
   | {readonly type: 'fold'; readonly open: boolean | null}

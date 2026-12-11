@@ -120,11 +120,15 @@ test('PTY 80 columns: the reload-plugins row shows [send], no [start], and no gh
       if (lines.some((l) => /\[send\]/.test(l))) break;
       await sleep(100);
     }
-    const row = lines.find((l) => /reload/i.test(l) && /\[x\]/.test(l)) ?? '';
+    // the next move card shows the same need with its own [send] [x]: the list is under its dashed rule
+    const rule = lines.findIndex((l) => /^\s*╌+\s*$/.test(l));
+    assert.equal(lines.slice(0, rule).filter((l) => /\[send\] \[x\]/.test(l)).length, 1, `the card: one [send] [x]:\n${lines.join('\n')}`);
+    const list = lines.slice(rule + 1);
+    const row = list.find((l) => /reload/i.test(l) && /\[x\]/.test(l)) ?? '';
     assert.match(row, /\[send\] \[x\]\s*$/, `the reload-plugins title ends with [send] [x]:\n${lines.join('\n')}`);
     assert.doesNotMatch(row, /\[start/, 'no [start] on that row');
-    assert.equal(lines.filter((l) => /\[send/.test(l)).length, 1, `one [send] on screen:\n${lines.join('\n')}`);
-    assert.equal(lines.filter((l) => /▶ \/reload-plugins/.test(l)).length, 1, 'the prompt line shows once');
+    assert.equal(list.filter((l) => /\[send/.test(l)).length, 1, `one [send] in the list:\n${lines.join('\n')}`);
+    assert.equal(list.filter((l) => /▶ \/reload-plugins/.test(l)).length, 1, 'the prompt line shows once');
     assert.equal(lines.filter((l) => /NEEDS YOU/.test(l)).length, 1, 'one NEEDS YOU header: no ghost frame');
   } finally {
     child.stdin.write('\x03');

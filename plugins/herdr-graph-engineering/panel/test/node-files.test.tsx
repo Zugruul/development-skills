@@ -115,7 +115,7 @@ const indicator = (frame: string | undefined): string => strip(frame).split('\n'
 
 test('mounted: H in the graph tab opens the plan HTML through the opener (mocked)', async () => {
   const seen: Effect[] = [];
-  const app = render(<App source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 40}} mouse={false} onEffect={(e) => seen.push(e)} filesOf={() => FILES} />);
+  const app = render(<App source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 44}} mouse={false} onEffect={(e) => seen.push(e)} filesOf={() => FILES} />);
   try {
     await sleep(40);
     for (const k of ['n', 'n', '\r', '1']) { app.stdin.write(k); await sleep(25); }

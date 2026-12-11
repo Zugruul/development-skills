@@ -13,9 +13,9 @@ import {keepSeen} from './closed-message.js';
 import {clockText, laneOverDay} from './stats.js';
 import {waitingText} from './flow.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
-import {closedAvailable, DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, SEND_MARK, START_MARK, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
+import {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
 
-export {closedAvailable, DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, SEND_MARK, START_MARK};
+export {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, rowLaneKey, SEND_MARK, START_MARK};
 export type {ClosedButton, ClosedMarks, Dismiss, Row};
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -178,10 +178,6 @@ export function noteText(row: Extract<Row, {kind: 'note'}>, selected: boolean): 
   return `${selected ? '›' : ' '} ${row.folded ? '▸' : '▾'} ${row.name} (${row.count})`;
 }
 
-/** Lanes of a section start folded: DONE and CLOSED, MONITORING (one line per monitor) and INGESTION. */
-export function defaultFolded(section: Section): boolean {
-  return section === 'closed' || section === 'done' || section === 'monitoring' || section === 'ingestion';
-}
 
 export interface RowOptions {
   /** Lanes whose fold differs from the default (open unfolded, closed folded), by key. */
@@ -197,11 +193,6 @@ const CLOSED_SHOWN = 5;
 const INDENT = 4;
 
 
-function matches(l: Lane, filter: string): boolean {
-  if (!filter) return true;
-  const f = filter.toLowerCase();
-  return [l.lane, l.repo, l.branch, l.pattern_name].some((s) => s.toLowerCase().includes(f));
-}
 
 function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   const key = laneKey(l);
@@ -278,7 +269,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       continue;
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : {kind: 'none', key};
-    rows.push({kind: 'title', id: `L${key}${ID_SEP}t${rid}`, key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
+    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
     // a plan approval question: its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
       const qid = r.ref.id;
@@ -308,7 +299,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
   const rows: Row[] = [];
   const bySection = new Map<Section, Lane[]>();
   for (const l of snap.lanes) {
-    if (!matches(l, opt.filter)) continue;
+    if (!laneMatches(l, opt.filter)) continue;
     const list = bySection.get(l.section) ?? [];
     list.push(l);
     bySection.set(l.section, list);

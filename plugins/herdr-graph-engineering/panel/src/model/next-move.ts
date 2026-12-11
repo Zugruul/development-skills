@@ -2,9 +2,14 @@
 // never from the drawn rows, so a folded lane or a folded group loses nothing. Pure.
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
-import {failingTag, laneKey} from './derive.js';
+import {failingTag, laneKey, SECTION_ORDER, shortTitle} from './derive.js';
 import {checkVerdict} from './stats.js';
-import type {Check, Lane, PullRequest} from './types.js';
+import {approvalBanners, approvalOf, optionButtons} from './approval.js';
+import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
+import {defaultFolded, laneMatches, rowLaneKey, titleRowId, type Dismiss, type Row} from './row-model.js';
+import {markedLabel, sendTarget, startTarget} from './targets.js';
+import {waitingText} from './flow.js';
+import type {Check, Lane, OrchestratorNeed, PullRequest, ViewSnapshot} from './types.js';
 
 /** The kinds of the next-by-kind keys: n waiting, b blocked, e failed, d done. */
 export type NextKind = 'needs' | 'blocked' | 'failed' | 'done';
@@ -91,5 +96,262 @@ export function kindLine(kind: NextKind, hit: {readonly lane: Lane; readonly nth
   return `${KIND_WORD[kind]} ${hit.nth} of ${hit.count} · ${hit.lane.lane} · ${kindReason(hit.lane, kind)}`;
 }
 
-/** The lane key, for callers that only hold a lane. */
-export {laneKey};
+// ---- the next move card ----
+
+/** A move by its data: a lane request, an orchestrator need, or a lane (tiers 2-4, and a NEEDS YOU lane with no request). */
+export type MoveRef =
+  | {readonly kind: 'request'; readonly key: string; readonly ref: RequestRef}
+  | {readonly kind: 'need'; readonly session: string; readonly id: number}
+  | {readonly kind: 'lane'; readonly key: string};
+
+/** What the move is: it decides the card's buttons (the plan's table 1.3). */
+export type MoveKind = 'approval' | 'question' | 'live' | 'need-prompt' | 'need' | 'need-group' | 'needs-lane' | 'failed' | 'landable' | 'done';
+
+export interface Move {
+  readonly ref: MoveRef;
+  readonly kind: MoveKind;
+  /** 1 waiting, 2 failed, 3 landable, 4 done. */
+  readonly tier: 1 | 2 | 3 | 4;
+  readonly lane: Lane | null;
+  readonly need?: OrchestratorNeed;
+  readonly request?: OpenRequest;
+  /** Line 1: the lane, or "● <title>" for an orchestrator need; the kind's words; since when (ISO, or null). */
+  readonly name: string;
+  readonly label: string;
+  readonly since: string | null;
+  /** Line 2: the question or the reason. */
+  readonly text: string;
+}
+
+/** The same move gives the same key. */
+export function moveKey(ref: MoveRef): string {
+  return ref.kind === 'request' ? `request:${ref.key}:${refKey(ref.ref)}` : ref.kind === 'need' ? `need:${ref.session}:${ref.id}` : `lane:${ref.key}`;
+}
+
+const LABEL: Readonly<Record<MoveKind, string>> = {
+  approval: 'plan approval', question: 'question', live: 'live ask', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator',
+  'needs-lane': 'needs you', failed: 'failed', landable: 'landable', done: 'done',
+};
+
+function requestMove(l: Lane, r: OpenRequest): Move {
+  const key = laneKey(l);
+  const kind: MoveKind = r.ref.kind === 'question' ? (approvalOf(l, r.ref.id) ? 'approval' : 'question') : 'live';
+  return {ref: {kind: 'request', key, ref: r.ref}, kind, tier: 1, lane: l, request: r, name: l.lane, label: LABEL[kind], since: r.since, text: requestLine(r) || r.title};
+}
+
+function needMove(n: OrchestratorNeed): Move {
+  const kind: MoveKind = n.group ? 'need-group' : n.prompts.length ? 'need-prompt' : 'need';
+  const title = shortTitle(n.title, n.text);
+  return {ref: {kind: 'need', session: n.session, id: n.id}, kind, tier: 1, lane: null, need: n, name: `● ${title}`, label: LABEL[kind], since: n.at ?? null,
+    text: n.text.split('\n')[0] ?? ''};
+}
+
+function laneMove(l: Lane, kind: 'needs-lane' | 'failed' | 'landable' | 'done', tier: 1 | 2 | 3 | 4): Move {
+  const text = kind === 'failed' ? kindReason(l, 'failed') : kind === 'landable' ? waitingText(l) || 'landable'
+    : kind === 'done' ? l.section : [l.question, ...l.attention].filter(Boolean)[0] ?? 'needs you';
+  return {ref: {kind: 'lane', key: laneKey(l)}, kind, tier, lane: l, name: l.lane, label: kind === 'done' ? l.section : LABEL[kind], since: l.state_since, text};
+}
+
+let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = null;
+
+/**
+ * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
+ * open request of each NEEDS YOU lane, lanes in list order; tier 2 failed lanes; tier 3 landable; tier 4
+ * merged and done. Built from the snapshot, never from the drawn rows. The same snapshot and filter give
+ * the same array.
+ */
+export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
+  if (memo && memo.snap === snap && memo.filter === filter) return memo.out;
+  const lanes = SECTION_ORDER.flatMap((s) => snap.lanes.filter((l) => l.section === s && laneMatches(l, filter)));
+  const out: Move[] = [];
+  if (!filter) for (const n of snap.needs) out.push(needMove(n));
+  for (const l of lanes) {
+    if (l.section !== 'needs') continue;
+    const reqs = openRequests(l);
+    if (reqs.length) for (const r of reqs) out.push(requestMove(l, r));
+    else out.push(laneMove(l, 'needs-lane', 1));
+  }
+  for (const l of lanes) if (isFailed(l)) out.push(laneMove(l, 'failed', 2));
+  for (const l of lanes) if (l.section === 'landable' && !isFailed(l)) out.push(laneMove(l, 'landable', 3));
+  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l)) out.push(laneMove(l, 'done', 4));
+  memo = {snap, filter, out};
+  return out;
+}
+
+/** The key of the lane a move belongs to, or null (an orchestrator need). */
+export function moveLaneKey(m: Move): string | null {
+  return m.ref.kind === 'need' ? null : m.ref.key;
+}
+
+/**
+ * The NEEDS YOU title row a move has in the list (its id, dismiss, ref, prompt), or null for a lane move.
+ * startOf, the dismiss and the marks read it, so the card starts and dismisses what the list would.
+ */
+export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
+  if (m.ref.kind === 'request' && m.request) {
+    const r = m.request;
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : {kind: 'none', key: m.ref.key};
+    return {kind: 'title', id: titleRowId(m.ref.key, r.ref), key: m.ref.key, title: r.title, text: '', dismiss, ref: r.ref};
+  }
+  if (m.ref.kind === 'need' && m.need) {
+    const n = m.need;
+    return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id},
+      ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}),
+      ...(n.group ? {fold: {key: `G${n.session}:${n.id}`, folded: true}} : {})};
+  }
+  return null;
+}
+
+/** The id of the row the cursor goes to for a move: its title row (tier 1), else its lane's head row. */
+export function moveRowId(m: Move): string {
+  return moveTitleRow(m)?.id ?? `L${moveLaneKey(m) ?? ''}`;
+}
+
+/**
+ * The current move: the first rule that matches. 1: the cursor is on a tier 1 title row: that move. 2: on any
+ * row of a NEEDS YOU lane: that lane's first move. 3: on any row of a lane that is a tier 2-4 move: that move.
+ * 4: else the first move. -1 when there is no move.
+ */
+export function currentMove(ms: readonly Move[], row: Row | undefined): number {
+  if (!ms.length) return -1;
+  if (row?.kind === 'title') {
+    const at = ms.findIndex((m) => moveRowId(m) === row.id && moveTitleRow(m) !== null);
+    if (at >= 0) return at;
+  }
+  const key = row ? rowLaneKey(row) : null;
+  if (key) {
+    const first = ms.findIndex((m) => moveLaneKey(m) === key);
+    if (first >= 0) return first;
+  }
+  return 0;
+}
+
+/**
+ * flipped with the lane unfolded by the fold rule: a lane is folded when flipped.has(key) differs from
+ * its section's default. A folded lane's key is deleted (NEEDS YOU) or added (a section folded by
+ * default); an open lane's flipped comes back as it is. It never folds a lane.
+ */
+export function unfolded(flipped: ReadonlySet<string>, lane: Lane): ReadonlySet<string> {
+  const key = laneKey(lane);
+  const folded = flipped.has(key) !== defaultFolded(lane.section);
+  if (!folded) return flipped;
+  const next = new Set(flipped);
+  if (next.has(key)) next.delete(key); else next.add(key);
+  return next;
+}
+
+/** The URL the card's [open PR] opens: the lane's first open PR, else its first PR. */
+export function movePrUrl(lane: Lane | null): string | undefined {
+  return lane ? (lane.prs.find((p) => p.state === 'OPEN') ?? lane.prs[0])?.url : undefined;
+}
+
+/**
+ * Whether a key pressed on the cursor row does the same act as the card's button on the card's move
+ * (the handlers of update.ts): a answers the move's request on its title row, or on any row of its lane
+ * when the lane has one open request; s on its title row; f on any row of its lane; o on any row of its
+ * lane when o opens the same PR as [open PR]. Only then does the button show its key letter.
+ */
+export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o', row: Row | undefined, m: Move): boolean {
+  if (!row) return false;
+  const lk = moveLaneKey(m);
+  const ofLane = lk !== null && rowLaneKey(row) === lk;
+  const onTitle = row.kind === 'title' && moveTitleRow(m)?.id === row.id;
+  switch (key) {
+    case 'a':
+      if (m.ref.kind !== 'request') return false;
+      return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
+    case 's': return onTitle;
+    case 'f': return ofLane;
+    case 'o': {
+      if (!ofLane || !m.lane) return false;
+      const url = row.kind === 'pr' ? row.url : m.lane.prs[0]?.url;
+      return url !== undefined && url === movePrUrl(m.lane);
+    }
+  }
+}
+
+/** What a card button does (state/update.ts resolves it against the move, never against the cursor row). */
+export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step';
+
+export interface CardButton {
+  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. */
+  readonly text: string;
+  /** The short form when it has a key letter: "[a]". */
+  readonly short?: string;
+  readonly act: CardAct;
+  /** An option button (plan approval): never shortened, never dropped. */
+  readonly option?: string;
+  readonly bold: boolean;
+}
+
+type Marks = ReadonlyMap<string, unknown>;
+type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
+export interface ButtonInputs {
+  readonly row: Row | undefined;
+  readonly pending: Marks;
+  readonly outcomes: Outcomes;
+  readonly real: ReadonlyMap<string, string>;
+  /** The armed [x] (state.cardArmed): it shows [confirm?]. */
+  readonly armed?: boolean;
+}
+
+/** The card's [x] while armed. */
+export const CARD_CONFIRM = '[confirm?]';
+
+/** The card's buttons of a move, first (bold) first, in the order of the plan's table 1.3. */
+export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
+  const lk = moveLaneKey(m);
+  const title = moveTitleRow(m);
+  const mark = (label: string, keys: readonly string[]): string => markedLabel(label, keys, inp.pending, inp.outcomes);
+  const keyed = (letter: 'a' | 's' | 'f' | 'o', word: string, act: CardAct, keys: readonly string[], bold = false): CardButton => {
+    const on = keyActsOnMove(letter, inp.row, m);
+    return {text: mark(on ? `${letter} ${word}` : word, keys), ...(on ? {short: mark(letter, keys)} : {}), act, bold};
+  };
+  const plain = (word: string, act: CardAct, keys: readonly string[] = [], bold = false): CardButton => ({text: mark(word, keys), act, bold});
+  const answerKeys = m.ref.kind === 'request' && lk ? [`answer:${lk}:${refKey(m.ref.ref)}`] : [];
+  const answer = (bold = false): CardButton => keyed('a', 'answer', 'answer', answerKeys, bold);
+  const start = (bold = false): CardButton => keyed('s', 'start', 'start', title ? [startTarget(title)] : lk ? [`start:lane-needs:${lk}`] : [], bold);
+  const focus = (bold = false): CardButton => keyed('f', 'focus', 'focus', lk ? [`focus:${lk}`] : [], bold);
+  const url = movePrUrl(m.lane);
+  const openPr = (bold = false): CardButton => keyed('o', 'open PR', 'openPr', url ? [`open:${url}`] : [], bold);
+  const dismiss = (): CardButton => (inp.armed ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('x', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
+  const show = plain('show', 'show');
+  switch (m.kind) {
+    case 'approval': {
+      const id = m.ref.kind === 'request' && m.ref.ref.kind === 'question' ? m.ref.ref.id : -1;
+      const lane = m.lane as Lane;
+      const options = optionButtons(lane, id, inp.pending, inp.outcomes).map((b): CardButton => ({text: b.text, act: 'choose', option: b.intent.type === 'choose' ? b.intent.label : '', bold: true}));
+      const html = approvalBanners(lane, inp.real).some((b) => b.id === id) ? [plain('open HTML', 'openHtml')] : [];
+      return [...options, ...html, answer(), start(), dismiss()];
+    }
+    case 'question': return [answer(true), start(), focus(), dismiss()];
+    case 'live': return [focus(true), answer(), start()];
+    case 'need-prompt': return [{...plain('send', 'start', title ? [sendTarget(title) ?? ''] : [], true)}, dismiss()];
+    case 'need': case 'need-group': return [{...plain('start', 'start', title ? [startTarget(title)] : [], true)}, dismiss()];
+    case 'needs-lane': return [start(true), focus(), show];
+    case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? [openPr()] : []), show];
+    case 'landable': return [...(url ? [openPr(true)] : []), show];
+    case 'done': return [...(url ? [openPr(true)] : []), show];
+  }
+}
+
+/** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
+function dismissKey(d: Dismiss): string {
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : `none:${d.key}`;
+}
+
+/** "5m", "2h", "3d" since an ISO time, from the snapshot's now; '' without one. */
+export function ageText(since: string | null, now: string): string {
+  if (!since) return '';
+  const s = (Date.parse(now) - Date.parse(since)) / 1000;
+  if (!Number.isFinite(s)) return '';
+  if (s < 60) return '<1m';
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return `${Math.floor(s / 86400)}d`;
+}
+
+/** The lanes that work: planning, working, reviewing (the empty card's count). */
+export function workingCount(snap: ViewSnapshot): number {
+  return snap.lanes.filter((l) => l.section === 'planning' || l.section === 'working' || l.section === 'reviewing').length;
+}

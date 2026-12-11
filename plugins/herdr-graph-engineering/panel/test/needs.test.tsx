@@ -70,7 +70,9 @@ test('old entries without a title still render, with a title from their text', (
 for (const columns of [40, 70, 130]) {
   test(`at ${columns} columns the title line ends with [x] at the right edge of the list`, () => {
     const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
-    const lines = strip(app.lastFrame()).split('\n');
+    const all = strip(app.lastFrame()).split('\n');
+    // the list under the next move card (its dashed rule): the card shows the first title too
+    const lines = all.slice(all.findIndex((l) => /^ ╌+$/.test(l)) + 1);
     const {list} = splitWidth(columns);
     // [start] sits left of [x]: at 40 columns the titles are cut, never a button
     for (const title of columns < 70 ? ['Reload the', 'Retry or fail'] : ['Reload the plugins', 'Retry or fail on 409?']) {

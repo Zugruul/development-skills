@@ -19,6 +19,7 @@ import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {NextKind} from '../model/next-move.js';
+import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
@@ -249,6 +250,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
+      {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {state.screen === 'standup'
         ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} />
         : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}

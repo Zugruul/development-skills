@@ -15,6 +15,7 @@ import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Intent} from './intent.js';
+import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import type {StandupSummary} from '../model/types.js';
 import {
   chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
@@ -35,6 +36,8 @@ export interface Context extends DataContext {
   readonly topTabs?: boolean;
   /** The standup summary the standup screen draws (view-standup.json), for its click targets. */
   readonly standupSummary?: StandupSummary;
+  /** The next move card as drawn (state/context.ts): a click on its buttons acts on its move. */
+  readonly card?: {readonly top: number; readonly rows: number; readonly lines: readonly CardLine[]};
 }
 
 /** The graph tab's map as the Ink panel draws it (model/flow-cells.ts): the lines above it, then its rows. */
@@ -138,6 +141,12 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     return tab && tab !== state.screen ? () => update(state, {type: 'screen', screen: tab}, ctx) : null;
   }
   if (state.screen === 'standup') return standupHit(state, line, col, ctx);
+  // the next move card, under the strip: its buttons act on its move
+  const card = ctx.card;
+  if (card && card.rows > 0 && line >= card.top && line < card.top + card.rows) {
+    const intent = cardTargetAt(card.lines, line - card.top, col);
+    return intent ? () => update(state, intent, ctx) : null;
+  }
   if (d && line >= d.top && col >= d.left) {
     // the detail (or the wide preview): only its targets act (model/targets-cells.ts)
     const lane = selectedLane(state, ctx);
