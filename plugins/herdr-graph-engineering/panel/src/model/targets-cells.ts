@@ -8,6 +8,7 @@ import {laneKey, wrap} from './derive.js';
 import {factsStatus} from './facts.js';
 import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
+import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
@@ -347,6 +348,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
   }
   const buttonLine = top + content;
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
@@ -380,7 +382,23 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
-  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' ? 'close' : null;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' || state.popup?.kind === 'look' ? 'close' : null;
+  if (state.popup?.kind === 'look') {
+    // a row's ‹ or › steps that kind (model/look-cells.ts lookLines); the lines start under the border and the title,
+    // in the window that follows the cursor (lookScroll); the scroll hint and the rows below the window are not rows
+    const lines = ctx.popup.lines ?? [];
+    const win = windowFor(lines.length, ctx.popup.rows);
+    const first = lookScroll(lines.length, ctx.popup.rows, state.popup.cursor);
+    const at = line - (box.top + 2);
+    if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
+    const l = lines[first + at];
+    let x = box.textLeft;
+    for (const s of l ?? []) {
+      if (col >= x && col < x + s.text.length) return s.lookStep ? {type: 'lookStep', delta: s.lookStep.delta, kind: s.lookStep.kind} : null;
+      x += s.text.length;
+    }
+    return null;
+  }
   const choiceRow = box.choiceLine >= 0 ? box.choiceRows[line - box.choiceLine] : undefined;
   if (choiceRow) {
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);

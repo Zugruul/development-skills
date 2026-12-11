@@ -27,6 +27,7 @@ import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '.
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
+import {LOOK_KINDS, stepLook, TODAY, type Look} from '../model/look.js';
 import {platform} from '../platform/index.js';
 import {canShareAll, isExcluded, markWrite, newestEntry, sharedAfter, standupOf, standupTargetPrefix, withExcludeWrite, withMarkerWrite, withoutWrite, type MarkWrite, type StandupShared} from '../model/standup.js';
 import {dayItemCount, foldIdOf, itemLaneKey, LANE_CLEARED, NEEDS_NEWER_ENGINE, standupFailedText, standupItems, stopShareLanes, weekdayText, type StandupItem} from '../model/standup-summary.js';
@@ -54,7 +55,9 @@ export type Popup =
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
   /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
    * title archive: A, the standup archive as lane.sh standup archive printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive'};
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive'}
+  /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
+  | {readonly kind: 'look'; readonly cursor: number};
 
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
@@ -121,6 +124,8 @@ export interface PanelState {
   readonly standupScroll: number;
   /** The fold ids of the collapsed standup blocks (Still going, a day) and repositories under a day (model/standup-summary.ts standupItems); kept in panel-ui.json. */
   readonly standupCollapsed: ReadonlySet<string>;
+  /** The Look: a drawing style per chart kind (the Look popup, V); kept in panel-ui.json. */
+  readonly look: Look;
   /** The next move card's armed [x] ([confirm?]): the move's key (model/next-move.ts moveKey) and its arm number. In memory only. */
   readonly cardArmed: {readonly move: string; readonly seq: number} | null;
 }
@@ -151,6 +156,8 @@ export type Effect =
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
   /** A click on the map layout control: keep the layout across restarts (source/ui-state.ts). */
   | {readonly type: 'saveLayout'; readonly layout: MapLayout}
+  /** A change in the Look popup: keep the Look across restarts (source/ui-state.ts, atomically); the data pane reads it. */
+  | {readonly type: 'saveLook'; readonly look: Look}
   /** ` or a top tab: keep the screen across restarts (source/ui-state.ts). */
   | {readonly type: 'saveScreen'; readonly screen: 'control' | 'standup'}
   /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it.
@@ -273,6 +280,7 @@ export const INITIAL: PanelState = {
   standupCursor: 0,
   standupScroll: 0,
   standupCollapsed: new Set(),
+  look: TODAY,
   cardArmed: null,
 };
 
@@ -331,6 +339,7 @@ export function effectTarget(e: Effect): string {
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
+    case 'saveLook': return 'save-look';
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
     case 'standupArchive': return 'standup-archive';
@@ -749,6 +758,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
 
   if (intent.type === 'alerts') return [{...state, popup: {kind: 'alerts', scroll: 0}}, null];
   if (intent.type === 'stats') return [{...state, popup: {kind: 'stats', scroll: 0}}, null];
+  if (intent.type === 'look') return [{...state, popup: {kind: 'look', cursor: 0}, message: ''}, null];
+  if (intent.type === 'lookStep' || intent.type === 'lookReset') return [state, null];
   // the observability tab: its sub-tabs (← → , . t, a click on a name) and the audit filter (< >, a click on a chip)
   if (intent.type === 'obsTab') return [{...state, mode: lane ? 'detail' : state.mode, tab: 'observe', obsTab: intent.tab, detailScroll: 0, message: ''}, null];
   if (intent.type === 'auditFilter') return [{...state, auditFilter: intent.filter, detailScroll: 0, message: ''}, null];
@@ -1066,6 +1077,22 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
         const h = heads[popup.cursor];
         return [h ? {...closed, detailScroll: clampWindow(h.line, ctx.detail.total, ctx.detail.rows)} : closed, null];
       }
+      default: return [state, null];
+    }
+  }
+  if (popup.kind === 'look') {
+    // each change is drawn at once and saved at once: there is no apply step
+    const save = (look: Look): [PanelState, Effect | null] => [{...state, look}, {type: 'saveLook', look}];
+    switch (intent.type) {
+      case 'move': return [{...state, popup: {...popup, cursor: Math.max(0, Math.min(LOOK_KINDS.length - 1, popup.cursor + intent.delta))}}, null];
+      case 'lookStep': {
+        const kind = intent.kind ?? LOOK_KINDS[popup.cursor] ?? 'line';
+        const cursor = intent.kind ? Math.max(0, LOOK_KINDS.indexOf(intent.kind)) : popup.cursor;
+        const [next, effect] = save(stepLook(state.look, kind, intent.delta));
+        return [{...next, popup: {...popup, cursor}}, effect];
+      }
+      case 'lookReset': return save(TODAY);
+      case 'look': return [closed, null];
       default: return [state, null];
     }
   }

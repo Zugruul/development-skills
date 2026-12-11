@@ -2,12 +2,21 @@
 // tabs, the popups) is a list of these lines, so a view can show any window
 // of them and say how many there are: nothing the user must read is cut off.
 
+import type {LookKind} from './look.js';
+
 /** Colour names; ui/theme.ts maps them to terminal colours. */
-export type ColorName = 'fg' | 'grey' | 'dim' | 'red' | 'amber' | 'green' | 'blue' | 'purple' | 'cyan';
+export type BaseColor = 'fg' | 'grey' | 'dim' | 'red' | 'amber' | 'green' | 'blue' | 'purple' | 'cyan';
+/** A base colour, or a mix of it with the panel background: name@1 (near the background) to name@9 (the colour); the Look's area fill and heatmap ramp. */
+export type ColorName = BaseColor | `${BaseColor}@${1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9}`;
+
+/** The mix of a colour with the panel background at step 1 to 9 (9: the colour itself). */
+export const mixColor = (name: ColorName, step: number): ColorName => `${name.split('@')[0] as BaseColor}@${Math.max(1, Math.min(9, Math.round(step))) as 1}`;
 
 export interface Seg {
   readonly text: string;
   readonly color?: ColorName;
+  /** The cell background (the Look's half blocks: ▀ with the top pixel as colour and the bottom one as background). */
+  readonly bg?: ColorName;
   readonly bold?: boolean;
   readonly inverse?: boolean;
   /** A click opens this URL or file (a link in a report, the report file itself). */
@@ -46,6 +55,8 @@ export interface Seg {
   readonly shareAll?: true;
   /** A click on this [share] of the standup screen shares every update of the change or day at this stop (its index in standupItems). */
   readonly share?: number;
+  /** A click on this ‹ or › of the Look popup steps that kind's style (model/look-cells.ts lookLines). */
+  readonly lookStep?: {readonly kind: LookKind; readonly delta: -1 | 1};
 }
 
 export type Line = readonly Seg[];
