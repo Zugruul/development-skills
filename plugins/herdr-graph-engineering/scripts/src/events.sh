@@ -21,11 +21,11 @@ sessions() { # every session that has a pane: one yq for every session file (one
     local f files=() panes=() p i=0
     for f in "$(session_dir)"/*.yaml; do [ -f "$f" ] && files+=("$f"); done
     [ ${#files[@]} -gt 0 ] || return 0
-    while IFS= read -r p; do panes+=("$p"); done < <(yq -N -r '.pane // "" | tostring | sub("\n"; " ")' "${files[@]}" 2>/dev/null)
+    while IFS= read -r p; do panes+=("$p"); done < <(yq -N -r '.pane // "" | tostring | sub("\n"; " ")' ${files[@]+"${files[@]}"} 2>/dev/null)
     # a file yq cannot read (or one of two documents) shifts the lines: each file by itself, as before
     if [ ${#panes[@]} -ne ${#files[@]} ]; then
         panes=()
-        for f in "${files[@]}"; do panes+=("$(yq -r '.pane // ""' "$f" 2>/dev/null)"); done
+        for f in ${files[@]+"${files[@]}"}; do panes+=("$(yq -r '.pane // ""' "$f" 2>/dev/null)"); done
     fi
     while [ "$i" -lt ${#files[@]} ]; do
         f="${files[$i]##*/}"
@@ -876,10 +876,10 @@ lane_owners() {
         lanes+=("$l") files+=("$f")
     done
     if [ ${#files[@]} -gt 0 ]; then
-        while IFS= read -r o; do vals+=("$o"); done < <(yq -N -r '.owner // "" | tostring | sub("\n"; " ")' "${files[@]}" 2>/dev/null)
+        while IFS= read -r o; do vals+=("$o"); done < <(yq -N -r '.owner // "" | tostring | sub("\n"; " ")' ${files[@]+"${files[@]}"} 2>/dev/null)
         if [ ${#vals[@]} -ne ${#files[@]} ]; then
             vals=()
-            for f in "${files[@]}"; do vals+=("$(yq -r '.owner // ""' "$f" 2>/dev/null)"); done
+            for f in ${files[@]+"${files[@]}"}; do vals+=("$(yq -r '.owner // ""' "$f" 2>/dev/null)"); done
         fi
         while [ "$i" -lt ${#files[@]} ]; do out="$out${lanes[$i]}"$'\t'"${vals[$i]}"$'\n'; i=$((i + 1)); done
     fi
