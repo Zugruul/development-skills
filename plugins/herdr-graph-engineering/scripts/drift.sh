@@ -95,7 +95,7 @@ screen_of() { # agent [source] [lines]
 # itself, so the screen is not touched), its result file, then a strict screen line.
 refresh() { # repo root, lane folder, its running nodes whose agents are idle or done (JSON)
     local d="$2" lock cache now fetched entries name node status seq run output hook found source lane words printed old
-    local oldagents oldkeys oldn=0 young=0 keep="" kept=0 reads=0 key
+    local oldagents oldkeys oldn=0 young=0 keep="" kept=0 reads=0 key rf
     lock="$d/live.lock" cache="$d/live.json"
     now="$(date +%s)"
     # one reader per repository at a time; a lock left by a reader that died is taken after a minute
@@ -107,11 +107,11 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
     oldagents="{}" oldkeys="" fetched=0
     if [ -s "$cache" ]; then
         { IFS= read -r fetched; IFS= read -r oldn; IFS= read -r oldagents; IFS= read -r oldkeys; } < <(jq -r '(.fetched // 0), (.agents // {} | length), ((.agents // {}) | tojson),
-            ([(.agents // {}) | to_entries[] | "|\(.key)|\(.value.status // "")|\(.value.seq | tojson)|\(.value.run // "")|"] | join(""))' "$cache" 2>/dev/null)
+            ([(.agents // {}) | to_entries[] | "|\(.key)|\(.value.status // "")|\(.value.seq | tojson)|\(.value.run // "")|\(.value.rf // "")|"] | join(""))' "$cache" 2>/dev/null)
         case "$fetched/$oldn" in *[!0-9/]* | /* | */) fetched=0 oldn=0 oldagents="{}" oldkeys="" ;; esac
         [ -n "$oldagents" ] || oldagents="{}"
     fi
-    # an agent read in the same state (status, seq, run) is not read again: in this run (REFRESHED,
+    # an agent read in the same state (status, seq, run, result file stamp) is not read again: in this run (REFRESHED,
     # drift.sh reads twice around its one tick), or within --max-age seconds of the last read
     [ "$max_age" -le 0 ] || [ $((now - fetched)) -ge "$max_age" ] || young=1
     entries="{}"
@@ -123,7 +123,10 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
         hook=""
         [ ! -f "$d/claims/$lane/$node.json" ] || hook="$(jq -r --arg r "$run" 'if $r != "" and ((.run // "") | tostring) == $r then (.kind // "") else "" end' "$d/claims/$lane/$node.json" 2>/dev/null)"
         case "$hook" in '' | none | permission) ;; *) continue ;; esac
-        key="|$name|$status|$seq|$run|"
+        # and its result file as it is now: a file written again is new evidence (rf, its stamp)
+        rf=""
+        [ -z "$output" ] || [ ! -f "$output.result.json" ] || rf="$(mtime_of "$output.result.json")"
+        key="|$name|$status|$seq|$run|$rf|"
         case "$oldkeys" in *"$key"*)
             case "$REFRESHED" in *"$key"*) keep="$keep$name"$'\n' kept=$((kept + 1)); continue ;; esac
             [ "$young" -eq 0 ] || { keep="$keep$name"$'\n' kept=$((kept + 1)); continue; } ;;
@@ -151,8 +154,8 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
                 found="$(screen_claim "$node" "$(screen_of "$name")")" source=screen
             fi
         fi
-        entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg at "$(now)" \
-            '. + {($n): ($f + {status: $s, seq: $q, run: $run, source: $src, seen_at: $at})}' <<<"$entries")"
+        entries="$(jq -c --arg n "$name" --arg s "$status" --argjson q "$seq" --argjson f "$found" --arg src "$source" --arg run "$run" --arg rf "$rf" --arg at "$(now)" \
+            '. + {($n): ($f + {status: $s, seq: $q, run: $run, rf: $rf, source: $src, seen_at: $at})}' <<<"$entries")"
     done < <(jq -r '.[] | [.agent, .node, .live, (.seq | tojson), .run, .output, (.claim.kind // ""), (.lane // "")] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$3")
     # nothing read and the same agents kept: the cache and the view built from it stand
     if [ "$reads" -eq 0 ] && [ -s "$cache" ] && [ "$kept" -eq "$oldn" ]; then
