@@ -17,11 +17,20 @@ case "$DRIFT_AGE" in '' | *[!0-9]*) DRIFT_AGE=5 ;; esac
 
 events_file() { printf '%s/%s.events.json\n' "$(session_dir)" "$1"; }
 
-sessions() { # every session that has a pane
-    local f
-    for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] || continue
-        [ -z "$(yq -r '.pane // ""' "$f" 2>/dev/null)" ] || basename "$f" .yaml
+sessions() { # every session that has a pane: one yq for every session file (one line each)
+    local f files=() panes=() p i=0
+    for f in "$(session_dir)"/*.yaml; do [ -f "$f" ] && files+=("$f"); done
+    [ ${#files[@]} -gt 0 ] || return 0
+    while IFS= read -r p; do panes+=("$p"); done < <(yq -N -r '.pane // "" | tostring | sub("\n"; " ")' "${files[@]}" 2>/dev/null)
+    # a file yq cannot read (or one of two documents) shifts the lines: each file by itself, as before
+    if [ ${#panes[@]} -ne ${#files[@]} ]; then
+        panes=()
+        for f in "${files[@]}"; do panes+=("$(yq -r '.pane // ""' "$f" 2>/dev/null)"); done
+    fi
+    while [ "$i" -lt ${#files[@]} ]; do
+        f="${files[$i]##*/}"
+        [ -z "${panes[$i]}" ] || printf '%s\n' "${f%.yaml}"
+        i=$((i + 1))
     done
 }
 
