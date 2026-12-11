@@ -7,6 +7,7 @@ import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
 import {laneKey} from '../src/model/derive.js';
+import {ID_SEP} from '../src/model/row-model.js';
 import {setDrawLook} from '../src/model/look-cells.js';
 import {TODAY} from '../src/model/look.js';
 import type {ViewSnapshot} from '../src/model/types.js';
@@ -19,8 +20,8 @@ const SPIN = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
 
 const rowOf = (name: string): string => `L${laneKey(FIXTURE.lanes.find((l) => l.lane === name) ?? FIXTURE.lanes[0]!)}`;
 
-async function framesOver(snap: ViewSnapshot, motion: 'off' | 'spinner', ms: number, selected = 'rate-limit'): Promise<{added: number; last: string}> {
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 120, rows: 40}} mouse={false} initial={{look: {...TODAY, motion}, cursorId: rowOf(selected)}} />);
+async function framesOver(snap: ViewSnapshot, motion: 'off' | 'spinner', ms: number, selected = 'rate-limit', cursorId = rowOf(selected)): Promise<{added: number; last: string}> {
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 120, rows: 40}} mouse={false} initial={{look: {...TODAY, motion}, cursorId}} />);
   try {
     await sleep(100);
     const before = app.frames.length;
@@ -37,6 +38,12 @@ test('look motion: spinner with the selected lane running draws 2 frames a secon
   assert.match(r.last, SPIN, 'a spinner cell on screen');
   assert.ok(r.added >= 2, `frames in 1.5 s: ${r.added}`);
   assert.ok(r.added <= 4, `at most 2 a second (one more for timing): ${r.added}`);
+});
+
+test('look motion: the cursor on a child row of the running lane (its goal) still turns the spinner on its lane row', async () => {
+  const r = await framesOver(FIXTURE, 'spinner', 1100, 'rate-limit', `${rowOf('rate-limit')}${ID_SEP}goal`);
+  assert.match(r.last.split('\n').find((l) => l.includes('rate-limit')) ?? '', SPIN, 'the lane row has the spinner');
+  assert.ok(r.added >= 1, `frames: ${r.added}`);
 });
 
 test('look motion: a running lane that is not selected draws no spinner and starts no timer', async () => {
