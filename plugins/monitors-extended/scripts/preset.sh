@@ -51,10 +51,17 @@
 # read that prints "n/a: TOOL is not installed (install it, then start the monitor again)" (no parse, no test, no approval). A probe's files:
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
-# A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent)
+# A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent),
+# absent: (dropped when one of its tools is installed: a fallback reader), files: (globs found at
+# render time fill {files}; with no readable file the feeder is dropped, as it would fail at each read)
 # and approve: true (its read joins approvals), as a probe does.
 # when: may be a list, and may name any option (a bool holds when true, another when not empty).
 # absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
+# present: lists tools; the probe is kept only when every one is installed (else dropped, never n/a:
+# the first reader of a fallback chain). on_demand: true keeps a probe out of the probes file, so a
+# check never runs it by itself: render lists it under on_demand (name, read, limit) and in the idea,
+# and its read joins approvals with approve: true; the agent runs it with monitor.sh probe --read.
+# A target is a cmd: read, or {read: "cmd: ...", os: OS or a list}: kept only on that OS, as a probe.
 # Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
 # (with choices: VALUE -> {FIELD: TEXT}, filling {KEY_FIELD}) and stamp (a past time; fills
 # {KEY_epoch} and {KEY_utc}; after: OTHER makes it later than OTHER, a day past the start when
@@ -155,8 +162,9 @@ check_json() {
           ($o[]? | select(.type == "choice" and (.choices | type) == "object") | .key as $k | .choices | to_entries[] | select((.value | type) != "object" or any(.value | to_entries[]; (.key | test("^[a-z][a-z0-9_]*$") | not) or ((.value | type) != "string"))) | "options: \($k): choice \(.key): a map of field names to strings"),
           ($o[]? | select(.after != null and (.type != "stamp" or ($types[.after] != "stamp"))) | "options: \(.key): after names another stamp option, on a stamp option"),
           (if ((.targets // []) | type == "array" and length > 0) then empty else "targets: one or more cmd: reads are required (the monitor pattern needs targets)" end),
-          ((.targets // [])[]? | select((type == "string" and startswith("cmd: ")) | not) | "targets: not a cmd: read: \(.)"),
-          ((.targets // [])[]? | select(type == "string" and contains(";")) | "targets: a ; splits a target (monitor.sh splits targets on it): \(.)"),
+          ((.targets // [])[]? | select(((type == "string" and startswith("cmd: ")) or (type == "object" and ((.read // "") | type == "string" and startswith("cmd: ")))) | not) | "targets: not a cmd: read, or {read: cmd: ..., os: ...}: \(.)"),
+          ((.targets // [])[]? | select(type == "object" and .os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "targets: \(.read): os is linux, macos, wsl or windows, or a list of them"),
+          ((.targets // [])[]? | (if type == "object" then .read else . end) | select(type == "string" and contains(";")) | "targets: a ; splits a target (monitor.sh splits targets on it): \(.)"),
           (if ((.probes // []) | type == "array" and length > 0) then empty else "probes: a list of one or more probes" end),
           ((.probes // [])[]? | select(((.name // "") | length) == 0) | "probes: a probe with no name"),
           ((.probes // [])[]? | select(kind | among(["cmd","http","file","lane","pr","mcp","page","panel","graph"]) | not) | "probes: \(.name): the read needs a read kind (cmd:, file:, panel:, ...)"),
@@ -169,6 +177,8 @@ check_json() {
           ((.probes // [])[]? | select(.each != null and ($types[.each] | among(["path-list","names"]) | not)) | "probes: \(.name): each names no path-list or names option"),
           ((.probes // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "probes: \(.name): when names an option, or a list of options (a bool is kept when true, another option when it is not empty)"),
           ((.probes // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): absent lists tool names"),
+          ((.probes // [])[]? | select(.present != null and ([.present] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): present lists tool names"),
+          ((.probes // [])[]? | select(has("on_demand") and (.on_demand | type) != "boolean") | "probes: \(.name): on_demand is true or false"),
           ((.probes // [])[]? | select(.unless != null and $types[.unless] != "bool") | "probes: \(.name): unless names no bool option"),
           ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
@@ -190,6 +200,9 @@ check_json() {
           ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
           ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
           ((.feeders // [])[]? | select(.requires != null and ([.requires] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): requires lists tool names"),
+          ((.feeders // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): absent lists tool names"),
+          ((.feeders // [])[]? | select(.files != null and ((.files | type) != "string" or ((.read // "") | contains("{files}") | not))) | "feeders: \(.stream): files is a string of globs, and the read holds {files}"),
+          ((.feeders // [])[]? | select(.files != null and (.files | type) == "string" and (.files | contains("\u0027") or test("[\"\\\\]"))) | "feeders: \(.stream): files holds no quote or backslash"),
           ((.feeders // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "feeders: \(.stream): approve is true or false"),
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
@@ -474,26 +487,35 @@ render)
     [ -z "$(unsafe "$reg")" ] || reg=""
     der="$(jq -c --arg v "$views" --arg r "$reg" '. + {panel_views: $v, panel_registry: $r}' <<<"$der")"
 
+    # files_of GLOBS: the readable files (at most 40) the globs match under the root, single-quoted
+    # and joined by spaces; a file with an unsafe name, a quote or a backslash is left out
+    files_of() {
+        local n=0 out="" pat f
+        local -a pats
+        read -r -a pats <<<"$1"
+        for pat in "${pats[@]}"; do
+            while IFS= read -r f; do
+                if ! { [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1; }; then continue; fi
+                [ -z "$(unsafe "$f")" ] || continue
+                case "$f" in *'"'* | *\\*) continue ;; esac
+                [ "$n" -lt 40 ] || break
+                out="${out:+$out }'$f'" n=$((n + 1))
+            done < <(compgen -G "$root$pat" 2>/dev/null)
+        done
+        printf '%s' "$out"
+    }
     # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
     na_read() { jq -rn --arg w "$1" '"cmd: awk '\''BEGIN {print \"n/a: \($w)\"}'\''"'; }
     pre="{}"
-    while IFS=$'\037' read -r i reqs globs abs; do
+    while IFS=$'\037' read -r i reqs globs abs pres; do
         na="" list=""
         # absent: the probe is kept only when none of its tools is installed (a fallback reader)
         for t in $abs; do has_tool "$t" && { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
+        # present: the probe is kept only when every one of its tools is installed (else dropped)
+        for t in $pres; do has_tool "$t" || { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
         for t in $reqs; do has_tool "$t" || { na="$t is not installed (install it, then start the monitor again)"; break; }; done
         if [ -z "$na" ] && [ -n "$globs" ]; then
-            n=0
-            read -r -a pats <<<"$globs"
-            for pat in "${pats[@]}"; do
-                while IFS= read -r f; do
-                    if ! { [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1; }; then continue; fi
-                    [ -z "$(unsafe "$f")" ] || continue
-                    case "$f" in *'"'* | *\\*) continue ;; esac
-                    [ "$n" -lt 40 ] || break
-                    list="${list:+$list }'$f'" n=$((n + 1))
-                done < <(compgen -G "$root$pat" 2>/dev/null)
-            done
+            list="$(files_of "$globs")"
             [ -n "$list" ] || na="no file matches $globs (the files are missing, or this user cannot read them)"
         fi
         if [ -n "$na" ]; then
@@ -501,12 +523,21 @@ render)
         elif [ -n "$list" ]; then
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
-    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
-    # feeders with requires: the index of each one whose tool is not installed
+    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" ")), ([.value.present // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+    # feeders with requires:, absent: and files: the index of each one whose tool is not installed, whose
+    # absent: tool is (a fallback reader, as for a probe), or whose files: globs match no readable file
+    # (the feeder would fail at each read); the files found fill {files} of the others
     fdrop="[]"
-    while IFS=$'\037' read -r i reqs; do
-        for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; break; }; done
-    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+    ffiles="{}"
+    while IFS=$'\037' read -r i reqs abs globs; do
+        for t in $abs; do has_tool "$t" && { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue 2; }; done
+        for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue 2; }; done
+        if [ -n "$globs" ]; then
+            list="$(files_of "$globs")"
+            if [ -z "$list" ]; then fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue; fi
+            ffiles="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = $l' <<<"$ffiles")"
+        fi
+    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), ([.value.absent // empty] | flatten | join(" ")), (.value.files // "")] | join("\u001f")' <<<"$j")
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
@@ -515,7 +546,7 @@ render)
     rpath="$path"
     [ "$src" != plugin ] || rpath="plugin:monitors-extended/presets/${path##*/}"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" --argjson fdrop "$fdrop" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" --argjson fdrop "$fdrop" --argjson ffiles "$ffiles" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
@@ -532,10 +563,11 @@ render)
         | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files, .save, .every)) else . end
         | ._ap = (.approve == true)
         | expand
-        | del(.os, .when, .unless, .requires, .absent, .approve)
+        | del(.os, .when, .unless, .requires, .absent, .present, .approve)
         | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
         | if .files then (.read |= fill({files: $x.files}) | del(.files)) else . end ] as $all
-      | [ $all[] | del(._ap) ] as $probes
+      | [ $all[] | select(.on_demand | not) | del(._ap, .on_demand) ] as $probes
+      | [ $all[] | select(.on_demand) | del(._ap, .on_demand) ] as $ondemand
       | ([ (.approvals // [])[] | if type == "string" then {cmd: .} else . end | select(keep) | .cmd ]
          + [ $all[] | select(._ap) | .read | sub("^cmd: "; "") ]
          | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
@@ -550,8 +582,11 @@ render)
       # kind, title and unit of the stream fill what the feeder leaves out
       # requires: a feeder whose tool is not installed is dropped (its stream stays with the agent);
       # approve: true adds the feeder read to approvals
-      | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not) | .value
-          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .approve)
+      # files: the files found at render time fill {files} (a feeder with none is dropped above)
+      | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not)
+          | (.key | tostring) as $k | .value
+          | (if .files then (.read |= fill({files: $ffiles[$k]})) else . end)
+          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .absent, .approve, .files)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
           # every: {KEY} of an int option becomes its number
           | (if (.every | type) == "string" then .every |= tonumber else . end)
@@ -571,7 +606,7 @@ render)
           lane: $lane,
           source: ($src + " " + $path),
           inputs: {
-            targets: ([.targets[] | fill($m)] | join("; ")),
+            targets: ([.targets[] | if type == "object" then (select(keep) | .read) else . end | fill($m)] | join("; ")),
             interval: $m.interval,
             until: ("time " + $m.until),
             source: $path
@@ -580,6 +615,7 @@ render)
           probes: ({probes: $probes} + (if ($feeders | length) > 0 then {feeders: $feeders} else {} end)),
           streams: $streams,
           feeders: $feeders,
+          on_demand: $ondemand,
           approvals: $approvals,
           idea: ("Monitor preset \(.name) (monitors-extended): \(.summary)\n\n"
             + "Each check:\n\($checks)\n"
@@ -591,6 +627,7 @@ render)
                   + (if $x.mode == "mixed" then "mode mixed: a feeder pushes series \($f.series // "its series") every \($f.every // 10) s; you push series \($x.agent_series | join(", "))"
                      elif $f != null then "mode feeder, every \($f.every // 10) s" else "mode agent" end) + ", write-back \(.writeback)"] | join("\n"))
             + (if ($feeders | length) > 0 then "\n\nFeeders: the engine starts them while the lane watches. At each check run feeder.sh check --monitor \($lane) --repo REPO --restart first: a dead, silent or refused feeder is a finding (tier safe); while every feeder is ok, write nothing about the feeder streams. A check where every feeder is ok, no probe failed and no finding is new writes its one summary line and no narrative." else "" end)
+            + (if ($ondemand | length) > 0 then "\n\nOn-demand reads: they are not in the probes file, so a check never runs them by itself. Run one only when a check rule says so: monitor.sh probe --monitor \($lane) --repo REPO --read READ --limit LIMIT, with READ the whole text after the name as one argument (it is approved once):\n" + ([$ondemand[] | "- \(.name): \(.read) (limit \(.limit // 60) s)"] | join("\n")) else "" end)
             + (if ($approvals | length) > 0 then "\n\nApprovals the user gives once: " + ($approvals | join(", ")) else "" end))
         }' <<<"$j")" || die "render failed for $path" 1
     probes_yaml="$(jq '.probes' <<<"$out" | yq -P '.' -)" || die "render failed: the probes YAML" 1
