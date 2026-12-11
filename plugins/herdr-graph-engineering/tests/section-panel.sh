@@ -28,7 +28,7 @@ for e in answer viewer; do
     check "the $e popup is a popup" "popup" "$(jq -r --arg e "$e" '.panes[] | select(.id == $e) | .placement' <<<"$mj")"
 done
 check "the popups: no detail popup, the view replaced it" "answer data data-popup panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
-check "the actions" "data-toggle next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
+check "the actions" "data-toggle next-blocked next-done next-failed next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
 check "restore runs at startup" "restore" "$(jq -r '.startup[0].command | join(" ")' <<<"$mj")"
 check "a removed worktree closes its lane" "worktree.removed" "$(jq -r '.events[0].on' <<<"$mj")"
 check "the manifest version matches the plugin" "$(jq -r .version "$PLUGIN/.claude-plugin/plugin.json")" "$(jq -r .version <<<"$mj")"
@@ -80,6 +80,24 @@ check "next-needs-me focuses the blocked lane agent" "FOCUSED claude-why-slow-in
 pst '{"agents":{}}'
 pg engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
 check "next-needs-me says when nothing needs you" "NOTHING NEEDS YOU" "$(pg panel-action next-needs-me)"
+
+# next --kind (the actions next-blocked, next-failed, next-done): the jump file for this tab, then this tab's panel takes the focus
+JUMP_FILE="$XDG_STATE_HOME/herdr-graph/panel-jump.json"
+rm -f "$JUMP_FILE"
+pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"},{"pane_id":"w2:p5","tab_id":"w2:t1","terminal_title_stripped":"herdr-graph-panel"}]}'
+out="$(P_TAB=w1:t1 pg panel-action next --kind failed)"
+check "next --kind says what it asked" "JUMP failed w1:t1" "$out"
+check "next --kind writes the kind and this tab" "failed w1:t1" "$(jq -r '"\(.kind) \(.tab)"' "$JUMP_FILE")"
+check "next --kind stamps the time and an id" "ok" "$(jq -r 'if (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and (.id | length > 0) then "ok" else "bad" end' "$JUMP_FILE")"
+check "next --kind focuses this tab's panel only" '["w1:p5"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
+id1="$(jq -r .id "$JUMP_FILE")"
+P_TAB=w1:t1 pg panel-action next --kind done >/dev/null
+check "a second press is a new jump (another id)" "new" "$([ "$(jq -r .id "$JUMP_FILE")" != "$id1" ] && echo new || echo same)"
+pst '{"pane_list":[{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
+P_TAB=w1:t1 pg panel-action next --kind blocked >/dev/null
+check "with no panel in the tab, next --kind opens one first" "panel" "$(sj '.opened[0].entrypoint')"
+check "then focuses it" '["w9:p9"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
+check_rc "next --kind refuses an unknown kind" 2 "$(P_TAB=w1:t1 pg panel-action next --kind soon >/dev/null 2>&1; echo $?)"
 
 echo "== panel: sidebar tokens and restore =="
 pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
