@@ -315,11 +315,14 @@ mkdir -p "$H_TMP/co-i1"; hw own --lane i1-slow --kind worktree --id x --workspac
 hlane i2-fast solo
 # every herdr call for the slow lane's workspace hangs (120 s, its own output closed, so a sleep that
 # outlives its stop cannot hold this capture). The budget of 8 s leaves the fast lane room on a
-# loaded runner; the tick must end well before the slow call would (under 90 s).
+# loaded runner; the tick must end well before the slow call would (under 90 s). The tick budget of
+# 600 s keeps the ~20 lanes before them from eating the run's budget on a slow runner (a step is
+# clamped to what is left), and a start reserve of 0 keeps the fast lane's start in its step: the
+# reserve (section-start) would defer it once a second of its 8 s has passed.
 mkdir -p "$H_TMP/slow"
 printf '#!/usr/bin/env bash\ncase " $* " in *w-i1*) exec sleep 120 </dev/null >/dev/null 2>&1 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$H_TMP/slow/herdr" && chmod +x "$H_TMP/slow/herdr"
 H_T0=$SECONDS
-H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
+H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 HERDR_GRAPH_TICK_BUDGET=600 HERDR_GRAPH_START_RESERVE=0 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
 check "the slow lane is stopped at the lane budget, and says why" "DO i1-slow look; why: its tick step ran past the lane budget of 8s" "$H_OUT"
 check "the other lane starts its node in the same tick" "STARTED i2-fast impl" "$H_OUT"
 check "the tick did not wait for the slow call" "yes" "$([ $((SECONDS - H_T0)) -lt 90 ] && echo yes || echo "no, $((SECONDS - H_T0))s")"
@@ -340,5 +343,8 @@ H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_
 check_absent "a stopped watchdog: no DO look" "DO i3-ok look" "$H_OUT"
 check "and the step's work stands" "STARTED i3-ok impl" "$H_OUT"
 
+# a tick this section's ticks handed off (a deferred lane) may still run: stop it before the scratch
+# goes (run-tests.sh: LEFTOVER)
+stop_loops "$H_TMP"
 rm -rf "${H_TMP:?}"
 unset -f hs hw hl hagent hlane hreport
