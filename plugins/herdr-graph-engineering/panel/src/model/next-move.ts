@@ -2,7 +2,7 @@
 // never from the drawn rows, so a folded lane or a folded group loses nothing. Pure.
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
-import {failingTag, laneKey, SECTION_ORDER, shortTitle} from './derive.js';
+import {failingTag, laneKey, prTone, SECTION_ORDER, shortTitle, type PrTone} from './derive.js';
 import {checkVerdict} from './stats.js';
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
 import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
@@ -240,7 +240,7 @@ export function unfolded(flipped: ReadonlySet<string>, lane: Lane): ReadonlySet<
   return next;
 }
 
-/** The URL the card's [open PR] opens: the lane's first open PR, else its first PR. */
+/** The PR the card's bold PR button opens: the lane's first open PR, else its first PR. */
 export function movePrUrl(lane: Lane | null): string | undefined {
   return lane ? (lane.prs.find((p) => p.state === 'OPEN') ?? lane.prs[0])?.url : undefined;
 }
@@ -249,9 +249,9 @@ export function movePrUrl(lane: Lane | null): string | undefined {
  * Whether a key pressed on the cursor row does the same act as the card's button on the card's move
  * (the handlers of update.ts): a answers the move's request on its title row, or on any row of its lane
  * when the lane has one open request; s on its title row; f on any row of its lane; o on any row of its
- * lane when o opens the same PR as [open PR]. Only then does the button show its key letter.
+ * lane when o opens the same PR as that PR button (prUrl; without it, the bold one). Only then does the button show its key letter.
  */
-export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o', row: Row | undefined, m: Move): boolean {
+export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o', row: Row | undefined, m: Move, prUrl?: string): boolean {
   if (!row) return false;
   const lk = moveLaneKey(m);
   const ofLane = lk !== null && rowLaneKey(row) === lk;
@@ -265,7 +265,7 @@ export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o', row: Row | undefined, 
     case 'o': {
       if (!ofLane || !m.lane) return false;
       const url = row.kind === 'pr' ? row.url : m.lane.prs[0]?.url;
-      return url !== undefined && url === movePrUrl(m.lane);
+      return url !== undefined && url === (prUrl ?? movePrUrl(m.lane));
     }
   }
 }
@@ -282,6 +282,8 @@ export interface CardButton {
   /** An option button (plan approval): never shortened, never dropped. */
   readonly option?: string;
   readonly bold: boolean;
+  /** A PR button: the PR it opens, and its "#943" drawn in the colour of the PR's state. */
+  readonly pr?: {readonly url: string; readonly num: string; readonly tone: PrTone};
 }
 
 type Marks = ReadonlyMap<string, unknown>;
@@ -303,8 +305,8 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const lk = moveLaneKey(m);
   const title = moveTitleRow(m);
   const mark = (label: string, keys: readonly string[]): string => markedLabel(label, keys, inp.pending, inp.outcomes);
-  const keyed = (letter: 'a' | 's' | 'f' | 'o', word: string, act: CardAct, keys: readonly string[], bold = false): CardButton => {
-    const on = keyActsOnMove(letter, inp.row, m);
+  const keyed = (letter: 'a' | 's' | 'f' | 'o', word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
+    const on = keyActsOnMove(letter, inp.row, m, prUrl);
     return {text: mark(on ? `${letter} ${word}` : word, keys), ...(on ? {short: mark(letter, keys)} : {}), act, bold};
   };
   const plain = (word: string, act: CardAct, keys: readonly string[] = [], bold = false): CardButton => ({text: mark(word, keys), act, bold});
@@ -313,7 +315,13 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const start = (bold = false): CardButton => keyed('s', 'start', 'start', title ? [startTarget(title)] : lk ? [`start:lane-needs:${lk}`] : [], bold);
   const focus = (bold = false): CardButton => keyed('f', 'focus', 'focus', lk ? [`focus:${lk}`] : [], bold);
   const url = movePrUrl(m.lane);
-  const openPr = (bold = false): CardButton => keyed('o', 'open PR', 'openPr', url ? [`open:${url}`] : [], bold);
+  // one PR: [open PR #943]; more: one [PR #943] per PR; each "#943" in the colour of its PR's state
+  const prs = m.lane?.prs ?? [];
+  const openPr = (bold = false): CardButton[] => prs.map((p) => {
+    const num = `#${p.number}`;
+    const b = keyed('o', `${prs.length === 1 ? 'open PR' : 'PR'} ${num}`, 'openPr', [`open:${p.url}`], bold && p.url === url, p.url);
+    return {...b, pr: {url: p.url, num, tone: prTone(p)}};
+  });
   const dismiss = (): CardButton => (inp.armed ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('x', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
   const show = plain('show', 'show');
   switch (m.kind) {
@@ -329,9 +337,9 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'need-prompt': return [{...plain('send', 'start', title ? [sendTarget(title) ?? ''] : [], true)}, dismiss()];
     case 'need': case 'need-group': return [{...plain('start', 'start', title ? [startTarget(title)] : [], true)}, dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
-    case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? [openPr()] : []), show];
-    case 'landable': return [...(url ? [openPr(true)] : []), show];
-    case 'done': return [...(url ? [openPr(true)] : []), show];
+    case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
+    case 'landable': return [...openPr(true), show];
+    case 'done': return [...openPr(true), show];
   }
 }
 
