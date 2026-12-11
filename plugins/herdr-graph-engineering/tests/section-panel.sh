@@ -91,7 +91,7 @@ check "next --kind writes the kind and this tab" "failed w1:t1" "$(jq -r '"\(.ki
 check "next --kind stamps the time and an id" "ok" "$(jq -r 'if (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and (.id | length > 0) then "ok" else "bad" end' "$JUMP_FILE")"
 check "next --kind focuses this tab's panel only" '["w1:p5"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
 id1="$(jq -r .id "$JUMP_FILE")"
-P_TAB=w1:t1 pg panel-action next --kind done >/dev/null
+P_TAB=w1:t1 pg panel-action next --kind "done" >/dev/null
 check "a second press is a new jump (another id)" "new" "$([ "$(jq -r .id "$JUMP_FILE")" != "$id1" ] && echo new || echo same)"
 pst '{"pane_list":[{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
 P_TAB=w1:t1 pg panel-action next --kind blocked >/dev/null
