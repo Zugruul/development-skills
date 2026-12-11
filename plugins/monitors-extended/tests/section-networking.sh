@@ -175,6 +175,9 @@ check_eq "dns parse: resolvectl gives the query time in ms" "23.4" "$(nm_run "$(
 check_eq "dns parse: a failed resolvectl query is fail" "fail: no answer" "$(NM_RESOLVECTL="$NM_FIX/resolvectl-fail.txt" NM_RESOLVECTL_RC=1 nm_run "$(nm_read "$jl" dns-system)")"
 check_eq "dns parse: dig gives the query time in ms" "18" "$(nm_run "$(nm_read "$jl" dns-1)")"
 check_eq "dns parse: a dig timeout is fail" "fail: no answer" "$(NM_DIG="$NM_FIX/dig-timeout.txt" NM_DIG_RC=9 nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig SERVFAIL answer is fail, not its query time" "fail: SERVFAIL" "$(NM_DIG="$NM_FIX/dig-servfail.txt" nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig NXDOMAIN answer is fail, not its query time" "fail: NXDOMAIN" "$(NM_DIG="$NM_FIX/dig-nxdomain.txt" nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig NOERROR answer with no record is fail" "fail: no answer" "$(NM_DIG="$NM_FIX/dig-nodata.txt" nm_run "$(nm_read "$jl" dns-1)")"
 pr="$(nm_probes "$jl" | jq -c '.[] | select(.name == "dns-system")')"
 check "dns: the query time is tested against dns_ms" '"test":"< 500"' "$pr"
 check "dns: the ms value is parsed" '"parse":"regex:^([0-9.]+)' "$pr"
@@ -205,6 +208,12 @@ for w in "coverage gap" "baseline step" "one finding per episode" "Episode start
     check "checks: $w" "$w" "$idea"
 done
 check "findings: the episode finding format names its fields in order" "id and class; time" "$idea"
+check "checks: a ping that exits 2 (no route) is loss, not a coverage gap" "last error is exit 2 from ping, count each missed sample as loss=100" "$idea"
+check_absent "checks: a feeder pushes no n/a line (a line stream drops it)" "or n/a: why" "$idea"
+check "checks: a changed gateway stops local episodes from ping-gw" "do not class an episode \`local\` from them" "$idea"
+check "checks: a changed gateway asks for a new render" "the gateway changed from 192.0.2.1" "$idea"
+check "checks: the coverage-gap bar of a ping stream is 3 x sample_every" "3 x 30 s for ping-gw, ping-isp and each ping-tN" "$idea"
+check "checks: the coverage-gap bar of an IPv6 stream is 3 x sample6_every" "3 x 120 s for each ping6-tN" "$(jq -r '.idea' <<<"$(nm "$NM_ALL" render "$NM" --os linux --set sample6_every=120)")"
 
 # --- the generic preset.sh features this preset uses (find, min, max, each, every from an option) ---
 mkdir -p "$NM_REPO/.herdr-graph/monitor-presets"
