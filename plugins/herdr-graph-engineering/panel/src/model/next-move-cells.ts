@@ -4,7 +4,7 @@
 // Cell module (panel/module-kinds.txt).
 
 import {fit} from './derive.js';
-import {ageText, type CardButton, type Move} from './next-move.js';
+import {ageText, moreButton, type CardButton, type Move} from './next-move.js';
 import type {Intent} from '../state/intent.js';
 import type {ColorName} from './lines.js';
 import {PR_COLOR} from './tones.js';
@@ -45,8 +45,9 @@ const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
 
 /**
  * The buttons that fit in `avail` columns, each with the text it shows: option buttons never shorten and
- * never drop; [open HTML], [show] and [x] drop first (from the right); then the others shorten to their
- * key letter where they show one; then they drop from the right.
+ * never drop; [open HTML], [show] and [x] drop first (from the right); then the PR buttons after the first
+ * go into [+N more], from the right; then the others shorten to their key letter where they show one;
+ * then they drop from the right.
  */
 export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
   let items = buttons.map((b) => ({b, text: b.text}));
@@ -57,7 +58,19 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
     items = items.filter((_, j) => j !== i);
     return true;
   };
-  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act)));
+  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act) && b.more === undefined));
+  const intoMore = (): boolean => {
+    const firstPr = items.findIndex((x) => x.b.pr);
+    const i = items.findLastIndex((x, j) => x.b.pr && j > firstPr);
+    if (firstPr < 0 || i < 0) return false;
+    const at = items.findIndex((x) => x.b.more !== undefined);
+    const more = moreButton((at < 0 ? 0 : (items[at]?.b.more ?? 0)) + 1);
+    items = items.filter((_, j) => j !== i);
+    if (at < 0) items.splice(i, 0, {b: more, text: more.text});
+    else items[at - 1] = {b: more, text: more.text};
+    return true;
+  };
+  while (len() > avail && intoMore());
   if (len() > avail) items = items.map((x) => (x.b.short ? {...x, text: x.b.short} : x));
   while (len() > avail && dropLast(() => true));
   return items;

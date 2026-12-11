@@ -284,6 +284,16 @@ export interface CardButton {
   readonly bold: boolean;
   /** A PR button: the PR it opens, and its "#943" drawn in the colour of the PR's state. */
   readonly pr?: {readonly url: string; readonly num: string; readonly tone: PrTone};
+  /** [+N more]: the N PRs without a button of their own; it opens the lane view (act show). */
+  readonly more?: number;
+}
+
+/** The most PR buttons a card shows; the rest are one [+N more]. */
+export const CARD_PRS = 3;
+
+/** The [+N more] button of the PRs past the card's PR buttons. */
+export function moreButton(n: number): CardButton {
+  return {text: `[+${n} more]`, act: 'show', more: n, bold: false};
 }
 
 type Marks = ReadonlyMap<string, unknown>;
@@ -315,13 +325,17 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const start = (bold = false): CardButton => keyed('s', 'start', 'start', title ? [startTarget(title)] : lk ? [`start:lane-needs:${lk}`] : [], bold);
   const focus = (bold = false): CardButton => keyed('f', 'focus', 'focus', lk ? [`focus:${lk}`] : [], bold);
   const url = movePrUrl(m.lane);
-  // one PR: [open PR #943]; more: one [PR #943] per PR; each "#943" in the colour of its PR's state
-  const prs = m.lane?.prs ?? [];
-  const openPr = (bold = false): CardButton[] => prs.map((p) => {
-    const num = `#${p.number}`;
-    const b = keyed('o', `${prs.length === 1 ? 'open PR' : 'PR'} ${num}`, 'openPr', [`open:${p.url}`], bold && p.url === url, p.url);
-    return {...b, pr: {url: p.url, num, tone: prTone(p)}};
-  });
+  // [open PR #943] for the PR the key opens, then [#944] per other PR, at most CARD_PRS; past that [+N more] (the lane view)
+  const first = m.lane?.prs.find((p) => p.url === url);
+  const prs = first ? [first, ...(m.lane?.prs ?? []).filter((p) => p !== first)] : [];
+  const openPr = (bold = false): CardButton[] => {
+    const out = prs.slice(0, CARD_PRS).map((p, i): CardButton => {
+      const num = `#${p.number}`;
+      const b = keyed('o', i ? num : `open PR ${num}`, 'openPr', [`open:${p.url}`], bold && !i, p.url);
+      return {...b, pr: {url: p.url, num, tone: prTone(p)}};
+    });
+    return prs.length > CARD_PRS ? [...out, moreButton(prs.length - CARD_PRS)] : out;
+  };
   const dismiss = (): CardButton => (inp.armed ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('x', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
   const show = plain('show', 'show');
   switch (m.kind) {
