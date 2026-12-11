@@ -297,6 +297,7 @@ R2_TMP="$E_TMP/r2" R2="$E_TMP/r2/repo"
 mkdir -p "$R2_TMP/slow"
 git init -q -b main "$R2" && git -C "$R2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 R2_DIR="$R2/.git/herdr-graph"
+# shellcheck disable=SC2016 # the wrapper expands its own arguments
 printf '#!/usr/bin/env bash\nif [ "${1:-} ${2:-}" = "tab create" ] && [ -e "$HERDR_STUB_DIR/slow-once" ]; then case " $* " in *" w-a0 "*) rm -f "$HERDR_STUB_DIR/slow-once"; sleep 16 ;; esac; fi\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$R2_TMP/slow/herdr" && chmod +x "$R2_TMP/slow/herdr"
 er() { local s="$1"; shift; (cd "$R2" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT XDG_CONFIG_HOME="$E_TMP/config" PATH="$R2_TMP/slow:$E_BIN:$PATH" HERDR_STUB_DIR="$R2_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_TICK_BUDGET=28 HERDR_GRAPH_START_RESERVE=15 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 for l in a0 r1; do
