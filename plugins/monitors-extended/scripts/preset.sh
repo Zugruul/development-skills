@@ -60,6 +60,7 @@
 # the first reader of a fallback chain). on_demand: true keeps a probe out of the probes file, so a
 # check never runs it by itself: render lists it under on_demand (name, read, limit) and in the idea,
 # and its read joins approvals with approve: true; the agent runs it with monitor.sh probe --read.
+# A target is a cmd: read, or {read: "cmd: ...", os: OS or a list}: kept only on that OS, as a probe.
 # Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
 # (with choices: VALUE -> {FIELD: TEXT}, filling {KEY_FIELD}) and stamp (a past time; fills
 # {KEY_epoch} and {KEY_utc}; after: OTHER makes it later than OTHER, a day past the start when
@@ -160,8 +161,9 @@ check_json() {
           ($o[]? | select(.type == "choice" and (.choices | type) == "object") | .key as $k | .choices | to_entries[] | select((.value | type) != "object" or any(.value | to_entries[]; (.key | test("^[a-z][a-z0-9_]*$") | not) or ((.value | type) != "string"))) | "options: \($k): choice \(.key): a map of field names to strings"),
           ($o[]? | select(.after != null and (.type != "stamp" or ($types[.after] != "stamp"))) | "options: \(.key): after names another stamp option, on a stamp option"),
           (if ((.targets // []) | type == "array" and length > 0) then empty else "targets: one or more cmd: reads are required (the monitor pattern needs targets)" end),
-          ((.targets // [])[]? | select((type == "string" and startswith("cmd: ")) | not) | "targets: not a cmd: read: \(.)"),
-          ((.targets // [])[]? | select(type == "string" and contains(";")) | "targets: a ; splits a target (monitor.sh splits targets on it): \(.)"),
+          ((.targets // [])[]? | select(((type == "string" and startswith("cmd: ")) or (type == "object" and ((.read // "") | type == "string" and startswith("cmd: ")))) | not) | "targets: not a cmd: read, or {read: cmd: ..., os: ...}: \(.)"),
+          ((.targets // [])[]? | select(type == "object" and .os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "targets: \(.read): os is linux, macos, wsl or windows, or a list of them"),
+          ((.targets // [])[]? | (if type == "object" then .read else . end) | select(type == "string" and contains(";")) | "targets: a ; splits a target (monitor.sh splits targets on it): \(.)"),
           (if ((.probes // []) | type == "array" and length > 0) then empty else "probes: a list of one or more probes" end),
           ((.probes // [])[]? | select(((.name // "") | length) == 0) | "probes: a probe with no name"),
           ((.probes // [])[]? | select(kind | among(["cmd","http","file","lane","pr","mcp","page","panel","graph"]) | not) | "probes: \(.name): the read needs a read kind (cmd:, file:, panel:, ...)"),
@@ -584,7 +586,7 @@ render)
           lane: $lane,
           source: ($src + " " + $path),
           inputs: {
-            targets: ([.targets[] | fill($m)] | join("; ")),
+            targets: ([.targets[] | if type == "object" then (select(keep) | .read) else . end | fill($m)] | join("; ")),
             interval: $m.interval,
             until: ("time " + $m.until),
             source: $path

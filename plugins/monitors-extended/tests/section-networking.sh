@@ -447,6 +447,14 @@ check "budget: pings over 10 says the bar" "at most 10" "$out"
 out="$(nm "$NM_ALL" render "$NM" --os linux --set internet=1.0.0.1,1.1.1.1,8.8.4.4,8.8.8.8,9.9.9.9,149.112.112.112,208.67.222.222,208.67.220.220,4.2.2.1 2>&1)"; rc=$?
 check_rc "budget: more than 8 internet targets refused" 2 "$rc"
 
+# --- the guard of herdr-graph-engineering refuses an awk program with system, getline or @load in its
+# text (a message word too): every rendered read, on every OS, with every option on ---
+for os in linux wsl macos windows; do
+    j="$(nm "$NM_WIN" render "$NM" --os "$os" --set mtu_check=true --set isp_hop=198.51.100.1)"
+    reads="$(jq -r '[.feeders[].read, (.on_demand[]?.read), (.probes | tostring)] | join("\n")' <<<"$j")"
+    check_eq "guard lint ($os): no awk program holds system, getline or @load" "" "$(grep -oE "awk (-F[^ ]+ )?'[^']*(system|getline|@load|@include)" <<<"$reads" | head -n 1)"
+done
+
 # --- the checks and findings text (the agent rules) ---
 idea="$(jq -r '.idea' <<<"$jl")"
 for c in local wan isp-path one-provider isp-hop-only dns v4-only v6-only; do

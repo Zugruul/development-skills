@@ -1,17 +1,19 @@
 # monitor-networking: packet loss and RTT to the gateway and to internet hosts on different networks,
-# sampled by feeders every sample_every seconds (5 pings a target), and the DNS query time of each
-# resolver. The agent reads the samples at each check, groups lost pings into episodes, gives each
-# episode a class (local, Wi-Fi, WAN, one provider, DNS, IPv4-only or IPv6-only) and writes one finding per
-# episode with every fact the user needs to act. Its second name (aliases:) is monitor-net.
+# sampled by feeders every sample_every seconds (5 pings a target), the DNS query time of each
+# resolver, the Wi-Fi state and its neighbour networks, the adapters, the ISP hop and, at an episode
+# start, a per-hop path read. Linux, WSL, macOS and Windows (Git Bash). The agent reads the samples at
+# each check, groups lost pings into episodes, gives each episode a class (local, Wi-Fi, WAN, one
+# provider, DNS, IPv4-only or IPv6-only) and writes one finding per episode with every fact the user
+# needs to act. Its second name (aliases:) is monitor-net.
 # Render time: gateway=auto reads the IPv4 default route, ipv6=auto turns the IPv6 feeders on when an
 # IPv6 default route exists. each: makes one feeder and one stream per name of internet and
-# internet6, and one DNS probe per name of dns_servers. No speed test, no load test, no flood: with
-# the defaults the feeders send under 1 packet/s (4 IPv4 targets x 5 pings / 30 s, 2 IPv6 targets x
-# 5 pings / 60 s). Placeholders in braces are filled by preset.sh render: {user} {gcd} {repo}, {n}
-# and {name} of each:, and every option key.
+# internet6, one DNS probe per name of dns_servers and one on-demand path read per name of internet.
+# No speed test, no load test, no flood: with the defaults the feeders send under 1 packet/s (4 IPv4
+# targets x 5 pings / 30 s, 2 IPv6 targets x 5 pings / 60 s). Placeholders in braces are filled by
+# preset.sh render: {user} {gcd} {repo}, {n} and {name} of each:, {files}, and every option key.
 name: monitor-networking
 aliases: [monitor-net]
-summary: Network loss and latency - ping samples every 30 s to the gateway and internet hosts (IPv4, and IPv6 when routed), DNS query time per resolver; one finding per loss episode, classed local, WAN, one provider, DNS or one IP family. No speed test, under 1 packet/s.
+summary: Network loss and latency on Linux, WSL, macOS and Windows - ping samples every 30 s to the gateway and internet hosts (IPv4, and IPv6 when routed), DNS query time per resolver, Wi-Fi and its neighbour networks, adapters, the ISP hop and a per-hop path read at an episode start; one finding per loss episode, classed local, Wi-Fi, WAN, one provider, DNS or one IP family. No speed test, under 1 packet/s.
 lane: monitor-networking
 options:
   - {key: interval, default: 5m, type: duration, help: wait between agent checks (at most 45m)}
@@ -40,7 +42,9 @@ options:
   - {key: mtu_check, default: "false", type: bool, help: "one MTU read (a 1500-byte ping with DF set) at the first check and every 6 h"}
   - {key: mtu_host, default: 1.1.1.1, type: names, max: "1", help: the host the MTU read pings}
 targets:
-  - "cmd: cat '/proc/net/dev' | head -n 20 | cut -c1-300"
+  - {read: "cmd: cat '/proc/net/dev' | head -n 20 | cut -c1-300", os: linux}
+  - {read: "cmd: netstat -i -n -b | head -n 20 | cut -c1-300", os: macos}
+  - {read: "cmd: netstat.exe -e | tr -d '\\r' | head -n 20 | cut -c1-300", os: windows}
 probes:
   # --- Linux (WSL too): the default routes and the DNS query time per resolver ---
   - name: gateway
@@ -66,7 +70,7 @@ probes:
     test: "< {dns_ms}"
     stage: dns
   - name: dns-{n}
-    os: linux
+    os: [linux, macos]
     each: dns_servers
     requires: [dig]
     approve: true
@@ -211,16 +215,133 @@ probes:
     read: |-
       cmd: ping -M do -s 1472 -c 2 -W 2 {mtu_host} | awk '/Frag needed/ {e = 1} /nreachable/ {u = 1} /packets transmitted/ {for (i = 1; i <= NF; i++) if ($i == "received,") r = $(i - 1); if ($0 ~ /errors/) x = 1} END {if (r + 0 > 0) print "ok: 1500-byte packets pass"; else if (e + x * (u == 0) > 0) print "fail: 1500-byte packets do not pass with DF set (fragmentation needed: an MTU under 1500 on the path)"; else print "n/a: no reply (loss, not an MTU fact: the next read tells)"}'
     stage: path
-  # --- macOS and Windows (Git Bash): the reads of this version are for Linux and WSL ---
-  - name: platform
-    os: [macos, windows]
+  # --- macOS: the default routes, DNS with dig (part of macOS), Wi-Fi from system_profiler (about
+  # 3 s: the state at each check, the neighbours every 30 min), adapters from netstat, path ---
+  - name: gateway
+    os: macos
+    approve: true
+    read: "cmd: route -n get default | grep -e gateway -e interface | head -n 4 | cut -c1-300"
+    stage: path
+  - name: gateway6
+    os: macos
+    when: ipv6
+    approve: true
+    read: "cmd: route -n get -inet6 default | grep -e gateway -e interface | head -n 4 | cut -c1-300"
+    stage: path
+  # dig without @ asks the resolver of /etc/resolv.conf directly, never the macOS cache
+  - name: dns-system
+    os: macos
+    when: dns_system
+    requires: [dig]
+    approve: true
     read: |-
-      cmd: awk 'BEGIN {print "n/a: monitor-networking reads Linux and WSL in this version (no ping feeder or DNS read for this platform yet)"}'
+      cmd: dig +tries=1 +time=2 {dns_name} | awk '/->>HEADER<<-/ {s = $6; sub(/,$/, "", s)} /flags:/ {for (i = 1; i <= NF; i++) if ($i == "ANSWER:") {a = $(i + 1); sub(/,$/, "", a)}} /Query time:/ {t = $4} END {if (t == "") print "fail: no answer"; else if (s != "NOERROR") print "fail: " s; else if (a + 0 == 0) print "fail: no answer"; else print t}' | head -n 1
+    parse: 'regex:^([0-9.]+)'
+    test: "< {dns_ms}"
+    stage: dns
+  - name: wifi
+    os: macos
+    when: wifi
+    approve: true
+    read: |-
+      cmd: system_profiler SPAirPortDataType | awk '/^        [A-Za-z0-9]+:$/ {n++; cur = 0; next} n != 1 { next } /Status:/ {if (st == "") {st = tolower($2)}} /Current Network Information:/ {cur = 1; next} /Other Local Wi-Fi Networks:/ {cur = 0; next} cur {if ($1 == "Channel:") {ch = $2; b = $3; sub(/^\(/, "", b); sub(/GHz,?$/, "", b); if (b == "2") b = "2.4"; w = $4; sub(/MHz\)$/, "", w)} if ($1 == "Signal") {sg = $4; no = $7} if ($1 == "Transmit") tx = $3; if ($1 == "PHY") ph = $3} END {if (st == "") {print "n/a: no Wi-Fi interface in the SPAirPortDataType report"; exit} o = "state=" st; if (ch != "") o = o " signal=" sg " noise=" no " channel=" ch " band=" b " width=" w " tx=" tx " phy=" ph; print o}' | head -n 2 | cut -c1-300
+    stage: wifi
+  - name: wifi-neighbours
+    os: macos
+    when: wifi
+    approve: true
+    every: 1800
+    read: |-
+      cmd: system_profiler SPAirPortDataType | awk 'function ov(a, b) {if (a <= 14) {if (b <= 14) return (a - b <= 4) * (b - a <= 4); return 0} if (b <= 14) return 0; return int((a - 36) / 16) == int((b - 36) / 16)} /^        [A-Za-z0-9]+:$/ {n++; cur = 0; oth = 0; next} n != 1 { next } /Current Network Information:/ {cur = 1; next} /Other Local Wi-Fi Networks:/ {cur = 0; oth = 1; next} $1 == "Channel:" {if (cur) oc = $2; if (oth) {m++; c[m] = $2}} $1 == "Signal" {if (oth) s[m] = $4} END {if (oc == "") {print "n/a: no connected Wi-Fi network (no own channel)"; exit} best = -999; for (j = 1; j <= m; j++) {tot++; if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0)) over++; if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (m > 0) o = o " strongest=" best " dBm channel " bc; print o}' | head -n 2 | cut -c1-300
+    stage: wifi
+  - name: adapters
+    os: macos
+    approve: true
+    read: |-
+      cmd: netstat -i -n -b | awk '$3 ~ /^<Link#/ {if ($1 ~ /^lo/) next; if (NF >= 11) print $1, "ierrs=" $6, "oerrs=" $9; else print $1, "ierrs=" $5, "oerrs=" $8; c++} END {if (c == 0) print "n/a: netstat listed no interface"}' | head -n 20 | cut -c1-300
+    stage: adapter
+  - name: isp-hop
+    os: macos
+    when: isp_hop_find
+    requires: [traceroute]
+    approve: true
+    every: 21600
+    read: |-
+      cmd: traceroute -n -m 4 -q 1 -w 1 8.8.8.8 | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+$/ {a = $2; if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" $1; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
+    stage: path
+  # without mtr: traceroute with 3 queries a hop; each * is a lost query
+  - name: path-{n}
+    os: macos
+    each: internet
+    when: path_on_burst
+    requires: [traceroute]
+    absent: [mtr]
+    on_demand: true
+    approve: true
+    limit: 60
+    read: |-
+      cmd: traceroute -n -m 12 -q 3 -w 1 {name} | awk '$1 ~ /^[0-9]+$/ {n++; hn[n] = $1; s = 0; a[n] = "*"; for (i = 2; i <= NF; i++) {if ($i == "*") s++; else if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (a[n] == "*") a[n] = $i} p[n] = int(s * 100 / 3)} END {if (n == 0) {print "n/a: no per-hop statistics in the output"; exit} if (p[n] + 0 == 0) print "no loss at the last hop (loss at a middle hop only is ICMP rate limiting there)"; else {h = n; while (h > 1) {if (p[h - 1] + 0 > 0) h--; else break} print "loss from hop " hn[h] " " a[h] " " p[h] "% to the end (last hop " p[n] "%)"} for (i = 1; i <= n; i++) print "hop=" hn[i] " loss=" p[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
+    stage: path
+  # macOS ping exits 2 when no reply comes: a read with no reply is an error, never a value
+  - name: mtu
+    os: macos
+    when: mtu_check
+    approve: true
+    every: 21600
+    read: |-
+      cmd: ping -D -s 1472 -c 2 -W 2000 {mtu_host} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i == "received,") r = $(i - 2)} END {if (r + 0 > 0) print "ok: 1500-byte packets pass"; else print "fail: no reply to a 1500-byte packet with DF set (an MTU under 1500, or loss: compare with ping-gw at that time)"}'
+    stage: path
+  # --- Windows (Git Bash): Get-NetRoute, Resolve-DnsName (asked directly, no hosts file, no cache),
+  # MTU with ping.exe; Wi-Fi, adapters, the ISP hop and the path share the WSL reads above ---
+  - name: gateway
+    os: windows
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Sort-Object RouteMetric | ForEach-Object { $_.NextHop + " " + $_.InterfaceAlias }' | tr -d '\r' | head -n 4 | cut -c1-300
+    stage: path
+  - name: gateway6
+    os: windows
+    when: [ipv6, windows_host]
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'Get-NetRoute -DestinationPrefix ::/0 -ErrorAction SilentlyContinue | Sort-Object RouteMetric | ForEach-Object { $_.NextHop + " " + $_.InterfaceAlias }' | tr -d '\r' | head -n 4 | cut -c1-300
+    stage: path
+  - name: dns-system
+    os: windows
+    when: [dns_system, windows_host]
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command '$d = (Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.ServerAddresses } | Select-Object -First 1).ServerAddresses; if (-not $d) { "fail: no DNS server configured" } else { try { $t = Measure-Command { $r = Resolve-DnsName -Name {dns_name} -Server $d[0] -Type A -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop }; if ($r) { [math]::Round($t.TotalMilliseconds) } else { "fail: no answer" } } catch { "fail: " + $_.Exception.Message } }' | tr -d '\r' | head -n 1 | cut -c1-300
+    parse: 'regex:^([0-9.]+)'
+    test: "< {dns_ms}"
+    stage: dns
+  - name: dns-{n}
+    os: windows
+    each: dns_servers
+    when: windows_host
+    requires: [powershell.exe]
+    approve: true
+    read: |-
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'try { $t = Measure-Command { $r = Resolve-DnsName -Name {dns_name} -Server {name} -Type A -DnsOnly -NoHostsFile -QuickTimeout -ErrorAction Stop }; if ($r) { [math]::Round($t.TotalMilliseconds) } else { "fail: no answer" } } catch { "fail: " + $_.Exception.Message }' | tr -d '\r' | head -n 1 | cut -c1-300
+    parse: 'regex:^([0-9.]+)'
+    test: "< {dns_ms}"
+    stage: dns
+  - name: mtu
+    os: windows
+    when: mtu_check
+    approve: true
+    every: 21600
+    read: |-
+      cmd: ping.exe -f -l 1472 -n 2 -w 2000 {mtu_host} | tr -d '\r' | awk '/fragmented/ {e = 1} /[=<][0-9]+ ?ms/ {r++} END {if (r + 0 > 0) print "ok: 1500-byte packets pass"; else if (e) print "fail: 1500-byte packets do not pass with DF set (fragmentation needed: an MTU under 1500 on the path)"; else print "n/a: no reply (loss, not an MTU fact: the next read tells)"}'
     stage: path
 checks: |
   The gateway is {gateway} (found at render time, or set). IPv6 at render time: ipv6={ipv6}. Feeders ping each target every {sample_every} s ({pings} pings a target; IPv6 every {sample6_every} s) and push one line a sample to the stream of that target: loss=P min=A avg=B max=C in ms, or loss=100 alone when no reply came (ping exit 1 is a value, never an error). A failed ping read (exit 2 or more, for example no route, or a timeout) pushes no sample: the feeder's last error shows in feeder.sh check --monitor M.
   1. Read the samples since the last check: monitor.sh streams --monitor M --show ping-gw --tail N (N = the samples since the last check), and the same for ping-isp (when isp_hop is set), each ping-tN, and each ping6-tN (when ipv6 is true). The title of each stream names its target.
-  2. A silent ping stream: no sample for 3 x {sample_every} s for ping-gw, ping-isp and each ping-tN; 3 x {sample6_every} s for each ping6-tN. First run feeder.sh check --monitor M. When the check lines are on time (the host was awake) and a ping feeder's last error is exit 2 from ping, count each missed sample as loss=100 for that target: the target joins the episode rules of steps 4-6, and a silent gateway feeder is class `local`. Else it is a coverage gap: the time since the last check line is more than 3 x {interval} (a host restart, a sleep), or the feeder stopped. Push the gap to the log stream and raise an information finding with the start and end of the gap.
+  2. A silent ping stream: no sample for 3 x {sample_every} s for ping-gw, ping-isp and each ping-tN; 3 x {sample6_every} s for each ping6-tN. First run feeder.sh check --monitor M. When the check lines are on time (the host was awake) and a ping feeder's last error is exit 2 from ping, count each missed sample as loss=100 for that target (macOS ping exits 2 when no reply comes, so a total outage on macOS shows this way): the target joins the episode rules of steps 4-6, and a silent gateway feeder is class `local`. Else it is a coverage gap: the time since the last check line is more than 3 x {interval} (a host restart, a sleep), or the feeder stopped. Push the gap to the log stream and raise an information finding with the start and end of the gap.
   3. The baseline of a target: the median of its RTT avg over the last 30 min of samples.
   4. Episode start: any lost ping on any target; or an RTT max over {rtt_ms} ms, or an RTT avg over {rtt_rise_x} x its baseline, for {rtt_checks} samples in a row. Give the episode the next id (E1, E2, ...) and push a row to the episodes stream. At the start, run monitor.sh probe --monitor M --name wifi-neighbours (when wifi is true) and keep its output and the last wifi read for the finding.
   5. Episode end: {episode_quiet} with no loss and no RTT bar passed on any target. one finding per episode: raise it at the start, update it while the episode runs (raise it again only when the loss share grows by 10 points or the duration doubles), and close it at the end.
@@ -306,6 +427,82 @@ feeders:
     as: lines
     read: |-
       cmd: ping -6 -n -c {pings} -i 0.5 -W 2 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  # macOS: ping -W is in ms; a sample with no reply exits 2 (an error of the feeder, which the checks
+  # count as loss=100). IPv6 with ping6.
+  - stream: "ping-gw"
+    os: macos
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -n -c {pings} -i 0.5 -W 2000 {gateway} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l); l = l + 0}} /^round-trip / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  - stream: "ping-isp"
+    os: macos
+    when: isp_hop
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -n -c {pings} -i 0.5 -W 2000 {isp_hop} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l); l = l + 0}} /^round-trip / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  - stream: "ping-t{n}"
+    os: macos
+    each: internet
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -n -c {pings} -i 0.5 -W 2000 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l); l = l + 0}} /^round-trip / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  - stream: "ping6-t{n}"
+    os: macos
+    each: internet6
+    when: ipv6
+    approve: true
+    every: "{sample6_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping6 -n -c {pings} -i 0.5 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l); l = l + 0}} /^round-trip / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  # Windows (Git Bash): ping.exe sends one ping a second; a reply is a line with a time (=Nms or <1ms),
+  # so Destination host unreachable counts as lost. Another display language with no reply gives n/a.
+  - stream: "ping-gw"
+    os: windows
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping.exe -n {pings} -w 2000 {gateway} | tr -d '\r' | awk 'BEGIN {s = {pings}} {if (match($0, /[=<][0-9]+ ?ms/)) {t = substr($0, RSTART + 1, RLENGTH - 3) + 0; r++; sum += t; if (r == 1) {mn = t; mx = t} if (t < mn) mn = t; if (t > mx) mx = t} else if ((/timed out/) + (/nreachable/) + (/General failure/) + (/transmit failed/) + (/TTL expired/) + (/Packets: Sent/) > 0) k = 1} END {if (r > 0) print "loss=" int((s - r) * 100 / s) " min=" mn " avg=" sprintf("%.1f", sum / r) " max=" mx; else if (k) print "loss=100"; else print "n/a: ping.exe output not understood (display language)"}'
+  - stream: "ping-isp"
+    os: windows
+    when: isp_hop
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping.exe -n {pings} -w 2000 {isp_hop} | tr -d '\r' | awk 'BEGIN {s = {pings}} {if (match($0, /[=<][0-9]+ ?ms/)) {t = substr($0, RSTART + 1, RLENGTH - 3) + 0; r++; sum += t; if (r == 1) {mn = t; mx = t} if (t < mn) mn = t; if (t > mx) mx = t} else if ((/timed out/) + (/nreachable/) + (/General failure/) + (/transmit failed/) + (/TTL expired/) + (/Packets: Sent/) > 0) k = 1} END {if (r > 0) print "loss=" int((s - r) * 100 / s) " min=" mn " avg=" sprintf("%.1f", sum / r) " max=" mx; else if (k) print "loss=100"; else print "n/a: ping.exe output not understood (display language)"}'
+  - stream: "ping-t{n}"
+    os: windows
+    each: internet
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping.exe -n {pings} -w 2000 {name} | tr -d '\r' | awk 'BEGIN {s = {pings}} {if (match($0, /[=<][0-9]+ ?ms/)) {t = substr($0, RSTART + 1, RLENGTH - 3) + 0; r++; sum += t; if (r == 1) {mn = t; mx = t} if (t < mn) mn = t; if (t > mx) mx = t} else if ((/timed out/) + (/nreachable/) + (/General failure/) + (/transmit failed/) + (/TTL expired/) + (/Packets: Sent/) > 0) k = 1} END {if (r > 0) print "loss=" int((s - r) * 100 / s) " min=" mn " avg=" sprintf("%.1f", sum / r) " max=" mx; else if (k) print "loss=100"; else print "n/a: ping.exe output not understood (display language)"}'
+  - stream: "ping6-t{n}"
+    os: windows
+    each: internet6
+    when: ipv6
+    approve: true
+    every: "{sample6_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping.exe -6 -n {pings} -w 2000 {name} | tr -d '\r' | awk 'BEGIN {s = {pings}} {if (match($0, /[=<][0-9]+ ?ms/)) {t = substr($0, RSTART + 1, RLENGTH - 3) + 0; r++; sum += t; if (r == 1) {mn = t; mx = t} if (t < mn) mn = t; if (t > mx) mx = t} else if ((/timed out/) + (/nreachable/) + (/General failure/) + (/transmit failed/) + (/TTL expired/) + (/Packets: Sent/) > 0) k = 1} END {if (r > 0) print "loss=" int((s - r) * 100 / s) " min=" mn " avg=" sprintf("%.1f", sum / r) " max=" mx; else if (k) print "loss=100"; else print "n/a: ping.exe output not understood (display language)"}'
   # Wi-Fi every 60 s. WSL and Windows: netsh.exe of the Windows host, the first connected interface,
   # every field of the whole output. Linux: /proc/net/wireless (no approval); dropped where netsh.exe
   # is installed (WSL: the VM has no Wi-Fi of its own).
@@ -328,4 +525,6 @@ feeders:
     as: lines
     read: |-
       cmd: awk 'NR > 2 {if (NF >= 4) {l = $3; v = $4; sub(/\.$/, "", l); sub(/\.$/, "", v); if (l + 0 > 0) print "connected=1 link=" l " level=" v; else print "connected=0"; c = 1; exit}} END {if (c == 0) print "n/a: no Wi-Fi interface in /proc/net/wireless"}' /proc/net/wireless
-approvals: []
+approvals:
+  - {cmd: "netstat -i -n -b | head -n 20 | cut -c1-300", os: macos}
+  - {cmd: "netstat.exe -e | tr -d '\\r' | head -n 20 | cut -c1-300", os: windows}
