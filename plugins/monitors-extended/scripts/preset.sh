@@ -56,6 +56,10 @@
 # and approve: true (its read joins approvals), as a probe does.
 # when: may be a list, and may name any option (a bool holds when true, another when not empty).
 # absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
+# present: lists tools; the probe is kept only when every one is installed (else dropped, never n/a:
+# the first reader of a fallback chain). on_demand: true keeps a probe out of the probes file, so a
+# check never runs it by itself: render lists it under on_demand (name, read, limit) and in the idea,
+# and its read joins approvals with approve: true; the agent runs it with monitor.sh probe --read.
 # Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
 # (with choices: VALUE -> {FIELD: TEXT}, filling {KEY_FIELD}) and stamp (a past time; fills
 # {KEY_epoch} and {KEY_utc}; after: OTHER makes it later than OTHER, a day past the start when
@@ -170,6 +174,8 @@ check_json() {
           ((.probes // [])[]? | select(.each != null and ($types[.each] | among(["path-list","names"]) | not)) | "probes: \(.name): each names no path-list or names option"),
           ((.probes // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "probes: \(.name): when names an option, or a list of options (a bool is kept when true, another option when it is not empty)"),
           ((.probes // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): absent lists tool names"),
+          ((.probes // [])[]? | select(.present != null and ([.present] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): present lists tool names"),
+          ((.probes // [])[]? | select(has("on_demand") and (.on_demand | type) != "boolean") | "probes: \(.name): on_demand is true or false"),
           ((.probes // [])[]? | select(.unless != null and $types[.unless] != "bool") | "probes: \(.name): unless names no bool option"),
           ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
@@ -479,10 +485,12 @@ render)
     # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
     na_read() { jq -rn --arg w "$1" '"cmd: awk '\''BEGIN {print \"n/a: \($w)\"}'\''"'; }
     pre="{}"
-    while IFS=$'\037' read -r i reqs globs abs; do
+    while IFS=$'\037' read -r i reqs globs abs pres; do
         na="" list=""
         # absent: the probe is kept only when none of its tools is installed (a fallback reader)
         for t in $abs; do has_tool "$t" && { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
+        # present: the probe is kept only when every one of its tools is installed (else dropped)
+        for t in $pres; do has_tool "$t" || { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
         for t in $reqs; do has_tool "$t" || { na="$t is not installed (install it, then start the monitor again)"; break; }; done
         if [ -z "$na" ] && [ -n "$globs" ]; then
             n=0
@@ -503,7 +511,7 @@ render)
         elif [ -n "$list" ]; then
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
-    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+    done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" ")), ([.value.present // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
     # feeders with requires: and absent: the index of each one whose tool is not installed, or whose
     # absent: tool is (a fallback reader, as for a probe)
     fdrop="[]"
@@ -536,10 +544,11 @@ render)
         | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files, .save, .every)) else . end
         | ._ap = (.approve == true)
         | expand
-        | del(.os, .when, .unless, .requires, .absent, .approve)
+        | del(.os, .when, .unless, .requires, .absent, .present, .approve)
         | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
         | if .files then (.read |= fill({files: $x.files}) | del(.files)) else . end ] as $all
-      | [ $all[] | del(._ap) ] as $probes
+      | [ $all[] | select(.on_demand | not) | del(._ap, .on_demand) ] as $probes
+      | [ $all[] | select(.on_demand) | del(._ap, .on_demand) ] as $ondemand
       | ([ (.approvals // [])[] | if type == "string" then {cmd: .} else . end | select(keep) | .cmd ]
          + [ $all[] | select(._ap) | .read | sub("^cmd: "; "") ]
          | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
@@ -584,6 +593,7 @@ render)
           probes: ({probes: $probes} + (if ($feeders | length) > 0 then {feeders: $feeders} else {} end)),
           streams: $streams,
           feeders: $feeders,
+          on_demand: $ondemand,
           approvals: $approvals,
           idea: ("Monitor preset \(.name) (monitors-extended): \(.summary)\n\n"
             + "Each check:\n\($checks)\n"
@@ -595,6 +605,7 @@ render)
                   + (if $x.mode == "mixed" then "mode mixed: a feeder pushes series \($f.series // "its series") every \($f.every // 10) s; you push series \($x.agent_series | join(", "))"
                      elif $f != null then "mode feeder, every \($f.every // 10) s" else "mode agent" end) + ", write-back \(.writeback)"] | join("\n"))
             + (if ($feeders | length) > 0 then "\n\nFeeders: the engine starts them while the lane watches. At each check run feeder.sh check --monitor \($lane) --repo REPO --restart first: a dead, silent or refused feeder is a finding (tier safe); while every feeder is ok, write nothing about the feeder streams. A check where every feeder is ok, no probe failed and no finding is new writes its one summary line and no narrative." else "" end)
+            + (if ($ondemand | length) > 0 then "\n\nOn-demand reads: they are not in the probes file, so a check never runs them by itself. Run one only when a check rule says so: monitor.sh probe --monitor \($lane) --repo REPO --read READ --limit LIMIT, with READ the whole text after the name as one argument (it is approved once):\n" + ([$ondemand[] | "- \(.name): \(.read) (limit \(.limit // 60) s)"] | join("\n")) else "" end)
             + (if ($approvals | length) > 0 then "\n\nApprovals the user gives once: " + ($approvals | join(", ")) else "" end))
         }' <<<"$j")" || die "render failed for $path" 1
     probes_yaml="$(jq '.probes' <<<"$out" | yq -P '.' -)" || die "render failed: the probes YAML" 1

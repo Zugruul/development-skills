@@ -35,6 +35,10 @@ options:
   - {key: wifi, default: "true", type: bool, help: "Wi-Fi state every 60 s (signal, channel, rate) and the neighbour networks on the same channel every 15 min"}
   - {key: wifi_signal_pct, default: "60", type: int, help: a Wi-Fi signal bar in percent}
   - {key: windows_host, default: "true", type: bool, help: "WSL and Windows: read the Wi-Fi and the adapters of the Windows host through netsh.exe and powershell.exe (each read needs your approval once); false drops those reads"}
+  - {key: isp_hop_find, default: "true", type: bool, help: "find the first hop past the gateway at the first check and every 6 h (a 4-hop trace); the check tells you the address to set as isp_hop"}
+  - {key: path_on_burst, default: "true", type: bool, help: "one per-hop read (pathping.exe, mtr or tracepath) to the target that lost, only at an episode start, at most 2 an hour"}
+  - {key: mtu_check, default: "false", type: bool, help: "one MTU read (a 1500-byte ping with DF set) at the first check and every 6 h"}
+  - {key: mtu_host, default: 1.1.1.1, type: names, max: "1", help: the host the MTU read pings}
 targets:
   - "cmd: cat '/proc/net/dev' | head -n 20 | cut -c1-300"
 probes:
@@ -131,6 +135,82 @@ probes:
     read: |-
       cmd: powershell.exe -NoProfile -NonInteractive -Command 'Get-NetAdapter -ErrorAction SilentlyContinue | ForEach-Object { $s = Get-NetAdapterStatistics -Name $_.Name -ErrorAction SilentlyContinue; [string]::Join(";", @($_.Name, $_.InterfaceDescription, $_.LinkSpeed, $_.Virtual, $s.ReceivedPacketErrors, $s.ReceivedDiscardedPackets, $s.OutboundPacketErrors, $_.Status)) }' | tr -d '\r' | awk -F';' 'NF >= 8 {n = $1; gsub(/ /, "_", n); d = $2; k = "physical"; if ((d ~ /VPN/) + (d ~ /TAP-/) + (d ~ /WireGuard/) + (d ~ /Wintun/) + (d ~ /Tunnel/) + (d ~ /AnyConnect/) + (d ~ /Fortinet/) + (d ~ /Tailscale/) + (d ~ /ZeroTier/) > 0) k = "vpn"; else if (d ~ /Hyper-V/) k = "hyper-v"; else if ($4 == "True") k = "virtual"; sp = $3; gsub(/ /, "", sp); print n, "status=" $8, "kind=" k, "speed=" sp, "rx_errors=" $5 + 0, "rx_discards=" $6 + 0, "tx_errors=" $7 + 0; c++} END {if (c == 0) print "n/a: Get-NetAdapter listed no adapter"}' | head -n 20 | cut -c1-300
     stage: adapter
+  # --- path: the ISP hop (the first hop past the gateway that is no private address; 100.64.0.0/10,
+  # CGNAT, counts as the ISP) at the first check and every 6 h, a 4-hop trace ---
+  - name: isp-hop
+    os: [wsl, windows]
+    when: [isp_hop_find, windows_host]
+    requires: [tracert.exe]
+    approve: true
+    every: 21600
+    read: |-
+      cmd: tracert.exe -d -h 4 -w 1000 8.8.8.8 | tr -d '\r' | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+$/ {a = $NF; if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" $1; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
+    stage: path
+  - name: isp-hop
+    os: linux
+    when: isp_hop_find
+    absent: [tracert.exe]
+    requires: [tracepath]
+    approve: true
+    every: 21600
+    read: |-
+      cmd: tracepath -n -m 4 8.8.8.8 | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+:$/ {a = $2; h = $1; sub(/:/, "", h); if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" h; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
+    stage: path
+  # the per-hop read, one for each internet target: on demand only (never in the probes file), run at
+  # an episode start, at most 2 an hour. pathping.exe -h 12 -q 10 -p 250 takes about 40 s.
+  - name: path-{n}
+    os: [wsl, windows]
+    each: internet
+    when: [path_on_burst, windows_host]
+    requires: [pathping.exe]
+    on_demand: true
+    approve: true
+    limit: 60
+    read: |-
+      cmd: pathping.exe -n -h 12 -q 10 -p 250 {name} | tr -d '\r' | awk '$1 ~ /^[0-9]+$/ {if (match($0, /[0-9]+%/)) {n++; hn[n] = $1; p[n] = substr($0, RSTART, RLENGTH - 1) + 0; a[n] = $NF}} END {if (n == 0) {print "n/a: no per-hop statistics in the output"; exit} if (p[n] + 0 == 0) print "no loss at the last hop (loss at a middle hop only is ICMP rate limiting there)"; else {h = n; while (h > 1) {if (p[h - 1] + 0 > 0) h--; else break} print "loss from hop " hn[h] " " a[h] " " p[h] "% to the end (last hop " p[n] "%)"} for (i = 1; i <= n; i++) print "hop=" hn[i] " loss=" p[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
+    stage: path
+  - name: path-{n}
+    os: [linux, macos]
+    each: internet
+    when: path_on_burst
+    present: [mtr]
+    absent: [pathping.exe]
+    on_demand: true
+    approve: true
+    limit: 60
+    read: |-
+      cmd: mtr -r -w -n -c 10 -i 1 {name} | awk '$1 ~ /^[0-9]+\./ {n++; h = $1; sub(/\..*/, "", h); hn[n] = h; a[n] = $2; v = $3; sub(/%/, "", v); p[n] = v + 0} END {if (n == 0) {print "n/a: no per-hop statistics in the output"; exit} if (p[n] + 0 == 0) print "no loss at the last hop (loss at a middle hop only is ICMP rate limiting there)"; else {h = n; while (h > 1) {if (p[h - 1] + 0 > 0) h--; else break} print "loss from hop " hn[h] " " a[h] " " p[h] "% to the end (last hop " p[n] "%)"} for (i = 1; i <= n; i++) print "hop=" hn[i] " loss=" p[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
+    stage: path
+  - name: path-{n}
+    os: linux
+    each: internet
+    when: path_on_burst
+    present: [tracepath]
+    absent: [mtr, pathping.exe]
+    on_demand: true
+    approve: true
+    limit: 60
+    read: |-
+      cmd: tracepath -n -m 12 {name} | awk '$1 ~ /^[0-9]+:$/ {h = $1; sub(/:/, "", h); if (h != lh) {lh = h; m++; hn[m] = h; a[m] = $2; if ($2 == "no") a[m] = "no reply"; else {la = $2; lhn = h}}} END {if (m == 0) {print "n/a: tracepath printed no hop"; exit} print "tracepath: no per-hop loss (install mtr for it); last answering hop " lhn " " la; for (i = 1; i <= m; i++) print "hop=" hn[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
+    stage: path
+  - name: path-{n}
+    os: linux
+    each: internet
+    when: path_on_burst
+    absent: [mtr, tracepath, pathping.exe]
+    on_demand: true
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: no mtr or tracepath (install mtr for per-hop loss)"}'
+    stage: path
+  # MTU (mtu_check): a 1500-byte packet with DF set, at the first check and every 6 h
+  - name: mtu
+    os: linux
+    when: mtu_check
+    approve: true
+    every: 21600
+    read: |-
+      cmd: ping -M do -s 1472 -c 2 -W 2 {mtu_host} | awk '/Frag needed/ {e = 1} /nreachable/ {u = 1} /packets transmitted/ {for (i = 1; i <= NF; i++) if ($i == "received,") r = $(i - 1); if ($0 ~ /errors/) x = 1} END {if (r + 0 > 0) print "ok: 1500-byte packets pass"; else if (e + x * (u == 0) > 0) print "fail: 1500-byte packets do not pass with DF set (fragmentation needed: an MTU under 1500 on the path)"; else print "n/a: no reply (loss, not an MTU fact: the next read tells)"}'
+    stage: path
   # --- macOS and Windows (Git Bash): the reads of this version are for Linux and WSL ---
   - name: platform
     os: [macos, windows]
@@ -159,13 +239,18 @@ checks: |
   10. Push one line a check to the log stream: per target the lost of sent pings and the RTT avg since the last check, the DNS times, the Wi-Fi signal and channel, and the open episode (id, class). Push to the ping stream one point a target: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms).
   11. Wi-Fi (when wifi is true): read the wifi stream since the last check (one point every 60 s: connected, signal, rssi, channel, band, rx and tx; on Linux connected, link and level) and the wifi probe (each adapter's state with its BSSID). A BSSID or channel change since the last check is a roam: record it in the log stream with the time. The signal under {wifi_signal_pct}% is a Wi-Fi fact for the class `wifi`, never a finding by itself. wifi-neighbours (every 15 min, and at an episode start) gives the own channel, the other networks on it (same), those on overlapping channels (overlap: 2.4 GHz channels 4 or fewer apart, 5 GHz channels in the same 80 MHz block) and the strongest. A read that prints n/a: (no nmcli, no Wi-Fi, another display language) is no failure.
   12. Adapters: adapters (/sys/class/net, Linux and WSL, no approval) and win-adapters (Get-NetAdapter of the Windows host, every 15 min) give each adapter's state, kind (physical, vpn, hyper-v, virtual), link speed and error counters. An adapter event: an adapter goes up or down (a VPN, a Hyper-V switch), its link speed changes, or an error counter grows since the last read. Record each event in the log stream with the time, push the adapters table, and tie the event to an episode that starts within 2 min.
+  13. The ISP hop (when isp_hop_find is true): isp-hop runs at the first check and every 6 h, a 4-hop trace to 8.8.8.8. It prints isp_hop=ADDRESS hop=N, the first hop past the gateway that is no private address (100.64.0.0/10, CGNAT, counts as the ISP). When isp_hop is empty and it finds one, raise one information finding (tier safe): the address, and that the lane rendered again with isp_hop=ADDRESS pings it, so the class isp-path can be told from wan. When isp_hop is set and the found hop differs, record it in the log stream. n/a (the ISP drops ICMP) leaves isp_hop off: isp-path merges into wan.
+  14. The per-hop path (when path_on_burst is true): only at an episode start, run the on-demand read path-N of the internet target that lost (the N of its stream ping-tN; path-1 for a wan or isp-path episode), never at a plain check: at most 2 per-hop reads an hour in all. Count them in the log stream, and skip one past that bar (say so in the finding). Push the output to the path stream, one block an episode. Its first line names the hop where the loss starts and goes on to the end (the ISP edge or one provider's network); loss at a middle hop only, with no loss at the last hop, is that hop's ICMP rate limit, not loss. tracepath gives the hops without loss; n/a means no per-hop tool.
+  15. MTU (when mtu_check is true): mtu runs at the first check and every 6 h. fail: is a finding (tier user): a 1500-byte packet does not pass with DF set, so a link on the path has an MTU under 1500 (PPPoE, a VPN, a tunnel). n/a (no reply) is loss, not an MTU fact.
 findings: |
   - A loss episode: one finding per episode, updated while it runs. Tier safe while it is short; tier user when it lasts 60 s or more with 100% loss on every internet target, or when there are 2 or more episodes in one hour.
   - A DNS resolver failed 3 checks in a row while the pings were clean (tier user).
   - A coverage gap (tier safe, information).
+  - An MTU problem: the mtu read says fail (tier user). Advice: the router's WAN MTU (1492 for PPPoE), the VPN's MTU.
+  - The ISP hop found while isp_hop is empty (tier safe, information): render the lane again with isp_hop=ADDRESS. One finding, not one a check.
   - A default gateway other than {gateway} (tier user): render the lane again. One finding, not one a check.
   - A baseline step, a gateway change back to {gateway} and an `isp-hop-only` episode are information in the log stream, never a finding by themselves.
-  The finding format of an episode: symptom | evidence | proposed action (tier, confidence) | undo. The evidence holds these fields in this order: id and class; time (start and end in UTC and local time, the duration, the samples with loss of all samples); per target the lost of sent pings and RTT min/avg/max against its baseline; the split in one sentence (for example: gateway clean, ISP hop clean, 1.1.1.1 clean: the loss is past the ISP edge, on the path to one provider); Wi-Fi at the start (signal, RSSI, channel, band, BSSID, rx and tx rate, a roam yes or no, the neighbours on the channel); adapters (error growth, adapter events within 2 min); DNS (each resolver's ms or fail during the episode); the verdict and its confidence; what to do, numbered, with the exact times to give the ISP; the streams and the time range to open in the data pane.
+  The finding format of an episode: symptom | evidence | proposed action (tier, confidence) | undo. The evidence holds these fields in this order: id and class; time (start and end in UTC and local time, the duration, the samples with loss of all samples); per target the lost of sent pings and RTT min/avg/max against its baseline; the split in one sentence (for example: gateway clean, ISP hop clean, 1.1.1.1 clean: the loss is past the ISP edge, on the path to one provider); Wi-Fi at the start (signal, RSSI, channel, band, BSSID, rx and tx rate, a roam yes or no, the neighbours on the channel); Path (the hop where the loss starts and goes on to the end, its address and loss %, when path-N ran); adapters (error growth, adapter events within 2 min); DNS (each resolver's ms or fail during the episode); the verdict and its confidence; what to do, numbered, with the exact times to give the ISP; the streams and the time range to open in the data pane.
   Example: E4 one-provider (8.8.8.8): loss to 8.8.8.8 only, 34 min, 24 of 68 samples. | 8.8.8.8 lost 112/340, avg 21 ms (base 21); 1.1.1.1 0/340, avg 22.5 ms; 9.9.9.9 0/340; gateway 0/340, avg 2.0 ms. Split: the gateway and the other providers are clean: the loss is on the path to one provider. DNS: system 18 ms, 1.1.1.1 19 ms, 8.8.8.8 21 ms. | Proposed: not the Wi-Fi, not the router. Send the ISP the times; ask about its peering to that provider. (user, high) | undo: none
 streams:
   - {id: ping, kind: line, title: Loss and RTT per target, unit: ms, from: "the agent at each check: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms) for each target"}
@@ -175,6 +260,7 @@ streams:
   - {id: "ping6-t{n}", kind: line, title: "Ping IPv6 {name}", unit: ms, each: internet6, when: ipv6, from: "a feeder: ping -6 {name} every {sample6_every} s, series loss (%), min, avg and max (ms)"}
   - {id: wifi, kind: line, title: Wi-Fi signal and rate, unit: "", when: wifi, from: "a feeder every 60 s: series connected (1 or 0), signal (%), rssi (dBm), channel, band (GHz), rx and tx (Mbps) from netsh on WSL and Windows; connected, link and level from /proc/net/wireless on Linux"}
   - {id: adapters, kind: table, title: Adapters, unit: "", from: "adapters and win-adapters as a table: adapter, state, kind (physical, vpn, hyper-v, virtual), link speed, error counters and their growth since the last read", writeback: summary}
+  - {id: path, kind: log, title: Per-hop path, unit: "", from: "the on-demand path-N read at an episode start: one block an episode, with the hop where the loss starts", writeback: summary}
   - {id: dns, kind: table, title: DNS query time per resolver, unit: ms, from: "dns-system and each dns-N as a table: resolver, ms or fail, or the n/a line", writeback: summary}
   - {id: episodes, kind: table, title: Loss episodes, unit: "", from: "one row an episode: id, class, start, end, the loss share", writeback: summary}
   - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with the loss and RTT per target, the DNS times and the open episode; coverage gaps, baseline steps and gateway changes", writeback: summary}
