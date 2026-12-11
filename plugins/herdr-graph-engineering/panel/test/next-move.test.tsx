@@ -200,6 +200,20 @@ test('[x] on the card: the first press arms it, the second sends; another key di
   assert.equal(esc.cardArmed, null);
   const [timer] = act(armed, {type: 'disarm', seq: armed.cardArmed?.seq ?? -1});
   assert.equal(timer.cardArmed, null, 'the 5 s timer');
+  // a click on a list row disarms it, as a key does
+  const ctx = ctxFor(armed);
+  const row = ctx.rows.findIndex((r) => r.id === `L${key('cache-bundle')}`);
+  assert.ok(row >= 0);
+  const [clicked] = update(armed, {type: 'click', line: ctx.layout.listTop + row, col: 5}, ctx);
+  assert.equal(clicked.cardArmed, null, 'a list click');
+  const [hover] = update(armed, {type: 'hover', line: ctx.layout.listTop + row, col: 5}, ctx);
+  assert.ok(hover.cardArmed, 'the mouse moving keeps it');
+  // [confirm?] shows only on the armed move: the card on another move shows [x]
+  const other: PanelState = {...onLane('cache-bundle'), cardArmed: armed.cardArmed};
+  const line3 = (ctxFor(other).card.lines[2] ?? []).map((x) => x.text).join("");
+  assert.doesNotMatch(line3, /\[confirm\?\]/, 'another move');
+  const same: PanelState = {...INITIAL, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 7}), cardArmed: armed.cardArmed};
+  assert.match((ctxFor(same).card.lines[2] ?? []).map((x) => x.text).join(""), /\[confirm\?\]/, 'the armed move');
 });
 
 test('heights: the full card at 22 rows or more, one line from 10, none under 10; m hides it', () => {
