@@ -596,7 +596,8 @@ lane_repos() {
     [ "$new" -eq 1 ] || return 0
     in_temp "$mf" || [ -z "${HERDR_GRAPH_TEST_RUN:-}" ] || return 0
     [ "$t" -gt 0 ] || t="$now"
-    mkdir -p "${mf%/*}" 2>/dev/null && printf '%s\n%s' "$t" "$keep" >"$mf.$$" 2>/dev/null && mv -f "$mf.$$" "$mf" 2>/dev/null
+    # a cache: it never makes the state folder
+    [ -d "${mf%/*}" ] && printf '%s\n%s' "$t" "$keep" >"$mf.$$" 2>/dev/null && mv -f "$mf.$$" "$mf" 2>/dev/null
     rm -f "$mf.$$" 2>/dev/null
     return 0
 }
