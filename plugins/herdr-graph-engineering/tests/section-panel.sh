@@ -117,6 +117,13 @@ out="$(P_TAB=w1:t1 pg panel-action toggle)"
 check "toggle with a stale panel shell opens the panel" "PANEL OPEN" "$out"
 check "toggle replaces the stale shell in place: one panel, split from it" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
 check "toggle closes the stale shell" '["w1:p2"]' "$(jq -c .panes_closed "$P_TMP/state.json")"
+# next --kind takes the toggle path: the stale shell becomes the panel, never a second one beside it
+pst "{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
+out="$(P_TAB=w1:t1 pg panel-action next --kind failed)"
+check "next --kind with a stale panel shell says what it asked" "JUMP failed w1:t1" "$out"
+check "next --kind replaces the stale shell in place: one panel, split from it" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+check "next --kind closes the stale shell" '["w1:p2"]' "$(jq -c .panes_closed "$P_TMP/state.json")"
+check "next --kind focuses the new panel" '["w9:p9"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
 # the orchestrator came back without its name (Herdr 0.9.5): restore still replaces the stale shell
 pst "{\"agents\":{\"g\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
 pg panel-action restore >/dev/null
