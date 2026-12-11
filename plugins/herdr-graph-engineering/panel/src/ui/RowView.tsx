@@ -35,10 +35,12 @@ interface Props {
   readonly closed?: ClosedMarks | undefined;
   /** A selected note whose [delete] was clicked: its button reads [confirm deletion?], in red. */
   readonly noteArmed?: boolean;
+  /** A lane head's Look part (model/look-cells.ts laneLook): the spinner and the done count. */
+  readonly look?: string | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed, noteArmed = false}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed, noteArmed = false, look}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
@@ -48,7 +50,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
       : row.lane.section === 'ingestion' && row.lane.ingest
       ? <IngestRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
-      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
+      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} look={look} />;
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;

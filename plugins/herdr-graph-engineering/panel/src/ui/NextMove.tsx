@@ -4,7 +4,7 @@
 import {memo} from 'react';
 import {Box, Text} from 'ink';
 import type {CardLine, CardTone} from '../model/next-move-cells.js';
-import {theme} from './theme.js';
+import {color, theme} from './theme.js';
 
 // move and text take the segment's colour (the move's section colour, the amber NEEDS YOU text);
 // start is the filled green of StartButton, confirm the filled red of an armed button
@@ -22,7 +22,7 @@ function Card({lines}: {readonly lines: readonly CardLine[]}) {
             const fill = FILL[s.tone];
             // a failed [start] (its ✗ mark) fills red, as StartButton does
             const bg = s.tone === 'start' && s.text.endsWith('✗]') ? theme.red : fill;
-            return <Text key={j} color={fill ? TONE[s.tone] : s.color ? theme[s.color] : TONE[s.tone]} backgroundColor={bg} bold={s.bold || fill !== undefined}>{s.text}</Text>;
+            return <Text key={j} color={fill ? TONE[s.tone] : s.color ? color(s.color) : TONE[s.tone]} backgroundColor={bg} bold={s.bold || fill !== undefined}>{s.text}</Text>;
           })}
         </Text>
       ))}

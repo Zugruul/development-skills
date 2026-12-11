@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# section-networking.sh -- sourced by run-tests.sh; do not run standalone.
+# The monitor-networking preset: the schema check and the list (with its alias), the render per OS,
+# the gateway found at render time (ip, route, Get-NetRoute fixtures; no default route is refused),
+# ipv6=auto from the IPv6 default route, one ping feeder a target (each: over a names option), the
+# DNS reads per resolver (requires: fallbacks), the parse of each read on fixtures, and the traffic
+# budget. Hermetic: HERDR_PRESET_TOOL_PATH names the only folder where tools are found, the stub
+# tools print fixture files, and no read is run against the network.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/monitors-extended/tests/run-tests.sh" >&2; exit 2; }
+echo "== presets: monitor-networking =="
+
+NM=monitor-networking
+NM_TMP="$(mktemp -d)"
+NM_REPO="$NM_TMP/repo"
+NM_FIX="$FIX/networking"
+git_repo "$NM_REPO"
+mkdir -p "$NM_TMP/home" "$NM_TMP/config" "$NM_TMP/none"
+
+# nm_tools DIR TOOL...: a folder of stub tools. ip prints the route fixtures named by NM_IP4 and
+# NM_IP6 (empty: no route); route the macOS fixture; powershell.exe the Get-NetRoute answers of
+# NM_PS4 and NM_PS6; ping the fixture NM_PING with the exit code NM_PING_RC; resolvectl and dig
+# their fixtures (NM_RESOLVECTL, NM_DIG) and exit codes.
+# shellcheck disable=SC2016  # the stubs expand their variables when they run
+nm_tools() {
+    local d="$1" t
+    shift
+    mkdir -p "$d"
+    for t in "$@"; do
+        case "$t" in
+            ip) printf '#!/bin/sh\ncase "$*" in *-6*) f="${NM_IP6-%s}" ;; *) f="${NM_IP4-%s}" ;; esac\n[ -z "$f" ] || cat "$f"\n' "$NM_FIX/ip-route6.txt" "$NM_FIX/ip-route4.txt" >"$d/ip" ;;
+            route) printf '#!/bin/sh\ncase "$*" in *inet6*) [ -z "${NM_ROUTE6-x}" ] || printf "    gateway: fe80::1%%%%en0\\n" ;; *) cat "${NM_ROUTE-%s}" ;; esac\n' "$NM_FIX/route-macos.txt" >"$d/route" ;;
+            powershell.exe) printf '#!/bin/sh\ncase "$*" in *::/0*) printf "%%s\\r\\n" "${NM_PS6-1}" ;; *0.0.0.0/0*) printf "%%s\\r\\n" "${NM_PS4-192.0.2.100}" ;; esac\n' >"$d/powershell.exe" ;;
+            ping) printf '#!/bin/sh\ncat "$NM_PING"\nexit "${NM_PING_RC:-0}"\n' >"$d/ping" ;;
+            resolvectl) printf '#!/bin/sh\ncat "${NM_RESOLVECTL-%s}"\nexit "${NM_RESOLVECTL_RC:-0}"\n' "$NM_FIX/resolvectl.txt" >"$d/resolvectl" ;;
+            dig) printf '#!/bin/sh\ncat "${NM_DIG-%s}"\nexit "${NM_DIG_RC:-0}"\n' "$NM_FIX/dig.txt" >"$d/dig" ;;
+        esac
+        chmod +x "$d/$t"
+    done
+}
+NM_ALL="$NM_TMP/all"
+nm_tools "$NM_ALL" ip route powershell.exe ping resolvectl dig
+NM_NODIG="$NM_TMP/nodig"
+nm_tools "$NM_NODIG" ip resolvectl
+NM_IPONLY="$NM_TMP/iponly"
+nm_tools "$NM_IPONLY" ip
+
+# nm TOOLPATH ARGS...: preset.sh with the tools of TOOLPATH only
+nm() {
+    local tp="$1"
+    shift
+    (cd "$NM_REPO" && env HOME="$NM_TMP/home" XDG_CONFIG_HOME="$NM_TMP/config" HERDR_PRESET_NOW=1796083200 \
+        HERDR_PRESET_TOOL_PATH="$tp" HERDR_PRESET_ROOT="$NM_TMP/none" PATH="$tp:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@")
+}
+nm_probes() { jq -r '.probes' <<<"$1" | yq -o=json -I=0 '.probes'; }
+nm_read() { nm_probes "$1" | jq -r --arg n "$2" '.[] | select(.name == $n) | .read'; }
+nm_names() { nm_probes "$1" | jq -c '[.[].name]'; }
+nm_feeder() { jq -c --arg s "$2" '.feeders[] | select(.stream == $s)' <<<"$1"; }
+nm_fstreams() { jq -c '[.feeders[].stream]' <<<"$1"; }
+# nm_run READ: the read (without cmd:) with the stub tools of NM_ALL first on PATH
+nm_run() { PATH="$NM_ALL:$PATH" bash -c "${1#cmd: }" 2>&1; }
+
+# --- test 1: the schema check, the list and the alias ---
+check "check: the plugin preset $NM passes the schema" "PRESET OK $NM" "$(nm "$NM_ALL" check "$PLUGIN/presets/$NM.yaml" 2>&1)"
+out="$(nm "$NM_ALL" list 2>&1)"
+check "list: names $NM from the plugin" "$NM	plugin	" "$out"
+check "list: shows the alias monitor-net" "(also: monitor-net)" "$(grep "^$NM	" <<<"$out")"
+check "render: the alias monitor-net renders the preset" '"monitor-networking"' "$(nm "$NM_ALL" render monitor-net --os linux 2>&1 | jq -c '.lane')"
+
+# --- test 2: the render per OS ---
+for os in linux wsl macos windows; do
+    j="$(nm "$NM_ALL" render "$NM" --os "$os" 2>&1)"
+    check_rc "render ($os): one JSON object" 0 "$(jq -e 'type == "object"' <<<"$j" >/dev/null 2>&1; echo $?)"
+    all="$(jq -r '[.inputs.targets, .probes, .idea, (.feeders | tostring), (.streams | tostring)] | join("\n")' <<<"$j")"
+    left="$(grep -oE '\{[a-z_]+\}' <<<"$all" | sort -u | tr '\n' ' ')"
+    check_eq "render ($os): no placeholder is left" "" "$left"
+    check "render ($os): the target reads no network (no ping in the lane targets)" "cat '/proc/net/dev'" "$(jq -r '.inputs.targets' <<<"$j")"
+    check_absent "render ($os): the target pings nothing" "ping" "$(jq -r '.inputs.targets' <<<"$j")"
+    check "render ($os): until defaults to 24 h from the start" "time 2026-12-02T00:00:00Z" "$(jq -r '.inputs.until' <<<"$j")"
+done
+jl="$(nm "$NM_ALL" render "$NM" --os linux)"
+jw="$(nm "$NM_ALL" render "$NM" --os wsl)"
+jm="$(nm "$NM_ALL" render "$NM" --os macos)"
+jx="$(nm "$NM_ALL" render "$NM" --os windows)"
+for p in "linux:$jl" "wsl:$jw"; do
+    os="${p%%:*}" j="${p#*:}"
+    check_eq "render ($os): a feeder for the gateway, each internet target and each IPv6 target" '["ping-gw","ping-t1","ping-t2","ping-t3","ping6-t1","ping6-t2"]' "$(nm_fstreams "$j")"
+    check "render ($os): the gateway probe reads the default route" "ip route show default" "$(nm_read "$j" gateway)"
+    check "render ($os): the system resolver is asked without its cache" "resolvectl query --cache=no github.com" "$(nm_read "$j" dns-system)"
+    check "render ($os): each resolver server is asked with dig" "dig +tries=1 +time=2 @1.1.1.1 github.com" "$(nm_read "$j" dns-1)"
+    check "render ($os): the second resolver server" "@8.8.8.8" "$(nm_read "$j" dns-2)"
+    check_absent "render ($os): no getent (it reads a cache)" "getent" "$(nm_probes "$j")"
+done
+check "render (linux): the gateway feeder pings the gateway found at render time" "ping -n -c 5 -i 0.5 -W 2 192.0.2.1" "$(nm_feeder "$jl" ping-gw | jq -r '.read')"
+check "render (linux): t1 pings the first internet target" "ping -n -c 5 -i 0.5 -W 2 1.1.1.1" "$(nm_feeder "$jl" ping-t1 | jq -r '.read')"
+check "render (linux): t3 pings the third internet target" "ping -n -c 5 -i 0.5 -W 2 9.9.9.9" "$(nm_feeder "$jl" ping-t3 | jq -r '.read')"
+check "render (linux): the IPv6 feeder pings with -6" "ping -6 -n -c 5 -i 0.5 -W 2 2606:4700:4700::1111" "$(nm_feeder "$jl" ping6-t1 | jq -r '.read')"
+check_eq "render (linux): a ping feeder runs every 30 s" "30" "$(nm_feeder "$jl" ping-t1 | jq -r '.every')"
+check_eq "render (linux): every is a number" "number" "$(nm_feeder "$jl" ping-t1 | jq -r '.every | type')"
+check_eq "render (linux): an IPv6 feeder runs every 60 s" "60" "$(nm_feeder "$jl" ping6-t1 | jq -r '.every')"
+check_eq "render (linux): a ping feeder pushes name=value lines" "lines" "$(nm_feeder "$jl" ping-t1 | jq -r '.as')"
+check "render (linux): the stream of t2 names its target" "8.8.8.8" "$(jq -c '.streams[] | select(.id == "ping-t2")' <<<"$jl")"
+check_eq "render (linux): the per-target streams are fed by their feeder" "feeder" "$(jq -r '.streams[] | select(.id == "ping-t1") | .mode' <<<"$jl")"
+check_eq "render (linux): the ping stream is the agent's (loss and RTT per target at each check)" "agent" "$(jq -r '.streams[] | select(.id == "ping") | .mode' <<<"$jl")"
+check "render (linux): every ping read needs the user's approval once" "ping -n -c 5 -i 0.5 -W 2 192.0.2.1" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
+check "render (linux): the resolvectl read needs the user's approval once" "resolvectl query --cache=no github.com" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
+check "render (linux): the checks name the gateway" "192.0.2.1" "$(jq -r '.idea' <<<"$jl")"
+for p in "macos:$jm" "windows:$jx"; do
+    os="${p%%:*}" j="${p#*:}"
+    check_eq "render ($os): no Linux ping feeder" "[]" "$(nm_fstreams "$j")"
+    check "render ($os): the platform reads say n/a" "n/a: " "$(nm_read "$j" platform)"
+    check_absent "render ($os): no resolvectl read" "resolvectl" "$(nm_probes "$j")"
+done
+# requires: fallbacks
+jn="$(nm "$NM_NODIG" render "$NM" --os linux)"
+check "render (no dig): a resolver server says n/a: dig is not installed" "n/a: dig is not installed" "$(nm_read "$jn" dns-1)"
+check "render (no dig): the system resolver still uses resolvectl" "resolvectl query --cache=no" "$(nm_read "$jn" dns-system)"
+check_absent "render (no dig): no dig read needs an approval" "dig " "$(jq -r '.approvals | join("\n")' <<<"$jn")"
+ji="$(nm "$NM_IPONLY" render "$NM" --os linux)"
+check "render (no resolvectl): the system resolver says n/a: resolvectl is not installed" "n/a: resolvectl is not installed" "$(nm_read "$ji" dns-system)"
+check "render (no ping): the ping feeders still render (ping is checked at run time by the feeder)" "ping-t1" "$(nm_fstreams "$ji")"
+jd="$(nm "$NM_ALL" render "$NM" --os linux --set dns_system=false --set dns_servers=)"
+check_eq "render (dns_system=false, no servers): no DNS probe" "[]" "$(nm_names "$jd" | jq -c '[.[] | select(startswith("dns"))]')"
+j1="$(nm "$NM_ALL" render "$NM" --os linux --set internet=1.0.0.1 --set ipv6=false)"
+check_eq "render (internet=one host): one internet feeder" '["ping-gw","ping-t1"]' "$(nm_fstreams "$j1")"
+check_eq "render (internet=one host): the streams follow the feeders" '["ping-gw","ping-t1"]' "$(jq -c '[.streams[].id | select(startswith("ping-") or startswith("ping6-"))]' <<<"$j1")"
+jh="$(nm "$NM_ALL" render "$NM" --os linux --set isp_hop=198.51.100.1 --set ipv6=false)"
+check "render (isp_hop set): a feeder pings the ISP hop" "ping -n -c 5 -i 0.5 -W 2 198.51.100.1" "$(nm_feeder "$jh" ping-isp | jq -r '.read')"
+check_eq "render (isp_hop empty, the default): no ISP hop feeder" "" "$(nm_feeder "$jl" ping-isp)"
+
+# --- test 3: the gateway found at render time ---
+check "gateway=auto (macos): from route -n get default" "192.0.2.254" "$(jq -r '.idea' <<<"$jm")"
+check "gateway=auto (windows): from Get-NetRoute" "192.0.2.100" "$(jq -r '.idea' <<<"$jx")"
+out="$(NM_IP4="" nm "$NM_ALL" render "$NM" --os linux 2>&1)"; rc=$?
+check_rc "gateway=auto, no IPv4 default route: refused" 2 "$rc"
+check "gateway=auto, no IPv4 default route: says why and what to set" "REFUSED gateway=auto: no IPv4 default route" "$out"
+check "gateway=auto, no IPv4 default route: names the option to set" "gateway=ADDRESS" "$out"
+out="$(NM_IP4="" nm "$NM_ALL" render "$NM" --os linux --set gateway=192.0.2.9 2>&1)"
+check "gateway set: used as it is, with no default route" "ping -n -c 5 -i 0.5 -W 2 192.0.2.9" "$(nm_feeder "$out" ping-gw | jq -r '.read')"
+out="$(nm "$NM_TMP/none" render "$NM" --os linux 2>&1)"; rc=$?
+check_rc "gateway=auto, no ip tool: refused" 2 "$rc"
+check "gateway=auto, no ip tool: says the tool is missing" "ip is not installed" "$out"
+out="$(NM_ROUTE=/dev/null nm "$NM_ALL" render "$NM" --os macos 2>&1)"; rc=$?
+check_rc "gateway=auto (macos), no default route: refused" 2 "$rc"
+out="$(NM_PS4="" nm "$NM_ALL" render "$NM" --os windows 2>&1)"; rc=$?
+check_rc "gateway=auto (windows), no default route: refused" 2 "$rc"
+out="$(nm "$NM_ALL" render "$NM" --os linux --set 'gateway=192.0.2.1,192.0.2.2' 2>&1)"; rc=$?
+check_rc "gateway: one address only" 2 "$rc"
+check "gateway: one address only, says the limit" "at most 1" "$out"
+
+# --- test 4: ipv6=auto ---
+out="$(NM_IP6="" nm "$NM_ALL" render "$NM" --os linux 2>&1)"
+check_eq "ipv6=auto, no IPv6 default route: no IPv6 feeder" '["ping-gw","ping-t1","ping-t2","ping-t3"]' "$(nm_fstreams "$out")"
+check_eq "ipv6=auto, no IPv6 default route: no ping6 stream" "" "$(jq -r '.streams[].id | select(startswith("ping6"))' <<<"$out")"
+out="$(NM_IP6="" nm "$NM_ALL" render "$NM" --os linux --set ipv6=true 2>&1)"
+check "ipv6=true: IPv6 feeders with no IPv6 default route" "ping6-t1" "$(nm_fstreams "$out")"
+check_eq "ipv6=false: no IPv6 feeder with an IPv6 default route" '["ping-gw","ping-t1","ping-t2","ping-t3"]' "$(nm_fstreams "$(nm "$NM_ALL" render "$NM" --os linux --set ipv6=false)")"
+check "ipv6=auto (macos): from route -n get -inet6 default" "IPv6 at render time: ipv6=true" "$(jq -r '.idea' <<<"$jm")"
+out="$(NM_ROUTE6="" nm "$NM_ALL" render "$NM" --os macos 2>&1)"
+check "ipv6=auto (macos), no IPv6 route: off" "IPv6 at render time: ipv6=false" "$(jq -r '.idea' <<<"$out")"
+out="$(NM_PS6=0 nm "$NM_ALL" render "$NM" --os windows 2>&1)"
+check "ipv6=auto (windows), no ::/0 route: off" "IPv6 at render time: ipv6=false" "$(jq -r '.idea' <<<"$out")"
+check "ipv6=auto (windows), a ::/0 route: on" "IPv6 at render time: ipv6=true" "$(jq -r '.idea' <<<"$jx")"
+out="$(nm "$NM_ALL" render "$NM" --os linux --set ipv6=maybe 2>&1)"; rc=$?
+check_rc "ipv6: true, false or auto" 2 "$rc"
+
+# --- the reads on fixtures (no network) ---
+rd="$(nm_feeder "$jl" ping-gw | jq -r '.read')"
+check_eq "ping parse: 0% loss with RTT" "loss=0 min=1.620 avg=2.100 max=3.010" "$(NM_PING="$NM_FIX/ping-linux-0.txt" nm_run "$rd")"
+check_eq "ping parse: 20% loss with RTT" "loss=20 min=17.600 avg=91.800 max=345.800" "$(NM_PING="$NM_FIX/ping-linux-20.txt" nm_run "$rd")"
+check_eq "ping parse: 100% loss (ping exits 1) is loss=100, not an error" "loss=100" "$(NM_PING="$NM_FIX/ping-linux-100.txt" NM_PING_RC=1 nm_run "$rd")"
+check_eq "ping parse: unreachable with errors is loss=100" "loss=100" "$(NM_PING="$NM_FIX/ping-linux-unreachable.txt" NM_PING_RC=1 nm_run "$rd")"
+check_eq "ping parse: no summary gives n/a" "n/a: ping gave no summary line" "$(NM_PING=/dev/null NM_PING_RC=2 nm_run "$rd")"
+check_eq "ping6 parse: the same form" "loss=0 min=18.100 avg=19.200 max=21.000" "$(NM_PING="$NM_FIX/ping6-linux-0.txt" nm_run "$(nm_feeder "$jl" ping6-t1 | jq -r '.read')")"
+check_eq "dns parse: resolvectl gives the query time in ms" "23.4" "$(nm_run "$(nm_read "$jl" dns-system)")"
+check_eq "dns parse: a failed resolvectl query is fail" "fail: no answer" "$(NM_RESOLVECTL="$NM_FIX/resolvectl-fail.txt" NM_RESOLVECTL_RC=1 nm_run "$(nm_read "$jl" dns-system)")"
+check_eq "dns parse: dig gives the query time in ms" "18" "$(nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig timeout is fail" "fail: no answer" "$(NM_DIG="$NM_FIX/dig-timeout.txt" NM_DIG_RC=9 nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig SERVFAIL answer is fail, not its query time" "fail: SERVFAIL" "$(NM_DIG="$NM_FIX/dig-servfail.txt" nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig NXDOMAIN answer is fail, not its query time" "fail: NXDOMAIN" "$(NM_DIG="$NM_FIX/dig-nxdomain.txt" nm_run "$(nm_read "$jl" dns-1)")"
+check_eq "dns parse: a dig NOERROR answer with no record is fail" "fail: no answer" "$(NM_DIG="$NM_FIX/dig-nodata.txt" nm_run "$(nm_read "$jl" dns-1)")"
+pr="$(nm_probes "$jl" | jq -c '.[] | select(.name == "dns-system")')"
+check "dns: the query time is tested against dns_ms" '"test":"< 500"' "$pr"
+check "dns: the ms value is parsed" '"parse":"regex:^([0-9.]+)' "$pr"
+
+# --- the traffic budget: no speed test, no load test, no flood; under 1 packet/s ---
+reads="$(jq -r '[.feeders[].read, (.probes | tostring)] | join("\n")' <<<"$jl")"
+for w in ' -f ' speedtest iperf curl wget ' -s 1472' ' -l '; do
+    check_absent "budget: no read holds $w" "$w" "$reads"
+done
+pps="$(jq -r '[.feeders[] | select(.read | test("ping ")) | (.read | capture("-c (?<c>[0-9]+)").c | tonumber) / .every] | add' <<<"$jl")"
+check "budget: the defaults with IPv6 send under 1 packet/s (got $pps)" "under" "$(awk -v p="$pps" 'BEGIN {if (p < 1) print "under"; else print "over"}')"
+check_absent "budget: no ping interval under 0.2 s" "-i 0.1" "$reads"
+out="$(nm "$NM_ALL" render "$NM" --os linux --set sample_every=10 2>&1)"; rc=$?
+check_rc "budget: sample_every under 20 refused" 2 "$rc"
+check "budget: sample_every under 20 says the bar" "at least 20" "$out"
+out="$(nm "$NM_ALL" render "$NM" --os linux --set pings=11 2>&1)"; rc=$?
+check_rc "budget: pings over 10 refused" 2 "$rc"
+check "budget: pings over 10 says the bar" "at most 10" "$out"
+out="$(nm "$NM_ALL" render "$NM" --os linux --set internet=1.0.0.1,1.1.1.1,8.8.4.4,8.8.8.8,9.9.9.9,149.112.112.112,208.67.222.222,208.67.220.220,4.2.2.1 2>&1)"; rc=$?
+check_rc "budget: more than 8 internet targets refused" 2 "$rc"
+
+# --- the checks and findings text (the agent rules) ---
+idea="$(jq -r '.idea' <<<"$jl")"
+for c in local wan isp-path one-provider isp-hop-only dns v4-only v6-only; do
+    check "checks: the class $c is in the agent rules" "\`$c\`" "$idea"
+done
+for w in "coverage gap" "baseline step" "one finding per episode" "Episode start" "Episode end" "feeder.sh check"; do
+    check "checks: $w" "$w" "$idea"
+done
+check "findings: the episode finding format names its fields in order" "id and class; time" "$idea"
+check "checks: a ping that exits 2 (no route) is loss, not a coverage gap" "last error is exit 2 from ping, count each missed sample as loss=100" "$idea"
+check_absent "checks: a feeder pushes no n/a line (a line stream drops it)" "or n/a: why" "$idea"
+check "checks: a changed gateway stops local episodes from ping-gw" "do not class an episode \`local\` from them" "$idea"
+check "checks: a changed gateway asks for a new render" "the gateway changed from 192.0.2.1" "$idea"
+check "checks: the coverage-gap bar of a ping stream is 3 x sample_every" "3 x 30 s for ping-gw, ping-isp and each ping-tN" "$idea"
+check "checks: the coverage-gap bar of an IPv6 stream is 3 x sample6_every" "3 x 120 s for each ping6-tN" "$(jq -r '.idea' <<<"$(nm "$NM_ALL" render "$NM" --os linux --set sample6_every=120)")"
+
+# --- the generic preset.sh features this preset uses (find, min, max, each, every from an option) ---
+mkdir -p "$NM_REPO/.herdr-graph/monitor-presets"
+bad="$NM_REPO/.herdr-graph/monitor-presets/bad.yaml"
+cat >"$bad" <<'EOF'
+name: bad
+summary: x
+lane: bad
+options:
+  - {key: g, default: auto, type: names, find: nowhere}
+  - {key: f, default: "true", type: bool}
+  - {key: s, default: "5", type: int, min: "x"}
+targets: ["cmd: date"]
+probes:
+  - {name: p, read: "cmd: date {name}", each: f}
+streams:
+  - {id: "s{n}", kind: line, title: x, each: f}
+feeders:
+  - {stream: "s{n}", read: "cmd: date", every: "{f}", each: f}
+EOF
+out="$(nm "$NM_ALL" check "$bad" 2>&1)"
+check "schema: find is gateway or route6" "find is gateway or route6" "$out"
+check "schema: min and max are whole numbers" "min and max are whole numbers" "$out"
+check "schema: each on a probe names a path-list or names option" "probes: p: each names no path-list or names option" "$out"
+check "schema: each on a stream names a names option" "streams: s{n}: each names no names option" "$out"
+check "schema: each on a feeder names a names option" "each names no names option" "$out"
+check "schema: every from an option names an int option" "every is a number of seconds, 5 to 3600, or {KEY} of an int option" "$out"
+
+rm -rf "${NM_TMP:?}"

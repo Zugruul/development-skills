@@ -232,6 +232,7 @@ Ready-made monitor lanes for the `monitor` pattern of herdr-graph-engineering. A
 | `plugin-perf` | CPU, memory, process counts, load and disk growth of the processes you name |
 | `monitor-system-metrics` | host CPU, memory, disk per mount, load and temperatures on Linux, macOS, WSL (with its Windows host) and Windows; n/a where a platform has no such metric |
 | `monitor-system-logs` | system log errors and critical events on Linux (journald or syslog), macOS (the unified log), WSL and Windows (the Windows Event Log), with any filter and an investigate window for a problem; n/a where a log cannot be read |
+| `monitor-networking` (alias `monitor-net`) | packet loss and RTT on Linux and WSL: background pings every 30 s to the gateway and to internet hosts on different networks (IPv4, and IPv6 when an IPv6 default route exists), the DNS query time of each resolver; loss grouped into episodes, each with a class (local, WAN, ISP path, one provider, DNS, IPv4-only or IPv6-only) and one finding with every fact you need to act. No speed test, under 1 packet/s |
 
 Add your own preset in `.herdr-graph/monitor-presets/` of a repository, or in `~/.config/herdr-graph/monitor-presets/`. See [monitors-extended](../plugins/monitors-extended/README.md).
 

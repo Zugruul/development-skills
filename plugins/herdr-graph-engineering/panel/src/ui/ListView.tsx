@@ -1,5 +1,7 @@
 import {Box} from 'ink';
 import {memo} from 'react';
+import {laneLook} from '../model/look-cells.js';
+import {rowLaneKey} from '../model/row-model.js';
 import {laneSignature} from '../model/derive.js';
 import type {ClosedMarks, Row} from '../model/rows.js';
 import type {PlacedButton} from '../model/approval-cells.js';
@@ -24,11 +26,16 @@ interface Props {
   readonly closed?: ClosedMarks;
   /** The note row whose [delete] was clicked: it shows [confirm deletion?]. */
   readonly noteArmed?: string | null;
+  /** The Look as drawn (model/look-cells.ts lookKey): a change draws the lane rows again (spinner, pie). */
+  readonly drawKey?: unknown;
 }
 
 /** The visible window of rows only: cost follows the pane height, not the lane count. */
 export const ListView = memo(function ListView({rows, scroll, height, cursor, width, marks, seen, starts, choices, hoverId = null, closed, noteArmed = null}: Props) {
   const window = rows.slice(scroll, scroll + height);
+  // the selected lane (the cursor on its head or on one of its rows): the spinner turns on its head only
+  const sel = rows[cursor];
+  const selectedKey = sel ? rowLaneKey(sel) : null;
   return (
     <Box flexDirection="column" height={height} overflow="hidden">
       {window.map((row, i) => (
@@ -37,7 +44,7 @@ export const ListView = memo(function ListView({rows, scroll, height, cursor, wi
         <Box key={row.id} height={1} flexShrink={0} overflow="hidden">
           <RowView row={row} selected={scroll + i === cursor} width={width} mark={marks?.get(row.id)} start={starts?.get(row.id)} choices={choices?.get(row.id)} hovered={row.id === hoverId}
             closed={row.kind === 'more' || row.kind === 'closedbar' ? closed : undefined} noteArmed={row.id === noteArmed}
-            changed={row.kind === 'lane' && seen ? seen.get(row.key) !== laneSignature(row.lane) : false} />
+            changed={row.kind === 'lane' && seen ? seen.get(row.key) !== laneSignature(row.lane) : false} look={row.kind === 'lane' ? laneLook(row.lane, row.key === selectedKey) : undefined} />
         </Box>
       ))}
     </Box>

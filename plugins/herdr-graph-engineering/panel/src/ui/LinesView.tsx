@@ -25,7 +25,7 @@ export function linkUrl(open: string): string {
 
 /** One segment; a link (`open`) is underlined, an OSC 8 hyperlink, and bold + inverse under the pointer. */
 export function SegText({s, hoverOpen = null}: {readonly s: Line[number]; readonly hoverOpen?: string | null}) {
-  if (!s.open) return <Text color={color(s.color)} bold={s.bold} inverse={s.inverse}>{s.text}</Text>;
+  if (!s.open) return s.bg ? <Text color={color(s.color)} backgroundColor={color(s.bg)} bold={s.bold} inverse={s.inverse}>{s.text}</Text> : <Text color={color(s.color)} bold={s.bold} inverse={s.inverse}>{s.text}</Text>;
   const hovered = s.open === hoverOpen;
   return <Text color={color(s.color)} bold={s.bold || hovered} inverse={s.inverse || hovered} underline>{osc8(linkUrl(s.open), s.text)}</Text>;
 }

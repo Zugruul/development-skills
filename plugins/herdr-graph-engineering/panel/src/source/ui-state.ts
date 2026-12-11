@@ -2,7 +2,8 @@
 // (auto, tall or wide), kept across panel restarts in
 // ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json as
 // {"graph_view": "map", "map_layout": "auto"}, with the top tab (screen) and the collapsed standup
-// days and repositories (standup_collapsed, at most 100 fold ids). Read once at start with the bounded reader;
+// days and repositories (standup_collapsed, at most 100 fold ids), and the Look (look: a drawing style per
+// chart kind, model/look.ts). Read once at start with the bounded reader;
 // written only when the user changes one (t or a click), atomically (a temporary file in the
 // same folder, then a rename), never on a poll. A write keeps the other key of the file.
 // A missing, broken or unknown value means "map" and "auto": the file is never needed to draw.
@@ -11,6 +12,7 @@ import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} 
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {readBoundedSync} from './bounded-read.js';
+import {parseLook, type Look} from '../model/look.js';
 
 export type SavedView = 'map' | 'time';
 /** The map's layout: auto picks tall or wide by the detail's width; tall and wide force one. */
@@ -80,18 +82,25 @@ export function readNeedsOpen(path: string): boolean {
   return readState(path)['needs_open'] === true;
 }
 
-/** Writes the keys atomically, with the saved screen, standup folds and NEEDS YOU fold kept; throws on a failure (the caller says so once in the footer). */
-function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: 'control' | 'standup'; standup_collapsed?: readonly string[]; needs_open?: boolean}): void {
+/** The saved Look (model/look.ts): each kind's known style, else today for that kind; today's look when the file is missing, too big or broken. */
+export function readLook(path: string): Look {
+  return parseLook(readState(path)['look']);
+}
+
+/** Writes the keys atomically, with the saved screen, standup folds, look and NEEDS YOU fold kept; throws on a failure (the caller says so once in the footer). */
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: 'control' | 'standup'; standup_collapsed?: readonly string[]; look?: Look; needs_open?: boolean}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
   // the screen key only once it was chosen (the file of an older panel stays as it was)
   const screen = state.screen ?? (readState(path)['screen'] === 'standup' || readState(path)['screen'] === 'control' ? readScreen(path) : undefined);
   // the standup folds only once one was made; every other write keeps them
   const folds = state.standup_collapsed ?? (Array.isArray(readState(path)['standup_collapsed']) ? [...readStandupFolds(path)] : undefined);
-  // the NEEDS YOU fold only once it was changed; every other write keeps it
+  // the look and the NEEDS YOU fold only once each was set; every other write keeps them
+  const look = state.look ?? (readState(path)['look'] !== undefined ? readLook(path) : undefined);
   const needsOpen = state.needs_open ?? (typeof readState(path)['needs_open'] === 'boolean' ? readNeedsOpen(path) : undefined);
   const full = {graph_view: state.graph_view, map_layout: state.map_layout, ...(screen ? {screen} : {}), ...(needsOpen !== undefined ? {needs_open: needsOpen} : {}),
-    ...(folds ? {standup_collapsed: folds.filter((x) => x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS)} : {})};
+    ...(folds ? {standup_collapsed: folds.filter((x) => x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS)} : {}),
+    ...(look ? {look} : {})};
   try {
     writeFileSync(tmp, `${JSON.stringify(full)}\n`, {mode: 0o600});
     renameSync(tmp, path);
@@ -124,4 +133,9 @@ export function writeNeedsOpen(path: string, open: boolean): void {
 /** Writes the collapsed standup days and repositories and keeps the view, the map layout and the screen. */
 export function writeStandupFolds(path: string, collapsed: readonly string[]): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), standup_collapsed: collapsed});
+}
+
+/** Writes the Look (the Look popup, on each change) and keeps the view, the map layout, the screen and the standup folds. */
+export function writeLook(path: string, look: Look): void {
+  writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), look});
 }
