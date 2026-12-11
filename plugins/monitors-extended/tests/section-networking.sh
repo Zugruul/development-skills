@@ -355,7 +355,7 @@ check "neighbours (wsl): one powershell.exe call reads the interface and the net
 check_eq "neighbours parse (netsh): the own channel, the same, the overlapping, the strongest; the own BSSID is left out" "channel=36 same=1 overlap=1 others=5 strongest=91% channel 36" "$(nm_runw "$rd")"
 check "neighbours parse (netsh): disconnected gives n/a" "n/a: no connected Wi-Fi interface" "$(NM_NETSH="$NM_FIX/netsh-interfaces-disconnected.txt" nm_runw "$rd")"
 NM_N24="$NM_TMP/n24.txt"
-sed -e 's/Channel                : 36/Channel                : 3/' "$NM_FIX/netsh-interfaces.txt" >"$NM_N24"
+sed -e 's/Channel                : 36/Channel                : 3/' -e 's/Band                   : 5 GHz/Band                   : 2.4 GHz/' "$NM_FIX/netsh-interfaces.txt" >"$NM_N24"
 check_eq "neighbours parse (netsh): 2.4 GHz channels within 4 overlap" "channel=3 same=0 overlap=1 others=5 strongest=91% channel 36" "$(NM_NETSH="$NM_N24" nm_runw "$rd")"
 check_eq "neighbours parse (nmcli): the same form" "channel=36 same=1 overlap=1 others=4 strongest=91% channel 36" "$(nm_run "$(nm_read "$jl" wifi-neighbours)")"
 # finding 3: neighbours are counted within one band (6 GHz channels 1-233 share numbers with 2.4 and 5 GHz)

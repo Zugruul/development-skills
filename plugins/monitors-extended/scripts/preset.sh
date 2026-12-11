@@ -52,7 +52,8 @@
 # holds globs found at render time; the readable files fill {files}, single-quoted, and with none
 # the probe renders as "n/a: no file matches ...". approve: true adds the probe's read to approvals.
 # A feeder takes requires: (dropped when a tool is not installed: its stream stays with the agent),
-# absent: (dropped when one of its tools is installed: a fallback reader)
+# absent: (dropped when one of its tools is installed: a fallback reader), files: (globs found at
+# render time fill {files}; with no readable file the feeder is dropped, as it would fail at each read)
 # and approve: true (its read joins approvals), as a probe does.
 # when: may be a list, and may name any option (a bool holds when true, another when not empty).
 # absent: lists tools; the probe is kept only when none of them is installed (a fallback reader).
@@ -200,6 +201,8 @@ check_json() {
           ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
           ((.feeders // [])[]? | select(.requires != null and ([.requires] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): requires lists tool names"),
           ((.feeders // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "feeders: \(.stream): absent lists tool names"),
+          ((.feeders // [])[]? | select(.files != null and ((.files | type) != "string" or ((.read // "") | contains("{files}") | not))) | "feeders: \(.stream): files is a string of globs, and the read holds {files}"),
+          ((.feeders // [])[]? | select(.files != null and (.files | type) == "string" and (.files | contains("\u0027") or test("[\"\\\\]"))) | "feeders: \(.stream): files holds no quote or backslash"),
           ((.feeders // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "feeders: \(.stream): approve is true or false"),
           ((.approvals // [])[]? | select((type == "string") or (type == "object" and .cmd != null) | not) | "approvals: a command, or an object with cmd")
         ] | .[]' <<<"$1"
@@ -484,6 +487,23 @@ render)
     [ -z "$(unsafe "$reg")" ] || reg=""
     der="$(jq -c --arg v "$views" --arg r "$reg" '. + {panel_views: $v, panel_registry: $r}' <<<"$der")"
 
+    # files_of GLOBS: the readable files (at most 40) the globs match under the root, single-quoted
+    # and joined by spaces; a file with an unsafe name, a quote or a backslash is left out
+    files_of() {
+        local n=0 out="" pat f
+        local -a pats
+        read -r -a pats <<<"$1"
+        for pat in "${pats[@]}"; do
+            while IFS= read -r f; do
+                if ! { [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1; }; then continue; fi
+                [ -z "$(unsafe "$f")" ] || continue
+                case "$f" in *'"'* | *\\*) continue ;; esac
+                [ "$n" -lt 40 ] || break
+                out="${out:+$out }'$f'" n=$((n + 1))
+            done < <(compgen -G "$root$pat" 2>/dev/null)
+        done
+        printf '%s' "$out"
+    }
     # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
     na_read() { jq -rn --arg w "$1" '"cmd: awk '\''BEGIN {print \"n/a: \($w)\"}'\''"'; }
     pre="{}"
@@ -495,17 +515,7 @@ render)
         for t in $pres; do has_tool "$t" || { pre="$(jq -c --arg i "$i" '.[$i] = {drop: true}' <<<"$pre")"; continue 2; }; done
         for t in $reqs; do has_tool "$t" || { na="$t is not installed (install it, then start the monitor again)"; break; }; done
         if [ -z "$na" ] && [ -n "$globs" ]; then
-            n=0
-            read -r -a pats <<<"$globs"
-            for pat in "${pats[@]}"; do
-                while IFS= read -r f; do
-                    if ! { [ -f "$f" ] && [ -r "$f" ] && head -c 1 "$f" >/dev/null 2>&1; }; then continue; fi
-                    [ -z "$(unsafe "$f")" ] || continue
-                    case "$f" in *'"'* | *\\*) continue ;; esac
-                    [ "$n" -lt 40 ] || break
-                    list="${list:+$list }'$f'" n=$((n + 1))
-                done < <(compgen -G "$root$pat" 2>/dev/null)
-            done
+            list="$(files_of "$globs")"
             [ -n "$list" ] || na="no file matches $globs (the files are missing, or this user cannot read them)"
         fi
         if [ -n "$na" ]; then
@@ -514,13 +524,20 @@ render)
             pre="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = {files: $l}' <<<"$pre")"
         fi
     done < <(jq -r '.probes | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), (.value.files // ""), ([.value.absent // empty] | flatten | join(" ")), ([.value.present // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
-    # feeders with requires: and absent: the index of each one whose tool is not installed, or whose
-    # absent: tool is (a fallback reader, as for a probe)
+    # feeders with requires:, absent: and files: the index of each one whose tool is not installed, whose
+    # absent: tool is (a fallback reader, as for a probe), or whose files: globs match no readable file
+    # (the feeder would fail at each read); the files found fill {files} of the others
     fdrop="[]"
-    while IFS=$'\037' read -r i reqs abs; do
+    ffiles="{}"
+    while IFS=$'\037' read -r i reqs abs globs; do
         for t in $abs; do has_tool "$t" && { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue 2; }; done
-        for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; break; }; done
-    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), ([.value.absent // empty] | flatten | join(" "))] | join("\u001f")' <<<"$j")
+        for t in $reqs; do has_tool "$t" || { fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue 2; }; done
+        if [ -n "$globs" ]; then
+            list="$(files_of "$globs")"
+            if [ -z "$list" ]; then fdrop="$(jq -c --arg i "$i" '. + [$i]' <<<"$fdrop")"; continue; fi
+            ffiles="$(jq -c --arg i "$i" --arg l "$list" '.[$i] = $l' <<<"$ffiles")"
+        fi
+    done < <(jq -r '(.feeders // []) | to_entries[] | [(.key | tostring), ([.value.requires // empty] | flatten | join(" ")), ([.value.absent // empty] | flatten | join(" ")), (.value.files // "")] | join("\u001f")' <<<"$j")
 
     ps_scope="-u $me"
     [ "$(jq -r '.all_users // "false"' <<<"$vals")" = true ] && ps_scope="-e"
@@ -529,7 +546,7 @@ render)
     rpath="$path"
     [ "$src" != plugin ] || rpath="plugin:monitors-extended/presets/${path##*/}"
     out="$(jq -c --argjson v "$vals" --argjson paths "$paths" --arg os "$os" --arg lane "$lane" \
-        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" --argjson fdrop "$fdrop" '
+        --arg user "$me" --arg gcd "$gcd" --arg repo "$primary" --arg ps "$ps_scope" --arg src "$src" --arg path "$rpath" --argjson pre "$pre" --argjson der "$der" --argjson fdrop "$fdrop" --argjson ffiles "$ffiles" '
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
@@ -565,8 +582,11 @@ render)
       # kind, title and unit of the stream fill what the feeder leaves out
       # requires: a feeder whose tool is not installed is dropped (its stream stays with the agent);
       # approve: true adds the feeder read to approvals
-      | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not) | .value
-          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .absent, .approve)
+      # files: the files found at render time fill {files} (a feeder with none is dropped above)
+      | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not)
+          | (.key | tostring) as $k | .value
+          | (if .files then (.read |= fill({files: $ffiles[$k]})) else . end)
+          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .absent, .approve, .files)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
           # every: {KEY} of an int option becomes its number
           | (if (.every | type) == "string" then .every |= tonumber else . end)

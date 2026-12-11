@@ -88,7 +88,7 @@ probes:
     requires: [nmcli]
     approve: true
     read: |-
-      cmd: nmcli --terse --escape no --fields IN-USE,CHAN,RATE,SIGNAL,BSSID dev wifi list --rescan no | awk -F: '$1 == "*" {r = $3; sub(/ .*/, "", r); b = $5; for (i = 6; i <= NF; i++) b = b ":" $i; print "state=connected signal=" $4 " channel=" $2 " rate=" r " bssid=" b; c = 1; exit} END {if (c == 0) print "state=disconnected"}' | head -n 4 | cut -c1-300
+      cmd: nmcli --terse --escape no --fields IN-USE,CHAN,FREQ,RATE,SIGNAL,BSSID dev wifi list --rescan no | awk -F: '$1 == "*" {r = $4; sub(/ .*/, "", r); b = $6; for (i = 7; i <= NF; i++) b = b ":" $i; print "state=connected signal=" $5 " channel=" $2 " rate=" r " bssid=" b; c = 1; exit} END {if (c == 0) print "state=disconnected"}' | head -n 4 | cut -c1-300
     stage: wifi
   - name: wifi-neighbours
     os: linux
@@ -98,7 +98,7 @@ probes:
     approve: true
     every: 900
     read: |-
-      cmd: nmcli --terse --escape no --fields IN-USE,CHAN,RATE,SIGNAL,BSSID dev wifi list --rescan no | awk -F: 'function ov(a, b) {if (a <= 14) {if (b <= 14) return (a - b <= 4) * (b - a <= 4); return 0} if (b <= 14) return 0; return int((a - 36) / 16) == int((b - 36) / 16)} $1 == "*" {if (oc == "") oc = $2; next} NF >= 4 {m++; c[m] = $2; s[m] = $4} END {if (oc == "") {print "n/a: no connected Wi-Fi network (nmcli shows none in use)"; exit} for (j = 1; j <= m; j++) {tot++; if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0)) over++; if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (best > 0) o = o " strongest=" best "% channel " bc; print o}' | head -n 2 | cut -c1-300
+      cmd: nmcli --terse --escape no --fields IN-USE,CHAN,FREQ,RATE,SIGNAL,BSSID dev wifi list --rescan no | awk -F: 'function fq(f) {f = f + 0; if (f >= 5925) return "6"; if (f >= 4900) return "5"; if (f > 0) return "2.4"; return ""} function bn(c, f) {if (f != "") return f; if (c + 0 <= 14) return "2.4"; return "5"} function ov(a, b, x) {if (x == "2.4") return (a - b <= 4) * (b - a <= 4); if (x == "6") return int((a - 1) / 16) == int((b - 1) / 16); return int((a - 36) / 16) == int((b - 36) / 16)} $1 == "*" {if (oc == "") {oc = $2; ob = fq($3)} next} NF >= 5 {m++; c[m] = $2; fb[m] = fq($3); s[m] = $5} END {if (oc == "") {print "n/a: no connected Wi-Fi network (nmcli shows none in use)"; exit} for (j = 1; j <= m; j++) {tot++; if (bn(c[j], fb[j]) == bn(oc, ob)) {if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0, bn(oc, ob))) over++} if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (best > 0) o = o " strongest=" best "% channel " bc; print o}' | head -n 2 | cut -c1-300
     stage: wifi
   # WSL and Windows: netsh of the Windows host reads the cached state and changes no setting. Every
   # field of the whole output is parsed (a loop that kept only the last line lost RSSI, channel and
@@ -106,7 +106,7 @@ probes:
   - name: wifi
     os: [wsl, windows]
     when: [wifi, windows_host]
-    requires: [netsh.exe]
+    present: [netsh.exe]
     approve: true
     read: |-
       cmd: netsh.exe wlan show interfaces | tr -d '\r' | awk 'function t(s) {sub(/^ +/, "", s); sub(/ +$/, "", s); return s} function f(k, v) {if (v != "") o = o " " k "=" v} {i = index($0, ":"); if (i == 0) next; k = t(substr($0, 1, i - 1)); v = t(substr($0, i + 1))} k == "Name" {n++; nm[n] = v; gsub(/ /, "_", nm[n])} k == "State" {st[n] = v} k == "Signal" {sub(/%/, "", v); sg[n] = v} k == "Rssi" {rs[n] = v} k == "Channel" {ch[n] = v} k == "Band" {sub(/ .*/, "", v); bd[n] = v} k == "Radio type" {ra[n] = v} k ~ /^Receive rate/ {rx[n] = v} k ~ /^Transmit rate/ {tx[n] = v} k ~ /BSSID$/ {bs[n] = v} END {if (n == 0) {print "n/a: netsh found no Wi-Fi interface (or its output is not in English)"; exit} for (j = 1; j <= n; j++) {o = nm[j]; f("state", st[j]); f("signal", sg[j]); f("rssi", rs[j]); f("channel", ch[j]); f("band", bd[j]); f("radio", ra[j]); f("rx", rx[j]); f("tx", tx[j]); f("bssid", bs[j]); print o}}' | head -n 8 | cut -c1-300
@@ -115,11 +115,12 @@ probes:
   - name: wifi-neighbours
     os: [wsl, windows]
     when: [wifi, windows_host]
+    present: [netsh.exe]
     requires: [powershell.exe]
     approve: true
     every: 900
     read: |-
-      cmd: powershell.exe -NoProfile -NonInteractive -Command 'netsh wlan show interfaces; netsh wlan show networks mode=bssid' | tr -d '\r' | awk 'function t(s) {sub(/^ +/, "", s); sub(/ +$/, "", s); return s} function ov(a, b) {if (a <= 14) {if (b <= 14) return (a - b <= 4) * (b - a <= 4); return 0} if (b <= 14) return 0; return int((a - 36) / 16) == int((b - 36) / 16)} {i = index($0, ":"); if (i == 0) next; k = t(substr($0, 1, i - 1)); v = t(substr($0, i + 1))} k ~ /^BSSID [0-9]+$/ {m++; b[m] = tolower(v); next} k ~ /BSSID$/ {own = tolower(v); next} k == "Signal" {sub(/%/, "", v); if (m > 0) s[m] = v} k == "Channel" {if (m == 0) {if (oc == "") oc = v} else c[m] = v} END {if (oc == "") {print "n/a: no connected Wi-Fi interface (no own channel)"; exit} for (j = 1; j <= m; j++) {if (b[j] == own) continue; tot++; if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0)) over++; if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (best > 0) o = o " strongest=" best "% channel " bc; print o}' | head -n 2 | cut -c1-300
+      cmd: powershell.exe -NoProfile -NonInteractive -Command 'netsh wlan show interfaces; netsh wlan show networks mode=bssid' | tr -d '\r' | awk 'function t(s) {sub(/^ +/, "", s); sub(/ +$/, "", s); return s} function bn(c, f) {if (f != "") return f; if (c + 0 <= 14) return "2.4"; return "5"} function ov(a, b, x) {if (x == "2.4") return (a - b <= 4) * (b - a <= 4); if (x == "6") return int((a - 1) / 16) == int((b - 1) / 16); return int((a - 36) / 16) == int((b - 36) / 16)} {i = index($0, ":"); if (i == 0) next; k = t(substr($0, 1, i - 1)); v = t(substr($0, i + 1))} k ~ /^BSSID [0-9]+$/ {m++; b[m] = tolower(v); next} k ~ /BSSID$/ {own = tolower(v); next} k == "Signal" {sub(/%/, "", v); if (m > 0) s[m] = v} k == "Channel" {if (m == 0) {if (oc == "") oc = v} else c[m] = v} k == "Band" {sub(/ .*/, "", v); if (m == 0) {if (ob == "") ob = v} else fb[m] = v} END {if (oc == "") {print "n/a: no connected Wi-Fi interface (no own channel)"; exit} for (j = 1; j <= m; j++) {if (b[j] == own) continue; tot++; if (bn(c[j], fb[j]) == bn(oc, ob)) {if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0, bn(oc, ob))) over++} if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (best > 0) o = o " strongest=" best "% channel " bc; print o}' | head -n 2 | cut -c1-300
     stage: wifi
   # --- adapters: state and error counters; the agent compares each read with the last ---
   - name: adapters
@@ -144,21 +145,55 @@ probes:
   - name: isp-hop
     os: [wsl, windows]
     when: [isp_hop_find, windows_host]
-    requires: [tracert.exe]
+    present: [tracert.exe]
     approve: true
     every: 21600
     read: |-
       cmd: tracert.exe -d -h 4 -w 1000 8.8.8.8 | tr -d '\r' | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+$/ {a = $NF; if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" $1; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
     stage: path
+  # Linux: tracepath, else traceroute, else n/a; dropped where tracert.exe is (WSL reads the host)
   - name: isp-hop
     os: linux
     when: isp_hop_find
+    present: [tracepath]
     absent: [tracert.exe]
-    requires: [tracepath]
     approve: true
     every: 21600
     read: |-
       cmd: tracepath -n -m 4 8.8.8.8 | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+:$/ {a = $2; h = $1; sub(/:/, "", h); if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" h; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
+    stage: path
+  - name: isp-hop
+    os: linux
+    when: isp_hop_find
+    absent: [tracert.exe, tracepath]
+    requires: [traceroute]
+    approve: true
+    every: 21600
+    read: |-
+      cmd: traceroute -n -m 4 -q 1 -w 1 8.8.8.8 | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+$/ {a = $2; if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" $1; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
+    stage: path
+  # WSL with windows_host=false: the Linux tools of the VM, also where tracert.exe is on PATH
+  - name: isp-hop
+    os: wsl
+    when: isp_hop_find
+    unless: windows_host
+    present: [tracert.exe, tracepath]
+    approve: true
+    every: 21600
+    read: |-
+      cmd: tracepath -n -m 4 8.8.8.8 | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+:$/ {a = $2; h = $1; sub(/:/, "", h); if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" h; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
+    stage: path
+  - name: isp-hop
+    os: wsl
+    when: isp_hop_find
+    unless: windows_host
+    present: [tracert.exe]
+    absent: [tracepath]
+    requires: [traceroute]
+    approve: true
+    every: 21600
+    read: |-
+      cmd: traceroute -n -m 4 -q 1 -w 1 8.8.8.8 | awk 'function priv(a, o) {split(a, o, "."); if (o[1] == 10) return 1; if (o[1] == 127) return 1; if (o[1] == 192) if (o[2] == 168) return 1; if (o[1] == 172) if (o[2] >= 16) if (o[2] <= 31) return 1; if (o[1] == 169) if (o[2] == 254) return 1; return 0} $1 ~ /^[0-9]+$/ {a = $2; if (a ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (priv(a) == 0) {print "isp_hop=" a " hop=" $1; f = 1; exit}} END {if (f == 0) print "n/a: no public hop in the first 4 hops (the ISP may drop ICMP: isp_hop stays off, and isp-path merges into wan)"}' | head -n 2 | cut -c1-300
     stage: path
   # the per-hop read, one for each internet target: on demand only (never in the probes file), run at
   # an episode start, at most 2 an hour. pathping.exe -h 12 -q 10 -p 250 takes about 40 s.
@@ -166,7 +201,7 @@ probes:
     os: [wsl, windows]
     each: internet
     when: [path_on_burst, windows_host]
-    requires: [pathping.exe]
+    present: [pathping.exe]
     on_demand: true
     approve: true
     limit: 60
@@ -202,6 +237,43 @@ probes:
     each: internet
     when: path_on_burst
     absent: [mtr, tracepath, pathping.exe]
+    on_demand: true
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: no mtr or tracepath (install mtr for per-hop loss)"}'
+    stage: path
+  # WSL with windows_host=false: mtr, else tracepath, else n/a in the VM, also where pathping.exe is
+  - name: path-{n}
+    os: wsl
+    each: internet
+    when: path_on_burst
+    unless: windows_host
+    present: [pathping.exe, mtr]
+    on_demand: true
+    approve: true
+    limit: 60
+    read: |-
+      cmd: mtr -r -w -n -c 10 -i 1 {name} | awk '$1 ~ /^[0-9]+\./ {n++; h = $1; sub(/\..*/, "", h); hn[n] = h; a[n] = $2; v = $3; sub(/%/, "", v); p[n] = v + 0} END {if (n == 0) {print "n/a: no per-hop statistics in the output"; exit} if (p[n] + 0 == 0) print "no loss at the last hop (loss at a middle hop only is ICMP rate limiting there)"; else {h = n; while (h > 1) {if (p[h - 1] + 0 > 0) h--; else break} print "loss from hop " hn[h] " " a[h] " " p[h] "% to the end (last hop " p[n] "%)"} for (i = 1; i <= n; i++) print "hop=" hn[i] " loss=" p[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
+    stage: path
+  - name: path-{n}
+    os: wsl
+    each: internet
+    when: path_on_burst
+    unless: windows_host
+    present: [pathping.exe, tracepath]
+    absent: [mtr]
+    on_demand: true
+    approve: true
+    limit: 60
+    read: |-
+      cmd: tracepath -n -m 12 {name} | awk '$1 ~ /^[0-9]+:$/ {h = $1; sub(/:/, "", h); if (h != lh) {lh = h; m++; hn[m] = h; a[m] = $2; if ($2 == "no") a[m] = "no reply"; else {la = $2; lhn = h}}} END {if (m == 0) {print "n/a: tracepath printed no hop"; exit} print "tracepath: no per-hop loss (install mtr for it); last answering hop " lhn " " la; for (i = 1; i <= m; i++) print "hop=" hn[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
+    stage: path
+  - name: path-{n}
+    os: wsl
+    each: internet
+    when: path_on_burst
+    unless: windows_host
+    present: [pathping.exe]
+    absent: [mtr, tracepath]
     on_demand: true
     read: |-
       cmd: awk 'BEGIN {print "n/a: no mtr or tracepath (install mtr for per-hop loss)"}'
@@ -252,7 +324,7 @@ probes:
     approve: true
     every: 1800
     read: |-
-      cmd: system_profiler SPAirPortDataType | awk 'function ov(a, b) {if (a <= 14) {if (b <= 14) return (a - b <= 4) * (b - a <= 4); return 0} if (b <= 14) return 0; return int((a - 36) / 16) == int((b - 36) / 16)} /^        [A-Za-z0-9]+:$/ {n++; cur = 0; oth = 0; next} n != 1 { next } /Current Network Information:/ {cur = 1; next} /Other Local Wi-Fi Networks:/ {cur = 0; oth = 1; next} $1 == "Channel:" {if (cur) oc = $2; if (oth) {m++; c[m] = $2}} $1 == "Signal" {if (oth) s[m] = $4} END {if (oc == "") {print "n/a: no connected Wi-Fi network (no own channel)"; exit} best = -999; for (j = 1; j <= m; j++) {tot++; if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0)) over++; if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (m > 0) o = o " strongest=" best " dBm channel " bc; print o}' | head -n 2 | cut -c1-300
+      cmd: system_profiler SPAirPortDataType | awk 'function bn(c, f) {if (f != "") return f; if (c + 0 <= 14) return "2.4"; return "5"} function ov(a, b, x) {if (x == "2.4") return (a - b <= 4) * (b - a <= 4); if (x == "6") return int((a - 1) / 16) == int((b - 1) / 16); return int((a - 36) / 16) == int((b - 36) / 16)} /^        [A-Za-z0-9]+:$/ {n++; cur = 0; oth = 0; next} n != 1 { next } /Current Network Information:/ {cur = 1; next} /Other Local Wi-Fi Networks:/ {cur = 0; oth = 1; next} $1 == "Channel:" {b = $3; sub(/^\(/, "", b); sub(/GHz,?$/, "", b); if (b == "2") b = "2.4"; if (cur) {oc = $2; ob = b} if (oth) {m++; c[m] = $2; fb[m] = b}} $1 == "Signal" {if (oth) s[m] = $4} END {if (oc == "") {print "n/a: no connected Wi-Fi network (no own channel)"; exit} best = -999; for (j = 1; j <= m; j++) {tot++; if (bn(c[j], fb[j]) == bn(oc, ob)) {if (c[j] == oc) same++; else if (ov(oc + 0, c[j] + 0, bn(oc, ob))) over++} if (s[j] + 0 > best) {best = s[j] + 0; bc = c[j]}} o = "channel=" oc " same=" same + 0 " overlap=" over + 0 " others=" tot + 0; if (m > 0) o = o " strongest=" best " dBm channel " bc; print o}' | head -n 2 | cut -c1-300
     stage: wifi
   - name: adapters
     os: macos
@@ -282,7 +354,8 @@ probes:
     read: |-
       cmd: traceroute -n -m 12 -q 3 -w 1 {name} | awk '$1 ~ /^[0-9]+$/ {n++; hn[n] = $1; s = 0; a[n] = "*"; for (i = 2; i <= NF; i++) {if ($i == "*") s++; else if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) if (a[n] == "*") a[n] = $i} p[n] = int(s * 100 / 3)} END {if (n == 0) {print "n/a: no per-hop statistics in the output"; exit} if (p[n] + 0 == 0) print "no loss at the last hop (loss at a middle hop only is ICMP rate limiting there)"; else {h = n; while (h > 1) {if (p[h - 1] + 0 > 0) h--; else break} print "loss from hop " hn[h] " " a[h] " " p[h] "% to the end (last hop " p[n] "%)"} for (i = 1; i <= n; i++) print "hop=" hn[i] " loss=" p[i] " addr=" a[i]}' | head -n 16 | cut -c1-300
     stage: path
-  # macOS ping exits 2 when no reply comes: a read with no reply is an error, never a value
+  # macOS ping exits 2 when no reply comes: a read with no reply is an error, never a value; check
+  # step 15 reads an mtu error with clean pings as the MTU fact
   - name: mtu
     os: macos
     when: mtu_check
@@ -358,16 +431,16 @@ checks: |
   8. DNS: run monitor.sh probe on the probes file. dns-system asks the host's resolver without its cache, each dns-N asks one server with dig; the value is the query time in ms. A read that prints fail: no answer, or a probe in state error, is a failed query. Push one row a resolver to the dns stream: resolver, ms or fail. A probe that prints n/a: (no resolvectl, no dig) is not a failure and is never a finding.
   9. gateway and gateway6: the default routes. A change of the gateway since the last check is an event: record it in the log stream and tie it to an episode that starts within 2 min. When the gateway probe shows a default gateway other than {gateway}, the ping-gw feeder still pings the old address: the ping-gw samples from that time on are not gateway loss, so do not class an episode `local` from them. Raise one finding (tier user): the gateway changed from {gateway} to the new address, and the lane must be rendered again so that ping-gw pings the new gateway.
   10. Push one line a check to the log stream: per target the lost of sent pings and the RTT avg since the last check, the DNS times, the Wi-Fi signal and channel, and the open episode (id, class). Push to the ping stream one point a target: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms).
-  11. Wi-Fi (when wifi is true): read the wifi stream since the last check (one point every 60 s: connected, signal, rssi, channel, band, rx and tx; on Linux connected, link and level) and the wifi probe (each adapter's state with its BSSID). A BSSID or channel change since the last check is a roam: record it in the log stream with the time. The signal under {wifi_signal_pct}% is a Wi-Fi fact for the class `wifi`, never a finding by itself. wifi-neighbours (every 15 min, and at an episode start) gives the own channel, the other networks on it (same), those on overlapping channels (overlap: 2.4 GHz channels 4 or fewer apart, 5 GHz channels in the same 80 MHz block) and the strongest. A read that prints n/a: (no nmcli, no Wi-Fi, another display language) is no failure.
+  11. Wi-Fi (when wifi is true): read the wifi stream since the last check (one point every 60 s: connected, signal, rssi, channel, band, rx and tx; on Linux connected, link and level, where /proc/net/wireless exists) and the wifi probe (each adapter's state with its BSSID). On macOS no feeder runs: push one point a check to the wifi stream from the wifi probe (connected, signal and noise in dBm, channel, band, tx). macOS shows no BSSID, so a roam there is a channel change only. On Linux with no /proc/net/wireless (no Wi-Fi) no feeder runs and the stream stays empty: that is no silent feeder. A BSSID or channel change since the last check is a roam: record it in the log stream with the time. The signal under {wifi_signal_pct}% is a Wi-Fi fact for the class `wifi`, never a finding by itself. wifi-neighbours (every 15 min, and at an episode start) gives the own channel, the other networks on it (same), those on overlapping channels (overlap: 2.4 GHz channels 4 or fewer apart, 5 GHz and 6 GHz channels in the same 80 MHz block; only networks of the own band count) and the strongest. A read that prints n/a: (no nmcli, no Wi-Fi, another display language) is no failure.
   12. Adapters: adapters (/sys/class/net, Linux and WSL, no approval) and win-adapters (Get-NetAdapter of the Windows host, every 15 min) give each adapter's state, kind (physical, vpn, hyper-v, virtual), link speed and error counters. An adapter event: an adapter goes up or down (a VPN, a Hyper-V switch), its link speed changes, or an error counter grows since the last read. Record each event in the log stream with the time, push the adapters table, and tie the event to an episode that starts within 2 min.
-  13. The ISP hop (when isp_hop_find is true): isp-hop runs at the first check and every 6 h, a 4-hop trace to 8.8.8.8. It prints isp_hop=ADDRESS hop=N, the first hop past the gateway that is no private address (100.64.0.0/10, CGNAT, counts as the ISP). When isp_hop is empty and it finds one, raise one information finding (tier safe): the address, and that the lane rendered again with isp_hop=ADDRESS pings it, so the class isp-path can be told from wan. When isp_hop is set and the found hop differs, record it in the log stream. n/a (the ISP drops ICMP) leaves isp_hop off: isp-path merges into wan.
-  14. The per-hop path (when path_on_burst is true): only at an episode start, run the on-demand read path-N of the internet target that lost (the N of its stream ping-tN; path-1 for a wan or isp-path episode), never at a plain check: at most 2 per-hop reads an hour in all. Count them in the log stream, and skip one past that bar (say so in the finding). Push the output to the path stream, one block an episode. Its first line names the hop where the loss starts and goes on to the end (the ISP edge or one provider's network); loss at a middle hop only, with no loss at the last hop, is that hop's ICMP rate limit, not loss. tracepath gives the hops without loss; n/a means no per-hop tool.
-  15. MTU (when mtu_check is true): mtu runs at the first check and every 6 h. fail: is a finding (tier user): a 1500-byte packet does not pass with DF set, so a link on the path has an MTU under 1500 (PPPoE, a VPN, a tunnel). n/a (no reply) is loss, not an MTU fact.
+  13. The ISP hop (when isp_hop_find is true, and when isp-hop is rendered): isp-hop runs at the first check and every 6 h, a 4-hop trace to 8.8.8.8. It prints isp_hop=ADDRESS hop=N, the first hop past the gateway that is no private address (100.64.0.0/10, CGNAT, counts as the ISP). When isp_hop is empty and it finds one, raise one information finding (tier safe): the address, and that the lane rendered again with isp_hop=ADDRESS pings it, so the class isp-path can be told from wan. When isp_hop is set and the found hop differs, record it in the log stream. n/a (the ISP drops ICMP) leaves isp_hop off: isp-path merges into wan.
+  14. The per-hop path (when path_on_burst is true, and when path-N is rendered): only at an episode start, run the on-demand read path-N of the internet target that lost (the N of its stream ping-tN; path-1 for a wan or isp-path episode), never at a plain check: at most 2 per-hop reads an hour in all. Count them in the log stream, and skip one past that bar (say so in the finding). Push the output to the path stream, one block an episode. Its first line names the hop where the loss starts and goes on to the end (the ISP edge or one provider's network); loss at a middle hop only, with no loss at the last hop, is that hop's ICMP rate limit, not loss. tracepath gives the hops without loss; n/a means no per-hop tool.
+  15. MTU (when mtu_check is true): mtu runs at the first check and every 6 h. fail: is a finding (tier user): a 1500-byte packet does not pass with DF set, so a link on the path has an MTU under 1500 (PPPoE, a VPN, a tunnel). n/a (no reply) is loss, not an MTU fact. On macOS a 1500-byte ping with no reply exits 2: an mtu probe in state error is the same MTU fact. Compare it with ping-gw and the ping-tN streams at that time. With no loss there, it is the MTU finding (tier user); with loss there, it is loss.
 findings: |
   - A loss episode: one finding per episode, updated while it runs. Tier safe while it is short; tier user when it lasts 60 s or more with 100% loss on every internet target, or when there are 2 or more episodes in one hour.
   - A DNS resolver failed 3 checks in a row while the pings were clean (tier user).
   - A coverage gap (tier safe, information).
-  - An MTU problem: the mtu read says fail (tier user). Advice: the router's WAN MTU (1492 for PPPoE), the VPN's MTU.
+  - An MTU problem: the mtu read says fail, or on macOS the mtu probe is in state error while the pings are clean (tier user). Advice: the router's WAN MTU (1492 for PPPoE), the VPN's MTU.
   - The ISP hop found while isp_hop is empty (tier safe, information): render the lane again with isp_hop=ADDRESS. One finding, not one a check.
   - A default gateway other than {gateway} (tier user): render the lane again. One finding, not one a check.
   - A baseline step, a gateway change back to {gateway} and an `isp-hop-only` episode are information in the log stream, never a finding by themselves.
@@ -379,7 +452,7 @@ streams:
   - {id: ping-isp, kind: line, title: "Ping ISP hop {isp_hop}", unit: ms, when: isp_hop, from: "a feeder: ping {isp_hop} every {sample_every} s, series loss (%), min, avg and max (ms)"}
   - {id: "ping-t{n}", kind: line, title: "Ping {name}", unit: ms, each: internet, from: "a feeder: ping {name} every {sample_every} s, series loss (%), min, avg and max (ms)"}
   - {id: "ping6-t{n}", kind: line, title: "Ping IPv6 {name}", unit: ms, each: internet6, when: ipv6, from: "a feeder: ping -6 {name} every {sample6_every} s, series loss (%), min, avg and max (ms)"}
-  - {id: wifi, kind: line, title: Wi-Fi signal and rate, unit: "", when: wifi, from: "a feeder every 60 s: series connected (1 or 0), signal (%), rssi (dBm), channel, band (GHz), rx and tx (Mbps) from netsh on WSL and Windows; connected, link and level from /proc/net/wireless on Linux"}
+  - {id: wifi, kind: line, title: Wi-Fi signal and rate, unit: "", when: wifi, from: "a feeder every 60 s: series connected (1 or 0), signal (%), rssi (dBm), channel, band (GHz), rx and tx (Mbps) from netsh on WSL and Windows; connected, link and level from /proc/net/wireless on Linux (no feeder where the file is missing); on macOS the agent pushes one point a check from the system_profiler wifi probe (signal and noise in dBm, channel, band, tx)"}
   - {id: adapters, kind: table, title: Adapters, unit: "", from: "adapters and win-adapters as a table: adapter, state, kind (physical, vpn, hyper-v, virtual), link speed, error counters and their growth since the last read", writeback: summary}
   - {id: path, kind: log, title: Per-hop path, unit: "", from: "the on-demand path-N read at an episode start: one block an episode, with the hop where the loss starts", writeback: summary}
   - {id: dns, kind: table, title: DNS query time per resolver, unit: ms, from: "dns-system and each dns-N as a table: resolver, ms or fail, or the n/a line", writeback: summary}
@@ -428,7 +501,8 @@ feeders:
     read: |-
       cmd: ping -6 -n -c {pings} -i 0.5 -W 2 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
   # macOS: ping -W is in ms; a sample with no reply exits 2 (an error of the feeder, which the checks
-  # count as loss=100). IPv6 with ping6.
+  # count as loss=100). IPv6 with ping6, which takes no interval under 1 s from a user that is not
+  # root; with no reply it waits 10 s after the last packet, so its limit is 20 s.
   - stream: "ping-gw"
     os: macos
     approve: true
@@ -461,10 +535,10 @@ feeders:
     when: ipv6
     approve: true
     every: "{sample6_every}"
-    limit: 15
+    limit: 20
     as: lines
     read: |-
-      cmd: ping6 -n -c {pings} -i 0.5 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l); l = l + 0}} /^round-trip / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+      cmd: ping6 -n -c {pings} -i 1 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l); l = l + 0}} /^round-trip / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
   # Windows (Git Bash): ping.exe sends one ping a second; a reply is a line with a time (=Nms or <1ms),
   # so Destination host unreachable counts as lost. Another display language with no reply gives n/a.
   - stream: "ping-gw"
@@ -505,7 +579,8 @@ feeders:
       cmd: ping.exe -6 -n {pings} -w 2000 {name} | tr -d '\r' | awk 'BEGIN {s = {pings}} {if (match($0, /[=<][0-9]+ ?ms/)) {t = substr($0, RSTART + 1, RLENGTH - 3) + 0; r++; sum += t; if (r == 1) {mn = t; mx = t} if (t < mn) mn = t; if (t > mx) mx = t} else if ((/timed out/) + (/nreachable/) + (/General failure/) + (/transmit failed/) + (/TTL expired/) + (/Packets: Sent/) > 0) k = 1} END {if (r > 0) print "loss=" int((s - r) * 100 / s) " min=" mn " avg=" sprintf("%.1f", sum / r) " max=" mx; else if (k) print "loss=100"; else print "n/a: ping.exe output not understood (display language)"}'
   # Wi-Fi every 60 s. WSL and Windows: netsh.exe of the Windows host, the first connected interface,
   # every field of the whole output. Linux: /proc/net/wireless (no approval); dropped where netsh.exe
-  # is installed (WSL: the VM has no Wi-Fi of its own).
+  # is installed (WSL: the VM has no Wi-Fi of its own), and where the file does not exist at render
+  # time (no wireless extensions: an Ethernet-only host, a server, a container), so no read fails.
   - stream: wifi
     os: [wsl, windows]
     when: [wifi, windows_host]
@@ -520,11 +595,12 @@ feeders:
     os: linux
     when: wifi
     absent: [netsh.exe]
+    files: "/proc/net/wireless"
     every: 60
     limit: 10
     as: lines
     read: |-
-      cmd: awk 'NR > 2 {if (NF >= 4) {l = $3; v = $4; sub(/\.$/, "", l); sub(/\.$/, "", v); if (l + 0 > 0) print "connected=1 link=" l " level=" v; else print "connected=0"; c = 1; exit}} END {if (c == 0) print "n/a: no Wi-Fi interface in /proc/net/wireless"}' /proc/net/wireless
+      cmd: awk 'NR > 2 {if (NF >= 4) {l = $3; v = $4; sub(/\.$/, "", l); sub(/\.$/, "", v); if (l + 0 > 0) print "connected=1 link=" l " level=" v; else print "connected=0"; c = 1; exit}} END {if (c == 0) print "n/a: no Wi-Fi interface in /proc/net/wireless"}' {files}
 approvals:
   - {cmd: "netstat -i -n -b | head -n 20 | cut -c1-300", os: macos}
   - {cmd: "netstat.exe -e | tr -d '\\r' | head -n 20 | cut -c1-300", os: windows}
