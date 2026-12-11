@@ -38,8 +38,6 @@ interface Props {
   readonly narrow: boolean;
   readonly pending: PanelState['pending'];
   readonly outcomes: PanelState['outcomes'];
-  /** The first action of a scrolled action bar (state.actionOffset). */
-  readonly actionOffset?: number;
   /** The report tab's selected file. */
   readonly fileCursor?: number;
   /** The report tab's shown file as read. */
@@ -89,8 +87,8 @@ function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab;
 }
 
 /** The detail's last row: the buttons that apply to the lane, from the same model a click is tested against. */
-function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number; readonly offset: number}) {
-  const buttons = actionButtons(lane, narrow, pending, outcomes, width, offset);
+function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number}) {
+  const buttons = actionButtons(lane, narrow, pending, outcomes, width);
   return (
     <Text wrap="truncate-end">
       {buttons.map((b, i) => (
@@ -103,7 +101,7 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, hoverLink = null, files = NO_FILES, drawKey = null}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, hoverLink = null, files = NO_FILES, drawKey = null}: Props) {
   const rows = detailBodyRows(height);
   const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files}) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- drawKey: the Look the renderers read (model/look-cells.ts)
@@ -121,7 +119,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
         <LinesView lines={lines} scroll={scroll} rows={rows} hoverOpen={hoverLink} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
-      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />
+      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} />
     </Box>
   );
 });

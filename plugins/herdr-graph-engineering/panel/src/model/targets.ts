@@ -56,18 +56,9 @@ export function markedLabel(label: string, keys: readonly string[], pending: Mar
   return o ? `[${label} ${o.ok ? '✓' : '✗'}]` : `[${label}]`;
 }
 
-/** The forms of the action buttons: "[f focus]", "[f]" and the bare key "f", each with its mark. */
-export type ActionForm = 'long' | 'short' | 'tight';
-
-/** The buttons that apply to the lane, in one form, in bar order (model/targets-cells.ts actionButtons fits them to a width). */
-export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, form: ActionForm): Button[] {
-  const marked = (label: string, keys: readonly string[], p: Marks, o: Outcomes): string => {
-    if (form === 'long') return markedLabel(label, keys, p, o);
-    const k = label.split(' ')[0] ?? label;
-    if (form === 'short') return markedLabel(k, keys, p, o);
-    const o1 = keys.map((x) => o.get(x)).find(Boolean);
-    return `${k}${keys.some((x) => p.has(x)) ? '…' : o1 ? (o1.ok ? '✓' : '✗') : ''}`;
-  };
+/** The buttons that apply to the lane, in bar order, each with its key and word and its mark, as the next move card shows them (model/targets-cells.ts actionButtons fits them to a width). */
+export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes): Button[] {
+  const marked = markedLabel;
   const key = `${lane.root}#${lane.lane}`;
   const out: Button[] = [];
   if (asksUser(lane)) {
@@ -76,7 +67,7 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
   }
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
-  if (pr) out.push({text: marked('o PR', [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
+  if (pr) out.push({text: marked(`o open PR #${pr.number}`, [`open:${pr.url}`], pending, outcomes), intent: {type: 'openPr'}});
   // a monitor moves between MONITORING, DONE and CLOSED: S names its move; x moves it (from MONITORING,
   // DONE or NEEDS YOU) or a DONE or CLOSED lane to closed. No button reads like closing the view
   const monitor = closableMonitor(lane);
@@ -87,7 +78,7 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
     out.push({text: marked('S stop → done', [`stop:${key}`], pending, outcomes), intent: {type: 'stopMonitor'}});
   }
   if (monitor || ingest || lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
-  if (narrow) out.push({text: form === 'long' ? '[z zoom]' : form === 'short' ? '[z]' : 'z', intent: {type: 'zoom'}});
+  if (narrow) out.push({text: '[z zoom]', intent: {type: 'zoom'}});
   return out;
 }
 
