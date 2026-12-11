@@ -268,6 +268,13 @@ f feedback add --lane rv-7 --from orchestrator --text "nothing to add" >/dev/nul
 out="$(f feedback due --lane rv-7 2>&1)"; rc=$?
 check_rc "feedback is no longer due after the orchestrator's note" 1 "$rc"
 check_absent "cleanup check no longer asks" "FEEDBACK rv-7" "$(f cleanup check --lane rv-7 --repo "$F_LREPO" 2>&1)"
+# the orchestrator may name itself by its session name: that note counts too (else a merged lane
+# waits the whole feedback time limit before auto-done)
+check_rc "feedback is due for a lane with no note yet" 0 "$(f feedback due --lane rv-8 >/dev/null 2>&1; echo $?)"
+f feedback add --lane rv-8 --from graph --text "nothing to add" >/dev/null
+check_rc "a note from the session's own name ends the wait" 1 "$(f feedback due --lane rv-8 >/dev/null 2>&1; echo $?)"
+f feedback add --lane rv-9 --from claude-rv-9-impl --text "a lane agent's note" >/dev/null
+check_rc "a lane agent's note alone does not end the wait" 0 "$(f feedback due --lane rv-9 >/dev/null 2>&1; echo $?)"
 f session set --key feedback --value off >/dev/null
 out="$(f feedback due --lane other 2>&1)"; rc=$?
 check_rc "nothing is due while the loop is off" 1 "$rc"
