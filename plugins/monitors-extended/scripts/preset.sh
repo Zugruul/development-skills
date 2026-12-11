@@ -177,7 +177,7 @@ check_json() {
           ((.streams // [])[]? | select(.writeback != null and (.writeback | among(["none","summary","finding"]) | not)) | "streams: \(.id): writeback is none, summary or finding"),
           ((.streams // [])[]? | select(.agent_series != null and ((.agent_series | type) != "array" or any(.agent_series[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))) | "streams: \(.id): agent_series is a list of series ids (the probes whose series the agent pushes)"),
           ((.streams // [])[]? | select(.each != null and $types[.each] != "names") | "streams: \(.id): each names no names option"),
-((.feeders // []) | if type == "array" then empty else "feeders: a list" end),
+          ((.feeders // []) | if type == "array" then empty else "feeders: a list" end),
           ((.feeders // [])[]? | select(.each != null and $types[.each] != "names") | "feeders: \(.stream): each names no names option"),
           ((.feeders // [])[]? | select((.stream // "") as $s | any($sids[]; . == $s) | not) | "feeders: \(.stream): no stream of that id (a feeder feeds one stream of streams:)"),
           ((.feeders // [])[]? | select((.read // "") | (test("^(cmd|file): ") or test("^graph: health$")) | not) | "feeders: \(.stream): read is cmd:, file: or graph: health"),
