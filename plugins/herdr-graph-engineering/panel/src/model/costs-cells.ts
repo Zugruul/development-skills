@@ -2,6 +2,7 @@
 // model/costs.ts (the cell part of the costs sub-tab: bars, columns and tones).
 
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
+import {drawLook, eighthsBar} from './look-cells.js';
 import {hhmm} from './stats.js';
 import {allTokens, loopLines, roundOf, runCost, tokens, usd} from './costs.js';
 import type {Lane, LaneCosts, Tokens} from './types.js';
@@ -41,12 +42,15 @@ function barSection(title: string, total: string, totalColor: 'amber' | 'green',
   const head = `${title}  `;
   const tot = `total ${total}`;
   const out: Line[] = [[], cut([seg(head.padEnd(Math.max(head.length, Math.min(width, prefixW + room) - tot.length)), 'fg', true), seg(tot, totalColor, true)], width)];
+  // the Look's bars: today whole cells, eighths in steps of one eighth of a cell (at least one eighth)
+  const eighths = drawLook().bars !== 'today';
   for (const r of rows) {
     const len = r.amount === null || top <= 0 || r.amount <= 0 ? 0 : Math.max(1, Math.round((r.amount / top) * room));
+    const bar = !len ? '' : eighths && r.glyph === '█' ? eighthsBar(Math.max(1 / 8, (r.amount ?? 0) / top * room)) : r.glyph.repeat(len);
     out.push(cut([
       seg(`${r.name.slice(0, nameW).padEnd(nameW)} ${r.round.padEnd(roundW)}  `, 'grey'),
       seg(r.value.padStart(valW), r.amount === null ? 'amber' : 'fg'),
-      seg(len ? `  ${r.glyph.repeat(len)}` : '', r.glyph === '▒' ? 'dim' : 'cyan'),
+      seg(bar ? `  ${bar}` : '', r.glyph === '▒' ? 'dim' : 'cyan'),
     ], width));
   }
   for (const l of loops) out.push(cut([seg(l, 'cyan')], width));

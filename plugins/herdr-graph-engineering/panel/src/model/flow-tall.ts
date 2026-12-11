@@ -13,6 +13,7 @@ import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {viewSwitch, roundMark, STATUS_MARK} from './flow-cells.js';
 import {SECTION_COLOR} from './tones.js';
+import {spinnerCell} from './look-cells.js';
 import type {FlowCheck, Lane, Section, StateSpan} from './types.js';
 
 const MARKS = 8;
@@ -115,7 +116,8 @@ function stationRow(st: Station, i: number, width: number, cursor: number): Seg[
   const color: ColorName | undefined = st.status === 'next' ? 'blue' : st.status === 'ahead' || st.status === 'slot' || st.status === 'skipped' ? 'dim' : undefined;
   const pad = ' '.repeat(Math.max(0, width - lead - name.length - lab.length - rw));
   const body: Seg[] = [
-    seg(m.mark, m.color),
+    // the Look's motion spinner: the now station's mark turns while it runs
+    seg(st.status === 'now' ? spinnerCell() ?? m.mark : m.mark, m.color),
     seg(i === cursor ? '›' : ' ', 'blue', true),
     {...seg(name, color, st.status === 'now' || i === cursor)},
     seg(lab, st.label.startsWith('?') ? 'dim' : color ?? 'grey'),

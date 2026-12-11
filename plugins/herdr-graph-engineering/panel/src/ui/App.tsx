@@ -43,13 +43,20 @@ import {Popup} from './Popup.js';
 import {StandupView, TopTabs} from './StandupView.js';
 import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
-import {color, theme} from './theme.js';
+import {color, colorLevel, theme} from './theme.js';
+import {lookKey, setDrawLook, SPIN_MS} from '../model/look-cells.js';
 import {useTermSize, type Size} from './useTermSize.js';
 import {commonDirOf, type SelectionWriter} from '../source/select-source.js';
 import {actionText, noteAction} from '../source/crash-log.js';
 
 /** How long the open CLOSED lanes must stay the same before the source reads their full records. */
 export const WANT_REST_MS = 150;
+
+
+/** The terminal's colour depth, once: the Look's area and ramp need 256 colours (ui/theme.ts). */
+const LEVEL = colorLevel();
+
+const running = (l: Lane): boolean => l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
 export interface AppProps {
   readonly source: ViewSource;
@@ -135,6 +142,9 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const state = useSyncExternalStore(store.subscribe, store.getState);
   useEffect(() => store.reconcile(snap), [snap, store]);
+  // the Look the renderers draw with (model/look-cells.ts), before any line of this render is drawn
+  const [frame, setFrame] = useState(0);
+  setDrawLook(state.look, LEVEL, frame);
   const view = shownFor(state, inputs);
   const ctx = contextFor(state, view);
   const {rows, listHeight, alerts, alertsAll, layout} = ctx;
@@ -162,7 +172,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     if (kind) apply({type: 'nextKind', kind, delta: 1});
   }), [source, jump, apply]);
 
-  const mode: KeyMode =state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup ? 'popup' : 'list';
+  const mode: KeyMode = state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup?.kind === 'look' ? 'look' : state.popup ? 'popup' : 'list';
   // A stdin that is not a terminal (a pipe, /dev/null) has no raw mode: the panel draws and reads no input.
   const {stdin, internal_eventEmitter: events, isRawModeSupported: rawMode} = useStdin();
   const isRawModeSupported = rawMode === true; // stdin.isTTY is undefined, not false, for a pipe
@@ -198,6 +208,17 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
+  // the motion spinner: one timer, only while the style is spinner and the selected lane runs a node on the
+  // screen (its row in the list window, or its detail); the motion budget's fallbacks (2 frames a second,
+  // the selected lane only: chart-styles plan, section 4)
+  const top = listScroll(state, ctx);
+  const spinning = state.look.motion === 'spinner' && state.screen === 'control' && Boolean(lane && running(lane))
+    && (cursor >= top && cursor < top + layout.listRows || Boolean(layout.detail));
+  useEffect(() => {
+    if (!spinning) return undefined;
+    const t = setInterval(() => setFrame((f) => (f + 1) % 1000), SPIN_MS);
+    return () => clearInterval(t);
+  }, [spinning]);
   // the data pane follows this panel's selected monitor (its repository, its name, a rename too) and
   // the order of the monitors of that repository (a new monitor in the list is written too)
   const monitorOrder = lane?.monitor
@@ -258,7 +279,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length || state.message.length > size.columns - 4}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} />}
+        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} />}
     </Box>
   );
 }
@@ -336,11 +357,12 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const closedMarks = useMemo(() => closedMarksOf(state), [state.armed, state.pending, state.outcomes]);
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} />;
+  const drawKey = lookKey();
+  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}
-    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} {...(files ? {files} : {})} />;
+    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} drawKey={drawKey} {...(files ? {files} : {})} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>
