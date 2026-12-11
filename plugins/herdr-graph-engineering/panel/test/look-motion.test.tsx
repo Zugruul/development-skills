@@ -41,8 +41,9 @@ test('look motion: spinner with the selected lane running draws 2 frames a secon
 });
 
 test('look motion: the cursor on a child row of the running lane (its goal) still turns the spinner on its lane row', async () => {
-  const r = await framesOver(FIXTURE, 'spinner', 1100, 'rate-limit', `${rowOf('rate-limit')}${ID_SEP}goal`);
-  assert.match(r.last.split('\n').find((l) => l.includes('rate-limit')) ?? '', SPIN, 'the lane row has the spinner');
+  const one: ViewSnapshot = {...FIXTURE, needs: [], lanes: FIXTURE.lanes.filter((l) => l.lane === 'rate-limit')};
+  const r = await framesOver(one, 'spinner', 1100, 'rate-limit', `${rowOf('rate-limit')}${ID_SEP}goal`);
+  assert.match(r.last.split('\n').find((l) => /[▾▸] rate-limit/.test(l)) ?? '', SPIN, 'the lane row has the spinner');
   assert.ok(r.added >= 1, `frames: ${r.added}`);
 });
 
