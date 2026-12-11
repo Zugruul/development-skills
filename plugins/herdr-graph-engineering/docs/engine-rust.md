@@ -91,6 +91,7 @@ Known differences of the `wait` port, each on input that no caller gives:
 - `--every 00`, or an `--every` that wraps to below zero: bash looks again at once, in a busy loop. The port pauses 50 ms.
 - A closed stderr pipe with a usage error, SIGPIPE at its default action: bash dies of SIGPIPE (exit 141). The port exits 2.
 - A closed stdout, SIGPIPE ignored by the caller: bash prints `<script>: line <n>: printf: write error: Broken pipe` on stderr. The port prints `herdr-graph: printf: write error: Broken pipe`. The exit code is equal.
+- A closed stdout or stderr file descriptor (`>&-`, `2>&-`): the Rust runtime opens `/dev/null` on a closed fd 0, 1 or 2 when it starts. bash writes to the closed fd and prints `<script>: line <n>: printf: write error: Bad file descriptor` for stdout. The port prints no such line. The exit code is equal.
 
 A closed stdout (the reader of the output went away) gives the exit code of bash. The shell does what the caller left SIGPIPE to do. At its default action, SIGPIPE kills the script: exit 141. When the caller ignored it (a CI runner, `nohup`), bash cannot trap it, the write fails, and the script goes on to its own exit code (0 after `DONE`, 124 after `TIMEOUT`). The Rust runtime ignores SIGPIPE in both cases. So `bin.sh` tries a trap on SIGPIPE before the `exec`: the trap takes only when SIGPIPE was not ignored. `bin.sh` then passes `HERDR_GRAPH_SIGPIPE=default` or `ignore` to the binary, which does the same as bash. The binary run without `bin.sh` acts as `default`.
 

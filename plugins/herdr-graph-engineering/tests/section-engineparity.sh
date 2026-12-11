@@ -116,6 +116,21 @@ else
     fi
     unset -f closed
 
+    echo "== parity: wait.sh with a closed stdout or stderr =="
+    # the Rust runtime opens /dev/null on a closed fd 0, 1 or 2 when it starts; bash writes to the
+    # closed fd and fails: the exit code stays equal (bash's write error line is a listed difference)
+    # shut ENGINE REDIRECT ARGS...: the exit code of wait.sh with the fd that REDIRECT closes
+    shut() {
+        local engine="$1" redirect="$2"
+        shift 2
+        HERDR_GRAPH_ENGINE="$engine" HERDR_GRAPH_BIN="$P_BIN" bash -c 'r="$1"; shift; case "$r" in out) exec >&- ;; err) exec 2>&- ;; esac; exec bash "$@"' _ "$redirect" "$PLUGIN/scripts/wait.sh" "$@" >/dev/null 2>&1
+        echo "$?"
+    }
+    check_eq "wait, closed stdout, DONE: the same exit code" "$(shut bash out --timeout 1 --file "$P_TMP/here")" "$(shut rust out --timeout 1 --file "$P_TMP/here")"
+    check_eq "wait, closed stdout, TIMEOUT: the same exit code" "$(shut bash out --timeout 0 --file "$P_TMP/none")" "$(shut rust out --timeout 0 --file "$P_TMP/none")"
+    check_eq "wait, closed stderr, usage: the same exit code" "$(shut bash err --timeout x)" "$(shut rust err --timeout x)"
+    unset -f shut
+
     echo "== wait: the pid check without kill in PATH (the binary alone: wait.sh needs PATH) =="
     out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid "$P_PID" 2>&1)"; rc=$?
     check_rc "no kill in PATH, a pid that runs: exit 124" 124 "$rc"
