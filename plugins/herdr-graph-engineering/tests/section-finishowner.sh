@@ -20,7 +20,7 @@ fo() {
         finish_owner s /r a "$2"' _ "$PLUGIN" "$2" 2>&1
 }
 # a lane of state $1 with its own merged pull request, made now; $2 adds to it
-fl() { jq -cn --arg s "$1" --arg now "$FO_NOW" --argjson x "${2:-{\}}" '{lane: "a", state: $s, pattern: "pair", paused: null, state_since: $now,
+fl() { local add='{}'; [ -n "${2:-}" ] && add=$2; jq -cn --arg s "$1" --arg now "$FO_NOW" --argjson x "$add" '{lane: "a", state: $s, pattern: "pair", paused: null, state_since: $now,
     pr: "https://github.com/o/r/pull/7", facts: {pr: {number: 7, url: "https://github.com/o/r/pull/7", state: "MERGED"}},
     graph: {impl: {agent: "implementer"}}, nodes: {impl: {status: "done"}}, done: ["pr-merged"], owned: [], notes: [], questions: []} + $x'; }
 OFF=(HERDR_GRAPH_CLOSE_ON_MERGE=off)
