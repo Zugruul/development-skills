@@ -190,19 +190,24 @@ fn is_met(condition: &Condition) -> bool {
 /// (permission denied) counts as not running, as it does for bash.
 ///
 /// `kill` is the system's command (std has no safe `kill(2)` and the engine has no unsafe code);
-/// one call per look. Without the command, `/proc/PID` decides where it exists.
+/// one call per look: `kill` from `PATH`, else `/bin/kill`. bash's builtin `kill` needs no new
+/// process, so when neither command starts (no `kill` at all, or no free process slot on a busy
+/// host), this look counts the process as still running and the next look asks again: the time
+/// limit still ends the wait, and a process is never reported as ended without an answer of `kill`.
 fn process_runs(pid: &OsStr) -> bool {
-    let status = Command::new("kill")
-        .arg("-0")
-        .arg(pid)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    match status {
-        Ok(status) => status.success(),
-        Err(_) => Path::new("/proc").join(pid).exists(),
-    }
+    ["kill", "/bin/kill"]
+        .iter()
+        .find_map(|program| {
+            Command::new(program)
+                .arg("-0")
+                .arg(pid)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .ok()
+        })
+        .is_none_or(|status| status.success())
 }
 
 /// Whether the regular file at `path` holds `text` as `grep -qF -- TEXT FILE` finds it.
