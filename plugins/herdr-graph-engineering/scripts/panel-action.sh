@@ -579,6 +579,8 @@ next)
     jq -cn --arg k "$kind" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg t "$tab" --arg id "$$-$RANDOM" \
         '{kind: $k, at: $at, tab: $t, id: $id}' >"$jump.$$" && mv "$jump.$$" "$jump"
     take_lock
+    # a stale panel shell in this tab becomes the panel (the toggle path): never a second one beside it
+    sweep_stale "$tab" >/dev/null
     panel="$(panels "$tab" | head -n 1)"
     if [ -z "$panel" ]; then
         open_panel "$target"
