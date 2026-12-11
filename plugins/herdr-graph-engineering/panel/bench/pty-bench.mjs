@@ -156,7 +156,7 @@ function procSample(pid) {
   return {ticks: Number(stat[11]) + Number(stat[12]), rssMb: Number(rss) / 1024};
 }
 
-/** One run of the --mock panel with this motion style: frames a second, CPU, RSS, key latency; idle: filtered to a lane with nothing running. */
+/** One run of the --mock panel with this motion style: frames a second, CPU, RSS, key latency; filtered to a running lane, or (idle) to a lane with nothing running. */
 async function motionRun(motion, seconds, idle) {
   const state = mkdtempSync(join(tmpdir(), 'motion-bench-'));
   try {
@@ -165,7 +165,9 @@ async function motionRun(motion, seconds, idle) {
     // the launcher's node flags (scripts/panel-ink.sh), so the RSS is the one the user sees
     const p = startPanel('--mock --no-mouse', `XDG_STATE_HOME=${state}`, process.env.MOTION_NODE_OPTS ?? '--max-semi-space-size=4');
     await p.quiet(600);
-    if (idle) { for (const k of ['/', ...'dark-mode', '\r']) { p.write(k); await sleep(30); } await sleep(300); }
+    // the worst case selects a lane with a running node (the spinner runs on the selected lane only); idle a lane without one
+    for (const k of ['/', ...(idle ? 'dark-mode' : 'rate-limit'), '\r', 'g']) { p.write(k); await sleep(30); }
+    await sleep(300);
     const node = spawnSync('ps', ['-o', 'pid=', '--ppid', String(p.child.pid)], {encoding: 'utf8'}).stdout.trim().split('\n')[0]?.trim();
     const hz = Number(spawnSync('getconf', ['CLK_TCK'], {encoding: 'utf8'}).stdout.trim()) || 100;
     const first = node ? procSample(node) : null;
