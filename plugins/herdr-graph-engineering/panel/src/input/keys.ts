@@ -141,7 +141,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['< >', 'graph tab: previous, next node of the boxes under the map; a click on a box selects it too · audit sub-tab: previous, next filter'],
   ['P H R J U F T L', 'graph tab: open a file of the selected node: plan md, plan html, report, result, summary, findings, posting, gate log (the Node box lists them; a click opens one too)'],
   ['v', 'report tab: mermaid diagrams drawn or as source'],
-  ['m', 'the overview strip above the list (every lane): on or off'],
+  ['m', 'the overview strip and the next move card above the list: on or off'],
   ['M', 'stats: the numbers of today over every lane, each with its source and coverage; one lane: tab 5'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],

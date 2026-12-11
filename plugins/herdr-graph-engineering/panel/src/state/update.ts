@@ -752,7 +752,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const obs = observeKey(state, intent);
     if (obs) return [obs, null];
   }
-  if (intent.type === 'strip') return [{...state, strip: !state.strip, message: state.strip ? 'overview strip hidden (m shows it)' : ''}, null];
+  if (intent.type === 'strip') return [{...state, strip: !state.strip, message: state.strip ? 'overview strip and next move card hidden (m shows them)' : ''}, null];
   // t is per tab: the outline in the report tab, else the graph tab's node list or time view
   if (intent.type === 'timeView' && state.mode === 'detail' && state.tab === 'report' && lane) return [reportKey(state, {type: 'outline'}, lane, ctx), null];
   if (intent.type === 'timeView') return timeView(state, ctx);

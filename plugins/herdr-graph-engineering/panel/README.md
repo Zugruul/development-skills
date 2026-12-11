@@ -89,7 +89,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | c on a day heading, `[copy]` (standup screen) | copy that day only (`lane.sh standup copy --day`) |
 | ↑ ↓ or j k | move |
 | PgUp PgDn, g G | page, first, last |
-| n | next lane that needs you |
+| n b e d | next lane that needs you (`n`), next **blocked** lane (`b`: PAUSED, or a node of status `blocked` in a lane outside NEEDS YOU), next **failed** lane (`e`: a node of status `failed`, or a failed check of an **open** PR; a merged or closed PR never counts), next **done** lane (`d`: LANDABLE, MERGED, DONE); the cursor lands on the lane's head row (also when the lane is folded), each key wraps, and the footer says which one of how many it is (`failed 1 of 2 · cache-bundle · tests failing`), or `nothing is blocked`, `nothing failed`, `no lane is done` |
 | Enter | lane: detail · PR row: open · prompt row: type it · question row: answer · "… more": show all |
 | ← → Space | fold, unfold, toggle |
 | - + | collapse, expand every lane of the selected row's group (as `[collapse]` `[expand]` on its header) |
@@ -114,13 +114,13 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | w | graph tab: the why popup (the engine's why line, what the merge waits for, the next step) |
 | l | graph tab: the kept rounds of the station under the cursor, each with its time, result and cause, the retries of its loops, and `[open lane history]` (Enter opens the lane file) |
 | v | graph tab: the map or the boxes of the lane graph (from the activity or info tab: the graph tab's boxes); report tab: `mermaid` diagrams drawn or as their source; see "Mermaid diagrams" |
-| m | the overview strip above the list (every lane): on (default) or off |
+| m | the overview strip and the next move card above the list: on (default) or off, both together, in memory only |
 | M | the stats popup (every lane, today); M, Esc or Enter closes it. One lane's numbers: tab 5 |
 | x | NEEDS YOU title row: dismiss it at once · a note: press twice (the first shows a red `[confirm deletion?]`) to delete it · move a DONE lane to CLOSED, clear a CLOSED lane (asks first; Enter or y confirms) · a monitor lane (MONITORING or DONE, also under NEEDS YOU): moves it to CLOSED (its detail button `[x move to closed]`); asks first, naming the open questions the close withdraws (the findings file stays), then runs `monitor.sh close --yes` itself |
 | S | a MONITORING lane: stop → done (`monitor.sh stop`; its detail button reads `[S stop → done]`): its agent writes its final report, then the lane is DONE; open questions stay under NEEDS YOU. A click on the `[stop]` of its row does the same |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
-| ? | key help (the footer chips `[? keys] [/ filter] [n next]` and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
+| ? | key help (the footer chips `[? keys] [/ filter] [n next] [b] [e] [d]` (the last three drop first in a narrow pane) and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
 | wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it, also while a detail is open beside or below the list (a Ctrl+click is Herdr's link click, not a panel click); the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
@@ -131,6 +131,8 @@ Herdr keys, outside the panel (`scripts/install-keys.sh --write` binds them in H
 | --- | --- |
 | PREFIX then Alt+G | open or close the graph panel (`Graph: toggle panel`) |
 | PREFIX then Alt+D | open or close the data pane (`Graph: toggle data pane`) |
+
+Herdr actions with no key bound by default (bind them with `[[keys.command]] type = "plugin_action"`): `herdr-graph-engineering.graph.next-blocked` (`Graph: next blocked lane`), `.next-failed` (`Graph: next failed lane`), `.next-done` (`Graph: next done lane`). Each runs `panel-action.sh next --kind blocked|failed|done`: it writes `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-jump.json` (`{kind, at, tab, id}`, `tab` the Herdr tab the action ran in) and focuses this tab's panel (`herdr plugin pane focus`), opening one first when the tab has none. Each panel reads the file on its one-second poll; only the panel of that tab acts, once per press, as `b`, `e` or `d` does. A jump older than 10 s is ignored, so a restart never jumps. `.next-needs-me` keeps its own behaviour (it focuses the agent that waits).
 
 A lane whose section or last activity line changed since your last key press shows `•` before its name (kept in memory only).
 
@@ -167,6 +169,21 @@ The graph tab opens on the lane flow map (`src/model/flow.ts`): the lane's whole
   - `wide`: the wide map at every width. In a detail narrower than the wide map, the panel cuts each line at the width and does not wrap it. The `map │ time` switch stays at the right edge.
   - Only the map view changes. The time view, the other tabs and the boxes under the map stay the same.
 - **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map", "map_layout": "auto"}`), written only on `t`, a click on a map layout choice a top tab switch (key `screen`) or a fold on the standup screen (key `standup_collapsed`), atomically (a temporary file, then a rename); a write keeps the other keys. The panel never writes it on a poll. A missing or broken file means `map` and `auto`; an unknown map layout means `auto`. A failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
+
+## Next move card
+
+The control screen shows one move under the overview strip, behind an accent bar `▌` (layout B of the decision hub, `docs/ui-options/next-move-card.html`): line 1 `NEXT`, the lane (or `● <title>` for an orchestrator need), the kind and the age, with the counter (`2 of 7`) and `[‹][›]` at the right; line 2 the question or the reason; line 3 the buttons; then a thin dashed rule. It stays in place while the list scrolls.
+
+- **The moves** (`model/next-move.ts`) come from the snapshot, never from the drawn rows, so a folded lane or a folded group loses nothing. In order: tier 1, each orchestrator need, then each open request of each NEEDS YOU lane (a NEEDS YOU lane with no open request is one move with `[start]`); tier 2, a failed lane (the `e` rule); tier 3, a landable lane; tier 4, a merged or done lane. Under a filter (`/`) only matching lanes count and the orchestrator needs are left out, as in the list.
+- **The current move**: the cursor on a NEEDS YOU title row gives that request; on any row of a NEEDS YOU lane, its first request; on any row of a lane that is a tier 2-4 move, that move; else the first move.
+- **The buttons act on the card's move**, never on the cursor row: a plan approval shows its options (bold), `[open HTML]` (when the plan is a listed report file), `[answer]`, `[start]`, `[x]`; another recorded question `[answer]` `[start]` `[focus]` `[x]`; a live ask `[focus]` `[answer]` `[start]` (no `[x]`); an orchestrator need `[send]` (with a prompt) or `[start]`, then `[x]`; a failed lane `[focus]`, `[open PR]` (an open PR with a failed check), `[show]`; a landable or done lane `[open PR]` (the first open PR, else the first PR), `[show]`. A button shows its key letter (`[a answer]`) only while that key, pressed on the cursor row, does the same act on the card's move. Each button shows `…` while its command runs, then `✓` or `✗`. A move that is gone says `that item is gone` and sends nothing.
+- **`[‹]` `[›]`** step from the current move to the previous or next one, wrapping: the cursor goes to the move's row (the title row of a request, `O<session>:<id>` of an orchestrator need, the head row of a lane). A folded NEEDS YOU lane unfolds first, so its title row is drawn. `[show]` does the same and opens the lane on the graph tab.
+- **`[x]`** needs two clicks: the first shows a red `[confirm?]`; the second dismisses (`session.sh del`, or `lane.sh withdraw`). Esc, another key or click, or 5 s disarm it.
+- **Heights**: 22 rows or more, the full card (4 rows); 10 to 21 rows, one line (`▶ next:`, the lane, line 2 cut, one button and `[›]`; for a plan approval the button is `[answer]`, whose popup shows every option, and never `[x]`); under 10 rows, none. Nothing waiting: one line, `✓ nothing needs you · N lanes working` (or `· nothing runs`; under a filter `✓ nothing needs you in filter "<text>"`).
+- **Narrow**: option buttons never shorten or drop; `[open HTML]`, `[show]` and `[x]` drop first; then the other buttons shorten to their key letter where they show one, then drop from the right.
+- `m` hides and shows the strip and the card together. The standup screen has no card.
+
+The GUI front end (`gui/mods/`) does not exist yet: the next move card, the keys `b` `e` `d` and the jump file are CLI-only until it is added.
 
 ## Time view, strip and stats
 
