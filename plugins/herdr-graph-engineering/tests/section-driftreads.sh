@@ -18,6 +18,7 @@ mv "$DR_SC/status.sh" "$DR_SC/status-real.sh"
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/status.log"\nexec bash "$(dirname "$0")/status-real.sh" "$@"\n' "$DR_TMP" >"$DR_SC/status.sh"
 drx() { local s="$1"; shift; (cd "$DR_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$DR_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 XDG_STATE_HOME="$DR_TMP/state" bash "$DR_SC/$s.sh" "$@"); }
 reads() { if [ -f "$DR_TMP/status.log" ]; then grep -vc -- '--cached' "$DR_TMP/status.log"; else echo 0; fi; }
+# shellcheck disable=SC2030  # the export stays in the subshell on purpose
 drift_quiet() { rm -f "$DR_TMP/status.log"; (export HERDR_GRAPH_EVENT=1; drx drift --quiet --repo "$DR_REPO" >/dev/null 2>&1); }
 DR_DIR="$DR_REPO/.git/herdr-graph"
 for l in a b; do
@@ -70,6 +71,7 @@ check "a new state: read again within --max-age" "read" "$(grep -q '^agent read 
 echo "== driftreads: no herdr: the run still ticks once =="
 yq -i '.idea = "changed-idea"' "$DR_DIR/b.yaml"
 rm -f "$DR_TMP/status.log"
+# shellcheck disable=SC2031  # each run sets the event flag in its own subshell
 (export HERDR_GRAPH_EVENT=1; HERDR_BIN=/nonexistent drx drift --quiet --repo "$DR_REPO" >/dev/null 2>&1)
 check_eq "a lane-file change reaches view.json after one run" "1" "$(grep -c changed-idea "$DR_DIR/view.json")"
 check_eq "and the run ticked once" "1" "$(reads)"

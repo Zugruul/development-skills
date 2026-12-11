@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.126.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): shellcheck 0.11.0 passes again on engine.sh and the driftreads and tickcut tests (#947) (`8ddc3330`)
+
 ### v0.126.1 — 2026-12-11
 
 - fix(herdr-graph-engineering): the orchestrator's feedback note under its session name ends the wait (#945) (`b097d331`)
