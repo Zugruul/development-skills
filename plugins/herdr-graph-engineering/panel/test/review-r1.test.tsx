@@ -143,17 +143,25 @@ test('the tab bar fits its width with every tab reachable, around the threshold 
   assert.deepEqual(full.slice(0, 1), [' 1 graph● '], 'the full bar when it fits');
 });
 
-test('the action bar fits its width with every applicable action, with marks; a click reaches each', () => {
+test('the action bar fits its width, every applicable action reachable by its steps, with marks; a click reaches each', () => {
   const k = laneKey(BIG);
   const pending = new Map([[`focus:${k}`, 'focusAgent']]);
   const outcomes = new Map([[`open:${BIG.prs[0]?.url ?? ''}`, {ok: false, message: 'x'}]]);
   const all = actionButtons(BIG, true, new Map(), new Map(), 200).map((b) => b.intent.type);
   assert.deepEqual(all, ['answer', 'goTo', 'openPr', 'close', 'zoom']);
   for (let width = 24; width <= 60; width += 1) {
-    const buttons = actionButtons(BIG, true, pending, outcomes, width);
-    const cells = buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
-    assert.ok(cells <= width, `at ${width}: ${buttons.map((b) => b.text).join(' ')}`);
-    assert.deepEqual(buttons.map((b) => b.intent.type), all, `every action at ${width}`);
+    const seen = new Set<string>();
+    for (let offset = 0; offset < all.length; offset += 1) {
+      const buttons = actionButtons(BIG, true, pending, outcomes, width, offset);
+      const cells = buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
+      assert.ok(cells <= width, `at ${width}: ${buttons.map((b) => b.text).join(' ')}`);
+      for (const b of buttons) {
+        if (b.intent.type === 'actionStep') continue;
+        assert.match(b.text, /^\[\S+ \S/, `key and word at ${width}: ${b.text}`);
+        seen.add(b.intent.type);
+      }
+    }
+    assert.deepEqual(all.filter((t) => !seen.has(t)), [], `every action at ${width}`);
   }
   const s: PanelState = {...INITIAL, mode: 'detail', cursorId: `L${k}`};
   const ctx = ctxOf({...FIXTURE, lanes: [BIG]}, s, 40);

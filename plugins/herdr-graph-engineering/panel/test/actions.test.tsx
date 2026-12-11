@@ -44,7 +44,9 @@ test('the action list is data in each form, with no width; the bar of the cells 
   assert.deepEqual(texts('long'), ['[a answer]', '[f focus]', '[o PR]']);
   assert.deepEqual(texts('short'), ['[a]', '[f]', '[o]']);
   assert.deepEqual(texts('tight'), ['a', 'f', 'o']);
-  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 11).map((b) => b.text), ['[a]', '[f]', '[o]'], 'the short form fits 11 columns');
+  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 30).map((b) => b.text), ['[a answer]', '[f focus]', '[o PR]'], 'the long form fits 30 columns');
+  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 11).map((b) => b.text), ['[a answer]', '›'], 'a narrow bar keeps key and word, like the next move card, and scrolls');
+  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 11, 1).map((b) => b.text), ['‹', '[f focus]', '›']);
 });
 
 test('x reads as moving the lane to CLOSED, never as closing the detail; the rounds popup over it says Esc back', () => {

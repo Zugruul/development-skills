@@ -46,16 +46,14 @@ const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) =
 
 /**
  * The action bar as drawn on the detail's last row, from the real detail width: the buttons that
- * apply to the lane, and only those, in the widest form that fits with every mark: "[f focus …]",
- * then "[f …]", then the bare key and mark "f…". When even that does not fit, the bar scrolls: a
+ * apply to the lane, and only those, each with its key and word and every mark: "[f focus …]", as the
+ * next move card shows them; a label never shortens to a bare key. When they do not all fit, the bar scrolls: a
  * window of buttons from `offset` with a "‹" (offset - 1) and "›" (offset + 1) step at its ends, so
  * every action is reachable by click at any width.
  */
 export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER, offset = 0): Button[] {
-  const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
-  const fit = forms.find((b) => barCells(b) <= width);
-  if (fit) return fit;
-  const all = forms[2] as Button[];
+  const all = actionList(lane, narrow, pending, outcomes, 'long');
+  if (barCells(all) <= width) return all;
   const start = Math.max(0, Math.min(offset, all.length - 1));
   const out: Button[] = [];
   if (start > 0) out.push({text: '‹', intent: {type: 'actionStep', delta: -1}});

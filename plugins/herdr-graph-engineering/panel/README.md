@@ -126,7 +126,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | ? | key help (the footer chips `[? keys] [/ filter] [n next] [b] [e] [d]` (the last three drop first in a narrow pane) and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
-| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it, also while a detail is open beside or below the list (a Ctrl+click is Herdr's link click, not a panel click); the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; when they do not fit, each shows only its key (`[a] [f] [o] [x] [z]`), then the bare key with its mark (`a f… o x z`); when even that does not fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
+| wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it, also while a detail is open beside or below the list (a Ctrl+click is Herdr's link click, not a panel click); the detail's last row holds the buttons that apply (`[a answer] [f focus] [o PR] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; each keeps its key and word, as on the next move card; when they do not all fit, the bar scrolls with `‹ ›` steps, so every action stays clickable |
 
 Herdr keys, outside the panel (`scripts/install-keys.sh --write` binds them in Herdr's config):
 
