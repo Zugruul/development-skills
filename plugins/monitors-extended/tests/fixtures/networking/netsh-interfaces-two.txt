@@ -1,0 +1,32 @@
+
+There are 2 interfaces on the system:
+
+    Name                   : Wi-Fi 2
+    Description            : Example USB Wireless Adapter
+    GUID                   : 00000000-0000-4000-8000-000000000002
+    Physical address       : 02:00:00:00:00:bb
+    Interface type         : Primary
+    State                  : disconnected
+    Radio status           : Hardware On
+                             Software On
+
+    Name                   : Wi-Fi
+    Description            : Example 802.11ac Wireless Adapter
+    GUID                   : 00000000-0000-4000-8000-000000000001
+    Physical address       : 02:00:00:00:00:aa
+    Interface type         : Primary
+    State                  : connected
+    SSID                   : ExampleNet
+    BSSID                  : 02:00:00:00:00:02
+    Network type           : Infrastructure
+    Radio type             : 802.11ac
+    Authentication         : WPA2-Personal
+    Cipher                 : CCMP
+    Connection mode        : Auto Connect
+    Channel                : 6
+    Receive rate (Mbps)    : 144.4
+    Transmit rate (Mbps)   : 130
+    Signal                 : 54%
+    Profile                : ExampleNet
+
+    Hosted network status  : Not available
