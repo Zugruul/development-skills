@@ -59,6 +59,10 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
+copy_handover feeder.sh ${1+"$@"}
 epoch_guard
 . "$HERE/src/probe.sh"
 . "$HERE/src/health.sh"
