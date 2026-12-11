@@ -11,7 +11,8 @@
 # - await.sh does not scan while another scan holds the scan lock (that holder scans again itself);
 # - a new standup jq program (a cache version change) rebuilds the lane parts without git: the git
 #   facts of a lane part (its repository name, its project folder) are kept per lane file;
-# - an event tick runs under a time limit (run_limit), so a hung git never holds the tick lock;
+# - an event tick runs under a time limit (run_limit), so a hung git never holds the tick lock; so
+#   does engine.sh view (drift.sh's view rebuild), which takes the tick lock too;
 # - session-monitor.sh health says the host's process spawn rate, with a warning past a threshold.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -24,6 +25,8 @@ cat >"$TK_TMP/shim/git" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >>"$TK_TMP/git.count"
 [ ! -e "$TK_TMP/git.slow" ] || sleep 300
+# the slow-arg mark: sleep only for a call whose arguments hold its text
+if [ -s "$TK_TMP/git.slowarg" ]; then case "\$*" in *"\$(cat "$TK_TMP/git.slowarg")"*) sleep 300 ;; esac; fi
 exec "$(command -v git)" "\$@"
 EOF
 chmod +x "$TK_TMP/shim/git"
@@ -158,6 +161,25 @@ check_eq "it ends as timeout(1) does" "124" "$rc"
 holder="$(cat "$TK_DIR/.tick/pid" 2>/dev/null)"
 check_eq "no live process holds the tick lock" "free" "$([ -z "$holder" ] || ! kill -0 "$holder" 2>/dev/null && echo free || echo "held by $holder")"
 check "the next tick runs" "OK a" "$(tk engine tick --repo "$TK_REPO" --no-gh 2>&1)"
+
+echo "== tickcut: engine.sh view runs under a time limit =="
+# lane a with a merge verdict: the view reads its branch head from git under the tick lock
+yq -i '.branch = "feat-a"' "$TK_DIR/a.yaml"
+mkdir -p "$TK_DIR/merge" && printf '{"verdict":"wait"}\n' >"$TK_DIR/merge/a.json"
+printf 'refs/heads/feat-a' >"$TK_TMP/git.slowarg"
+t0="$(date +%s)"
+(HERDR_GRAPH_LOOP_TICK_LIMIT=3 TK_SHIM=1 timeout 25 bash -c 'cd "$1" && shift && "$@"' _ "$TK_TMP" env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_TICK_LIMITED \
+    PATH="$TK_TMP/shim:$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$TK_TMP" GH_STUB_DIR="$TK_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 \
+    bash "$PLUGIN/scripts/engine.sh" view --repo "$TK_REPO" >/dev/null 2>&1)
+rc=$?
+secs=$(($(date +%s) - t0))
+rm -f "$TK_TMP/git.slowarg"
+check "a hung git: engine.sh view ends within the limit ($secs s)" "fast" "$([ "$secs" -le 15 ] && echo fast || echo "slow: $secs s")"
+check_eq "it ends as timeout(1) does" "124" "$rc"
+holder="$(cat "$TK_DIR/.tick/pid" 2>/dev/null)"
+check_eq "no live process holds the tick lock after the view" "free" "$([ -z "$holder" ] || ! kill -0 "$holder" 2>/dev/null && echo free || echo "held by $holder")"
+check "the next tick runs after the view" "OK a" "$(tk engine tick --repo "$TK_REPO" --no-gh 2>&1)"
+rm -f "$TK_DIR/merge/a.json"
 
 echo "== tickcut: health says the spawn rate =="
 printf 'cpu 1 2 3\nprocesses 1000\n' >"$TK_TMP/stat"
