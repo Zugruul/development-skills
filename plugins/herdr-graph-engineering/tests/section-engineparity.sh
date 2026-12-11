@@ -87,6 +87,19 @@ else
     HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/wait.sh" --timeout 6 --every 09 --file "$P_TMP/none" >/dev/null 2>&1
     check_rc "wait: --every 09 stops after the first look, as bash does (under 3 s)" 0 "$(( SECONDS - P_START < 3 ? 0 : 1 ))"
 
+    echo "== parity: wait.sh into a reader that went away =="
+    # closed ENGINE: the exit code of wait.sh whose stdout reader closed its stdin first; the reader
+    # makes the file only after it closed, so the DONE line always meets a closed pipe
+    closed() {
+        local later="$P_TMP/later.$1"
+        rm -f "$later"
+        bash -c 'HERDR_GRAPH_ENGINE="$1" HERDR_GRAPH_BIN="$2" bash "$3/scripts/wait.sh" --timeout 10 --every 1 --file "$4" 2>/dev/null | (exec 0<&-; : >"$4"; sleep 3); echo "${PIPESTATUS[0]}"' _ "$1" "$P_BIN" "$PLUGIN" "$later"
+    }
+    b_rc="$(closed bash)" r_rc="$(closed rust)"
+    check_eq "wait into a closed pipe: bash dies of SIGPIPE (141)" 141 "$b_rc"
+    check_eq "wait into a closed pipe: the same exit code" "$b_rc" "$r_rc"
+    unset -f closed
+
     echo "== wait: the pid check without kill in PATH (the binary alone: wait.sh needs PATH) =="
     out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid "$P_PID" 2>&1)"; rc=$?
     check_rc "no kill in PATH, a pid that runs: exit 124" 124 "$rc"
