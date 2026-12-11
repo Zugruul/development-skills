@@ -1,0 +1,14 @@
+# clippy settings (docs/engine-rust.md, "Code style"): the Google Rust style guide's rules that a
+# lint can check. The levels are in [workspace.lints] of Cargo.toml.
+msrv = "1.85"
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+avoid-breaking-exported-api = false
+disallowed-methods = [
+    { path = "std::panic::catch_unwind", reason = "panic = abort: a panic is a bug, never an answer" },
+    { path = "std::sync::PoisonError::into_inner", reason = "a poisoned mutex is never entered" },
+]
+disallowed-types = [
+    { path = "std::rc::Rc", reason = "the guide: avoid Rc and Arc; own or borrow" },
+    { path = "std::sync::Arc", reason = "the guide: avoid Rc and Arc; own or borrow" },
+]

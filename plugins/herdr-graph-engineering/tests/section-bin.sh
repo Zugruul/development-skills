@@ -94,7 +94,7 @@ for f in "$PLUGIN"/scripts/*.sh; do
     check "shim $c.sh: in BIN_PORTED" " $c " " $ported "
 done
 check "the Rust command table lists the same commands" "$(tr ' ' '\n' <<<"$ported" | sort | tr '\n' ' ')" \
-    "$(sed -n 's/^ *"\([a-z-]*\)" => .*/\1/p' "$PLUGIN/engine/crates/cli/src/commands.rs" | sort | tr '\n' ' ')"
+    "$(grep -o '("[a-z-]*", [a-z_]*::run)' "$PLUGIN/engine/crates/cli/src/commands.rs" | cut -d'"' -f2 | sort | tr '\n' ' ')"
 
 echo "== bin: bash 3.2, no unsafe Rust =="
 check_absent "bin.sh: no associative arrays" "declare -A" "$(cat "$PLUGIN/scripts/src/bin.sh")"

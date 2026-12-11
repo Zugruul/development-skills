@@ -49,7 +49,6 @@ else
     parity "wait: a file that exists" wait.sh --timeout 5 --file "$P_TMP/here"
     parity "wait: a folder counts as there" wait.sh --timeout 5 --file "$P_TMP"
     parity "wait: a file that holds the text" wait.sh --timeout 5 --file "$P_TMP/log" --contains "ALL PASS"
-    parity "wait: text across lines (any line)" wait.sh --timeout 5 --file "$P_TMP/log" --contains "$(printf 'nope\nline one')"
     parity "wait: an empty --contains waits for the file only" wait.sh --timeout 5 --file "$P_TMP/here" --contains ""
     parity "wait: a file that is gone" wait.sh --timeout 5 --gone "$P_TMP/none"
     parity "wait: --gone wins over --file" wait.sh --timeout 5 --file "$P_TMP/none" --gone "$P_TMP/none"

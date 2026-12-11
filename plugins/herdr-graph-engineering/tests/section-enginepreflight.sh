@@ -50,7 +50,7 @@ EOF
 chmod +x "$E_TMP/stub/curl"
 export E_LOG="$E_TMP/log" E_STATE="$E_TMP/state" E_CHANNEL E_STUB_RUSTUP="$E_TMP/stub/rustup"
 mkdir -p "$E_STATE"
-ep() { bash "$E_PLUG/scripts/engine-preflight.sh" "$@" 2>&1; }
+ep() { env -u HERDR_GRAPH_BIN bash "$E_PLUG/scripts/engine-preflight.sh" "$@" 2>&1; }
 
 echo "== engine-preflight: no toolchain: a clear message, exit 3, bash keeps working =="
 out="$(CARGO_HOME="$E_TMP/cargo" GRAPH_RUSTUP=/nonexistent/rustup GRAPH_CARGO=/nonexistent/cargo GRAPH_RUSTC=/nonexistent/rustc ep check)"; rc=$?
@@ -68,9 +68,11 @@ out="$(CARGO_HOME="$E_TMP/cargo" GRAPH_RUSTUP=/nonexistent/rustup GRAPH_CURL="$E
 check_rc "install: exit 0" 0 "$rc"
 calls="$(cat "$E_LOG/calls")"
 check "install: fetches rustup over https only" "curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs" "$calls"
-check "install: rustup-init without a profile change and without a default toolchain" "sh -s -- -y --no-modify-path --profile minimal --default-toolchain none" "$calls"
+check "install: rustup-init without a profile change and without a default toolchain" "sh -y --no-modify-path --profile minimal --default-toolchain none" "$calls"
 check "install: the pinned toolchain with clippy and rustfmt" "rustup toolchain install $E_CHANNEL --profile minimal --component clippy --component rustfmt" "$calls"
-check_absent "install: never sudo" "sudo" "$calls$(grep -v '^ *#' "$PLUGIN/scripts/engine-preflight.sh")"
+check_absent "install: never sudo" "sudo" "$calls"
+# shellcheck disable=SC2016  # a literal $SUDO in the pattern
+check_eq "the script runs no sudo" "" "$(grep -nE '(^|[;&|(] *)(sudo|"?\$SUDO"?) ' "$PLUGIN/scripts/engine-preflight.sh")"
 check "install: ends with the check" "PREFLIGHT OK rust" "$out"
 
 echo "== engine-preflight: a ready toolchain =="
@@ -80,7 +82,7 @@ check_rc "check, toolchain ready: exit 0" 0 "$rc"
 check "check: the pinned toolchain" "RUST toolchain $E_CHANNEL installed" "$out"
 check "check: clippy" "RUST clippy ok" "$out"
 check "check: rustfmt" "RUST rustfmt ok" "$out"
-check "check: the switch's default" "ENGINE switch HERDR_GRAPH_ENGINE=bash (default)" "$(env -u HERDR_GRAPH_ENGINE GRAPH_RUSTUP="$E_TMP/stub/rustup" bash "$E_PLUG/scripts/engine-preflight.sh" check 2>&1)"
+check "check: the switch's default" "ENGINE switch HERDR_GRAPH_ENGINE=bash (default)" "$(env -u HERDR_GRAPH_ENGINE -u HERDR_GRAPH_BIN GRAPH_RUSTUP="$E_TMP/stub/rustup" bash "$E_PLUG/scripts/engine-preflight.sh" check 2>&1)"
 rm -f "$E_STATE/components"
 out="$(GRAPH_RUSTUP="$E_TMP/stub/rustup" ep check)"; rc=$?
 check_rc "check, no clippy or rustfmt: exit 3" 3 "$rc"

@@ -1,0 +1,391 @@
+//! `wait`: the port of `scripts/wait.sh`, the one safe wait of a lane agent.
+//!
+//! It waits on a pid or a file, always with a time limit, and never searches process command
+//! lines. Arguments, output lines and exit codes are the script's: `DONE <what>` and exit 0 when
+//! the condition holds, a `TIMEOUT wait.sh: ...` line and exit 124 at the limit, the usage line on
+//! stderr and exit 2 for bad arguments.
+
+use std::ffi::{OsStr, OsString};
+use std::fs;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+use std::process::{Command, ExitCode, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crate::bash_number;
+use crate::output;
+
+/// The usage line of `wait.sh`, word for word.
+const USAGE: &[u8] = b"usage: wait.sh --timeout S (--pid PID | --file PATH [--contains TEXT] | --gone PATH) [--every S]";
+
+/// The line `wait.sh` prints before the usage line when `--timeout` is missing or not a number.
+const TIMEOUT_REQUIRED: &[u8] =
+    b"wait.sh: --timeout S (whole seconds) is required: every wait ends";
+
+/// The shortest pause between two looks. `--every 00` passes the script's check and makes bash
+/// look again at once; the port pauses this long instead of spinning a core.
+const MINIMUM_PAUSE: Duration = Duration::from_millis(50);
+
+/// What one wait looks for, in the order of precedence of the script.
+#[derive(Debug, PartialEq, Eq)]
+enum Condition {
+    /// `--pid PID`: until the process no longer runs (`kill -0` fails).
+    ProcessEnds(OsString),
+    /// `--gone PATH`: until the path no longer exists.
+    PathGone(OsString),
+    /// `--file PATH --contains TEXT`: until the regular file holds the text.
+    FileHolds {
+        /// The file to read.
+        path: OsString,
+        /// The fixed text, as `grep -F` reads it (a newline separates alternatives).
+        text: OsString,
+    },
+    /// `--file PATH`: until the path exists.
+    PathExists(OsString),
+}
+
+/// One parsed `wait` call.
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    /// The `--timeout` text as given; the messages repeat it as given.
+    limit_text: OsString,
+    /// The limit in whole seconds.
+    limit: u64,
+    /// The pause between two looks.
+    every: Duration,
+    /// What to wait for.
+    condition: Condition,
+}
+
+/// Why the arguments were refused.
+#[derive(Debug, PartialEq, Eq)]
+enum Refusal {
+    /// The usage line alone.
+    Usage,
+    /// The `--timeout` line, then the usage line.
+    TimeoutRequired,
+}
+
+/// Runs `wait` with the script's arguments and returns its exit code.
+pub(crate) fn run(arguments: &[OsString]) -> ExitCode {
+    let request = match parse(arguments) {
+        Ok(request) => request,
+        Err(refusal) => {
+            if refusal == Refusal::TimeoutRequired {
+                output::error_line(TIMEOUT_REQUIRED);
+            }
+            output::error_line(USAGE);
+            return ExitCode::from(2);
+        }
+    };
+    let start = Instant::now();
+    let end = request.limit;
+    loop {
+        if is_met(&request.condition) {
+            let mut text = b"DONE ".to_vec();
+            text.extend_from_slice(&describe(&request.condition));
+            output::line(&text);
+            return ExitCode::SUCCESS;
+        }
+        let elapsed = start.elapsed().as_secs();
+        if elapsed >= end {
+            break;
+        }
+        let left = Duration::from_secs(end - elapsed);
+        thread::sleep(request.every.min(left).max(MINIMUM_PAUSE.min(left)));
+    }
+    output::line(&timeout_line(&request));
+    ExitCode::from(124)
+}
+
+/// Parses the arguments as the script does: flag and value pairs, the last value of a flag wins,
+/// then the checks in the script's order.
+fn parse(arguments: &[OsString]) -> Result<Request, Refusal> {
+    let mut limit = OsString::new();
+    let mut every = OsString::from("2");
+    let mut pid = OsString::new();
+    let mut file = OsString::new();
+    let mut text = OsString::new();
+    let mut gone = OsString::new();
+    for pair in arguments.chunks(2) {
+        let [flag, value] = pair else {
+            return Err(Refusal::Usage);
+        };
+        let slot = match flag.as_bytes() {
+            b"--timeout" => &mut limit,
+            b"--every" => &mut every,
+            b"--pid" => &mut pid,
+            b"--file" => &mut file,
+            b"--contains" => &mut text,
+            b"--gone" => &mut gone,
+            _ => return Err(Refusal::Usage),
+        };
+        slot.clone_from(value);
+    }
+    if !is_digits(&limit) {
+        return Err(Refusal::TimeoutRequired);
+    }
+    if !is_digits(&every) || every.as_bytes() == b"0" {
+        return Err(Refusal::Usage);
+    }
+    if pid.is_empty() && file.is_empty() && gone.is_empty() {
+        return Err(Refusal::Usage);
+    }
+    if !pid.is_empty() && !is_digits(&pid) {
+        return Err(Refusal::Usage);
+    }
+    // bash cannot read 08 or 09 ("value too great for base"): it then has no end and stops after
+    // the first look, and no pause between looks; the port does the same.
+    let limit_seconds = bash_number::parse(limit.as_bytes()).unwrap_or(0);
+    let every_seconds = bash_number::parse(every.as_bytes()).unwrap_or(0);
+    let condition = if !pid.is_empty() {
+        Condition::ProcessEnds(pid)
+    } else if !gone.is_empty() {
+        Condition::PathGone(gone)
+    } else if !text.is_empty() {
+        Condition::FileHolds { path: file, text }
+    } else {
+        Condition::PathExists(file)
+    };
+    Ok(Request {
+        limit_text: limit,
+        limit: limit_seconds,
+        every: Duration::from_secs(every_seconds),
+        condition,
+    })
+}
+
+/// Whether `value` is one or more ASCII digits (the script's `"" | *[!0-9]*` refusal, negated).
+fn is_digits(value: &OsStr) -> bool {
+    !value.is_empty() && value.as_bytes().iter().all(u8::is_ascii_digit)
+}
+
+/// Whether the condition holds now.
+fn is_met(condition: &Condition) -> bool {
+    match condition {
+        Condition::ProcessEnds(pid) => !process_runs(pid),
+        Condition::PathGone(path) => !Path::new(path).exists(),
+        Condition::FileHolds { path, text } => file_holds(Path::new(path), text.as_bytes()),
+        Condition::PathExists(path) => Path::new(path).exists(),
+    }
+}
+
+/// Whether `kill -0 PID` succeeds, as the script's `kill -0` does: a process of another user
+/// (permission denied) counts as not running, as it does for bash.
+///
+/// `kill` is the system's command (std has no safe `kill(2)` and the engine has no unsafe code);
+/// one call per look. Without the command, `/proc/PID` decides where it exists.
+fn process_runs(pid: &OsStr) -> bool {
+    let status = Command::new("kill")
+        .arg("-0")
+        .arg(pid)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    match status {
+        Ok(status) => status.success(),
+        Err(_) => Path::new("/proc").join(pid).exists(),
+    }
+}
+
+/// Whether the regular file at `path` holds `text` as `grep -qF -- TEXT FILE` finds it.
+///
+/// `grep -F` reads a newline in the text as a separator of alternatives; any one in any line is
+/// a match, and an empty alternative matches any line, so only a file with a line at all.
+fn file_holds(path: &Path, text: &[u8]) -> bool {
+    let is_file = fs::metadata(path).is_ok_and(|metadata| metadata.is_file());
+    if !is_file {
+        return false;
+    }
+    let Ok(content) = fs::read(path) else {
+        return false;
+    };
+    text.split(|&byte| byte == b'\n').any(|alternative| {
+        if alternative.is_empty() {
+            !content.is_empty()
+        } else {
+            content
+                .windows(alternative.len())
+                .any(|window| window == alternative)
+        }
+    })
+}
+
+/// The `<what>` of the `DONE` line: `pid PID` or `file PATH`.
+fn describe(condition: &Condition) -> Vec<u8> {
+    let (kind, value): (&[u8], &OsStr) = match condition {
+        Condition::ProcessEnds(pid) => (b"pid ", pid),
+        Condition::PathGone(path)
+        | Condition::PathExists(path)
+        | Condition::FileHolds { path, .. } => (b"file ", path),
+    };
+    [kind, value.as_bytes()].concat()
+}
+
+/// The `TIMEOUT wait.sh: ...` line of the script, for each condition.
+fn timeout_line(request: &Request) -> Vec<u8> {
+    let limit = request.limit_text.as_bytes();
+    let parts: Vec<&[u8]> = match &request.condition {
+        Condition::ProcessEnds(pid) => {
+            vec![
+                b"TIMEOUT wait.sh: pid ",
+                pid.as_bytes(),
+                b" still runs after ",
+                limit,
+                b" s",
+            ]
+        }
+        Condition::PathGone(path) => {
+            vec![
+                b"TIMEOUT wait.sh: file ",
+                path.as_bytes(),
+                b" still there after ",
+                limit,
+                b" s",
+            ]
+        }
+        Condition::FileHolds { path, text } => vec![
+            b"TIMEOUT wait.sh: file ",
+            path.as_bytes(),
+            b" does not hold \"",
+            text.as_bytes(),
+            b"\" after ",
+            limit,
+            b" s",
+        ],
+        Condition::PathExists(path) => {
+            vec![
+                b"TIMEOUT wait.sh: file ",
+                path.as_bytes(),
+                b" not there after ",
+                limit,
+                b" s",
+            ]
+        }
+    };
+    parts.concat()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::time::Duration;
+
+    use super::{Condition, Refusal, Request, parse, timeout_line};
+
+    fn arguments(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn refusals_follow_the_script() {
+        assert_eq!(
+            parse(&arguments(&[])),
+            Err(Refusal::TimeoutRequired),
+            "no timeout"
+        );
+        assert_eq!(
+            parse(&arguments(&["--timeout"])),
+            Err(Refusal::Usage),
+            "a flag without value"
+        );
+        assert_eq!(
+            parse(&arguments(&["--timeout", "5"])),
+            Err(Refusal::Usage),
+            "nothing to wait on"
+        );
+        assert_eq!(
+            parse(&arguments(&["--timeout", "1.5", "--file", "x"])),
+            Err(Refusal::TimeoutRequired),
+            "not whole seconds"
+        );
+        assert_eq!(
+            parse(&arguments(&[
+                "--timeout",
+                "5",
+                "--every",
+                "0",
+                "--file",
+                "x"
+            ])),
+            Err(Refusal::Usage),
+            "every 0"
+        );
+        assert_eq!(
+            parse(&arguments(&["--timeout", "5", "--pid", "1a"])),
+            Err(Refusal::Usage),
+            "a pid that is not a number"
+        );
+        assert_eq!(
+            parse(&arguments(&[
+                "--timeout",
+                "5",
+                "--file",
+                "x",
+                "--loud",
+                "y"
+            ])),
+            Err(Refusal::Usage),
+            "an unknown flag"
+        );
+    }
+
+    #[test]
+    fn precedence_and_last_value() {
+        let request = parse(&arguments(&[
+            "--timeout",
+            "010",
+            "--file",
+            "a",
+            "--gone",
+            "b",
+            "--file",
+            "c",
+        ]))
+        .expect("valid arguments");
+        assert_eq!(
+            request,
+            Request {
+                limit_text: OsString::from("010"),
+                limit: 8,
+                every: Duration::from_secs(2),
+                condition: Condition::PathGone(OsString::from("b")),
+            },
+            "--gone wins over --file, and 010 is octal"
+        );
+        let request = parse(&arguments(&[
+            "--timeout",
+            "5",
+            "--gone",
+            "b",
+            "--pid",
+            "12",
+        ]))
+        .expect("valid");
+        assert_eq!(
+            request.condition,
+            Condition::ProcessEnds(OsString::from("12")),
+            "--pid wins"
+        );
+    }
+
+    #[test]
+    fn timeout_lines() {
+        let request = parse(&arguments(&[
+            "--timeout",
+            "1",
+            "--file",
+            "f",
+            "--contains",
+            "ALL PASS",
+        ]))
+        .expect("valid arguments");
+        assert_eq!(
+            timeout_line(&request),
+            b"TIMEOUT wait.sh: file f does not hold \"ALL PASS\" after 1 s".to_vec(),
+            "the --contains line"
+        );
+    }
+}

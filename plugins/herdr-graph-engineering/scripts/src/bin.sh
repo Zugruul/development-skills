@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# src/bin.sh -- the engine switch of the Rust move (plan revision 3, docs/engine-rust.md): a ported
+# script starts with
+#     . "$(dirname "${BASH_SOURCE[0]}")/src/bin.sh" && bin_exec NAME "$@"
+# and keeps its bash body below that line. bin_exec runs the Rust binary herdr-graph in place of the
+# script (exec: the same pid, stdin, stdout, stderr and exit code) or returns, and the bash body runs.
+#
+# HERDR_GRAPH_ENGINE   bash (the default, also when unset or empty): always the bash body
+#                      auto: the binary when it resolves, else the bash body, quietly
+#                      rust: the binary, else one line on stderr and exit 127 (CI proves each port)
+#                      any other value: the bash body, with one line on stderr
+# HERDR_GRAPH_ENGINE_BASH  command names that always run their bash body ("lane wait"): the way back
+#                      for one command
+# HERDR_GRAPH_BIN      the binary; else engine/target/release/herdr-graph of this plugin, which
+#                      scripts/engine-preflight.sh build makes
+# A command that is not in BIN_PORTED never reaches the binary.
+# bash 3.2 (macOS), Linux and WSL. Sourcing this file starts no process.
+
+# the commands the binary runs (the Rust command table, engine/crates/cli/src/commands.rs, lists the
+# same: section-bin.sh checks both)
+BIN_PORTED="wait"
+
+# bin_path: prints the binary that resolves (an absolute path), else returns 1
+bin_path() {
+    local b="${HERDR_GRAPH_BIN:-}" here
+    if [ -n "$b" ]; then
+        [ -f "$b" ] && [ -x "$b" ] || return 1
+        case "$b" in /*) ;; *) b="$(cd "$(dirname "$b")" && pwd)/${b##*/}" ;; esac
+        printf '%s\n' "$b"
+        return 0
+    fi
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 1
+    b="$here/engine/target/release/herdr-graph"
+    [ -f "$b" ] && [ -x "$b" ] || return 1
+    printf '%s\n' "$b"
+}
+
+# bin_exec NAME ARGS...: exec the binary for command NAME, or return 0 so the bash body runs
+bin_exec() {
+    local name="$1" mode="${HERDR_GRAPH_ENGINE:-bash}" b
+    shift
+    case "$mode" in
+        bash) return 0 ;;
+        auto | rust) ;;
+        *)
+            printf 'herdr-graph: HERDR_GRAPH_ENGINE=%s is not auto, rust or bash; using the bash engine\n' "$mode" >&2
+            return 0
+            ;;
+    esac
+    case " $BIN_PORTED " in *" $name "*) ;; *) return 0 ;; esac
+    case " ${HERDR_GRAPH_ENGINE_BASH:-} " in *" $name "*) return 0 ;; esac
+    if b="$(bin_path)"; then
+        exec "$b" "$name" "$@"
+    fi
+    [ "$mode" = rust ] || return 0
+    printf 'herdr-graph: HERDR_GRAPH_ENGINE=rust but no engine binary for %s (HERDR_GRAPH_BIN=%s); build it with scripts/engine-preflight.sh build, or unset HERDR_GRAPH_ENGINE to use the bash engine\n' \
+        "$name" "${HERDR_GRAPH_BIN:-unset}" >&2
+    exit 127
+}
