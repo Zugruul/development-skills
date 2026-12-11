@@ -16,6 +16,7 @@ import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Intent} from './intent.js';
 import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
+import {moveKey} from '../model/next-move.js';
 import type {StandupSummary} from '../model/types.js';
 import {
   chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
@@ -74,6 +75,16 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.noteArmed) {
     const keeps = intent.type === 'hover' || noteButtonAt(state, intent.line, intent.col, c) === state.noteArmed;
     if (!keeps) return update({...state, noteArmed: null, message: ''}, intent, c);
+  }
+  // the card's armed [x]: a click on its [confirm?] (the same move) dismisses; the mouse moving keeps it;
+  // any other click disarms it and then acts, as a key does (state/update.ts)
+  if (state.cardArmed) {
+    const card = ctx.card;
+    const hit = intent.type === 'click' && !state.popup && card && intent.line >= card.top && intent.line < card.top + card.rows
+      ? cardTargetAt(card.lines, intent.line - card.top, intent.col) : null;
+    const keeps = intent.type === 'hover'
+      || (hit?.type === 'card' && hit.act === 'dismiss' && moveKey(hit.move) === state.cardArmed.move);
+    if (!keeps) return update({...state, cardArmed: null, message: ''}, intent, c);
   }
   // A popup takes every intent first; a click acts on its buttons, and outside it closes help and alerts.
   if (state.popup && intent.type === 'click') {

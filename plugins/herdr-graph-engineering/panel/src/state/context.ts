@@ -21,7 +21,7 @@ import {standupBlockIds, standupItems} from '../model/standup-summary.js';
 import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
-import {currentMove, moveButtons, moves as movesOf, workingCount} from '../model/next-move.js';
+import {currentMove, moveButtons, moveKey, moves as movesOf, workingCount} from '../model/next-move.js';
 import {cardLines, cardRows, type CardLine} from '../model/next-move-cells.js';
 import {INK_MAP, type Context} from './hit.js';
 
@@ -94,7 +94,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const shownMove = moves[index];
   const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap),
     buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
-      armed: state.cardArmed !== null}) : []}, inp.columns - 2, cardH) : []};
+      armed: state.cardArmed?.move === moveKey(shownMove.ref)}) : []}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
   const screen = standupScreen(su, inp.columns - 2, state.standupCursor, state.standupCollapsed, inp.snap.standupError);
