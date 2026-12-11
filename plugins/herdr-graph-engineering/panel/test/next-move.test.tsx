@@ -1,0 +1,274 @@
+// The next move card (control screen): the moves come from the snapshot, never from the drawn rows;
+// the card's buttons act on the card's move, never on the cursor row; [‹] [›] step through the moves.
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {render} from 'ink-testing-library';
+import {laneKey} from '../src/model/derive.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {createRowsCache} from '../src/model/rows-cache.js';
+import {splitWidth} from '../src/model/layout.js';
+import {titleRowId, type Row} from '../src/model/row-model.js';
+import {currentMove, keyActsOnMove, moveButtons, moves, unfolded, type Move} from '../src/model/next-move.js';
+import {cardLines, cardRows} from '../src/model/next-move-cells.js';
+import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
+import {MockSource} from '../src/source/view-source.js';
+import {contextFor} from '../src/state/context.js';
+import {cursorIndex, INITIAL, update, type PanelState} from '../src/state/hit.js';
+import type {Intent} from '../src/state/intent.js';
+import {App} from '../src/ui/App.js';
+import {OK} from './ok.js';
+
+const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
+const mk = (name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
+  ...base, lane: name, section, branch: `feat/${name}`, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
+  prs: [], nodes: [], goal: null, state_since: '2026-12-11T09:40:00Z', closed: null, ...extra,
+});
+const q = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'plan', kind: 'decision', asked_at: '2026-12-11T09:50:00Z', title: `Question ${id}`, text: `Question ${id} text`, ...extra});
+const pr = (number: number, extra: Partial<PullRequest> = {}): PullRequest => ({number, url: `https://github.com/example/app/pull/${number}`, state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: null, ...extra});
+const failedNode = {...(base.nodes[0] as GraphNode), node: 'tests', status: 'failed'} as GraphNode;
+const NEED: OrchestratorNeed = {session: 'graph', id: 1, title: 'Plugins updated', text: 'Reload the plugins', prompts: ['/reload-plugins']};
+
+const LANES: Lane[] = [
+  mk('term-graphics-plan', 'working'),
+  mk('next-move-card', 'needs', {questions: [q(4, {purpose: 'plan-approval', approval_ok: true, options: ['Approve', 'Request changes'], ref: '/r/plan.md', title: 'Approve the plan?'})]}),
+  mk('checkout-retry', 'needs', {questions: [q(7), q(8)]}),
+  mk('cache-bundle', 'working', {nodes: [failedNode], prs: [pr(901, {checks: 'fail'})]}),
+  mk('i18n-dates', 'landable', {prs: [pr(902)]}),
+  mk('upload-limits', 'merged', {prs: [pr(903, {state: 'MERGED', checks: 'fail'})]}),
+];
+const SNAP: ViewSnapshot = {...FIXTURE, needs: [NEED], lanes: LANES};
+const key = (name: string): string => laneKey(LANES.find((l) => l.lane === name) as Lane);
+
+const COLS = 100;
+const ROWS = 40;
+function ctxFor(state: PanelState, snap: ViewSnapshot = SNAP, rows = ROWS) {
+  return contextFor(state, {snap, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), columns: COLS, paneRows: rows,
+    listWidth: splitWidth(COLS).list, rowsFor: createRowsCache()});
+}
+function act(state: PanelState, intent: Intent, snap: ViewSnapshot = SNAP) {
+  return update(state, intent, ctxFor(state, snap));
+}
+const rowOf = (state: PanelState, snap: ViewSnapshot = SNAP): Row | undefined => {
+  const ctx = ctxFor(state, snap);
+  return ctx.rows[cursorIndex(state, ctx.rows)];
+};
+const onLane = (name: string): PanelState => ({...INITIAL, cursorId: `L${key(name)}`});
+const ids = (ms: readonly Move[]): string[] => ms.map((m) => `${m.tier}:${m.kind}:${m.lane?.lane ?? m.need?.title}`);
+/** The card's move (the current move of the state). */
+const current = (state: PanelState, snap: ViewSnapshot = SNAP): Move => {
+  const ms = moves(snap, state.filter);
+  return ms[currentMove(ms, rowOf(state, snap))] as Move;
+};
+
+test('moves: tier 1 needs then requests, tier 2 failed, 3 landable, 4 done; a merged PR never makes a lane failed', () => {
+  assert.deepEqual(ids(moves(SNAP, '')), [
+    '1:need-prompt:Plugins updated', '1:approval:next-move-card', '1:question:checkout-retry', '1:question:checkout-retry',
+    '2:failed:cache-bundle', '3:landable:i18n-dates', '4:done:upload-limits',
+  ]);
+});
+
+test('moves: a filter keeps matching lanes and leaves the orchestrator needs out, as the list does', () => {
+  assert.deepEqual(ids(moves(SNAP, 'checkout')), ['1:question:checkout-retry', '1:question:checkout-retry']);
+  assert.deepEqual(moves(SNAP, 'nothing-matches'), []);
+});
+
+test('moves are built from data: a folded NEEDS YOU lane still gives its moves', () => {
+  const folded: PanelState = {...INITIAL, flipped: new Set([key('checkout-retry')])};
+  const ctx = ctxFor(folded);
+  assert.ok(!ctx.rows.some((r) => r.kind === 'title' && r.key === key('checkout-retry')), 'its title rows are not drawn');
+  assert.equal(moves(SNAP, '').filter((m) => m.lane?.lane === 'checkout-retry').length, 2);
+});
+
+test('currentMove: title row, any row of a NEEDS YOU lane, a tier 2-4 lane, else the first move', () => {
+  const ms = moves(SNAP, '');
+  const at = (s: PanelState): string => ids([ms[currentMove(ms, rowOf(s))] as Move])[0] as string;
+  assert.equal(at(INITIAL), '1:need-prompt:Plugins updated', 'no cursor: the first move');
+  assert.equal(at(onLane('term-graphics-plan')), '1:need-prompt:Plugins updated', 'a lane that is no move');
+  const t8 = {...INITIAL, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 8})};
+  assert.equal(currentMove(ms, rowOf(t8)), 3, 'the title row of question 8');
+  assert.equal(currentMove(ms, rowOf(onLane('checkout-retry'))), 2, 'the head row of a NEEDS YOU lane: its first request');
+  const folded = {...onLane('checkout-retry'), flipped: new Set([key('checkout-retry')])};
+  assert.equal(currentMove(ms, rowOf(folded)), 2, 'also folded');
+  assert.equal(at(onLane('cache-bundle')), '2:failed:cache-bundle');
+  assert.equal(at(onLane('upload-limits')), '4:done:upload-limits');
+});
+
+test('unfolded: deletes the key of a folded NEEDS YOU lane; never folds an open one', () => {
+  const l = LANES.find((x) => x.lane === 'checkout-retry') as Lane;
+  assert.deepEqual([...unfolded(new Set([laneKey(l), 'other']), l)], ['other']);
+  const open = new Set(['other']);
+  assert.equal(unfolded(open, l), open, 'an open lane: the same set');
+});
+
+test('keyActsOnMove: a on the head row only with one request; s only on the title row; f on any row of the lane', () => {
+  const ms = moves(SNAP, '');
+  const approval = ms[1] as Move;
+  const q7 = ms[2] as Move;
+  const head = (name: string): Row => rowOf(onLane(name)) as Row;
+  const title = (name: string, id: number): Row => rowOf({...INITIAL, cursorId: titleRowId(key(name), {kind: 'question', id})}) as Row;
+  assert.equal(keyActsOnMove('a', head('next-move-card'), approval), true, 'one request: a answers it');
+  assert.equal(keyActsOnMove('a', head('checkout-retry'), q7), false, 'two requests: a opens a picker');
+  assert.equal(keyActsOnMove('a', title('checkout-retry', 7), q7), true);
+  assert.equal(keyActsOnMove('s', head('next-move-card'), approval), false);
+  assert.equal(keyActsOnMove('s', title('next-move-card', 4), approval), true);
+  assert.equal(keyActsOnMove('f', head('checkout-retry'), q7), true);
+  assert.equal(keyActsOnMove('f', head('cache-bundle'), q7), false, 'another lane');
+  assert.equal(keyActsOnMove('a', head('term-graphics-plan'), approval), false);
+});
+
+test('buttons by kind: the table of the plan', () => {
+  const ms = moves(SNAP, '');
+  const texts = (m: Move, row?: Row): string[] => moveButtons(m, {row, pending: new Map(), outcomes: new Map(), real: new Map()}).map((b) => b.text);
+  assert.deepEqual(texts(ms[0] as Move), ['[send]', '[x]']);
+  assert.deepEqual(texts(ms[1] as Move), ['[Approve]', '[Request changes]', '[answer]', '[start]', '[x]'], 'no [open HTML] without a listed report file');
+  assert.deepEqual(texts(ms[2] as Move), ['[answer]', '[start]', '[focus]', '[x]']);
+  assert.deepEqual(texts(ms[4] as Move), ['[focus]', '[open PR]', '[show]']);
+  assert.deepEqual(texts(ms[5] as Move), ['[open PR]', '[show]']);
+  assert.deepEqual(texts(ms[6] as Move), ['[open PR]', '[show]']);
+  assert.deepEqual(texts(ms[2] as Move, rowOf(onLane('checkout-retry'))), ['[answer]', '[start]', '[f focus]', '[x]'], 'key letters only where the key does the same');
+  const live = moves({...SNAP, needs: [], lanes: [mk('ask', 'needs', {asks: [{node: 'impl', agent: 'claude-a-impl', text: 'Which port?'}] as never})]}, '');
+  assert.deepEqual(texts(live[0] as Move), ['[focus]', '[answer]', '[start]'], 'a live ask has no [x]');
+  const plain = moves({...SNAP, needs: [{...NEED, prompts: []}], lanes: []}, '');
+  assert.deepEqual(texts(plain[0] as Move), ['[start]', '[x]']);
+  const group = moves({...SNAP, needs: [{...NEED, group: true}], lanes: []}, '');
+  assert.deepEqual([group[0]?.kind, ...texts(group[0] as Move)], ['need-group', '[start]', '[x]']);
+});
+
+test('card buttons act on the card\'s move, never on the cursor row', () => {
+  const s = onLane('term-graphics-plan');
+  const card = (m: Move, a: string, extra: object = {}): Intent => ({type: 'card', move: m.ref, act: a, ...extra}) as Intent;
+  const ms = moves(SNAP, '');
+  const q7 = ms[2] as Move;
+  const [answered] = act(s, card(q7, 'answer'));
+  assert.deepEqual(answered.popup?.kind === 'answer' ? [answered.popup.key, answered.popup.ref] : null, [key('checkout-retry'), {kind: 'question', id: 7}]);
+  const [, started] = act(s, card(q7, 'start'));
+  assert.equal(started?.type === 'startItem' && started.item.kind === 'lane-question' ? `${started.item.lane.lane}:${started.item.id}` : '', 'checkout-retry:7');
+  const [, focused] = act(s, card(q7, 'focus'));
+  assert.equal(focused?.type === 'focusAgent' ? focused.lane.lane : '', 'checkout-retry');
+  const [, sent] = act(s, card(ms[0] as Move, 'start'));
+  assert.deepEqual(sent?.type === 'typePrompt' ? [sent.session, sent.entry, sent.text] : null, ['graph', 1, '/reload-plugins']);
+  const [, opened] = act(s, card(ms[5] as Move, 'openPr'));
+  assert.equal(opened?.type === 'openUrl' ? opened.url : '', 'https://github.com/example/app/pull/902');
+  const [, chosen] = act(s, card(ms[1] as Move, 'choose', {label: 'Approve'}));
+  assert.deepEqual(chosen?.type === 'sendAnswer' ? [chosen.lane.lane, chosen.text] : null, ['next-move-card', 'Approve']);
+  const [gone, none] = act(s, {type: 'card', move: {kind: 'lane', key: 'nope#x'}, act: 'focus'});
+  assert.deepEqual([gone.message, none], ['that item is gone', null]);
+});
+
+test('[›] steps 1 → 2 → 3 → 4, each from the card\'s current move (review round 3)', () => {
+  let s = onLane('term-graphics-plan');
+  const step = (st: PanelState): PanelState => act(st, {type: 'card', move: current(st).ref, act: 'step', delta: 1})[0];
+  const order: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    s = step(s);
+    order.push(currentMove(moves(SNAP, ''), rowOf(s)) + 1);
+  }
+  assert.deepEqual(order, [2, 3, 4]);
+  assert.equal(s.cursorId, titleRowId(key('checkout-retry'), {kind: 'question', id: 8}), 'on the title row of move 4');
+  const back = act(s, {type: 'card', move: current(s).ref, act: 'step', delta: -1})[0];
+  assert.equal(currentMove(moves(SNAP, ''), rowOf(back)) + 1, 3, '[‹] goes back one');
+});
+
+test('[›] to a folded NEEDS YOU lane unfolds it, lands on its title row, and the next [›] goes on', () => {
+  // the lane folded with Space, and the whole group folded with -
+  for (const folded of [new Set([key('checkout-retry')]), new Set([key('checkout-retry'), key('next-move-card')])]) {
+    const s0: PanelState = {...INITIAL, flipped: folded, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})};
+    const s1 = act(s0.flipped.has(key('next-move-card')) ? {...s0, cursorId: `L${key('next-move-card')}`} : s0, {type: 'card', move: (moves(SNAP, '')[1] as Move).ref, act: 'step', delta: 1})[0];
+    assert.equal(s1.flipped.has(key('checkout-retry')), false, 'its key left flipped');
+    assert.equal(s1.cursorId, titleRowId(key('checkout-retry'), {kind: 'question', id: 7}));
+    assert.equal(ctxFor(s1).rows.findIndex((r) => r.id === s1.cursorId) >= 0, true, 'the title row is drawn');
+    const s2 = act(s1, {type: 'card', move: current(s1).ref, act: 'step', delta: 1})[0];
+    assert.equal(s2.cursorId, titleRowId(key('checkout-retry'), {kind: 'question', id: 8}), 'never back to move 1');
+  }
+});
+
+test('[show] puts the cursor on the move\'s row and opens its lane on the graph tab', () => {
+  const [s] = act(onLane('term-graphics-plan'), {type: 'card', move: (moves(SNAP, '')[4] as Move).ref, act: 'show'});
+  assert.deepEqual([s.cursorId, s.mode, s.tab], [`L${key('cache-bundle')}`, 'detail', 'graph']);
+});
+
+test('[x] on the card: the first press arms it, the second sends; another key disarms', () => {
+  const m = (moves(SNAP, '')[2] as Move).ref;
+  const [armed, e1] = act(INITIAL, {type: 'card', move: m, act: 'dismiss'});
+  assert.equal(e1, null);
+  assert.ok(armed.cardArmed, 'armed');
+  const [, e2] = act(armed, {type: 'card', move: m, act: 'dismiss'});
+  assert.equal(e2?.type === 'dismiss' && e2.target.kind === 'question' ? e2.target.id : null, 7);
+  const [off] = act(armed, {type: 'move', delta: 1});
+  assert.equal(off.cardArmed, null);
+  const [esc] = act(armed, {type: 'back'});
+  assert.equal(esc.cardArmed, null);
+  const [timer] = act(armed, {type: 'disarm', seq: armed.cardArmed?.seq ?? -1});
+  assert.equal(timer.cardArmed, null, 'the 5 s timer');
+});
+
+test('heights: the full card at 22 rows or more, one line from 10, none under 10; m hides it', () => {
+  assert.equal(cardRows(INITIAL, 40, true), 4);
+  assert.equal(cardRows(INITIAL, 22, true), 4);
+  assert.equal(cardRows(INITIAL, 21, true), 1);
+  assert.equal(cardRows(INITIAL, 10, true), 1);
+  assert.equal(cardRows(INITIAL, 9, true), 0);
+  assert.equal(cardRows({...INITIAL, strip: false}, 40, true), 0);
+  assert.equal(cardRows({...INITIAL, screen: 'standup'}, 40, true), 0);
+  assert.equal(cardRows(INITIAL, 40, false), 1, 'nothing waits: one line');
+  const ctx = ctxFor(INITIAL);
+  assert.equal(ctx.layout.listTop, 1 + 1 + 4, 'the list starts under the tabs, the strip and the card');
+});
+
+const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) => l.map((s) => s.text).join(''));
+
+test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the question, the buttons and a rule', () => {
+  const ctx = ctxFor(onLane('term-graphics-plan'));
+  const lines = text(ctx.card.lines);
+  assert.equal(lines.length, 4);
+  assert.match(lines[0] as string, /^▌ NEXT +● Plugins updated · orchestrator/);
+  assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
+  assert.match(lines[1] as string, /^▌ Reload the plugins/);
+  assert.match(lines[2] as string, /^▌ \[send\] \[x\]/);
+  assert.match(lines[3] as string, /^─+$/);
+  for (const l of lines) assert.ok(l.length <= COLS - 2, `fits: ${l}`);
+});
+
+test('short line: a plan approval shows [answer], never an option and never [x]', () => {
+  const s = {...INITIAL, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})};
+  const lines = text(ctxFor(s, SNAP, 15).card.lines);
+  assert.equal(lines.length, 1);
+  assert.match(lines[0] as string, /^▶ next: next-move-card/);
+  assert.match(lines[0] as string, /\[a answer\] \[›\]$/);
+  assert.doesNotMatch(lines[0] as string, /Approve|\[x\]/);
+});
+
+test('narrow: option buttons never drop; keyless buttons drop first', () => {
+  const s = {...INITIAL, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})};
+  const narrow = contextFor(s, {snap: SNAP, lanes: new Map(SNAP.lanes.map((l) => [laneKey(l), l])), columns: 44, paneRows: ROWS, listWidth: splitWidth(44).list, rowsFor: createRowsCache()});
+  const buttons = text(narrow.card.lines)[2] as string;
+  assert.match(buttons, /\[Approve\] \[Request changes\]/);
+  assert.doesNotMatch(buttons, /\[x\]/);
+});
+
+test('nothing waits: one line, with how many lanes work; under a filter it names the filter', () => {
+  const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('a', 'working'), mk('b', 'working')]};
+  assert.deepEqual(text(ctxFor(INITIAL, quiet).card.lines), ['✓ nothing needs you · 2 lanes working']);
+  assert.deepEqual(text(ctxFor({...INITIAL, filter: 'zzz'}, SNAP).card.lines), ['✓ nothing needs you in filter "zzz"']);
+});
+
+test('clicks: a card button acts; a click under the card still hits its list row', () => {
+  const s = onLane('term-graphics-plan');
+  const ctx = ctxFor(s);
+  const btn = ctx.card.lines[0]?.find((x) => x.text === '[›]');
+  assert.ok(btn);
+  const col = (ctx.card.lines[0] ?? []).slice(0, (ctx.card.lines[0] ?? []).indexOf(btn)).reduce((n, x) => n + x.text.length, 0);
+  const [stepped] = update(s, {type: 'click', line: ctx.card.top, col}, ctx);
+  assert.equal(stepped.cursorId, titleRowId(key('next-move-card'), {kind: 'question', id: 4}));
+  const first = ctx.rows.findIndex((r) => r.kind === 'header');
+  const [clicked] = update(INITIAL, {type: 'click', line: ctx.layout.listTop + first + 1, col: 5}, ctxFor(INITIAL));
+  assert.equal(clicked.cursorId, ctx.rows[first + 1]?.id, 'the row under the card');
+});
+
+test('mounted: the card shows under the strip and [›] steps', async () => {
+  const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} />);
+  const frame = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+  const lines = frame.split('\n');
+  assert.match(lines[2] ?? '', /▌ NEXT/, 'line 3: under the top tabs and the strip');
+  app.unmount();
+});
