@@ -6,7 +6,7 @@
 #   nothing; a new folder in the registry is seen at once;
 # - a tick asks Herdr for the agent list once (agent_list_memo), not once per lane step; a herdr call
 #   that changes something drops the memo; its lane steps read the lane's scalar fields from one jq, so a
-#   full tick starts fewer jq;
+#   full tick starts fewer jq; the sessions with a pane come from one yq, not one a session file;
 # - await.sh does not scan while another scan holds the scan lock (that holder scans again itself);
 # - a new standup jq program (a cache version change) rebuilds the lane parts without git: the git
 #   facts of a lane part (its repository name, its project folder) are kept per lane file;
@@ -80,6 +80,17 @@ check_eq "the memo: a read verb keeps it (one agent list for three reads)" "1" "
 : >"$TK_TMP/calls.log"
 memo agent rename claude-a claude-a2
 check_eq "a herdr call that changes something drops it (the next read asks again)" "2" "$(lists)"
+
+echo "== tickcut: the sessions with a pane, from one yq =="
+printf '#!/usr/bin/env bash\necho x >>"%s/yq.count"\nexec "%s" "$@"\n' "$TK_TMP" "$(command -v yq)" >"$TK_TMP/shim/yq"
+chmod +x "$TK_TMP/shim/yq"
+for s in s1 s2 s3 s4 s5 s6 s7; do tk session set --session "$s" --key pane --value "w9:$s" >/dev/null; done
+tk session set --session nopane --key orchestrator --value x >/dev/null
+rm -f "$TK_TMP/yq.count"
+got="$(cd "$TK_TMP" && PATH="$TK_TMP/shim:$PATH" bash -c '. "$1/scripts/src/common.sh"; . "$1/scripts/src/afk.sh"; . "$1/scripts/src/panes.sh"; . "$1/scripts/src/events.sh"; sessions' _ "$PLUGIN" | sort | paste -sd ' ' -)"
+check_eq "every session with a pane, none without" "graph s1 s2 s3 s4 s5 s6 s7" "$got"
+check_eq "one yq for 9 session files (one a file before)" "1" "$(grep -c . "$TK_TMP/yq.count" 2>/dev/null)"
+for s in s1 s2 s3 s4 s5 s6 s7 nopane; do rm -f "$XDG_STATE_HOME/herdr-graph/sessions/$s.yaml"; done
 
 echo "== tickcut: await.sh does not scan while another scan holds the scan lock =="
 sleep 60 &
