@@ -11,6 +11,7 @@ Back to the [quick start](../README.md).
 | [Lanes, patterns and lane types](lane-types.md) | What a lane, pattern, role and lane file are; every shipped pattern; queued, atomic and browser-check lanes |
 | [Agents](agents.md) | Agent kinds, startup dialogs, adopting an agent, what the orchestrator may do alone |
 | [The engine](engine.md) | How lanes move: phase goals, gates, agent results, waking the orchestrator, the event log |
+| [The Rust engine](engine-rust.md) | How to build the Rust binary, switch to it and fall back to bash; the compatibility contract and code style |
 | [GitHub calls](github.md) | How the plugin calls GitHub and stays inside its rate limits |
 | [The Herdr panel](panel.md) | How to install, open and use the panel |
 | [What it looks like](screenshots.md) | Screenshots of the chat, the graph panel (every tab and popup) and the data pane |

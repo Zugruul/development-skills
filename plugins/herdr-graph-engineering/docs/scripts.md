@@ -47,6 +47,7 @@ guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: 
 status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 report.sh --lane L --node N --result R [--ref X] [--run ID]  an agent reports its own result (each role brief ends with it): recorded at once, the orchestrator woken
+engine-preflight.sh check|install|build [--jobs N]|path  the Rust engine binary (docs/engine-rust.md): the pinned toolchain, rustup into the home without sudo, the build; the bash engine needs none of it
 wait.sh --timeout S (--pid P | --file F [--contains T] | --gone F)  an agent's one safe wait (each role names it): on a pid or a file, always with a time limit, never pgrep -f on its own command line
 check-pattern.sh (FILE | --name P)                      validate a pattern
 video-preflight.sh [--cli CMD]                          browser-check video: install Playwright's bundled ffmpeg, VIDEO READY or VIDEO UNAVAILABLE
@@ -76,6 +77,8 @@ The tests are hermetic. They use throwaway repositories and a stub `herdr`. They
 - Each section has a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s). A section that passes the limit ends in one FAIL line.
 - To run only some sections, name them: `run-tests.sh gate e2e-code`.
 - Each section prints a `SECTION <name> <seconds>s` line. The run ends with the 10 slowest sections.
+
+`HERDR_GRAPH_TEST_ENGINE=rust` runs the suite on the Rust engine binary: each ported script runs `herdr-graph` (`HERDR_GRAPH_BIN`, else the build of `engine-preflight.sh build`). The default, `bash`, runs every bash body. See [The Rust engine](engine-rust.md#tests-on-the-binary).
 
 The `section-e2e-*.sh` sections drive every lane type from `lane.sh new` to closed. They use the real `engine.sh tick`, with stub herdr, gh and agents. Their helpers are in `tests/_e2e.sh`. A check marked `KNOWN` is a real engine bug that stays visible. It is not counted. It fails when the bug is fixed.
 
