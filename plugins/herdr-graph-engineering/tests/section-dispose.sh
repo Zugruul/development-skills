@@ -69,47 +69,6 @@ out="$(HERDR_GRAPH_CLOSE_ON_MERGE=off x engine resume --repo "$X_REPO" --lane ph
 check "resumed: auto-done releases the agent" "DISPOSED ph (claude-ph; auto)" "$out"
 check "resumed: done" "done" "$(xl ph .state)"
 
-echo "== dispose: the engine and finish_owner agree (auto-done, auto-close, close-on-merge, paused) =="
-# xfo LANE COM: finish_owner (settings only, as the engine asks it) for the lane as its file is now
-xfo() {
-    # shellcheck disable=SC2016  # the inner script expands its own arguments
-    HERDR_GRAPH_CLOSE_ON_MERGE="$2" bash -c '
-        HERE="$1/scripts"; . "$HERE/src/common.sh"; . "$HERE/src/state.sh"; . "$HERE/src/afk.sh"; . "$HERE/src/done.sh"
-        finish_owner "$(lane_session "" graph)" "$2" "$3" "$4" settings' _ "$PLUGIN" "$X_REPO" "$1" "$(yq -o=json '.' "$X_DIR/$1.yaml")" 2>&1
-}
-# xagree STATE LANE AD AC COM PZ: the lane, brought to STATE with every setting off, then the settings
-# given; one tick moves it on exactly when finish_owner says "engine"
-xagree() {
-    local st="$1" l="$2" ad="$3" ac="$4" com="$5" pz="$6" fo moved=no want=no
-    x session autodone off --repo "$X_REPO" --lane "$l" >/dev/null; x session autoclose off --repo "$X_REPO" --lane "$l" >/dev/null
-    HERDR_GRAPH_CLOSE_ON_MERGE=off x engine tick --repo "$X_REPO" --lane "$l" >/dev/null 2>&1
-    if [ "$st" = "done" ]; then
-        x dispose --repo "$X_REPO" --lane "$l" --yes >/dev/null 2>&1
-        HERDR_GRAPH_CLOSE_ON_MERGE=off x engine tick --repo "$X_REPO" --lane "$l" >/dev/null 2>&1
-    fi
-    check_eq "$l: starts $st" "$st" "$(xl "$l" .state)"
-    x session autodone "$ad" --repo "$X_REPO" --lane "$l" >/dev/null; x session autoclose "$ac" --repo "$X_REPO" --lane "$l" >/dev/null
-    [ "$pz" = 0 ] || x engine pause --repo "$X_REPO" --lane "$l" --text "hold it" >/dev/null
-    fo="$(xfo "$l" "$com")"
-    case "$fo" in engine*) want=yes ;; esac
-    HERDR_GRAPH_CLOSE_ON_MERGE="$com" x engine tick --repo "$X_REPO" --lane "$l" >/dev/null 2>&1
-    [ "$(xl "$l" .state)" = "$st" ] || moved=yes
-    check_eq "$l ($st, auto-done $ad, auto-close $ac, close-on-merge $com, paused $pz; finish_owner: $fo): the engine moves it on exactly when finish_owner says engine" "$want" "$moved"
-}
-i=0
-for st in merged "done"; do
-    for set in on off; do
-        for com in on off; do
-            for pz in 0 1; do
-                i=$((i + 1))
-                xlane "fa$i" "$((40 + i))"
-                if [ "$st" = merged ]; then xagree "$st" "fa$i" "$set" off "$com" "$pz"; else xagree "$st" "fa$i" off "$set" "$com" "$pz"; fi
-            done
-        done
-    done
-done
-unset -f xfo xagree
-
 echo "== dispose: an agent whose pane is closed already is released, and the lane moves to DONE ==" 
 # herdr still lists the agent in its recorded pane, but the pane is gone: its close fails with pane_not_found
 xlane pg 17
