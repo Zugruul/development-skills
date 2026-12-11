@@ -50,8 +50,8 @@ import {actionText, noteAction} from '../source/crash-log.js';
 /** How long the open CLOSED lanes must stay the same before the source reads their full records. */
 export const WANT_REST_MS = 150;
 
-/** The motion spinner's frame time: 4 frames a second (chart-styles plan, section 4). */
-export const SPIN_MS = 250;
+/** The motion spinner's frame time: 2 frames a second, the first fallback of the motion budget (chart-styles plan, section 4: 4 a second cost 6.9 CPU points). */
+export const SPIN_MS = 500;
 
 /** The terminal's colour depth, once: the Look's area and ramp need 256 colours (ui/theme.ts). */
 const LEVEL = colorLevel();
@@ -201,10 +201,12 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const cursor = cursorIndex(state, rows);
   const lane = selectedLane(state, ctx);
-  // the motion spinner: one timer, only while the style is spinner and a running node or its lane row is on the screen
+  // the motion spinner: one timer, only while the style is spinner and the selected lane runs a node on the
+  // screen (its row in the list window, or its detail); the motion budget's fallbacks (2 frames a second,
+  // the selected lane only: chart-styles plan, section 4)
   const top = listScroll(state, ctx);
-  const spinning = state.look.motion === 'spinner' && state.screen === 'control'
-    && (rows.slice(top, top + layout.listRows).some((r) => r.kind === 'lane' && running(r.lane)) || Boolean(layout.detail && lane && running(lane)));
+  const spinning = state.look.motion === 'spinner' && state.screen === 'control' && Boolean(lane && running(lane))
+    && (cursor >= top && cursor < top + layout.listRows || Boolean(layout.detail));
   useEffect(() => {
     if (!spinning) return undefined;
     const t = setInterval(() => setFrame((f) => (f + 1) % 1000), SPIN_MS);

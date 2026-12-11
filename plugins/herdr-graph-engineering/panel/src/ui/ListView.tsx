@@ -40,7 +40,7 @@ export const ListView = memo(function ListView({rows, scroll, height, cursor, wi
         <Box key={row.id} height={1} flexShrink={0} overflow="hidden">
           <RowView row={row} selected={scroll + i === cursor} width={width} mark={marks?.get(row.id)} start={starts?.get(row.id)} choices={choices?.get(row.id)} hovered={row.id === hoverId}
             closed={row.kind === 'more' || row.kind === 'closedbar' ? closed : undefined} noteArmed={row.id === noteArmed}
-            changed={row.kind === 'lane' && seen ? seen.get(row.key) !== laneSignature(row.lane) : false} look={row.kind === 'lane' ? laneLook(row.lane) : undefined} />
+            changed={row.kind === 'lane' && seen ? seen.get(row.key) !== laneSignature(row.lane) : false} look={row.kind === 'lane' ? laneLook(row.lane, scroll + i === cursor) : undefined} />
         </Box>
       ))}
     </Box>
