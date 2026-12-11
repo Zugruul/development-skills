@@ -77,6 +77,24 @@ contexts = ["pane", "workspace"]
 command = ["bash", "scripts/panel-action.sh", "next-needs-me"]
 
 [[actions]]
+id = "next-blocked"
+title = "Graph: next blocked lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "blocked"]
+
+[[actions]]
+id = "next-failed"
+title = "Graph: next failed lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "failed"]
+
+[[actions]]
+id = "next-done"
+title = "Graph: next done lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "done"]
+
+[[actions]]
 id = "open-link"
 title = "Graph: open report or pull request"
 contexts = ["pane"]
