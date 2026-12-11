@@ -297,6 +297,9 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/ticktime.sh"
 # shellcheck source=src/standup.sh
 . "$HERE/src/standup.sh"
+# the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -1930,7 +1933,7 @@ tick() {
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
     local r d w rest=() scope="$lane" lane="$lane" widened="" old=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
-    TICK_T0=$SECONDS
+    TICK_T0=$SECONDS TICK_STEPS=0
     # where each run spends its time: <lane folder>/ticktime.jsonl (src/ticktime.sh)
     tt_init
     while IFS= read -r r; do
@@ -1969,7 +1972,7 @@ tick() {
             # An update installed a newer herdr copy during this run (copy_old): this process runs
             # old code, so it runs no next round and the flag goes to a detached tick, which runs
             # from the newest copy (engine.sh starts as newest_scripts)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail || { copy_old && old=1; }; then
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail || round_short || { copy_old && old=1; }; then
                 # a full request left goes to a detached tick without the lane
                 [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
@@ -2044,6 +2047,23 @@ tick_tail() {
 # over_budget_tail: over_budget, with the time the steps after the lanes need (tick_tail) kept
 over_budget_tail() { [ $((SECONDS - ${TICK_T0:-$SECONDS} + (${TICK_TAIL_MS:-0} + 999) / 1000)) -ge "$(tick_budget)" ]; }
 tick_budget() { echo "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))"; }
+# start_reserve: HERDR_GRAPH_START_RESERVE, the seconds an agent start needs at least (20: herdr agent
+# start takes 4 s at p50 and 14 s at p99); 0 turns the check off
+start_reserve() { case "${HERDR_GRAPH_START_RESERVE:-20}" in '' | *[!0-9]*) echo 20 ;; *) echo "${HERDR_GRAPH_START_RESERVE:-20}" ;; esac; }
+# round_short: 0 when what is left of the run's tick budget, less the tail (tick_tail), is less than
+# the start reserve: no new round begins, so no lane step of it starts an agent with a few seconds left
+round_short() { [ $(($(tick_budget) - (SECONDS - ${TICK_T0:-$SECONDS}) - (${TICK_TAIL_MS:-0} + 999) / 1000)) -lt "$(start_reserve)" ]; }
+# start_room: 0 when the lane step (lane_tick: LANE_END) has the time an agent start needs. Outside a
+# tick step (the chat's engine.sh start) there is no deadline. The reserve is at most the configured
+# lane budget (LANE_LIM): only the tick budget's clamp defers a start, never the user's own setting.
+# The run's first lane step (LANE_FIRST) always has room: a later tick would give it no more.
+# START_NEED: the seconds needed
+start_room() {
+    START_NEED="$(start_reserve)"
+    [ "$START_NEED" -le "${LANE_LIM:-45}" ] || START_NEED="${LANE_LIM:-45}"
+    [ -n "${LANE_END:-}" ] && [ "${LANE_FIRST:-1}" -eq 0 ] || return 0
+    [ $((LANE_END - SECONDS)) -ge "$START_NEED" ]
+}
 
 # A tick's temporary files (.tick-out.*, .lane-tick.*) go when the tick ends, also on a signal: an
 # EXIT trap (only when the process has none of its own) removes the ones it made and stops a lane
@@ -2080,7 +2100,7 @@ tick_sweep() { # dir
 }
 
 tick_repo() { # repo dir
-    local r="$1" d="$2" f x all lanes left="" acted=0 out ticked="" lt ln lj
+    local r="$1" d="$2" f x all lanes left="" deferred="" acted=0 out ticked="" lt ln lj
     tick_trap
     tt_start "$d"
     tick_sweep "$d"
@@ -2158,11 +2178,13 @@ tick_repo() { # repo dir
             ticked="$ticked$ln"$'\n'
             TT_WHERE="$ln"
             lane_tick "$r" "$d" "$f"
+            # a start it deferred for want of time (start_node: start_room): the next run takes the lane
+            [ "${LANE_DEFER:-0}" -eq 0 ] || deferred="$deferred$f"$'\n'
             tt_ms; tt_lane "$TT_WHERE" $((TT_MS - lt)) 0
             TT_WHERE=lanes
         done <<<"$lanes"
-        if [ -n "$left" ]; then
-            printf '%s' "$left" >"$d/.tick-next"
+        if [ -n "$left$deferred" ]; then
+            printf '%s' "$left$deferred" >"$d/.tick-next"
             # the lanes left are a full request: a lane-scoped holder or reader that takes the lock
             # next runs them, or hands them off, without its lane
             tick_defer "$d" "$lane"
@@ -2307,6 +2329,15 @@ lane_tick() {
     pre=$(($(tick_budget) - (SECONDS - ${TICK_T0:-$SECONDS}) - (${TICK_TAIL_MS:-0} + 999) / 1000))
     [ "$pre" -ge 5 ] || pre=5
     [ "$lim" -le "$pre" ] || lim=$pre
+    # the step's deadline: start_node keeps an agent start out of a step that would be stopped before
+    # the start ends (start_room); LANE_LIM is the configured lane budget, before the clamp
+    LANE_END=$((SECONDS + lim)) LANE_LIM="${HERDR_GRAPH_LANE_BUDGET:-45}" LANE_DEFER=0
+    case "$LANE_LIM" in '' | *[!0-9]* | 0) LANE_LIM=45 ;; esac
+    # the run's first lane step has the most time any tick gives: it never defers (a defer would
+    # come back to the same budget)
+    LANE_FIRST=0
+    [ "${TICK_STEPS:-0}" -gt 0 ] || LANE_FIRST=1
+    TICK_STEPS=$((${TICK_STEPS:-0} + 1))
     o="$(mktemp "$d/.lane-tick.XXXXXX" 2>/dev/null)" || { reconcile "$r" "$d" "$f" 0; return 0; }
     tick_tmp "$o"
     [ ! -e "$o.late" ] || rm -f "$o.late"
@@ -2341,6 +2372,7 @@ lane_tick() {
                     ($'\037MOVED 0'*) still=1 marked=1 ;;
                     ($'\037MOVED'*) marked=1 ;;
                     ($'\037RECORDED '*) rec="$rec${recs:+$'\n'}${line#$'\037RECORDED '}" recs=1 ;;
+                    ($'\037DEFER'*) LANE_DEFER=1 ;;
                 esac ;;
             (*) lines="$lines$line"$'\n' ;;
         esac
@@ -2392,41 +2424,7 @@ loop_lock() {
     if ! lock_pid_write "$l"; then rm -rf "${l:?}"; return 1; fi
 }
 
-# The copies of the plugin a user has (a checkout, Herdr's install, each client's plugin cache) do
-# not sit side by side, so newest_scripts alone cannot compare them. Every tick and every loop
-# records its scripts folder in the state folder's file `copies` (one line each, builtins), and the
-# loop runs the newest of them (loop_newest): a loop of an older copy, or of a copy that was removed,
-# hands over. Equal versions keep the running loop. A copy in a linked git worktree (a lane's
-# checkout: its .git is a file that names a worktrees folder) is never recorded or chosen: its
-# branch may hold a bumped version or code not merged yet (copy_linked). Only an installed copy and
-# the primary checkout count. An installed Herdr copy (copy_installed) always wins over every other
-# copy, whatever the versions: a branch switch or an edit in a development checkout must never change
-# the running loop's code (F30). The others count only when no installed Herdr copy is known.
-LOOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
-
-# copy_installed DIR: 0 when DIR is in Herdr's own plugin folder (where `herdr plugin list --json`
-# puts each managed_path), so a copy Herdr installed and updates, not a development checkout
-copy_installed() {
-    case "$1" in "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/"*) return 0 ;; esac
-    return 1
-}
-
-# copy_linked DIR: 0 when DIR is inside a linked git worktree: the nearest .git above it is a file
-# whose gitdir names a worktrees folder (builtins only; a submodule's .git file names modules)
-copy_linked() {
-    local d="$1" l=""
-    while [ -n "$d" ] && [ "$d" != / ]; do
-        if [ -f "$d/.git" ]; then
-            { read -r l <"$d/.git"; } 2>/dev/null
-            case "$l" in gitdir:*/worktrees/*) return 0 ;; esac
-            return 1
-        fi
-        [ ! -e "$d/.git" ] || return 1
-        d="${d%/*}"
-    done
-    return 1
-}
-
+# The copies of the plugin (src/copies.sh): every tick and loop records its own folder (copies_note).
 # copies_note: record this copy's scripts folder in the state folder's `copies`, once (never a
 # linked worktree's)
 copies_note() {
@@ -2438,43 +2436,6 @@ copies_note() {
     fi
     printf '%s\n' "$HERE" >>"$f" 2>/dev/null
     return 0
-}
-
-# copy_version SCRIPTS-DIR: the version of the copy whose scripts folder that is, empty when unreadable
-copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/dev/null; }
-
-# loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
-# (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
-# (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
-# An installed Herdr copy (copy_installed) wins over any other copy, also an older one or a tie.
-# A copy in a linked worktree (copy_linked) and a copy without engine.sh do not count; with none
-# left, it prints nothing. Missing copies are dropped from `copies`.
-loop_newest() {
-    local best="" bestv="" inst="" instv="" c n v seen=$'\n' gone=0
-    while IFS= read -r c; do
-        [ -n "$c" ] || continue
-        if [ ! -f "$c/engine.sh" ]; then gone=1; continue; fi
-        n="$(HERE="$c" newest_scripts 2>/dev/null)"
-        for c in "$c" "$n"; do
-            case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
-            seen="$seen$c"$'\n'
-            # shellcheck disable=SC2015  # on purpose: continue unless a plugin copy that copy_linked refuses
-            [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
-            v="$(copy_version "$c")"
-            [ -n "$v" ] || continue
-            if copy_installed "$c"; then
-                if [ -z "$inst" ] || version_gt "$v" "$instv"; then inst="$c" instv="$v"; fi
-            elif [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
-        done
-    done < <(printf '%s\n' "$@" "$HERE"; cat "$LOOP_STATE_DIR/copies" 2>/dev/null)
-    if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
-        while IFS= read -r c; do [ ! -f "$c/engine.sh" ] || printf '%s\n' "$c"; done <"$LOOP_STATE_DIR/copies" >"$LOOP_STATE_DIR/copies.$$" 2>/dev/null &&
-            mv "$LOOP_STATE_DIR/copies.$$" "$LOOP_STATE_DIR/copies" 2>/dev/null
-        rm -f "$LOOP_STATE_DIR/copies.$$"
-    fi
-    [ -z "$inst" ] || best="$inst"
-    printf '%s' "$best"
-    [ -z "$best" ] || printf '\n'
 }
 
 # loop_log TEXT: one time-stamped line in the timer's log
@@ -3325,6 +3286,17 @@ start_node() {
         tab="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane.tab_id // ""')"
         [ -n "$tab" ] || tab="$(jq -r --arg n "$node" '.nodes[$n].tab // ""' <<<"$lj")"
     else
+    # a tick step stopped by its watchdog in the middle of the tab create, the agent start or the
+    # record leaves a half-finished start: with less time left than a start needs, the node waits for
+    # the next tick, which has a full budget
+    if ! start_room; then
+        release_claim "not enough tick budget left for an agent start"
+        tick_defer "$(lane_dir "$r")" "${lane:-}"
+        # the lane goes to the next run's lanes first (tick_run: .tick-next)
+        printf '\037DEFER\n'
+        printf 'WAIT %s %s: not enough tick budget left for an agent start (%ss left, %ss needed); next: the next tick\n' "$n" "$node" "$((LANE_END - SECONDS))" "$START_NEED"
+        return 0
+    fi
     # the tab, recorded around its create
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     if [ -n "$vfile" ]; then
@@ -4565,7 +4537,8 @@ why_lane() { # one line: shown, reason, next, since
 # state: it hands over to the copy the timer runs (loop_newest: the installed copy), with the same
 # arguments. A script of the checkout starts a tick by its own path (signal.sh's event scan, lane.sh,
 # merge.sh, resume.sh), and that tick took the shared tick lock. With no other copy known it runs as it is.
-if copy_linked "$HERE"; then
+# HERDR_GRAPH_USE_LOCAL=1 keeps this copy (development; src/copies.sh copy_handover).
+if [ -z "${HERDR_GRAPH_USE_LOCAL:-}" ] && copy_linked "$HERE"; then
     newest="$(loop_newest)"
     [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
 fi

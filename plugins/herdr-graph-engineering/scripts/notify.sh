@@ -94,6 +94,10 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
+copy_handover notify.sh "$@"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # shellcheck source=src/panes.sh
