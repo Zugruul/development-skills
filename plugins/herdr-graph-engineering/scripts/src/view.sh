@@ -51,13 +51,14 @@ view_lane_facts() {
     # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
     mc=null bh=""
     n="${f##*/}"; n="${n%.yaml}"
-    if [ "${f%/*}" = "$d" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
+    if [ "${f%/*}" = "$d" ] && [ -f "$d/merge/$n.json" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
         b="$(jq -r '.branch // ""' <<<"$lj")"
         [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
     else mc=null; fi
     # the AFK tiers that decide this lane's human nodes, [] when none do
     ht="[]"
-    [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
+    # a lane whose text names no "human" has no such question: no jq for it
+    [ "${f%/*}" != "$d" ] || case "$lj" in *'"human"'*) false ;; *) true ;; esac || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
         ht="$(human_tiers "$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")" "$r" "$n")"
     cf=0; [ "${f%/*}" = "$d" ] || cf=1
 }

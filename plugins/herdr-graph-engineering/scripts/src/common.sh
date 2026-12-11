@@ -767,13 +767,15 @@ live_scripts() {
 }
 
 # lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",
-# .owner // ""), in one jq, kept in LF_LANE, LF_STATE and LF_OWNER while the text is the same (call
-# it in the shell that reads them: a command substitution keeps nothing). The values are what
-# `jq -r` gives for each field alone.
-LF_TEXT="" LF_LANE="" LF_STATE="" LF_OWNER=""
+# .owner // "", .pattern // ""), in one jq, kept in LF_LANE, LF_STATE, LF_OWNER and LF_PATTERN while
+# the text is the same (call it in the shell that reads them: a command substitution keeps nothing).
+# The values are what `jq -r` gives for each field alone. LF_PAUSED: "null" for a lane not paused,
+# else "set".
+LF_TEXT="" LF_LANE="" LF_STATE="" LF_OWNER="" LF_PATTERN="" LF_PAUSED=""
 lane_fields() {
     [ "$1" != "$LF_TEXT" ] || [ -z "$1" ] || return 0
-    IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
+    IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER LF_PATTERN LF_PAUSED < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end),
+        (.pattern // "" | if type == "string" then . else tojson end), (if .paused == null then "null" else "set" end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
     LF_TEXT="$1"
 }
 
