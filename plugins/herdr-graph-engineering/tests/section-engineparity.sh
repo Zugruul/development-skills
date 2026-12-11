@@ -90,7 +90,7 @@ else
     echo "== parity: wait.sh into a reader that went away =="
     # closed ENGINE PIPE [make]: the exit code of wait.sh whose stdout reader closed its stdin
     # first, with SIGPIPE at its default action (PIPE default) or ignored (PIPE ignore: a caller such
-    # as a CI runner or nohup leaves it so). perl sets SIGPIPE, as bash cannot undo an ignore that it
+    # as the macOS CI runner leaves it so). perl sets SIGPIPE, as bash cannot undo an ignore that it
     # started with. With make, the reader makes the file only after it closed, so the DONE line
     # always meets a closed pipe; without it, the wait times out and the TIMEOUT line meets it.
     closed() {

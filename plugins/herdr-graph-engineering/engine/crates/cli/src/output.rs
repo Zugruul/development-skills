@@ -6,7 +6,7 @@
 //! what the caller left SIGPIPE to do:
 //!
 //! - At its default action, SIGPIPE kills the shell, and its caller reads exit 141 (128 + SIGPIPE).
-//! - Ignored by the caller (a CI runner, `nohup`), it stays ignored: bash cannot trap a signal that
+//! - Ignored by the caller (a parent such as the macOS CI runner), it stays ignored: bash cannot trap a signal that
 //!   was ignored when it started. The `printf` fails with a write error line on stderr, and the
 //!   script goes on to its own exit code.
 //!

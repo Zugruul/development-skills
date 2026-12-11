@@ -61,7 +61,7 @@ bin_exec() {
     if b="$(bin_path)"; then
         # HERDR_GRAPH_SIGPIPE: how the caller left SIGPIPE. A bash body dies of it (exit 141) when
         # it is at its default action, and goes on after a write error when the caller ignored it
-        # (a CI runner, nohup). The Rust runtime ignores SIGPIPE in both cases, so the binary reads
+        # (a parent such as the macOS CI runner). The Rust runtime ignores SIGPIPE in both cases, so the binary reads
         # this instead. bash cannot trap a signal that was ignored when it started: the trap below
         # takes only when SIGPIPE was not ignored.
         local pipe=ignore
