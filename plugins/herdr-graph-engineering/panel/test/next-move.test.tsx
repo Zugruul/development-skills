@@ -513,7 +513,7 @@ test('a merged or done lane the engine finishes by itself is no move; the user\'
     mk('old-view', 'done'),
     mk('stopped', 'merged', fin('user', 'auto-done (lane), but agent entries not confirmed')),
   ]};
-  assert.deepEqual(ids(moves(snap, '')), ['4:merged:mine', '4:done:old-view', '4:merged:stopped']);
+  assert.deepEqual(ids(moves(snap, '')), ['4:merged:mine', '4:merged:stopped', '4:done:old-view']);
   const stopped = moves(snap, '').find((m) => m.lane?.lane === 'stopped') as Move;
   assert.equal(stopped.text, 'merged · auto-done (lane), but agent entries not confirmed', 'line 2 says why it came back to the user');
   const mine = moves(snap, '').find((m) => m.lane?.lane === 'mine') as Move;

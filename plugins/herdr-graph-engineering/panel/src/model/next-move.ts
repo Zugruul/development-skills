@@ -148,9 +148,20 @@ function needMove(n: OrchestratorNeed): Move {
     text: n.text.split('\n')[0] ?? ''};
 }
 
+/** Line 2 of a merged or done lane: its section; and why, when the settings give it to the engine but the engine stopped. */
+function finishedText(l: Lane): string {
+  const why = l.finish?.by === 'user' ? l.finish.why : '';
+  return why.includes(', but ') ? `${l.section} · ${why}` : l.section;
+}
+
+/** A merged or done lane the engine moves on by itself (view.json finish): no move. Missing (an older view): a move. */
+export function engineFinishes(l: Lane): boolean {
+  return l.finish?.by === 'engine';
+}
+
 function laneMove(l: Lane, kind: 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done', tier: 1 | 2 | 3 | 4): Move {
   const text = kind === 'failed' ? kindReason(l, 'failed') : kind === 'landable' ? waitingText(l) || 'landable'
-    : kind === 'merged' || kind === 'done' ? l.section : [l.question, ...l.attention].filter(Boolean)[0] ?? 'needs you';
+    : kind === 'merged' || kind === 'done' ? finishedText(l) : [l.question, ...l.attention].filter(Boolean)[0] ?? 'needs you';
   return {ref: {kind: 'lane', key: laneKey(l)}, kind, tier, lane: l, name: l.lane, label: LABEL[kind], since: l.state_since, text};
 }
 
@@ -159,7 +170,7 @@ let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = nu
 /**
  * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
  * open request of each NEEDS YOU lane, lanes in list order; tier 2 failed lanes; tier 3 landable; tier 4
- * merged and done. Built from the snapshot, never from the drawn rows. The same snapshot and filter give
+ * merged and done, but those the engine finishes by itself (view.json finish). Built from the snapshot, never from the drawn rows. The same snapshot and filter give
  * the same array.
  */
 export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
@@ -175,7 +186,7 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   }
   for (const l of lanes) if (isFailed(l)) out.push(laneMove(l, 'failed', 2));
   for (const l of lanes) if (l.section === 'landable' && !isFailed(l)) out.push(laneMove(l, 'landable', 3));
-  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l)) out.push(laneMove(l, l.section, 4));
+  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) out.push(laneMove(l, l.section, 4));
   memo = {snap, filter, out};
   return out;
 }
