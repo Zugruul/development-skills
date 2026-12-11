@@ -20,6 +20,7 @@ import {platform} from '../platform/index.js';
 import {standupBlockIds, standupItems} from '../model/standup-summary.js';
 import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
+import {colorLevel, lookLines, setDrawLook} from '../model/look-cells.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
 import {currentMove, moveButtons, moveKey, moves as movesOf, workingCount} from '../model/next-move.js';
 import {cardLines, cardRows, type CardLine} from '../model/next-move-cells.js';
@@ -78,6 +79,8 @@ export function stripRows(state: PanelState, paneRows: number): number {
 export const TOP_TAB_ROWS = 1;
 
 export function contextFor(state: PanelState, inp: Inputs): FullContext {
+  // the Look this state draws with: a hit test measures the lines the screen shows (model/look-cells.ts)
+  setDrawLook(state.look, colorLevel());
   const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
@@ -156,6 +159,9 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     const pl = inp.lanes.get(p.key);
     const lines = pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines : [];
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.rounds};
+  } else if (p?.kind === 'look') {
+    const lines = lookLines(state.look, p.cursor, tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);

@@ -1,7 +1,8 @@
 // The data pane (node dist/panel.mjs --data): a monitor's data streams beside the graph panel, in a
 // Herdr pane of its own (plan section 1; addendum for S2: an All tab, then one tab per monitor).
 // It follows its graph panel's selection file (the selected monitor's tab; a repository change switches
-// the feed), and persists nothing of its own: focus, zoom, window and filter stay in memory.
+// the feed), and persists nothing of its own: focus, zoom, window and filter stay in memory. It reads the
+// Look (panel-ui.json, the graph panel's Look popup) at start and on each change (source/look-source.ts).
 
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
@@ -16,7 +17,9 @@ import {WINDOWS} from '../model/stream-history.js';
 import type {DataFeed, DataSnapshot} from '../source/repo-streams.js';
 import type {SelectFeed, Selection} from '../source/select-source.js';
 import {SegText} from './LinesView.js';
-import {theme} from './theme.js';
+import {colorLevel, theme} from './theme.js';
+import {setDrawLook} from '../model/look-cells.js';
+import {TODAY, type Look} from '../model/look.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
 /** A reveal of a protected stream (the data rules, phase 5): the pane tells it so the reveal file is written. */
@@ -44,6 +47,10 @@ export interface DataAppProps {
   readonly onOpen?: (path: string) => Promise<string>;
   /** r revealed a protected stream (a Reveal), or the reveal ended (null): main.tsx writes or removes the reveal file. */
   readonly onReveal?: (r: Reveal | null) => void;
+  /** The Look the graph panel saved (source/look-source.ts); none: today's look. */
+  readonly look?: {readonly current: () => Look; readonly start: (cb: (l: Look) => void) => void; readonly stop: () => void} | null;
+  /** The terminal's colour depth (ui/theme.ts colorLevel); default: from the environment. */
+  readonly level?: number;
 }
 
 const INITIAL_VIEW: DataViewState = {tab: 'all', focus: 0, zoom: false, windowMs: Number.POSITIVE_INFINITY, filter: '', minLevel: 'debug', follow: true, rowScroll: 0};
@@ -58,7 +65,7 @@ function Lines({lines}: {readonly lines: readonly Line[]}) {
   );
 }
 
-export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen, onReveal}: DataAppProps) {
+export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen, onReveal, look: lookSource = null, level = colorLevel()}: DataAppProps) {
   const size = useTermSize(fixedSize);
   const {exit} = useApp();
   // the first repository and tab: the graph panel's selection file when it names a monitor (the Herdr
@@ -71,6 +78,15 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const [typing, setTyping] = useState(false);
   const [message, setMessage] = useState('');
   const feed = useMemo(() => feedFor(repo), [feedFor, repo]);
+  // the Look: read at start and on each change of panel-ui.json; set before any card of this render is drawn
+  const [look, setLook] = useState<Look>(() => lookSource?.current() ?? TODAY);
+  useEffect(() => {
+    if (!lookSource) return undefined;
+    setLook(lookSource.current());
+    lookSource.start(setLook);
+    return () => lookSource.stop();
+  }, [lookSource]);
+  setDrawLook(look, level);
   const [snap, setSnap] = useState<DataSnapshot>(() => feed.current());
   const pausedRef = useRef(paused);
   pausedRef.current = paused;

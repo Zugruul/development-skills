@@ -26,6 +26,7 @@ import {observeLines} from './observe-cells.js';
 import {standupLines} from './standup-cells.js';
 import {sourceLines} from './monitor.js';
 import {shortPath, type NodeFile} from './node-file.js';
+import {drawLook} from './look-cells.js';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
@@ -266,7 +267,8 @@ const bodies = new WeakMap<object, Map<string, Rendered>>();
 function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number, source = false): Rendered {
   let byWidth = bodies.get(doc);
   if (!byWidth) { byWidth = new Map(); bodies.set(doc, byWidth); }
-  const key = `${width}:${source ? 'source' : 'draw'}`;
+  // the diagrams style draws Mermaid boxes (model/mermaid-cells.ts), so a change of it draws the body again
+  const key = `${width}:${source ? 'source' : 'draw'}:${drawLook().diagrams}`;
   const hit = byWidth.get(key);
   if (hit) return hit;
   const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: platform().dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
