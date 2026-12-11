@@ -87,6 +87,20 @@ else
     HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/wait.sh" --timeout 6 --every 09 --file "$P_TMP/none" >/dev/null 2>&1
     check_rc "wait: --every 09 stops after the first look, as bash does (under 3 s)" 0 "$(( SECONDS - P_START < 3 ? 0 : 1 ))"
 
+    echo "== wait: the pid check without kill in PATH (the binary alone: wait.sh needs PATH) =="
+    out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid "$P_PID" 2>&1)"; rc=$?
+    check_rc "no kill in PATH, a pid that runs: exit 124" 124 "$rc"
+    check_eq "no kill in PATH, a pid that runs: the TIMEOUT line" "TIMEOUT wait.sh: pid $P_PID still runs after 1 s" "$out"
+    out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid 999999999 2>&1)"; rc=$?
+    check_rc "no kill in PATH, a pid that does not run: exit 0 (from /bin/kill)" 0 "$rc"
+    check_eq "no kill in PATH, a pid that does not run: DONE" "DONE pid 999999999" "$out"
+    # pid 1 of another user: kill -0 fails (permission denied), so bash reads it as not running
+    if ! kill -0 1 2>/dev/null; then
+        out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid 1 2>&1)"; rc=$?
+        check_rc "no kill in PATH, another user's pid: exit 0, as kill -0 says" 0 "$rc"
+        check_eq "no kill in PATH, another user's pid: DONE" "DONE pid 1" "$out"
+    fi
+
     echo "== parity: the binary's own commands =="
     out="$("$P_BIN" version 2>&1)"; rc=$?
     check_rc "herdr-graph version: exit 0" 0 "$rc"
