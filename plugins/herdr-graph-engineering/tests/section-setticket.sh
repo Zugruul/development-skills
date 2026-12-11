@@ -48,6 +48,10 @@ check "too long: says why" "at most 200" "$out"
 out="$(tk set --lane t --key ticket --value "   ")"; rc=$?
 check_eq "blank: refused (2)" "2" "$rc"
 check_eq "refused: the ticket stays" '"PAY-43"' "$(tkl t '.inputs.ticket')"
+out="$(tk set --lane t --key ticket)"; rc=$?
+check_eq "no --value: refused (2)" "2" "$rc"
+check "no --value: says how to clear" '--value ""' "$out"
+check_eq "no --value: the ticket stays" '"PAY-43"' "$(tkl t '.inputs.ticket')"
 
 echo "== set: clear it =="
 out="$(tk set --lane t --key ticket --value "")"; rc=$?

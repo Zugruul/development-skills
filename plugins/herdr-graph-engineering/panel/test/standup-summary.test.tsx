@@ -19,7 +19,7 @@ import {dayLabel, LANE_CLEARED, mergeStandupSummaries, NEEDS_NEWER_ENGINE, parse
 import {standupFooterLine, standupScreen, topTabLine} from '../src/model/standup-summary-cells.js';
 import type {Lane, StandupSummary, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
-import {realEffects} from '../src/source/effects.js';
+import {mockEffects, realEffects} from '../src/source/effects.js';
 import {FileSource} from '../src/source/file-source.js';
 import {readScreen, readStandupFolds, writeGraphView, writeScreen, writeStandupFolds} from '../src/source/ui-state.js';
 import {MockSource} from '../src/source/view-source.js';
@@ -541,4 +541,12 @@ test('share: [share] on a day heading, beside [copy], shares every change of tha
   assert.deepEqual(e && e.type === 'standupShare' ? e.lanes.map((l) => l.lane) : null, [open.lane]);
   const [, copy] = update(ON, {type: 'click', line: 1, col: (text[0] ?? '').indexOf('[copy]') + 2}, ctxOf(ON, snap));
   assert.equal(copy?.type, 'standupNote', '[copy] still copies the day');
+});
+
+test('share: the --mock preview names one lane.sh call per lane, each with its own repo, and --closed for a closed lane', async () => {
+  const a: Lane = {...SHARE_LANE, lane: 'alpha', root: '/x/repo-one'};
+  const b: Lane = {...SHARE_LANE, lane: 'beta', root: '/x/repo two', section: 'closed'};
+  const out = await mockEffects.run({type: 'standupShare', lanes: [a, b], what: 'x'});
+  assert.equal(out.ok, true);
+  assert.equal(out.message, "mock: lane.sh standup share --all --repo /x/repo-one --lane alpha; mock: lane.sh standup share --all --repo '/x/repo two' --lane beta --closed");
 });
