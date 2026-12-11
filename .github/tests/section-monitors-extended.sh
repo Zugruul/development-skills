@@ -8,6 +8,14 @@
 # line per probe, no error, a free tick lock is ok, an unapproved panel: probe needs approval and
 # does not stop the probes after it, and an approved one reads the whole screen with regex:.
 echo "== monitors-extended: presets against monitor.sh =="
+# P0: each monitor preset has its rows in the stream table and in the write-back table of the
+# monitor reference: a stream row has 5 columns, a write-back row 3
+for x_f in "$REPO"/plugins/monitors-extended/presets/*.yaml; do
+    x_n="$(basename "$x_f" .yaml)"
+    x_rows="$(awk -F'|' -v n="$x_n" '{c = $2; gsub(/^ +| +$/, "", c)} c == n {print NF - 2}' "$REPO/plugins/herdr-graph-engineering/references/monitor.md" | sort -u | tr '\n' ' ')"
+    check "P0 $x_n: the monitor reference has its stream rows" "5" "$x_rows"
+    check "P0 $x_n: the monitor reference has its write-back row" "3" "$x_rows"
+done
 X_TMP="$(mktemp -d)"
 X_REPO="$X_TMP/repo"
 git init -q -b main "$X_REPO" && git -C "$X_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init

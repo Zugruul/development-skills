@@ -27,7 +27,7 @@
             "name": "herdr-graph-engineering",
             "source": "./plugins/herdr-graph-engineering",
             "description": "Graph engineering on Herdr: one orchestrator chat runs each idea as a lane (a worktree running a small graph of agent, gate and person steps from a pattern) until its definition of done, and comes to you only when a lane needs you. Requires the herdr plugin, jq, yq and git.",
-            "version": "0.127.0",
+            "version": "0.128.0",
             "author": {
                 "name": "event-sorcerer"
             },
@@ -59,8 +59,8 @@
         {
             "name": "monitors-extended",
             "source": "./plugins/monitors-extended",
-            "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics, alias monitor-system-health (host CPU, memory, swap, disk, disk health, load, temperatures, GPU and uptime on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
-            "version": "0.11.0",
+            "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics, alias monitor-system-health (host CPU, memory, swap, disk, disk health, load, temperatures, GPU and uptime on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window) and monitor-networking (packet loss and latency to the gateway and internet hosts, DNS time per resolver, loss episodes classed local, ISP or one provider). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+            "version": "0.12.0",
             "author": {
                 "name": "event-sorcerer"
             },
