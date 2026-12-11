@@ -2,14 +2,15 @@
 # src/copies.sh -- sourced by the scripts one level up; not run by itself.
 # The copies of the plugin and which one runs: the loop's choice (loop_newest, engine.sh) and the
 # handover of a hook or feeder entry script to that copy (copy_handover). Needs src/common.sh
-# (version_gt, newest_scripts) for loop_newest; copy_handover's first checks are builtins only.
+# (copy_newer, newest_scripts) for loop_newest; copy_handover's first checks are builtins only.
 # shellcheck disable=SC2034
 
 # The copies of the plugin a user has (a checkout, Herdr's install, each client's plugin cache) do
 # not sit side by side, so newest_scripts alone cannot compare them. Every tick and every loop
 # records its scripts folder in the state folder's file `copies` (one line each, builtins), and the
 # loop runs the newest of them (loop_newest): a loop of an older copy, or of a copy that was removed,
-# hands over. Equal versions keep the running loop. A copy in a linked git worktree (a lane's
+# hands over. At an equal version the later commit wins (copy_newer); equal copies keep the running
+# loop. A copy in a linked git worktree (a lane's
 # checkout: its .git is a file that names a worktrees folder) is never recorded or chosen: its
 # branch may hold a bumped version or code not merged yet (copy_linked). Only an installed copy and
 # the primary checkout count. An installed Herdr copy (copy_installed) always wins over every other
@@ -45,7 +46,8 @@ copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/de
 
 # loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
 # (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
-# (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
+# (newest_scripts: a client's cache keeps one folder per version). At an equal version the later
+# commit wins (copy_newer), as in newest_scripts and live_scripts; the first of equal copies wins.
 # An installed Herdr copy (copy_installed) wins over any other copy, also an older one or a tie.
 # A copy in a linked worktree (copy_linked) and a copy without engine.sh do not count; with none
 # left, it prints nothing. Missing copies are dropped from `copies`.
@@ -64,8 +66,8 @@ loop_newest() {
             v="$(copy_version "$c")"
             [ -n "$v" ] || continue
             if copy_installed "$c"; then
-                if [ -z "$inst" ] || version_gt "$v" "$instv"; then inst="$c" instv="$v"; fi
-            elif [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
+                if [ -z "$inst" ] || copy_newer "$c" "$v" "$inst" "$instv"; then inst="$c" instv="$v"; fi
+            elif [ -z "$best" ] || copy_newer "$c" "$v" "$best" "$bestv"; then best="$c" bestv="$v"; fi
         done
     done < <(printf '%s\n' "$@" "$HERE"; cat "$LOOP_STATE_DIR/copies" 2>/dev/null)
     if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
