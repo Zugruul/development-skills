@@ -66,8 +66,9 @@ check_absent "paused: the tick disposes of nothing" "DISPOSED ph (" "$out"
 check "paused: still merged" "merged" "$(xl ph .state)"
 check "paused: its agent is kept" "none" "$(xl ph '.disposed.by // "none"')"
 check "paused: the tick says it holds" "WAIT ph paused" "$out"
-x engine resume --repo "$X_REPO" --lane ph >/dev/null
-check "resumed: auto-done releases the agent" "DISPOSED ph (claude-ph; auto)" "$(HERDR_GRAPH_CLOSE_ON_MERGE=off x engine tick --repo "$X_REPO" --lane ph 2>&1)"
+out="$(HERDR_GRAPH_CLOSE_ON_MERGE=off x engine resume --repo "$X_REPO" --lane ph 2>&1; HERDR_GRAPH_CLOSE_ON_MERGE=off x engine tick --repo "$X_REPO" --lane ph 2>&1)"
+check "resumed: auto-done releases the agent" "DISPOSED ph (claude-ph; auto)" "$out"
+check "resumed: done" "done" "$(xl ph .state)"
 
 echo "== dispose: an agent whose pane is closed already is released, and the lane moves to DONE ==" 
 # herdr still lists the agent in its recorded pane, but the pane is gone: its close fails with pane_not_found
