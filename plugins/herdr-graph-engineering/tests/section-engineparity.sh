@@ -31,6 +31,18 @@ else
         cmp -s "$P_TMP/b.out" "$P_TMP/r.out" && cmp -s "$P_TMP/b.err" "$P_TMP/r.err"
         check_rc "$name: byte-equal (final newline included)" 0 "$?"
     }
+    # parity_out NAME SCRIPT ARGS...: as parity, stdout and the exit code only: bash prints its own
+    # arithmetic error lines (with its script path and line number) on stderr, a listed difference
+    parity_out() {
+        local name="$1" script="$2" b_rc r_rc
+        shift 2
+        HERDR_GRAPH_ENGINE=bash bash "$PLUGIN/scripts/$script" "$@" >"$P_TMP/b.out" 2>/dev/null; b_rc=$?
+        HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/$script" "$@" >"$P_TMP/r.out" 2>/dev/null; r_rc=$?
+        check_rc "$name: the same exit code" "$b_rc" "$r_rc"
+        check_eq "$name: the same stdout" "$(cat "$P_TMP/b.out")" "$(cat "$P_TMP/r.out")"
+        cmp -s "$P_TMP/b.out" "$P_TMP/r.out"
+        check_rc "$name: stdout byte-equal" 0 "$?"
+    }
 
     echo "== parity: wait.sh usage and refusals =="
     parity "wait: no arguments" wait.sh
@@ -65,6 +77,16 @@ else
     parity "wait: a file that stays" wait.sh --timeout 1 --every 1 --gone "$P_TMP/here"
     parity "wait: a pid that runs on" wait.sh --timeout 1 --every 1 --pid "$P_PID"
 
+    echo "== parity: wait.sh numbers that bash arithmetic reads in its own way =="
+    parity_out "wait: --timeout 08, a missing file (bash: exit 1, no stdout)" wait.sh --timeout 08 --file "$P_TMP/none"
+    parity_out "wait: --timeout 08, a file that exists" wait.sh --timeout 08 --file "$P_TMP/here"
+    parity_out "wait: --every 09, a missing file (bash: TIMEOUT at once)" wait.sh --timeout 2 --every 09 --file "$P_TMP/none"
+    parity "wait: --every 09, a file that exists" wait.sh --timeout 2 --every 09 --file "$P_TMP/here"
+    parity "wait: --timeout 2^64 - 1 wraps to -1" wait.sh --timeout 18446744073709551615 --file "$P_TMP/none"
+    P_START=$SECONDS
+    HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/wait.sh" --timeout 6 --every 09 --file "$P_TMP/none" >/dev/null 2>&1
+    check_rc "wait: --every 09 stops after the first look, as bash does (under 3 s)" 0 "$(( SECONDS - P_START < 3 ? 0 : 1 ))"
+
     echo "== parity: the binary's own commands =="
     out="$("$P_BIN" version 2>&1)"; rc=$?
     check_rc "herdr-graph version: exit 0" 0 "$rc"
@@ -82,5 +104,5 @@ else
     kill "$P_PID" 2>/dev/null
     wait "$P_PID" 2>/dev/null
     rm -rf "${P_TMP:?}"
-    unset -f parity
+    unset -f parity parity_out
 fi

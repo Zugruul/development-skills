@@ -40,7 +40,22 @@ mod tests {
     }
 
     #[test]
-    fn overflow_is_refused() {
-        assert_eq!(parse(b"99999999999999999999999"), None, "past u64");
+    fn large_values_wrap_as_in_bash() {
+        assert_eq!(
+            parse(b"18446744073709551615"),
+            Some(-1),
+            "2^64 - 1 wraps to -1"
+        );
+        assert_eq!(
+            parse(b"18446744073709551617"),
+            Some(1),
+            "2^64 + 1 wraps to 1"
+        );
+        assert_eq!(
+            parse(b"9223372036854775808"),
+            Some(i64::MIN),
+            "2^63 wraps to the smallest i64"
+        );
+        assert_eq!(parse(b"09"), None, "bash refuses 09");
     }
 }
