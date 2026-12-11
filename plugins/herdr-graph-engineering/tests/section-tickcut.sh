@@ -5,7 +5,8 @@
 #   reads: the workspaces, the panes, the registry, the current folder), so the next process asks git
 #   nothing; a new folder in the registry is seen at once;
 # - a tick asks Herdr for the agent list once (agent_list_memo), not once per lane step; a herdr call
-#   that changes something drops the memo;
+#   that changes something drops the memo; its lane steps read the lane's scalar fields from one jq, so a
+#   full tick starts fewer jq;
 # - await.sh does not scan while another scan holds the scan lock (that holder scans again itself);
 # - a new standup jq program (a cache version change) rebuilds the lane parts without git: the git
 #   facts of a lane part (its repository name, its project folder) are kept per lane file;
@@ -25,6 +26,9 @@ echo "\$*" >>"$TK_TMP/git.count"
 exec "$(command -v git)" "\$@"
 EOF
 chmod +x "$TK_TMP/shim/git"
+# a jq that counts its starts
+printf '#!/usr/bin/env bash\necho x >>"%s/jq.count"\nexec "%s" "$@"\n' "$TK_TMP" "$(command -v jq)" >"$TK_TMP/shim/jq"
+chmod +x "$TK_TMP/shim/jq"
 tk() { local s="$1"; shift; (cd "$TK_TMP" && env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_TICK_LIMITED PATH="${TK_SHIM:+$TK_TMP/shim:}$FIX/stub-herdr:$FIX/stub-gh:$PATH" \
     HERDR_STUB_DIR="$TK_TMP" GH_STUB_DIR="$TK_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
 gits() { if [ -f "$TK_TMP/git.count" ]; then grep -c . "$TK_TMP/git.count"; else echo 0; fi; }
@@ -60,9 +64,12 @@ for l in a b c d e; do
 done
 tk engine tick --repo "$TK_REPO" --no-gh >/dev/null 2>&1
 : >"$TK_TMP/calls.log"
-out1="$(HERDR_GRAPH_TICK_SKIP_MAX=0 tk engine tick --repo "$TK_REPO" --no-gh 2>&1)"
+rm -f "$TK_TMP/jq.count"
+out1="$(HERDR_GRAPH_TICK_SKIP_MAX=0 TK_SHIM=1 tk engine tick --repo "$TK_REPO" --no-gh 2>&1)"
+TK_JQ="$(grep -c . "$TK_TMP/jq.count" 2>/dev/null)"
 check_eq "a full tick of 5 lanes with agents: one agent list" "1" "$(lists)"
 check_eq "a line for every lane" "5" "$(awk '$2 ~ /^[a-e]$/ { print $2 }' <<<"$out1" | sort -u | grep -c .)"
+check "a full tick of 5 lanes: at most 275 jq starts (${TK_JQ:-0}; 288 before)" "few" "$([ "${TK_JQ:-0}" -le 275 ] && echo few || echo "${TK_JQ:-0} jq")"
 check_eq "no agent list memo is left in the lane folder" "" "$(find "$TK_DIR" -maxdepth 1 -name '.tick-out*')"
 memo() { (cd "$TK_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TK_TMP" HERDR_GRAPH_AGENT_LIST_MEMO="$TK_TMP/memo" bash -c '
     . "$1/scripts/src/common.sh"; shift; : >"$HERDR_GRAPH_AGENT_LIST_MEMO"
