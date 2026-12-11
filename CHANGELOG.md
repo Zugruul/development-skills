@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.128.0 — 2026-12-11
+
+- feat(monitors-extended): monitor-networking preset - ping episodes, loss classes, DNS time per resolver (#943) (`09cd08c6`)
+
+### v0.127.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): a drawing style per chart kind, picked in the panel's Look popup (#946) (`b40142b9`)
+
 ### v0.126.2 — 2026-12-11
 
 - fix(herdr-graph-engineering): shellcheck 0.11.0 passes again on engine.sh and the driftreads and tickcut tests (#947) (`8ddc3330`)
@@ -1343,6 +1351,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.12.0 — 2026-12-11
+
+- feat(monitors-extended): monitor-networking preset - ping episodes, loss classes, DNS time per resolver (#943) (`09cd08c6`)
 
 ### v0.11.0 — 2026-12-09
 
