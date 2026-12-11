@@ -31,6 +31,10 @@ nm_tools() {
             route) printf '#!/bin/sh\ncase "$*" in *inet6*) [ -z "${NM_ROUTE6-x}" ] || printf "    gateway: fe80::1%%%%en0\\n" ;; *) cat "${NM_ROUTE-%s}" ;; esac\n' "$NM_FIX/route-macos.txt" >"$d/route" ;;
             powershell.exe) printf '#!/bin/sh\ncrlf() { awk '"'"'{printf "%%s\\r\\n", $0}'"'"' "$@"; }\ncase "$*" in *Get-NetAdapter*) crlf "${NM_PSAD-%s}" ;; *netsh*) crlf "${NM_NETSH-%s}" "${NM_NETSHN-%s}" ;; *::/0*) printf "%%s\\r\\n" "${NM_PS6-1}" ;; *0.0.0.0/0*) printf "%%s\\r\\n" "${NM_PS4-192.0.2.100}" ;; esac\n' "$NM_FIX/ps-adapters.txt" "$NM_FIX/netsh-interfaces.txt" "$NM_FIX/netsh-networks.txt" >"$d/powershell.exe" ;;
             netsh.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_NETSH-%s}"\n' "$NM_FIX/netsh-interfaces.txt" >"$d/netsh.exe" ;;
+            tracert.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_TRACERT-%s}"\n' "$NM_FIX/tracert.txt" >"$d/tracert.exe" ;;
+            pathping.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_PATHPING-%s}"\n' "$NM_FIX/pathping.txt" >"$d/pathping.exe" ;;
+            mtr) printf '#!/bin/sh\ncat "${NM_MTR-%s}"\n' "$NM_FIX/mtr.txt" >"$d/mtr" ;;
+            tracepath) printf '#!/bin/sh\ncat "${NM_TRACEPATH-%s}"\n' "$NM_FIX/tracepath.txt" >"$d/tracepath" ;;
             nmcli) printf '#!/bin/sh\ncat "${NM_NMCLI-%s}"\n' "$NM_FIX/nmcli-wifi.txt" >"$d/nmcli" ;;
             ping) printf '#!/bin/sh\ncat "$NM_PING"\nexit "${NM_PING_RC:-0}"\n' >"$d/ping" ;;
             resolvectl) printf '#!/bin/sh\ncat "${NM_RESOLVECTL-%s}"\nexit "${NM_RESOLVECTL_RC:-0}"\n' "$NM_FIX/resolvectl.txt" >"$d/resolvectl" ;;
@@ -40,14 +44,16 @@ nm_tools() {
     done
 }
 NM_ALL="$NM_TMP/all"
-nm_tools "$NM_ALL" ip route powershell.exe ping resolvectl dig nmcli
+nm_tools "$NM_ALL" ip route powershell.exe ping resolvectl dig nmcli mtr tracepath
 # NM_WIN: the tools of NM_ALL and those of a Windows host (WSL interop, Git Bash)
 NM_WIN="$NM_TMP/win"
-nm_tools "$NM_WIN" ip route powershell.exe ping resolvectl dig netsh.exe
+nm_tools "$NM_WIN" ip route powershell.exe ping resolvectl dig netsh.exe tracert.exe pathping.exe
 NM_NODIG="$NM_TMP/nodig"
 nm_tools "$NM_NODIG" ip resolvectl
 NM_IPONLY="$NM_TMP/iponly"
 nm_tools "$NM_IPONLY" ip
+NM_TP="$NM_TMP/tracepath"
+nm_tools "$NM_TP" ip tracepath
 
 # nm TOOLPATH ARGS...: preset.sh with the tools of TOOLPATH only
 nm() {
@@ -60,6 +66,7 @@ nm_probes() { jq -r '.probes' <<<"$1" | yq -o=json -I=0 '.probes'; }
 nm_read() { nm_probes "$1" | jq -r --arg n "$2" '.[] | select(.name == $n) | .read'; }
 nm_names() { nm_probes "$1" | jq -c '[.[].name]'; }
 nm_feeder() { jq -c --arg s "$2" '.feeders[] | select(.stream == $s)' <<<"$1"; }
+nm_ondemand() { jq -r --arg n "$2" '.on_demand[]? | select(.name == $n) | .read' <<<"$1"; }
 nm_fstreams() { jq -c '[.feeders[].stream | select(startswith("ping"))]' <<<"$1"; }
 nm_feeders() { jq -c '[.feeders[].stream]' <<<"$1"; }
 # nm_run READ: the read (without cmd:) with the stub tools of NM_ALL first on PATH
@@ -266,6 +273,67 @@ check "checks: neighbours at an episode start" "wifi-neighbours" "$idea"
 check "checks: adapter events (a VPN, a Hyper-V switch) and error deltas" "error counter grows" "$idea"
 check "findings: the episode evidence holds Wi-Fi and adapters" "Wi-Fi at the start" "$idea"
 
+# --- test 8 and the path: the ISP hop at the first check, the per-hop read only at an episode start ---
+check "isp-hop (wsl): tracert.exe, 4 hops, no names" "tracert.exe -d -h 4 -w 1000 8.8.8.8" "$(nm_read "$jw" isp-hop)"
+check "isp-hop (wsl): every 6 h" '"every":21600' "$(nm_probes "$jw" | jq -c '.[] | select(.name == "isp-hop")')"
+check "isp-hop (wsl): the tracert read needs the user's approval once" "tracert.exe -d -h 4" "$(jq -r '.approvals | join("\n")' <<<"$jw")"
+check "isp-hop (linux): tracepath, 4 hops" "tracepath -n -m 4 8.8.8.8" "$(nm_read "$jl" isp-hop)"
+check "isp-hop (linux): no tracepath gives n/a" "n/a: tracepath is not installed" "$(nm_read "$jn" isp-hop)"
+check_eq "isp-hop: isp_hop_find=false, no probe" "" "$(nm_read "$(nm "$NM_ALL" render "$NM" --os linux --set isp_hop_find=false)" isp-hop)"
+rd="$(nm_read "$jw" isp-hop)"
+check_eq "tracert parse: a CGNAT 100.64.x.x hop is the ISP hop" "isp_hop=100.64.0.1 hop=3" "$(nm_runw "$rd")"
+check_eq "tracert parse: the first hop that is not RFC 1918" "isp_hop=203.0.113.9 hop=4" "$(NM_TRACERT="$NM_FIX/tracert-public.txt" nm_runw "$rd")"
+check "tracert parse: every hop * gives n/a" "n/a: no public hop in the first 4 hops" "$(NM_TRACERT="$NM_FIX/tracert-none.txt" nm_runw "$rd")"
+check_eq "tracepath parse: the same rule" "isp_hop=100.64.0.1 hop=3" "$(nm_run "$(nm_read "$jl" isp-hop)")"
+# the per-hop read: on demand (never in the probes file, so a check never runs it by itself), one for
+# each internet target, its read approved once
+check_eq "path: never in the probes file" "[]" "$(nm_names "$jw" | jq -c '[.[] | select(startswith("path"))]')"
+check_eq "path (wsl): one on-demand read for each internet target" '["path-1","path-2","path-3"]' "$(jq -c '[.on_demand[].name]' <<<"$jw")"
+check "path (wsl): pathping.exe, 12 hops, 10 queries 250 ms apart" "pathping.exe -n -h 12 -q 10 -p 250 8.8.8.8" "$(nm_ondemand "$jw" path-2)"
+check "path (wsl): the pathping read needs the user's approval once" "pathping.exe -n -h 12 -q 10 -p 250 1.1.1.1" "$(jq -r '.approvals | join("\n")' <<<"$jw")"
+check_eq "path (wsl): the read stops at 60 s" "60" "$(jq -r '.on_demand[] | select(.name == "path-1") | .limit' <<<"$jw")"
+check "path (linux, mtr installed): mtr" "mtr -r -w -n -c 10 -i 1 1.1.1.1" "$(nm_ondemand "$jl" path-1)"
+check_eq "path (linux, mtr installed): one read a target (no tracepath copy)" '["path-1","path-2","path-3"]' "$(jq -c '[.on_demand[].name]' <<<"$jl")"
+jt="$(nm "$NM_TP" render "$NM" --os linux)"
+check "path (linux, no mtr): tracepath" "tracepath -n -m 12 1.1.1.1" "$(nm_ondemand "$jt" path-1)"
+check_eq "path (linux, no mtr): one read a target" '["path-1","path-2","path-3"]' "$(jq -c '[.on_demand[].name]' <<<"$jt")"
+check "path (linux, no mtr, no tracepath): n/a" "n/a: no mtr or tracepath" "$(nm_ondemand "$jn" path-1)"
+check_eq "path (linux, no mtr, no tracepath): one read a target" '["path-1","path-2","path-3"]' "$(jq -c '[.on_demand[].name]' <<<"$jn")"
+check_eq "path: path_on_burst=false, no read" '[]' "$(jq -c '[.on_demand[]?]' <<<"$(nm "$NM_ALL" render "$NM" --os linux --set path_on_burst=false)")"
+rd="$(nm_ondemand "$jw" path-1)"
+check_eq "pathping parse: the hop where the loss starts and goes on to the end, then each hop" "loss from hop 3 203.0.113.5 30% to the end (last hop 30%)
+hop=1 loss=0 addr=192.168.50.1
+hop=2 loss=0 addr=100.64.0.1
+hop=3 loss=30 addr=203.0.113.5
+hop=4 loss=30 addr=8.8.8.8" "$(nm_runw "$rd")"
+check "pathping parse: loss at a middle hop only (100% glued to =) is ICMP rate limiting" "no loss at the last hop" "$(NM_PATHPING="$NM_FIX/pathping-icmp.txt" nm_runw "$rd")"
+check "pathping parse: the glued 100% is read" "hop=2 loss=100 addr=100.64.0.1" "$(NM_PATHPING="$NM_FIX/pathping-icmp.txt" nm_runw "$rd")"
+check "pathping parse: no statistics gives n/a" "n/a: " "$(NM_PATHPING=/dev/null nm_runw "$rd")"
+check_eq "mtr parse: the same form" "loss from hop 3 203.0.113.5 20% to the end (last hop 20%)
+hop=1 loss=0 addr=192.168.50.1
+hop=2 loss=0 addr=100.64.0.1
+hop=3 loss=20 addr=203.0.113.5
+hop=4 loss=20 addr=8.8.8.8" "$(nm_run "$(nm_ondemand "$jl" path-1)")"
+check "tracepath path parse: the hops, and no per-hop loss" "tracepath: no per-hop loss (install mtr for it); last answering hop 4 203.0.113.9" "$(nm_run "$(nm_ondemand "$jt" path-1)")"
+idea="$(jq -r '.idea' <<<"$jw")"
+check "checks: the per-hop read only at an episode start" "only at an episode start" "$idea"
+check "checks: at most 2 per-hop reads an hour" "at most 2 per-hop reads an hour" "$idea"
+check "checks: the ISP hop found is offered as isp_hop" "isp_hop=ADDRESS" "$idea"
+check "idea: the on-demand reads, with the command to run one" "On-demand reads" "$idea"
+check "idea: the on-demand read of path-1" "- path-1: cmd: pathping.exe" "$idea"
+check "findings: the episode evidence holds the path" "Path (the hop where the loss starts" "$idea"
+check "streams: a path log" '"id":"path"' "$(jq -c '.streams[]' <<<"$jw")"
+# MTU: opt-in, at the first check and every 6 h
+check_eq "mtu: off by default" "" "$(nm_read "$jl" mtu)"
+jmt="$(nm "$NM_ALL" render "$NM" --os linux --set mtu_check=true)"
+check "mtu (linux): a 1500-byte ping with DF set" "ping -M do -s 1472 -c 2 -W 2 1.1.1.1" "$(nm_read "$jmt" mtu)"
+check "mtu: every 6 h" '"every":21600' "$(nm_probes "$jmt" | jq -c '.[] | select(.name == "mtu")')"
+check_eq "mtu parse: fragmentation needed is fail" "fail: 1500-byte packets do not pass with DF set (fragmentation needed: an MTU under 1500 on the path)" "$(NM_PING="$NM_FIX/ping-linux-mtu.txt" NM_PING_RC=1 nm_run "$(nm_read "$jmt" mtu)")"
+check_eq "mtu parse: replies are ok" "ok: 1500-byte packets pass" "$(NM_PING="$NM_FIX/ping-linux-mtu-ok.txt" nm_run "$(nm_read "$jmt" mtu)")"
+check "mtu parse: no reply is no MTU fact" "n/a: no reply" "$(NM_PING="$NM_FIX/ping-linux-100.txt" NM_PING_RC=1 nm_run "$(nm_read "$jmt" mtu)")"
+check "mtu: mtu_host" "ping -M do -s 1472 -c 2 -W 2 9.9.9.9" "$(nm_read "$(nm "$NM_ALL" render "$NM" --os linux --set mtu_check=true --set mtu_host=9.9.9.9)" mtu)"
+check "findings: an MTU problem is tier user" "MTU" "$(jq -r '.idea' <<<"$jmt")"
+
 # --- the traffic budget: no speed test, no load test, no flood; under 1 packet/s ---
 reads="$(jq -r '[.feeders[].read, (.probes | tostring)] | join("\n")' <<<"$jl")"
 for w in ' -f ' speedtest iperf curl wget ' -s 1472' ' -l '; do
@@ -312,7 +380,7 @@ options:
   - {key: s, default: "5", type: int, min: "x"}
 targets: ["cmd: date"]
 probes:
-  - {name: p, read: "cmd: date {name}", each: f}
+  - {name: p, read: "cmd: date {name}", each: f, present: ["a b"], on_demand: "yes"}
 streams:
   - {id: "s{n}", kind: line, title: x, each: f}
 feeders:
@@ -326,5 +394,7 @@ check "schema: each on a stream names a names option" "streams: s{n}: each names
 check "schema: each on a feeder names a names option" "each names no names option" "$out"
 check "schema: every from an option names an int option" "every is a number of seconds, 5 to 3600, or {KEY} of an int option" "$out"
 check "schema: absent on a feeder lists tool names" "feeders: s{n}: absent lists tool names" "$out"
+check "schema: present on a probe lists tool names" "probes: p: present lists tool names" "$out"
+check "schema: on_demand is true or false" "probes: p: on_demand is true or false" "$out"
 
 rm -rf "${NM_TMP:?}"
