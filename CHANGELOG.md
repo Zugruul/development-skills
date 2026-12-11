@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.130.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): a long panel message wraps to 3 footer lines and shows in full (#953) (`cc212429`)
+
 ### v0.130.1 — 2026-12-11
 
 - fix(herdr-graph-engineering): the action bar keeps key and word on every button and drops whole buttons when narrow, like the next move card (#952) (`630795b2`)
