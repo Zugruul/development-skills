@@ -14,6 +14,8 @@
 #                      for one command
 # HERDR_GRAPH_BIN      the binary; else engine/target/release/herdr-graph of this plugin, which
 #                      scripts/engine-preflight.sh build makes
+# HERDR_GRAPH_SIGPIPE  set by bin_exec for the binary, never by a caller: default or ignore, how
+#                      the caller left SIGPIPE (a caller's own value is replaced)
 # A command that is not in BIN_PORTED never reaches the binary.
 # bash 3.2 (macOS), Linux and WSL. Sourcing this file starts no process.
 
@@ -57,10 +59,19 @@ bin_exec() {
     case " $BIN_PORTED " in *" $name "*) ;; *) return 0 ;; esac
     case " ${HERDR_GRAPH_ENGINE_BASH:-} " in *" $name "*) return 0 ;; esac
     if b="$(bin_path)"; then
+        # HERDR_GRAPH_SIGPIPE: how the caller left SIGPIPE. A bash body dies of it (exit 141) when
+        # it is at its default action, and goes on after a write error when the caller ignored it
+        # (a CI runner, nohup). The Rust runtime ignores SIGPIPE in both cases, so the binary reads
+        # this instead. bash cannot trap a signal that was ignored when it started: the trap below
+        # takes only when SIGPIPE was not ignored.
+        local pipe=ignore
+        trap : PIPE
+        case "$(trap -p PIPE)" in "trap -- ':' "*) pipe=default ;; esac
+        trap - PIPE
         # execfail: a failed exec (a wrong architecture, a truncated file, a noexec mount) returns
         # here and does not end the shell
         shopt -s execfail
-        exec "$b" "$name" "$@"
+        HERDR_GRAPH_SIGPIPE="$pipe" exec "$b" "$name" "$@"
         shopt -u execfail
         [ "$mode" = rust ] || return 0
         printf 'herdr-graph: HERDR_GRAPH_ENGINE=rust but %s cannot run (exec failed); rebuild it with scripts/engine-preflight.sh build, or unset HERDR_GRAPH_ENGINE to use the bash engine\n' "$b" >&2

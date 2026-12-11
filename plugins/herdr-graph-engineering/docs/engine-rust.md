@@ -49,6 +49,7 @@ Targets: any Linux (WSL included) or macOS computer where the pinned toolchain r
 | | another value | The bash body, with one line on stderr. |
 | `HERDR_GRAPH_ENGINE_BASH` | command names, such as `lane wait` | These commands always run their bash body: the way back for one command. |
 | `HERDR_GRAPH_BIN` | a path | The binary to run. Else `engine/target/release/herdr-graph` of this plugin copy. |
+| `HERDR_GRAPH_SIGPIPE` | `default` or `ignore` | Set by `bin.sh` for the binary, never by a caller (a caller's value is replaced): how the caller left SIGPIPE. See "Compatibility contract". |
 
 A command that the binary does not port always runs its bash body. The binary runs with `exec`: the same pid, stdin, stdout, stderr and exit code as the script.
 
@@ -88,7 +89,10 @@ Known differences of the `wait` port, each on input that no caller gives:
 
 - `--timeout 08` or `--every 09` (a leading zero, then 8 or 9): bash prints an arithmetic error with its script path and line number on stderr. The port prints no such line. Stdout, the exit code and the timing are equal: with `--timeout 08`, one look, then `DONE` (exit 0) or no stdout and exit 1; with `--every 09`, one look, then `DONE` or the `TIMEOUT` line at once (exit 124).
 - `--every 00`, or an `--every` that wraps to below zero: bash looks again at once, in a busy loop. The port pauses 50 ms.
-- A closed stderr pipe with a usage error: bash dies of SIGPIPE (exit 141). The port exits 2. A closed stdout gives exit 141 in both.
+- A closed stderr pipe with a usage error, SIGPIPE at its default action: bash dies of SIGPIPE (exit 141). The port exits 2.
+- A closed stdout, SIGPIPE ignored by the caller: bash prints `<script>: line <n>: printf: write error: Broken pipe` on stderr. The port prints `herdr-graph: printf: write error: Broken pipe`. The exit code is equal.
+
+A closed stdout (the reader of the output went away) gives the exit code of bash. The shell does what the caller left SIGPIPE to do. At its default action, SIGPIPE kills the script: exit 141. When the caller ignored it (a CI runner, `nohup`), bash cannot trap it, the write fails, and the script goes on to its own exit code (0 after `DONE`, 124 after `TIMEOUT`). The Rust runtime ignores SIGPIPE in both cases. So `bin.sh` tries a trap on SIGPIPE before the `exec`: the trap takes only when SIGPIPE was not ignored. `bin.sh` then passes `HERDR_GRAPH_SIGPIPE=default` or `ignore` to the binary, which does the same as bash. The binary run without `bin.sh` acts as `default`.
 
 Numbers of 2^63 or more wrap as in bash arithmetic (`18446744073709551615` is -1): a limit of zero or below gives the `TIMEOUT` line after the first look, in bash and in the port.
 
