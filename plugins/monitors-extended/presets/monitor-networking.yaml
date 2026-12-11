@@ -1,0 +1,154 @@
+# monitor-networking: packet loss and RTT to the gateway and to internet hosts on different networks,
+# sampled by feeders every sample_every seconds (5 pings a target), and the DNS query time of each
+# resolver. The agent reads the samples at each check, groups lost pings into episodes, gives each
+# episode a class (local, WAN, one provider, DNS, IPv4-only or IPv6-only) and writes one finding per
+# episode with every fact the user needs to act. Its second name (aliases:) is monitor-net.
+# Render time: gateway=auto reads the IPv4 default route, ipv6=auto turns the IPv6 feeders on when an
+# IPv6 default route exists. each: makes one feeder and one stream per name of internet and
+# internet6, and one DNS probe per name of dns_servers. No speed test, no load test, no flood: with
+# the defaults the feeders send under 1 packet/s (4 IPv4 targets x 5 pings / 30 s, 2 IPv6 targets x
+# 5 pings / 60 s). Placeholders in braces are filled by preset.sh render: {user} {gcd} {repo}, {n}
+# and {name} of each:, and every option key.
+name: monitor-networking
+aliases: [monitor-net]
+summary: Network loss and latency - ping samples every 30 s to the gateway and internet hosts (IPv4, and IPv6 when routed), DNS query time per resolver; one finding per loss episode, classed local, WAN, one provider, DNS or one IP family. No speed test, under 1 packet/s.
+lane: monitor-networking
+options:
+  - {key: interval, default: 5m, type: duration, help: wait between agent checks (at most 45m)}
+  - {key: until, default: 24h, type: time, help: "end time; 24 h from the start by default (a network problem comes and goes in hours; 7d for a week)"}
+  - {key: sample_every, default: "30", type: int, min: "20", max: "3600", help: seconds between ping samples of an IPv4 feeder (at least 20)}
+  - {key: sample6_every, default: "60", type: int, min: "20", max: "3600", help: seconds between ping samples of an IPv6 feeder (at least 20)}
+  - {key: pings, default: "5", type: int, min: "1", max: "10", help: pings to a target in one sample (at most 10)}
+  - {key: gateway, default: auto, type: names, find: gateway, max: "1", help: "the gateway (router) address; auto reads the IPv4 default route at render time"}
+  - {key: internet, default: "1.1.1.1,8.8.8.8,9.9.9.9", type: names, max: "8", help: "internet hosts on different networks, separated by commas (at most 8); a feeder and a stream each"}
+  - {key: isp_hop, default: "", type: names, max: "1", help: "the first hop past the gateway, to ping too; empty (the default) turns it off"}
+  - {key: ipv6, default: auto, type: bool, find: route6, help: "IPv6 feeders: auto is true when an IPv6 default route exists at render time; true or false"}
+  - {key: internet6, default: "2606:4700:4700::1111,2001:4860:4860::8888", type: names, max: "4", help: IPv6 internet hosts, separated by commas (at most 4)}
+  - {key: dns_name, default: github.com, type: names, max: "1", help: the name each resolver is asked for}
+  - {key: dns_system, default: "true", type: bool, help: "ask the host's own resolver (resolvectl, without its cache)"}
+  - {key: dns_servers, default: "1.1.1.1,8.8.8.8", type: names, max: "4", help: "resolver servers asked directly with dig, separated by commas (at most 4); empty turns them off"}
+  - {key: dns_ms, default: "500", type: int, help: a resolver query time bar in ms}
+  - {key: rtt_ms, default: "150", type: int, help: an RTT max bar in ms}
+  - {key: rtt_rise_x, default: "3", type: int, help: RTT avg over this many times its baseline (the median of the last 30 min)}
+  - {key: rtt_checks, default: "3", type: int, help: samples in a row over an RTT bar before they start an episode}
+  - {key: episode_quiet, default: 5m, type: duration, help: an episode ends after this time with no loss and no RTT bar passed}
+targets:
+  - "cmd: cat '/proc/net/dev' | head -n 20 | cut -c1-300"
+probes:
+  # --- Linux (WSL too): the default routes and the DNS query time per resolver ---
+  - name: gateway
+    os: linux
+    approve: true
+    read: "cmd: ip route show default | head -n 4 | cut -c1-300"
+    stage: path
+  - name: gateway6
+    os: linux
+    when: ipv6
+    approve: true
+    read: "cmd: ip -6 route show default | head -n 4 | cut -c1-300"
+    stage: path
+  # resolvectl --cache=no asks the resolver itself: getent and a cached answer say ok in an outage
+  - name: dns-system
+    os: linux
+    when: dns_system
+    requires: [resolvectl]
+    approve: true
+    read: |-
+      cmd: resolvectl query --cache=no {dns_name} | awk '/Information acquired via/ {for (i = 1; i <= NF; i++) if ($i ~ /ms\.?$/) {v = $i; sub(/ms\.?$/, "", v); print v; c++}} END {if (c == 0) print "fail: no answer"}' | head -n 1
+    parse: 'regex:^([0-9.]+)'
+    test: "< {dns_ms}"
+    stage: dns
+  - name: dns-{n}
+    os: linux
+    each: dns_servers
+    requires: [dig]
+    approve: true
+    read: |-
+      cmd: dig +tries=1 +time=2 @{name} {dns_name} | awk '/Query time:/ {print $4; c++} END {if (c == 0) print "fail: no answer"}' | head -n 1
+    parse: 'regex:^([0-9.]+)'
+    test: "< {dns_ms}"
+    stage: dns
+  # --- macOS and Windows (Git Bash): the reads of this version are for Linux and WSL ---
+  - name: platform
+    os: [macos, windows]
+    read: |-
+      cmd: awk 'BEGIN {print "n/a: monitor-networking reads Linux and WSL in this version (no ping feeder or DNS read for this platform yet)"}'
+    stage: path
+checks: |
+  The gateway is {gateway} (found at render time, or set). IPv6 at render time: ipv6={ipv6}. Feeders ping each target every {sample_every} s ({pings} pings a target; IPv6 every {sample6_every} s) and push one line a sample to the stream of that target: loss=P min=A avg=B max=C in ms, or loss=100 alone when no reply came (never an error), or n/a: why.
+  1. Read the samples since the last check: monitor.sh streams --monitor M --show ping-gw --tail N (N = the samples since the last check), and the same for ping-isp (when isp_hop is set), each ping-tN, and each ping6-tN (when ipv6 is true). The title of each stream names its target.
+  2. A coverage gap: the time since the last check line is more than 3 x {interval}, or a ping stream has no sample for 3 x {sample_every} s (a host restart, a sleep, a stopped feeder). Push it to the log stream and raise an information finding with the start and end of the gap.
+  3. The baseline of a target: the median of its RTT avg over the last 30 min of samples.
+  4. Episode start: any lost ping on any target; or an RTT max over {rtt_ms} ms, or an RTT avg over {rtt_rise_x} x its baseline, for {rtt_checks} samples in a row. Give the episode the next id (E1, E2, ...) and push a row to the episodes stream.
+  5. Episode end: {episode_quiet} with no loss and no RTT bar passed on any target. one finding per episode: raise it at the start, update it while the episode runs (raise it again only when the loss share grows by 10 points or the duration doubles), and close it at the end.
+  6. The class of each episode, from the samples in it:
+     - `local`: the gateway lost pings, or its RTT passed a bar. Advice: the Wi-Fi channel and placement, a cable test, the router's own load.
+     - `wan`: the gateway is clean, every internet target lost in the same sample, and the ISP hop lost too (or isp_hop is not set). Advice: the router's WAN or PPPoE log at those times, the line stats, the ISP.
+     - `isp-path`: the gateway is clean, the ISP hop (isp_hop) is clean, and every internet target lost. Advice: the ISP, with the times. Without isp_hop this class merges into `wan`.
+     - `one-provider`: the gateway is clean, one internet target lost and the others are clean. Advice: the ISP's peering to that provider.
+     - `isp-hop-only`: only the ISP hop lost, every internet target is clean. That hop limits ICMP: information only, never a finding.
+     - `dns`: a resolver failed or passed {dns_ms} ms while the pings were clean. Advice: change the resolver, or tell the ISP about its DNS.
+     - `v4-only`, `v6-only`: one IP family lost and the other is clean to the same provider. Advice: the router's IPv6 (or IPv4) path, the ISP.
+  7. A baseline step (information): an internet target's baseline moves by 3 ms or more and holds 10 min. Record it in the log stream with the time: it often marks an ISP routing change.
+  8. DNS: run monitor.sh probe on the probes file. dns-system asks the host's resolver without its cache, each dns-N asks one server with dig; the value is the query time in ms. A read that prints fail: no answer, or a probe in state error, is a failed query. Push one row a resolver to the dns stream: resolver, ms or fail. A probe that prints n/a: (no resolvectl, no dig) is not a failure and is never a finding.
+  9. gateway and gateway6: the default routes. A change of the gateway since the last check is an event: record it in the log stream and tie it to an episode that starts within 2 min.
+  10. Push one line a check to the log stream: per target the lost of sent pings and the RTT avg since the last check, the DNS times, and the open episode (id, class). Push to the ping stream one point a target: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms).
+findings: |
+  - A loss episode: one finding per episode, updated while it runs. Tier safe while it is short; tier user when it lasts 60 s or more with 100% loss on every internet target, or when there are 2 or more episodes in one hour.
+  - A DNS resolver failed 3 checks in a row while the pings were clean (tier user).
+  - A coverage gap (tier safe, information).
+  - A baseline step, a gateway change and an `isp-hop-only` episode are information in the log stream, never a finding by themselves.
+  The finding format of an episode: symptom | evidence | proposed action (tier, confidence) | undo. The evidence holds these fields in this order: id and class; time (start and end in UTC and local time, the duration, the samples with loss of all samples); per target the lost of sent pings and RTT min/avg/max against its baseline; the split in one sentence (for example: gateway clean, ISP hop clean, 1.1.1.1 clean: the loss is past the ISP edge, on the path to one provider); DNS (each resolver's ms or fail during the episode); the verdict and its confidence; what to do, numbered, with the exact times to give the ISP; the streams and the time range to open in the data pane.
+  Example: E4 one-provider (8.8.8.8): loss to 8.8.8.8 only, 34 min, 24 of 68 samples. | 8.8.8.8 lost 112/340, avg 21 ms (base 21); 1.1.1.1 0/340, avg 22.5 ms; 9.9.9.9 0/340; gateway 0/340, avg 2.0 ms. Split: the gateway and the other providers are clean: the loss is on the path to one provider. DNS: system 18 ms, 1.1.1.1 19 ms, 8.8.8.8 21 ms. | Proposed: not the Wi-Fi, not the router. Send the ISP the times; ask about its peering to that provider. (user, high) | undo: none
+streams:
+  - {id: ping, kind: line, title: Loss and RTT per target, unit: ms, from: "the agent at each check: series loss-TARGET (the loss % since the last check) and avg-TARGET (the median RTT avg in ms) for each target"}
+  - {id: ping-gw, kind: line, title: "Ping gateway {gateway}", unit: ms, from: "a feeder: ping {gateway} every {sample_every} s, series loss (%), min, avg and max (ms)"}
+  - {id: ping-isp, kind: line, title: "Ping ISP hop {isp_hop}", unit: ms, when: isp_hop, from: "a feeder: ping {isp_hop} every {sample_every} s, series loss (%), min, avg and max (ms)"}
+  - {id: "ping-t{n}", kind: line, title: "Ping {name}", unit: ms, each: internet, from: "a feeder: ping {name} every {sample_every} s, series loss (%), min, avg and max (ms)"}
+  - {id: "ping6-t{n}", kind: line, title: "Ping IPv6 {name}", unit: ms, each: internet6, when: ipv6, from: "a feeder: ping -6 {name} every {sample6_every} s, series loss (%), min, avg and max (ms)"}
+  - {id: dns, kind: table, title: DNS query time per resolver, unit: ms, from: "dns-system and each dns-N as a table: resolver, ms or fail, or the n/a line", writeback: summary}
+  - {id: episodes, kind: table, title: Loss episodes, unit: "", from: "one row an episode: id, class, start, end, the loss share", writeback: summary}
+  - {id: log, kind: log, title: Checks, unit: "", from: "each check: one line with the loss and RTT per target, the DNS times and the open episode; coverage gaps, baseline steps and gateway changes", writeback: summary}
+  - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
+# feeders: one ping a target, every sample_every s (IPv6 every sample6_every s), Linux and WSL. ping
+# exits 1 when no reply comes: that is loss=100, a value, not a failed read. -W 2 waits 2 s for a
+# reply; -i 0.5 keeps the pings of one sample 0.5 s apart (Linux refuses under 0.2 s to a non-root
+# user). The awk reads the iputils summary lines.
+feeders:
+  - stream: ping-gw
+    os: linux
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -n -c {pings} -i 0.5 -W 2 {gateway} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  - stream: ping-isp
+    os: linux
+    when: isp_hop
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -n -c {pings} -i 0.5 -W 2 {isp_hop} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  - stream: "ping-t{n}"
+    os: linux
+    each: internet
+    approve: true
+    every: "{sample_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -n -c {pings} -i 0.5 -W 2 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+  - stream: "ping6-t{n}"
+    os: linux
+    each: internet6
+    when: ipv6
+    approve: true
+    every: "{sample6_every}"
+    limit: 15
+    as: lines
+    read: |-
+      cmd: ping -6 -n -c {pings} -i 0.5 -W 2 {name} | awk '/packets transmitted/ {for (i = 1; i <= NF; i++) if ($i ~ /%$/) {l = $i; sub(/%/, "", l)}} /^rtt / {split($4, r, "/")} END {if (l == "") print "n/a: ping gave no summary line"; else if (r[2] == "") print "loss=" l; else print "loss=" l " min=" r[1] " avg=" r[2] " max=" r[3]}'
+approvals: []

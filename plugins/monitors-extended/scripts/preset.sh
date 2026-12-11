@@ -148,6 +148,8 @@ check_json() {
           ($o[]? | select((.key // "" | tostring | test("^[a-z][a-z0-9_]*$")) | not) | "options: a bad key: \(.key)"),
           ($o[]? | select(.type | among(["duration","int","mb","regex","path-list","time","bool","names","ids","match","choice","stamp"]) | not) | "options: \(.key): an unknown type \(.type)"),
           ($o[]? | select(.default == null) | "options: \(.key): no default"),
+          ($o[]? | select(.find != null and (.find | among(["gateway","route6"]) | not)) | "options: \(.key): find is gateway or route6 (the IPv4 default gateway, or true when an IPv6 default route exists)"),
+          ($o[]? | select((.min != null and ((.min | tostring) | test("^[0-9]+$") | not)) or (.max != null and ((.max | tostring) | test("^[0-9]+$") | not))) | "options: \(.key): min and max are whole numbers (an int bound, or the most names of a names option)"),
           ($o[]? | select(.type == "choice" and ((.choices | type) != "object" or (.choices | length) == 0)) | "options: \(.key): a choice needs choices, a map of each value to its fields"),
           ($o[]? | select(.type == "choice" and (.choices | type) == "object" and ((.default | tostring) as $d | .choices | has($d) | not)) | "options: \(.key): the default is one of its choices"),
           ($o[]? | select(.type == "choice" and (.choices | type) == "object") | .key as $k | .choices | to_entries[] | select((.value | type) != "object" or any(.value | to_entries[]; (.key | test("^[a-z][a-z0-9_]*$") | not) or ((.value | type) != "string"))) | "options: \($k): choice \(.key): a map of field names to strings"),
@@ -164,24 +166,26 @@ check_json() {
           ((.probes // [])[]? | select(.files != null and ((.files | type) != "string" or ((.read // "") | contains("{files}") | not))) | "probes: \(.name): files is a string of globs, and the read holds {files}"),
           ((.probes // [])[]? | select(.files != null and (.files | type) == "string" and (.files | contains("\u0027") or test("[\"\\\\]"))) | "probes: \(.name): files holds no quote or backslash"),
           ((.probes // [])[]? | select(.approve != null and (.approve | type) != "boolean") | "probes: \(.name): approve is true or false"),
-          ((.probes // [])[]? | select(.each != null and $types[.each] != "path-list") | "probes: \(.name): each names no path-list option"),
+          ((.probes // [])[]? | select(.each != null and ($types[.each] | among(["path-list","names"]) | not)) | "probes: \(.name): each names no path-list or names option"),
           ((.probes // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "probes: \(.name): when names an option, or a list of options (a bool is kept when true, another option when it is not empty)"),
           ((.probes // [])[]? | select(.absent != null and ([.absent] | flatten | any(.[]; type != "string" or (test("^[A-Za-z0-9._+-]+$") | not)))) | "probes: \(.name): absent lists tool names"),
           ((.probes // [])[]? | select(.unless != null and $types[.unless] != "bool") | "probes: \(.name): unless names no bool option"),
           ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
-          ((.streams // [])[]? | select((.id // "" | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
+          ((.streams // [])[]? | . as $e | select((.id // "" | if $e.each then gsub("\\{n\\}"; "1") else . end | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
           ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),
           ((.streams // [])[]? | select(.writeback != null and (.writeback | among(["none","summary","finding"]) | not)) | "streams: \(.id): writeback is none, summary or finding"),
           ((.streams // [])[]? | select(.agent_series != null and ((.agent_series | type) != "array" or any(.agent_series[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))) | "streams: \(.id): agent_series is a list of series ids (the probes whose series the agent pushes)"),
-          ((.feeders // []) | if type == "array" then empty else "feeders: a list" end),
+          ((.streams // [])[]? | select(.each != null and $types[.each] != "names") | "streams: \(.id): each names no names option"),
+((.feeders // []) | if type == "array" then empty else "feeders: a list" end),
+          ((.feeders // [])[]? | select(.each != null and $types[.each] != "names") | "feeders: \(.stream): each names no names option"),
           ((.feeders // [])[]? | select((.stream // "") as $s | any($sids[]; . == $s) | not) | "feeders: \(.stream): no stream of that id (a feeder feeds one stream of streams:)"),
           ((.feeders // [])[]? | select((.read // "") | (test("^(cmd|file): ") or test("^graph: health$")) | not) | "feeders: \(.stream): read is cmd:, file: or graph: health"),
           ((.feeders // [])[]? | select((.parse // "") | (. == "" or startswith("jq:") or startswith("regex:")) | not) | "feeders: \(.stream): parse is jq:PATH or regex:RE"),
           ((.feeders // [])[]? | select((.as // "value") | among(["value","lines","json"]) | not) | "feeders: \(.stream): as is value, lines or json"),
           ((.feeders // [])[]? | select(.after != null and (.as // "value") != "json") | "feeders: \(.stream): after needs as: json (it keeps the key of the last pushed record)"),
           ((.feeders // [])[]? | select(.after != null and ((.after | tostring | test("^(\\.[A-Za-z_][A-Za-z0-9_]*)+$")) | not)) | "feeders: \(.stream): after is a jq path (.key or .a.b)"),
-          ((.feeders // [])[]? | select(((.every // 10) | type) != "number" or .every < 5 or .every > 3600) | "feeders: \(.stream): every is a number of seconds, 5 to 3600"),
+          ((.feeders // [])[]? | select((.every // 10) as $ev | if ($ev | type) == "number" then ($ev < 5 or $ev > 3600) else ([$ev | tostring | capture("^\\{(?<k>[a-z][a-z0-9_]*)\\}$") .k] | if length == 0 then true else ($types[.[0]] != "int") end) end) | "feeders: \(.stream): every is a number of seconds, 5 to 3600, or {KEY} of an int option"),
           ((.feeders // [])[]? | select(.os != null and ([.os] | flatten | length == 0 or any(.[]; among(["linux","macos","wsl","windows"]) | not))) | "feeders: \(.stream): os is linux, macos, wsl or windows, or a list of them"),
           ((.feeders // [])[]? | select(.when != null and ([.when] | flatten | length == 0 or any(.[]; type != "string" or ($types[.] == null)))) | "feeders: \(.stream): when names an option, or a list of options"),
           ((.feeders // [])[]? | select(.unless != null and $types[.unless] != "bool") | "feeders: \(.stream): unless names no bool option"),
@@ -287,14 +291,53 @@ render)
     done
 
     now="${HERDR_PRESET_NOW:-$(date -u +%s)}"
+    # requires:, absent: and find: look for tools in HERDR_PRESET_TOOL_PATH (default PATH)
+    tool_path="${HERDR_PRESET_TOOL_PATH-$PATH}"
+    tool_at() { # TOOL -> its path in tool_path, or status 1
+        local d rest="$tool_path:"
+        while [ -n "$rest" ]; do
+            d="${rest%%:*}" rest="${rest#*:}"
+            [ -n "$d" ] && [ -f "$d/$1" ] && [ -x "$d/$1" ] && { printf '%s' "$d/$1"; return 0; }
+        done
+        return 1
+    }
+    has_tool() { tool_at "$1" >/dev/null; }
+    # find_auto KIND KEY: the value of an option with find: KIND whose value is auto, read from this
+    # host at render time; dies (exit 2) with the reason when there is none
+    #   gateway  the IPv4 default gateway: ip -4 route (linux, wsl), route -n get default (macos),
+    #            Get-NetRoute 0.0.0.0/0 (windows)
+    #   route6   true when an IPv6 default route exists, else false (no tool: false)
+    find_auto() {
+        local kind="$1" key="$2" tool out=""
+        case "$os" in linux | wsl) tool=ip ;; macos) tool=route ;; *) tool=powershell.exe ;; esac
+        local tp
+        if ! tp="$(tool_at "$tool")"; then
+            [ "$kind" = route6 ] && { printf 'false'; return 0; }
+            die "REFUSED $key=auto: $tool is not installed, so no default route can be read: set $key=ADDRESS" 2
+        fi
+        case "$kind:$os" in
+            gateway:linux | gateway:wsl) out="$("$tp" -4 route show default 2>/dev/null | awk '$1 == "default" && $2 == "via" {print $3; exit}')" ;;
+            gateway:macos) out="$("$tp" -n get default 2>/dev/null | awk '$1 == "gateway:" {print $2; exit}')" ;;
+            gateway:windows) out="$("$tp" -NoProfile -NonInteractive -Command '(Get-NetRoute -DestinationPrefix 0.0.0.0/0 -ErrorAction SilentlyContinue | Sort-Object RouteMetric | Select-Object -First 1).NextHop' 2>/dev/null | tr -d '\r' | awk 'NF {print $1; exit}')" ;;
+            route6:linux | route6:wsl) out="$("$tp" -6 route show default 2>/dev/null | awk '$1 == "default" {print "true"; exit}')" ;;
+            route6:macos) out="$("$tp" -n get -inet6 default 2>/dev/null | awk '$1 == "gateway:" {print "true"; exit}')" ;;
+            route6:windows) out="$("$tp" -NoProfile -NonInteractive -Command '@(Get-NetRoute -DestinationPrefix ::/0 -ErrorAction SilentlyContinue).Count' 2>/dev/null | tr -d '\r' | awk '$1 + 0 > 0 {print "true"; exit}')" ;;
+        esac
+        if [ "$kind" = route6 ]; then printf '%s' "${out:-false}"; return 0; fi
+        printf '%s' "$out" | LC_ALL=C grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}$' ||
+            die "REFUSED $key=auto: no IPv4 default route ($tool printed none on $os): set $key=ADDRESS, the address of your router" 2
+        printf '%s' "$out"
+    }
     paths="[]" stamps="{}"
-    while IFS=$'\t' read -r k type def; do
+    while IFS=$'\t' read -r k type fnd lo hi def; do
         v="$(jq -r --arg k "$k" '.[$k]' <<<"$vals")"
         why="$(unsafe "$v")"
         [ -z "$why" ] || die "REFUSED $k: $why in the value (probe reads keep values inside single quotes)" 2
         bad=""
         if [ "$v" = auto ]; then
             [ "$def" = auto ] || bad="auto is not a value of $k"
+            [ -n "$bad" ] || [ "$fnd" = - ] || { v="$(find_auto "$fnd" "$k")" || exit 2; }
+            case "$fnd:$type" in -:*) ;; *) type="found" ;; esac
             case "$type" in
                 int) v="$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"; v="$(printf '%s' "$v" | tr -dc '0-9')"; v="${v:-1}" ;;
                 time) v="+$((now + 7 * 86400))" ;;
@@ -367,6 +410,13 @@ render)
             esac
         fi
         [ -z "$bad" ] || die "REFUSED $k=$v: $type: $bad" 2
+        # min: and max: an int bound, or the most names of a names option
+        if [ "$type" = int ] && [ "$lo" != - ] && [ "$v" -lt "$lo" ]; then die "REFUSED $k=$v: int: at least $lo" 2; fi
+        if [ "$type" = int ] && [ "$hi" != - ] && [ "$v" -gt "$hi" ]; then die "REFUSED $k=$v: int: at most $hi" 2; fi
+        if [ "$type" = names ] && [ "$hi" != - ] && [ -n "$v" ]; then
+            cnt="$(printf "%s" "$v" | tr "," "\n" | grep -c .)"
+            [ "$cnt" -le "$hi" ] || die "REFUSED $k=$v: names: at most $hi (got $cnt)" 2
+        fi
         why="$(unsafe "$v")"
         [ -z "$why" ] || die "REFUSED $k=$v: $why in the value found for auto" 2
         if [ "$k" = interval ]; then
@@ -379,7 +429,7 @@ render)
             v="$(jq -r 'join(":")' <<<"$paths")"
         fi
         vals="$(jq -c --arg k "$k" --arg v "$v" '.[$k] = $v' <<<"$vals")"
-    done < <(jq -r '.options[] | [.key, .type, (.default | tostring)] | @tsv' <<<"$j")
+    done < <(jq -r '.options[] | [.key, .type, (.find // "-"), ((.min // "-") | tostring), ((.max // "-") | tostring), (.default | tostring)] | @tsv' <<<"$j")
 
     # a stamp with after: OTHER needs OTHER, is later than it, and is a day past the start when empty
     while IFS=$'\t' read -r k after; do
@@ -425,15 +475,6 @@ render)
     der="$(jq -c --arg v "$views" --arg r "$reg" '. + {panel_views: $v, panel_registry: $r}' <<<"$der")"
 
     # requires: and files:, per probe index: {na: the n/a read} or {files: the quoted file list}
-    tool_path="${HERDR_PRESET_TOOL_PATH-$PATH}"
-    has_tool() {
-        local d rest="$tool_path:"
-        while [ -n "$rest" ]; do
-            d="${rest%%:*}" rest="${rest#*:}"
-            [ -n "$d" ] && [ -f "$d/$1" ] && [ -x "$d/$1" ] && return 0
-        done
-        return 1
-    }
     na_read() { jq -rn --arg w "$1" '"cmd: awk '\''BEGIN {print \"n/a: \($w)\"}'\''"'; }
     pre="{}"
     while IFS=$'\037' read -r i reqs globs abs; do
@@ -478,14 +519,19 @@ render)
       def fill($m): reduce ($m | to_entries[]) as $e (.; gsub("\\{" + $e.key + "\\}"; $e.value));
       def timeval: if startswith("+") then (.[1:] | tonumber | todate) else . end;
       ($v + $der + {user: $user, gcd: $gcd, repo: $repo, ps: $ps} | .until |= (if . then timeval else . end)) as $m
-      | def osok: if .os == null then true else ([.os] | flatten | any(.[]; . == $os or (. == "linux" and $os == "wsl"))) end;
+      | ((.options // []) | map({(.key): .type}) | add // {}) as $ty
+      # each: one copy per path of a path-list option ({n}, {path}) or per name of a names option
+      # ({n}, {name}); an empty option gives no copy
+      | def items($k): if $ty[$k] == "path-list" then [$paths | to_entries[] | {n: (.key + 1 | tostring), path: .value}]
+          else [($m[$k] // "") | split(",") | map(select(. != "")) | to_entries[] | {n: (.key + 1 | tostring), name: .value}] end;
+      def expand: if .each then (. as $p | items($p.each)[] as $e | $p | del(.each)
+          | with_entries(if (.value | type) == "string" then .value |= fill($e) else . end)) else . end;
+      def osok: if .os == null then true else ([.os] | flatten | any(.[]; . == $os or (. == "linux" and $os == "wsl"))) end;
       def keep: osok and (if .when then ([.when] | flatten | all(.[]; ($m[.] // "") as $w | $w != "" and $w != "false")) else true end) and (if .unless then $m[.unless] != "true" else true end);
       [ .probes | to_entries[] | ($pre[.key | tostring] // {}) as $x | select($x.drop | not) | .value | select(keep)
         | if $x.na then (.read = $x.na | del(.parse, .test, .approve, .files, .save, .every)) else . end
         | ._ap = (.approve == true)
-        | if .each then (. as $p | $paths | to_entries[] | . as $e | $p | del(.each)
-            | with_entries(if (.value | type) == "string" then .value |= fill({n: ($e.key + 1 | tostring), path: $e.value}) else . end))
-          else . end
+        | expand
         | del(.os, .when, .unless, .requires, .absent, .approve)
         | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
         | if .files then (.read |= fill({files: $x.files}) | del(.files)) else . end ] as $all
@@ -493,7 +539,7 @@ render)
       | ([ (.approvals // [])[] | if type == "string" then {cmd: .} else . end | select(keep) | .cmd ]
          + [ $all[] | select(._ap) | .read | sub("^cmd: "; "") ]
          | reduce .[] as $a ([]; if any(.[]; . == $a) then . else . + [$a] end)) as $approvals
-      | [ (.streams // [])[] | select(keep)
+      | [ (.streams // [])[] | select(keep) | expand
           | select(if .needs then (.needs as $n | any($probes[]; .name == $n)) else true end)
           # agent_series: the series the agent pushes to a stream a feeder also feeds, kept only when
           # their probe is rendered (win-mem exists on WSL and Windows)
@@ -505,8 +551,10 @@ render)
       # requires: a feeder whose tool is not installed is dropped (its stream stays with the agent);
       # approve: true adds the feeder read to approvals
       | [ (.feeders // []) | to_entries[] | select((.key | tostring) as $k | $fdrop | index($k) | not) | .value
-          | select(keep) | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .approve)
+          | select(keep) | expand | ._ap = (.approve == true) | del(.os, .when, .unless, .requires, .approve)
           | with_entries(if (.value | type) == "string" then .value |= fill($m) else . end)
+          # every: {KEY} of an int option becomes its number
+          | (if (.every | type) == "string" then .every |= tonumber else . end)
           | .stream as $s | ([$streams0[] | select(.id == $s)][0]) as $st | select($st != null)
           | ({kind: $st.kind, title: $st.title} + (if ($st.unit // "") != "" then {unit: $st.unit} else {} end)) + . ] as $feeders0
       | [ $feeders0[] | del(._ap) ] as $feeders
