@@ -1,10 +1,12 @@
-// The Look's motion spinner (chart-styles plan, section 4): one timer, 4 frames a second, only while the
-// style is spinner and a running node or its lane row is on the screen; off draws no frame of its own.
+// The Look's motion spinner (chart-styles plan, section 4): one timer, only while the style is spinner and
+// the selected lane runs a node on the screen; off draws no frame of its own. The bench measured 4 frames
+// a second over the budget, so the plan's fallbacks hold: 2 frames a second, the selected lane only.
 process.env.TZ = 'UTC';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
+import {laneKey} from '../src/model/derive.js';
 import {setDrawLook} from '../src/model/look-cells.js';
 import {TODAY} from '../src/model/look.js';
 import type {ViewSnapshot} from '../src/model/types.js';
@@ -15,8 +17,10 @@ import {OK} from './ok.js';
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const SPIN = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
 
-async function framesOver(snap: ViewSnapshot, motion: 'off' | 'spinner', ms: number): Promise<{added: number; last: string}> {
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 120, rows: 40}} mouse={false} initial={{look: {...TODAY, motion}}} />);
+const rowOf = (name: string): string => `L${laneKey(FIXTURE.lanes.find((l) => l.lane === name) ?? FIXTURE.lanes[0]!)}`;
+
+async function framesOver(snap: ViewSnapshot, motion: 'off' | 'spinner', ms: number, selected = 'rate-limit'): Promise<{added: number; last: string}> {
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 120, rows: 40}} mouse={false} initial={{look: {...TODAY, motion}, cursorId: rowOf(selected)}} />);
   try {
     await sleep(100);
     const before = app.frames.length;
@@ -28,11 +32,17 @@ async function framesOver(snap: ViewSnapshot, motion: 'off' | 'spinner', ms: num
   }
 }
 
-test('look motion: spinner with a running lane on the screen draws about 4 frames a second, never more', async () => {
-  const r = await framesOver(FIXTURE, 'spinner', 1000);
+test('look motion: spinner with the selected lane running draws 2 frames a second, never more', async () => {
+  const r = await framesOver(FIXTURE, 'spinner', 1500);
   assert.match(r.last, SPIN, 'a spinner cell on screen');
-  assert.ok(r.added >= 2, `frames in 1 s: ${r.added}`);
-  assert.ok(r.added <= 5, `at most 4 a second (one more for timing): ${r.added}`);
+  assert.ok(r.added >= 2, `frames in 1.5 s: ${r.added}`);
+  assert.ok(r.added <= 4, `at most 2 a second (one more for timing): ${r.added}`);
+});
+
+test('look motion: a running lane that is not selected draws no spinner and starts no timer', async () => {
+  const r = await framesOver(FIXTURE, 'spinner', 700, 'dark-mode-tokens');
+  assert.equal(r.added, 0);
+  assert.doesNotMatch(r.last, SPIN);
 });
 
 test('look motion: off draws no frame of its own', async () => {
