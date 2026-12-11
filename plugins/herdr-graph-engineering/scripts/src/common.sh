@@ -101,6 +101,25 @@ version_gt() {
         exit 1 }'
 }
 
+# copy_time SCRIPTS-DIR: the commit time (seconds) of the git checkout that holds that copy, 0 when
+# none. Herdr installs each update as a git checkout, so the later commit is the newer code; a
+# folder's mtime is not used: a copy, a touch or a restore changes it.
+copy_time() {
+    local t=""
+    [ -n "$1" ] && t="$(git -C "$1" log -1 --format=%ct 2>/dev/null)"
+    case "$t" in '' | *[!0-9]*) t=0 ;; esac
+    printf '%s\n' "$t"
+}
+
+# copy_newer A-SCRIPTS A-VERSION B-SCRIPTS B-VERSION: copy A is newer than copy B: a higher version,
+# else, at an equal version, a later commit time (copy_time). An update that keeps the version (a
+# hotfix merged before its bump) must still win, so the loop, the hooks and live-scripts agree.
+copy_newer() {
+    version_gt "$2" "$4" && return 0
+    version_gt "$4" "$2" && return 1
+    [ "$(copy_time "$1")" -gt "$(copy_time "$3")" ]
+}
+
 # A plain folder (no git) has no repository of its own: its lanes belong to the plain-folder home,
 # a git repository the engine makes in the user's state folder, and their lane files, briefs and
 # reports live in the state folder itself (lane_dir): ${XDG_STATE_HOME:-~/.local/state}/herdr-graph.
@@ -691,7 +710,7 @@ newest_scripts() {
         [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
         v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
         [ -n "$v" ] || continue
-        if version_gt "$v" "$bestv"; then
+        if copy_newer "$d/scripts" "$v" "$best" "$bestv"; then
             best="$(cd "$d/scripts" && pwd)" bestv="$v"
         fi
     done
@@ -707,7 +726,7 @@ newest_scripts() {
         [ "$d" != "$HERE" ] && [ -f "$d/engine.sh" ] || continue
         v="$(jq -r '.version // ""' "$d/../.claude-plugin/plugin.json" 2>/dev/null)"
         [ -n "$v" ] || continue
-        if version_gt "$v" "$bestv"; then best="$d" bestv="$v"; fi
+        if copy_newer "$d" "$v" "$best" "$bestv"; then best="$d" bestv="$v"; fi
     done
     printf '%s\n' "$best"
 }
@@ -730,7 +749,7 @@ live_scripts() {
     l="$d/live-scripts"
     t="$(readlink "$l" 2>/dev/null)"
     if [ "$t" != "$s" ] && { [ ! -f "$t/engine.sh" ] ||
-        version_gt "$(jq -r '.version // ""' "$s/../.claude-plugin/plugin.json" 2>/dev/null)" "$(jq -r '.version // ""' "$t/../.claude-plugin/plugin.json" 2>/dev/null)"; }; then
+        copy_newer "$s" "$(jq -r '.version // ""' "$s/../.claude-plugin/plugin.json" 2>/dev/null)" "$t" "$(jq -r '.version // ""' "$t/../.claude-plugin/plugin.json" 2>/dev/null)"; }; then
         if ! { mkdir -p "$d" 2>/dev/null && ln -sfn "$s" "$l" 2>/dev/null; }; then printf '%s\n' "$s"; return 0; fi
     fi
     printf '%s\n' "$l"
