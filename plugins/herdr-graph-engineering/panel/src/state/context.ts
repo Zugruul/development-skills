@@ -82,7 +82,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   // the Look this state draws with: a hit test measures the lines the screen shows (model/look-cells.ts)
   setDrawLook(state.look, colorLevel());
   const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
-  const alertsAll = alertsFor(inp.snap, rows);
+  const alertsAll = alertsFor(inp.snap, rows, state.filter);
   const alerts = alertLines(alertsAll);
   const strip = stripRows(state, inp.paneRows);
   // the next move card under the strip (model/next-move.ts): its moves from the snapshot, never from the rows
