@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # src/bin.sh -- the engine switch of the Rust move (plan revision 3, docs/engine-rust.md): a ported
-# script starts with
-#     . "$(dirname "${BASH_SOURCE[0]}")/src/bin.sh" && bin_exec NAME "$@"
-# and keeps its bash body below that line. bin_exec runs the Rust binary herdr-graph in place of the
+# script sources this file and calls bin_exec NAME "$@" on one line (see wait.sh), and keeps its bash
+# body below that line. bin_exec runs the Rust binary herdr-graph in place of the
 # script (exec: the same pid, stdin, stdout, stderr and exit code) or returns, and the bash body runs.
 #
 # HERDR_GRAPH_ENGINE   bash (the default, also when unset or empty): always the bash body
@@ -22,14 +21,20 @@ BIN_PORTED="wait"
 
 # bin_path: prints the binary that resolves (an absolute path), else returns 1
 bin_path() {
-    local b="${HERDR_GRAPH_BIN:-}" here
+    local b="${HERDR_GRAPH_BIN:-}" here="${BASH_SOURCE[0]}"
     if [ -n "$b" ]; then
         [ -f "$b" ] && [ -x "$b" ] || return 1
-        case "$b" in /*) ;; *) b="$(cd "$(dirname "$b")" && pwd)/${b##*/}" ;; esac
+        case "$b" in
+            /*) ;;
+            */*) b="$(cd "${b%/*}" && pwd)/${b##*/}" ;;
+            *) b="$PWD/$b" ;;
+        esac
         printf '%s\n' "$b"
         return 0
     fi
-    here="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)" || return 1
+    # this file's folder with a builtin, not dirname (section-forks.sh): src/ of the plugin
+    case "$here" in */*) here="${here%/*}" ;; *) here=. ;; esac
+    here="$(cd "$here/../.." && pwd)" || return 1
     b="$here/engine/target/release/herdr-graph"
     [ -f "$b" ] && [ -x "$b" ] || return 1
     printf '%s\n' "$b"
