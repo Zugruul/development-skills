@@ -4,8 +4,10 @@
 // Cell module (panel/module-kinds.txt).
 
 import {fit} from './derive.js';
-import {ageText, type CardButton, type Move} from './next-move.js';
+import {ageText, moreButton, type CardButton, type Move} from './next-move.js';
 import type {Intent} from '../state/intent.js';
+import type {ColorName} from './lines.js';
+import {PR_COLOR} from './tones.js';
 
 /** A pane this tall or taller shows the full card; from CARD_MIN_ROWS the one-line card; under it none (as the strip). */
 export const CARD_FULL_ROWS = 22;
@@ -16,6 +18,8 @@ export interface CardSeg {
   readonly text: string;
   readonly tone: CardTone;
   readonly bold?: boolean;
+  /** A colour in place of the tone's (the "#943" of a PR button: its PR's state). */
+  readonly color?: ColorName;
   readonly intent?: Intent;
 }
 export type CardLine = readonly CardSeg[];
@@ -41,8 +45,9 @@ const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
 
 /**
  * The buttons that fit in `avail` columns, each with the text it shows: option buttons never shorten and
- * never drop; [open HTML], [show] and [x] drop first (from the right); then the others shorten to their
- * key letter where they show one; then they drop from the right.
+ * never drop; [open HTML], [show] and [x] drop first (from the right); then the PR buttons after the first
+ * go into [+N more], from the right; then the others shorten to their key letter where they show one;
+ * then they drop from the right.
  */
 export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
   let items = buttons.map((b) => ({b, text: b.text}));
@@ -53,14 +58,26 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
     items = items.filter((_, j) => j !== i);
     return true;
   };
-  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act)));
+  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act) && b.more === undefined));
+  const intoMore = (): boolean => {
+    const firstPr = items.findIndex((x) => x.b.pr);
+    const i = items.findLastIndex((x, j) => x.b.pr && j > firstPr);
+    if (firstPr < 0 || i < 0) return false;
+    const at = items.findIndex((x) => x.b.more !== undefined);
+    const more = moreButton((at < 0 ? 0 : (items[at]?.b.more ?? 0)) + 1);
+    items = items.filter((_, j) => j !== i);
+    if (at < 0) items.splice(i, 0, {b: more, text: more.text});
+    else items[at - 1] = {b: more, text: more.text};
+    return true;
+  };
+  while (len() > avail && intoMore());
   if (len() > avail) items = items.map((x) => (x.b.short ? {...x, text: x.b.short} : x));
   while (len() > avail && dropLast(() => true));
   return items;
 }
 
 function buttonIntent(m: Move, b: CardButton): Intent {
-  return {type: 'card', move: m.ref, act: b.act, ...(b.option !== undefined ? {label: b.option} : {})};
+  return {type: 'card', move: m.ref, act: b.act, ...(b.option !== undefined ? {label: b.option} : {}), ...(b.pr ? {url: b.pr.url} : {})};
 }
 
 /** The empty card: nothing waits (under a filter it names the filter). */
@@ -104,7 +121,13 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const line3: CardSeg[] = [bar];
   shown.forEach((x, i) => {
     if (i) line3.push({text: ' ', tone: 'dim'});
-    line3.push({text: x.text, tone: x.text === '[confirm?]' ? 'red' : 'chip', bold: x.b.bold, intent: buttonIntent(m, x.b)});
+    const tone: CardTone = x.text === '[confirm?]' ? 'red' : 'chip';
+    const intent = buttonIntent(m, x.b);
+    const at = x.b.pr ? x.text.indexOf(x.b.pr.num) : -1;
+    if (!x.b.pr || at < 0) { line3.push({text: x.text, tone, bold: x.b.bold, intent}); return; }
+    const end = at + x.b.pr.num.length;
+    line3.push({text: x.text.slice(0, at), tone, bold: x.b.bold, intent}, {text: x.b.pr.num, tone, color: PR_COLOR[x.b.pr.tone], bold: x.b.bold, intent},
+      {text: x.text.slice(end), tone, bold: x.b.bold, intent});
   });
   return [line1, line2, line3, [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}]];
 }
