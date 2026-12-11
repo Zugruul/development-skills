@@ -9,7 +9,7 @@ import {createRowsCache} from '../src/model/rows-cache.js';
 import {splitWidth} from '../src/model/layout.js';
 import {titleRowId, type Row} from '../src/model/row-model.js';
 import {currentMove, keyActsOnMove, moveButtons, moves, unfolded, type CardButton, type Move} from '../src/model/next-move.js';
-import {cardLines, cardRows, cardTargetAt, fitButtons} from '../src/model/next-move-cells.js';
+import {cardLines, cardRows, cardTargetAt, fitButtons, type CardSeg} from '../src/model/next-move-cells.js';
 import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
@@ -163,9 +163,12 @@ test('PR buttons: each number in the colour of its PR state; the brackets and "o
   const x = prLane([pr(943), pr(944, {isDraft: true}), pr(945, {state: 'MERGED'})]);
   const line = line3Of(x);
   assert.deepEqual(line.filter((s) => s.color).map((s) => `${s.text}:${s.color}`), ['#943:blue', '#944:grey', '#945:purple']);
-  const rest = line.filter((s) => s.intent && !s.color);
-  assert.deepEqual(rest.map((s) => s.text), ['[open PR ', ']', '[', ']', '[', ']', '[show]']);
-  assert.ok(rest.every((s) => s.tone === 'chip'), 'the brackets and "open PR" keep the button colour');
+  const rest = line.filter((s) => s.intent && s.tone !== 'move');
+  assert.deepEqual(rest.map((s) => s.text), ['[', ']', '[', ']', '[show]']);
+  assert.ok(rest.every((s) => s.tone === 'grey'), 'the brackets of the other buttons keep the grey button colour');
+  const first = line.filter((s) => s.intent && s.tone === 'move');
+  assert.deepEqual(first.map((s) => s.text), ['[open PR ', ']'], 'the bold first button: the move colour (landable green)');
+  assert.ok(first.every((s) => s.color === 'green' && s.bold));
   assert.deepEqual(line3Of(prLane([pr(950, {state: 'CLOSED'})])).filter((s) => s.color).map((s) => s.color), ['red']);
 });
 
@@ -180,7 +183,7 @@ test('PR buttons: a click on the second button opens the second PR; the key stil
   assert.equal(opened?.type === 'openUrl' ? opened.url : '', 'https://github.com/example/app/pull/944');
   const [, keyed] = update(s, {type: 'openPr'}, ctxFor(s, x.snap));
   assert.equal(keyed?.type === 'openUrl' ? keyed.url : '', 'https://github.com/example/app/pull/943');
-  assert.equal(x.buttons.filter((b) => b.short).length <= 1, true, 'the key letter on one button at most');
+  assert.equal(x.buttons.filter((b) => b.text.startsWith('[o ')).length <= 1, true, 'the key letter on one button at most');
   const [refused] = update(s, {type: 'card', move: x.m.ref, act: 'openPr', url: 'https://example.com/other'}, ctxFor(s, x.snap));
   assert.equal(refused.message, 'no pull request here');
 });
@@ -298,7 +301,7 @@ test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the qu
   const ctx = ctxFor(onLane('term-graphics-plan'));
   const lines = text(ctx.card.lines);
   assert.equal(lines.length, 4);
-  assert.match(lines[0] as string, /^▌ NEXT +● Plugins updated · orchestrator/);
+  assert.match(lines[0] as string, /^▌ NEEDS YOU +● Plugins updated · orchestrator/, 'a NEEDS YOU move: its word is NEEDS YOU');
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
   assert.match(lines[1] as string, /^▌ Reload the plugins/);
   assert.match(lines[2] as string, /^▌ \[send\] \[x\]/);
@@ -310,7 +313,7 @@ test('short line: a plan approval shows [answer], never an option and never [x]'
   const s = {...INITIAL, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})};
   const lines = text(ctxFor(s, SNAP, 15).card.lines);
   assert.equal(lines.length, 1);
-  assert.match(lines[0] as string, /^▶ next: next-move-card/);
+  assert.match(lines[0] as string, /^▶ needs you: next-move-card/, 'a NEEDS YOU move: "needs you:"');
   assert.match(lines[0] as string, /\[a answer\] \[›\]$/);
   assert.doesNotMatch(lines[0] as string, /Approve|\[x\]/);
 });
@@ -321,7 +324,72 @@ test('narrow: option buttons never drop; keyless buttons drop first', () => {
   const buttons = text(narrow.card.lines)[2] as string;
   assert.match(buttons, /\[Approve\] \[Request changes\]/);
   assert.doesNotMatch(buttons, /\[x\]/);
+  // no label turns into a bare key letter: at 44 and 30 columns only the dismiss is ever [x]
+  for (const cols of [44, 30]) {
+    for (const cursor of [titleRowId(key('checkout-retry'), {kind: 'question', id: 7}), `L${key('cache-bundle')}`]) {
+      const st = {...INITIAL, cursorId: cursor};
+      const c = contextFor(st, {snap: SNAP, lanes: new Map(SNAP.lanes.map((l) => [laneKey(l), l])), columns: cols, paneRows: ROWS, listWidth: splitWidth(cols).list, rowsFor: createRowsCache()});
+      const segs = (c.card.lines[2] ?? []).filter((x) => x.intent).map((x) => x.text);
+      assert.ok(!segs.some((t) => /^\[[a-zA-Z]\]$/.test(t) && t !== '[x]'), `${cols} columns: ${segs.join(' ')}`);
+    }
+  }
 });
+
+test('narrow: a button that does not fit drops whole; [a answer] stays whole', () => {
+  const q7 = moves(SNAP, '')[2] as Move;
+  const row = rowOf({...INITIAL, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 7})});
+  const b = moveButtons(q7, {...NO_MARKS, row});
+  assert.deepEqual(b.map((x) => x.text), ['[a answer]', '[s start]', '[f focus]', '[x]']);
+  assert.deepEqual(fitButtons(b, 200).map((x) => x.text), ['[a answer]', '[s start]', '[f focus]', '[x]']);
+  assert.deepEqual(fitButtons(b, '[a answer] [s start]'.length).map((x) => x.text), ['[a answer]', '[s start]'], '[x] then [f focus] drop');
+  assert.deepEqual(fitButtons(b, '[a answer] [s start]'.length - 1).map((x) => x.text), ['[a answer]'], '[s start] drops whole, never [s]');
+  assert.deepEqual(fitButtons(b, 5).map((x) => x.text), [], 'nothing fits: no button, never [a]');
+});
+
+/** The segment of a card line whose text is `t` (or starts with it). */
+const segOf = (line: readonly CardSeg[] | undefined, t: string): CardSeg => (line ?? []).find((x) => x.text === t || x.text.startsWith(t)) ?? {text: `(no ${t})`, tone: 'dim'};
+
+test('colours: the card takes the colours of the move\'s section, never blue', () => {
+  // tier 1: the NEEDS YOU colours of the list (red bar, red bold word, amber text, filled green [send], red [x])
+  const need = ctxFor(onLane('term-graphics-plan')).card.lines;
+  assert.deepEqual([segOf(need[0], '▌').tone, segOf(need[0], '▌').color], ['move', 'red']);
+  assert.deepEqual([segOf(need[0], 'NEEDS YOU').tone, segOf(need[0], 'NEEDS YOU').color, segOf(need[0], 'NEEDS YOU').bold], ['move', 'red', true]);
+  assert.deepEqual([segOf(need[1], 'Reload').tone, segOf(need[1], 'Reload').color], ['text', 'amber']);
+  assert.equal(segOf(need[2], '[send]').tone, 'start', 'the filled green [send]');
+  assert.deepEqual([segOf(need[2], '[x]').tone, segOf(need[2], '[x]').color], ['move', 'red']);
+  assert.deepEqual([segOf(need[0], '[‹]').tone, segOf(need[0], '[‹]').color], ['move', 'red'], 'the step buttons');
+  // a plan approval: its options bold red; [s start] filled green; [a answer] grey
+  const appr = ctxFor({...INITIAL, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})}).card.lines;
+  assert.deepEqual([segOf(appr[2], '[Approve]').tone, segOf(appr[2], '[Approve]').color, segOf(appr[2], '[Approve]').bold], ['move', 'red', true]);
+  assert.equal(segOf(appr[2], '[s start]').tone, 'start');
+  assert.equal(segOf(appr[2], '[a answer]').tone, 'grey');
+  // tier 2 failed: red; line 2 in the plain text colour; the bold first button in the move colour, the others grey
+  const failed = ctxFor(onLane('cache-bundle')).card.lines;
+  assert.deepEqual([segOf(failed[0], '▌').color, segOf(failed[0], 'NEXT').color], ['red', 'red']);
+  assert.deepEqual([segOf(failed[1], 'tests').tone, segOf(failed[1], 'tests').color], ['text', 'fg']);
+  assert.deepEqual([segOf(failed[2], '[f focus]').tone, segOf(failed[2], '[f focus]').color], ['move', 'red']);
+  assert.equal(segOf(failed[2], '[show]').tone, 'grey');
+  // tier 3 landable: green; tier 4 merged: purple; done: green
+  assert.equal(segOf(ctxFor(onLane('i18n-dates')).card.lines[0], '▌').color, 'green');
+  assert.equal(segOf(ctxFor(onLane('upload-limits')).card.lines[0], '▌').color, 'purple');
+  const doneSnap: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('finished', 'done', {prs: [pr(904, {state: 'MERGED'})]})]};
+  assert.equal(segOf(ctxFor(INITIAL, doneSnap).card.lines[0], '▌').color, 'green');
+  // no segment of these cards is blue (a PR number keeps the colour of its PR state)
+  for (const lines of [need, appr, failed]) for (const l of lines) for (const x of l) if (!x.text.startsWith('#')) assert.notEqual(x.color, 'blue', x.text);
+});
+
+test('colours: an armed button is a filled red [confirm?]; the one-line lead in the move colour', () => {
+  const m = (moves(SNAP, '')[2] as Move).ref;
+  const [armed] = act(INITIAL, {type: 'card', move: m, act: 'dismiss'});
+  const st: PanelState = {...armed, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 7})};
+  assert.equal(segOf(ctxFor(st).card.lines[2], '[confirm?]').tone, 'confirm');
+  const one = ctxFor(onLane('cache-bundle'), SNAP, 15).card.lines[0];
+  assert.deepEqual([segOf(one, '▶ next:').tone, segOf(one, '▶ next:').color], ['move', 'red']);
+  const oneNeed = ctxFor(onLane('term-graphics-plan'), SNAP, 15).card.lines[0];
+  assert.deepEqual([segOf(oneNeed, '▶ needs you:').tone, segOf(oneNeed, '▶ needs you:').color], ['move', 'red']);
+  assert.equal(segOf(ctxFor(onLane('i18n-dates'), SNAP, 15).card.lines[0], '▶ next:').color, 'green');
+});
+
 
 test('nothing waits: one line, with how many lanes work; under a filter it names the filter', () => {
   const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('a', 'working'), mk('b', 'working')]};
