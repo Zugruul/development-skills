@@ -900,7 +900,7 @@ act() { # repo file
         fi
         data_step "$r" "$f"
         nudge_stopped "$r" "$f"
-        monitor_final "$r" "$f"
+        monitor_final "$r" "$f" "$pattern"
         start_ready "$r" "$f"
         # prune: only the agents the lane still needs stay open (prune.sh; on by default)
         case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
@@ -930,7 +930,7 @@ act() { # repo file
         if [ "$pattern" = ingest ]; then ingest_act "$r" "$n"; return 0; fi
         if auto_record "$r" "$f"; then if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0; fi
         data_step "$r" "$f"
-        monitor_final "$r" "$f"
+        monitor_final "$r" "$f" "$pattern"
         start_ready "$r" "$f"
         feeders_step "$r" "$n" "$lj"
         case "$(prune_state "$sess" "$r" "$n")" in "on "*) prune_step "$r" "$f" "$n" "$sess" ;; esac
@@ -1248,10 +1248,11 @@ feeders_step() {
 # monitor_final REPO FILE: a monitor lane whose every target met its until (monitor.sh until), or that
 # the user stopped (.stop, monitor.sh stop), gets one prompt per run for its final report (monitor.sh
 # report-now --final, noted "final report asked"); its RESULT pass with the report is then recorded
-# like a report and the lane moves to DONE (monitor_done), its open findings kept
+# like a report and the lane moves to DONE (monitor_done), its open findings kept. PATTERN, when given,
+# is the lane's .pattern (act has it), so no yq reads it again
 monitor_final() {
     local r="$1" f="$2" n out why="every target met its until"
-    [ "$(yq -r '.pattern // ""' "$f" 2>/dev/null)" = monitor ] || return 0
+    [ "${3-$(yq -r '.pattern // ""' "$f" 2>/dev/null)}" = monitor ] || return 0
     n="$(path_base "$f" .yaml)"
     if [ "$(yq -r '.stop // null' "$f" 2>/dev/null)" != null ]; then why="the user stopped it"
     else bash "$HERE/monitor.sh" until --repo "$r" --monitor "$n" >/dev/null 2>&1 || return 0; fi

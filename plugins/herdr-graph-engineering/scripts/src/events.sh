@@ -865,17 +865,37 @@ gate_event() { # repo, lane, node, [kind: gate (default) or recorded], [result: 
 # ticked lane that the tick did not say again is dropped from open and sent, so its return is new.
 # No event for a record line (its finished-<result> event exists already), nor for a node that has
 # an open event of another kind: that one wakes the orchestrator already.
+# lane_owners REPO LANE...: {"lane": "its owner", ...} for every lane named ("" for one with no file),
+# from one yq for all the lane files (each by itself only when one is not a single document)
+lane_owners() {
+    local r="$1" l f o i=0 lanes=() files=() vals=() out=""
+    shift
+    for l in "$@"; do
+        f="$(lane_file "$r" "$l" 2>/dev/null)"
+        [ -f "$f" ] || { out="$out$l"$'\t\n'; continue; }
+        lanes+=("$l") files+=("$f")
+    done
+    if [ ${#files[@]} -gt 0 ]; then
+        while IFS= read -r o; do vals+=("$o"); done < <(yq -N -r '.owner // "" | tostring | sub("\n"; " ")' "${files[@]}" 2>/dev/null)
+        if [ ${#vals[@]} -ne ${#files[@]} ]; then
+            vals=()
+            for f in "${files[@]}"; do vals+=("$(yq -r '.owner // ""' "$f" 2>/dev/null)"); done
+        fi
+        while [ "$i" -lt ${#files[@]} ]; do out="$out${lanes[$i]}"$'\t'"${vals[$i]}"$'\n'; i=$((i + 1)); done
+    fi
+    # the order of the lanes named
+    printf '%s' "$out" | jq -Rcs --args 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1:] | join("\t"))}) | from_entries as $o
+        | reduce $ARGS.positional[] as $l ({}; .[$l] = ($o[$l] // ""))' "$@"
+}
+
 do_events() { # repo
-    local in items owners s l o entry root added
+    local in items owners s entry root added
     in="$(cat)"
     [ -n "$in" ] || return 0
     entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
     root="${root:-$1}"
-    owners="{}"
-    for l in $(printf '%s\n' "$in" | cut -f1 | sort -u); do
-        o="$(yq -r '.owner // ""' "$(lane_file "$1" "$l")" 2>/dev/null)"
-        owners="$(jq -c --arg l "$l" --arg o "$o" '.[$l] = $o' <<<"$owners")"
-    done
+    # shellcheck disable=SC2046  # one lane name a word, as the loop before read them
+    owners="$(lane_owners "$1" $(printf '%s\n' "$in" | cut -f1 | sort -u))"
     items="$(printf '%s\n' "$in" | jq -Rc --argjson ow "$owners" 'select(test("\t")) | split("\t")
         | {lane: .[0], action: (.[1:] | join(" "))}
         | . + {owner: ($ow[.lane] // ""), verb: ((.action | split(" "))[0] // "" | sub(":$"; "")),

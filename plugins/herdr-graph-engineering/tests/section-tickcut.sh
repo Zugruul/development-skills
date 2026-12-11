@@ -97,7 +97,7 @@ echo "== tickcut: a monitor's fields and the event owners, each from one yq =="
 tk lane new --repo "$TK_REPO" --lane tkmon --pattern monitor --idea x --owner graph --input targets="cmd: echo up;a" --input until="time 2000-01-01T00:00:00Z" >/dev/null 2>&1
 rm -f "$TK_TMP/yq.count"
 got="$(TK_SHIM=1 tk monitor until --repo "$TK_REPO" --monitor tkmon 2>&1)"
-check_eq "monitor.sh until still answers" "MET echo up time 2000-01-01T00:00:00Z" "$(printf '%s\n' "$got" | head -1)"
+check "monitor.sh until still answers" "MET echo up time 2000-01-01T00:00:00Z" "$(printf '%s\n' "$got" | head -1)"
 check_eq "monitor.sh until: one yq (4 before)" "1" "$(grep -c . "$TK_TMP/yq.count" 2>/dev/null)"
 rm -f "$TK_TMP/yq.count"
 # the owners of 3 lanes for one event list (do_events): one yq, the same owners
