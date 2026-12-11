@@ -44,8 +44,8 @@ Targets: any Linux (WSL included) or macOS computer where the pinned toolchain r
 | Variable | Value | Effect |
 | --- | --- | --- |
 | `HERDR_GRAPH_ENGINE` | unset, empty or `bash` | The bash body. This is the default. |
-| | `auto` | The binary when it resolves, else the bash body, with no message. |
-| | `rust` | The binary. Without one: one line on stderr and exit 127. CI uses it to prove each port. |
+| | `auto` | The binary when it resolves and runs, else the bash body. No message when no binary resolves. A binary that cannot run (a wrong architecture, a truncated file, a `noexec` mount) leaves only the exec error line of bash on stderr. |
+| | `rust` | The binary. Without one: one line on stderr and exit 127. A binary that cannot run: one line on stderr and exit 126. CI uses it to prove each port. |
 | | another value | The bash body, with one line on stderr. |
 | `HERDR_GRAPH_ENGINE_BASH` | command names, such as `lane wait` | These commands always run their bash body: the way back for one command. |
 | `HERDR_GRAPH_BIN` | a path | The binary to run. Else `engine/target/release/herdr-graph` of this plugin copy. |

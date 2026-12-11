@@ -5,8 +5,10 @@
 # script (exec: the same pid, stdin, stdout, stderr and exit code) or returns, and the bash body runs.
 #
 # HERDR_GRAPH_ENGINE   bash (the default, also when unset or empty): always the bash body
-#                      auto: the binary when it resolves, else the bash body, quietly
-#                      rust: the binary, else one line on stderr and exit 127 (CI proves each port)
+#                      auto: the binary when it resolves and runs, else the bash body (quietly when
+#                      none resolves; a binary that cannot run leaves bash's own exec error line)
+#                      rust: the binary, else one line on stderr and exit 127 (none resolves) or 126
+#                      (it cannot run) (CI proves each port)
 #                      any other value: the bash body, with one line on stderr
 # HERDR_GRAPH_ENGINE_BASH  command names that always run their bash body ("lane wait"): the way back
 #                      for one command
@@ -55,7 +57,14 @@ bin_exec() {
     case " $BIN_PORTED " in *" $name "*) ;; *) return 0 ;; esac
     case " ${HERDR_GRAPH_ENGINE_BASH:-} " in *" $name "*) return 0 ;; esac
     if b="$(bin_path)"; then
+        # execfail: a failed exec (a wrong architecture, a truncated file, a noexec mount) returns
+        # here and does not end the shell
+        shopt -s execfail
         exec "$b" "$name" "$@"
+        shopt -u execfail
+        [ "$mode" = rust ] || return 0
+        printf 'herdr-graph: HERDR_GRAPH_ENGINE=rust but %s cannot run (exec failed); rebuild it with scripts/engine-preflight.sh build, or unset HERDR_GRAPH_ENGINE to use the bash engine\n' "$b" >&2
+        exit 126
     fi
     [ "$mode" = rust ] || return 0
     printf 'herdr-graph: HERDR_GRAPH_ENGINE=rust but no engine binary for %s (HERDR_GRAPH_BIN=%s); build it with scripts/engine-preflight.sh build, or unset HERDR_GRAPH_ENGINE to use the bash engine\n' \
