@@ -4,6 +4,7 @@
 # screens first (from view.json as it is, with each agent's state from the agent list), so the tick
 # sees them; a read or busy verdict that changes the view after the tick rewrites view.json with no
 # lane step (engine.sh view). An agent read in the same state within --max-age is not read again.
+# Without herdr nothing is read, and the run still ticks once, so view.json follows the lane files.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 DR_TMP="$(cd "$(mktemp -d)" && pwd -P)"
@@ -65,6 +66,13 @@ jq '.agents.a.state_change_seq = 4' "$DR_TMP/state.json" >"$DR_TMP/s.json" && mv
 : >"$DR_TMP/calls.log"
 drift_aged
 check "a new state: read again within --max-age" "read" "$(grep -q '^agent read claude-a' "$DR_TMP/calls.log" && echo read || echo "not read")"
+
+echo "== driftreads: no herdr: the run still ticks once =="
+yq -i '.idea = "changed-idea"' "$DR_DIR/b.yaml"
+rm -f "$DR_TMP/status.log"
+(export HERDR_GRAPH_EVENT=1; HERDR_BIN=/nonexistent drx drift --quiet --repo "$DR_REPO" >/dev/null 2>&1)
+check_eq "a lane-file change reaches view.json after one run" "1" "$(grep -c changed-idea "$DR_DIR/view.json")"
+check_eq "and the run ticked once" "1" "$(reads)"
 
 rm -rf "${DR_TMP:?}"
 unset -f drx reads drift_quiet drift_aged agents
