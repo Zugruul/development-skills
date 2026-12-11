@@ -993,7 +993,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return [{...state, cardArmed: {move: k, seq}, armSeq: seq, message: 'a second click on [confirm?] dismisses it; Esc cancels'}, null];
     }
     case 'openPr': {
-      const url = movePrUrl(lane);
+      const url = intent.url !== undefined ? lane?.prs.find((p) => p.url === intent.url)?.url : movePrUrl(lane);
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
     case 'show':
