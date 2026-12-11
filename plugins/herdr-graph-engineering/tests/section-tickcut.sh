@@ -6,7 +6,8 @@
 #   nothing; a new folder in the registry is seen at once;
 # - a tick asks Herdr for the agent list once (agent_list_memo), not once per lane step; a herdr call
 #   that changes something drops the memo; its lane steps read the lane's scalar fields from one jq, so a
-#   full tick starts fewer jq; the sessions with a pane come from one yq, not one a session file;
+#   full tick starts fewer jq; the sessions with a pane come from one yq, not one a session file; so do
+#   a monitor's fields in monitor.sh and the owners of the lanes in one event list;
 # - await.sh does not scan while another scan holds the scan lock (that holder scans again itself);
 # - a new standup jq program (a cache version change) rebuilds the lane parts without git: the git
 #   facts of a lane part (its repository name, its project folder) are kept per lane file;
@@ -91,6 +92,19 @@ got="$(cd "$TK_TMP" && PATH="$TK_TMP/shim:$PATH" bash -c '. "$1/scripts/src/comm
 check_eq "every session with a pane, none without" "graph s1 s2 s3 s4 s5 s6 s7" "$got"
 check_eq "one yq for 9 session files (one a file before)" "1" "$(grep -c . "$TK_TMP/yq.count" 2>/dev/null)"
 for s in s1 s2 s3 s4 s5 s6 s7 nopane; do rm -f "$XDG_STATE_HOME/herdr-graph/sessions/$s.yaml"; done
+
+echo "== tickcut: a monitor's fields and the event owners, each from one yq =="
+tk lane new --repo "$TK_REPO" --lane tkmon --pattern monitor --idea x --owner graph --input targets="cmd: echo up;a" --input until="time 2000-01-01T00:00:00Z" >/dev/null 2>&1
+rm -f "$TK_TMP/yq.count"
+got="$(TK_SHIM=1 tk monitor until --repo "$TK_REPO" --monitor tkmon 2>&1)"
+check_eq "monitor.sh until still answers" "MET echo up time 2000-01-01T00:00:00Z" "$(printf '%s\n' "$got" | head -1)"
+check_eq "monitor.sh until: one yq (4 before)" "1" "$(grep -c . "$TK_TMP/yq.count" 2>/dev/null)"
+rm -f "$TK_TMP/yq.count"
+# the owners of 3 lanes for one event list (do_events): one yq, the same owners
+got="$(cd "$TK_TMP" && PATH="$TK_TMP/shim:$PATH" bash -c '. "$1/scripts/src/common.sh"; . "$1/scripts/src/afk.sh"; . "$1/scripts/src/panes.sh"; . "$1/scripts/src/events.sh"
+    lane_owners "$2" a b tkmon nolane' _ "$PLUGIN" "$TK_REPO")"
+check_eq "the owners of 3 lanes and a missing one" '{"a":"graph","b":"graph","tkmon":"graph","nolane":""}' "$got"
+check_eq "the owners of 3 lanes: one yq (one a lane before)" "1" "$(grep -c . "$TK_TMP/yq.count" 2>/dev/null)"
 
 echo "== tickcut: await.sh does not scan while another scan holds the scan lock =="
 sleep 60 &
