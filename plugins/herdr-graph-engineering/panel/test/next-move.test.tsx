@@ -209,8 +209,9 @@ test('[x] on the card: the first press arms it, the second sends; another key di
   const [hover] = update(armed, {type: 'hover', line: ctx.layout.listTop + row, col: 5}, ctx);
   assert.ok(hover.cardArmed, 'the mouse moving keeps it');
   // [confirm?] shows only on the armed move: the card on another move shows [x]
-  const other: PanelState = {...onLane('cache-bundle'), cardArmed: armed.cardArmed};
+  const other: PanelState = {...onLane('term-graphics-plan'), cardArmed: armed.cardArmed};
   const line3 = (ctxFor(other).card.lines[2] ?? []).map((x) => x.text).join("");
+  assert.match(line3, /\[x\]/, 'another move: [x]');
   assert.doesNotMatch(line3, /\[confirm\?\]/, 'another move');
   const same: PanelState = {...INITIAL, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 7}), cardArmed: armed.cardArmed};
   assert.match((ctxFor(same).card.lines[2] ?? []).map((x) => x.text).join(""), /\[confirm\?\]/, 'the armed move');
