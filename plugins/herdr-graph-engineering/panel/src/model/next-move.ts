@@ -6,7 +6,7 @@ import {failingTag, laneKey, prTone, SECTION_ORDER, shortTitle, type PrTone} fro
 import {checkVerdict} from './stats.js';
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
 import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
-import {defaultFolded, laneMatches, rowLaneKey, titleRowId, type Dismiss, type Row} from './row-model.js';
+import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, type Dismiss, type Row} from './row-model.js';
 import {markedLabel, sendTarget, startTarget} from './targets.js';
 import {waitingText} from './flow.js';
 import {closableMonitor} from './monitor.js';
@@ -92,9 +92,8 @@ export function nextOfKind(heads: readonly HeadAt[], from: number, kind: NextKin
   return {index: h.index, lane: h.lane, nth: i + 1, count: all.length};
 }
 
-/** The footer line of a jump: "blocked 1 of 2 · semver-fix · paused"; n keeps its old empty line. */
+/** The footer line of a jump: "blocked 1 of 2 · semver-fix · paused", "waiting 1 of 2 · checkout-retry · needs you". */
 export function kindLine(kind: NextKind, hit: {readonly lane: Lane; readonly nth: number; readonly count: number}): string {
-  if (kind === 'needs') return '';
   return `${KIND_WORD[kind]} ${hit.nth} of ${hit.count} · ${hit.lane.lane} · ${kindReason(hit.lane, kind)}`;
 }
 
@@ -223,9 +222,11 @@ export function moveRowId(m: Move): string {
 /**
  * The current move: the first rule that matches. 1: the cursor is on a tier 1 title row: that move. 2: on any
  * row of a NEEDS YOU lane: that lane's first move. 3: on any row of a lane that is a tier 2-4 move: that move.
- * 4: else the first move. -1 when there is no move.
+ * 3b: the cursor is on no row of a move (the folded NEEDS YOU header, a working lane, a note): the card's own
+ * move (cardMove, set by [‹][›], Shift+← →, n and [show]) while it is still a move. 4: else the first move.
+ * -1 when there is no move.
  */
-export function currentMove(ms: readonly Move[], row: Row | undefined): number {
+export function currentMove(ms: readonly Move[], row: Row | undefined, cardMove: string | null = null): number {
   if (!ms.length) return -1;
   if (row?.kind === 'title') {
     const at = ms.findIndex((m) => moveRowId(m) === row.id && moveTitleRow(m) !== null);
@@ -235,6 +236,10 @@ export function currentMove(ms: readonly Move[], row: Row | undefined): number {
   if (key) {
     const first = ms.findIndex((m) => moveLaneKey(m) === key);
     if (first >= 0) return first;
+  }
+  if (cardMove !== null) {
+    const own = ms.findIndex((m) => moveKey(m.ref) === cardMove);
+    if (own >= 0) return own;
   }
   return 0;
 }
@@ -275,7 +280,8 @@ export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x', row: Row | undef
   if (!row) return false;
   const lk = moveLaneKey(m);
   const ofLane = lk !== null && rowLaneKey(row) === lk;
-  const onTitle = row.kind === 'title' && moveTitleRow(m)?.id === row.id;
+  // the folded NEEDS YOU header holds the card's tier 1 move: it counts as that move's title row
+  const onTitle = (row.kind === 'title' && moveTitleRow(m)?.id === row.id) || (isFoldedNeeds(row) && m.tier === 1);
   switch (key) {
     case 'a':
       if (m.ref.kind !== 'request') return false;
@@ -304,9 +310,6 @@ export function moveColour(m: Move): CardColour {
 
 /** What a card button does (state/update.ts resolves it against the move, never against the cursor row). */
 export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step' | 'toDone' | 'toClosed';
-
-/** The card buttons that arm first: the second press (on [confirm?]) acts. */
-export const ARMING_ACTS: readonly CardAct[] = ['dismiss', 'toDone', 'toClosed'];
 
 export interface CardButton {
   /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. A narrow card drops it whole, never shortens it. */
@@ -384,8 +387,8 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     }
     case 'question': return [answer(true), start(), focus(), dismiss()];
     case 'live': return [focus(true), answer(), start()];
-    case 'need-prompt': return [{...plain('send', 'start', title ? [sendTarget(title) ?? ''] : [], true)}, dismiss()];
-    case 'need': case 'need-group': return [{...plain('start', 'start', title ? [startTarget(title)] : [], true)}, dismiss()];
+    case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
+    case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
     case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
     case 'landable': return [...openPr(true), show];

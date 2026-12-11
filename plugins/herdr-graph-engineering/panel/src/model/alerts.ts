@@ -16,7 +16,9 @@ export function alertsFor(snap: ViewSnapshot, rows: readonly Row[]): string[] {
   const hiddenLanes = snap.lanes.filter((l) => l.section === 'needs' && !shownNeeds.has(`${l.root}#${l.lane}`)).length;
   const shownOrch = new Set(rows.flatMap((r) => (r.kind === 'title' && r.dismiss.kind === 'orch' ? [r.id] : [])));
   const hiddenOrch = snap.needs.filter((n) => !shownOrch.has(`O${n.session}:${n.id}`)).length;
-  const hidden = hiddenLanes + hiddenOrch;
+  // NEEDS YOU folded under the next move card hides no item: the card holds them
+  const folded = rows.some((r) => r.kind === 'header' && r.needs === 'folded');
+  const hidden = folded ? 0 : hiddenLanes + hiddenOrch;
   if (hidden > 0) alerts.push(`${hidden} that need you hidden by the filter (Esc clears it)`);
   return alerts;
 }

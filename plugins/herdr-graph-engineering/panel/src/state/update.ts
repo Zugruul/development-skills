@@ -9,7 +9,7 @@ import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
-import {closedAvailable, ID_SEP, isSelectable, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
+import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import type {PanelLayout} from '../model/geometry.js';
@@ -21,7 +21,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {ARMING_ACTS, KIND_NONE, kindLine, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
+import {currentMove, KIND_NONE, KIND_WORD, kindLine, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -124,6 +124,11 @@ export interface PanelState {
   /** The next move card's armed button ([confirm?]): the move's key (model/next-move.ts moveKey), which button ([x],
    * [move to DONE], [move to CLOSED]) and its arm number. In memory only. */
   readonly cardArmed: {readonly move: string; readonly act: CardAct; readonly seq: number} | null;
+  /** The NEEDS YOU section drawn open; false: folded to its header under the next move card. Kept in panel-ui.json. */
+  readonly needsOpen: boolean;
+  /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
+   * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
+  readonly cardMove: string | null;
 }
 
 export type Effect =
@@ -161,6 +166,8 @@ export type Effect =
   | {readonly type: 'standupNote'; readonly roots: readonly string[]; readonly day?: string; readonly items?: number}
   /** A fold on the standup screen: keep the collapsed blocks and repositories across restarts (source/ui-state.ts). */
   | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
+  /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveNeedsFold'; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
   | {readonly type: 'standupArchive'; readonly roots: readonly string[]}
   /** The CLOSED header's request: one message to the first live orchestrator of targets (model/closed-target.ts);
@@ -221,6 +228,8 @@ export interface Context {
   readonly moves?: readonly Move[];
   /** The rows for another fold set (the same snapshot, filter and width): [›] unfolds a lane and lands on its title row. */
   readonly rowsWith?: (flipped: ReadonlySet<string>) => readonly Row[];
+  /** The rows of the next move card as drawn (state/context.ts), 0 when it is hidden. */
+  readonly cardHeight?: number;
 }
 
 /** A heading of the shown report file and where the front end shows it: a scroll line of the detail (Context.detail). */
@@ -275,6 +284,8 @@ export const INITIAL: PanelState = {
   standupScroll: 0,
   standupCollapsed: new Set(),
   cardArmed: null,
+  needsOpen: false,
+  cardMove: null,
 };
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
@@ -335,6 +346,7 @@ export function effectTarget(e: Effect): string {
     case 'saveScreen': return 'save-screen';
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
+    case 'saveNeedsFold': return 'save-needs-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
@@ -373,7 +385,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = effect.type === 'saveStandupFold' && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   return {...state, pending, outcomes, popup, addressed, standupShared, message};
 }
 
@@ -471,11 +483,25 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
     }
   }
   if (target === null) return [state, null];
+  // NEEDS YOU: - folds the section to its header; + opens it, then unfolds its lane cards as any group
+  if (target === 'needs' && state.needsOpen !== open && ctx.rows.some((r) => r.kind === 'header' && r.section === 'needs')) return needsFold(state, open);
   let flipped = state.flipped;
   for (const r of ctx.rows) {
     if (r.kind === 'lane' && r.lane.section === target && r.folded === open) flipped = withFlip(flipped, r.key);
   }
   return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
+}
+
+/** The NEEDS YOU section open or folded, the cursor on its header, and the fold saved. */
+export function needsFold(state: PanelState, open: boolean): [PanelState, Effect | null] {
+  if (state.needsOpen === open) return [state, null];
+  return [{...state, needsOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
+}
+
+/** The card's move (ctx.moves) as the card shows it: by the cursor row, else the card's own move. */
+function cardMoveOf(state: PanelState, ctx: Context, row: Row | undefined): Move | undefined {
+  const ms = ctx.moves ?? [];
+  return ms[currentMove(ms, row, state.cardMove)];
 }
 
 /** The dismiss effect of a title row, or a message when its lane is gone. */
@@ -704,8 +730,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   }
   // the card's armed [x]: its own second press and the mouse moving keep it; Esc only disarms; any other key or click disarms it and then acts
   if (state.cardArmed) {
+    const onHeader = isFoldedNeeds(ctx.rows[cursorIndex(state, ctx.rows)]);
     const keeps = intent.type === 'wheel'
-      || (intent.type === 'card' && intent.act === state.cardArmed.act && moveKey(intent.move) === state.cardArmed.move);
+      || (intent.type === 'card' && intent.act === state.cardArmed.act && moveKey(intent.move) === state.cardArmed.move)
+      || (intent.type === 'close' && onHeader && state.cardArmed.act === 'dismiss');
     if (!keeps) {
       const off = {...state, cardArmed: null, message: ''};
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
@@ -744,6 +772,15 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (st) return st;
   }
   if (intent.type === 'card') return cardAct(state, intent, ctx);
+  if (intent.type === 'cardStep') return cardStep(state, intent.delta, ctx);
+  // the folded NEEDS YOU header holds the card's item: a, s and x act on it, as its buttons do
+  if (isFoldedNeeds(row) && state.mode === 'list' && (intent.type === 'answer' || intent.type === 'start' || intent.type === 'close')) {
+    const m = cardMoveOf(state, ctx, row);
+    if (m && m.tier === 1) {
+      const act = intent.type === 'close' ? 'dismiss' : intent.type;
+      return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
+    }
+  }
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -809,6 +846,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return [moveTo(state, ctx, idx), null];
     }
     case 'nextKind': {
+      // NEEDS YOU folded: n puts the next waiting item on the card, the cursor on the header
+      if (intent.kind === 'needs' && ctx.moves && ctx.rows.some(isFoldedNeeds)) return [nextNeeds(state, ctx, row, intent.delta), null];
       // lane head rows: drawn for a folded lane too, so the cursor always lands on a row that exists
       const heads = ctx.rows.flatMap((r, index) => (r.kind === 'lane' ? [{index, lane: r.lane}] : []));
       const hit = nextOfKind(heads, cursorIndex(state, ctx.rows), intent.kind, intent.delta);
@@ -826,6 +865,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
         case 'pr': return [state, {type: 'openUrl', url: row.url}];
         case 'prompt': return [state, {type: 'typePrompt', session: row.session, entry: row.entry, index: row.index, text: row.text}];
         case 'more': return [{...state, allClosed: true}, null];
+        // the NEEDS YOU header: Enter opens the section
+        case 'header': return row.section === 'needs' ? needsFold(state, true) : [state, null];
         // a note folds or unfolds: its entries show under it
         case 'note': return [{...state, flipped: withFlip(state.flipped, row.id), cursorId: row.id}, null];
         case 'question': return lane && row.ref ? answerPopup(state, lane, row.ref) : [state, null];
@@ -847,6 +888,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (state.filter) return [{...state, filter: '', scroll: 0, message: 'filter cleared'}, null];
       return [{...state, message: ''}, null];
     case 'fold': {
+      // the NEEDS YOU header: ← folds the section, → unfolds it, Space toggles
+      if (row?.kind === 'header' && row.section === 'needs') return needsFold(state, intent.open ?? !state.needsOpen);
       // a note: ← folds, → unfolds, Space toggles
       if (row?.kind === 'note') {
         if (intent.open === (!row.folded)) return [state, null];
@@ -954,15 +997,45 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   }
 }
 
-/** The cursor on a move's row: a folded NEEDS YOU lane unfolds first (by the fold rule), in the same state, so its title row is drawn. */
+/**
+ * The card on a move, and the cursor on its row: a folded NEEDS YOU lane unfolds first (by the fold rule), in
+ * the same state, so its title row is drawn. While the NEEDS YOU section is folded, a tier 1 move's row is
+ * not drawn: the cursor goes to the section's header, which holds the card's item. Never an id not in the rows.
+ */
 export function focusMove(state: PanelState, ctx: Context, m: Move): PanelState {
+  const card = {...state, cardMove: moveKey(m.ref)};
+  if (m.tier === 1 && ctx.rows.some(isFoldedNeeds)) {
+    const at = ctx.rows.findIndex((r) => r.id === NEEDS_HEADER_ID);
+    return at >= 0 ? moveTo(card, ctx, at) : {...card, message: ''};
+  }
   const flipped = m.ref.kind === 'request' && m.lane ? unfolded(state.flipped, m.lane) : state.flipped;
   const rows = flipped === state.flipped ? ctx.rows : ctx.rowsWith?.(flipped) ?? ctx.rows;
   const id = moveRowId(m);
   let idx = rows.findIndex((r) => r.id === id);
   if (idx < 0) idx = rows.findIndex((r) => r.id === `L${moveLaneKey(m) ?? ''}`);
-  if (idx < 0) return {...state, flipped, cursorId: id, message: ''};
-  return moveTo({...state, flipped}, {...ctx, rows}, idx);
+  if (idx < 0) return {...card, flipped, message: ''};
+  return moveTo({...card, flipped}, {...ctx, rows}, idx);
+}
+
+/** Shift+← →: the card's [‹][›] from the keys, while the card is drawn. */
+function cardStep(state: PanelState, delta: 1 | -1, ctx: Context): [PanelState, Effect | null] {
+  const ms = ctx.moves ?? [];
+  const drawn = ctx.cardHeight !== undefined ? ctx.cardHeight > 0 : state.strip && state.screen === 'control';
+  if (!drawn) return [{...state, message: 'Shift+← →: the next move card is hidden (m shows it)'}, null];
+  if (!ms.length) return [{...state, message: 'nothing to step: nothing needs you'}, null];
+  const at = Math.max(0, currentMove(ms, ctx.rows[cursorIndex(state, ctx.rows)], state.cardMove));
+  return [focusMove(state, ctx, ms[(at + delta + ms.length) % ms.length] as Move), null];
+}
+
+/** n while NEEDS YOU is folded: the next (delta 1) or previous tier 1 move on the card, wrapping; the footer says which of how many. */
+function nextNeeds(state: PanelState, ctx: Context, row: Row | undefined, delta: 1 | -1): PanelState {
+  const ms = ctx.moves ?? [];
+  const t1 = ms.filter((m) => m.tier === 1);
+  if (!t1.length) return {...state, message: KIND_NONE.needs};
+  const at = t1.indexOf(cardMoveOf(state, ctx, row) as Move);
+  const i = at < 0 ? (delta > 0 ? 0 : t1.length - 1) : (at + delta + t1.length) % t1.length;
+  const m = t1[i] as Move;
+  return {...focusMove(state, ctx, m), message: `${KIND_WORD.needs} ${i + 1} of ${t1.length} · ${m.name}`};
 }
 
 /** Whether the card's button `act` of the move with key `k` is armed. */

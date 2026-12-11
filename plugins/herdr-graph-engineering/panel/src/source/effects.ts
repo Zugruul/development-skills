@@ -16,7 +16,7 @@ import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeGraphView, writeMapLayout, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeGraphView, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {weekdayText} from '../model/standup-summary.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
@@ -81,6 +81,7 @@ function mockLine(effect: Effect): string {
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
       case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
+      case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
@@ -455,6 +456,19 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const n = effect.items ?? 0;
           const message = effect.day ? `copied the standup of ${weekdayText(effect.day)}: ${n} change${n === 1 ? '' : 's'}; select it and copy it` : 'standup note: select it and copy it';
           return {ok: true, message, text: parts.join('\n\n')};
+        }
+        case 'saveNeedsFold': {
+          // the NEEDS YOU fold, kept like the standup folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
+          try {
+            writeNeedsOpen(uiStatePath(env), effect.open);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`NEEDS YOU fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
         }
         case 'saveStandupFold': {
           // the collapsed standup days and repositories, kept like the screen; the choice stays in memory when it fails

@@ -36,7 +36,16 @@ export function prLinkCols(label: string): {readonly from: number; readonly to: 
 
 /** The left text of a section header: "WORKING (2)" (CLOSED: closedHeaderParts). */
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
-  return `${row.title} (${row.count})`;
+  const title = `${row.title} (${row.count})`;
+  return row.needs === 'folded' ? `${title} ▸ ${NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
+}
+
+/** The words after the folded NEEDS YOU header's count: its items are on the card; n steps it. */
+export const NEEDS_FOLDED_TEXT = 'on the card above · n next';
+
+/** The part of a header the [N address all] must leave room for: the folded NEEDS YOU header's words are cut first. */
+function headerMin(row: Extract<Row, {kind: 'header'}>): string {
+  return row.needs === 'folded' ? `${row.title} (${row.count}) ▸` : headerLeft(row);
 }
 
 export const CLOSED_BUTTON_TEXT: Readonly<Record<ClosedButton, string>> = {some: '[remove some]', all: '[remove all]', configure: '[configure]'};
@@ -130,7 +139,7 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
 }
 
 /** The button of the NEEDS YOU header, left of its [collapse][expand]: every open item to its orchestrator. */
-export const ADDRESS_ALL_MARK = '[address all]';
+export const ADDRESS_ALL_MARK = '[N address all]';
 /** The [collapse] [expand] labels a header has, in order. */
 function foldMarks(row: Extract<Row, {kind: 'header'}>): {readonly open: boolean; readonly text: string}[] {
   return [...(row.collapse ? [{open: false, text: COLLAPSE_MARK}] : []), ...(row.expand ? [{open: true, text: EXPAND_MARK}] : [])];
@@ -138,12 +147,12 @@ function foldMarks(row: Extract<Row, {kind: 'header'}>): {readonly open: boolean
 /** The columns the fold labels of a non-CLOSED header take at the right end, or 0 when they do not fit (NEEDS YOU: next to [address all]). */
 function foldWidth(row: Extract<Row, {kind: 'header'}>, width: number): number {
   const len = foldMarks(row).reduce((n, m) => n + m.text.length, 0);
-  const all = row.section === 'needs' && headerLeft(row).length + 1 + ADDRESS_ALL_MARK.length <= width ? ADDRESS_ALL_MARK.length + 1 : 0;
+  const all = row.section === 'needs' && headerMin(row).length + 1 + ADDRESS_ALL_MARK.length <= width ? ADDRESS_ALL_MARK.length + 1 : 0;
   return len && headerLeft(row).length + 1 + all + len <= width ? len : 0;
 }
 /** The columns of the NEEDS YOU header's [address all] (left of [collapse][expand], else right-aligned at `width`), or null: another header, or too narrow. */
 export function addressAllButton(row: Extract<Row, {kind: 'header'}>, width: number): {readonly text: string; readonly from: number; readonly to: number} | null {
-  if (row.section !== 'needs' || headerLeft(row).length + 1 + ADDRESS_ALL_MARK.length > width) return null;
+  if (row.section !== 'needs' || headerMin(row).length + 1 + ADDRESS_ALL_MARK.length > width) return null;
   const fold = foldWidth(row, width);
   const to = fold ? width - fold - 1 : width;
   return {text: ADDRESS_ALL_MARK, from: to - ADDRESS_ALL_MARK.length, to};
@@ -187,6 +196,8 @@ export interface RowOptions {
   readonly filter: string;
   /** Columns for the text, the indent already taken off. */
   readonly width: number;
+  /** The NEEDS YOU section open (false: only its header, folded under the next move card); absent: open. */
+  readonly needsOpen?: boolean;
 }
 
 const CLOSED_SHOWN = 5;
@@ -316,9 +327,12 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     const shown = section === 'closed' && !opt.allClosed ? sorted.slice(0, CLOSED_SHOWN) : sorted;
     const folds = shown.map((l) => (opt.flipped.has(laneKey(l)) ? !defaultFolded(section) : defaultFolded(section)));
     if (rows.length) rows.push({kind: 'gap', id: `gap-${section}`});
+    // NEEDS YOU folded: its header only (the next move card holds its items; Space unfolds it)
+    const foldedNeeds = section === 'needs' && opt.needsOpen === false;
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
-      collapse: folds.some((f) => !f), expand: folds.some((f) => f),
-      ...(section === 'closed' ? {closed: {keep}} : {})});
+      collapse: !foldedNeeds && folds.some((f) => !f), expand: !foldedNeeds && folds.some((f) => f),
+      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const} : {})});
+    if (foldedNeeds) continue;
     if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
     if (section === 'ingestion') rows.push({kind: 'cols', id: 'Hingestion-cols', text: ingestHead(opt.width)});
     for (const n of needs) {

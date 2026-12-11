@@ -14,7 +14,10 @@ import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -98,7 +101,7 @@ test('z in a narrow detail gives the whole list area to the detail; z or Esc giv
 test('mounted: the action bar shows its buttons, and a slow focus shows … then ✓', async () => {
   let release: (o: Outcome) => void = () => undefined;
   const effects: Effects = {run: () => new Promise<Outcome>((r) => { release = r; })};
-  const app = render(<App source={new MockSource(FIXTURE)} effects={effects} size={{columns: 40, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={effects} size={{columns: 40, rows: 30}} mouse={false} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await sleep(5); }
   assert.match(strip(app.lastFrame()), /\[a answer\] \[f focus\] \[o PR\] \[z zoom\]/);
   app.stdin.write('f');

@@ -6,7 +6,7 @@ import {spawn, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
 import {Screen} from './vt.js';
-import {PTY_STATE} from './pty-state.js';
+import {PTY_STATE_FOLDED as PTY_STATE} from './pty-state.js';
 
 const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;

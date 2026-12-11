@@ -93,7 +93,9 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   assert.match(lines[3] ?? '', /^▌ also: ● Bump the version/);
   assert.match(lines[3] ?? '', /then 1 more$/);
   assert.match(cardText(run(INITIAL, SHIFT_R))[3] ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
-  assert.doesNotMatch(cardText(run(INITIAL, SHIFT_R, SHIFT_R))[3] ?? '', /more/, 'no item after the named one: no "then N more"');
+  const two: ViewSnapshot = {...SNAP, needs: [need(2, 'Bump the version')]};
+  assert.match(cardText(INITIAL, two)[3] ?? '', /^▌ also: checkout-retry/);
+  assert.doesNotMatch(cardText(INITIAL, two)[3] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
 });
 
 test('cardStep: no card says so; no move says so', () => {
@@ -142,7 +144,7 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   const s0 = run(INITIAL, SHIFT_L);
   assert.equal(cardAt(s0), 3);
   const buttons = cardText(s0)[2] ?? '';
-  assert.match(buttons, /\[a answer\] \[s start\] \[f focus\] \[x\]/, 'the header counts as the item\'s title row');
+  assert.match(buttons, /\[a answer\] \[s start\] \[focus\] \[x\]/, 'the header counts as the item\'s title row for a and s (f acts on a lane row)');
   const [answered] = act(s0, {type: 'answer'});
   assert.deepEqual(answered.popup?.kind === 'answer' ? [answered.popup.key, answered.popup.ref] : null, [key('checkout-retry'), {kind: 'question', id: 7}]);
   const [, started] = act(s0, {type: 'start'});

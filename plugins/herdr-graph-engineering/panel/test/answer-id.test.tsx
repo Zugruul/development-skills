@@ -11,7 +11,10 @@ import {buildRows, ID_SEP} from '../src/model/rows.js';
 import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {answerPrompt} from '../src/source/effects.js';
 import type {Intent} from '../src/state/intent.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 
 const q = (id: number, title: string, text: string): Question => ({id, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:00:00Z', title, text});
 const base = FIXTURE.lanes[0] as Lane;
@@ -72,7 +75,7 @@ test('mounted: a on a lane with two questions shows the picker with both titles'
   const {MockSource} = await import('../src/source/view-source.js');
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: [two]};
   const app = render(<App source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false}
-    initial={{cursorId: `L${laneKey(two)}`}} />);
+    initial={{needsOpen: true, cursorId: `L${laneKey(two)}`}} />);
   app.stdin.write('a');
   await new Promise((r) => setTimeout(r, 10));
   const f = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');

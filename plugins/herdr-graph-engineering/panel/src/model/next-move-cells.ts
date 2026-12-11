@@ -30,11 +30,29 @@ export interface CardSeg {
 }
 export type CardLine = readonly CardSeg[];
 
-/** The rows of the card: 0 while m hides the strip, on the standup screen or in a short pane; 1 when nothing waits or the pane is short; else 4. */
-export function cardRows(state: {readonly strip: boolean; readonly screen: 'control' | 'standup'}, paneRows: number, hasMoves: boolean): number {
+/**
+ * The rows of the card: 0 while m hides the strip, on the standup screen or in a short pane; 1 when nothing
+ * waits or the pane is short; else 4, and 5 with the also: line (two or more items need you).
+ */
+export function cardRows(state: {readonly strip: boolean; readonly screen: 'control' | 'standup'}, paneRows: number, hasMoves: boolean, also = false): number {
   if (!state.strip || state.screen !== 'control' || paneRows < CARD_MIN_ROWS) return 0;
   if (!hasMoves) return 1;
-  return paneRows >= CARD_FULL_ROWS ? 4 : 1;
+  return paneRows >= CARD_FULL_ROWS ? (also ? 5 : 4) : 1;
+}
+
+/** The also: line's item: the NEEDS YOU item after the card's (its name, since when), and how many more come after it. */
+export interface CardAlso {
+  readonly move: Move;
+  readonly more: number;
+}
+
+/** The also: line of the card on move `index`: the tier 1 move after it (wrapping), else the first; null with fewer than two tier 1 moves. */
+export function alsoOf(ms: readonly Move[], index: number): CardAlso | null {
+  const t1 = ms.filter((m) => m.tier === 1);
+  if (t1.length < 2) return null;
+  const at = t1.indexOf(ms[index] as Move);
+  const move = (at >= 0 ? t1[(at + 1) % t1.length] : t1[0]) as Move;
+  return {move, more: t1.length - (at >= 0 ? 2 : 1)};
 }
 
 /** What the card shows: the moves, the current one and its buttons, the snapshot's now; and for the empty line the filter and the working lanes. */
@@ -45,6 +63,8 @@ export interface CardView {
   readonly now: string;
   readonly filter: string;
   readonly working: number;
+  /** The also: line (rows 5): the next NEEDS YOU item and how many more. */
+  readonly also?: CardAlso | null;
 }
 
 const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
@@ -105,8 +125,9 @@ export function emptyText(view: Pick<CardView, 'filter' | 'working'>): string {
 }
 
 /**
- * The card's lines at a width: `rows` 4 (the full card), 1 (the short line) or 0. The full card: NEXT, the
- * lane, the kind, the age and at the right the counter and [‹][›]; the question or reason; the buttons; a rule.
+ * The card's lines at a width: `rows` 5 (the full card with the also: line), 4 (the full card), 1 (the short
+ * line) or 0. The full card: NEEDS YOU (a tier 1 move) or NEXT, the lane, the kind, the age and at the right
+ * the counter and [‹][›]; the question or reason; the buttons; with 5 rows, also: the next NEEDS YOU item; a rule.
  * The short line: "▶ next:", the lane, line 2 cut, one button (never a decision, never [x]) and [›].
  */
 export function cardLines(view: CardView, width: number, rows: number): readonly CardLine[] {
@@ -150,7 +171,16 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
     const end = at + x.b.pr.num.length;
     line3.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, {color: PR_COLOR[x.b.pr.tone]}), btn(x.b, x.text.slice(end)));
   });
-  return [line1, line2, line3, [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}]];
+  const rule: CardLine = [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}];
+  const also = rows >= 5 ? view.also : null;
+  if (!also) return [line1, line2, line3, rule];
+  const more = also.more > 0 ? `then ${also.more} more` : '';
+  const alsoAge = ageText(also.move.since, view.now);
+  const lead = '▌ also: ';
+  const what = fit(`${also.move.name}${alsoAge ? ` · ${alsoAge}` : ''}`, Math.max(0, width - lead.length - more.length - 1));
+  const gap = Math.max(1, width - lead.length - what.length - more.length);
+  const line4: CardLine = [bar, {text: 'also: ', tone: 'grey'}, {text: what, tone: 'grey'}, ...(more ? [{text: ' '.repeat(gap), tone: 'dim' as const}, {text: more, tone: 'grey' as const}] : [])];
+  return [line1, line2, line3, line4, rule];
 }
 
 /** The segment with an intent at line `line` of the card and column `col` (0 at the card's left edge), or null. */

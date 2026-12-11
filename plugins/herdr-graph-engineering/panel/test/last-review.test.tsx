@@ -76,7 +76,7 @@ test('the detail view: key 4 opens the info tab with Last review', async () => {
   const quiet: Effects = {run: async () => OK};
   const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
   const snap = {...FIXTURE, lanes: FIXTURE.lanes.map((l) => (l.lane === 'checkout-retry' ? {...l, review: REVIEW} : l))};
-  const app = render(<App source={new MockSource(snap)} effects={quiet} size={{columns: 80, rows: 60}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(snap)} effects={quiet} size={{columns: 80, rows: 60}} mouse={false} />);
   app.stdin.write('n');
   await tick();
   app.stdin.write('\r');

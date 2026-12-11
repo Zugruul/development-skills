@@ -22,7 +22,7 @@ import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
 import {currentMove, moveButtons, moveKey, moves as movesOf, workingCount} from '../model/next-move.js';
-import {cardLines, cardRows, type CardLine} from '../model/next-move-cells.js';
+import {alsoOf, cardLines, cardRows, type CardLine} from '../model/next-move-cells.js';
 import {INK_MAP, type Context} from './hit.js';
 
 export interface Inputs {
@@ -33,7 +33,7 @@ export interface Inputs {
   readonly listWidth: number;
   /** The report tab's shown file as read (source/report-reader.ts). */
   readonly report?: ReportDoc | null;
-  readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number}) => readonly Row[];
+  readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number; needsOpen?: boolean}) => readonly Row[];
   /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
   readonly real?: ReadonlyMap<string, string>;
   /** The notification log as read (the observability tab's events sub-tab; source/report-reader.ts readTail). */
@@ -78,21 +78,21 @@ export function stripRows(state: PanelState, paneRows: number): number {
 export const TOP_TAB_ROWS = 1;
 
 export function contextFor(state: PanelState, inp: Inputs): FullContext {
-  const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
+  const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const strip = stripRows(state, inp.paneRows);
   // the next move card under the strip (model/next-move.ts): its moves from the snapshot, never from the rows
   const moves = movesOf(inp.snap, state.filter);
-  const cardH = cardRows(state, inp.paneRows, moves.length > 0);
+  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
-  const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
+  const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   const cursorRow = rows[cursorIndex(state, rows)];
-  const index = currentMove(moves, cursorRow);
+  const index = currentMove(moves, cursorRow, state.cardMove);
   const shownMove = moves[index];
-  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap),
+  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap), also: alsoOf(moves, index),
     buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
       armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : []}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
@@ -105,7 +105,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     },
     itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: Math.max(1, listHeight - 1), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines,
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
-  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const lane = selectedLane(state, base);
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
   const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;

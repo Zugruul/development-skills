@@ -21,7 +21,10 @@ import {keyToIntent} from '../src/input/keys.js';
 import type {Effects} from '../src/source/effects.js';
 import {nodeFiles} from '../src/source/node-files.js';
 import type {ViewSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\]8;;[^\x07]*\x07/g, '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -115,7 +118,7 @@ const indicator = (frame: string | undefined): string => strip(frame).split('\n'
 
 test('mounted: H in the graph tab opens the plan HTML through the opener (mocked)', async () => {
   const seen: Effect[] = [];
-  const app = render(<App source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 44}} mouse={false} onEffect={(e) => seen.push(e)} filesOf={() => FILES} />);
+  const app = render(<App initial={{needsOpen: true}} source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 44}} mouse={false} onEffect={(e) => seen.push(e)} filesOf={() => FILES} />);
   try {
     await sleep(40);
     for (const k of ['n', 'n', '\r', '1']) { app.stdin.write(k); await sleep(25); }
@@ -133,7 +136,7 @@ test('scroll: a node picked in the wide preview opens the detail, and G reaches 
   const [picked] = update(preview, {type: 'nodeSelect', node: 'impl'}, ctxFor(preview));
   assert.equal(picked.mode, 'detail', 'the preview never scrolls: the pick opens the detail');
   assert.equal(picked.detailScroll, 0);
-  const app = render(<App source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 18}} mouse={false} filesOf={() => FILES} />);
+  const app = render(<App initial={{needsOpen: true}} source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 18}} mouse={false} filesOf={() => FILES} />);
   try {
     await sleep(40);
     for (const k of ['n', 'n', '>']) { app.stdin.write(k); await sleep(25); }
@@ -150,7 +153,7 @@ test('scroll: a node picked in the wide preview opens the detail, and G reaches 
 
 test('mounted: the node files are looked up once per snapshot and node, never on each key', async () => {
   const calls: string[] = [];
-  const app = render(<App source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 40}} mouse={false} filesOf={(l, n) => { calls.push(`${l.lane}/${n}`); return FILES; }} />);
+  const app = render(<App initial={{needsOpen: true}} source={src} effects={NO_EFFECTS} size={{columns: 140, rows: 40}} mouse={false} filesOf={(l, n) => { calls.push(`${l.lane}/${n}`); return FILES; }} />);
   try {
     await sleep(40);
     for (const k of ['n', '\r', '1']) { app.stdin.write(k); await sleep(25); }

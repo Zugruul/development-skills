@@ -16,7 +16,10 @@ import {tabSegments, targetAt} from '../src/model/targets-cells.js';
 import type {Lane} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 
@@ -123,7 +126,7 @@ test('graph tab: the goal line is at the top; the goals tab is gone', () => {
 });
 
 test('mounted: the tab bar shows the numbered tabs; key 2 shows the report tab', async () => {
-  const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await new Promise((r) => setTimeout(r, 5)); }
   assert.match(strip(app.lastFrame()), /1 graph●\s+2 report\s+3 act·2\s+4 info/);
   app.stdin.write('2');

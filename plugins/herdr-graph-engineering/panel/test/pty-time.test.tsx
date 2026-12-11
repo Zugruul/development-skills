@@ -32,16 +32,16 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
   };
   const key = async (k: string): Promise<void> => { child.stdin.write(k); await sleep(150); };
   try {
-    let lines = await until((l) => /NEEDS YOU/.test(l[6] ?? ''));
+    let lines = await until((l) => /NEEDS YOU/.test(l[7] ?? ''));
     assert.match(lines[0] ?? '', /▌control│standup/, `the top tabs are the first line:\n${lines.join('\n')}`);
     assert.match(lines[1] ?? '', /●2 .*ask \d+m/, `the strip is under them and fits:\n${lines.join('\n')}`);
     assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card under it');
-    assert.match(lines[6] ?? '', /NEEDS YOU/, 'the list starts under the card');
+    assert.match(lines[7] ?? '', /NEEDS YOU \(/, 'the list starts under the card (its also: line: 3 items need you)');
     await key('m');
     lines = await until((l) => /NEEDS YOU/.test(l[1] ?? ''));
     assert.match(lines[1] ?? '', /NEEDS YOU/, `m hides the strip and the card; the list takes their rows:\n${lines.join('\n')}`);
     await key('m');
-    await until((l) => /NEEDS YOU/.test(l[6] ?? ''));
+    await until((l) => /NEEDS YOU/.test(l[7] ?? ''));
     // the first lane that needs you, its detail, the time view; the question stays first, PgDn shows what is under it
     await key('n');
     await key('\r');
@@ -51,6 +51,9 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
     for (let i = 0; i < 6 && !screen().some((x) => /span .*│ now/.test(x)); i++) await key('\x1b[6~');
     lines = await until((l) => l.some((x) => /span .*│ now/.test(x)));
     assert.ok(lines.some((l) => /span .*│ now/.test(l)), `t shows the time view:\n${lines.join('\n')}`);
+    // the run bars are under the axis: ↓ one line at a time (the card's also: line leaves the body 7 lines)
+    for (let i = 0; i < 6 && !screen().some((x) => /impl +█+/.test(x)); i++) await key('\x1b[B');
+    lines = await until((l) => l.some((x) => /impl +█+/.test(x)));
     assert.ok(lines.some((l) => /impl +█+/.test(l)), `with a run bar:\n${lines.join('\n')}`);
     await key('M');
     lines = await until((l) => l.some((x) => /Stats/.test(x)));

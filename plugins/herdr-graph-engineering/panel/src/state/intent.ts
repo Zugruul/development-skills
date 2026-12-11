@@ -19,6 +19,8 @@ export type Intent =
   /** A button of the next move card: it acts on the card's move (by its data, never the cursor row); label: the option of
    * a plan approval (act choose); delta: [‹] -1, [›] 1 (act step); url: the PR of a PR button (act openPr). */
   | {readonly type: 'card'; readonly move: MoveRef; readonly act: CardAct; readonly label?: string; readonly delta?: 1 | -1; readonly url?: string}
+  /** Shift+← →: step the next move card to the previous (-1) or next (1) move, as its [‹][›], from the card's own move. */
+  | {readonly type: 'cardStep'; readonly delta: 1 | -1}
   | {readonly type: 'activate'}
   | {readonly type: 'back'}
   | {readonly type: 'fold'; readonly open: boolean | null}

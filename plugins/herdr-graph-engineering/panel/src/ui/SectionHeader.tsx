@@ -1,18 +1,21 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
+import {fit} from '../model/derive.js';
 import {addressAllButton, closedHeaderParts, CONFIRM_MARK, groupButtons, headerLeft, type ClosedPart, type Row} from '../model/rows.js';
 import {sectionColor, theme} from './theme.js';
 
 interface Props {
   readonly row: Extract<Row, {kind: 'header'}>;
   readonly width: number;
+  /** The cursor is on it (the folded NEEDS YOU header): "›" before it, the selection colour. */
+  readonly selected?: boolean;
 }
 
 /**
  * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end, grey italic; NEEDS YOU
  * has [address all], green, left of them. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
  */
-export const SectionHeader = memo(function SectionHeader({row, width}: Props) {
+export const SectionHeader = memo(function SectionHeader({row, width, selected = false}: Props) {
   if (row.section === 'closed') {
     const {left, right} = closedHeaderParts(row, width);
     const title = headerLeft(row);
@@ -30,10 +33,17 @@ export const SectionHeader = memo(function SectionHeader({row, width}: Props) {
   }
   const buttons = groupButtons(row, width);
   const all = addressAllButton(row, width);
+  // NEEDS YOU: its fold mark (▸ folded under the card, ▾ open) and, folded, what the card holds; cut to fit
+  const lead = selected ? '› ' : '';
+  const title = `${row.title} (${row.count})`;
+  const room = Math.max(0, (all ? all.from : buttons[0]?.from ?? width) - 1 - lead.length);
+  const left = fit(headerLeft(row), room);
   return (
-    <Box width={width} justifyContent="space-between">
+    <Box width={width} justifyContent="space-between" backgroundColor={selected ? theme.selectBg : undefined}>
       <Box>
-        <Text bold color={sectionColor[row.section]}>{row.title} ({row.count})</Text>
+        {lead && <Text color={theme.fg}>{lead}</Text>}
+        <Text bold color={sectionColor[row.section]}>{left.slice(0, title.length)}</Text>
+        {left.length > title.length && <Text color={theme.grey}>{left.slice(title.length)}</Text>}
       </Box>
       {(buttons.length > 0 || all) && (
         <Text>

@@ -13,11 +13,13 @@ import {cardLines, cardRows, cardTargetAt, fitButtons, type CardSeg} from '../sr
 import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
-import {cursorIndex, INITIAL, update, type PanelState} from '../src/state/hit.js';
+import {cursorIndex, INITIAL as INITIAL_FOLDED, update, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 
+// this file tests the card with the NEEDS YOU list open (Space on its header); test/card-needs.test.tsx the folded default
+const INITIAL: PanelState = {...INITIAL_FOLDED, needsOpen: true};
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const mk = (name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
   ...base, lane: name, section, branch: `feat/${name}`, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
@@ -292,7 +294,7 @@ test('heights: the full card at 22 rows or more, one line from 10, none under 10
   assert.equal(cardRows({...INITIAL, screen: 'standup'}, 40, true), 0);
   assert.equal(cardRows(INITIAL, 40, false), 1, 'nothing waits: one line');
   const ctx = ctxFor(INITIAL);
-  assert.equal(ctx.layout.listTop, 1 + 1 + 4, 'the list starts under the tabs, the strip and the card');
+  assert.equal(ctx.layout.listTop, 1 + 1 + 5, 'the list starts under the tabs, the strip and the card (with its also: line: 4 items need you)');
 });
 
 const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) => l.map((s) => s.text).join(''));
@@ -300,12 +302,13 @@ const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) =>
 test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the question, the buttons and a rule', () => {
   const ctx = ctxFor(onLane('term-graphics-plan'));
   const lines = text(ctx.card.lines);
-  assert.equal(lines.length, 4);
+  assert.equal(lines.length, 5, 'four items need you: the also: line');
   assert.match(lines[0] as string, /^▌ NEEDS YOU +● Plugins updated · orchestrator/, 'a NEEDS YOU move: its word is NEEDS YOU');
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
   assert.match(lines[1] as string, /^▌ Reload the plugins/);
   assert.match(lines[2] as string, /^▌ \[send\] \[x\]/);
-  assert.match(lines[3] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
+  assert.match(lines[3] as string, /^▌ also: next-move-card · plan approval|^▌ also: next-move-card/, 'also: the next NEEDS YOU item');
+  assert.match(lines[4] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
   for (const l of lines) assert.ok(l.length <= COLS - 2, `fits: ${l}`);
 });
 

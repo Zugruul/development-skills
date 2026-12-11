@@ -257,7 +257,7 @@ test('refresh: only ghfacts.sh request (the loop fetches and ticks), never engin
 test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
   reset();
   const slow = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HERDR_SLEEP: '2'}});
-  const app = render(<App source={new MockSource(FIXTURE)} effects={slow} size={{columns: 70, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={slow} size={{columns: 70, rows: 30}} mouse={false} />);
   app.stdin.write('n');
   await sleep(20);
   app.stdin.write('f'); // focus: herdr sleeps 2 s
@@ -276,7 +276,7 @@ test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
 test('Enter on a prompt row asks to type that prompt of that needs entry', async () => {
   const seen: unknown[] = [];
   const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: 70, rows: 30}} mouse={false}
-    initial={{cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
+    initial={{needsOpen: true, cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
   app.stdin.write('\r');
   await sleep(10);
   assert.deepEqual(seen, [{type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'}]);
