@@ -38,6 +38,7 @@ data model/costs.ts
 data model/markdown.ts
 data model/standup.ts
 data model/standup-summary.ts
+data model/next-move.ts
 data state/update.ts
 data state/store.ts
 data state/intent.ts

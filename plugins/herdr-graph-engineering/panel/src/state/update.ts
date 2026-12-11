@@ -21,6 +21,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
+import {KIND_NONE, kindLine, nextOfKind} from '../model/next-move.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -783,12 +784,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const idx = intent.to === 'first' ? ctx.rows.findIndex(isSelectable) : ctx.rows.findLastIndex(isSelectable);
       return [moveTo(state, ctx, idx), null];
     }
-    case 'nextNeeds': {
-      const from = cursorIndex(state, ctx.rows);
-      const isNeed = (r: Row): boolean => r.kind === 'lane' && r.lane.section === 'needs';
-      let idx = ctx.rows.findIndex((r, i) => i > from && isNeed(r));
-      if (idx < 0) idx = ctx.rows.findIndex(isNeed);
-      return [idx < 0 ? {...state, message: 'nothing needs you'} : moveTo(state, ctx, idx), null];
+    case 'nextKind': {
+      // lane head rows: drawn for a folded lane too, so the cursor always lands on a row that exists
+      const heads = ctx.rows.flatMap((r, index) => (r.kind === 'lane' ? [{index, lane: r.lane}] : []));
+      const hit = nextOfKind(heads, cursorIndex(state, ctx.rows), intent.kind, intent.delta);
+      if (!hit) return [{...state, message: KIND_NONE[intent.kind]}, null];
+      return [{...moveTo(state, ctx, hit.index), message: kindLine(intent.kind, hit)}, null];
     }
     case 'activate': {
       if (!row) return [state, null];

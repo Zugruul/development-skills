@@ -118,7 +118,7 @@ function partNotes(t: {older: number; missing: number}): string[] {
  * with any conclusion but success, neutral or skipped failed, one not completed is pending; a status
  * context failed on FAILURE or ERROR and is pending on any other state but SUCCESS.
  */
-function checkVerdict(c: Check): 'failed' | 'pending' | 'ok' {
+export function checkVerdict(c: Check): 'failed' | 'pending' | 'ok' {
   const up = (v: string | null | undefined): string => (v ?? '').toUpperCase();
   if ('status' in c || 'conclusion' in c) {
     if (up(c.status) !== 'COMPLETED') return 'pending';
