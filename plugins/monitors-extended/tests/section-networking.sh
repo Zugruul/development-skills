@@ -29,7 +29,9 @@ nm_tools() {
         case "$t" in
             ip) printf '#!/bin/sh\ncase "$*" in *-6*) f="${NM_IP6-%s}" ;; *) f="${NM_IP4-%s}" ;; esac\n[ -z "$f" ] || cat "$f"\n' "$NM_FIX/ip-route6.txt" "$NM_FIX/ip-route4.txt" >"$d/ip" ;;
             route) printf '#!/bin/sh\ncase "$*" in *inet6*) [ -z "${NM_ROUTE6-x}" ] || printf "    gateway: fe80::1%%%%en0\\n" ;; *) cat "${NM_ROUTE-%s}" ;; esac\n' "$NM_FIX/route-macos.txt" >"$d/route" ;;
-            powershell.exe) printf '#!/bin/sh\ncase "$*" in *::/0*) printf "%%s\\r\\n" "${NM_PS6-1}" ;; *0.0.0.0/0*) printf "%%s\\r\\n" "${NM_PS4-192.0.2.100}" ;; esac\n' >"$d/powershell.exe" ;;
+            powershell.exe) printf '#!/bin/sh\ncrlf() { awk '"'"'{printf "%%s\\r\\n", $0}'"'"' "$@"; }\ncase "$*" in *Get-NetAdapter*) crlf "${NM_PSAD-%s}" ;; *netsh*) crlf "${NM_NETSH-%s}" "${NM_NETSHN-%s}" ;; *::/0*) printf "%%s\\r\\n" "${NM_PS6-1}" ;; *0.0.0.0/0*) printf "%%s\\r\\n" "${NM_PS4-192.0.2.100}" ;; esac\n' "$NM_FIX/ps-adapters.txt" "$NM_FIX/netsh-interfaces.txt" "$NM_FIX/netsh-networks.txt" >"$d/powershell.exe" ;;
+            netsh.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_NETSH-%s}"\n' "$NM_FIX/netsh-interfaces.txt" >"$d/netsh.exe" ;;
+            nmcli) printf '#!/bin/sh\ncat "${NM_NMCLI-%s}"\n' "$NM_FIX/nmcli-wifi.txt" >"$d/nmcli" ;;
             ping) printf '#!/bin/sh\ncat "$NM_PING"\nexit "${NM_PING_RC:-0}"\n' >"$d/ping" ;;
             resolvectl) printf '#!/bin/sh\ncat "${NM_RESOLVECTL-%s}"\nexit "${NM_RESOLVECTL_RC:-0}"\n' "$NM_FIX/resolvectl.txt" >"$d/resolvectl" ;;
             dig) printf '#!/bin/sh\ncat "${NM_DIG-%s}"\nexit "${NM_DIG_RC:-0}"\n' "$NM_FIX/dig.txt" >"$d/dig" ;;
@@ -38,7 +40,10 @@ nm_tools() {
     done
 }
 NM_ALL="$NM_TMP/all"
-nm_tools "$NM_ALL" ip route powershell.exe ping resolvectl dig
+nm_tools "$NM_ALL" ip route powershell.exe ping resolvectl dig nmcli
+# NM_WIN: the tools of NM_ALL and those of a Windows host (WSL interop, Git Bash)
+NM_WIN="$NM_TMP/win"
+nm_tools "$NM_WIN" ip route powershell.exe ping resolvectl dig netsh.exe
 NM_NODIG="$NM_TMP/nodig"
 nm_tools "$NM_NODIG" ip resolvectl
 NM_IPONLY="$NM_TMP/iponly"
@@ -49,15 +54,17 @@ nm() {
     local tp="$1"
     shift
     (cd "$NM_REPO" && env HOME="$NM_TMP/home" XDG_CONFIG_HOME="$NM_TMP/config" HERDR_PRESET_NOW=1796083200 \
-        HERDR_PRESET_TOOL_PATH="$tp" HERDR_PRESET_ROOT="$NM_TMP/none" PATH="$tp:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@")
+        HERDR_PRESET_TOOL_PATH="$tp" HERDR_PRESET_ROOT="${NM_ROOT_DIR:-$NM_TMP/none}" PATH="$tp:$PATH" bash "$PLUGIN/scripts/preset.sh" "$@")
 }
 nm_probes() { jq -r '.probes' <<<"$1" | yq -o=json -I=0 '.probes'; }
 nm_read() { nm_probes "$1" | jq -r --arg n "$2" '.[] | select(.name == $n) | .read'; }
 nm_names() { nm_probes "$1" | jq -c '[.[].name]'; }
 nm_feeder() { jq -c --arg s "$2" '.feeders[] | select(.stream == $s)' <<<"$1"; }
-nm_fstreams() { jq -c '[.feeders[].stream]' <<<"$1"; }
+nm_fstreams() { jq -c '[.feeders[].stream | select(startswith("ping"))]' <<<"$1"; }
+nm_feeders() { jq -c '[.feeders[].stream]' <<<"$1"; }
 # nm_run READ: the read (without cmd:) with the stub tools of NM_ALL first on PATH
 nm_run() { PATH="$NM_ALL:$PATH" bash -c "${1#cmd: }" 2>&1; }
+nm_runw() { PATH="$NM_WIN:$PATH" bash -c "${1#cmd: }" 2>&1; }
 
 # --- test 1: the schema check, the list and the alias ---
 check "check: the plugin preset $NM passes the schema" "PRESET OK $NM" "$(nm "$NM_ALL" check "$PLUGIN/presets/$NM.yaml" 2>&1)"
@@ -78,7 +85,7 @@ for os in linux wsl macos windows; do
     check "render ($os): until defaults to 24 h from the start" "time 2026-12-02T00:00:00Z" "$(jq -r '.inputs.until' <<<"$j")"
 done
 jl="$(nm "$NM_ALL" render "$NM" --os linux)"
-jw="$(nm "$NM_ALL" render "$NM" --os wsl)"
+jw="$(nm "$NM_WIN" render "$NM" --os wsl)"
 jm="$(nm "$NM_ALL" render "$NM" --os macos)"
 jx="$(nm "$NM_ALL" render "$NM" --os windows)"
 for p in "linux:$jl" "wsl:$jw"; do
@@ -182,6 +189,83 @@ pr="$(nm_probes "$jl" | jq -c '.[] | select(.name == "dns-system")')"
 check "dns: the query time is tested against dns_ms" '"test":"< 500"' "$pr"
 check "dns: the ms value is parsed" '"parse":"regex:^([0-9.]+)' "$pr"
 
+# --- tests 6 and 7: Wi-Fi and adapters (netsh, /proc/net/wireless, nmcli, /sys/class/net, Get-NetAdapter) ---
+# The run 1 defect: a loop that kept only the last line of the netsh output lost RSSI, channel and
+# rate. Each read parses the whole netsh output (CRLF, as Windows prints it).
+check "wifi (linux): a feeder reads /proc/net/wireless" "/proc/net/wireless" "$(nm_feeder "$jl" wifi | jq -r '.read')"
+check_eq "wifi (linux): the Wi-Fi feeder runs every 60 s" "60" "$(nm_feeder "$jl" wifi | jq -r '.every')"
+check_absent "wifi (linux): /proc/net/wireless needs no approval" "/proc/net/wireless" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
+check "wifi (wsl): the Wi-Fi feeder reads netsh.exe wlan show interfaces" "netsh.exe wlan show interfaces" "$(nm_feeder "$jw" wifi | jq -r '.read')"
+check_eq "wifi (wsl): one Wi-Fi feeder (the /proc/net/wireless one is dropped where netsh.exe is)" "1" "$(jq '[.feeders[] | select(.stream == "wifi")] | length' <<<"$jw")"
+check "wifi (wsl): the netsh read needs the user's approval once" "netsh.exe wlan show interfaces" "$(jq -r '.approvals | join("\n")' <<<"$jw")"
+jww="$(nm "$NM_WIN" render "$NM" --os wsl --set windows_host=false)"
+check_eq "wifi (wsl, windows_host=false): no Wi-Fi feeder" '[]' "$(jq -c '[.feeders[] | select(.stream == "wifi")]' <<<"$jww")"
+check_absent "wifi (wsl, windows_host=false): no netsh or powershell read" "netsh.exe" "$(jq -r '.probes, (.feeders | tostring)' <<<"$jww")"
+check_absent "wifi (wsl, windows_host=false): no Get-NetAdapter read" "Get-NetAdapter" "$(jq -r '.probes' <<<"$jww")"
+jnw="$(nm "$NM_ALL" render "$NM" --os linux --set wifi=false)"
+check_eq "wifi=false: no Wi-Fi feeder" '[]' "$(jq -c '[.feeders[] | select(.stream == "wifi")]' <<<"$jnw")"
+check_eq "wifi=false: no Wi-Fi probe" '[]' "$(nm_names "$jnw" | jq -c '[.[] | select(startswith("wifi"))]')"
+check_eq "wifi=false: no wifi stream" "" "$(jq -r '.streams[].id | select(. == "wifi")' <<<"$jnw")"
+# test 6: netsh wlan show interfaces in full
+rd="$(nm_feeder "$jw" wifi | jq -r '.read')"
+check_eq "netsh parse (feeder): every field of the full output" "connected=1 signal=83 rssi=-58 channel=36 band=5 rx=351 tx=650" "$(nm_runw "$rd")"
+check_eq "netsh parse (feeder): disconnected" "connected=0" "$(NM_NETSH="$NM_FIX/netsh-interfaces-disconnected.txt" nm_runw "$rd")"
+check_eq "netsh parse (feeder): two adapters, the connected one (an older netsh: no Rssi, no Band)" "connected=1 signal=54 channel=6 rx=144.4 tx=130" "$(NM_NETSH="$NM_FIX/netsh-interfaces-two.txt" nm_runw "$rd")"
+check "netsh parse (feeder): no Wi-Fi interface gives n/a" "n/a: netsh found no Wi-Fi interface" "$(NM_NETSH="$NM_FIX/netsh-interfaces-none.txt" nm_runw "$rd")"
+rd="$(nm_read "$jw" wifi)"
+check_eq "netsh parse (probe): every field, with the BSSID for a roam" "Wi-Fi state=connected signal=83 rssi=-58 channel=36 band=5 radio=802.11ax rx=351 tx=650 bssid=02:00:00:00:00:01" "$(nm_runw "$rd")"
+check_eq "netsh parse (probe): one line an adapter" "Wi-Fi_2 state=disconnected
+Wi-Fi state=connected signal=54 channel=6 radio=802.11ac rx=144.4 tx=130 bssid=02:00:00:00:00:02" "$(NM_NETSH="$NM_FIX/netsh-interfaces-two.txt" nm_runw "$rd")"
+check_eq "netsh parse (probe): disconnected" "Wi-Fi state=disconnected" "$(NM_NETSH="$NM_FIX/netsh-interfaces-disconnected.txt" nm_runw "$rd")"
+check "netsh parse (probe): no Wi-Fi interface gives n/a" "n/a: netsh found no Wi-Fi interface" "$(NM_NETSH="$NM_FIX/netsh-interfaces-none.txt" nm_runw "$rd")"
+rd="$(nm_feeder "$jl" wifi | jq -r '.read')"
+check_eq "proc parse: link quality and level" "connected=1 link=52 level=-58" "$(nm_run "${rd//\/proc\/net\/wireless/$NM_FIX/proc-net-wireless.txt}")"
+check "proc parse: no Wi-Fi interface gives n/a" "n/a: no Wi-Fi interface in /proc/net/wireless" "$(nm_run "${rd//\/proc\/net\/wireless/$NM_FIX/proc-net-wireless-empty.txt}")"
+check_eq "nmcli parse (linux probe): the network in use" "state=connected signal=83 channel=36 rate=540 bssid=02:00:00:00:00:01" "$(nm_run "$(nm_read "$jl" wifi)")"
+check_eq "nmcli parse (linux probe): none in use" "state=disconnected" "$(printf ':36:270 Mbit/s:91:02:00:00:00:00:21\n' >"$NM_TMP/nmcli-none.txt"; NM_NMCLI="$NM_TMP/nmcli-none.txt" nm_run "$(nm_read "$jl" wifi)")"
+check "nmcli: missing gives n/a" "n/a: nmcli is not installed" "$(nm_read "$jn" wifi)"
+# test 7: the neighbour networks on the same and on overlapping channels
+rd="$(nm_read "$jw" wifi-neighbours)"
+check "neighbours (wsl): one powershell.exe call reads the interface and the networks" "netsh wlan show interfaces; netsh wlan show networks mode=bssid" "$rd"
+check_eq "neighbours parse (netsh): the own channel, the same, the overlapping, the strongest; the own BSSID is left out" "channel=36 same=1 overlap=1 others=5 strongest=91% channel 36" "$(nm_runw "$rd")"
+check "neighbours parse (netsh): disconnected gives n/a" "n/a: no connected Wi-Fi interface" "$(NM_NETSH="$NM_FIX/netsh-interfaces-disconnected.txt" nm_runw "$rd")"
+NM_N24="$NM_TMP/n24.txt"
+sed -e 's/Channel                : 36/Channel                : 6/' "$NM_FIX/netsh-interfaces.txt" >"$NM_N24"
+check_eq "neighbours parse (netsh): 2.4 GHz channels within 4 overlap" "channel=6 same=0 overlap=2 others=5 strongest=91% channel 36" "$(NM_NETSH="$NM_N24" nm_runw "$rd")"
+check_eq "neighbours parse (nmcli): the same form" "channel=36 same=1 overlap=1 others=4 strongest=91% channel 36" "$(nm_run "$(nm_read "$jl" wifi-neighbours)")"
+check "neighbours: every 15 min" '"every":900' "$(nm_probes "$jw" | jq -c '.[] | select(.name == "wifi-neighbours")')"
+# adapters: /sys/class/net (no approval), Get-NetAdapter on WSL and Windows
+NM_ROOT="$NM_TMP/root"
+for i in eth0 lo wlan0; do mkdir -p "$NM_ROOT/sys/class/net/$i/statistics"; done
+printf 'up\n' >"$NM_ROOT/sys/class/net/eth0/operstate"
+printf 'unknown\n' >"$NM_ROOT/sys/class/net/lo/operstate"
+printf 'down\n' >"$NM_ROOT/sys/class/net/wlan0/operstate"
+for i in eth0 lo wlan0; do for c in rx_errors rx_dropped tx_errors; do printf '0\n' >"$NM_ROOT/sys/class/net/$i/statistics/$c"; done; done
+printf '12\n' >"$NM_ROOT/sys/class/net/eth0/statistics/rx_dropped"
+ja="$(NM_ROOT_DIR="$NM_ROOT" nm "$NM_ALL" render "$NM" --os linux)"
+rd="$(nm_read "$ja" adapters)"
+check_absent "adapters (linux): the /sys/class/net read needs no approval" "/sys/class/net" "$(jq -r '.approvals | join("\n")' <<<"$ja")"
+check_eq "adapters parse (linux): state and error counters per interface, lo left out" "eth0 operstate=up rx_errors=0 rx_dropped=12 tx_errors=0
+wlan0 operstate=down rx_errors=0 rx_dropped=0 tx_errors=0" "$(nm_run "$rd")"
+check "adapters (linux): no /sys/class/net gives n/a" "n/a: no file matches" "$(nm_read "$jl" adapters)"
+rd="$(nm_read "$jw" win-adapters)"
+check "adapters (wsl): Get-NetAdapter and Get-NetAdapterStatistics in one call" "Get-NetAdapterStatistics" "$rd"
+check_eq "adapters parse (Get-NetAdapter): state, kind (VPN, Hyper-V), link speed and errors" "Wi-Fi status=Up kind=physical speed=866.7Mbps rx_errors=0 rx_discards=0 tx_errors=0
+Ethernet status=Disconnected kind=physical speed=0bps rx_errors=0 rx_discards=0 tx_errors=0
+vEthernet_(WSL) status=Up kind=hyper-v speed=10Gbps rx_errors=0 rx_discards=0 tx_errors=0
+Example_VPN status=Up kind=vpn speed=100Mbps rx_errors=3 rx_discards=12 tx_errors=0" "$(nm_runw "$rd")"
+check "adapters parse (Get-NetAdapter): none gives n/a" "n/a: Get-NetAdapter listed no adapter" "$(NM_PSAD=/dev/null nm_runw "$rd")"
+check "adapters: Get-NetAdapter every 15 min" '"every":900' "$(nm_probes "$jw" | jq -c '.[] | select(.name == "win-adapters")')"
+check "streams: an adapters table" '"id":"adapters"' "$(jq -c '.streams[]' <<<"$jw")"
+check_eq "streams: the wifi stream is fed by the feeder" "feeder" "$(jq -r '.streams[] | select(.id == "wifi") | .mode' <<<"$jw")"
+idea="$(jq -r '.idea' <<<"$jw")"
+check "checks: the class wifi is in the agent rules" "\`wifi\`" "$idea"
+check "checks: the Wi-Fi signal bar" "signal under 60" "$idea"
+check "checks: a BSSID or channel change is a roam" "roam" "$idea"
+check "checks: neighbours at an episode start" "wifi-neighbours" "$idea"
+check "checks: adapter events (a VPN, a Hyper-V switch) and error deltas" "error counter grows" "$idea"
+check "findings: the episode evidence holds Wi-Fi and adapters" "Wi-Fi at the start" "$idea"
+
 # --- the traffic budget: no speed test, no load test, no flood; under 1 packet/s ---
 reads="$(jq -r '[.feeders[].read, (.probes | tostring)] | join("\n")' <<<"$jl")"
 for w in ' -f ' speedtest iperf curl wget ' -s 1472' ' -l '; do
@@ -232,7 +316,7 @@ probes:
 streams:
   - {id: "s{n}", kind: line, title: x, each: f}
 feeders:
-  - {stream: "s{n}", read: "cmd: date", every: "{f}", each: f}
+  - {stream: "s{n}", read: "cmd: date", every: "{f}", each: f, absent: ["a b"]}
 EOF
 out="$(nm "$NM_ALL" check "$bad" 2>&1)"
 check "schema: find is gateway or route6" "find is gateway or route6" "$out"
@@ -241,5 +325,6 @@ check "schema: each on a probe names a path-list or names option" "probes: p: ea
 check "schema: each on a stream names a names option" "streams: s{n}: each names no names option" "$out"
 check "schema: each on a feeder names a names option" "each names no names option" "$out"
 check "schema: every from an option names an int option" "every is a number of seconds, 5 to 3600, or {KEY} of an int option" "$out"
+check "schema: absent on a feeder lists tool names" "feeders: s{n}: absent lists tool names" "$out"
 
 rm -rf "${NM_TMP:?}"
