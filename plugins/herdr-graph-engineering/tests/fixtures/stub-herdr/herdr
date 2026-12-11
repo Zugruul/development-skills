@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic stand-in for the herdr CLI, in bash + jq. State lives in $HERDR_STUB_DIR/state.json:
 #   {"agents": {key: {...agent fields, "script": [states], "screen": "..."}}, "busy": N,
-#    "start": "ok|not_ready", "prompt": "ok|silent|stalled|blocked",
+#    "start": "ok|not_ready", "start_delay": seconds or {name: seconds}, "prompt": "ok|silent|stalled|blocked",
 #    "workspaces": [...], "worktrees": [...], "root": "/repo"}
 # Every call is appended to $HERDR_STUB_DIR/calls.log.
 set -uo pipefail
@@ -119,6 +119,10 @@ case "$cmd" in
             ( while IFS= read -r kv; do [ -z "$kv" ] || export "${kv?}"; done <<<"$penv"; eval "$HERDR_STUB_ON_START" ) >/dev/null 2>&1 </dev/null
         fi
         [ "$mode" = "not_ready" ] && fail agent_not_ready
+        # state.start_delay = N, or {name: N}: the agent is made, then the answer takes N seconds (a
+        # slow real start that Herdr completes while the client may be stopped before it sees it)
+        sd="$(st | jq -r --arg n "$name" '.start_delay // 0 | if type == "object" then .[$n] // 0 else . end')"
+        [ "$sd" = 0 ] || sleep "$sd"
         ok "$(printf '%s' "$new" | jq -c --arg n "$name" '{type: "agent_started", agent: .agents[$n]}')" ;;
     "agent prompt")
         k="$(find_key "$3")"
