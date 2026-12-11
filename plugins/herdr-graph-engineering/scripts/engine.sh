@@ -967,10 +967,7 @@ act() { # repo file
         # who moves it on: finish_owner, the rule the view's finish field shows (settings only: each
         # stop has its own line below). A paused lane holds: no close-on-merge, no auto-done
         out="$(finish_owner "$sess" "$r" "$n" "$lj" settings)"
-        if [ "$out" = "user paused" ]; then
-            printf 'WAIT %s paused; merged, its agents stay until the user resumes it; next: engine.sh resume --lane %s\n' "$n" "$n"
-            return 0
-        fi
+        [ "$out" != "user paused" ] || return 0
         stuck "$r" "$f" "$st"
         # close_on_merge checks again (the setting, the work planned after the merge, which it names,
         # and the merge in the facts cache); when it does not act, auto-done goes on as finish_owner says
