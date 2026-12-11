@@ -2,7 +2,8 @@
 // ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-jump.json as {"kind", "at", "tab", "id"}: the kind,
 // the time (ISO), the Herdr tab the action ran in, and an id new for each press. Several panels can run,
 // one per tab: each reads the same file on its poll, and only the panel of that tab acts. A jump older
-// than 10 s is ignored, so a restart never jumps; a jump runs once (by its id).
+// than 10 s is ignored: a panel that starts more than 10 s after the press does not jump; a panel that
+// the action opens, or that restarts, within 10 s jumps on its first poll. A jump runs once (by its id).
 
 import {homedir} from 'node:os';
 import {join} from 'node:path';
