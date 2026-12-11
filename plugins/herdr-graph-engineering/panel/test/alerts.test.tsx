@@ -12,6 +12,9 @@ import {mockEffects} from '../src/source/effects.js';
 import {FileSource} from '../src/source/file-source.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
+import {Footer} from '../src/ui/Footer.js';
+import {messageLines, MESSAGE_ROWS_MAX} from '../src/model/derive.js';
+import {footerRows, messageRowsOf} from '../src/state/context.js';
 
 const OPT = {flipped: new Set<string>(), allClosed: false, filter: '', width: 60};
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -93,4 +96,24 @@ test('mounted: the help popup in a short pane leaves the footer and its alerts v
   assert.ok(lines.some((l) => /! .*missing \(last good view kept\)/.test(l)), 'the alert line is not covered');
   assert.match(f, /lines 1–\d+ of \d+/, 'the help list scrolls and says how many lines it has');
   app.unmount();
+});
+
+test('a long message (why a prompt was not sent) wraps to the message lines and shows in full; past 3 rows it is cut and "! all" shows', () => {
+  const why = 'could not reach impl (exit 1): herdr agent prompt failed because the pane is gone; not sent again; ask in its chat';
+  const m = messageLines(why, 40);
+  assert.equal(m.cut, false, 'three rows hold it');
+  assert.equal(m.lines.join(' '), why, 'every word shows');
+  assert.ok(m.lines.length > 1 && m.lines.length <= MESSAGE_ROWS_MAX && m.lines.every((l) => l.length <= 40));
+  assert.deepEqual(messageLines('short', 40), {lines: ['short'], cut: false}, 'a short message keeps one row');
+  const long = messageLines(why.repeat(3), 40);
+  assert.equal(long.lines.length, MESSAGE_ROWS_MAX);
+  assert.ok(long.cut && (long.lines.at(-1) ?? '').endsWith('…'));
+  assert.equal(messageRowsOf({message: why, filterEditing: false}, 40), m.lines.length);
+  assert.equal(messageRowsOf({message: why, filterEditing: true}, 40), 1, 'the filter editor keeps one row');
+  assert.equal(footerRows([], m.lines.length), 2 + m.lines.length, 'the list gives the footer the rows of the message');
+  const f = render(<Footer width={40} message={why} messageRows={m.lines.length} filter="" filterEditing={false} writtenAt="" facts="" needs={0} alerts={[]} more={false} layoutMs={null} />);
+  const frame = strip(f.lastFrame());
+  for (const l of m.lines) assert.ok(frame.includes(l), `the frame shows "${l}"`);
+  assert.doesNotMatch(frame, /! all/, 'nothing is cut');
+  f.unmount();
 });
