@@ -1,0 +1,10 @@
+
+Pinging 1.1.1.1 with 32 bytes of data:
+Reply from 192.0.2.1: Destination host unreachable.
+Reply from 192.0.2.1: Destination host unreachable.
+Reply from 192.0.2.1: Destination host unreachable.
+Reply from 192.0.2.1: Destination host unreachable.
+Reply from 192.0.2.1: Destination host unreachable.
+
+Ping statistics for 1.1.1.1:
+    Packets: Sent = 5, Received = 5, Lost = 0 (0% loss),

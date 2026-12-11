@@ -13,7 +13,10 @@ import {panelLayout} from '../src/model/layout.js';
 import {buildRows, groupButtons, type Row} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 import {createPointer, pointerEnabled, pointerSeq} from '../src/input/pointer.js';
-import {INITIAL, interactiveAt, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, interactiveAt, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {PTY_STATE} from './pty-state.js';
 
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;
@@ -60,7 +63,10 @@ test('shape decision: caret, [collapse], a lane row and a chip are interactive; 
   const h = ctx.rows.findIndex((r) => r.kind === 'header' && groupButtons(r, ctx.layout.listWidth).length > 0);
   const b = groupButtons(ctx.rows[h] as Extract<Row, {kind: 'header'}>, ctx.layout.listWidth)[0];
   assert.ok(b && interactiveAt(INITIAL, h, b.from, ctx), 'a group button');
-  assert.equal(interactiveAt(INITIAL, h, 0, ctx), false, 'a header\'s title is no target');
+  assert.equal(ctx.rows[h]?.kind === 'header' && ctx.rows[h].section, 'needs', 'the first header with buttons: NEEDS YOU');
+  assert.ok(interactiveAt(INITIAL, h, 0, ctx), 'the NEEDS YOU header\'s title folds the section: a target');
+  const other = ctx.rows.findIndex((r) => r.kind === 'header' && r.section !== 'needs');
+  assert.equal(interactiveAt(INITIAL, other, 0, ctx), false, 'another header\'s title is no target');
   assert.ok(interactiveAt(INITIAL, 59, 41, ctx), 'a footer chip');
   assert.equal(interactiveAt(INITIAL, 59, 10, ctx), false, 'the status text left of the chips');
   assert.equal(interactiveAt(INITIAL, ctx.rows.length + 1, 4, ctx), false, 'blank room under the last row');
@@ -146,9 +152,9 @@ const motion = (x: number, y: number): string => `\x1b[<35;${x};${y}M`;
 
 test('PTY: pointer once on enter, default on leave, default on exit', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const rows = buildRows(FIXTURE, {flipped: new Set(), allClosed: false, filter: '', width: 58});
-  const CARD = 4; // the next move card under the strip (30 rows: the full card)
+  const CARD = 5; // the next move card under the strip (30 rows: the full card, with its also: line)
   const laneLine = rows.findIndex((r) => r.kind === 'lane') + 2 + CARD; // under the top tabs
-  const blank = rows.findIndex((r) => r.kind === 'header') + 2 + CARD; // a section header's title: no target
+  const blank = rows.findIndex((r) => r.kind === 'header' && r.section !== 'needs') + 2 + CARD; // a section header's title (not NEEDS YOU, which folds): no target
   let afterLeave = '';
   const out = await pty({}, async (send, cur) => {
     await send(motion(2, laneLine));

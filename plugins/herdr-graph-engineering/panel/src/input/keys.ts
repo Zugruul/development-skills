@@ -23,6 +23,10 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
   if (key.pageDown) return {type: 'page', direction: 1};
   if (key.tab) return {type: 'tab', delta: key.shift ? -1 : 1};
   if (typing) return input && !key.ctrl && !key.meta ? {type: 'text', text: input} : null;
+  // Shift+← → step the next move card (Ink reads the shift of ESC [1;2D and of the rxvt codes); a terminal
+  // that sends a plain arrow for them folds, as ← → do
+  if (key.shift && key.leftArrow) return {type: 'cardStep', delta: -1};
+  if (key.shift && key.rightArrow) return {type: 'cardStep', delta: 1};
   if (key.leftArrow) return {type: 'fold', open: false};
   if (key.rightArrow) return {type: 'fold', open: true};
   switch (input) {
@@ -135,9 +139,11 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
-  ['n b e d', 'next lane that needs you, next blocked (paused, a blocked node), failed (a failed node or a failed check of an open PR), done (landable, merged, done); each wraps'],
+  ['Shift+← →', 'step the NEXT card to the previous, next move (as its [‹][›]); each wraps. A terminal that sends no Shift with the arrows: use the card\'s [‹][›]'],
+  ['n', 'next NEEDS YOU item: while the section is folded, it puts the next waiting item on the card (the cursor on the NEEDS YOU header); unfolded, it jumps the cursor to the next lane that waits on you; each wraps'],
+  ['b e d', 'jump the cursor to the next lane that is blocked (paused, a blocked node), failed (a failed node or a failed check of an open PR), or is done (landable, merged, done); each wraps. They move the list cursor; they do not step the card (Shift+← → does)'],
   ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file · a MONITORING or INGESTION row, a note: unfold, fold'],
-  ['← → Space', 'fold, unfold, toggle'],
+  ['← → Space', 'fold, unfold, toggle; on the NEEDS YOU header: the section (folded, its items are on the next move card)'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-6', 'detail tabs: graph, report, act, info, observability, standup'],
   ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back'],
@@ -147,7 +153,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
   ['r', 'refresh now'],
-  ['N', '[address all] (on the NEEDS YOU header, left of [collapse]): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
+  ['N', '[N address all] (on the NEEDS YOU header, folded or open; left of [collapse] when open): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; an INGESTION row: start its proposal or next item now (ingest.sh start)'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed, an ingest lane too (MONITORING, INGESTION or DONE; its button [x move to closed]), after a yes · a note (NOTES): press twice (the first shows a red [confirm deletion?]) to delete it'],
   ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],

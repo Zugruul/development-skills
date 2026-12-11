@@ -11,7 +11,10 @@ import {createRowsCache} from '../src/model/rows-cache.js';
 import {splitWidth} from '../src/model/layout.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
-import {INITIAL, update, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, update, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 
@@ -88,7 +91,7 @@ test('footer: the hints are chips; a click on each acts', () => {
 });
 
 test('mounted: the popup and footer draw the same buttons and chips', async () => {
-  const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} />);
   assert.match(strip(app.lastFrame()), /\[\? keys\] \[\/ filter\] \[n next\] \[b\] \[e\] \[d\]/);
   for (const k of ['n', 'a']) { app.stdin.write(k); await new Promise((r) => setTimeout(r, 5)); }
   assert.match(strip(app.lastFrame()), /\[Enter send\] \[Esc cancel\]/);

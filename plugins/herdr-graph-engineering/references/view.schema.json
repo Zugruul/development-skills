@@ -66,6 +66,14 @@
     "time": {"description": "An RFC 3339 UTC time, or null when it is not known.", "type": ["string", "null"]},
     "count": {"type": "integer"},
 
+    "finish": {
+      "description": "by engine: the engine finishes the lane by itself (close-on-merge, auto-done, auto-close, after-merge work); by user: it waits for the user. why: the setting or the stop, in a few words.",
+      "type": "object",
+      "required": ["by", "why"],
+      "properties": {"by": {"enum": ["engine", "user"]}, "why": {"$ref": "#/$defs/text"}},
+      "additionalProperties": false
+    },
+
     "lane": {
       "description": "One lane, open or closed, in full.",
       "type": "object",
@@ -94,6 +102,7 @@
         "owner": {"description": "The orchestrator agent that owns the lane; empty when none.", "$ref": "#/$defs/text"},
         "idea": {"$ref": "#/$defs/text"},
         "cleanup": {"$ref": "#/$defs/text"},
+        "finish": {"description": "Who moves an open merged or done lane on (src/afk.sh finish_owner); null for every other lane. Not in older views: the lane is then the user's.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/finish"}]},
         "data_requests": {"description": "The lane's data requests (data-rules.sh request, references/data-rules.md \"Data requests\"): ids, node, source and state only, never what, why or fetched data. A node with an open request waits for data (next_step.waits_for).", "type": "array",
           "items": {"type": "object", "required": ["id", "node", "source", "state"], "properties": {"id": {"$ref": "#/$defs/text"}, "node": {"type": ["string", "null"]}, "source": {"$ref": "#/$defs/text"},
             "state": {"enum": ["asked", "allowed", "starting", "fetching", "written", "handed-over", "denied", "failed", "refused", "direct", "withdrawn"]}}}},

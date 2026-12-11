@@ -53,6 +53,8 @@ for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
 field() { jq -r "$1" <<<"$input" 2>/dev/null; }
 # the first words of the messages a click in the graph panel sends the orchestrator (panel/src/source/effects.ts)
 PANEL_CLICK_RE='^(Start NEEDS YOU item|Answer for lane |Clean up lane )'
+# a close or a done the user already confirmed in the graph panel ([confirm?] or its confirm popup): run it, ask nothing
+PANEL_CONFIRMED_RE='^(Close lane |Mark lane )'
 question_tool() { case "$(field '.tool_name // ""')" in AskUserQuestion | request_user_input | question) return 0 ;; *) return 1 ;; esac; }
 
 signal() { # repo, lane: look again, once herdr has caught up with the agent's state
@@ -138,7 +140,13 @@ orchestrator_hook() {
         prompt)
             [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
             [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
-            # a click in the graph panel ([start], an answer, a close): the user is here for that one item
+            # a close or a done confirmed in the graph panel: the confirm was the user's yes
+            if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
+                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
+                    "herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away."}}'
+                return 0
+            fi
+            # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
             if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
                 jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
                     "herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog."}}'

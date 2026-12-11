@@ -12,7 +12,7 @@ import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
 import type {Lane} from '../src/model/types.js';
 import {laneKey} from '../src/model/derive.js';
-import {DISMISS_REASON, realEffects} from '../src/source/effects.js';
+import {DISMISS_REASON, mockEffects, realEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 import {budget} from './budget.js';
@@ -203,10 +203,29 @@ test('close: a CLOSED lane is cleared with lane.sh; a DONE lane asks its orchest
   assert.deepEqual(recorded(), ['lane.sh clear --repo /work/example-app --lane old-a']);
   reset();
   assert.deepEqual(await fx.run({type: 'closeLane', lane: lane('sync-timeouts')}), ok('asked graph to clean up sync-timeouts'));
-  assert.match(recorded()[0] ?? '', /^herdr agent prompt graph Clean up lane sync-timeouts \(\/work\/example-app\): .*engine\.sh close --lane sync-timeouts --repo \/work\/example-app --yes/);
+  assert.match(recorded()[0] ?? '', /^herdr agent prompt graph Close lane sync-timeouts \(\/work\/example-app\): .*engine\.sh close --lane sync-timeouts --repo \/work\/example-app --yes/);
+  // the panel's own confirm ([confirm?] or the confirm popup) is the user's yes: the orchestrator asks no second time
+  assert.match(recorded()[0] ?? '', /confirmed it there/);
+  assert.match(recorded()[0] ?? '', /Do not ask again/);
+  assert.doesNotMatch(recorded()[0] ?? '', /Confirm with the user/);
   reset();
   assert.deepEqual(await fx.run({type: 'closeLane', lane: {...lane('sync-timeouts'), owner: ''}}), bad('no orchestrator owns sync-timeouts; close it in its chat'));
   assert.deepEqual(recorded(), []);
+});
+
+test('done: [move to DONE] asks the owner to run dispose.sh --yes, without a second ask; no owner says so', async () => {
+  const merged: Lane = {...lane('sync-timeouts'), section: 'merged', state: 'merged'};
+  reset();
+  assert.deepEqual(await fx.run({type: 'doneLane', lane: merged}), ok('asked graph to mark sync-timeouts done'));
+  const sent = recorded()[0] ?? '';
+  assert.match(sent, /^herdr agent prompt graph Mark lane sync-timeouts \(\/work\/example-app\) done: /);
+  assert.match(sent, /dispose\.sh --lane sync-timeouts --repo \/work\/example-app --yes/);
+  assert.match(sent, /confirmed it there/);
+  assert.match(sent, /Do not ask again/);
+  reset();
+  assert.deepEqual(await fx.run({type: 'doneLane', lane: {...merged, owner: ''}}), bad('no orchestrator owns sync-timeouts; mark it done in its chat'));
+  assert.deepEqual(recorded(), []);
+  assert.deepEqual(await mockEffects.run({type: 'doneLane', lane: merged}), ok('mock: asked graph to mark sync-timeouts done'));
 });
 
 test('a monitor lane: S runs monitor.sh stop; a close after the yes runs monitor.sh close --yes, no orchestrator', async () => {
@@ -238,7 +257,7 @@ test('refresh: only ghfacts.sh request (the loop fetches and ticks), never engin
 test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
   reset();
   const slow = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HERDR_SLEEP: '2'}});
-  const app = render(<App source={new MockSource(FIXTURE)} effects={slow} size={{columns: 70, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={slow} size={{columns: 70, rows: 30}} mouse={false} />);
   app.stdin.write('n');
   await sleep(20);
   app.stdin.write('f'); // focus: herdr sleeps 2 s
@@ -257,7 +276,7 @@ test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
 test('Enter on a prompt row asks to type that prompt of that needs entry', async () => {
   const seen: unknown[] = [];
   const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: 70, rows: 30}} mouse={false}
-    initial={{cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
+    initial={{needsOpen: true, cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
   app.stdin.write('\r');
   await sleep(10);
   assert.deepEqual(seen, [{type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'}]);

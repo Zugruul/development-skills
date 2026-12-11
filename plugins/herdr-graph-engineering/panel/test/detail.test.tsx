@@ -21,7 +21,7 @@ const TABS = /1 graph●?\s+(2 report(·\d+)?|rep)\s+(3 act(·\d+)?|act)\s+(4 in
 
 /** The frame of a side panel (40 x 30) after n, Enter: the detail of checkout-retry. */
 async function detailFrame(columns = 40, rows = 30): Promise<string[]> {
-  const app = render(<App source={new MockSource(FIXTURE)} effects={quiet} size={{columns, rows}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={quiet} size={{columns, rows}} mouse={false} />);
   app.stdin.write('n');
   await tick();
   app.stdin.write('\r');
@@ -47,8 +47,8 @@ test('wide pane: the detail opens beside the list, which stays', async () => {
   const lines = await detailFrame(130, 30);
   assert.match(lines[0] ?? '', /▌control│standup/, 'the top tabs are the first line');
   assert.match(lines[1] ?? '', /● \d+ needs/, 'the overview strip is under them (m hides it)');
-  assert.match(lines[2] ?? '', /▌ NEXT/, 'the next move card is under the strip (m hides both)');
-  assert.match(lines[6] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the card:\n${lines.join('\n')}`);
+  assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card is under the strip (m hides both)');
+  assert.match(lines[7] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the card:\n${lines.join('\n')}`);
 });
 
 const hasScript = spawnSync('script', ['--version']).status === 0;

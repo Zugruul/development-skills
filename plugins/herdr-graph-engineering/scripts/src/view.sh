@@ -425,6 +425,20 @@ view_automerge() {
         | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
 }
 
+# view_finish: who finishes each open merged or done lane of the lane entries on stdin (finish_owner,
+# by the lane owner's session), as JSON members "root|lane":{"by":"engine","why":"..."}, each followed
+# by a comma; the panel's next move card hides the engine's
+view_finish() {
+    local rl root lane owner out
+    rl="$(cat)"
+    while IFS=$'\t' read -r root lane owner; do
+        [ -n "$lane" ] || continue
+        out="$(finish_owner "$(lane_session "" "${owner#=}")" "$root" "$lane" "$(jq -c --arg r "$root" --arg l "$lane" 'first(.[] | select(.root == $r and .lane == $l))' <<<"$rl")")"
+        [ -n "$out" ] || continue
+        printf '%s:{"by":%s,"why":%s},' "$(json_text "$root|$lane")" "$(json_text "${out%% *}")" "$(json_text "${out#* }")"
+    done < <(jq -r '.[] | select(.closed_file != true and ((.state // "") | IN("merged", "done"))) | [.root, .lane, "=\(.owner // "")"] | @tsv' <<<"$rl" 2>/dev/null)
+}
+
 # view_decisions SESSION-FILE: its decide.sh records with a lane, as one JSON array (the panel's
 # audit); from the cache while the file's checksum is the one the cache holds
 view_decisions() {
@@ -443,7 +457,7 @@ view_decisions() {
 }
 
 view_build() {
-    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -478,7 +492,7 @@ view_build() {
     case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
     # one JSON object per lane, open or closed, each repository's lane folder read once
-    lanes="[]" seen="" amap="" gxs="" keeps="{}"
+    lanes="[]" seen="" amap="" fmap="" gxs="" keeps="{}"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
@@ -563,17 +577,18 @@ view_build() {
         # the merge queue), and the pull request facts the lane file does not keep (its opened
         # time, reviews and their total, review threads), by URL, from the repository's facts cache
         amap="$amap$(view_automerge <<<"${rl:-[]}")"
+        fmap="$fmap$(view_finish <<<"${rl:-[]}")"
         [ ! -f "$d/gh-facts.json" ] || gxs="$gxs$(jq -c '[(.prs // {})[] | objects | select(.url != null)
             | {key: (.url | ascii_downcase), value: {createdAt, reviews, reviewsTotal, threads}}] | from_entries' "$d/gh-facts.json" 2>/dev/null)"$'\n'
     done < <(printf '%s\n' "$repos")
-    amap="{${amap%,}}"
+    amap="{${amap%,}}" fmap="{${fmap%,}}"
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
-    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"places":%s}\n' "$agents" "$amap" "${places:-[]}") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"places":%s}\n' "$agents" "$amap" "$fmap" "${places:-[]}") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, places: $places} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, places: $places} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -972,6 +987,8 @@ view_build() {
              data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
+             # who finishes a merged or done lane (finish_owner): the card hides the engine lanes
+             finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
              recorded_pr: $pr, waiting_merge: $waits, next: $next,

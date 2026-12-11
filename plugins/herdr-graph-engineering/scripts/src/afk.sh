@@ -111,6 +111,60 @@ automerge_state() { # session, repo root, lane
     toggle_state automerge "$@"
 }
 
+# finish_owner SESSION ROOT LANE LANE-JSON: who moves a merged or done lane on, one line:
+# "engine <why>" when the engine does it by itself (close-on-merge, auto-done, auto-close, or the work
+# planned after the merge), else "user <why>"; nothing for a lane in another state. The same rule as
+# the merged and done steps of engine.sh act. The settings say only who may finish it: a stop the
+# lane file shows (agent entries not confirmed, review findings not forwarded, a close that stopped or
+# its open question) is the user's, and so is a lane still there FINISH_GRACE seconds after it
+# entered the state (a stop the lane file cannot show: a busy agent, feedback due). It reads the lane
+# file JSON and the settings only: no gh call, no dispose.sh. Needs STATE_JQ and DONE_JQ (state.sh, done.sh).
+FINISH_GRACE=600
+finish_owner() {
+    local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age why="" v
+    IFS=$'\x1f' read -r st paused pattern pend pr planned settled report unconf fwd stopped age < <(jq -r --argjson now "$(date +%s)" "$STATE_JQ$DONE_JQ"'
+        . as $l
+        | [(.state // ""), (if .paused == null then "" else "paused" end), (.pattern // ""),
+           ([(.graph // {}) | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not))] | length | tostring),
+           (if (.facts.pr.url // "") != "" then "pr" else "-" end),
+           ((try (after_merge_lines | length) catch 0) | tostring),
+           (if (try settled catch false) then "settled" else "-" end),
+           (if ((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == "" then "report" else "-" end),
+           (if any((.owned // [])[]; .kind == "agent" and ((.status // "") | IN("creating", "unconfirmed"))) then "unconfirmed" else "-" end),
+           (if (.forwarded // "") == "" then "-" else "forwarded" end),
+           (if any((.notes // [])[]; (.text // "") | startswith("the close you said yes to"))
+               or any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true and .answer == null) then "stopped" else "-" end),
+           ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end)]
+        | map(if . == "" then "-" else . end) | join("\u001f")' <<<"$4" 2>/dev/null)
+    [ "$paused" = - ] || { echo "user paused"; return 0; }
+    case "$st" in
+    merged)
+        # a node marked after_merge runs first (the engine starts it; its fail asks the user)
+        [ "$pend" = 0 ] || { echo "engine after-merge work"; return 0; }
+        v="$(closeonmerge_state "$sess" "$r" "$n")"
+        if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" = pr ]; then why="close-on-merge ${v#on }"
+        else v="$(toggle_state autodone "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-done ${v#on }"; fi
+        [ -n "$why" ] || { echo "user auto-done off"; return 0; } ;;
+    done)
+        case "$pattern" in investigate | monitor | ingest) echo "user $pattern lane"; return 0 ;; esac
+        [ "$report" = - ] || { echo "user report lane"; return 0; }
+        v="$(closeonmerge_state "$sess" "$r" "$n")"
+        if [ "${v%% *}" = on ] && [ "$settled" = settled ] && [ "$planned" = 0 ]; then why="close-on-merge ${v#on }"
+        else v="$(toggle_state autoclose "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-close ${v#on }"; fi
+        [ -n "$why" ] || { echo "user auto-close off"; return 0; } ;;
+    *) return 0 ;;
+    esac
+    # the engine stopped: it waits for the user whatever the settings say
+    [ "$unconf" = - ] || { echo "user $why, but agent entries not confirmed"; return 0; }
+    if [ "$st" = "done" ] && { [ "$pattern" = review ] || [ "$pattern" = review-stack ]; } && [ "$fwd" = - ]; then echo "user $why, but findings not forwarded"; return 0; fi
+    [ "$stopped" = - ] || { echo "user $why, but close stopped"; return 0; }
+    if [ "$age" != - ] && [ "$age" -gt "${HERDR_GRAPH_FINISH_GRACE:-$FINISH_GRACE}" ]; then
+        if [ "$age" -ge 86400 ]; then v="$((age / 86400))d"; elif [ "$age" -ge 3600 ]; then v="$((age / 3600))h"; else v="$((age / 60))m"; fi
+        echo "user $why, but waits since $v: the engine did not finish it"; return 0
+    fi
+    echo "engine $why"
+}
+
 # The session whose toggles govern a lane: the one given, else its owner's, else the default.
 # After lane_session_cache (a tick, once) it answers from memory, in this shell and its subshells.
 lane_session() { # session or "", lane owner

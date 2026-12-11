@@ -15,7 +15,10 @@ import {addressAllMessage} from '../src/model/start-message.js';
 import type {OrchestratorNeed, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
 import {realEffects} from '../src/source/effects.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 
@@ -37,7 +40,7 @@ test('header: [address all] on the NEEDS YOU header only, left of [collapse][exp
   const w = ctx.layout.listWidth;
   const h = header(ctx.rows);
   assert.ok(h);
-  assert.equal(ADDRESS_ALL_MARK, '[address all]');
+  assert.equal(ADDRESS_ALL_MARK, '[N address all]', 'key and word');
   const all = addressAllButton(h, w);
   const fold = groupButtons(h, w);
   assert.ok(all && fold.length > 0, 'both show');
@@ -103,9 +106,9 @@ test('effect: each message goes by hx.sh agent prompt (which submits), and a fai
 
 test('screen: the NEEDS YOU header shows [address all] left of [collapse], and N sends', async () => {
   const sent: Effect[] = [];
-  const app = render(<App source={new MockSource(SNAP)} effects={{run: async (x) => { sent.push(x); return OK; }}} size={{columns: 80, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(SNAP)} effects={{run: async (x) => { sent.push(x); return OK; }}} size={{columns: 80, rows: 30}} mouse={false} />);
   await new Promise((r) => setTimeout(r, 5));
-  assert.match(strip(app.lastFrame()), /NEEDS YOU \(\d+\).*\[address all\] \[collapse\]/);
+  assert.match(strip(app.lastFrame()), /NEEDS YOU \(\d+\) ▾.*\[N address all\] \[collapse\]/);
   app.stdin.write('N');
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(sent[0]?.type, 'addressAll');
