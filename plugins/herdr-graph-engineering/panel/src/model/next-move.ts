@@ -270,14 +270,23 @@ export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o', row: Row | undefined, 
   }
 }
 
+/** The colours a card takes: those of its move's section (ui/theme.ts sectionColor), failed in the failed red. */
+export type CardColour = 'needs' | 'failed' | 'landable' | 'merged' | 'done';
+
+/** The card colour of a move: tier 1 NEEDS YOU, tier 2 failed, tier 3 landable, tier 4 its lane's section (merged or done). */
+export function moveColour(m: Move): CardColour {
+  if (m.tier === 1) return 'needs';
+  if (m.tier === 2) return 'failed';
+  if (m.tier === 3) return 'landable';
+  return m.lane?.section === 'merged' ? 'merged' : 'done';
+}
+
 /** What a card button does (state/update.ts resolves it against the move, never against the cursor row). */
 export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step';
 
 export interface CardButton {
-  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. */
+  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. A narrow card drops it whole, never shortens it. */
   readonly text: string;
-  /** The short form when it has a key letter: "[a]". */
-  readonly short?: string;
   readonly act: CardAct;
   /** An option button (plan approval): never shortened, never dropped. */
   readonly option?: string;
@@ -317,7 +326,7 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const mark = (label: string, keys: readonly string[]): string => markedLabel(label, keys, inp.pending, inp.outcomes);
   const keyed = (letter: 'a' | 's' | 'f' | 'o', word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
     const on = keyActsOnMove(letter, inp.row, m, prUrl);
-    return {text: mark(on ? `${letter} ${word}` : word, keys), ...(on ? {short: mark(letter, keys)} : {}), act, bold};
+    return {text: mark(on ? `${letter} ${word}` : word, keys), act, bold};
   };
   const plain = (word: string, act: CardAct, keys: readonly string[] = [], bold = false): CardButton => ({text: mark(word, keys), act, bold});
   const answerKeys = m.ref.kind === 'request' && lk ? [`answer:${lk}:${refKey(m.ref.ref)}`] : [];

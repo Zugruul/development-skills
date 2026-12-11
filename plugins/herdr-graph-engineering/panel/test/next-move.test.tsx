@@ -162,14 +162,14 @@ test('PR buttons: one PR [open PR #n]; three: the first full, the rest only the 
 test('PR buttons: each number in the colour of its PR state; the brackets and "open PR" keep the button colour', () => {
   const x = prLane([pr(943), pr(944, {isDraft: true}), pr(945, {state: 'MERGED'})]);
   const line = line3Of(x);
-  assert.deepEqual(line.filter((s) => s.color).map((s) => `${s.text}:${s.color}`), ['#943:blue', '#944:grey', '#945:purple']);
-  const rest = line.filter((s) => s.intent && s.tone !== 'move');
+  assert.deepEqual(line.filter((s) => s.text.startsWith('#')).map((s) => `${s.text}:${s.color}`), ['#943:blue', '#944:grey', '#945:purple']);
+  const rest = line.filter((s) => s.intent && s.tone !== 'move' && !s.text.startsWith('#'));
   assert.deepEqual(rest.map((s) => s.text), ['[', ']', '[', ']', '[show]']);
   assert.ok(rest.every((s) => s.tone === 'grey'), 'the brackets of the other buttons keep the grey button colour');
-  const first = line.filter((s) => s.intent && s.tone === 'move');
+  const first = line.filter((s) => s.intent && s.tone === 'move' && !s.text.startsWith('#'));
   assert.deepEqual(first.map((s) => s.text), ['[open PR ', ']'], 'the bold first button: the move colour (landable green)');
   assert.ok(first.every((s) => s.color === 'green' && s.bold));
-  assert.deepEqual(line3Of(prLane([pr(950, {state: 'CLOSED'})])).filter((s) => s.color).map((s) => s.color), ['red']);
+  assert.deepEqual(line3Of(prLane([pr(950, {state: 'CLOSED'})])).filter((s) => s.text.startsWith('#')).map((s) => s.color), ['red']);
 });
 
 test('PR buttons: a click on the second button opens the second PR; the key still opens the first; a foreign URL opens nothing', () => {
@@ -414,6 +414,6 @@ test('mounted: the card shows under the strip and [›] steps', async () => {
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} />);
   const frame = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');
   const lines = frame.split('\n');
-  assert.match(lines[2] ?? '', /▌ NEXT/, 'line 3: under the top tabs and the strip');
+  assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'line 3: under the top tabs and the strip');
   app.unmount();
 });

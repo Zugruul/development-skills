@@ -35,7 +35,7 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
     let lines = await until((l) => /NEEDS YOU/.test(l[6] ?? ''));
     assert.match(lines[0] ?? '', /▌control│standup/, `the top tabs are the first line:\n${lines.join('\n')}`);
     assert.match(lines[1] ?? '', /●2 .*ask \d+m/, `the strip is under them and fits:\n${lines.join('\n')}`);
-    assert.match(lines[2] ?? '', /▌ NEXT/, 'the next move card under it');
+    assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card under it');
     assert.match(lines[6] ?? '', /NEEDS YOU/, 'the list starts under the card');
     await key('m');
     lines = await until((l) => /NEEDS YOU/.test(l[1] ?? ''));

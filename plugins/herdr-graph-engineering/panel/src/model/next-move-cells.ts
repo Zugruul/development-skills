@@ -4,21 +4,27 @@
 // Cell module (panel/module-kinds.txt).
 
 import {fit} from './derive.js';
-import {ageText, moreButton, type CardButton, type Move} from './next-move.js';
+import {ageText, CARD_CONFIRM, moreButton, moveColour, type CardButton, type CardColour, type Move} from './next-move.js';
 import type {Intent} from '../state/intent.js';
 import type {ColorName} from './lines.js';
-import {PR_COLOR} from './tones.js';
+import {PR_COLOR, SECTION_COLOR, STATUS_COLOR} from './tones.js';
 
 /** A pane this tall or taller shows the full card; from CARD_MIN_ROWS the one-line card; under it none (as the strip). */
 export const CARD_FULL_ROWS = 22;
 export const CARD_MIN_ROWS = 10;
 
-export type CardTone = 'accent' | 'fg' | 'grey' | 'dim' | 'red' | 'chip';
+/**
+ * What a segment is: move (the bar, the word, [‹][›], the bold first button, an option, [x]: the move's
+ * colour, in `color`), text (line 2: amber for NEEDS YOU, else the plain text colour, in `color`), start
+ * (the filled green [start] and [send]), confirm (the filled red [confirm?]), fg, grey (the other
+ * buttons), dim. No terminal colour here: ui/NextMove.tsx maps them.
+ */
+export type CardTone = 'move' | 'text' | 'start' | 'confirm' | 'fg' | 'grey' | 'dim';
 export interface CardSeg {
   readonly text: string;
   readonly tone: CardTone;
   readonly bold?: boolean;
-  /** A colour in place of the tone's (the "#943" of a PR button: its PR's state). */
+  /** The colour of a move or text segment, and the "#943" of a PR button (its PR's state). */
   readonly color?: ColorName;
   readonly intent?: Intent;
 }
@@ -43,11 +49,23 @@ export interface CardView {
 
 const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
 
+/** The colour name of a card colour: the section colours of the list (model/tones.ts). */
+export const CARD_COLOR: Readonly<Record<CardColour, ColorName>> = {
+  needs: SECTION_COLOR.needs, failed: STATUS_COLOR.failed, landable: SECTION_COLOR.landable, merged: SECTION_COLOR.merged, done: SECTION_COLOR.done,
+};
+
+/** A button's tone: [confirm?] filled red; [start] and [send] filled green; an option, [x] and the bold first button the move colour; the rest grey. */
+function buttonTone(b: CardButton, text: string): CardTone {
+  if (text === CARD_CONFIRM) return 'confirm';
+  if (b.act === 'start') return 'start';
+  if (b.option !== undefined || b.act === 'dismiss' || b.bold) return 'move';
+  return 'grey';
+}
+
 /**
- * The buttons that fit in `avail` columns, each with the text it shows: option buttons never shorten and
- * never drop; [open HTML], [show] and [x] drop first (from the right); then the PR buttons after the first
- * go into [+N more], from the right; then the others shorten to their key letter where they show one;
- * then they drop from the right.
+ * The buttons that fit in `avail` columns, each with the text it shows: option buttons never drop;
+ * [open HTML], [show] and [x] drop first (from the right); then the PR buttons after the first go into
+ * [+N more], from the right; then whole buttons drop from the right. A label never shortens.
  */
 export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
   let items = buttons.map((b) => ({b, text: b.text}));
@@ -71,7 +89,6 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
     return true;
   };
   while (len() > avail && intoMore());
-  if (len() > avail) items = items.map((x) => (x.b.short ? {...x, text: x.b.short} : x));
   while (len() > avail && dropLast(() => true));
   return items;
 }
@@ -96,38 +113,41 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const m = view.moves[view.index];
   if (!m) return [[{text: fit(emptyText(view), width), tone: 'grey'}]];
   const step = (delta: 1 | -1): Intent => ({type: 'card', move: m.ref, act: 'step', delta});
+  const color = CARD_COLOR[moveColour(m)];
+  const textColor: ColorName = m.tier === 1 ? 'amber' : 'fg';
+  const mv = (text: string, extra: Partial<CardSeg> = {}): CardSeg => ({text, tone: 'move', color, ...extra});
+  const btn = (b: CardButton, text: string, extra: Partial<CardSeg> = {}): CardSeg => {
+    const tone = buttonTone(b, text);
+    return {text, tone, bold: b.bold || b.option !== undefined, ...(tone === 'move' ? {color} : {}), intent: buttonIntent(m, b), ...extra};
+  };
   const age = ageText(m.since, view.now);
   const head = `${m.name} · ${m.label}${age ? ` · ${age}` : ''}`;
   if (rows === 1) {
     const one = m.kind === 'approval' ? view.buttons.find((b) => b.act === 'answer') : view.buttons.find((b) => b.act !== 'dismiss');
-    const right: CardSeg[] = [...(one ? [{text: one.text, tone: 'chip' as const, bold: true, intent: buttonIntent(m, one)}, {text: ' ', tone: 'dim' as const}] : []),
-      {text: '[›]', tone: 'chip', intent: step(1)}];
+    const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), mv('[›]', {intent: step(1)})];
     const rightLen = right.reduce((n, s) => n + s.text.length, 0);
-    const lead = '▶ next: ';
+    const lead = m.tier === 1 ? '▶ needs you: ' : '▶ next: ';
     const body = fit(`${m.name} · ${m.text}`, Math.max(0, width - lead.length - rightLen - 1));
     const pad = Math.max(1, width - lead.length - body.length - rightLen);
-    return [[{text: lead, tone: 'accent', bold: true}, {text: body, tone: 'fg'}, {text: ' '.repeat(pad), tone: 'dim'}, ...right]];
+    return [[mv(lead, {bold: true}), {text: body, tone: 'fg'}, {text: ' '.repeat(pad), tone: 'dim'}, ...right]];
   }
   const counter = `${view.index + 1} of ${view.moves.length} `;
   const rightLen = counter.length + 6;
-  const bar: CardSeg = {text: '▌ ', tone: 'accent'};
-  const nextWord = 'NEXT  ';
+  const bar = mv('▌ ');
+  const nextWord = m.tier === 1 ? 'NEEDS YOU  ' : 'NEXT  ';
   const headText = fit(head, Math.max(0, width - 2 - nextWord.length - rightLen - 1));
   const pad = Math.max(1, width - 2 - nextWord.length - headText.length - rightLen);
-  const line1: CardLine = [bar, {text: nextWord, tone: 'accent', bold: true}, {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
-    {text: counter, tone: 'grey'}, {text: '[‹]', tone: 'chip', intent: step(-1)}, {text: '[›]', tone: 'chip', intent: step(1)}];
-  const line2: CardLine = [bar, {text: fit(m.text, width - 2), tone: 'fg'}];
+  const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
+    {text: counter, tone: 'grey'}, mv('[‹]', {intent: step(-1)}), mv('[›]', {intent: step(1)})];
+  const line2: CardLine = [bar, {text: fit(m.text, width - 2), tone: 'text', color: textColor}];
   const shown = fitButtons(view.buttons, width - 2);
   const line3: CardSeg[] = [bar];
   shown.forEach((x, i) => {
     if (i) line3.push({text: ' ', tone: 'dim'});
-    const tone: CardTone = x.text === '[confirm?]' ? 'red' : 'chip';
-    const intent = buttonIntent(m, x.b);
     const at = x.b.pr ? x.text.indexOf(x.b.pr.num) : -1;
-    if (!x.b.pr || at < 0) { line3.push({text: x.text, tone, bold: x.b.bold, intent}); return; }
+    if (!x.b.pr || at < 0) { line3.push(btn(x.b, x.text)); return; }
     const end = at + x.b.pr.num.length;
-    line3.push({text: x.text.slice(0, at), tone, bold: x.b.bold, intent}, {text: x.b.pr.num, tone, color: PR_COLOR[x.b.pr.tone], bold: x.b.bold, intent},
-      {text: x.text.slice(end), tone, bold: x.b.bold, intent});
+    line3.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, {color: PR_COLOR[x.b.pr.tone]}), btn(x.b, x.text.slice(end)));
   });
   return [line1, line2, line3, [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}]];
 }
