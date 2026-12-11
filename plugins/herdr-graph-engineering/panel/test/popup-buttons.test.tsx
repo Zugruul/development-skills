@@ -76,7 +76,7 @@ test('help and alerts: a click outside closes them, a click inside does nothing'
 test('footer: the hints are chips; a click on each acts', () => {
   const ctx = ctxFor(INITIAL);
   const chips = footerChips(INITIAL, ctx, FIXTURE, COLS - 2);
-  assert.deepEqual(chips.map((c) => c.text), ['[? keys]', '[/ filter]', '[n next]']);
+  assert.deepEqual(chips.map((c) => c.text), ['[? keys]', '[/ filter]', '[n next]', '[b]', '[e]', '[d]']);
   const act = (label: string) => {
     const c = chips.find((x) => x.text?.includes(label));
     assert.ok(c);
@@ -89,7 +89,7 @@ test('footer: the hints are chips; a click on each acts', () => {
 
 test('mounted: the popup and footer draw the same buttons and chips', async () => {
   const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} />);
-  assert.match(strip(app.lastFrame()), /\[\? keys\] \[\/ filter\] \[n next\]/);
+  assert.match(strip(app.lastFrame()), /\[\? keys\] \[\/ filter\] \[n next\] \[b\] \[e\] \[d\]/);
   for (const k of ['n', 'a']) { app.stdin.write(k); await new Promise((r) => setTimeout(r, 5)); }
   assert.match(strip(app.lastFrame()), /\[Enter send\] \[Esc cancel\]/);
   app.unmount();

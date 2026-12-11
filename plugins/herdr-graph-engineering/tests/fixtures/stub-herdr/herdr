@@ -196,6 +196,9 @@ case "$cmd" in
                 save "$(st | jq -c --arg p "${4:-}" '.closed += [$p] | .pane_list |= map(select(.pane_id != $p))
                     | if .lay != null and .lay.data == $p then .lay.r1 = null | .lay.data = null else . end')"
                 ok '{"type":"plugin_pane_closed"}' ;;
+            focus)
+                save "$(st | jq -c --arg p "${4:-}" '.plugin_focused += [$p]')"
+                ok '{"type":"plugin_pane_focused"}' ;;
         esac ;;
     "pane close")
         # closes the pane with the agent in it. state.pane_close = "fail" refuses.

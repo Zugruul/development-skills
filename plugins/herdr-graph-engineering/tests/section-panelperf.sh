@@ -79,10 +79,12 @@ check "with --cached" "--cached" "$(cat "$PF_TMP/status.log")"
 pf_reset
 (cd "$PF_REPO" && HERDR_GRAPH_EVENT=1 PATH="$PF_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$PF_TMP" HERDR_ENV=1 NO_COLOR=1 \
     XDG_CONFIG_HOME="$PF_TMP/config" bash "$PF_PLUGIN/scripts/drift.sh" >/dev/null 2>&1)
-check "drift.sh for an event (not the panel) reads a current view: its events follow the live agents" "0" "$(grep -c -- "--cached" "$PF_TMP/status.log")"
+# the event run reads view.json as it is first (the screens before the tick), then ticks once: one
+# view read that is not --cached, so its events follow the live agents
+check_eq "drift.sh for an event (not the panel) ticks once: its events follow the live agents" "1" "$(grep -vc -- "--cached" "$PF_TMP/status.log")"
 pf_reset
 pf drift --quiet >/dev/null 2>&1
-check "drift.sh --quiet elsewhere still reads a current view, once: nothing changed and nothing judged (no second read)" "1" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
+check_eq "drift.sh --quiet elsewhere ticks once: nothing changed and nothing judged (no second tick)" "1" "$(grep -vc -- "--cached" "$PF_TMP/status.log")"
 
 # every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
 stop_loops

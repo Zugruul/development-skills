@@ -20,7 +20,9 @@ import {platform} from '../platform/index.js';
 import {standupBlockIds, standupItems} from '../model/standup-summary.js';
 import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
-import {chosenNode, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
+import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
+import {currentMove, moveButtons, moveKey, moves as movesOf, workingCount} from '../model/next-move.js';
+import {cardLines, cardRows, type CardLine} from '../model/next-move-cells.js';
 import {INK_MAP, type Context} from './hit.js';
 
 export interface Inputs {
@@ -40,7 +42,15 @@ export interface Inputs {
   readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
 }
 
+/** The next move card as drawn: its first pane line, its rows and its lines. */
+export interface CardDrawn {
+  readonly top: number;
+  readonly rows: number;
+  readonly lines: readonly CardLine[];
+}
+
 export interface FullContext extends Context {
+  readonly card: CardDrawn;
   readonly statusLine: number;
   /** Every alert (the footer folds them; the "!" popup shows all). */
   readonly alertsAll: readonly string[];
@@ -72,9 +82,19 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const alertsAll = alertsFor(inp.snap, rows);
   const alerts = alertLines(alertsAll);
   const strip = stripRows(state, inp.paneRows);
-  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip - TOP_TAB_ROWS);
-  // the list (and the detail beside or under it) starts below the top tabs and the strip: clicks follow listTop
-  const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip, state.zoom);
+  // the next move card under the strip (model/next-move.ts): its moves from the snapshot, never from the rows
+  const moves = movesOf(inp.snap, state.filter);
+  const cardH = cardRows(state, inp.paneRows, moves.length > 0);
+  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip - cardH - TOP_TAB_ROWS);
+  // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
+  const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
+  const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth});
+  const cursorRow = rows[cursorIndex(state, rows)];
+  const index = currentMove(moves, cursorRow);
+  const shownMove = moves[index];
+  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap),
+    buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
+      armed: state.cardArmed?.move === moveKey(shownMove.ref)}) : []}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
   const screen = standupScreen(su, inp.columns - 2, state.standupCursor, state.standupCollapsed, inp.snap.standupError);
@@ -85,7 +105,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     },
     itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: Math.max(1, listHeight - 1), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines,
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
-  const base: Context = {rows, lanes: inp.lanes, listHeight, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const lane = selectedLane(state, base);
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
   const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
@@ -139,6 +159,6 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   }
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
+  return {...base, card, detail, popup, alertsAll, alerts, columns: inp.columns, statusLine, chips, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
 }
 
