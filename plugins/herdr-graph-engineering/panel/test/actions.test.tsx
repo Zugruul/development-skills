@@ -24,6 +24,7 @@ const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const lane = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;
 const none = new Map();
+const PR_OF = (name: string): string => `[o open PR #${lane(name).prs[0]?.number}]`;
 
 function ctxFor(state: PanelState, columns: number, height = 30): Context {
   const rows = buildRows(FIXTURE, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: columns - 2});
@@ -32,21 +33,23 @@ function ctxFor(state: PanelState, columns: number, height = 30): Context {
 }
 
 test('buttons that apply, and only those: answer with a question, focus with a live agent, PR with a PR, close when DONE or CLOSED, zoom when narrow', () => {
-  assert.deepEqual(actionButtons(lane('checkout-retry'), true, none, none).map((b) => b.text), ['[a answer]', '[f focus]', '[o PR]', '[z zoom]']);
-  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none).map((b) => b.text), ['[a answer]', '[f focus]', '[o PR]']);
+  assert.deepEqual(actionButtons(lane('checkout-retry'), true, none, none).map((b) => b.text), ['[a answer]', '[f focus]', PR_OF('checkout-retry'), '[z zoom]']);
+  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none).map((b) => b.text), ['[a answer]', '[f focus]', PR_OF('checkout-retry')]);
   assert.deepEqual(actionButtons(lane('sync-timeouts'), false, none, none).map((b) => b.text), ['[x move to closed]']);
-  assert.deepEqual(actionButtons(lane('old-a'), false, none, none).map((b) => b.text), ['[o PR]', '[x move to closed]']);
+  assert.deepEqual(actionButtons(lane('old-a'), false, none, none).map((b) => b.text), [PR_OF('old-a'), '[x move to closed]']);
   assert.deepEqual(actionButtons(lane('dark-mode-tokens'), false, none, none).map((b) => b.text), []);
 });
 
-test('the action list is data in each form, with no width; the bar of the cells fits it to the columns', () => {
-  const texts = (form: 'long' | 'short' | 'tight'): string[] => actionList(lane('checkout-retry'), false, none, none, form).map((b) => b.text);
-  assert.deepEqual(texts('long'), ['[a answer]', '[f focus]', '[o PR]']);
-  assert.deepEqual(texts('short'), ['[a]', '[f]', '[o]']);
-  assert.deepEqual(texts('tight'), ['a', 'f', 'o']);
-  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 30).map((b) => b.text), ['[a answer]', '[f focus]', '[o PR]'], 'the long form fits 30 columns');
-  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 11).map((b) => b.text), ['[a answer]', '›'], 'a narrow bar keeps key and word, like the next move card, and scrolls');
-  assert.deepEqual(actionButtons(lane('checkout-retry'), false, none, none, 11, 1).map((b) => b.text), ['‹', '[f focus]', '›']);
+test('the action list is data with no width, key and word on every button; the bar of the cells drops whole buttons from the right', () => {
+  const pr = `[o open PR #${lane('checkout-retry').prs[0]?.number}]`;
+  assert.deepEqual(actionList(lane('checkout-retry'), false, none, none).map((b) => b.text), ['[a answer]', '[f focus]', pr]);
+  const at = (width: number): string[] => actionButtons(lane('checkout-retry'), false, none, none, width).map((b) => b.text);
+  const full = `[a answer] [f focus] ${pr}`.length;
+  assert.deepEqual(at(full), ['[a answer]', '[f focus]', pr], 'wide: every button');
+  assert.deepEqual(at(full - 1), ['[a answer]', '[f focus]'], 'one column short: the last button drops whole');
+  assert.deepEqual(at(11), ['[a answer]'], 'narrow: the first button keeps key and word');
+  assert.deepEqual(at(9), [], 'narrower than the first button: no bare letter');
+  for (let w = 0; w <= 60; w += 1) for (const t of at(w)) assert.match(t, /^\[\S+ \S/, `no bare-letter button at ${w}: ${t}`);
 });
 
 test('x reads as moving the lane to CLOSED, never as closing the detail; the rounds popup over it says Esc back', () => {
@@ -72,11 +75,11 @@ test('a click on each button of the action bar (the detail\'s last row) gives it
   const bar = d.top + d.height - 1;
   let x = d.left;
   const got: string[] = [];
-  for (const b of actionButtons(lane('checkout-retry'), true, none, none)) {
+  for (const b of actionButtons(lane('checkout-retry'), true, none, none, d.width)) {
     got.push(targetAt(s, {layout: ctx.layout, lane: lane('checkout-retry')}, bar, x + 1)?.intent.type ?? 'none');
     x += b.text.length + 1;
   }
-  assert.deepEqual(got, ['answer', 'goTo', 'openPr', 'zoom']);
+  assert.deepEqual(got, ['answer', 'goTo', 'openPr'], 'at 40 columns [z zoom] drops whole; z still zooms');
   const [, effect] = update(s, {type: 'click', line: bar, col: d.left + '[a answer] '.length + 2}, ctx);
   assert.equal(effect?.type, 'focusAgent');
 });
@@ -105,7 +108,8 @@ test('mounted: the action bar shows its buttons, and a slow focus shows … then
   const effects: Effects = {run: () => new Promise<Outcome>((r) => { release = r; })};
   const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={effects} size={{columns: 40, rows: 30}} mouse={false} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await sleep(5); }
-  assert.match(strip(app.lastFrame()), /\[a answer\] \[f focus\] \[o PR\] \[z zoom\]/);
+  assert.match(strip(app.lastFrame()), /\[a answer\] \[f focus\]/);
+  assert.doesNotMatch(strip(app.lastFrame()), /\[[afoz]\]/, 'no bare-letter button in a narrow detail');
   app.stdin.write('f');
   await sleep(5);
   assert.match(strip(app.lastFrame()), /\[f focus …\]/);

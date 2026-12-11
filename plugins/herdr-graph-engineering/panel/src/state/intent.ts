@@ -67,8 +67,6 @@ export type Intent =
   | {readonly type: 'choose'; readonly key: string; readonly id: number; readonly label: string; readonly file?: string}
   /** Open a plan's HTML or Markdown view (the banner's [open HTML] and [open MD]): never an answer. */
   | {readonly type: 'openPlan'; readonly path: string; readonly view: 'html' | 'md'}
-  /** Scroll an action bar too narrow for all its buttons (its ‹ › steps). */
-  | {readonly type: 'actionStep'; readonly delta: number}
   /** t: the graph tab shows its map or its time view (from another tab it shows the graph tab's time view). */
   | {readonly type: 'timeView'}
   /** A click on the graph tab's map │ time switch. */
