@@ -63,6 +63,7 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ### Unreleased — 2026-12-11
 
+- test(herdr-graph-engineering): kill9_tree stops the loop before it lists its children, so no sleep 5.0 is left (#940) (`bf019ced`)
 - test(herdr-graph-engineering): the slow-lane handoff test keeps its tick budget and start on a slow runner (#938) (`d83323e6`)
 
 ### v0.124.3 — 2026-12-10
