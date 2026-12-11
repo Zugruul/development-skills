@@ -44,5 +44,6 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - Toggles run one at a time. Two quick presses never open two panels in a tab.
 - When the panel does not open, Herdr shows a notification.
 - Ctrl-click a `.md` report path or a GitHub pull request URL to open it in a popup.
+- `V` opens the Look popup: a drawing style per chart kind (line, bars, spark, heatmap, diagrams, motion). Every kind starts at `today`, which draws what the panel always drew; `0` in the popup sets every kind back to `today`. A change saves at once in `panel-ui.json` (key `look`), and the data pane redraws its charts from it. The styles, where each shows and the colour and width rules: [`panel/README.md`](../panel/README.md), "Look: a drawing style per chart kind".
 - After a Herdr restart, the panel opens again next to the orchestrator and writes the sidebar tokens again.
 - After a Herdr restart, a lane whose worktree you removed by hand is closed.
