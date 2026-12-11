@@ -86,6 +86,9 @@ async function runData(): Promise<void> {
   const source = process.env['DATA_SOURCE'] ?? '';
   const keys = [source, process.env['DATA_TAB'] ? `tab-${process.env['DATA_TAB']}` : ''].filter(Boolean);
   const select = keys.length && !mockStreams ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
+  // the Look the graph panel saves (its Look popup): read at start and on each change of panel-ui.json
+  const {LookSource} = await import('./source/look-source.js');
+  const look = new LookSource(uiStatePath(), {watch, pollMs: 1000});
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const close = (): void => {
     // a popup ends itself (Herdr closes it with its process); a split asks the toggle, which closes
@@ -98,7 +101,7 @@ async function runData(): Promise<void> {
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
-      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal}
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal} look={look}
       onOpen={(url) => (mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph', 'sessions')})).run({type: 'openUrl', url}).then((o) => o.message)} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
