@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.130.1 — 2026-12-11
+
+- fix(herdr-graph-engineering): the action bar keeps key and word on every button and drops whole buttons when narrow, like the next move card (#952) (`630795b2`)
+
 ### v0.130.0 — 2026-12-11
 
 - feat(herdr-graph-engineering): NEEDS YOU on the next move card, [move to DONE]/[move to CLOSED], hide the engine's moves (#949) (`6002802f`)
