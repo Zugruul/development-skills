@@ -4,6 +4,7 @@
 // list height and scroll extents.
 
 import {alertLines, alertsFor} from '../model/alerts.js';
+import {messageLines} from '../model/derive.js';
 import {detailLines, reportView} from '../model/detail-lines.js';
 import {selectedNode} from '../model/flow.js';
 import type {RenderedHeading} from '../model/markdown-cells.js';
@@ -62,9 +63,14 @@ export interface FullContext extends Context {
 /** The panel pane's own Herdr tab (Herdr sets it in a pane): its orchestrator gets a CLOSED request first. */
 const panelTab = (): string => platform().env('HERDR_TAB_ID') ?? '';
 
-/** Footer rows: divider, alert lines, message, status. */
-export function footerRows(alerts: readonly string[]): number {
-  return 3 + alerts.length;
+/** Footer rows: divider, alert lines, message (every line it wraps to), status. */
+export function footerRows(alerts: readonly string[], messageRows = 1): number {
+  return 2 + alerts.length + messageRows;
+}
+
+/** Rows of the footer message: the filter editor takes 1; a long message wraps (model/derive.ts messageLines). */
+export function messageRowsOf(state: {readonly message: string; readonly filterEditing: boolean}, width: number): number {
+  return state.filterEditing ? 1 : messageLines(state.message, width).length;
 }
 
 /** A pane this tall or taller shows the overview strip (m); a shorter one keeps every row for the list. */
@@ -88,7 +94,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   // the next move card under the strip (model/next-move.ts): its moves from the snapshot, never from the rows
   const moves = movesOf(inp.snap, state.filter);
   const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2);
-  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts) - strip - cardH - TOP_TAB_ROWS);
+  const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});

@@ -216,7 +216,7 @@ test('the detail buttons of a monitor never read like closing the view: [S stop 
   const mon = lanes.find((l) => l.lane === 'watch-staging') as Lane;
   const intents = actionButtons(mon, false, none, none).filter((b) => /^\[[Sx] /.test(b.text)).map((b) => b.intent);
   assert.deepEqual(intents, [{type: 'stopMonitor'}, {type: 'close'}]);
-  assert.deepEqual(actionButtons(mon, false, none, none, 20).map((b) => b.text), ['[S]', '[x]'], 'a narrow bar keeps the key letters');
+  assert.deepEqual(actionButtons(mon, false, none, none, 20).map((b) => b.text), ['[S stop → done]'], 'a narrow bar keeps key and word and drops whole buttons');
 });
 
 test('the help says what the monitor buttons do: S stop → done, x move to closed', () => {

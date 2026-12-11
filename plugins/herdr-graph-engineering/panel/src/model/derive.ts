@@ -199,6 +199,12 @@ export function wrap(text: string, width: number): string[] {
   return lines.length ? lines : [''];
 }
 
+/** The footer's message lines at `width` columns: a long message (such as why a prompt was not sent) wraps
+ * to as many lines as it needs and is never cut; a word wider than `width` goes on over the next line. */
+export function messageLines(text: string, width: number): readonly string[] {
+  return text.length <= width ? [text] : wrap(text, width);
+}
+
 /** Words a NEEDS YOU title may hold when it comes from the text (src/common.sh TITLE_JQ, the same rule). */
 const TITLE_WORDS = 5;
 

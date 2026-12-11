@@ -76,12 +76,12 @@ test('marks: [send] shows … while its typePrompt runs, then ✓', async () => 
 });
 
 test('waiting: a queued prompt shows [waiting] with its reason; the next press cancels it; the end of the wait clears it', async () => {
-  const WAIT = 'waiting: the orchestrator is busy; it is typed when the orchestrator is idle (press [send] again to cancel)';
-  const CANCEL = 'cancelled: you pressed [send] again while it waited for the busy orchestrator; press [send] to queue it again';
+  const WAIT = 'waiting: orchestrator busy; sent when it is idle (press [send] again to cancel)';
+  const CANCEL = 'cancelled: [send] pressed again while waiting; press [send] to queue it again';
   const send = title(ctxFor(INITIAL).rows, 4);
   assert.ok(send);
   assert.equal(itemButtons(send, new Map(), new Map([['prompt:graph:4:0', {ok: false, message: WAIT}]]))[0]?.text, '[waiting]');
-  assert.equal(itemButtons(send, new Map(), new Map([['prompt:graph:4:0', {ok: false, message: 'not typed: x'}]]))[0]?.text, '[send ✗]');
+  assert.equal(itemButtons(send, new Map(), new Map([['prompt:graph:4:0', {ok: false, message: 'not sent: x'}]]))[0]?.text, '[send ✗]');
   let report: (message: string, session?: string) => void = () => undefined;
   const answers = [{ok: false, message: WAIT}, {ok: true, message: CANCEL}, {ok: false, message: WAIT}];
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => answers.shift() ?? OK, listen: (r) => { report = r; return () => undefined; }}}
@@ -89,18 +89,18 @@ test('waiting: a queued prompt shows [waiting] with its reason; the next press c
   app.stdin.write('s');
   await new Promise((r) => setTimeout(r, 10));
   assert.match(strip(app.lastFrame()), /\[waiting\] \[x\]/);
-  assert.ok(strip(app.lastFrame()).includes('waiting: the orchestrator is busy; it is typed when'));
+  assert.ok(strip(app.lastFrame()).includes('waiting: orchestrator busy; sent when it is idle'));
   app.stdin.write('s');
   await new Promise((r) => setTimeout(r, 10));
-  assert.ok(strip(app.lastFrame()).includes('cancelled: you pressed [send] again'));
+  assert.ok(strip(app.lastFrame()).includes('cancelled: [send] pressed again'));
   assert.match(strip(app.lastFrame()), /\[send ✓\] \[x\]/);
   app.stdin.write('s');
   await new Promise((r) => setTimeout(r, 10));
   assert.match(strip(app.lastFrame()), /\[waiting\] \[x\]/);
-  report('not typed: it waited more than 60 s for the busy orchestrator; press [send] again', 'graph');
+  report('not sent: orchestrator busy for over 60 s; press [send] again', 'graph');
   await new Promise((r) => setTimeout(r, 10));
   assert.match(strip(app.lastFrame()), /reload plugins \(1\.2\.3\)\s+\[send\] \[x\]/);
-  assert.ok(strip(app.lastFrame()).includes('not typed: it waited more than 60 s'));
+  assert.ok(strip(app.lastFrame()).includes('not sent: orchestrator busy for over 60 s'));
   app.unmount();
 });
 
