@@ -63,6 +63,11 @@ NM_IPONLY="$NM_TMP/iponly"
 nm_tools "$NM_IPONLY" ip
 NM_TP="$NM_TMP/tracepath"
 nm_tools "$NM_TP" ip tracepath
+NM_TR="$NM_TMP/traceroute"
+nm_tools "$NM_TR" ip traceroute
+# NM_WINL: a WSL host with the Windows tools and the Linux path tools
+NM_WINL="$NM_TMP/winl"
+nm_tools "$NM_WINL" ip route powershell.exe ping resolvectl dig netsh.exe tracert.exe pathping.exe tracepath mtr
 
 # nm TOOLPATH ARGS...: preset.sh with the tools of TOOLPATH only
 nm() {
@@ -134,7 +139,17 @@ check "render (linux): the checks name the gateway" "192.0.2.1" "$(jq -r '.idea'
 check_eq "render (macos): a feeder for the gateway, each internet target and each IPv6 target" '["ping-gw","ping-t1","ping-t2","ping-t3","ping6-t1","ping6-t2"]' "$(nm_fstreams "$jm")"
 check_eq "render (windows): a feeder for the gateway, each internet target and each IPv6 target" '["ping-gw","ping-t1","ping-t2","ping-t3","ping6-t1","ping6-t2"]' "$(nm_fstreams "$jx")"
 check "render (macos): ping -W is in ms" "ping -n -c 5 -i 0.5 -W 2000 192.0.2.254" "$(nm_feeder "$jm" ping-gw | jq -r '.read')"
-check "render (macos): IPv6 with ping6" "ping6 -n -c 5 -i 0.5 2606:4700:4700::1111" "$(nm_feeder "$jm" ping6-t1 | jq -r '.read')"
+check "render (macos): IPv6 with ping6" "ping6 -n -c 5 -i 1 2606:4700:4700::1111" "$(nm_feeder "$jm" ping6-t1 | jq -r '.read')"
+# finding 2: macOS ping6 refuses an interval under 1 s to a non-root user
+rd6="$(nm_feeder "$jm" ping6-t1 | jq -r '.read')"
+check_eq "render (macos): ping6 takes no -i under 1 s" "ok" "$(grep -oE ' -i [0-9.]+' <<<"$rd6" | awk '{print ($2 + 0 >= 1) ? "ok" : "under 1 s: " $2}')"
+check_eq "render (macos): a ping6 sample with no reply (4 s + 10 s wait) fits the limit" "20" "$(nm_feeder "$jm" ping6-t1 | jq -r '.limit')"
+idm="$(jq -r '.idea' <<<"$jm")"
+check "checks (finding 6): on macOS the agent pushes the wifi stream" "On macOS no feeder runs: push one point a check to the wifi stream" "$idm"
+check "checks (finding 6): no BSSID on macOS, a roam is a channel change" "a roam there is a channel change only" "$idm"
+check "streams (finding 6): the wifi stream names the macOS source" "system_profiler" "$(jq -c '.streams[] | select(.id == "wifi")' <<<"$jm")"
+check "checks (finding 7): on macOS an mtu probe in state error is the MTU fact" "an mtu probe in state error is the same MTU fact" "$idm"
+check "checks: isp-hop and path-N only when rendered" "when path-N is rendered" "$idm"
 check "render (windows): ping.exe, -w in ms" "ping.exe -n 5 -w 2000 192.0.2.100" "$(nm_feeder "$jx" ping-gw | jq -r '.read')"
 check "render (windows): IPv6 with ping.exe -6" "ping.exe -6 -n 5 -w 2000 2606:4700:4700::1111" "$(nm_feeder "$jx" ping6-t1 | jq -r '.read')"
 check "render (windows): every ping.exe read needs the user's approval once" "ping.exe -n 5 -w 2000 1.1.1.1" "$(jq -r '.approvals | join("\n")' <<<"$jx")"
@@ -295,9 +310,15 @@ check "dns: the ms value is parsed" '"parse":"regex:^([0-9.]+)' "$pr"
 # --- tests 6 and 7: Wi-Fi and adapters (netsh, /proc/net/wireless, nmcli, /sys/class/net, Get-NetAdapter) ---
 # The run 1 defect: a loop that kept only the last line of the netsh output lost RSSI, channel and
 # rate. Each read parses the whole netsh output (CRLF, as Windows prints it).
-check "wifi (linux): a feeder reads /proc/net/wireless" "/proc/net/wireless" "$(nm_feeder "$jl" wifi | jq -r '.read')"
-check_eq "wifi (linux): the Wi-Fi feeder runs every 60 s" "60" "$(nm_feeder "$jl" wifi | jq -r '.every')"
-check_absent "wifi (linux): /proc/net/wireless needs no approval" "/proc/net/wireless" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
+# finding 1: the Linux feeder reads /proc/net/wireless only where the file exists at render time
+# (an Ethernet-only host, a server or a container has none: awk on a missing file exits 2, a failed read)
+NM_WROOT="$NM_TMP/wroot"
+mkdir -p "$NM_WROOT/proc/net" && cp "$NM_FIX/proc-net-wireless.txt" "$NM_WROOT/proc/net/wireless"
+jwr="$(NM_ROOT_DIR="$NM_WROOT" nm "$NM_ALL" render "$NM" --os linux)"
+check "wifi (linux, /proc/net/wireless exists): a feeder reads it" "$NM_WROOT/proc/net/wireless" "$(nm_feeder "$jwr" wifi | jq -r '.read')"
+check_eq "wifi (linux, no /proc/net/wireless): no Wi-Fi feeder (the agent keeps the stream)" "" "$(nm_feeder "$jl" wifi)"
+check_eq "wifi (linux): the Wi-Fi feeder runs every 60 s" "60" "$(nm_feeder "$jwr" wifi | jq -r '.every')"
+check_absent "wifi (linux): /proc/net/wireless needs no approval" "/proc/net/wireless" "$(jq -r '.approvals | join("\n")' <<<"$jwr")"
 check "wifi (wsl): the Wi-Fi feeder reads netsh.exe wlan show interfaces" "netsh.exe wlan show interfaces" "$(nm_feeder "$jw" wifi | jq -r '.read')"
 check_eq "wifi (wsl): one Wi-Fi feeder (the /proc/net/wireless one is dropped where netsh.exe is)" "1" "$(jq '[.feeders[] | select(.stream == "wifi")] | length' <<<"$jw")"
 check "wifi (wsl): the netsh read needs the user's approval once" "netsh.exe wlan show interfaces" "$(jq -r '.approvals | join("\n")' <<<"$jw")"
@@ -322,10 +343,11 @@ Wi-Fi state=connected signal=54 channel=6 radio=802.11ac rx=144.4 tx=130 bssid=0
 check_eq "netsh parse (probe): disconnected" "Wi-Fi state=disconnected" "$(NM_NETSH="$NM_FIX/netsh-interfaces-disconnected.txt" nm_runw "$rd")"
 check "netsh parse (probe): no Wi-Fi interface gives n/a" "n/a: netsh found no Wi-Fi interface" "$(NM_NETSH="$NM_FIX/netsh-interfaces-none.txt" nm_runw "$rd")"
 rd="$(nm_feeder "$jl" wifi | jq -r '.read')"
-check_eq "proc parse: link quality and level" "connected=1 link=52 level=-58" "$(nm_run "${rd//\/proc\/net\/wireless/$NM_FIX/proc-net-wireless.txt}")"
-check "proc parse: no Wi-Fi interface gives n/a" "n/a: no Wi-Fi interface in " "$(nm_run "${rd//\/proc\/net\/wireless/$NM_FIX/proc-net-wireless-empty.txt}")"
+rd="$(nm_feeder "$jwr" wifi | jq -r '.read')"
+check_eq "proc parse: link quality and level" "connected=1 link=52 level=-58" "$(nm_run "$rd")"
+check "proc parse: no Wi-Fi interface gives n/a" "n/a: no Wi-Fi interface in " "$(nm_run "${rd//$NM_WROOT\/proc\/net\/wireless/$NM_FIX/proc-net-wireless-empty.txt}")"
 check_eq "nmcli parse (linux probe): the network in use" "state=connected signal=83 channel=36 rate=540 bssid=02:00:00:00:00:01" "$(nm_run "$(nm_read "$jl" wifi)")"
-check_eq "nmcli parse (linux probe): none in use" "state=disconnected" "$(printf ':36:270 Mbit/s:91:02:00:00:00:00:21\n' >"$NM_TMP/nmcli-none.txt"; NM_NMCLI="$NM_TMP/nmcli-none.txt" nm_run "$(nm_read "$jl" wifi)")"
+check_eq "nmcli parse (linux probe): none in use" "state=disconnected" "$(printf ':36:5180 MHz:270 Mbit/s:91:02:00:00:00:00:21\n' >"$NM_TMP/nmcli-none.txt"; NM_NMCLI="$NM_TMP/nmcli-none.txt" nm_run "$(nm_read "$jl" wifi)")"
 check "nmcli: missing gives n/a" "n/a: nmcli is not installed" "$(nm_read "$jn" wifi)"
 # test 7: the neighbour networks on the same and on overlapping channels
 rd="$(nm_read "$jw" wifi-neighbours)"
@@ -336,6 +358,13 @@ NM_N24="$NM_TMP/n24.txt"
 sed -e 's/Channel                : 36/Channel                : 3/' "$NM_FIX/netsh-interfaces.txt" >"$NM_N24"
 check_eq "neighbours parse (netsh): 2.4 GHz channels within 4 overlap" "channel=3 same=0 overlap=1 others=5 strongest=91% channel 36" "$(NM_NETSH="$NM_N24" nm_runw "$rd")"
 check_eq "neighbours parse (nmcli): the same form" "channel=36 same=1 overlap=1 others=4 strongest=91% channel 36" "$(nm_run "$(nm_read "$jl" wifi-neighbours)")"
+# finding 3: neighbours are counted within one band (6 GHz channels 1-233 share numbers with 2.4 and 5 GHz)
+printf '*:5:5975 MHz:1200 Mbit/s:80:02:00:00:00:00:01\n:1:2412 MHz:130 Mbit/s:40:02:00:00:00:00:11\n:6:2437 MHz:130 Mbit/s:45:02:00:00:00:00:12\n:5:2432 MHz:130 Mbit/s:70:02:00:00:00:00:13\n:9:6015 MHz:1200 Mbit/s:50:02:00:00:00:00:14\n' >"$NM_TMP/nmcli-6g.txt"
+check_eq "neighbours parse (nmcli, 6 GHz): only 6 GHz networks are same or overlapping" "channel=5 same=0 overlap=1 others=4 strongest=70% channel 5" "$(NM_NMCLI="$NM_TMP/nmcli-6g.txt" nm_run "$(nm_read "$jl" wifi-neighbours)")"
+sed -e 's/Band                   : 5 GHz/Band                   : 6 GHz/' -e 's/Channel                : 36/Channel                : 5/' "$NM_FIX/netsh-interfaces.txt" >"$NM_TMP/netsh-6g.txt"
+check_eq "neighbours parse (netsh, 6 GHz): no 2.4 or 5 GHz network counts as same or overlapping" "channel=5 same=0 overlap=0 others=5 strongest=91% channel 36" "$(NM_NETSH="$NM_TMP/netsh-6g.txt" nm_runw "$(nm_read "$jw" wifi-neighbours)")"
+awk '!d && /Channel: 36 \(5GHz, 80MHz\)/ {sub(/36 \(5GHz, 80MHz\)/, "5 (6GHz, 160MHz)"); d = 1} {print}' "$NM_FIX/system-profiler-wifi.txt" >"$NM_TMP/sp-6g.txt"
+check_eq "neighbours parse (macos, 6 GHz): the band of the Channel line" "channel=5 same=0 overlap=0 others=3 strongest=-49 dBm channel 36" "$(NM_SP="$NM_TMP/sp-6g.txt" nm_runm "$(nm_read "$jm" wifi-neighbours)")"
 check "neighbours: every 15 min" '"every":900' "$(nm_probes "$jw" | jq -c '.[] | select(.name == "wifi-neighbours")')"
 # adapters: /sys/class/net (no approval), Get-NetAdapter on WSL and Windows
 NM_ROOT="$NM_TMP/root"
@@ -374,7 +403,24 @@ check "isp-hop (wsl): tracert.exe, 4 hops, no names" "tracert.exe -d -h 4 -w 100
 check "isp-hop (wsl): every 6 h" '"every":21600' "$(nm_probes "$jw" | jq -c '.[] | select(.name == "isp-hop")')"
 check "isp-hop (wsl): the tracert read needs the user's approval once" "tracert.exe -d -h 4" "$(jq -r '.approvals | join("\n")' <<<"$jw")"
 check "isp-hop (linux): tracepath, 4 hops" "tracepath -n -m 4 8.8.8.8" "$(nm_read "$jl" isp-hop)"
-check "isp-hop (linux): no tracepath gives n/a" "n/a: tracepath is not installed" "$(nm_read "$jn" isp-hop)"
+# finding 5: Linux isp-hop falls back to traceroute, then n/a
+check "isp-hop (linux, no tracepath, no traceroute): n/a" "n/a: traceroute is not installed" "$(nm_read "$jn" isp-hop)"
+jtr="$(nm "$NM_TR" render "$NM" --os linux)"
+check "isp-hop (linux, only traceroute): traceroute, 4 hops, one query" "traceroute -n -m 4 -q 1 -w 1 8.8.8.8" "$(nm_read "$jtr" isp-hop)"
+check_eq "traceroute parse (linux): the ISP hop" "isp_hop=100.64.0.1 hop=3" "$(PATH="$NM_TR:$PATH" bash -c "$(nm_read "$jtr" isp-hop | sed 's/^cmd: //')" 2>&1)"
+# finding 4: WSL with windows_host=false reads the ISP hop and the path with the Linux tools of the VM
+jwl="$(nm "$NM_WINL" render "$NM" --os wsl --set windows_host=false)"
+check "isp-hop (wsl, windows_host=false, tracepath in the VM): tracepath" "tracepath -n -m 4 8.8.8.8" "$(nm_read "$jwl" isp-hop)"
+check "path (wsl, windows_host=false, mtr in the VM): mtr" "mtr -r -w -n -c 10 -i 1 1.1.1.1" "$(nm_ondemand "$jwl" path-1)"
+check "isp-hop (wsl, windows_host=true): tracert.exe" "tracert.exe" "$(nm_read "$(nm "$NM_WINL" render "$NM" --os wsl)" isp-hop)"
+# the class of finding 4: a fallback chain renders one probe of a name, never two, on every OS and tool set
+for p in "linux:$NM_ALL:" "linux:$NM_NODIG:" "linux:$NM_TR:" "linux:$NM_TP:" "wsl:$NM_ALL:" "wsl:$NM_WIN:" "wsl:$NM_WINL:" "wsl:$NM_WINL:windows_host=false" "wsl:$NM_NODIG:" "windows:$NM_WIN:" "windows:$NM_WIN:windows_host=false" "macos:$NM_MAC:" "macos:$NM_ALL:"; do
+    IFS=: read -r os tp set <<<"$p"
+    j="$(nm "$tp" render "$NM" --os "$os" --set gateway=192.0.2.1 --set mtu_check=true ${set:+--set "$set"})"
+    check_eq "names ($os, ${tp##*/}${set:+, $set}): no probe name twice" "" "$(nm_probes "$j" | jq -r '[.[].name] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")')"
+    check_eq "names ($os, ${tp##*/}${set:+, $set}): no on-demand name twice" "" "$(jq -r '[.on_demand[]?.name] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")' <<<"$j")"
+    check_eq "feeders ($os, ${tp##*/}${set:+, $set}): one feeder a stream" "" "$(jq -r '[.feeders[].stream] | group_by(.) | map(select(length > 1) | .[0]) | join(" ")' <<<"$j")"
+done
 check_eq "isp-hop: isp_hop_find=false, no probe" "" "$(nm_read "$(nm "$NM_ALL" render "$NM" --os linux --set isp_hop_find=false)" isp-hop)"
 rd="$(nm_read "$jw" isp-hop)"
 check_eq "tracert parse: a CGNAT 100.64.x.x hop is the ISP hop" "isp_hop=100.64.0.1 hop=3" "$(nm_runw "$rd")"
@@ -488,7 +534,7 @@ probes:
 streams:
   - {id: "s{n}", kind: line, title: x, each: f}
 feeders:
-  - {stream: "s{n}", read: "cmd: date", every: "{f}", each: f, absent: ["a b"]}
+  - {stream: "s{n}", read: "cmd: date", every: "{f}", each: f, absent: ["a b"], files: 7}
 EOF
 out="$(nm "$NM_ALL" check "$bad" 2>&1)"
 check "schema: find is gateway or route6" "find is gateway or route6" "$out"
@@ -498,6 +544,7 @@ check "schema: each on a stream names a names option" "streams: s{n}: each names
 check "schema: each on a feeder names a names option" "each names no names option" "$out"
 check "schema: every from an option names an int option" "every is a number of seconds, 5 to 3600, or {KEY} of an int option" "$out"
 check "schema: absent on a feeder lists tool names" "feeders: s{n}: absent lists tool names" "$out"
+check "schema: files on a feeder is a string of globs, and the read holds {files}" "feeders: s{n}: files is a string of globs, and the read holds {files}" "$out"
 check "schema: present on a probe lists tool names" "probes: p: present lists tool names" "$out"
 check "schema: on_demand is true or false" "probes: p: on_demand is true or false" "$out"
 
