@@ -245,7 +245,7 @@ data_popup() {
     local out
     if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --env "DATA_SOURCE=$2" --env "DATA_TAB=$1" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
         case "$out" in
-            *ui_busy*) die "a data popup is already open: press D in its graph panel (or x in it) to close it" 1 ;;
+            *ui_busy*) die "not opened: a data popup is already open; press D (or x in it) to close it" 1 ;;
         esac
         hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the data pane: $out"

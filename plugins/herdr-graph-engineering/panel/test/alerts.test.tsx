@@ -117,3 +117,15 @@ test('a long message (why a prompt was not sent) wraps to the message lines and 
   assert.doesNotMatch(frame, /! all/, 'nothing is cut');
   f.unmount();
 });
+
+test('the AFK busy message at a narrow width shows its last words (the action), never a cut', () => {
+  const afk = 'not sent: orchestrator busy (AFK); press [send] when it is idle';
+  assert.ok(afk.length <= 80, 'a panel message stays short');
+  const m = messageLines(afk, 30);
+  assert.equal(m.cut, false);
+  const f = render(<Footer width={30} message={afk} messageRows={m.lines.length} filter="" filterEditing={false} writtenAt="" facts="" needs={0} alerts={[]} more={false} layoutMs={null} />);
+  const frame = strip(f.lastFrame());
+  assert.match(frame, /when it is\s+idle/, 'the action at the end shows, wrapped');
+  assert.doesNotMatch(frame.split('\n').slice(0, -1).join('\n'), /…/, 'the message lines cut nothing (the status line is the last line)');
+  f.unmount();
+});
