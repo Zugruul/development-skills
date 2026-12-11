@@ -15,7 +15,7 @@ function Card({lines}: {readonly lines: readonly CardLine[]}) {
     <Box flexDirection="column">
       {lines.map((line, i) => (
         <Text key={i} wrap="truncate-end">
-          {line.map((s, j) => <Text key={j} color={TONE[s.tone]} bold={s.bold}>{s.text}</Text>)}
+          {line.map((s, j) => <Text key={j} color={s.color ? theme[s.color] : TONE[s.tone]} bold={s.bold}>{s.text}</Text>)}
         </Text>
       ))}
     </Box>
@@ -26,7 +26,7 @@ function Card({lines}: {readonly lines: readonly CardLine[]}) {
 const same = (a: {readonly lines: readonly CardLine[]}, b: {readonly lines: readonly CardLine[]}): boolean =>
   a.lines.length === b.lines.length && a.lines.every((l, i) => {
     const o = b.lines[i] ?? [];
-    return l.length === o.length && l.every((s, j) => s.text === o[j]?.text && s.tone === o[j]?.tone && s.bold === o[j]?.bold);
+    return l.length === o.length && l.every((s, j) => s.text === o[j]?.text && s.tone === o[j]?.tone && s.color === o[j]?.color && s.bold === o[j]?.bold);
   });
 
 export const NextMove = memo(Card, same);

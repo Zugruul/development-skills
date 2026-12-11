@@ -413,7 +413,9 @@ due)
     [ -n "$lane" ] || usage "feedback.sh due --lane L"
     [ "$(loop_state)" = on ] || exit 1
     ! lane_marked || exit 1
-    has="$(jq -r --arg l "$lane" '[.notes // [] | .[] | select(.lane == $l and .from == "orchestrator")] | length' <<<"$(fb_json)")"
+    # the orchestrator's note counts also when it names itself by its session or orchestrator name
+    orch="$(yq -r '.orchestrator // ""' "$sfile" 2>/dev/null)"
+    has="$(jq -r --arg l "$lane" --arg s "$session" --arg o "${orch:-$session}" '[.notes // [] | .[] | select(.lane == $l and (.from | IN("orchestrator", $s, $o)))] | length' <<<"$(fb_json)")"
     [ "${has:-0}" -eq 0 ] || exit 1
     printf 'FEEDBACK %s (the feedback loop is on: before cleanup, ask the lane'"'"'s live agents how the whole flow and the repository'"'"'s documentation could have been better, then write your own note: feedback.sh add --from orchestrator --lane %s [--target repo --repo R] --text ...)\n' "$lane" "$lane" ;;
 lesson)

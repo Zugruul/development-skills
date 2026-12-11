@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.126.1 — 2026-12-11
+
+- fix(herdr-graph-engineering): the orchestrator's feedback note under its session name ends the wait (#945) (`b097d331`)
+
+### v0.126.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): the next move card's PR buttons read [open PR #943] [#944] [#945], each number in its PR state colour (#944) (`c8ab0ab1`)
+
 ### v0.125.2 — 2026-12-11
 
 - fix(herdr-graph-engineering): ping's exit 1 (no reply) is a value the probe tests, not a failed read (#942) (`08ae5fb8`)
