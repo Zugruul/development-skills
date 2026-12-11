@@ -99,6 +99,7 @@ echo "== leftover: kill9_tree leaves no child its parent started while it ran (L
 # a parent that starts a new child every few ms, as a loop starts its next sleep: a child started
 # between kill9_tree's list and its KILL of the parent had no parent left to find it by
 lv_sd="9$$.3"
+# shellcheck disable=SC2016  # the script's own variables, expanded when it runs
 printf 'i=0\nwhile [ "$i" -lt 2000 ]; do sleep %s & sleep 0.002; i=$((i + 1)); done\n' "$lv_sd" >"$LV_TMP/spawn.sh"
 bash "$LV_TMP/spawn.sh" &
 lv_sp=$!
