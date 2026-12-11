@@ -8,8 +8,8 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {splitWidth} from '../src/model/layout.js';
 import {titleRowId, type Row} from '../src/model/row-model.js';
-import {currentMove, keyActsOnMove, moveButtons, moves, unfolded, type Move} from '../src/model/next-move.js';
-import {cardLines, cardRows} from '../src/model/next-move-cells.js';
+import {currentMove, keyActsOnMove, moveButtons, moves, unfolded, type CardButton, type Move} from '../src/model/next-move.js';
+import {cardLines, cardRows, cardTargetAt, fitButtons} from '../src/model/next-move-cells.js';
 import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
@@ -122,9 +122,9 @@ test('buttons by kind: the table of the plan', () => {
   assert.deepEqual(texts(ms[0] as Move), ['[send]', '[x]']);
   assert.deepEqual(texts(ms[1] as Move), ['[Approve]', '[Request changes]', '[answer]', '[start]', '[x]'], 'no [open HTML] without a listed report file');
   assert.deepEqual(texts(ms[2] as Move), ['[answer]', '[start]', '[focus]', '[x]']);
-  assert.deepEqual(texts(ms[4] as Move), ['[focus]', '[open PR]', '[show]']);
-  assert.deepEqual(texts(ms[5] as Move), ['[open PR]', '[show]']);
-  assert.deepEqual(texts(ms[6] as Move), ['[open PR]', '[show]']);
+  assert.deepEqual(texts(ms[4] as Move), ['[focus]', '[open PR #901]', '[show]']);
+  assert.deepEqual(texts(ms[5] as Move), ['[open PR #902]', '[show]']);
+  assert.deepEqual(texts(ms[6] as Move), ['[open PR #903]', '[show]']);
   assert.deepEqual(texts(ms[2] as Move, rowOf(onLane('checkout-retry'))), ['[answer]', '[start]', '[f focus]', '[x]'], 'key letters only where the key does the same');
   const live = moves({...SNAP, needs: [], lanes: [mk('ask', 'needs', {asks: [{node: 'impl', agent: 'claude-a-impl', text: 'Which port?'}] as never})]}, '');
   assert.deepEqual(texts(live[0] as Move), ['[focus]', '[answer]', '[start]'], 'a live ask has no [x]');
@@ -132,6 +132,68 @@ test('buttons by kind: the table of the plan', () => {
   assert.deepEqual(texts(plain[0] as Move), ['[start]', '[x]']);
   const group = moves({...SNAP, needs: [{...NEED, group: true}], lanes: []}, '');
   assert.deepEqual([group[0]?.kind, ...texts(group[0] as Move)], ['need-group', '[start]', '[x]']);
+});
+
+const NO_MARKS = {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()};
+/** A landable lane with these PRs, its snapshot and its move. */
+function prLane(prs: PullRequest[]) {
+  const lane = mk('multi', 'landable', {prs});
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [lane]};
+  const m = moves(snap, '')[0] as Move;
+  return {lane, snap, m, buttons: moveButtons(m, NO_MARKS)};
+}
+const line3Of = (x: ReturnType<typeof prLane>, width = COLS) => cardLines({moves: [x.m], index: 0, buttons: x.buttons, now: x.snap.now, filter: '', working: 0}, width, 4)[2] ?? [];
+const lineText = (l: readonly {readonly text: string}[]): string => l.map((s) => s.text).join('');
+
+test('PR buttons: one PR [open PR #n]; three: the first full, the rest only the number; five: [+2 more] opens the lane view', () => {
+  assert.deepEqual(prLane([pr(943)]).buttons.map((b) => b.text), ['[open PR #943]', '[show]']);
+  const three = prLane([pr(943), pr(944), pr(945)]);
+  assert.deepEqual(three.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[show]']);
+  const five = prLane([pr(943), pr(944), pr(945), pr(946), pr(947)]);
+  assert.deepEqual(five.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]']);
+  const more = five.buttons.find((b) => b.more !== undefined) as CardButton;
+  const s: PanelState = {...INITIAL, cursorId: `L${laneKey(five.lane)}`};
+  const [shown] = update(s, {type: 'card', move: five.m.ref, act: more.act}, ctxFor(s, five.snap));
+  assert.equal(shown.mode, 'detail', '[+2 more] opens the lane view');
+  const merged = prLane([pr(943, {state: 'MERGED'}), pr(944)]);
+  assert.deepEqual(merged.buttons.map((b) => b.text), ['[open PR #944]', '[#943]', '[show]'], 'the first is the PR the key opened before: the first open one');
+});
+
+test('PR buttons: each number in the colour of its PR state; the brackets and "open PR" keep the button colour', () => {
+  const x = prLane([pr(943), pr(944, {isDraft: true}), pr(945, {state: 'MERGED'})]);
+  const line = line3Of(x);
+  assert.deepEqual(line.filter((s) => s.color).map((s) => `${s.text}:${s.color}`), ['#943:blue', '#944:grey', '#945:purple']);
+  const rest = line.filter((s) => s.intent && !s.color);
+  assert.deepEqual(rest.map((s) => s.text), ['[open PR ', ']', '[', ']', '[', ']', '[show]']);
+  assert.ok(rest.every((s) => s.tone === 'chip'), 'the brackets and "open PR" keep the button colour');
+  assert.deepEqual(line3Of(prLane([pr(950, {state: 'CLOSED'})])).filter((s) => s.color).map((s) => s.color), ['red']);
+});
+
+test('PR buttons: a click on the second button opens the second PR; the key still opens the first; a foreign URL opens nothing', () => {
+  const x = prLane([pr(943), pr(944), pr(945)]);
+  const line = line3Of(x);
+  let col = 0;
+  let target: Intent | null = null;
+  for (const seg of line) { if (seg.text === '#944') { target = cardTargetAt([line], 0, col); break; } col += seg.text.length; }
+  const s: PanelState = {...INITIAL, cursorId: `L${laneKey(x.lane)}`};
+  const [, opened] = update(s, target as Intent, ctxFor(s, x.snap));
+  assert.equal(opened?.type === 'openUrl' ? opened.url : '', 'https://github.com/example/app/pull/944');
+  const [, keyed] = update(s, {type: 'openPr'}, ctxFor(s, x.snap));
+  assert.equal(keyed?.type === 'openUrl' ? keyed.url : '', 'https://github.com/example/app/pull/943');
+  assert.equal(x.buttons.filter((b) => b.short).length <= 1, true, 'the key letter on one button at most');
+  const [refused] = update(s, {type: 'card', move: x.m.ref, act: 'openPr', url: 'https://example.com/other'}, ctxFor(s, x.snap));
+  assert.equal(refused.message, 'no pull request here');
+});
+
+test('PR buttons on a narrow card: [show] drops, then the PRs after the first go into [+N more]', () => {
+  const x = prLane([pr(943), pr(944), pr(945), pr(946), pr(947)]);
+  assert.deepEqual(fitButtons(x.buttons, 200).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]']);
+  assert.deepEqual(fitButtons(x.buttons, 40).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]']);
+  assert.deepEqual(fitButtons(x.buttons, 33).map((y) => y.text), ['[open PR #943]', '[#944]', '[+3 more]']);
+  assert.deepEqual(fitButtons(x.buttons, 26).map((y) => y.text), ['[open PR #943]', '[+4 more]']);
+  const three = prLane([pr(943), pr(944), pr(945)]);
+  assert.deepEqual(fitButtons(three.buttons, 26).map((y) => y.text), ['[open PR #943]', '[+2 more]']);
+  for (const w of [30, 40, 60]) assert.ok(lineText(line3Of(x, w)).length <= w, `fits ${w} columns`);
 });
 
 test('card buttons act on the card\'s move, never on the cursor row', () => {

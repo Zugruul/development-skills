@@ -61,6 +61,26 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.126.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): shellcheck 0.11.0 passes again on engine.sh and the driftreads and tickcut tests (#947) (`8ddc3330`)
+
+### v0.126.1 — 2026-12-11
+
+- fix(herdr-graph-engineering): the orchestrator's feedback note under its session name ends the wait (#945) (`b097d331`)
+
+### v0.126.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): the next move card's PR buttons read [open PR #943] [#944] [#945], each number in its PR state colour (#944) (`c8ab0ab1`)
+
+### v0.125.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): ping's exit 1 (no reply) is a value the probe tests, not a failed read (#942) (`08ae5fb8`)
+
+### v0.125.1 — 2026-12-11
+
+- fix(herdr-graph-engineering): at an equal version the copy with the later commit wins, so the loop and the hooks run the same copy (#941) (`ea74f4ed`)
+
 ### v0.125.0 — 2026-12-11
 
 - feat(herdr-graph-engineering): the control screen shows the next move card, and b, e, d jump to the next blocked, failed or done lane (#939) (`0b767703`)

@@ -253,7 +253,9 @@ if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     case "$tl" in '' | *[!0-9]* | 0) tl=$((tl_b + tl_l + 30)) ;; esac
     # a signal to this wrapper stops the tick under it and waits for its EXIT trap (its temporary
     # files and its lock go), then the watchdog
+    # shellcheck disable=SC2329  # called by the TERM, HUP and INT traps below
     tl_stop() {
+        # shellcheck disable=SC2086  # the kids list splits into its pids
         set -- "$1" ${RUN_LIMIT_KIDS:-}
         [ -z "${2:-}" ] || { kill_tree "$2"; wait "$2" 2>/dev/null; }
         [ -z "${3:-}" ] || kill "$3" 2>/dev/null
@@ -2532,7 +2534,7 @@ loop_owner_ok() {
         LOOP_HANDOVER="$t"
         return 1
     fi
-    if [ -n "$t" ] && [ "$t" != "$HERE" ] && version_gt "$(copy_version "$t")" "$LOOP_V"; then
+    if [ -n "$t" ] && [ "$t" != "$HERE" ] && copy_newer "$t" "$(copy_version "$t")" "$HERE" "$LOOP_V"; then
         loop_log "a newer copy is known ($t, version $(copy_version "$t")); hand over"
         LOOP_HANDOVER="$t"
         return 1
@@ -2556,7 +2558,9 @@ loop_handover_ask() {
     { read -r lv <"$LOOP_STATE_DIR/loop.version"; } 2>/dev/null
     [ -n "$lv" ] && [ ! -e "$LOOP_STATE_DIR/loop.restart" ] || return 0
     mine="$(copy_version "$HERE")"
-    [ -n "$mine" ] && version_gt "$mine" "$lv" || return 0
+    # at an equal version the later commit asks (copy_newer); the loop's own copy never asks
+    [ "$code" != "$HERE" ] || return 0
+    if [ -n "$code" ]; then copy_newer "$HERE" "$mine" "$code" "$lv" || return 0; else [ -n "$mine" ] && version_gt "$mine" "$lv" || return 0; fi
     printf '%s\n' "$HERE" >"$LOOP_STATE_DIR/loop.restart" 2>/dev/null
     return 0
 }
@@ -2693,7 +2697,7 @@ loop() {
             code=""
             { read -r code <"$LOOP_STATE/loop.code"; } 2>/dev/null
             tv="$(copy_version "$target")"
-            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { copy_linked "$code" && ! copy_linked "$target"; } || { copy_installed "$target" && ! copy_installed "$code"; } || { [ -n "$tv" ] && version_gt "$tv" "$(copy_version "$code")"; }; }; then
+            if [ -n "$code" ] && [ "$code" != "$target" ] && { [ ! -f "$code/engine.sh" ] || { copy_linked "$code" && ! copy_linked "$target"; } || { copy_installed "$target" && ! copy_installed "$code"; } || { [ -n "$tv" ] && copy_newer "$target" "$tv" "$code" "$(copy_version "$code")"; }; }; then
                 printf '%s\n' "$target" >"$LOOP_STATE/loop.restart"
                 echo "LOOP RUNNING ${p:-?}: asked it to hand over to $target (version $tv)"
                 return 0

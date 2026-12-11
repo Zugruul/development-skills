@@ -359,6 +359,38 @@ check_absent "and without it, another copy runs the command" "$W2/scripts" "$(ca
 git -C "$LO_REPO" worktree remove --force "$LO_TMP/wt2" 2>/dev/null
 unset -f lohook lorun lohooks lowant
 
+echo "== loopowner: two installed copies of the same version: the later commit wins everywhere (F87) =="
+# An update that keeps the version: the loop, the hooks and live-scripts must all name the newer
+# copy. Herdr's folder numbers are not in install order, so the newer copy has the lower number.
+TB="$LO_CFG/herdr/plugins/github-installations/tie"
+TOLD="$TB/300-0/checkout/herdr-graph-engineering" TNEW="$TB/200-0/checkout/herdr-graph-engineering"
+lotie() { # dir version commit-time: an installed copy in a git checkout committed at that time
+    locopy "$1" "$2"
+    git init -q "${1%/*}" && git -C "${1%/*}" add -A &&
+        GIT_COMMITTER_DATE="@$3 +0000" GIT_AUTHOR_DATE="@$3 +0000" git -C "${1%/*}" -c user.name=t -c user.email=t@t commit -q -m c
+}
+lotie "$TOLD" 0.3.0 1700000000
+lotie "$TNEW" 0.3.0 1700001000
+TST="$LO_TMP/tiest"
+mkdir -p "$TST/herdr-graph"
+printf '%s\n' "$TOLD/scripts" "$TNEW/scripts" >"$TST/herdr-graph/copies"
+# lopick COPY HELPER: which copy a helper of that copy names (newest_scripts, loop_newest, live_scripts)
+lopick() {
+    HERE="$1/scripts" XDG_CONFIG_HOME="$LO_CFG" XDG_STATE_HOME="$TST" LT="$LO_TMP/tielane" bash -c '. "$HERE/src/common.sh"; . "$HERE/src/copies.sh"
+        case "$0" in live_scripts) rm -f "$LT/live-scripts"; mkdir -p "$LT"; ln -s "$HERE" "$LT/live-scripts"; readlink "$(live_scripts "$LT")" ;; *) "$0" ;; esac' "$2" 2>/dev/null
+}
+for h in newest_scripts loop_newest live_scripts; do
+    check "same version, $h of the older copy: the later commit" "$TNEW/scripts" "$(lopick "$TOLD" "$h")"
+    check "same version, $h of the newer copy: itself" "$TNEW/scripts" "$(lopick "$TNEW" "$h")"
+done
+# a higher version beats a later commit
+jq '.version = "0.3.1"' "$TOLD/.claude-plugin/plugin.json" >"$LO_TMP/pj" && cat "$LO_TMP/pj" >"$TOLD/.claude-plugin/plugin.json"
+for h in newest_scripts loop_newest live_scripts; do
+    check "higher version, $h of the newer commit: the higher version" "$TOLD/scripts" "$(lopick "$TNEW" "$h")"
+done
+rm -rf "${TB:?}"
+unset -f lotie lopick
+
 for r in "$LO_TMP"/run*; do lokill "$r"; done
 # every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
 stop_loops
