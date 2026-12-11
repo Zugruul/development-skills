@@ -86,8 +86,10 @@ Each port keeps, byte for byte:
 
 Known differences of the `wait` port, each on input that no caller gives:
 
-- `--timeout 08` or `--every 09` (a leading zero, then 8 or 9): bash prints an arithmetic error with its line number. The port prints no such line. Stdout and the exit code are equal.
-- `--every 00`: bash looks again at once, in a busy loop. The port pauses 50 ms.
+- `--timeout 08` or `--every 09` (a leading zero, then 8 or 9): bash prints an arithmetic error with its script path and line number on stderr. The port prints no such line. Stdout, the exit code and the timing are equal: with `--timeout 08`, one look, then `DONE` (exit 0) or no stdout and exit 1; with `--every 09`, one look, then `DONE` or the `TIMEOUT` line at once (exit 124).
+- `--every 00`, or an `--every` that wraps to below zero: bash looks again at once, in a busy loop. The port pauses 50 ms.
+
+Numbers of 2^63 or more wrap as in bash arithmetic (`18446744073709551615` is -1): a limit of zero or below gives the `TIMEOUT` line after the first look, in bash and in the port.
 
 ## Code style
 

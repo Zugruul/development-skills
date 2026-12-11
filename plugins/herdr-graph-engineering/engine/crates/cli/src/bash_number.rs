@@ -1,23 +1,25 @@
 //! Whole numbers as bash arithmetic reads them.
 //!
 //! The scripts check a number with `case "$n" in *[!0-9]*)` and then use it in `$(( ))`, where a
-//! leading `0` means octal: `010` is 8. The ports read the same text the same way.
+//! leading `0` means octal (`010` is 8) and the value is a signed 64-bit integer that wraps
+//! (`18446744073709551615` is -1). The ports read the same text the same way.
 
 /// Reads `digits` (ASCII digits only, already checked by the caller) as bash arithmetic does.
 ///
-/// Returns `None` when bash would refuse the number: an `8` or `9` after a leading `0`
-/// ("value too great for base"), or a value past `u64`.
-pub(crate) fn parse(digits: &[u8]) -> Option<u64> {
+/// The value wraps in `i64`, as bash's `intmax_t` arithmetic does: a number of 2^63 or more can
+/// come out zero or negative. Returns `None` only where bash fails with "value too great for
+/// base": an `8` or `9` after a leading `0`.
+pub(crate) fn parse(digits: &[u8]) -> Option<i64> {
     let (radix, body) = match digits {
         [b'0', rest @ ..] if !rest.is_empty() => (8, rest),
         _ => (10, digits),
     };
-    body.iter().try_fold(0_u64, |value, &byte| {
-        let digit = u64::from(byte.checked_sub(b'0')?);
+    body.iter().try_fold(0_i64, |value, &byte| {
+        let digit = i64::from(byte.checked_sub(b'0')?);
         if digit >= radix {
             return None;
         }
-        value.checked_mul(radix)?.checked_add(digit)
+        Some(value.wrapping_mul(radix).wrapping_add(digit))
     })
 }
 

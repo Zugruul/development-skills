@@ -24,7 +24,8 @@ const TIMEOUT_REQUIRED: &[u8] =
     b"wait.sh: --timeout S (whole seconds) is required: every wait ends";
 
 /// The shortest pause between two looks. `--every 00` passes the script's check and makes bash
-/// look again at once; the port pauses this long instead of spinning a core.
+/// look again at once (`sleep 0`), and an `--every` that wraps to below zero makes its `sleep` fail
+/// at once; the port pauses this long instead of spinning a core.
 const MINIMUM_PAUSE: Duration = Duration::from_millis(50);
 
 /// What one wait looks for, in the order of precedence of the script.
@@ -50,10 +51,14 @@ enum Condition {
 struct Request {
     /// The `--timeout` text as given; the messages repeat it as given.
     limit_text: OsString,
-    /// The limit in whole seconds.
-    limit: u64,
-    /// The pause between two looks.
-    every: Duration,
+    /// The limit in whole seconds, as bash arithmetic reads it (`bash_number`): it may be zero or
+    /// below. `None` when bash cannot read it (`08`): bash then never sets its end, and `set -u`
+    /// stops the script with exit 1 after the first look.
+    limit: Option<i64>,
+    /// The pause between two looks in whole seconds, as bash arithmetic reads it. `None` when bash
+    /// cannot read it (`09`): the arithmetic error leaves bash's loop after the first look, and the
+    /// `TIMEOUT` line follows at once.
+    every: Option<i64>,
     /// What to wait for.
     condition: Condition,
 }
@@ -80,7 +85,6 @@ pub(crate) fn run(arguments: &[OsString]) -> ExitCode {
         }
     };
     let start = Instant::now();
-    let end = request.limit;
     loop {
         if is_met(&request.condition) {
             let mut text = b"DONE ".to_vec();
@@ -88,12 +92,23 @@ pub(crate) fn run(arguments: &[OsString]) -> ExitCode {
             output::line(&text);
             return ExitCode::SUCCESS;
         }
-        let elapsed = start.elapsed().as_secs();
-        if elapsed >= end {
+        let Some(limit) = request.limit else {
+            return ExitCode::from(1);
+        };
+        let elapsed = i64::try_from(start.elapsed().as_secs()).unwrap_or(i64::MAX);
+        if elapsed >= limit {
             break;
         }
-        let left = Duration::from_secs(end - elapsed);
-        thread::sleep(request.every.min(left).max(MINIMUM_PAUSE.min(left)));
+        let Some(every) = request.every else {
+            break;
+        };
+        // elapsed is not negative and below limit, so left is one second or more.
+        let left = limit - elapsed;
+        let pause = u64::try_from(every.min(left))
+            .ok()
+            .filter(|&seconds| seconds > 0)
+            .map_or(MINIMUM_PAUSE, Duration::from_secs);
+        thread::sleep(pause);
     }
     output::line(&timeout_line(&request));
     ExitCode::from(124)
@@ -135,10 +150,10 @@ fn parse(arguments: &[OsString]) -> Result<Request, Refusal> {
     if !pid.is_empty() && !is_digits(&pid) {
         return Err(Refusal::Usage);
     }
-    // bash cannot read 08 or 09 ("value too great for base"): it then has no end and stops after
-    // the first look, and no pause between looks; the port does the same.
-    let limit_seconds = bash_number::parse(limit.as_bytes()).unwrap_or(0);
-    let every_seconds = bash_number::parse(every.as_bytes()).unwrap_or(0);
+    // bash cannot read 08 or 09 ("value too great for base"), and wraps a number of 2^63 or more:
+    // `Request` says what each case does; `run` does the same.
+    let limit_seconds = bash_number::parse(limit.as_bytes());
+    let every_seconds = bash_number::parse(every.as_bytes());
     let condition = if !pid.is_empty() {
         Condition::ProcessEnds(pid)
     } else if !gone.is_empty() {
@@ -151,7 +166,7 @@ fn parse(arguments: &[OsString]) -> Result<Request, Refusal> {
     Ok(Request {
         limit_text: limit,
         limit: limit_seconds,
-        every: Duration::from_secs(every_seconds),
+        every: every_seconds,
         condition,
     })
 }
@@ -271,7 +286,6 @@ fn timeout_line(request: &Request) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
-    use std::time::Duration;
 
     use super::{Condition, Refusal, Request, parse, timeout_line};
 
@@ -349,8 +363,8 @@ mod tests {
             request,
             Request {
                 limit_text: OsString::from("010"),
-                limit: 8,
-                every: Duration::from_secs(2),
+                limit: Some(8),
+                every: Some(2),
                 condition: Condition::PathGone(OsString::from("b")),
             },
             "--gone wins over --file, and 010 is octal"
@@ -369,6 +383,32 @@ mod tests {
             Condition::ProcessEnds(OsString::from("12")),
             "--pid wins"
         );
+    }
+
+    #[test]
+    fn numbers_as_bash_arithmetic_reads_them() {
+        let request = parse(&arguments(&[
+            "--timeout",
+            "08",
+            "--every",
+            "09",
+            "--file",
+            "f",
+        ]))
+        .expect("08 and 09 pass the script's checks");
+        assert_eq!(request.limit, None, "bash cannot read 08");
+        assert_eq!(request.every, None, "bash cannot read 09");
+        let request = parse(&arguments(&[
+            "--timeout",
+            "18446744073709551615",
+            "--every",
+            "00",
+            "--file",
+            "f",
+        ]))
+        .expect("valid arguments");
+        assert_eq!(request.limit, Some(-1), "2^64 - 1 wraps to -1");
+        assert_eq!(request.every, Some(0), "00 is octal zero");
     }
 
     #[test]
