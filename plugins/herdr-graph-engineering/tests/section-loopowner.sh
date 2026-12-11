@@ -290,6 +290,67 @@ lorl 5 bash -c 'exit 3'; rc=$?
 check_rc "its own exit code" 3 "$rc"
 check_absent "no script uses timeout(1) for a loop child (macOS has none)" "timeout " "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
 
+echo "== loopowner: a hook or feeder started from a checkout copy runs the installed copy =="
+# The Claude Code marketplace points at the repository checkout, Herdr runs its installed copy: a
+# hook entry (hook.sh, await.sh, resume.sh, data-rules.sh, signal.sh) and what hooks and monitors
+# start (notify.sh, drift.sh, feeder.sh) hand over to the copy the loop runs (loop_newest), so one
+# plugin version runs. Each copy's script marks its own folder right after the handover and leaves.
+LO_CFG="$LO_TMP/cfg"
+IN="$LO_CFG/herdr/plugins/github-installations/hge/1-0/herdr-graph-engineering"
+P="$LO_TMP/prim/herdr-graph-engineering"
+locopy "$IN" 0.1.0
+locopy "$P" 0.9.0
+lohook() { # copy: mark the copy's folder right after its handover (copy_handover), then leave
+    local s
+    for s in hook await resume data-rules signal notify drift feeder; do
+        awk '{ print } /^copy_handover / { print "[ -z \"${LO_MARK:-}\" ] || { printf \"%s\\n\" \"$HERE\" >>\"$LO_MARK\"; exit 0; }" }' "$PLUGIN/scripts/$s.sh" >"$1/scripts/$s.sh"
+    done
+}
+lohook "$IN"
+lohook "$P"
+lohook "$W"
+S11="$LO_TMP/st11"
+mkdir -p "$S11/herdr-graph/panes" "$S11/herdr-graph/sessions"
+: >"$S11/herdr-graph/panes/w1_p1.lane"
+printf 'name: graph\n' >"$S11/herdr-graph/sessions/graph.yaml"
+# lorun STATE SCRIPTS NAME ARGS...: one entry script of that copy, as a hook starts it; prints the marks
+lorun() {
+    local st="$1" sc="$2" s="$3"
+    shift 3
+    rm -f "$LO_TMP/hmark"
+    (cd "$LO_REPO" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_USE_LOCAL PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$LO_TMP" \
+        XDG_STATE_HOME="$st" XDG_CONFIG_HOME="$LO_CFG" HERDR_PANE_ID=w1:p1 HERDR_PLUGIN_EVENT_JSON='{"event":"pane.agent_status_changed","data":{"pane_id":"w1:p1"}}' \
+        HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 ${LO_ENV:+"$LO_ENV"} LO_MARK="$LO_TMP/hmark" bash "$sc/$s.sh" "$@" </dev/null >/dev/null 2>&1)
+    sort -u "$LO_TMP/hmark" 2>/dev/null
+}
+lohooks() { # state scripts: each entry script, one line "name copy-folder"
+    local st="$1" sc="$2"
+    printf 'hook %s\n' "$(lorun "$st" "$sc" hook stop)"
+    printf 'await %s\n' "$(lorun "$st" "$sc" await --hook)"
+    printf 'resume %s\n' "$(lorun "$st" "$sc" resume --hook session-start)"
+    printf 'data-rules %s\n' "$(lorun "$st" "$sc" data-rules guard)"
+    printf 'signal %s\n' "$(lorun "$st" "$sc" signal herdr)"
+    printf 'notify %s\n' "$(lorun "$st" "$sc" notify signal)"
+    printf 'drift %s\n' "$(lorun "$st" "$sc" drift --quiet)"
+    printf 'feeder %s\n' "$(lorun "$st" "$sc" feeder run --monitor m --stream s --repo "$LO_REPO")"
+}
+lowant() { local s; for s in hook await resume data-rules signal notify drift feeder; do printf '%s %s\n' "$s" "$1"; done; }
+# no installed copy known yet: the checkout copy runs as it is (tests and a development machine)
+check_eq "no installed copy known: every entry runs the checkout copy" "$(lowant "$P/scripts")" "$(lohooks "$S11" "$P/scripts")"
+# the loop of the installed copy recorded it (copies), as engine.sh copies_note does
+printf '%s\n' "$IN/scripts" "$P/scripts" >"$S11/herdr-graph/copies"
+check_eq "an installed copy known: every entry of the primary checkout runs the installed copy" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$P/scripts")"
+check "and the copy that ran the hook is recorded for the health check" "$IN/scripts" "$(cat "$S11/herdr-graph/hook.code" 2>/dev/null)"
+check_eq "every entry of a linked worktree runs the installed copy" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$W/scripts")"
+check_eq "the installed copy runs as it is" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$IN/scripts")"
+check_eq "HERDR_GRAPH_USE_LOCAL=1 keeps the checkout copy" "$(lowant "$P/scripts")" "$(LO_ENV=HERDR_GRAPH_USE_LOCAL=1 lohooks "$S11" "$P/scripts")"
+check "and records it, so the health check warns" "$P/scripts" "$(cat "$S11/herdr-graph/hook.code" 2>/dev/null)"
+# the engine's own handover (#931) keeps the local copy too under the escape
+rm -f "$LO_TMP/mark"
+LO_MARK="$LO_TMP/mark" HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S9" "$W/scripts" tick --repo "$LO_REPO" --no-gh >/dev/null
+check "HERDR_GRAPH_USE_LOCAL=1: an engine command of a linked worktree runs its own copy" "$W/scripts" "$(sort -u "$LO_TMP/mark" 2>/dev/null)"
+unset -f lohook lorun lohooks lowant
+
 for r in "$LO_TMP"/run*; do lokill "$r"; done
 # every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
 stop_loops
