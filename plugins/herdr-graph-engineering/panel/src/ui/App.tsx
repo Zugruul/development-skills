@@ -364,7 +364,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />;
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
-    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} actionOffset={state.actionOffset} real={real}
+    narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} real={real}
     obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} drawKey={drawKey} {...(files ? {files} : {})} />;
   if (d && d.left > 0) {
     return (

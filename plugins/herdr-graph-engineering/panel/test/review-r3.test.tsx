@@ -111,7 +111,7 @@ for (const {r, v, where} of CASES) {
   });
 }
 
-test('the action bar fits the real detail width from 8 to 120 pane columns with every mark; scrolling reaches every action', () => {
+test('the action bar fits the real detail width from 8 to 120 pane columns with every mark, key and word; whole buttons drop', () => {
   const l: Lane = {...base, section: 'done', questions: [{id: 7, node: 'impl', kind: 'decision', asked_at: null, title: 'Q?', text: 'Q?'}], asks: [],
     prs: FIXTURE.lanes.flatMap((x) => x.prs).slice(0, 1)};
   const k = laneKey(l);
@@ -123,19 +123,18 @@ test('the action bar fits the real detail width from 8 to 120 pane columns with 
     const layout = panelLayout(columns, 30, 'detail');
     const d = layout.detail;
     assert.ok(d, `a detail at ${columns}`);
-    const reached = new Set<string>();
-    for (let offset = 0; offset < 6; offset += 1) {
-      const buttons = actionButtons(l, d.left === 0, pending, outcomes, d.width, offset);
-      const cells = buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
-      assert.ok(cells <= d.width, `${columns} columns (detail ${d.width}), offset ${offset}: "${buttons.map((b) => b.text).join(' ')}" is ${cells}`);
-      let x = d.left;
-      for (const b of buttons) {
-        const hit = targetAt({...state, actionOffset: offset}, {layout, lane: l}, d.top + d.height - 1, x);
-        assert.equal(hit?.intent.type, b.intent.type, `${columns}: a click on ${b.text}`);
-        reached.add(b.intent.type);
-        x += b.text.length + 1;
-      }
+    const buttons = actionButtons(l, d.left === 0, pending, outcomes, d.width);
+    const cells = buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
+    assert.ok(cells <= d.width, `${columns} columns (detail ${d.width}): "${buttons.map((b) => b.text).join(' ')}" is ${cells}`);
+    const order = want.filter((t) => t !== 'zoom' || d.left === 0);
+    assert.deepEqual(buttons.map((b) => b.intent.type), order.slice(0, buttons.length), `${columns} columns: whole buttons drop from the right`);
+    let x = d.left;
+    for (const b of buttons) {
+      assert.match(b.text, /^\[\S+ \S/, `${columns} columns: key and word on ${b.text}`);
+      const hit = targetAt(state, {layout, lane: l}, d.top + d.height - 1, x);
+      assert.equal(hit?.intent.type, b.intent.type, `${columns}: a click on ${b.text}`);
+      x += b.text.length + 1;
     }
-    for (const w of want.filter((t) => t !== 'zoom' || d.left === 0)) assert.ok(reached.has(w), `${columns} columns: ${w} is reachable`);
+    if (d.width >= 80) assert.deepEqual(buttons.map((b) => b.intent.type), order, `${columns} columns: every action fits`);
   }
 });

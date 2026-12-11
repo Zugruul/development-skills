@@ -46,26 +46,13 @@ const barCells = (buttons: readonly Button[]): number => buttons.reduce((n, b) =
 
 /**
  * The action bar as drawn on the detail's last row, from the real detail width: the buttons that
- * apply to the lane, and only those, in the widest form that fits with every mark: "[f focus …]",
- * then "[f …]", then the bare key and mark "f…". When even that does not fit, the bar scrolls: a
- * window of buttons from `offset` with a "‹" (offset - 1) and "›" (offset + 1) step at its ends, so
- * every action is reachable by click at any width.
+ * apply to the lane, and only those, each with its key and word and every mark ("[f focus …]"), as the
+ * next move card shows them. A label never shortens to its key: when they do not all fit, whole buttons
+ * drop from the right, the first one last (as the card's fitButtons drops them); the keys still work.
  */
-export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER, offset = 0): Button[] {
-  const forms = (['long', 'short', 'tight'] as const).map((f) => actionList(lane, narrow, pending, outcomes, f));
-  const fit = forms.find((b) => barCells(b) <= width);
-  if (fit) return fit;
-  const all = forms[2] as Button[];
-  const start = Math.max(0, Math.min(offset, all.length - 1));
-  const out: Button[] = [];
-  if (start > 0) out.push({text: '‹', intent: {type: 'actionStep', delta: -1}});
-  const room = (n: number): number => width - barCells([...out, ...all.slice(start, start + n)]);
-  let n = 0;
-  // as many buttons as fit, keeping a column and its space for "›" while more follow
-  while (start + n < all.length && room(n + 1) >= (start + n + 1 < all.length ? 2 : 0)) n += 1;
-  if (n === 0) n = 1;
-  out.push(...all.slice(start, start + n));
-  if (start + n < all.length) out.push({text: '›', intent: {type: 'actionStep', delta: 1}});
+export function actionButtons(lane: Lane, narrow: boolean, pending: Marks, outcomes: Outcomes, width = Number.MAX_SAFE_INTEGER): Button[] {
+  const out = actionList(lane, narrow, pending, outcomes);
+  while (out.length > 0 && barCells(out) > width) out.pop();
   return out;
 }
 
@@ -139,8 +126,6 @@ export interface TargetState {
   readonly detailScroll: number;
   readonly pending?: Marks;
   readonly outcomes?: Outcomes;
-  /** The first action of a scrolled action bar (actionButtons). */
-  readonly actionOffset?: number;
   /** The report tab's selected file. */
   readonly fileCursor?: number;
   /** The report tab shows mermaid source, not drawings (v). */
@@ -163,7 +148,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
     let x = d.left;
-    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width, state.actionOffset ?? 0)) {
+    for (const b of actionButtons(ctx.lane, d.left === 0, state.pending ?? NO_MARKS, state.outcomes ?? NO_MARKS, d.width)) {
       if (col >= x && col < x + b.text.length) return {line, from: x, to: x + b.text.length, intent: b.intent};
       x += b.text.length + 1;
     }

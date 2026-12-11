@@ -90,8 +90,6 @@ export interface PanelState {
   readonly pointer: PointerShape;
   /** The report tab's selected file (#730's file cursor: , and . move it, Enter opens it). */
   readonly fileCursor: number;
-  /** The first action of an action bar too narrow for all its buttons (model/targets-cells.ts actionButtons). */
-  readonly actionOffset: number;
   /** The graph tab's view: its map (the default) or the time view (t); the boxes and the selected node follow either. */
   readonly graphView: GraphView;
   /** The last of map and time chosen with t (D7: kept across restarts in panel-ui.json). */
@@ -274,7 +272,6 @@ export const INITIAL: PanelState = {
   hoverLink: null,
   pointer: 'default',
   fileCursor: 0,
-  actionOffset: 0,
   graphView: 'map',
   savedView: 'map',
   mapLayout: 'auto',
@@ -459,10 +456,7 @@ export function moveTo(state: PanelState, ctx: Context, index: number): PanelSta
   // a new lane's map starts with its station cursor on the first station
   const station = row.id === state.cursorId ? state.station : 0;
   const fileCursor = row.id === state.cursorId ? state.fileCursor : 0;
-  // another lane's action bar starts at its first action
-  const prev = state.cursorId === null ? null : state.cursorId.split(ID_SEP)[0];
-  const actionOffset = prev === `L${rowLaneKey(row) ?? ''}` ? state.actionOffset : 0;
-  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', actionOffset, station};
+  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', station};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -972,7 +966,6 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       if (refs[0]) return answerPopup(state, lane, refs[0]);
       return [{...state, message: `${lane.lane} asks nothing`}, null];
     }
-    case 'actionStep': return [{...state, actionOffset: Math.max(0, state.actionOffset + intent.delta)}, null];
     case 'goTo':
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'select a lane first'}, null];
     case 'openPr': {
