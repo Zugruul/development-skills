@@ -453,7 +453,7 @@ test('[move to DONE]: the first press arms only that button, the second asks the
   assert.equal(e1, null);
   assert.deepEqual([armed.cardArmed?.act, armed.message], ['toDone', 'a second click on [confirm?] moves shipped to DONE; Esc cancels']);
   const line3 = (finCtx(armed).card.lines[2] ?? []).map((x) => x.text).join('');
-  assert.match(line3, /\[open PR #905\] \[confirm\?\] \[show\]/, 'only the move button reads [confirm?]');
+  assert.match(line3, /\[o open PR #905\] \[confirm\?\] \[show\]/, 'only the move button reads [confirm?]');
   const [, e2] = press(armed);
   assert.equal(e2?.type === 'doneLane' ? e2.lane.lane : '', 'shipped');
   const [esc] = finAct(armed, {type: 'back'});

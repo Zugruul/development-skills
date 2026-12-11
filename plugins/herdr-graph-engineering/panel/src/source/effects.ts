@@ -71,6 +71,7 @@ function mockLine(effect: Effect): string {
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
+      case 'doneLane': return `mock: asked ${effect.lane.owner} to mark ${effect.lane.lane} done`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
@@ -334,9 +335,18 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           }
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
           if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);
+          // the panel sends this only after its own confirm ([confirm?] or the confirm popup): the orchestrator asks no second time
           const {code, out} = await herdr(['agent', 'prompt', owner,
-            `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
+            `Close lane ${lane} (${root}): the user pressed close on it in the graph panel and confirmed it there. Do not ask again: run engine.sh close --lane ${lane} --repo ${root} --yes now (it releases what the lane created; a worktree with changes stops the close, then tell the user why).`]);
           return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; close ${lane} in its chat`);
+        }
+        case 'doneLane': {
+          // [move to DONE], confirmed in the panel: the lane's owner releases its agents (dispose.sh), the lane moves to DONE
+          const {lane, root, owner} = effect.lane;
+          if (!owner) return bad(`no orchestrator owns ${lane}; mark it done in its chat`);
+          const {code, out} = await herdr(['agent', 'prompt', owner,
+            `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`]);
+          return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; mark ${lane} done in its chat`);
         }
         case 'dismiss': {
           const {target} = effect;

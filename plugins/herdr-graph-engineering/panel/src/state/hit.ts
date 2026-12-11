@@ -83,7 +83,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const hit = intent.type === 'click' && !state.popup && card && intent.line >= card.top && intent.line < card.top + card.rows
       ? cardTargetAt(card.lines, intent.line - card.top, intent.col) : null;
     const keeps = intent.type === 'hover'
-      || (hit?.type === 'card' && hit.act === 'dismiss' && moveKey(hit.move) === state.cardArmed.move);
+      || (hit?.type === 'card' && hit.act === state.cardArmed.act && moveKey(hit.move) === state.cardArmed.move);
     if (!keeps) return update({...state, cardArmed: null, message: ''}, intent, c);
   }
   // A popup takes every intent first; a click acts on its buttons, and outside it closes help and alerts.

@@ -65,7 +65,7 @@ function buttonTone(b: CardButton, text: string): CardTone {
 /**
  * The buttons that fit in `avail` columns, each with the text it shows: option buttons never drop;
  * [open HTML], [show] and [x] drop first (from the right); then the PR buttons after the first go into
- * [+N more], from the right; then whole buttons drop from the right. A label never shortens.
+ * [+N more], from the right; then whole buttons drop from the right, the bold one last. A label never shortens.
  */
 export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
   let items = buttons.map((b) => ({b, text: b.text}));
@@ -89,6 +89,7 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
     return true;
   };
   while (len() > avail && intoMore());
+  while (len() > avail && dropLast((b) => !b.bold));
   while (len() > avail && dropLast(() => true));
   return items;
 }

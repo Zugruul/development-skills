@@ -94,7 +94,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const shownMove = moves[index];
   const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap),
     buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
-      armed: state.cardArmed?.move === moveKey(shownMove.ref)}) : []}, inp.columns - 2, cardH) : []};
+      armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : []}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
   const screen = standupScreen(su, inp.columns - 2, state.standupCursor, state.standupCollapsed, inp.snap.standupError);

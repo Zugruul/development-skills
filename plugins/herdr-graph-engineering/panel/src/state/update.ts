@@ -21,7 +21,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {KIND_NONE, kindLine, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type Move} from '../model/next-move.js';
+import {ARMING_ACTS, KIND_NONE, kindLine, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -121,8 +121,9 @@ export interface PanelState {
   readonly standupScroll: number;
   /** The fold ids of the collapsed standup blocks (Still going, a day) and repositories under a day (model/standup-summary.ts standupItems); kept in panel-ui.json. */
   readonly standupCollapsed: ReadonlySet<string>;
-  /** The next move card's armed [x] ([confirm?]): the move's key (model/next-move.ts moveKey) and its arm number. In memory only. */
-  readonly cardArmed: {readonly move: string; readonly seq: number} | null;
+  /** The next move card's armed button ([confirm?]): the move's key (model/next-move.ts moveKey), which button ([x],
+   * [move to DONE], [move to CLOSED]) and its arm number. In memory only. */
+  readonly cardArmed: {readonly move: string; readonly act: CardAct; readonly seq: number} | null;
 }
 
 export type Effect =
@@ -134,6 +135,8 @@ export type Effect =
   /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
+  /** [move to DONE] of a merged lane, confirmed in the panel: its owner runs dispose.sh --yes. */
+  | {readonly type: 'doneLane'; readonly lane: Lane}
   /** S on a MONITORING lane: monitor.sh stop (the user's STOP); on an INGESTION lane: ingest.sh stop. */
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
   /** s on an INGESTION row: ingest.sh start, the open proposal or the next buffered item, now. */
@@ -320,6 +323,7 @@ export function effectTarget(e: Effect): string {
     case 'openUrl': return `open:${e.url}`;
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
+    case 'doneLane': return `done:${laneKey(e.lane)}`;
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
     case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
     case 'dataToggle': return 'data-toggle';
@@ -701,7 +705,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // the card's armed [x]: its own second press and the mouse moving keep it; Esc only disarms; any other key or click disarms it and then acts
   if (state.cardArmed) {
     const keeps = intent.type === 'wheel'
-      || (intent.type === 'card' && intent.act === 'dismiss' && moveKey(intent.move) === state.cardArmed.move);
+      || (intent.type === 'card' && intent.act === state.cardArmed.act && moveKey(intent.move) === state.cardArmed.move);
     if (!keeps) {
       const off = {...state, cardArmed: null, message: ''};
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
@@ -961,6 +965,17 @@ export function focusMove(state: PanelState, ctx: Context, m: Move): PanelState 
   return moveTo({...state, flipped}, {...ctx, rows}, idx);
 }
 
+/** Whether the card's button `act` of the move with key `k` is armed. */
+function armedOn(state: PanelState, k: string, act: CardAct): boolean {
+  return state.cardArmed?.move === k && state.cardArmed.act === act;
+}
+
+/** The card's button `act` of the move with key `k` armed (a new arm number for its 5 s timer), with its footer line. */
+function arm(state: PanelState, k: string, act: CardAct, message: string): PanelState {
+  const seq = state.armSeq + 1;
+  return {...state, cardArmed: {move: k, act, seq}, armSeq: seq, message};
+}
+
 /** A button of the next move card: resolved against the card's move (ctx.moves), never against the cursor row. */
 function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx: Context): [PanelState, Effect | null] {
   const ms = ctx.moves ?? [];
@@ -987,11 +1002,18 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
     case 'dismiss': {
       const title = moveTitleRow(m);
       if (!title) return [{...state, message: 'nothing to dismiss here'}, null];
-      if (state.cardArmed?.move === k) return dismissOf({...state, cardArmed: null, message: ''}, title, ctx);
+      if (armedOn(state, k, 'dismiss')) return dismissOf({...state, cardArmed: null, message: ''}, title, ctx);
       if (title.dismiss.kind === 'none') return dismissOf(state, title, ctx);
-      const seq = state.armSeq + 1;
-      return [{...state, cardArmed: {move: k, seq}, armSeq: seq, message: 'a second click on [confirm?] dismisses it; Esc cancels'}, null];
+      return [arm(state, k, 'dismiss', 'a second click on [confirm?] dismisses it; Esc cancels'), null];
     }
+    case 'toDone':
+      if (m.kind !== 'merged' || !lane) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
+      if (armedOn(state, k, 'toDone')) return [{...state, cardArmed: null, message: ''}, {type: 'doneLane', lane}];
+      return [arm(state, k, 'toDone', `a second click on [confirm?] moves ${lane.lane} to DONE; Esc cancels`), null];
+    case 'toClosed':
+      if (m.kind !== 'done' || !lane) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
+      if (armedOn(state, k, 'toClosed')) return [{...state, cardArmed: null, message: ''}, {type: 'closeLane', lane}];
+      return [arm(state, k, 'toClosed', `a second click on [confirm?] moves ${lane.lane} to CLOSED; Esc cancels`), null];
     case 'openPr': {
       const url = intent.url !== undefined ? lane?.prs.find((p) => p.url === intent.url)?.url : movePrUrl(lane);
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
