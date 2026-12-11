@@ -35,6 +35,16 @@ test('alertsFor: file problems first, then needs the filter hides (lanes and orc
   assert.deepEqual(filtered, ['view missing (last good view kept): /x/view.json', '3 that need you hidden by the filter (Esc clears it)']);
 });
 
+test('alertsFor: NEEDS YOU folded hides nothing with no filter; under a filter it still counts what the card does not hold', () => {
+  const folded = {...OPT, needsOpen: false};
+  assert.deepEqual(alertsFor(FIXTURE, buildRows(FIXTURE, folded), ''), [], 'folded, no filter: the card holds every item');
+  const rows = buildRows(FIXTURE, {...folded, filter: 'checkout'});
+  assert.ok(rows.some((r) => r.kind === 'header' && r.needs === 'folded'), 'the section is folded');
+  assert.deepEqual(alertsFor(FIXTURE, rows, 'checkout'), ['2 that need you hidden by the filter (Esc clears it)'],
+    'the other NEEDS YOU lane and the orchestrator need: neither the card nor the list shows them');
+  assert.deepEqual(alertsFor(FIXTURE, buildRows(FIXTURE, {...OPT, filter: 'checkout'}), 'checkout'), ['2 that need you hidden by the filter (Esc clears it)'], 'the same count open');
+});
+
 test('alertLines folds more than three alerts into "+ n more problems"', () => {
   assert.deepEqual(alertLines(['a', 'b', 'c', 'd', 'e']), ['a', 'b', '+ 3 more problems']);
   assert.deepEqual(alertLines(['a']), ['a']);

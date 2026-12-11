@@ -3,20 +3,26 @@
 // their own footer lines, so no action message, filter text or popup can
 // cover them. Pure: the same snapshot and rows give the same alerts.
 
-import type {Row} from './row-model.js';
+import {laneMatches, type Row} from './row-model.js';
 import type {ViewSnapshot} from './types.js';
 
 /** At most this many alert lines; more fold into the last one. */
 export const MAX_ALERT_LINES = 3;
 
-export function alertsFor(snap: ViewSnapshot, rows: readonly Row[]): string[] {
+/** `filter` is the list filter: with NEEDS YOU folded, the rows hold no item, so the hidden ones are counted from it. */
+export function alertsFor(snap: ViewSnapshot, rows: readonly Row[], filter = ''): string[] {
   const alerts: string[] = [...(snap.problems ?? [])];
   if (snap.ghStale) alerts.push(snap.ghStale);
   const shownNeeds = new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.section === 'needs' ? [r.key] : [])));
   const hiddenLanes = snap.lanes.filter((l) => l.section === 'needs' && !shownNeeds.has(`${l.root}#${l.lane}`)).length;
   const shownOrch = new Set(rows.flatMap((r) => (r.kind === 'title' && r.dismiss.kind === 'orch' ? [r.id] : [])));
   const hiddenOrch = snap.needs.filter((n) => !shownOrch.has(`O${n.session}:${n.id}`)).length;
-  const hidden = hiddenLanes + hiddenOrch;
+  // NEEDS YOU folded under the next move card: the card holds the items that match the filter (model/next-move.ts
+  // moves); hidden are the NEEDS YOU lanes that do not match, and every orchestrator need while a filter is set
+  const folded = rows.some((r) => r.kind === 'header' && r.needs === 'folded');
+  const hidden = folded
+    ? snap.lanes.filter((l) => l.section === 'needs' && !laneMatches(l, filter)).length + (filter ? snap.needs.length : 0)
+    : hiddenLanes + hiddenOrch;
   if (hidden > 0) alerts.push(`${hidden} that need you hidden by the filter (Esc clears it)`);
   return alerts;
 }

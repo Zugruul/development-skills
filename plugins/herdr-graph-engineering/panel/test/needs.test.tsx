@@ -11,7 +11,10 @@ import {mouseIntents} from '../src/input/mouse.js';
 import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
 import {sessionNeeds} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {panelLayout, splitWidth} from '../src/model/layout.js';
 import {App} from '../src/ui/App.js';
 
@@ -69,7 +72,7 @@ test('old entries without a title still render, with a title from their text', (
 
 for (const columns of [40, 70, 130]) {
   test(`at ${columns} columns the title line ends with [x] at the right edge of the list`, () => {
-    const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
+    const app = render(<App initial={{needsOpen: true}} source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
     const all = strip(app.lastFrame()).split('\n');
     // the list under the next move card (its dashed rule): the card shows the first title too
     const lines = all.slice(all.findIndex((l) => /^ ╌+$/.test(l)) + 1);
@@ -187,7 +190,7 @@ test('Enter acts on the selected NEEDS YOU item', () => {
 
 test('mounted: down then Enter on the first NEEDS YOU item runs its action', async () => {
   const seen: Effect[] = [];
-  const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns: 70, rows: 40}} mouse={false} onEffect={(e) => seen.push(e)} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(TITLED)} effects={mockEffects} size={{columns: 70, rows: 40}} mouse={false} onEffect={(e) => seen.push(e)} />);
   app.stdin.write('\x1b[B');
   await tick();
   app.stdin.write('\r');
@@ -241,7 +244,7 @@ test('Enter unfolds the group: the report once, then one line per item with its 
 });
 
 test('mounted: an unfolded group draws [send] on each item line', async () => {
-  const app = render(<App source={new MockSource(GROUPED)} effects={mockEffects} size={{columns: 80, rows: 40}} mouse={false} initial={{flipped: new Set(['Ggraph:9'])}} />);
+  const app = render(<App source={new MockSource(GROUPED)} effects={mockEffects} size={{columns: 80, rows: 40}} mouse={false} initial={{needsOpen: true, flipped: new Set(['Ggraph:9'])}} />);
   await tick();
   const frame = strip(app.lastFrame());
   assert.equal((frame.match(/▶ \[send\]/g) ?? []).length, 3);

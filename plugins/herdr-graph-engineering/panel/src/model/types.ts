@@ -421,6 +421,12 @@ export interface RepoFacts {
   readonly keeps: readonly {readonly root: string; readonly value: string; readonly from: string}[];
 }
 
+/** Who moves a merged or done lane on (view.json finish, src/afk.sh finish_owner). */
+export interface LaneFinish {
+  readonly by: 'engine' | 'user';
+  readonly why: string;
+}
+
 export interface Lane {
   readonly lane: string;
   readonly repo: string;
@@ -445,6 +451,8 @@ export interface Lane {
   readonly asks?: readonly LiveAsk[];
   /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
   readonly base_section?: Section;
+  /** Who finishes a merged or done lane (view.json finish); missing in an older view (the lane is then the user's). */
+  readonly finish?: LaneFinish | null;
   /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */
   readonly addressedNote?: string;
   readonly closed: string | null;

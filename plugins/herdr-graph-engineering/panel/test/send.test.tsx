@@ -13,7 +13,10 @@ import {buildRows, type Row} from '../src/model/rows.js';
 import {itemButtons} from '../src/model/targets.js';
 import type {OrchestratorNeed, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
-import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {effectTarget, INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 import {Screen} from './vt.js';
@@ -61,7 +64,7 @@ test('marks: [send] shows … while its typePrompt runs, then ✓', async () => 
   assert.equal(effectTarget(TYPE as Parameters<typeof effectTarget>[0]), 'prompt:graph:4:0');
   let release: () => void = () => undefined;
   const app = render(<App source={new MockSource(SNAP)} effects={{run: () => new Promise((r) => { release = () => r(OK); })}} size={{columns: 80, rows: 30}} mouse={false}
-    initial={{cursorId: title(ctxFor(INITIAL).rows, 4)?.id ?? null}} />);
+    initial={{needsOpen: true, cursorId: title(ctxFor(INITIAL).rows, 4)?.id ?? null}} />);
   assert.match(strip(app.lastFrame()), /reload plugins \(1\.2\.3\)\s+\[send\] \[x\]/);
   app.stdin.write('s');
   await new Promise((r) => setTimeout(r, 5));
@@ -82,7 +85,7 @@ test('waiting: a queued prompt shows [waiting] with its reason; the next press c
   let report: (message: string, session?: string) => void = () => undefined;
   const answers = [{ok: false, message: WAIT}, {ok: true, message: CANCEL}, {ok: false, message: WAIT}];
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => answers.shift() ?? OK, listen: (r) => { report = r; return () => undefined; }}}
-    size={{columns: 140, rows: 30}} mouse={false} initial={{cursorId: send.id}} />);
+    size={{columns: 140, rows: 30}} mouse={false} initial={{needsOpen: true, cursorId: send.id}} />);
   app.stdin.write('s');
   await new Promise((r) => setTimeout(r, 10));
   assert.match(strip(app.lastFrame()), /\[waiting\] \[x\]/);
@@ -129,7 +132,7 @@ test('PTY 80 columns: the reload-plugins row shows [send], no [start], and no gh
     assert.doesNotMatch(row, /\[start/, 'no [start] on that row');
     assert.equal(list.filter((l) => /\[send/.test(l)).length, 1, `one [send] in the list:\n${lines.join('\n')}`);
     assert.equal(list.filter((l) => /▶ \/reload-plugins/.test(l)).length, 1, 'the prompt line shows once');
-    assert.equal(lines.filter((l) => /NEEDS YOU/.test(l)).length, 1, 'one NEEDS YOU header: no ghost frame');
+    assert.equal(list.filter((l) => /NEEDS YOU \(/.test(l)).length, 1, 'one NEEDS YOU header under the card: no ghost frame');
   } finally {
     child.stdin.write('\x03');
     await sleep(100);
