@@ -61,6 +61,15 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.130.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): NEEDS YOU on the next move card, [move to DONE]/[move to CLOSED], hide the engine's moves (#949) (`6002802f`)
+
+### v0.129.0 — 2026-12-11
+
+- feat(monitors-extended): monitor-networking Wi-Fi, adapters, per-hop path, and macOS and Windows reads (#950) (`03d4ee74`)
+- fix(herdr-graph-engineering): the engine section stops the detached tick and standup archive run of its 50-lane test (#951) (`bf527045`)
+
 ### v0.128.0 — 2026-12-11
 
 - feat(monitors-extended): monitor-networking preset - ping episodes, loss classes, DNS time per resolver (#943) (`09cd08c6`)
@@ -1351,6 +1360,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.13.0 — 2026-12-11
+
+- feat(monitors-extended): monitor-networking Wi-Fi, adapters, per-hop path, and macOS and Windows reads (#950) (`03d4ee74`)
 
 ### v0.12.0 — 2026-12-11
 
