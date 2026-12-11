@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.125.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): ping's exit 1 (no reply) is a value the probe tests, not a failed read (#942) (`08ae5fb8`)
+
 ### v0.125.1 — 2026-12-11
 
 - fix(herdr-graph-engineering): at an equal version the copy with the later commit wins, so the loop and the hooks run the same copy (#941) (`ea74f4ed`)
