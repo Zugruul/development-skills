@@ -9,16 +9,28 @@ clock() { printf '%s\n' "${HERDR_GRAPH_CLOCK:-$(date +%s)}"; }
 STOP_HOLD="${HERDR_GRAPH_STOP_HOLD:-30}" REARM="${HERDR_GRAPH_REARM:-60}"
 REMIND_1="${HERDR_GRAPH_REMIND_1:-300}" REMIND_2="${HERDR_GRAPH_REMIND_2:-900}"
 SWEEP="${HERDR_GRAPH_SWEEP:-300}" PUSH_GAP="${HERDR_GRAPH_PUSH_GAP:-60}"
-# how old a finished agent's screen read may be: 0 after an event (read now); the panel's tick raises it
-DRIFT_AGE=0
+# how old a finished agent's screen read may be on the event path (HERDR_GRAPH_DRIFT_AGE, 5 s): an
+# agent whose state (status, seq, run) changed is read at once all the same (drift.sh refresh); the
+# panel's tick raises it to 10
+DRIFT_AGE="${HERDR_GRAPH_DRIFT_AGE:-5}"
+case "$DRIFT_AGE" in '' | *[!0-9]*) DRIFT_AGE=5 ;; esac
 
 events_file() { printf '%s/%s.events.json\n' "$(session_dir)" "$1"; }
 
-sessions() { # every session that has a pane
-    local f
-    for f in "$(session_dir)"/*.yaml; do
-        [ -f "$f" ] || continue
-        [ -z "$(yq -r '.pane // ""' "$f" 2>/dev/null)" ] || basename "$f" .yaml
+sessions() { # every session that has a pane: one yq for every session file (one line each)
+    local f files=() panes=() p i=0
+    for f in "$(session_dir)"/*.yaml; do [ -f "$f" ] && files+=("$f"); done
+    [ ${#files[@]} -gt 0 ] || return 0
+    while IFS= read -r p; do panes+=("$p"); done < <(yq -N -r '.pane // "" | tostring | sub("\n"; " ")' ${files[@]+"${files[@]}"} 2>/dev/null)
+    # a file yq cannot read (or one of two documents) shifts the lines: each file by itself, as before
+    if [ ${#panes[@]} -ne ${#files[@]} ]; then
+        panes=()
+        for f in ${files[@]+"${files[@]}"}; do panes+=("$(yq -r '.pane // ""' "$f" 2>/dev/null)"); done
+    fi
+    while [ "$i" -lt ${#files[@]} ]; do
+        f="${files[$i]##*/}"
+        [ -z "${panes[$i]}" ] || printf '%s\n' "${f%.yaml}"
+        i=$((i + 1))
     done
 }
 
@@ -322,23 +334,13 @@ owned_view() { # orchestrator name [cached]
 }
 
 scan() { # session, full
-    local s="$1" full="$2" name view now before added roots
+    local s="$1" full="$2" name view now before added
     name="$(orchestrator_name "$s")"
-    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current.
-    # A full scan ticks the repositories of the orchestrator's lanes: view.json names them (a first
-    # scan, with no view.json yet, reads them through a tick)
-    if [ "$full" -eq 1 ] && [ -z "${HERDR_GRAPH_PANEL:-}" ]; then
-        view="$(owned_view "$name" cached)"
-        [ "$view" != "[]" ] || view="$(owned_view "$name")"
-        roots="$(jq -r '[.[].root] | unique | .[]' <<<"$view")"
-        if [ -n "$roots" ]; then
-            local args=()
-            while IFS= read -r r; do args+=(--repo "$r"); done <<<"$roots"
-            bash "$HERE/engine.sh" tick --no-gh ${args[@]+"${args[@]}"} >/dev/null 2>&1
-        fi
-    fi
-    # drift.sh reads the view through a tick, and once more after each file of its own it writes
-    # (live.json, busy.json): its last read is current, so the events read view.json as it is
+    # one tick per pass: drift.sh's tick covers every repository status.sh reads (lane_repos), the
+    # roots of the orchestrator's lanes too, so a full scan runs no tick of its own (the panel's
+    # background path runs none at all, HERDR_GRAPH_PANEL: the loop keeps view.json current)
+    # drift.sh reads the screens, runs the one tick and rewrites view.json after each file of its own
+    # it writes (live.json, busy.json): view.json is current, so the events read it as it is
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
     view="$(owned_view "$name" cached)"
     # a self-update report nobody read yet (self-update.sh report) is an event
@@ -863,17 +865,37 @@ gate_event() { # repo, lane, node, [kind: gate (default) or recorded], [result: 
 # ticked lane that the tick did not say again is dropped from open and sent, so its return is new.
 # No event for a record line (its finished-<result> event exists already), nor for a node that has
 # an open event of another kind: that one wakes the orchestrator already.
+# lane_owners REPO LANE...: {"lane": "its owner", ...} for every lane named ("" for one with no file),
+# from one yq for all the lane files (each by itself only when one is not a single document)
+lane_owners() {
+    local r="$1" l f o i=0 lanes=() files=() vals=() out=""
+    shift
+    for l in "$@"; do
+        f="$(lane_file "$r" "$l" 2>/dev/null)"
+        [ -f "$f" ] || { out="$out$l"$'\t\n'; continue; }
+        lanes+=("$l") files+=("$f")
+    done
+    if [ ${#files[@]} -gt 0 ]; then
+        while IFS= read -r o; do vals+=("$o"); done < <(yq -N -r '.owner // "" | tostring | sub("\n"; " ")' ${files[@]+"${files[@]}"} 2>/dev/null)
+        if [ ${#vals[@]} -ne ${#files[@]} ]; then
+            vals=()
+            for f in ${files[@]+"${files[@]}"}; do vals+=("$(yq -r '.owner // ""' "$f" 2>/dev/null)"); done
+        fi
+        while [ "$i" -lt ${#files[@]} ]; do out="$out${lanes[$i]}"$'\t'"${vals[$i]}"$'\n'; i=$((i + 1)); done
+    fi
+    # the order of the lanes named
+    printf '%s' "$out" | jq -Rcs --args 'split("\n") | map(select(length > 0) | split("\t") | {key: .[0], value: (.[1:] | join("\t"))}) | from_entries as $o
+        | reduce $ARGS.positional[] as $l ({}; .[$l] = ($o[$l] // ""))' "$@"
+}
+
 do_events() { # repo
-    local in items owners s l o entry root added
+    local in items owners s entry root added
     in="$(cat)"
     [ -n "$in" ] || return 0
     entry="$(repo_entry "$1")" && root="${entry#*$'\t'}"
     root="${root:-$1}"
-    owners="{}"
-    for l in $(printf '%s\n' "$in" | cut -f1 | sort -u); do
-        o="$(yq -r '.owner // ""' "$(lane_file "$1" "$l")" 2>/dev/null)"
-        owners="$(jq -c --arg l "$l" --arg o "$o" '.[$l] = $o' <<<"$owners")"
-    done
+    # shellcheck disable=SC2046  # one lane name a word, as the loop before read them
+    owners="$(lane_owners "$1" $(printf '%s\n' "$in" | cut -f1 | sort -u))"
     items="$(printf '%s\n' "$in" | jq -Rc --argjson ow "$owners" 'select(test("\t")) | split("\t")
         | {lane: .[0], action: (.[1:] | join(" "))}
         | . + {owner: ($ow[.lane] // ""), verb: ((.action | split(" "))[0] // "" | sub(":$"; "")),

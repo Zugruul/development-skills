@@ -548,8 +548,12 @@ register_repo() { # repo dir
 #   4. the current folder.
 # A path that is gone or is no repository is skipped; the registry keeps it, since a drive may
 # only be away for a while.
+# Each folder's answer from git (its repository, or none) is kept across processes in the map
+# <registry>.map (a tick, status.sh and drift.sh each list the repositories, many times a minute):
+# a folder asked within HERDR_GRAPH_REPO_MAP_MAX seconds (300) of the map's start asks git nothing,
+# a new folder asks git once. A kept repository whose git common dir is gone is asked again.
 lane_repos() {
-    local dirs dir entry common seen="" reg
+    local dirs dir entry common seen="" reg mf map="" t=0 now max new=0 keep="" line root
     dirs="$(
         if herdr_bin; then
             hx workspace list 2>/dev/null | jq -r '.result.workspaces[]?.worktree.repo_root // empty' 2>/dev/null
@@ -561,14 +565,41 @@ lane_repos() {
         else while IFS= read -r dir; do in_temp "$dir" || printf '%s\n' "$dir"; done <"$reg" 2>/dev/null; fi
         pwd
     )"
+    mf="$(repo_registry).map" max="${HERDR_GRAPH_REPO_MAP_MAX:-300}" now="$(date +%s)"
+    case "$max" in '' | *[!0-9]*) max=300 ;; esac
+    if [ -s "$mf" ]; then
+        { IFS= read -r t; map="$(cat)"; } <"$mf" 2>/dev/null
+        case "$t" in '' | *[!0-9]*) t=0 ;; esac
+        [ $((now - t)) -lt "$max" ] || { t=0 map=""; }
+    fi
+    map=$'\n'"$map"$'\n'
     # each folder once before asking git: many panes share one
     while IFS= read -r dir; do
-        entry="$(repo_entry "$dir")" || continue
-        common="${entry%%$'\t'*}"
+        [ -d "$dir" ] || continue
+        line=""
+        case "$map" in *$'\n'"$dir"$'\t'*) line="${map#*$'\n'"$dir"$'\t'}"; line="${line%%$'\n'*}" ;; esac
+        # "-" for a folder in no repository; a kept common dir that is gone is asked again
+        case "$line" in "" | /*) [ -z "$line" ] || [ -d "${line%%$'\t'*}" ] || line="" ;; esac
+        if [ -z "$line" ]; then
+            new=1
+            if entry="$(repo_entry "$dir")"; then line="$entry"; else line="-"$'\t'"-"; fi
+        fi
+        keep="$keep$dir"$'\t'"$line"$'\n'
+        common="${line%%$'\t'*}" root="${line#*$'\t'}"
+        [ "$common" != - ] || continue
         case "$seen" in *"|$common|"*) continue ;; esac
         seen="$seen|$common|"
-        printf '%s\n' "${entry#*$'\t'}"
+        printf '%s\n' "$root"
     done < <(printf '%s\n' "$dirs" | awk 'NF && !seen[$0]++')
+    # the map holds the folders read now; it keeps its start, so each answer is asked again in time.
+    # A test run (HERDR_GRAPH_TEST_RUN) writes no map outside the temp folder
+    [ "$new" -eq 1 ] || return 0
+    in_temp "$mf" || [ -z "${HERDR_GRAPH_TEST_RUN:-}" ] || return 0
+    [ "$t" -gt 0 ] || t="$now"
+    # a cache: it never makes the state folder
+    [ -d "${mf%/*}" ] && printf '%s\n%s' "$t" "$keep" >"$mf.$$" 2>/dev/null && mv -f "$mf.$$" "$mf" 2>/dev/null
+    rm -f "$mf.$$" 2>/dev/null
+    return 0
 }
 
 # Text that looks like a credential is never written to a session or lane file.
@@ -737,13 +768,15 @@ live_scripts() {
 }
 
 # lane_fields LANE-JSON: the scalar fields a tick step reads again and again (.lane, .state // "",
-# .owner // ""), in one jq, kept in LF_LANE, LF_STATE and LF_OWNER while the text is the same (call
-# it in the shell that reads them: a command substitution keeps nothing). The values are what
-# `jq -r` gives for each field alone.
-LF_TEXT="" LF_LANE="" LF_STATE="" LF_OWNER=""
+# .owner // "", .pattern // ""), in one jq, kept in LF_LANE, LF_STATE, LF_OWNER and LF_PATTERN while
+# the text is the same (call it in the shell that reads them: a command substitution keeps nothing).
+# The values are what `jq -r` gives for each field alone. LF_PAUSED: "null" for a lane not paused,
+# else "set".
+LF_TEXT="" LF_LANE="" LF_STATE="" LF_OWNER="" LF_PATTERN="" LF_PAUSED=""
 lane_fields() {
     [ "$1" != "$LF_TEXT" ] || [ -z "$1" ] || return 0
-    IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
+    IFS=$'\x1f' read -r LF_LANE LF_STATE LF_OWNER LF_PATTERN LF_PAUSED < <(jq -r '[(.lane | if type == "string" then . else tojson end), (.state // "" | if type == "string" then . else tojson end), (.owner // "" | if type == "string" then . else tojson end),
+        (.pattern // "" | if type == "string" then . else tojson end), (if .paused == null then "null" else "set" end)] | map(gsub("[\u001f\n]"; " ")) | join("\u001f")' <<<"$1" 2>/dev/null)
     LF_TEXT="$1"
 }
 
