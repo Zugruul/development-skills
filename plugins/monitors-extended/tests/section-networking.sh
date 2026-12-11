@@ -29,12 +29,18 @@ nm_tools() {
         case "$t" in
             ip) printf '#!/bin/sh\ncase "$*" in *-6*) f="${NM_IP6-%s}" ;; *) f="${NM_IP4-%s}" ;; esac\n[ -z "$f" ] || cat "$f"\n' "$NM_FIX/ip-route6.txt" "$NM_FIX/ip-route4.txt" >"$d/ip" ;;
             route) printf '#!/bin/sh\ncase "$*" in *inet6*) [ -z "${NM_ROUTE6-x}" ] || printf "    gateway: fe80::1%%%%en0\\n" ;; *) cat "${NM_ROUTE-%s}" ;; esac\n' "$NM_FIX/route-macos.txt" >"$d/route" ;;
-            powershell.exe) printf '#!/bin/sh\ncrlf() { awk '"'"'{printf "%%s\\r\\n", $0}'"'"' "$@"; }\ncase "$*" in *Get-NetAdapter*) crlf "${NM_PSAD-%s}" ;; *netsh*) crlf "${NM_NETSH-%s}" "${NM_NETSHN-%s}" ;; *::/0*) printf "%%s\\r\\n" "${NM_PS6-1}" ;; *0.0.0.0/0*) printf "%%s\\r\\n" "${NM_PS4-192.0.2.100}" ;; esac\n' "$NM_FIX/ps-adapters.txt" "$NM_FIX/netsh-interfaces.txt" "$NM_FIX/netsh-networks.txt" >"$d/powershell.exe" ;;
+            powershell.exe) printf '#!/bin/sh\ncrlf() { awk '"'"'{printf "%%s\\r\\n", $0}'"'"' "$@"; }\ncase "$*" in *Resolve-DnsName*) printf "%%s\\r\\n" "${NM_PSDNS-21}" ;; *Get-NetAdapter*) crlf "${NM_PSAD-%s}" ;; *netsh*) crlf "${NM_NETSH-%s}" "${NM_NETSHN-%s}" ;; *::/0*) printf "%%s\\r\\n" "${NM_PS6-1}" ;; *0.0.0.0/0*) printf "%%s\\r\\n" "${NM_PS4-192.0.2.100}" ;; esac\n' "$NM_FIX/ps-adapters.txt" "$NM_FIX/netsh-interfaces.txt" "$NM_FIX/netsh-networks.txt" >"$d/powershell.exe" ;;
             netsh.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_NETSH-%s}"\n' "$NM_FIX/netsh-interfaces.txt" >"$d/netsh.exe" ;;
             tracert.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_TRACERT-%s}"\n' "$NM_FIX/tracert.txt" >"$d/tracert.exe" ;;
             pathping.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "${NM_PATHPING-%s}"\n' "$NM_FIX/pathping.txt" >"$d/pathping.exe" ;;
             mtr) printf '#!/bin/sh\ncat "${NM_MTR-%s}"\n' "$NM_FIX/mtr.txt" >"$d/mtr" ;;
             tracepath) printf '#!/bin/sh\ncat "${NM_TRACEPATH-%s}"\n' "$NM_FIX/tracepath.txt" >"$d/tracepath" ;;
+            ping.exe) printf '#!/bin/sh\nawk '"'"'{printf "%%s\\r\\n", $0}'"'"' "$NM_PINGX"\nexit "${NM_PINGX_RC:-0}"\n' >"$d/ping.exe" ;;
+            ping6) printf '#!/bin/sh\ncat "$NM_PING"\nexit "${NM_PING_RC:-0}"\n' >"$d/ping6" ;;
+            system_profiler) printf '#!/bin/sh\ncat "${NM_SP-%s}"\n' "$NM_FIX/system-profiler-wifi.txt" >"$d/system_profiler" ;;
+            netstat) printf '#!/bin/sh\ncat "${NM_NETSTAT-%s}"\n' "$NM_FIX/netstat-ib-macos.txt" >"$d/netstat" ;;
+            netstat.exe) printf '#!/bin/sh\nprintf "Interface Statistics\\r\\n"\n' >"$d/netstat.exe" ;;
+            traceroute) printf '#!/bin/sh\ncat "${NM_TRACEROUTE-%s}"\n' "$NM_FIX/traceroute-macos.txt" >"$d/traceroute" ;;
             nmcli) printf '#!/bin/sh\ncat "${NM_NMCLI-%s}"\n' "$NM_FIX/nmcli-wifi.txt" >"$d/nmcli" ;;
             ping) printf '#!/bin/sh\ncat "$NM_PING"\nexit "${NM_PING_RC:-0}"\n' >"$d/ping" ;;
             resolvectl) printf '#!/bin/sh\ncat "${NM_RESOLVECTL-%s}"\nexit "${NM_RESOLVECTL_RC:-0}"\n' "$NM_FIX/resolvectl.txt" >"$d/resolvectl" ;;
@@ -47,7 +53,10 @@ NM_ALL="$NM_TMP/all"
 nm_tools "$NM_ALL" ip route powershell.exe ping resolvectl dig nmcli mtr tracepath
 # NM_WIN: the tools of NM_ALL and those of a Windows host (WSL interop, Git Bash)
 NM_WIN="$NM_TMP/win"
-nm_tools "$NM_WIN" ip route powershell.exe ping resolvectl dig netsh.exe tracert.exe pathping.exe
+nm_tools "$NM_WIN" ip route powershell.exe ping resolvectl dig netsh.exe tracert.exe pathping.exe ping.exe netstat.exe
+# NM_MAC: the tools of a Mac (no mtr: the per-hop read falls back to traceroute)
+NM_MAC="$NM_TMP/mac"
+nm_tools "$NM_MAC" route ping ping6 dig system_profiler netstat traceroute
 NM_NODIG="$NM_TMP/nodig"
 nm_tools "$NM_NODIG" ip resolvectl
 NM_IPONLY="$NM_TMP/iponly"
@@ -72,6 +81,7 @@ nm_feeders() { jq -c '[.feeders[].stream]' <<<"$1"; }
 # nm_run READ: the read (without cmd:) with the stub tools of NM_ALL first on PATH
 nm_run() { PATH="$NM_ALL:$PATH" bash -c "${1#cmd: }" 2>&1; }
 nm_runw() { PATH="$NM_WIN:$PATH" bash -c "${1#cmd: }" 2>&1; }
+nm_runm() { PATH="$NM_MAC:$PATH" bash -c "${1#cmd: }" 2>&1; }
 
 # --- test 1: the schema check, the list and the alias ---
 check "check: the plugin preset $NM passes the schema" "PRESET OK $NM" "$(nm "$NM_ALL" check "$PLUGIN/presets/$NM.yaml" 2>&1)"
@@ -87,14 +97,16 @@ for os in linux wsl macos windows; do
     all="$(jq -r '[.inputs.targets, .probes, .idea, (.feeders | tostring), (.streams | tostring)] | join("\n")' <<<"$j")"
     left="$(grep -oE '\{[a-z_]+\}' <<<"$all" | sort -u | tr '\n' ' ')"
     check_eq "render ($os): no placeholder is left" "" "$left"
-    check "render ($os): the target reads no network (no ping in the lane targets)" "cat '/proc/net/dev'" "$(jq -r '.inputs.targets' <<<"$j")"
+    case "$os" in macos) tg="netstat -i -n -b" ;; windows) tg="netstat.exe -e" ;; *) tg="cat '/proc/net/dev'" ;; esac
+    check "render ($os): the target reads the interface counters (no ping in the lane targets)" "$tg" "$(jq -r '.inputs.targets' <<<"$j")"
+    check_eq "render ($os): one target" "1" "$(jq -r '.inputs.targets' <<<"$j" | awk -F'; ' '{print NF}')"
     check_absent "render ($os): the target pings nothing" "ping" "$(jq -r '.inputs.targets' <<<"$j")"
     check "render ($os): until defaults to 24 h from the start" "time 2026-12-02T00:00:00Z" "$(jq -r '.inputs.until' <<<"$j")"
 done
 jl="$(nm "$NM_ALL" render "$NM" --os linux)"
 jw="$(nm "$NM_WIN" render "$NM" --os wsl)"
-jm="$(nm "$NM_ALL" render "$NM" --os macos)"
-jx="$(nm "$NM_ALL" render "$NM" --os windows)"
+jm="$(nm "$NM_MAC" render "$NM" --os macos)"
+jx="$(nm "$NM_WIN" render "$NM" --os windows)"
 for p in "linux:$jl" "wsl:$jw"; do
     os="${p%%:*}" j="${p#*:}"
     check_eq "render ($os): a feeder for the gateway, each internet target and each IPv6 target" '["ping-gw","ping-t1","ping-t2","ping-t3","ping6-t1","ping6-t2"]' "$(nm_fstreams "$j")"
@@ -118,11 +130,95 @@ check_eq "render (linux): the ping stream is the agent's (loss and RTT per targe
 check "render (linux): every ping read needs the user's approval once" "ping -n -c 5 -i 0.5 -W 2 192.0.2.1" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
 check "render (linux): the resolvectl read needs the user's approval once" "resolvectl query --cache=no github.com" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
 check "render (linux): the checks name the gateway" "192.0.2.1" "$(jq -r '.idea' <<<"$jl")"
+# --- step 5: macOS and Windows (Git Bash) ---
+check_eq "render (macos): a feeder for the gateway, each internet target and each IPv6 target" '["ping-gw","ping-t1","ping-t2","ping-t3","ping6-t1","ping6-t2"]' "$(nm_fstreams "$jm")"
+check_eq "render (windows): a feeder for the gateway, each internet target and each IPv6 target" '["ping-gw","ping-t1","ping-t2","ping-t3","ping6-t1","ping6-t2"]' "$(nm_fstreams "$jx")"
+check "render (macos): ping -W is in ms" "ping -n -c 5 -i 0.5 -W 2000 192.0.2.254" "$(nm_feeder "$jm" ping-gw | jq -r '.read')"
+check "render (macos): IPv6 with ping6" "ping6 -n -c 5 -i 0.5 2606:4700:4700::1111" "$(nm_feeder "$jm" ping6-t1 | jq -r '.read')"
+check "render (windows): ping.exe, -w in ms" "ping.exe -n 5 -w 2000 192.0.2.100" "$(nm_feeder "$jx" ping-gw | jq -r '.read')"
+check "render (windows): IPv6 with ping.exe -6" "ping.exe -6 -n 5 -w 2000 2606:4700:4700::1111" "$(nm_feeder "$jx" ping6-t1 | jq -r '.read')"
+check "render (windows): every ping.exe read needs the user's approval once" "ping.exe -n 5 -w 2000 1.1.1.1" "$(jq -r '.approvals | join("\n")' <<<"$jx")"
+check "render (macos): the target read needs the user's approval once" "netstat -i -n -b" "$(jq -r '.approvals | join("\n")' <<<"$jm")"
+check "render (windows): the target read needs the user's approval once" "netstat.exe -e" "$(jq -r '.approvals | join("\n")' <<<"$jx")"
+check_absent "render (linux): no macOS or Windows target approval" "netstat" "$(jq -r '.approvals | join("\n")' <<<"$jl")"
 for p in "macos:$jm" "windows:$jx"; do
     os="${p%%:*}" j="${p#*:}"
-    check_eq "render ($os): no Linux ping feeder" "[]" "$(nm_fstreams "$j")"
-    check "render ($os): the platform reads say n/a" "n/a: " "$(nm_read "$j" platform)"
+    check_eq "render ($os): no platform n/a probe" "" "$(nm_read "$j" platform)"
     check_absent "render ($os): no resolvectl read" "resolvectl" "$(nm_probes "$j")"
+    check_absent "render ($os): no Linux ping (-W 2 in s)" "-W 2 " "$(jq -r '.feeders | tostring' <<<"$j")"
+    check_absent "render ($os): no /proc or /sys read" "/proc/net/wireless" "$(jq -r '.probes, (.feeders | tostring)' <<<"$j")"
+done
+# ping parse: macOS
+rd="$(nm_feeder "$jm" ping-gw | jq -r '.read')"
+check_eq "ping parse (macos): 0% loss with RTT" "loss=0 min=1.620 avg=2.100 max=3.010" "$(NM_PING="$NM_FIX/ping-macos-0.txt" nm_runm "$rd")"
+check_eq "ping parse (macos): 20.0% loss is loss=20" "loss=20 min=17.600 avg=116.800 max=345.800" "$(NM_PING="$NM_FIX/ping-macos-20.txt" nm_runm "$rd")"
+check_eq "ping parse (macos): 100% loss (ping exits 2) is loss=100" "loss=100" "$(NM_PING="$NM_FIX/ping-macos-100.txt" NM_PING_RC=2 nm_runm "$rd")"
+check_eq "ping6 parse (macos): the same form" "loss=0 min=18.100 avg=19.200 max=21.000" "$(NM_PING="$NM_FIX/ping6-macos-0.txt" nm_runm "$(nm_feeder "$jm" ping6-t1 | jq -r '.read')")"
+check "checks: macOS ping exits 2 on no reply (the exit-2 rule counts it as loss)" "macOS ping exits 2 when no reply comes" "$(jq -r '.idea' <<<"$jm")"
+# ping parse: Windows ping.exe (reply lines with a time; Destination host unreachable is lost)
+rd="$(nm_feeder "$jx" ping-gw | jq -r '.read')"
+check_eq "ping parse (windows): 0% loss with RTT" "loss=0 min=17 avg=19.0 max=21" "$(NM_PINGX="$NM_FIX/ping-windows-0.txt" nm_runw "$rd")"
+check_eq "ping parse (windows): 20% loss, time<1ms counts as 1" "loss=20 min=1 avg=2.0 max=3" "$(NM_PINGX="$NM_FIX/ping-windows-20.txt" nm_runw "$rd")"
+check_eq "ping parse (windows): all lost (exit 1) is loss=100" "loss=100" "$(NM_PINGX="$NM_FIX/ping-windows-lost.txt" NM_PINGX_RC=1 nm_runw "$rd")"
+check_eq "ping parse (windows): Destination host unreachable counts as lost, not as Received" "loss=100" "$(NM_PINGX="$NM_FIX/ping-windows-unreachable.txt" nm_runw "$rd")"
+check_eq "ping parse (windows): another display language with replies" "loss=20 min=18 avg=20.0 max=22" "$(NM_PINGX="$NM_FIX/ping-windows-de.txt" nm_runw "$rd")"
+check_eq "ping parse (windows): another display language, all lost, gives n/a" "n/a: ping.exe output not understood (display language)" "$(NM_PINGX="$NM_FIX/ping-windows-de-lost.txt" NM_PINGX_RC=1 nm_runw "$rd")"
+check_eq "ping6 parse (windows): IPv6 replies have no TTL" "loss=0 min=18 avg=19.4 max=21" "$(NM_PINGX="$NM_FIX/ping6-windows-0.txt" nm_runw "$(nm_feeder "$jx" ping6-t1 | jq -r '.read')")"
+# gateway and DNS
+check "gateway (macos): route -n get default" "route -n get default" "$(nm_read "$jm" gateway)"
+check "gateway (macos) parse: the gateway and the interface" "gateway: 192.0.2.254" "$(nm_runm "$(nm_read "$jm" gateway)")"
+check "gateway (windows): Get-NetRoute" "Get-NetRoute -DestinationPrefix 0.0.0.0/0" "$(nm_read "$jx" gateway)"
+check "gateway (windows) parse" "192.0.2.100" "$(nm_runw "$(nm_read "$jx" gateway)")"
+check "gateway6 (windows): Get-NetRoute ::/0" "Get-NetRoute -DestinationPrefix ::/0" "$(nm_read "$jx" gateway6)"
+check "dns (macos): the system resolver with dig" "dig +tries=1 +time=2 github.com" "$(nm_read "$jm" dns-system)"
+check_eq "dns parse (macos): the query time in ms" "18" "$(nm_runm "$(nm_read "$jm" dns-system)")"
+check "dns (macos): a server with dig" "dig +tries=1 +time=2 @1.1.1.1 github.com" "$(nm_read "$jm" dns-1)"
+check "dns (windows): Resolve-DnsName to the server, no hosts file, no cache" "Resolve-DnsName -Name github.com -Server 1.1.1.1 -Type A -DnsOnly -NoHostsFile -QuickTimeout" "$(nm_read "$jx" dns-1)"
+check "dns (windows): the system resolver is the first DNS server of the host, asked directly" "Get-DnsClientServerAddress" "$(nm_read "$jx" dns-system)"
+check_eq "dns parse (windows): the query time in ms" "21" "$(nm_runw "$(nm_read "$jx" dns-1)")"
+check "dns (windows): the query time is tested against dns_ms" '"test":"< 500"' "$(nm_probes "$jx" | jq -c '.[] | select(.name == "dns-1")')"
+check_eq "dns (windows, windows_host=false): no PowerShell DNS read" "" "$(nm_read "$(nm "$NM_WIN" render "$NM" --os windows --set windows_host=false)" dns-1)"
+# Wi-Fi, neighbours and adapters
+check "wifi (macos): system_profiler" "system_profiler SPAirPortDataType" "$(nm_read "$jm" wifi)"
+check_eq "wifi parse (macos): the current network" "state=connected signal=-58 noise=-92 channel=36 band=5 width=80 tx=576 phy=802.11ax" "$(nm_runm "$(nm_read "$jm" wifi)")"
+check_eq "wifi parse (macos): Wi-Fi off" "state=off" "$(NM_SP="$NM_FIX/system-profiler-wifi-off.txt" nm_runm "$(nm_read "$jm" wifi)")"
+check_eq "neighbours parse (macos): the same form, the strongest in dBm" "channel=36 same=1 overlap=1 others=3 strongest=-49 dBm channel 36" "$(nm_runm "$(nm_read "$jm" wifi-neighbours)")"
+check "neighbours (macos): every 30 min (system_profiler is slow)" '"every":1800' "$(nm_probes "$jm" | jq -c '.[] | select(.name == "wifi-neighbours")')"
+check_eq "wifi (macos): no feeder (the agent pushes the wifi stream)" "agent" "$(jq -r '.streams[] | select(.id == "wifi") | .mode' <<<"$jm")"
+check "wifi (windows): the netsh feeder" "netsh.exe wlan show interfaces" "$(nm_feeder "$jx" wifi | jq -r '.read')"
+check "wifi (windows): the netsh probe" "netsh.exe wlan show interfaces" "$(nm_read "$jx" wifi)"
+check "adapters (windows): Get-NetAdapter" "Get-NetAdapter" "$(nm_read "$jx" win-adapters)"
+check_eq "adapters parse (macos): the error counters of the link row, lo0 left out" "en0 ierrs=3 oerrs=0
+utun0 ierrs=0 oerrs=0" "$(nm_runm "$(nm_read "$jm" adapters)")"
+# path: the ISP hop, the per-hop read and MTU
+check "isp-hop (macos): traceroute, 4 hops, one query" "traceroute -n -m 4 -q 1 -w 1 8.8.8.8" "$(nm_read "$jm" isp-hop)"
+check_eq "traceroute parse (macos): the ISP hop" "isp_hop=100.64.0.1 hop=3" "$(nm_runm "$(nm_read "$jm" isp-hop)")"
+check "isp-hop (windows): tracert.exe" "tracert.exe -d -h 4" "$(nm_read "$jx" isp-hop)"
+check "path (macos, no mtr): traceroute, 3 queries a hop" "traceroute -n -m 12 -q 3 -w 1 1.1.1.1" "$(nm_ondemand "$jm" path-1)"
+check_eq "path (macos, no mtr): one read a target" '["path-1","path-2","path-3"]' "$(jq -c '[.on_demand[].name]' <<<"$jm")"
+check_eq "traceroute path parse (macos): the loss per hop from the * answers" "loss from hop 3 203.0.113.5 33% to the end (last hop 33%)
+hop=1 loss=0 addr=192.168.50.1
+hop=2 loss=0 addr=100.64.0.1
+hop=3 loss=33 addr=203.0.113.5
+hop=4 loss=33 addr=8.8.8.8" "$(NM_TRACEROUTE="$NM_FIX/traceroute-macos-path.txt" nm_runm "$(nm_ondemand "$jm" path-1)")"
+check "path (macos, mtr installed): mtr" "mtr -r -w -n -c 10 -i 1 1.1.1.1" "$(nm_ondemand "$(nm "$NM_ALL" render "$NM" --os macos)" path-1)"
+check "path (windows): pathping.exe" "pathping.exe -n -h 12" "$(nm_ondemand "$jx" path-1)"
+jxm="$(nm "$NM_WIN" render "$NM" --os windows --set mtu_check=true)"
+check "mtu (windows): ping.exe -f -l 1472" "ping.exe -f -l 1472 -n 2 -w 2000 1.1.1.1" "$(nm_read "$jxm" mtu)"
+check_eq "mtu parse (windows): fragmentation needed is fail" "fail: 1500-byte packets do not pass with DF set (fragmentation needed: an MTU under 1500 on the path)" "$(NM_PINGX="$NM_FIX/ping-windows-mtu.txt" NM_PINGX_RC=1 nm_runw "$(nm_read "$jxm" mtu)")"
+check_eq "mtu parse (windows): replies are ok" "ok: 1500-byte packets pass" "$(NM_PINGX="$NM_FIX/ping-windows-0.txt" nm_runw "$(nm_read "$jxm" mtu)")"
+jmm="$(nm "$NM_MAC" render "$NM" --os macos --set mtu_check=true)"
+check "mtu (macos): ping -D" "ping -D -s 1472 -c 2 -W 2000 1.1.1.1" "$(nm_read "$jmm" mtu)"
+check_eq "mtu parse (macos): replies are ok" "ok: 1500-byte packets pass" "$(NM_PING="$NM_FIX/ping-macos-0.txt" nm_runm "$(nm_read "$jmm" mtu)")"
+check_eq "mtu: one mtu probe a platform" '["mtu"]' "$(nm_names "$jmm" | jq -c '[.[] | select(. == "mtu")]')"
+check_eq "mtu: one mtu probe on wsl (the Linux read)" '["mtu"]' "$(nm_names "$(nm "$NM_WIN" render "$NM" --os wsl --set mtu_check=true)" | jq -c '[.[] | select(. == "mtu")]')"
+# budget on macOS and Windows: the same packet rate
+for p in "macos:$jm" "windows:$jx"; do
+    os="${p%%:*}" j="${p#*:}"
+    reads="$(jq -r '[.feeders[].read, (.probes | tostring)] | join("\n")' <<<"$j")"
+    for w in ' -f ' speedtest iperf curl wget ' -s 1472' ' -l '; do
+        check_absent "budget ($os): no read holds $w" "$w" "$reads"
+    done
 done
 # requires: fallbacks
 jn="$(nm "$NM_NODIG" render "$NM" --os linux)"
