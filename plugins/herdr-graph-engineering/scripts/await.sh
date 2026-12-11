@@ -93,8 +93,12 @@ while :; do
     fi
     now="$(date +%s)"
     [ $((now - start)) -lt "$max" ] || exit 0
-    # a look that found another scan running left a rescan request: look again at the next tick
-    if [ -e "$rescan" ] || [ $((now - checked)) -ge 60 ]; then
+    # a look that found another scan running left a rescan request: look again at the next tick. While
+    # a live scan holds the lock, its holder scans again for that request itself (reconcile): this
+    # waiter does not look, or the two would keep each other scanning while events arrive
+    if [ -d "$scanlock" ] && ! lock_reap "$scanlock" 600; then
+        :
+    elif [ -e "$rescan" ] || [ $((now - checked)) -ge 60 ]; then
         # reminder times and a "stopped" that now has held need no lane read, but a fresh look is cheap once a minute
         reconcile "$session" 0 >/dev/null 2>&1
         checked="$now"

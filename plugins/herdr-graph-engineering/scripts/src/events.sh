@@ -9,8 +9,11 @@ clock() { printf '%s\n' "${HERDR_GRAPH_CLOCK:-$(date +%s)}"; }
 STOP_HOLD="${HERDR_GRAPH_STOP_HOLD:-30}" REARM="${HERDR_GRAPH_REARM:-60}"
 REMIND_1="${HERDR_GRAPH_REMIND_1:-300}" REMIND_2="${HERDR_GRAPH_REMIND_2:-900}"
 SWEEP="${HERDR_GRAPH_SWEEP:-300}" PUSH_GAP="${HERDR_GRAPH_PUSH_GAP:-60}"
-# how old a finished agent's screen read may be: 0 after an event (read now); the panel's tick raises it
-DRIFT_AGE=0
+# how old a finished agent's screen read may be on the event path (HERDR_GRAPH_DRIFT_AGE, 5 s): an
+# agent whose state (status, seq, run) changed is read at once all the same (drift.sh refresh); the
+# panel's tick raises it to 10
+DRIFT_AGE="${HERDR_GRAPH_DRIFT_AGE:-5}"
+case "$DRIFT_AGE" in '' | *[!0-9]*) DRIFT_AGE=5 ;; esac
 
 events_file() { printf '%s/%s.events.json\n' "$(session_dir)" "$1"; }
 
@@ -322,23 +325,13 @@ owned_view() { # orchestrator name [cached]
 }
 
 scan() { # session, full
-    local s="$1" full="$2" name view now before added roots
+    local s="$1" full="$2" name view now before added
     name="$(orchestrator_name "$s")"
-    # the panel's background path runs no tick (HERDR_GRAPH_PANEL): the loop keeps view.json current.
-    # A full scan ticks the repositories of the orchestrator's lanes: view.json names them (a first
-    # scan, with no view.json yet, reads them through a tick)
-    if [ "$full" -eq 1 ] && [ -z "${HERDR_GRAPH_PANEL:-}" ]; then
-        view="$(owned_view "$name" cached)"
-        [ "$view" != "[]" ] || view="$(owned_view "$name")"
-        roots="$(jq -r '[.[].root] | unique | .[]' <<<"$view")"
-        if [ -n "$roots" ]; then
-            local args=()
-            while IFS= read -r r; do args+=(--repo "$r"); done <<<"$roots"
-            bash "$HERE/engine.sh" tick --no-gh ${args[@]+"${args[@]}"} >/dev/null 2>&1
-        fi
-    fi
-    # drift.sh reads the view through a tick, and once more after each file of its own it writes
-    # (live.json, busy.json): its last read is current, so the events read view.json as it is
+    # one tick per pass: drift.sh's tick covers every repository status.sh reads (lane_repos), the
+    # roots of the orchestrator's lanes too, so a full scan runs no tick of its own (the panel's
+    # background path runs none at all, HERDR_GRAPH_PANEL: the loop keeps view.json current)
+    # drift.sh reads the screens, runs the one tick and rewrites view.json after each file of its own
+    # it writes (live.json, busy.json): view.json is current, so the events read it as it is
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
     view="$(owned_view "$name" cached)"
     # a self-update report nobody read yet (self-update.sh report) is an event

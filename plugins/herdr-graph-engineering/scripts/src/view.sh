@@ -451,7 +451,7 @@ view_build() {
     fi
     agents="[]" have_agents=0
     if herdr_bin; then
-        a="$(hx agent list 2>/dev/null)" &&
+        a="$(agent_list_memo 2>/dev/null)" &&
             agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
             have_agents=1 || agents="[]"
     fi

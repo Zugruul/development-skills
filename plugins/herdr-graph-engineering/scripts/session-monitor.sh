@@ -28,7 +28,9 @@
 #       a data mark (lane.sh mark, references/data-rules.md) is never in it; health counts those lanes.
 #   session-monitor.sh health [--repo DIR]    read-only host health: engine loop count (exactly 1),
 #       the tick lock's age (warning past HERDR_GRAPH_SM_LOCK_MAX s, 600), the load, the memory of
-#       the engine's processes, main's last CI run (gh run list; unknown without gh). First line:
+#       the engine's processes, the process spawn rate over HERDR_GRAPH_SM_SPAWN_WINDOW s (2; from
+#       /proc/stat, warning past HERDR_GRAPH_SM_SPAWN_MAX a second, 300; unknown without it), main's
+#       last CI run (gh run list; unknown without gh). First line:
 #       HEALTH ok or HEALTH WARN. Writes nothing, takes no lock, runs no tick.
 # Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 set -uo pipefail
@@ -227,6 +229,26 @@ health)
     else ld="$(uptime 2>/dev/null | sed 's/.*load averages*: *//; s/,//g')"; fi
     cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo '?')"
     add "load: ${ld:-unknown} (1, 5, 15 min), $cpus CPUs"
+    # the process spawn rate: the processes started over a short window, from the kernel's counter
+    # (/proc/stat processes; Linux and WSL; unknown elsewhere). Many short processes a second (an
+    # event path that scans in a loop) load a host without any process count growing
+    ps1="$(awk '$1 == "processes" { print $2 }' "${HERDR_GRAPH_SM_PROC_STAT:-/proc/stat}" 2>/dev/null)"
+    sw="${HERDR_GRAPH_SM_SPAWN_WINDOW:-2}" smax="${HERDR_GRAPH_SM_SPAWN_MAX:-300}"
+    case "$sw" in '' | *[!0-9]* | 0) sw=2 ;; esac
+    case "$smax" in '' | *[!0-9]*) smax=300 ;; esac
+    case "$ps1" in
+        '' | *[!0-9]*) add "spawn rate: unknown (no process counter)" ;;
+        *)
+            sleep "$sw"
+            ps2="$(awk '$1 == "processes" { print $2 }' "${HERDR_GRAPH_SM_PROC_STAT:-/proc/stat}" 2>/dev/null)"
+            case "$ps2" in
+                '' | *[!0-9]*) add "spawn rate: unknown (no process counter)" ;;
+                *)
+                    rate=$(((ps2 - ps1) / sw))
+                    if [ "$rate" -gt "$smax" ]; then warn=1; add "spawn rate: $rate/s (WARN: over $smax/s)"
+                    else add "spawn rate: $rate/s (ok)"; fi ;;
+            esac ;;
+    esac
     # the data rules, phase 5: a marked lane (lane.sh mark) is never watched; only their count shows here
     np="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] && read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.data.tags // []) | length) > 0 and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null; done | grep -c .)"
     [ "$np" -eq 0 ] || add "protected lanes not watched: $np"

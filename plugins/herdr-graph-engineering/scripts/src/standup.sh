@@ -739,17 +739,31 @@ standup_folder_project() {
 # title of it has a scope, _project (standup_folder_project of its branch); the lane unchanged when git
 # tells nothing. Give the lane as a here-string (standup_lane_extra <<<"$j"), not through a pipe, so it
 # runs in the reading shell and the repository name is kept from one lane to the next
-STANDUP_LANE_JSON=""
+# With STANDUP_GIT_ID set (the lane file's id, "WHERE STAMP PATH") the git facts are kept per lane file:
+# a line "ID<TAB>SC<TAB>REPO NAME<TAB>PROJECT" in STANDUP_GIT_HAVE is used instead of git, and a new one
+# is appended to the file STANDUP_GIT_NEW. They change only with the file (its stamp) and whether a PR
+# title has a scope (SC), never with the jq program: a new STANDUP_JQ builds every part again, git-free
+STANDUP_LANE_JSON="" STANDUP_GIT_ID="" STANDUP_GIT_HAVE="" STANDUP_GIT_NEW=""
 standup_lane_extra() {
-    local j info r b base sc p=""
+    local j info r b base sc p="" name="" k line
     j="$(cat)"
     info="$(printf '%s\n' "$j" | jq -r "$STANDUP_JQ"' [(.repo // ""), (.branch // ""), (.facts.pr.baseRefName // "main"),
         (if ([su_own_prs[] | .title | su_scope] + [(.facts.pr.title // null) | su_scope] | map(select(. != null)) | length) > 0 then "1" else "0" end)] | @tsv' 2>/dev/null)" ||
         { STANDUP_LANE_JSON="$(printf '%s\n' "$j" | jq -c '.' 2>/dev/null)"; return 0; }
     IFS=$'\t' read -r r b base sc <<<"$info"
-    standup_repo_name "$r"
-    if [ "$sc" = 0 ] && [ -n "$b" ] && [ -n "$STANDUP_REPO_NAME" ]; then p="$(standup_folder_project "$r" "$b" "$base")"; fi
-    STANDUP_LANE_JSON="$(printf '%s\n' "$j" | jq -c --arg r "$STANDUP_REPO_NAME" --arg p "$p" '. + (if $r != "" then {_repo: $r} else {} end) + (if $p != "" then {_project: $p} else {} end)')"
+    k="$STANDUP_GIT_ID"$'\t'"$sc"$'\t' line=""
+    if [ -n "$STANDUP_GIT_ID" ]; then
+        case $'\n'"$STANDUP_GIT_HAVE" in *$'\n'"$k"*) line="$(printf '%s\n' "$STANDUP_GIT_HAVE" | grep -F -m 1 -- "$k")" ;; esac
+    fi
+    if [ -n "$line" ]; then
+        line="${line#"$k"}" name="${line%%$'\t'*}" p="${line#*$'\t'}"
+    else
+        standup_repo_name "$r"
+        name="$STANDUP_REPO_NAME"
+        if [ "$sc" = 0 ] && [ -n "$b" ] && [ -n "$name" ]; then p="$(standup_folder_project "$r" "$b" "$base")"; fi
+        [ -z "$STANDUP_GIT_ID" ] || [ -z "$STANDUP_GIT_NEW" ] || printf '%s%s\t%s\n' "$k" "$name" "$p" >>"$STANDUP_GIT_NEW" 2>/dev/null
+    fi
+    STANDUP_LANE_JSON="$(printf '%s\n' "$j" | jq -c --arg r "$name" --arg p "$p" '. + (if $r != "" then {_repo: $r} else {} end) + (if $p != "" then {_project: $p} else {} end)')"
 }
 
 # standup_summary_files DIR: the lane files the standup summary reads, one per line with its folder:
@@ -816,14 +830,27 @@ standup_summary() {
     if [ -n "$c" ] && [ -f "$c" ] && [ "$(head -n 1 "$c" 2>/dev/null)" = "$ver" ]; then have="$(tail -n +2 "$c")"; fi
     # the parts of unchanged files, then the files to read
     keep="$(awk -F '\t' 'NR == FNR { if (NF > 1) c[$1] = $0; next } ($0 in c) { print c[$0] }' <(printf '%s\n' "$have") <(printf '%s\n' "$ids"))"
+    # the git facts of each lane file (standup_lane_extra), kept beside the cache: <cache>.git
+    local gnew=""
+    if [ -n "$c" ]; then
+        STANDUP_GIT_HAVE="$(cat "$c.git" 2>/dev/null)"
+        gnew="$(mktemp "$c.git.XXXXXX" 2>/dev/null)" || gnew=""
+    fi
     built="$(awk -F '\t' 'NR == FNR { if (NF > 1) c[$1] = 1; next } $0 != "" && !($0 in c)' <(printf '%s\n' "$have") <(printf '%s\n' "$ids") |
         while IFS= read -r id; do
             rest="${id#* }"; f="${rest#* }"
             j="$(read_json "$f" 2>/dev/null)" || continue
             # through a pipe, not an argument: a lane file can pass the size limit of one argument
-            case "$j" in ("{"*) standup_lane_extra <<<"$j" && [ -n "$STANDUP_LANE_JSON" ] && printf '%s\t%s\n' "$id" "$STANDUP_LANE_JSON" ;; esac
+            case "$j" in ("{"*) STANDUP_GIT_ID="${gnew:+$id}" STANDUP_GIT_NEW="$gnew" standup_lane_extra <<<"$j" && [ -n "$STANDUP_LANE_JSON" ] && printf '%s\t%s\n' "$id" "$STANDUP_LANE_JSON" ;; esac
         done | jq -rR "$STANDUP_JQ"' capture("^(?<id>(?<w>[a-z]+) [^\t]*)\t(?<j>.*)$") | (.j | fromjson) as $j
             | select($j | type == "object") | "\(.id)\t\($j + {_where: .w} | su_sum_part | tojson)"')"
+    # the kept facts of the lane files read now, then the new ones
+    if [ -n "$gnew" ]; then
+        { awk -F '\t' 'NR == FNR { if ($0 != "") i[$0] = 1; next } ($1 in i)' <(printf '%s\n' "$ids") <(printf '%s\n' "$STANDUP_GIT_HAVE"); cat "$gnew"; } >"$gnew.all" 2>/dev/null &&
+            mv -f "$gnew.all" "$c.git" 2>/dev/null
+        rm -f "$gnew" "$gnew.all"
+    fi
+    STANDUP_GIT_HAVE=""
     if [ -n "$c" ]; then
         tmp="$(mktemp "$c.XXXXXX")" || tmp=""
         if [ -n "$tmp" ]; then

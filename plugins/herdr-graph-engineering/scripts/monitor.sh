@@ -254,7 +254,7 @@ checks_line() { # PR json -> "name: result, ..."
 AGENTS="[]"
 agents_load() {
     herdr_bin || return 0
-    AGENTS="$(hx agent list 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
+    AGENTS="$(agent_list_memo 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
     [ -n "$AGENTS" ] || AGENTS="[]"
 }
 
