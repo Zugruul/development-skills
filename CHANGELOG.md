@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.124.2 — 2026-12-10
+
+- fix(herdr-graph-engineering): a lane step with too little tick budget left defers its agent start to the next tick (#935) (`45b44ac5`)
+
 ### v0.124.1 — 2026-12-10
 
 - fix(herdr-graph-engineering): a git fetch or worktree add the scripts run stops with every child at its time limit and starts no auto maintenance (#934) (`4e7864de`)
