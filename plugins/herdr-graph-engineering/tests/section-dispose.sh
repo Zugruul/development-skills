@@ -57,6 +57,18 @@ check "logged for the user" "agent-dispose b" "$(x decide list --session graph)"
 x lane node --repo "$X_REPO" --lane b --node impl --status running >/dev/null
 check "work again takes the disposal back" "null" "$(xl b .disposed)"
 
+echo "== dispose: a paused merged lane holds before auto-done (finish_owner: user paused) =="
+xlane ph 18
+x session autodone on --repo "$X_REPO" --lane ph >/dev/null
+x engine pause --repo "$X_REPO" --lane ph --text "hold it" >/dev/null
+out="$(HERDR_GRAPH_CLOSE_ON_MERGE=off x engine tick --repo "$X_REPO" --lane ph 2>&1)"
+check_absent "paused: the tick disposes of nothing" "DISPOSED ph (" "$out"
+check "paused: still merged" "merged" "$(xl ph .state)"
+check "paused: its agent is kept" "none" "$(xl ph '.disposed.by // "none"')"
+check "paused: the tick says it holds" "WAIT ph paused" "$out"
+x engine resume --repo "$X_REPO" --lane ph >/dev/null
+check "resumed: auto-done releases the agent" "DISPOSED ph (claude-ph; auto)" "$(HERDR_GRAPH_CLOSE_ON_MERGE=off x engine tick --repo "$X_REPO" --lane ph 2>&1)"
+
 echo "== dispose: an agent whose pane is closed already is released, and the lane moves to DONE ==" 
 # herdr still lists the agent in its recorded pane, but the pane is gone: its close fails with pane_not_found
 xlane pg 17
