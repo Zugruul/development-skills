@@ -64,6 +64,16 @@ export function eighthsBar(cells: number, full = '█'): string {
   return full.repeat(whole) + (part > 0 ? EIGHTHS[part - 1] ?? '' : '');
 }
 
+/** The lane row's Look part: ` · ⠋` while a node runs (motion spinner), ` ◑ 4/8` (nodes done of all, eighths+pie); '' for neither. */
+export function laneLook(lane: {readonly nodes: readonly {readonly status: string}[]}): string {
+  const spin = spinnerCell();
+  const running = spin !== null && lane.nodes.some((n) => n.status === 'running' || n.status === 'starting');
+  const done = lane.nodes.filter((n) => n.status === 'done').length;
+  const pie = current.look.bars === 'eighths+pie' && lane.nodes.length > 0 ? `${pieGlyph(done / lane.nodes.length)} ${done}/${lane.nodes.length}` : '';
+  const parts = [running ? spin : '', pie].filter(Boolean);
+  return parts.length ? ` · ${parts.join(' ')}` : '';
+}
+
 // ---- the Look popup (V): one row per kind, ‹ style › and a sample drawn in that style ----
 
 /** A short sample of a kind drawn in a style (the popup row's preview). */

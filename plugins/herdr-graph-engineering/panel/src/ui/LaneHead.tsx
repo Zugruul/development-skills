@@ -3,6 +3,7 @@ import {memo} from 'react';
 import type {Lane} from '../model/types.js';
 import {failingTag} from '../model/derive.js';
 import {laneBadges} from '../model/targets.js';
+import {laneLook} from '../model/look-cells.js';
 import {StartButton} from './StartButton.js';
 import {NO_COLOR, sectionColor, theme} from './theme.js';
 
@@ -26,7 +27,11 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
   const base = `${folded ? '▸' : '▾'} ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}`;
   const tag = failingTag(lane, width - base.length - note.length - tail - 4);
   const failing = tag ? ` · ${tag}` : '';
-  const left = `${base}${failing}${note}`;
+  // the Look on the lane row: the spinner while a node runs, the nodes done of all with eighths+pie;
+  // dropped whole when the row would not fit, never cutting the name, the badges, the age or the PR
+  const look = laneLook(lane);
+  const extra = look && `${base}${failing}${note}`.length + look.length + tail <= width ? look : '';
+  const left = `${base}${failing}${note}${extra}`;
   const pad = Math.max(1, width - left.length - tail);
   // One line at any width: the name side is cut, the badges keep their place on the right.
   return (
@@ -40,6 +45,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
           {failing ? <Text color={theme.grey}> · </Text> : null}
           {tag ? <Text color={theme.red} dimColor>{tag}</Text> : null}
           {note ? <Text color={theme.dim}>{note}</Text> : null}
+          {extra ? <Text color={theme.amber}>{extra}</Text> : null}
           <Text>{' '.repeat(pad)}</Text>
         </Text>
       </Box>

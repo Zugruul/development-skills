@@ -62,7 +62,7 @@ test('look diagrams boxes: the wide flow map draws stations as boxes by state, �
   assert.match(t, /┏━+┓/, 'the now station: heavy');
   assert.match(t, /┌╌+┐/, 'a station ahead: dashed');
   assert.match(t, /─▶/, 'arrowheads join the boxes');
-  assert.match(t, /✓ plan/, 'the state as a mark, not only as colour');
+  assert.match(t, /✓ impl/, 'the state as a mark, not only as colour');
   assert.match(t, /▶ tests/, 'the now mark');
   assert.match(t, /╰─ retry ×1 ◀─*╯/, 'the retry loop as a labelled edge');
   assert.match(t, /NOW /, 'NOW, NEXT and the rest stay');
