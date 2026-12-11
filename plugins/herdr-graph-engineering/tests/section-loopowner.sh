@@ -306,9 +306,13 @@ lohook() { # copy: mark the copy's folder right after its handover (copy_handove
         awk '{ print } /^copy_handover / { print "[ -z \"${LO_MARK:-}\" ] || { printf \"%s\\n\" \"$HERE\" >>\"$LO_MARK\"; exit 0; }" }' "$PLUGIN/scripts/$s.sh" >"$1/scripts/$s.sh"
     done
 }
+git -C "$LO_REPO" worktree add -q -b lane2 "$LO_TMP/wt2" 2>/dev/null
+W2="$LO_TMP/wt2/herdr-graph-engineering"
+locopy "$W2" 0.9.0
 lohook "$IN"
 lohook "$P"
-lohook "$W"
+lohook "$W2"
+lomark "$W2"
 S11="$LO_TMP/st11"
 mkdir -p "$S11/herdr-graph/panes" "$S11/herdr-graph/sessions"
 : >"$S11/herdr-graph/panes/w1_p1.lane"
@@ -341,14 +345,18 @@ check_eq "no installed copy known: every entry runs the checkout copy" "$(lowant
 printf '%s\n' "$IN/scripts" "$P/scripts" >"$S11/herdr-graph/copies"
 check_eq "an installed copy known: every entry of the primary checkout runs the installed copy" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$P/scripts")"
 check "and the copy that ran the hook is recorded for the health check" "$IN/scripts" "$(cat "$S11/herdr-graph/hook.code" 2>/dev/null)"
-check_eq "every entry of a linked worktree runs the installed copy" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$W/scripts")"
+check_eq "every entry of a linked worktree runs the installed copy" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$W2/scripts")"
 check_eq "the installed copy runs as it is" "$(lowant "$IN/scripts")" "$(lohooks "$S11" "$IN/scripts")"
 check_eq "HERDR_GRAPH_USE_LOCAL=1 keeps the checkout copy" "$(lowant "$P/scripts")" "$(LO_ENV=HERDR_GRAPH_USE_LOCAL=1 lohooks "$S11" "$P/scripts")"
 check "and records it, so the health check warns" "$P/scripts" "$(cat "$S11/herdr-graph/hook.code" 2>/dev/null)"
 # the engine's own handover (#931) keeps the local copy too under the escape
 rm -f "$LO_TMP/mark"
-LO_MARK="$LO_TMP/mark" HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S9" "$W/scripts" tick --repo "$LO_REPO" --no-gh >/dev/null
-check "HERDR_GRAPH_USE_LOCAL=1: an engine command of a linked worktree runs its own copy" "$W/scripts" "$(sort -u "$LO_TMP/mark" 2>/dev/null)"
+LO_MARK="$LO_TMP/mark" HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S11" "$W2/scripts" tick --repo "$LO_REPO" --no-gh >/dev/null
+check "HERDR_GRAPH_USE_LOCAL=1: an engine command of a linked worktree runs its own copy" "$W2/scripts" "$(sort -u "$LO_TMP/mark" 2>/dev/null)"
+rm -f "$LO_TMP/mark"
+LO_MARK="$LO_TMP/mark" HERDR_GRAPH_NO_LOOP_ENSURE=1 loe "$R9" "$S11" "$W2/scripts" tick --repo "$LO_REPO" --no-gh >/dev/null
+check_absent "and without it, another copy runs the command" "$W2/scripts" "$(cat "$LO_TMP/mark" 2>/dev/null)"
+git -C "$LO_REPO" worktree remove --force "$LO_TMP/wt2" 2>/dev/null
 unset -f lohook lorun lohooks lowant
 
 for r in "$LO_TMP"/run*; do lokill "$r"; done

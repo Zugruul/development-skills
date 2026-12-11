@@ -273,6 +273,9 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/ticktime.sh"
 # shellcheck source=src/standup.sh
 . "$HERE/src/standup.sh"
+# the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -2343,41 +2346,7 @@ loop_lock() {
     if ! lock_pid_write "$l"; then rm -rf "${l:?}"; return 1; fi
 }
 
-# The copies of the plugin a user has (a checkout, Herdr's install, each client's plugin cache) do
-# not sit side by side, so newest_scripts alone cannot compare them. Every tick and every loop
-# records its scripts folder in the state folder's file `copies` (one line each, builtins), and the
-# loop runs the newest of them (loop_newest): a loop of an older copy, or of a copy that was removed,
-# hands over. Equal versions keep the running loop. A copy in a linked git worktree (a lane's
-# checkout: its .git is a file that names a worktrees folder) is never recorded or chosen: its
-# branch may hold a bumped version or code not merged yet (copy_linked). Only an installed copy and
-# the primary checkout count. An installed Herdr copy (copy_installed) always wins over every other
-# copy, whatever the versions: a branch switch or an edit in a development checkout must never change
-# the running loop's code (F30). The others count only when no installed Herdr copy is known.
-LOOP_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph"
-
-# copy_installed DIR: 0 when DIR is in Herdr's own plugin folder (where `herdr plugin list --json`
-# puts each managed_path), so a copy Herdr installed and updates, not a development checkout
-copy_installed() {
-    case "$1" in "${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/"*) return 0 ;; esac
-    return 1
-}
-
-# copy_linked DIR: 0 when DIR is inside a linked git worktree: the nearest .git above it is a file
-# whose gitdir names a worktrees folder (builtins only; a submodule's .git file names modules)
-copy_linked() {
-    local d="$1" l=""
-    while [ -n "$d" ] && [ "$d" != / ]; do
-        if [ -f "$d/.git" ]; then
-            { read -r l <"$d/.git"; } 2>/dev/null
-            case "$l" in gitdir:*/worktrees/*) return 0 ;; esac
-            return 1
-        fi
-        [ ! -e "$d/.git" ] || return 1
-        d="${d%/*}"
-    done
-    return 1
-}
-
+# The copies of the plugin (src/copies.sh): every tick and loop records its own folder (copies_note).
 # copies_note: record this copy's scripts folder in the state folder's `copies`, once (never a
 # linked worktree's)
 copies_note() {
@@ -2389,43 +2358,6 @@ copies_note() {
     fi
     printf '%s\n' "$HERE" >>"$f" 2>/dev/null
     return 0
-}
-
-# copy_version SCRIPTS-DIR: the version of the copy whose scripts folder that is, empty when unreadable
-copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/dev/null; }
-
-# loop_newest [SCRIPTS-DIR]...: the scripts folder of the newest copy known: the ones given first
-# (a copy that asked), this one, the copies in `copies`, and each one's newest sibling
-# (newest_scripts: a client's cache keeps one folder per version). The first of equal versions wins.
-# An installed Herdr copy (copy_installed) wins over any other copy, also an older one or a tie.
-# A copy in a linked worktree (copy_linked) and a copy without engine.sh do not count; with none
-# left, it prints nothing. Missing copies are dropped from `copies`.
-loop_newest() {
-    local best="" bestv="" inst="" instv="" c n v seen=$'\n' gone=0
-    while IFS= read -r c; do
-        [ -n "$c" ] || continue
-        if [ ! -f "$c/engine.sh" ]; then gone=1; continue; fi
-        n="$(HERE="$c" newest_scripts 2>/dev/null)"
-        for c in "$c" "$n"; do
-            case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
-            seen="$seen$c"$'\n'
-            # shellcheck disable=SC2015  # on purpose: continue unless a plugin copy that copy_linked refuses
-            [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
-            v="$(copy_version "$c")"
-            [ -n "$v" ] || continue
-            if copy_installed "$c"; then
-                if [ -z "$inst" ] || version_gt "$v" "$instv"; then inst="$c" instv="$v"; fi
-            elif [ -z "$best" ] || version_gt "$v" "$bestv"; then best="$c" bestv="$v"; fi
-        done
-    done < <(printf '%s\n' "$@" "$HERE"; cat "$LOOP_STATE_DIR/copies" 2>/dev/null)
-    if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
-        while IFS= read -r c; do [ ! -f "$c/engine.sh" ] || printf '%s\n' "$c"; done <"$LOOP_STATE_DIR/copies" >"$LOOP_STATE_DIR/copies.$$" 2>/dev/null &&
-            mv "$LOOP_STATE_DIR/copies.$$" "$LOOP_STATE_DIR/copies" 2>/dev/null
-        rm -f "$LOOP_STATE_DIR/copies.$$"
-    fi
-    [ -z "$inst" ] || best="$inst"
-    printf '%s' "$best"
-    [ -z "$best" ] || printf '\n'
 }
 
 # loop_log TEXT: one time-stamped line in the timer's log
@@ -4516,7 +4448,8 @@ why_lane() { # one line: shown, reason, next, since
 # state: it hands over to the copy the timer runs (loop_newest: the installed copy), with the same
 # arguments. A script of the checkout starts a tick by its own path (signal.sh's event scan, lane.sh,
 # merge.sh, resume.sh), and that tick took the shared tick lock. With no other copy known it runs as it is.
-if copy_linked "$HERE"; then
+# HERDR_GRAPH_USE_LOCAL=1 keeps this copy (development; src/copies.sh copy_handover).
+if [ -z "${HERDR_GRAPH_USE_LOCAL:-}" ] && copy_linked "$HERE"; then
     newest="$(loop_newest)"
     [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
 fi

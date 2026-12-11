@@ -31,6 +31,13 @@ fi
 # a plugin hook's PATH may not hold the herdr binary: the scripts it starts find it through
 # HERDR_BIN_PATH, which Herdr sets for plugin commands (herdr_bin in src/herdr.sh)
 command -v jq >/dev/null 2>&1 || exit 0
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh). Herdr runs its
+# installed copy, which goes on at once; only another copy loads src/common.sh for loop_newest.
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# shellcheck source=src/common.sh
+copy_installed "$HERE" || . "$HERE/src/common.sh"
+copy_handover signal.sh "$@"
 # shellcheck source=src/coalesce.sh
 . "$HERE/src/coalesce.sh"
 export HERDR_GRAPH_EVENT=1

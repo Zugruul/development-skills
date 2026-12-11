@@ -247,6 +247,15 @@ health)
         success* | skipped* | neutral* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci" ;;
         *) warn=1; add "$main CI: $ci WARN" ;;
     esac
+    # the plugin copy: the loop's scripts folder (loop.code) and the one the last hook ran (hook.code,
+    # src/copies.sh copy_handover); two folders mean two plugin versions run at once
+    lc="" hc=""
+    { read -r lc <"$(state_root)/loop.code"; } 2>/dev/null
+    { read -r hc <"$(state_root)/hook.code"; } 2>/dev/null
+    if [ -n "$lc" ] && [ -n "$hc" ]; then
+        if [ "$lc" = "$hc" ]; then add "plugin copy: loop and hooks run $lc (ok)"
+        else warn=1; add "plugin copy: the loop runs $lc, the hooks run $hc (WARN: two copies run)"; fi
+    fi
     if [ "$warn" -eq 1 ]; then echo "HEALTH WARN"; else echo "HEALTH ok"; fi
     printf '%s' "$lines" ;;
 *) usage "$USAGE" ;;
