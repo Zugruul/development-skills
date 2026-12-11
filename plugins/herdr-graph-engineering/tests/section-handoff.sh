@@ -343,5 +343,8 @@ H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_
 check_absent "a stopped watchdog: no DO look" "DO i3-ok look" "$H_OUT"
 check "and the step's work stands" "STARTED i3-ok impl" "$H_OUT"
 
+# a tick this section's ticks handed off (a deferred lane) may still run: stop it before the scratch
+# goes (run-tests.sh: LEFTOVER)
+stop_loops "$H_TMP"
 rm -rf "${H_TMP:?}"
 unset -f hs hw hl hagent hlane hreport
