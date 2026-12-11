@@ -326,10 +326,11 @@ The rule: a cheap, numeric, read-only reading with no judgement is a **feeder** 
 | monitor-system-logs | log | agent | each check reads the window since the last one; a follow read (`journalctl -f`, `tail -f`) runs for hours, past the guard's 60 s limit | summary |
 | monitor-system-logs | events, counts | agent | counts of each check's window | summary |
 | monitor-system-logs | alerts | agent | findings | finding |
-| monitor-networking | ping-gw, ping-isp, ping-tN | feeder, every `sample_every` s (30 s), Linux and WSL | `ping` of the gateway, the ISP hop and each internet target: one summary line a sample (loss, RTT min, avg and max); ping exit 1 (no reply) is loss=100, a value | none |
-| monitor-networking | ping6-tN | feeder, every `sample6_every` s, only with an IPv6 default route | `ping -6` of each IPv6 internet target, the same line | none |
+| monitor-networking | ping-gw, ping-isp, ping-tN | feeder, every `sample_every` s (30 s), every OS | `ping` (`ping.exe` on Windows) of the gateway, the ISP hop and each internet target: one summary line a sample (loss, RTT min, avg and max); ping exit 1 (no reply) is loss=100, a value | none |
+| monitor-networking | ping6-tN | feeder, every `sample6_every` s, only with an IPv6 default route | `ping -6` (`ping6` on macOS, `ping.exe -6` on Windows) of each IPv6 internet target, the same line | none |
+| monitor-networking | wifi | feeder, every 60 s, Linux, WSL and Windows; agent on macOS | the Wi-Fi state: `netsh.exe wlan show interfaces` (WSL, Windows: connected, signal, rssi, channel, band, rx, tx), `/proc/net/wireless` (Linux: connected, link, level); on macOS the agent pushes the `system_profiler` read of each check | none (feeder), summary (agent) |
 | monitor-networking | ping | agent | the loss and avg series of each target since the last check, one point a target at each check | summary |
-| monitor-networking | dns, episodes, log | agent | the query time of each resolver, the loss episodes and their class, and the check's own line: comparisons against the baselines | summary |
+| monitor-networking | adapters, dns, path, episodes, log | agent | the adapters with their error growth, the query time of each resolver, the per-hop path read at an episode start (on demand, at most 2 an hour), the loss episodes and their class, and the check's own line: comparisons against the baselines | summary |
 | monitor-networking | alerts | agent | findings | finding |
 | session monitor | (no preset streams) | agent | its host health is one `cmd:` target the agent judges. Its probes file may declare feeders for engine memory and load1 from `graph: health` (10 s), as plugin-health does | summary, finding |
 
@@ -342,7 +343,7 @@ Per monitor, the write-backs it owes at each wake-up:
 | plugin-perf | the check line: top RSS and CPU, load, user processes, zombies; the disk stream | the CPU, RSS, load, process count, user process and disk bars; a dead or silent feeder |
 | monitor-system-metrics | the log line and the cpu, disk and temps streams | the CPU, memory, disk, load and temperature bars; a dead or silent feeder |
 | monitor-system-logs | the log, events and counts streams | a new critical event, a burst of one provider, the investigate window, a reader that turned n/a |
-| monitor-networking | the log line and the ping, dns and episodes streams | a loss episode, a DNS resolver that failed 3 checks in a row while the pings were clean, a coverage gap, a default gateway other than the rendered one; a dead or silent feeder |
+| monitor-networking | the log line and the ping, adapters, dns, path and episodes streams (and wifi on macOS) | a loss episode (with its Wi-Fi, adapter and path facts), a DNS resolver that failed 3 checks in a row while the pings were clean, a coverage gap, a default gateway other than the rendered one, an MTU fail, the ISP hop found while isp_hop is empty; a dead or silent feeder |
 
 **A quiet wake-up.** When every feeder is ok, every probe is ok, no message came and no finding is new, the check writes its one summary line (to the check log, and to its log stream when it has one) and no narrative: no paragraph per feeder stream, no repeat of unchanged target lines.
 
