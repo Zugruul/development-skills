@@ -4,7 +4,7 @@
 // null out. The button and link lists themselves (what each button does, its label and mark) are
 // data: model/targets.ts.
 
-import {laneKey, messageLines, wrap} from './derive.js';
+import {laneKey, wrap} from './derive.js';
 import {factsStatus} from './facts.js';
 import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
@@ -444,7 +444,7 @@ export function footerChips(state: {readonly message: string; readonly filter: s
   ctx: {readonly alerts: readonly string[]; readonly alertsAll: readonly string[]; readonly statusLine?: number},
   snap: ViewSnapshot, width: number): Target[] {
   const parts = statusParts({
-    needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0 || messageLines(state.message, width).cut,
+    needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0,
     filter: state.filter, filterEditing: state.filterEditing, writtenAt: snap.writtenAt, facts: factsStatus(snap.lanes, snap.now),
   });
   const line = ctx.statusLine ?? -1;

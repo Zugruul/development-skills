@@ -199,18 +199,10 @@ export function wrap(text: string, width: number): string[] {
   return lines.length ? lines : [''];
 }
 
-/** The most rows the footer's message takes: a long message (such as why a prompt was not sent) wraps to them. */
-export const MESSAGE_ROWS_MAX = 3;
-
-/** The footer's message lines at `width` columns (at least 1, at most MESSAGE_ROWS_MAX); cut: text did not fit, "!" shows it in full. */
-export function messageLines(text: string, width: number): {readonly lines: readonly string[]; readonly cut: boolean} {
-  if (text.length <= width) return {lines: [text], cut: false};
-  const all = wrap(text, width);
-  if (all.length <= MESSAGE_ROWS_MAX) return {lines: all, cut: false};
-  const lines = all.slice(0, MESSAGE_ROWS_MAX);
-  const last = lines[MESSAGE_ROWS_MAX - 1] ?? '';
-  lines[MESSAGE_ROWS_MAX - 1] = `${last.slice(0, Math.max(0, width - 1))}…`;
-  return {lines, cut: true};
+/** The footer's message lines at `width` columns: a long message (such as why a prompt was not sent) wraps
+ * to as many lines as it needs and is never cut; a word wider than `width` goes on over the next line. */
+export function messageLines(text: string, width: number): readonly string[] {
+  return text.length <= width ? [text] : wrap(text, width);
 }
 
 /** Words a NEEDS YOU title may hold when it comes from the text (src/common.sh TITLE_JQ, the same rule). */

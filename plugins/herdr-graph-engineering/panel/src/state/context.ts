@@ -63,14 +63,14 @@ export interface FullContext extends Context {
 /** The panel pane's own Herdr tab (Herdr sets it in a pane): its orchestrator gets a CLOSED request first. */
 const panelTab = (): string => platform().env('HERDR_TAB_ID') ?? '';
 
-/** Footer rows: divider, alert lines, message (1 to MESSAGE_ROWS_MAX rows), status. */
+/** Footer rows: divider, alert lines, message (every line it wraps to), status. */
 export function footerRows(alerts: readonly string[], messageRows = 1): number {
   return 2 + alerts.length + messageRows;
 }
 
 /** Rows of the footer message: the filter editor takes 1; a long message wraps (model/derive.ts messageLines). */
 export function messageRowsOf(state: {readonly message: string; readonly filterEditing: boolean}, width: number): number {
-  return state.filterEditing ? 1 : messageLines(state.message, width).lines.length;
+  return state.filterEditing ? 1 : messageLines(state.message, width).length;
 }
 
 /** A pane this tall or taller shows the overview strip (m); a shorter one keeps every row for the list. */

@@ -17,7 +17,7 @@ interface Props {
   readonly needs: number;
   /** alertLines(): drawn on their own lines, never replaced by a message. */
   readonly alerts: readonly string[];
-  /** Some alert or the message is cut or folded: the status line says "! all". */
+  /** Some alert is cut or folded: the status line says "! all" (a message is never cut). */
   readonly more: boolean;
   /** Input to React layout (not to the terminal); null hides it. */
   readonly layoutMs: number | null;
@@ -27,12 +27,12 @@ interface Props {
  * Pinned to the bottom: divider; one red line per alert (a file problem, needs
  * hidden by the filter); the message line (the filter editor, else the last
  * action's message); the status line, which always shows the need count and an
- * active filter. A long message wraps to at most MESSAGE_ROWS_MAX message lines; "!" shows it in full.
+ * active filter. A long message wraps to as many message lines as it needs, never cut.
  */
 export const Footer = memo(function Footer({width, message, messageRows, filter, filterEditing, writtenAt, facts, needs, alerts, more, layoutMs}: Props) {
   const line2 = filterEditing ? `/ ${filter}▏  (Enter keeps it, Esc clears)` : message;
   // the filter editor and a hover hint (no message) keep one row, cut at its end
-  const lines = messageRows > 1 ? messageLines(line2, width).lines.slice(0, messageRows) : [line2];
+  const lines = messageRows > 1 ? messageLines(line2, width) : [line2];
   return (
     <Box flexDirection="column" width={width}>
       <Text color={theme.dim}>{'─'.repeat(Math.max(0, width))}</Text>

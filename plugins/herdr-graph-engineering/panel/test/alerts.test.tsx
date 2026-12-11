@@ -13,7 +13,7 @@ import {FileSource} from '../src/source/file-source.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 import {Footer} from '../src/ui/Footer.js';
-import {messageLines, MESSAGE_ROWS_MAX} from '../src/model/derive.js';
+import {messageLines} from '../src/model/derive.js';
 import {footerRows, messageRowsOf} from '../src/state/context.js';
 
 const OPT = {flipped: new Set<string>(), allClosed: false, filter: '', width: 60};
@@ -98,23 +98,25 @@ test('mounted: the help popup in a short pane leaves the footer and its alerts v
   app.unmount();
 });
 
-test('a long message (why a prompt was not sent) wraps to the message lines and shows in full; past 3 rows it is cut and "! all" shows', () => {
+test('a long message (why a prompt was not sent) wraps to as many lines as it needs and is never cut', () => {
   const why = 'could not reach impl (exit 1): herdr agent prompt failed because the pane is gone; not sent again; ask in its chat';
   const m = messageLines(why, 40);
-  assert.equal(m.cut, false, 'three rows hold it');
-  assert.equal(m.lines.join(' '), why, 'every word shows');
-  assert.ok(m.lines.length > 1 && m.lines.length <= MESSAGE_ROWS_MAX && m.lines.every((l) => l.length <= 40));
-  assert.deepEqual(messageLines('short', 40), {lines: ['short'], cut: false}, 'a short message keeps one row');
-  const long = messageLines(why.repeat(3), 40);
-  assert.equal(long.lines.length, MESSAGE_ROWS_MAX);
-  assert.ok(long.cut && (long.lines.at(-1) ?? '').endsWith('…'));
-  assert.equal(messageRowsOf({message: why, filterEditing: false}, 40), m.lines.length);
+  assert.equal(m.join(' '), why, 'every word shows');
+  assert.ok(m.length > 1 && m.every((l) => l.length <= 40));
+  assert.deepEqual(messageLines('short', 40), ['short'], 'a short message keeps one row');
+  const long = why.repeat(3);
+  const lm = messageLines(long, 40);
+  assert.ok(lm.length > 3, 'no line limit');
+  assert.equal(lm.join(' ').replace(/\s+/g, ''), long.replace(/\s+/g, ''), 'no character is dropped');
+  assert.ok(lm.every((l) => !l.endsWith('…')), 'no ellipsis');
+  assert.equal(messageRowsOf({message: long, filterEditing: false}, 40), lm.length);
   assert.equal(messageRowsOf({message: why, filterEditing: true}, 40), 1, 'the filter editor keeps one row');
-  assert.equal(footerRows([], m.lines.length), 2 + m.lines.length, 'the list gives the footer the rows of the message');
-  const f = render(<Footer width={40} message={why} messageRows={m.lines.length} filter="" filterEditing={false} writtenAt="" facts="" needs={0} alerts={[]} more={false} layoutMs={null} />);
+  assert.equal(footerRows([], lm.length), 2 + lm.length, 'the list gives the footer the rows of the message');
+  const f = render(<Footer width={40} message={long} messageRows={lm.length} filter="" filterEditing={false} writtenAt="" facts="" needs={0} alerts={[]} more={false} layoutMs={null} />);
   const frame = strip(f.lastFrame());
-  for (const l of m.lines) assert.ok(frame.includes(l), `the frame shows "${l}"`);
-  assert.doesNotMatch(frame, /! all/, 'nothing is cut');
+  for (const l of lm) assert.ok(frame.includes(l), `the frame shows "${l}"`);
+  assert.match(frame, /ask in its chat\s*\n[^\n]*$/, 'the last words show, right above the status line');
+  assert.doesNotMatch(frame, /! all/, 'a message alone never says "! all"');
   f.unmount();
 });
 
@@ -122,8 +124,7 @@ test('the AFK busy message at a narrow width shows its last words (the action), 
   const afk = 'not sent: orchestrator busy (AFK); press [send] when it is idle';
   assert.ok(afk.length <= 80, 'a panel message stays short');
   const m = messageLines(afk, 30);
-  assert.equal(m.cut, false);
-  const f = render(<Footer width={30} message={afk} messageRows={m.lines.length} filter="" filterEditing={false} writtenAt="" facts="" needs={0} alerts={[]} more={false} layoutMs={null} />);
+  const f = render(<Footer width={30} message={afk} messageRows={m.length} filter="" filterEditing={false} writtenAt="" facts="" needs={0} alerts={[]} more={false} layoutMs={null} />);
   const frame = strip(f.lastFrame());
   assert.match(frame, /when it is\s+idle/, 'the action at the end shows, wrapped');
   assert.doesNotMatch(frame.split('\n').slice(0, -1).join('\n'), /…/, 'the message lines cut nothing (the status line is the last line)');
