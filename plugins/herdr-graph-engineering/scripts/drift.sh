@@ -44,7 +44,7 @@
 # agent list), then the tick runs, then a read or busy verdict that changes the view rewrites
 # view.json without a lane step (engine.sh view).
 # Without --repo: the repositories status.sh reads (lane_repos in src/common.sh). Never fails its caller: without herdr nothing
-# is read; while another drift.sh holds a repository's lock its cache stays as it was.
+# is read, and the run still ticks once (view.json follows the lane files); while another drift.sh holds a repository's lock its cache stays as it was.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
@@ -267,6 +267,8 @@ if herdr_bin; then
     # and the verdicts
     [ ${#cached[@]} -gt 0 ] || [ "$judged" -eq 0 ] || rebuild
 fi
+# no herdr: nothing was read, and a run that did not tick yet ticks once all the same
+[ ${#cached[@]} -gt 0 ] || [ "$ticked" -eq 1 ] || { v="$(view)"; ticked=1; }
 [ "$quiet" -eq 0 ] || exit 0
 
 # shellcheck disable=SC2016  # $l, $n, $q and $c are jq variables
