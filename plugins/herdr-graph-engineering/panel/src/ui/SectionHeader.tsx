@@ -13,7 +13,7 @@ interface Props {
 
 /**
  * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end, grey italic; NEEDS YOU
- * has [address all], green, left of them. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
+ * has [N address all], green, left of them. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
  */
 export const SectionHeader = memo(function SectionHeader({row, width, selected = false}: Props) {
   if (row.section === 'closed') {

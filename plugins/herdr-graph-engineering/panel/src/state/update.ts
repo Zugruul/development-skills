@@ -158,7 +158,7 @@ export type Effect =
   | {readonly type: 'refresh'}
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
-  /** [address all] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
+  /** [N address all] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
   | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
   | {readonly type: 'saveView'; readonly view: 'map' | 'time'}
