@@ -59,7 +59,8 @@ run_limit() {
     RUN_LIMIT_KIDS="$pid $dog"
     wait "$pid"; rc=$?
     RUN_LIMIT_KIDS=""
-    kill_tree "$dog"
+    # the watchdog's TERM trap stops its sleep: one kill, no pgrep for a command that ended in time
+    kill "$dog" 2>/dev/null
     wait "$dog" 2>/dev/null; drc=$?
     [ "$drc" -ne 9 ] || rc=124
     return "$rc"

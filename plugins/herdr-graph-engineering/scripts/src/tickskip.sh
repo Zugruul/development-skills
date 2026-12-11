@@ -55,7 +55,7 @@ skip_init() {
     : >"$s" 2>/dev/null || SKIP_MAX=0
     # the HERDR_GRAPH_* settings in the environment (a test's clock too), builtins only
     for n in ${!HERDR_GRAPH_@}; do
-        case "$n" in HERDR_GRAPH_IN_TICK | HERDR_GRAPH_EVENT | HERDR_GRAPH_NEWEST | HERDR_GRAPH_SCRIPTS) continue ;; esac
+        case "$n" in HERDR_GRAPH_IN_TICK | HERDR_GRAPH_EVENT | HERDR_GRAPH_NEWEST | HERDR_GRAPH_SCRIPTS | HERDR_GRAPH_AGENT_LIST_MEMO | HERDR_GRAPH_TICK_LIMITED) continue ;; esac
         eval "v=\"\${$n}\""
         envs="$envs$n=$v"$'\n'
     done

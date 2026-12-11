@@ -61,6 +61,32 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.126.1 — 2026-12-11
+
+- fix(herdr-graph-engineering): the orchestrator's feedback note under its session name ends the wait (#945) (`b097d331`)
+
+### v0.126.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): the next move card's PR buttons read [open PR #943] [#944] [#945], each number in its PR state colour (#944) (`c8ab0ab1`)
+
+### v0.125.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): ping's exit 1 (no reply) is a value the probe tests, not a failed read (#942) (`08ae5fb8`)
+
+### v0.125.1 — 2026-12-11
+
+- fix(herdr-graph-engineering): at an equal version the copy with the later commit wins, so the loop and the hooks run the same copy (#941) (`ea74f4ed`)
+
+### v0.125.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): the control screen shows the next move card, and b, e, d jump to the next blocked, failed or done lane (#939) (`0b767703`)
+
+### v0.124.4 — 2026-12-11
+
+- perf(herdr-graph-engineering): engine ticks and event passes start far fewer processes (#937) (`a8834d52`)
+- test(herdr-graph-engineering): kill9_tree stops the loop before it lists its children, so no sleep 5.0 is left (#940) (`bf019ced`)
+- test(herdr-graph-engineering): the slow-lane handoff test keeps its tick budget and start on a slow runner (#938) (`d83323e6`)
+
 ### v0.124.3 — 2026-12-10
 
 - fix(herdr-graph-engineering): hooks and feeders hand over to the installed copy the loop runs, and health warns when two copies run (#936) (`f5290896`)

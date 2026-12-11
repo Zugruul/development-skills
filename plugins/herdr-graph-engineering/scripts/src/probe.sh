@@ -663,7 +663,8 @@ probe_limited() {
 }
 
 # cmd_failed CMD CODE...: why the read failed, from the exit code of each pipe segment; empty when
-# it did not. grep's 1 is no match, not a failure; 141 before the last segment is a filter that
+# it did not. grep's 1 is no match and ping's 1 (ping.exe too) is no reply: values, not failures; 2 or
+# higher stays a failure. 141 before the last segment is a filter that
 # stopped reading (head).
 cmd_failed() {
     local c="$1" i n base
@@ -674,7 +675,7 @@ cmd_failed() {
         base="${PROBE_SEGS[$i]%%$'\037'*}" base="${base##*/}"
         case "$1" in
             0) ;;
-            1) case "$base" in grep | egrep | fgrep) ;; *) printf 'exit 1 from %s' "$base"; return ;; esac ;;
+            1) case "$base" in grep | egrep | fgrep | ping | ping.exe) ;; *) printf 'exit 1 from %s' "$base"; return ;; esac ;;
             141) [ "$i" -lt $((n - 1)) ] || { printf 'exit 141 from %s' "$base"; return; } ;;
             *) printf 'exit %s from %s' "$1" "$base"; return ;;
         esac

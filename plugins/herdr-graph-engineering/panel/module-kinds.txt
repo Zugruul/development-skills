@@ -39,6 +39,7 @@ data model/markdown.ts
 data model/standup.ts
 data model/standup-summary.ts
 data model/look.ts
+data model/next-move.ts
 data state/update.ts
 data state/store.ts
 data state/intent.ts
@@ -69,5 +70,6 @@ cell model/ingest-cells.ts
 cell model/standup-cells.ts
 cell model/standup-summary-cells.ts
 cell model/look-cells.ts
+cell model/next-move-cells.ts
 cell state/context.ts
 cell state/hit.ts

@@ -106,7 +106,8 @@ test('PTY: after expanding a done lane and several renders, no line shows twice 
     screen.write(out);
     const lines = screen.lines();
     const shown = lines.join('\n');
-    assert.equal(lines.filter((l) => l.includes('#730')).length, 1, `the PR line shows once:\n${shown}`);
+    // the next move card's [open PR #730] names the PR too: count the list's lines only
+    assert.equal(lines.filter((l) => l.includes('#730') && !l.includes('next:')).length, 1, `the PR line shows once:\n${shown}`);
     assert.equal(lines.filter((l) => /last (\d\d-\d\d )?17:44/.test(l)).length, 1, `the last line shows once:\n${shown}`);
     assert.equal(lines.filter((l) => /need you|view \d/.test(l)).length, 1, `the footer shows once:\n${shown}`);
     const text2 = lines.filter((l) => l.trim() !== '' && !/^[\s─│]*$/.test(l));

@@ -167,11 +167,10 @@ for mode in spin churn; do
     check_absent "$mode: drift.sh does not call it stalled" "$mode/tests gate-stalled" "$(gt drift --repo "$T_REPO")"
     check "$mode: the progress line says why it is quiet" "using the CPU" "$(gt status --json --repo "$T_REPO" | jq -r ".[] | select(.lane == \"$mode\") | .nodes[] | select(.node == \"tests\") | .progress")"
     pid="$(hb .pid "$mode")"
-    # stop the gate's whole tree, the busy children first
-    tree_kill() { local c; for c in $(pgrep -P "$1"); do tree_kill "$c"; done; kill -9 "$1" 2>/dev/null; }
-    tree_kill "$pid"
+    # stop the gate's whole tree: kill9_tree stops the gate before it lists its children, so a child
+    # the gate starts meanwhile is not left with no parent
+    kill9_tree "$pid"
 done
-unset -f tree_kill
 
 pkill -f "$FAKE hang" 2>/dev/null
 rm -rf "$T_TMP"
