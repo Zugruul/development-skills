@@ -3,7 +3,7 @@
 
 import type {PrTone} from './derive.js';
 import {keepSeen} from './closed-message.js';
-import type {RequestRef} from './requests.js';
+import {refKey, type RequestRef} from './requests.js';
 import type {Lane, RepoFacts, Section} from './types.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
@@ -89,3 +89,20 @@ export const START_MARK = '[start]';
 export const SEND_MARK = '[send]';
 /** "[waiting]" in place of [send] while its prompt waits for the busy orchestrator; a press cancels it. */
 export const WAITING_MARK = '[waiting]';
+
+/** The id of the NEEDS YOU title row of one open request of a lane (model/rows.ts draws it). */
+export function titleRowId(key: string, ref: RequestRef): string {
+  return `L${key}${ID_SEP}t${ref.kind === 'question' ? String(ref.id) : refKey(ref)}`;
+}
+
+/** Lanes of a section start folded: DONE and CLOSED, MONITORING (one line per monitor) and INGESTION. */
+export function defaultFolded(section: Section): boolean {
+  return section === 'closed' || section === 'done' || section === 'monitoring' || section === 'ingestion';
+}
+
+/** Whether a lane matches the list's filter: a case-insensitive part of its name, repository, branch or pattern; empty matches all. */
+export function laneMatches(l: Lane, filter: string): boolean {
+  if (!filter) return true;
+  const f = filter.toLowerCase();
+  return [l.lane, l.repo, l.branch, l.pattern_name].some((s) => s.toLowerCase().includes(f));
+}

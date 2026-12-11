@@ -419,7 +419,10 @@ export interface StatusFacts {
 const CHIPS: readonly {readonly text: string; readonly intent: Intent}[] = [
   {text: '[? keys]', intent: {type: 'help'}},
   {text: '[/ filter]', intent: {type: 'filterStart'}},
-  {text: '[n next]', intent: {type: 'nextNeeds'}},
+  {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}},
+  {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}},
+  {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}},
+  {text: '[d]', intent: {type: 'nextKind', kind: 'done', delta: 1}},
 ];
 
 /** The status line, left to right: needs, alerts, filter, the view stamp (local time, as every time the panel draws: clockText) and facts age, then the chips. */
