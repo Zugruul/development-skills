@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # section-driftreads.sh -- sourced by run-tests.sh; do not run standalone.
-# drift.sh --quiet (the event path, each Herdr event's pass) reads the view through a tick, and once
-# more after it wrote the live cache. The second read, a whole tick, is made only when the cache can
-# change the view: an agent that is idle or done on a running node, now or at the last read. With no
-# such agent the first read stands, so a pass of working agents runs one tick, not two.
+# drift.sh --quiet (the event path, each Herdr event's pass) runs one tick, never more: it reads the
+# screens first (from view.json as it is, with each agent's state from the agent list), so the tick
+# sees them; a read or busy verdict that changes the view after the tick rewrites view.json with no
+# lane step (engine.sh view). An agent read in the same state within --max-age is not read again.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 DR_TMP="$(cd "$(mktemp -d)" && pwd -P)"
@@ -40,17 +40,31 @@ check_eq "again: one view read" "1" "$(reads)"
 echo "== driftreads: an agent idle on a running node: the view is read again after the cache =="
 agents idle working
 drift_quiet
-# the first read, the read after the cache, and the read with the busy verdict of the idle agent
-check_eq "three view reads: the second one after the cache stays" "3" "$(reads)"
+# the screens are read before the one tick (3 view reads before)
+check_eq "one view read: the reads come before the one tick" "1" "$(reads)"
 check_eq "the live cache holds the agent's claim" "pass 1a2b3c4" "$(jq -r '.agents["claude-a"] | "\(.result) \(.ref)"' "$DR_DIR/live.json")"
 check_eq "and the view (read after the cache) shows it" "true" "$(drx status --json --no-gh --cached --repo "$DR_REPO" 2>/dev/null | jq -r '[.[] | select(.lane == "a") | .attention[]? | test("investigate finished: pass 1a2b3c4")] | any')"
 
 echo "== driftreads: the agent works again: the cache empties, so the view is read again once =="
 agents working working
 drift_quiet
-check_eq "two view reads (the cache had a claim)" "2" "$(reads)"
+check_eq "one view read (the cache had a claim; 2 before)" "1" "$(reads)"
 drift_quiet
 check_eq "then one view read" "1" "$(reads)"
 
+echo "== driftreads: an idle agent in the same state is read once per --max-age =="
+agents idle working
+drift_quiet
+: >"$DR_TMP/calls.log"
+drift_aged() { HERDR_GRAPH_EVENT=1 drx drift --quiet --max-age 30 --repo "$DR_REPO" >/dev/null 2>&1; }
+drift_aged
+drift_aged
+check_eq "two passes within --max-age: no screen read of claude-a" "0" "$(grep -c '^agent read claude-a' "$DR_TMP/calls.log")"
+# a new state (seq) is read at once, within --max-age all the same
+jq '.agents.a.state_change_seq = 4' "$DR_TMP/state.json" >"$DR_TMP/s.json" && mv "$DR_TMP/s.json" "$DR_TMP/state.json"
+: >"$DR_TMP/calls.log"
+drift_aged
+check "a new state: read again within --max-age" "read" "$(grep -q '^agent read claude-a' "$DR_TMP/calls.log" && echo read || echo "not read")"
+
 rm -rf "${DR_TMP:?}"
-unset -f drx reads drift_quiet agents
+unset -f drx reads drift_quiet drift_aged agents
