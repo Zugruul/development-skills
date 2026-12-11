@@ -50,6 +50,18 @@ check "rust, no binary: names the switch" "HERDR_GRAPH_ENGINE=rust" "$out"
 check "rust, no binary: names the build command" "engine-preflight.sh build" "$out"
 check_absent "rust, no binary: the bash body does not run" "DONE file" "$out"
 
+echo "== bin: a binary that resolves but cannot run =="
+# an ELF header, then garbage: exec fails with "Exec format error"
+printf '\177ELF\002\001\001\000garbage, not a program\n' >"$B_TMP/bin/broken"
+chmod +x "$B_TMP/bin/broken"
+out="$(bw HERDR_GRAPH_ENGINE=auto HERDR_GRAPH_BIN="$B_TMP/bin/broken" --)"; rc=$?
+check_rc "auto, a binary that cannot run: the bash body" 0 "$rc"
+check "auto, a binary that cannot run: the bash output" "DONE file $B_TMP/done" "$out"
+out="$(bw HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$B_TMP/bin/broken" --)"; rc=$?
+check_rc "rust, a binary that cannot run: exit 126" 126 "$rc"
+check "rust, a binary that cannot run: one line says so" "herdr-graph: HERDR_GRAPH_ENGINE=rust but $B_TMP/bin/broken cannot run (exec failed)" "$out"
+check_absent "rust, a binary that cannot run: the bash body does not run" "DONE file" "$out"
+
 echo "== bin: one command back to bash =="
 out="$(bw HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$B_TMP/bin/herdr-graph" HERDR_GRAPH_ENGINE_BASH="lane wait" --)"; rc=$?
 check_rc "HERDR_GRAPH_ENGINE_BASH names wait: the bash body" 0 "$rc"
