@@ -241,8 +241,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # ticks alike (hooks, status.sh, drift.sh, lane.sh): a git that hangs on a slow drive never holds the
 # tick lock. Past the limit the tick and its processes stop (exit 124) and its EXIT trap frees the
 # lock (tick_tmp_clean). The limit: HERDR_GRAPH_LOOP_TICK_LIMIT, else the tick budget + the lane
-# budget + 30 s, as the loop's. Before anything else runs: the start of a tick reads git too
-if [ "${1:-}" = tick ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
+# budget + 30 s, as the loop's. Before anything else runs: the start of a tick reads git too. engine.sh
+# view (drift.sh's view rebuild) takes the tick lock and reads git as well: the same limit
+case "${1:-}" in tick | view) tl_verb="$1" ;; *) tl_verb="" ;; esac
+if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     # shellcheck source=src/proc.sh
     . "$HERE/src/proc.sh"
     tl_b="${HERDR_GRAPH_TICK_BUDGET:-}" tl_l="${HERDR_GRAPH_LANE_BUDGET:-}" tl="${HERDR_GRAPH_LOOP_TICK_LIMIT:-}"
@@ -252,12 +254,12 @@ if [ "${1:-}" = tick ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     HERDR_GRAPH_TICK_LIMITED=1 run_limit "$tl" bash "$HERE/engine.sh" "$@"
     rc=$?
     if [ "$rc" -eq 124 ]; then
-        printf '%s engine.sh tick ran past %s s and was stopped\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tl" >>"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.log" 2>/dev/null
+        printf '%s engine.sh %s ran past %s s and was stopped\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tl_verb" "$tl" >>"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.log" 2>/dev/null
     fi
     exit "$rc"
 fi
 # the mark is for this one process: a tick it starts (a detached one too) runs under its own limit
-unset HERDR_GRAPH_TICK_LIMITED
+unset HERDR_GRAPH_TICK_LIMITED tl_verb
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
@@ -4568,6 +4570,9 @@ view)
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
         if tick_take "$d"; then
+            # stopped at its time limit, the view frees the lock (tick_tmp_clean)
+            TICK_HELD="${TICK_HELD:-}$d"$'\n'
+            tick_trap
             gh_cache_load "$r"
             build "$r"
             write_view "$d" "$r"
