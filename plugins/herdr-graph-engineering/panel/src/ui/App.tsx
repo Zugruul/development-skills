@@ -44,7 +44,7 @@ import {StandupView, TopTabs} from './StandupView.js';
 import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
-import {lookKey, setDrawLook} from '../model/look-cells.js';
+import {lookKey, setDrawLook, SPIN_MS} from '../model/look-cells.js';
 import {useTermSize, type Size} from './useTermSize.js';
 import {commonDirOf, type SelectionWriter} from '../source/select-source.js';
 import {actionText, noteAction} from '../source/crash-log.js';
@@ -52,8 +52,6 @@ import {actionText, noteAction} from '../source/crash-log.js';
 /** How long the open CLOSED lanes must stay the same before the source reads their full records. */
 export const WANT_REST_MS = 150;
 
-/** The motion spinner's frame time: 2 frames a second, the first fallback of the motion budget (chart-styles plan, section 4: 4 a second cost 6.9 CPU points). */
-export const SPIN_MS = 500;
 
 /** The terminal's colour depth, once: the Look's area and ramp need 256 colours (ui/theme.ts). */
 const LEVEL = colorLevel();

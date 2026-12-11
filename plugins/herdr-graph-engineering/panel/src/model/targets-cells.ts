@@ -8,6 +8,7 @@ import {laneKey, wrap} from './derive.js';
 import {factsStatus} from './facts.js';
 import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
+import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
@@ -382,8 +383,14 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
   if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' || state.popup?.kind === 'look' ? 'close' : null;
   if (state.popup?.kind === 'look') {
-    // a row's ‹ or › steps that kind (model/look-cells.ts lookLines); the lines start under the border and the title
-    const l = ctx.popup.lines?.[line - (box.top + 2)];
+    // a row's ‹ or › steps that kind (model/look-cells.ts lookLines); the lines start under the border and the title,
+    // in the window that follows the cursor (lookScroll); the scroll hint and the rows below the window are not rows
+    const lines = ctx.popup.lines ?? [];
+    const win = windowFor(lines.length, ctx.popup.rows);
+    const first = lookScroll(lines.length, ctx.popup.rows, state.popup.cursor);
+    const at = line - (box.top + 2);
+    if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
+    const l = lines[first + at];
     let x = box.textLeft;
     for (const s of l ?? []) {
       if (col >= x && col < x + s.text.length) return s.lookStep ? {type: 'lookStep', delta: s.lookStep.delta, kind: s.lookStep.kind} : null;

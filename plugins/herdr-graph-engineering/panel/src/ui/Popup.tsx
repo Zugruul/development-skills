@@ -14,7 +14,7 @@ import {fit} from '../model/derive.js';
 import {seg, type Line} from '../model/lines.js';
 import type {RenderedHeading} from '../model/markdown-cells.js';
 import {theme} from './theme.js';
-import {lookLines} from '../model/look-cells.js';
+import {LOOK_SCROLL_KEYS, lookLines, lookScroll} from '../model/look-cells.js';
 import type {Look} from '../model/look.js';
 
 interface Props {
@@ -105,7 +105,11 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       {popup.kind === 'look' && look && (
         <>
           <Text bold>Look: a drawing style per chart kind</Text>
-          <LinesView lines={lookLines(look, popup.cursor, tw)} scroll={0} rows={inner - POPUP_FIXED_ROWS.look} keys={SCROLL_KEYS} />
+          {(() => {
+            const lines = lookLines(look, popup.cursor, tw);
+            const rows = inner - POPUP_FIXED_ROWS.look;
+            return <LinesView lines={lines} scroll={lookScroll(lines.length, rows, popup.cursor)} rows={rows} keys={LOOK_SCROLL_KEYS} />;
+          })()}
         </>
       )}
       {popup.kind === 'why' && lane && (

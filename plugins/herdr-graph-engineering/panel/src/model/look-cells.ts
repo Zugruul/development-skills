@@ -8,6 +8,7 @@
 
 import {LOOK_KINDS, LOOK_STYLES, needs256, TODAY, type Look, type LookKind} from './look.js';
 import {seg, type Line, type Seg} from './lines.js';
+import {windowFor} from './scroll.js';
 
 interface Draw {
   readonly look: Look;
@@ -30,6 +31,9 @@ export const colorLevel = (): number => current.level;
 
 /** A value that changes with every change of the Look, the depth or the frame: a cache key part. */
 export const lookKey = (): Draw => current;
+
+/** The motion spinner's frame time: 2 frames a second, the first fallback of the motion budget (chart-styles plan, section 4: 4 a second cost 6.9 CPU points). The front end's timer and the popup's sample read it. */
+export const SPIN_MS = 500;
 
 /** The braille spinner, 10 frames. */
 export const SPINNER = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
@@ -88,7 +92,7 @@ function sample(kind: LookKind, style: string): Seg[] {
     case 'spark': return style === 'today' ? [seg('▁▃▅▇▅▃', 'cyan')] : [seg('▁▃▅', 'cyan'), seg('▇', 'red'), seg('▅▃', 'cyan'), seg(' ↓2 ↑9 ', 'grey'), seg('≥8', 'red')];
     case 'heatmap': return style === 'today' ? [seg('░▒▓█▓▒', 'cyan')] : [seg('▀▀', 'cyan@3'), seg('▀▀', 'cyan@6'), seg('▀▀', 'cyan@9')];
     case 'diagrams': return style === 'today' ? [seg('● ━ ● ─ ○', 'green')] : [seg('╭✓╮', 'green'), seg('▶', 'dim'), seg('┏▶┓', 'amber'), seg('▶', 'dim'), seg('╌·╌', 'dim')];
-    case 'motion': return style === 'off' ? [seg('●', 'amber'), seg(' still', 'grey')] : [seg(SPINNER[current.frame % SPINNER.length] ?? '⠋', 'amber'), seg(' 4 a second', 'grey')];
+    case 'motion': return style === 'off' ? [seg('●', 'amber'), seg(' still', 'grey')] : [seg(SPINNER[current.frame % SPINNER.length] ?? '⠋', 'amber'), seg(` ${1000 / SPIN_MS} a second`, 'grey')];
   }
 }
 
@@ -122,3 +126,12 @@ export function lookLines(look: Look, cursor: number, width: number, level: numb
 
 /** The line of the first kind row in lookLines (the hint, then a blank line). */
 export const LOOK_FIRST_ROW = 2;
+
+/** The Look popup's first shown line in a window of `rows` (scroll.ts windowFor): the cursor's row is always shown. ui/Popup.tsx draws with it, model/targets-cells.ts popupClick tests with it. */
+export function lookScroll(total: number, rows: number, cursor: number): number {
+  const win = windowFor(total, rows);
+  return Math.max(0, Math.min(LOOK_FIRST_ROW + cursor - win.rows + 1, win.max));
+}
+
+/** The scroll hint's keys for the Look popup: only the keys that move its window. */
+export const LOOK_SCROLL_KEYS = '↑↓ kind';

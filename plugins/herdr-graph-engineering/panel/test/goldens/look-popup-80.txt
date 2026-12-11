@@ -5,6 +5,6 @@
   spark    ‹ marks       ›  ▁▃▅▇▅▃ ↓2 ↑9 ≥8
   heatmap  ‹ today       ›  ░▒▓█▓▒
   diagrams ‹ boxes       ›  ╭✓╮▶┏▶┓▶╌·╌
-  motion   ‹ spinner     ›  ⠋ 4 a second
+  motion   ‹ spinner     ›  ⠋ 2 a second
 
 saved in panel-ui.json · V opens
