@@ -95,6 +95,22 @@ check "the crashed loop's watchdog is still there" "running" "$([ "$(lv_alive "$
 stop_loops "$LV_TMP"
 check "stop_loops: no process of its copy is left, at once" "none" "$(lv_alive "$LV_E/scripts")"
 
+echo "== leftover: kill9_tree leaves no child its parent started while it ran (LEFTOVER sleep 5.0) =="
+# a parent that starts a new child every few ms, as a loop starts its next sleep: a child started
+# between kill9_tree's list and its KILL of the parent had no parent left to find it by
+lv_sd="9$$.3"
+# shellcheck disable=SC2016  # the script's own variables, expanded when it runs
+printf 'i=0\nwhile [ "$i" -lt 2000 ]; do sleep %s & sleep 0.002; i=$((i + 1)); done\n' "$lv_sd" >"$LV_TMP/spawn.sh"
+bash "$LV_TMP/spawn.sh" &
+lv_sp=$!
+sleep 0.5
+kill9_tree "$lv_sp"; wait "$lv_sp" 2>/dev/null
+sleep 0.3
+check "kill9_tree: no child of a parent that kept starting children is left" "none" "$(lv_alive "sleep $lv_sd")"
+lv_left="$(lv_alive "sleep $lv_sd")"
+# shellcheck disable=SC2086  # a list of pids
+[ "$lv_left" = none ] || kill -9 $lv_left 2>/dev/null
+
 echo "== leftover: run-tests.sh --one takes a relative section path, and fails on a missing one =="
 printf 'check "relative section ran" "ok" "ok"\n' >"$LV_TMP/section-rel.sh"
 out="$(cd "$LV_TMP" && env -u HERDR_GRAPH_TEST_RUN HERDR_GRAPH_TEST_REAL_STATE="$LV_REAL" bash "$LV_P/tests/run-tests.sh" --one section-rel.sh 2>&1)"; rc=$?

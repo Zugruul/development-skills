@@ -61,6 +61,28 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.125.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): the control screen shows the next move card, and b, e, d jump to the next blocked, failed or done lane (#939) (`0b767703`)
+
+### v0.124.4 — 2026-12-11
+
+- perf(herdr-graph-engineering): engine ticks and event passes start far fewer processes (#937) (`a8834d52`)
+- test(herdr-graph-engineering): kill9_tree stops the loop before it lists its children, so no sleep 5.0 is left (#940) (`bf019ced`)
+- test(herdr-graph-engineering): the slow-lane handoff test keeps its tick budget and start on a slow runner (#938) (`d83323e6`)
+
+### v0.124.3 — 2026-12-10
+
+- fix(herdr-graph-engineering): hooks and feeders hand over to the installed copy the loop runs, and health warns when two copies run (#936) (`f5290896`)
+
+### v0.124.2 — 2026-12-10
+
+- fix(herdr-graph-engineering): a lane step with too little tick budget left defers its agent start to the next tick (#935) (`45b44ac5`)
+
+### v0.124.1 — 2026-12-10
+
+- fix(herdr-graph-engineering): a git fetch or worktree add the scripts run stops with every child at its time limit and starts no auto maintenance (#934) (`4e7864de`)
+
 ### v0.124.0 — 2026-12-10
 
 - feat(herdr-graph-engineering): the standup shows one heading per repository, its items ordered by project (#932) (`c9146223`)

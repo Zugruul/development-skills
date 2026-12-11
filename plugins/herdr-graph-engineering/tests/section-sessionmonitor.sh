@@ -15,7 +15,7 @@ for r in "$M_REPO" "$M_REPO2"; do
 done
 mkdir -p "$M_TMP/bin"
 M_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$M_TMP/state"
-ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_SM_PROC_STAT="$M_TMP/no-proc-stat" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 mdir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir; }
 mlane() { printf '%s/herdr-graph/%s.yaml' "$(mdir "$1")" "$2"; }
 mcount() { find "$(mdir "$M_REPO")/herdr-graph" "$(mdir "$M_REPO2")/herdr-graph" -maxdepth 1 \( -name 'monitor-session-*.yaml' -o -name 'session-monitor-*.yaml' \) 2>/dev/null | wc -l | tr -d ' '; }
@@ -186,6 +186,18 @@ check "the newest run is a changelog success, the newest ci run failed: a warnin
 rm -f "$M_TMP/bin/gh"
 out="$(PATH="$M_TMP/bin:$FIX/stub-herdr:/usr/bin:/bin" ms session-monitor health --repo "$M_REPO")"
 check "no gh: main's CI is unknown, never a failure" "main CI: unknown" "$out"
+# two plugin copies: the loop runs one (loop.code), the hooks another (hook.code, copy_handover)
+M_LS="$XDG_STATE_HOME/herdr-graph"
+mkdir -p "$M_LS"
+printf '%s\n' /inst/scripts >"$M_LS/loop.code"
+printf '%s\n' /inst/scripts >"$M_LS/hook.code"
+out="$(ms session-monitor health --repo "$M_REPO")"
+check "the loop and the hooks run one copy: ok" "plugin copy: loop and hooks run /inst/scripts (ok)" "$out"
+printf '%s\n' /checkout/scripts >"$M_LS/hook.code"
+out="$(ms session-monitor health --repo "$M_REPO")"
+check "the hooks run another copy than the loop: a warning" "plugin copy: the loop runs /inst/scripts, the hooks run /checkout/scripts (WARN: two copies run)" "$out"
+check "a warning in the first line" "HEALTH WARN" "$(head -1 <<<"$out")"
+rm -f "$M_LS/loop.code" "$M_LS/hook.code"
 
 echo "== session monitor: a lane with the old name is still the session's monitor =="
 ms monitor finding raise --repo "$M_REPO" --monitor monitor-session-graph --id F1 --symptom "gamma waits" --evidence "history line 2" --action none --tier safe --confidence high --undo none >/dev/null 2>&1

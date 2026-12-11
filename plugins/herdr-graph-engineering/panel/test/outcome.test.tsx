@@ -78,7 +78,7 @@ test('a done mark lasts about 2 s; a failure stays until the next action on it',
 test('answer popup: stays open while sending, keys locked but Esc; closes only on exit 0', async () => {
   const g = gated();
   const store = createStore(INITIAL, ctxFor, g.effects);
-  for (const i of [{type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'retry'}, {type: 'submit'}] as const) store.dispatch(i);
+  for (const i of [{type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'}, {type: 'text', text: 'retry'}, {type: 'submit'}] as const) store.dispatch(i);
   assert.equal(store.getState().popup?.kind, 'answer', 'still open while sending');
   const sending = store.getState().popup;
   assert.equal(sending?.kind === 'answer' && sending.sending, true);
@@ -100,7 +100,7 @@ test('answer popup: stays open while sending, keys locked but Esc; closes only o
 test('answer popup: Esc while sending closes it; a failure then reopens it with the draft', async () => {
   const g = gated();
   const store = createStore(INITIAL, ctxFor, g.effects);
-  for (const i of [{type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'fail it'}, {type: 'submit'}, {type: 'back'}] as const) store.dispatch(i);
+  for (const i of [{type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'}, {type: 'text', text: 'fail it'}, {type: 'submit'}, {type: 'back'}] as const) store.dispatch(i);
   assert.equal(store.getState().popup, null);
   g.release({ok: false, message: 'could not reach graph (exit 1); answer in its chat'});
   await store.settled();

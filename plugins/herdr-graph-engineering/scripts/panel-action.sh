@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # panel-action.sh -- the Herdr plugin's actions and hooks (see herdr-plugin.toml).
-# Usage: panel-action.sh toggle | data-toggle | restart | refresh | next-needs-me | open-link | restore | worktree-removed
+# Usage: panel-action.sh toggle | data-toggle | restart | refresh | next-needs-me | next --kind K | open-link | restore | worktree-removed
 #   toggle           close the graph panel in this tab, or open it to the right of the orchestrator
 #   data-toggle      [--lane L] [--repo DIR] [--source PANE]: close the data pane in this tab, or open it
 #                    right of the graph panel (a split with its widths set, else a popup); D in the panel
@@ -12,6 +12,7 @@
 #   refresh          ask the engine loop for new facts and a tick (ghfacts.sh request, honoured within
 #                    5 s); it sends no key to a panel pane: the Ink panel watches view.json
 #   next-needs-me    focus the next agent that waits on the user
+#   next --kind K    the panel of this tab moves its cursor to the next blocked, failed or done lane (panel-jump.json)
 #   open-link        (a link handler) open a clicked report path or pull request in a popup
 #   restore          (startup hook) replace stale panel shells in place, reopen the panel next to the
 #                    orchestrator and the data panes that were open, rewrite the sidebar tokens
@@ -553,6 +554,40 @@ next-needs-me)
         hx notification show "Nothing needs you" --body "No lane agent is waiting on you." >/dev/null 2>&1
         echo "NOTHING NEEDS YOU"
     fi ;;
+next)
+    # next --kind blocked|failed|done (the actions next-blocked, next-failed, next-done): the jump file
+    # for this tab's panel ({kind, at, tab, id}; the panel moves its cursor on its next poll), then that
+    # panel takes the focus; with no panel in the tab, one opens first
+    shift
+    kind=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --kind) kind="${2:-}"; shift 2 ;;
+            *) usage "panel-action.sh next --kind blocked|failed|done" ;;
+        esac
+    done
+    case "$kind" in blocked | failed | done | needs) ;; *) usage "panel-action.sh next --kind blocked|failed|done" ;; esac
+    target="${HERDR_PANE_ID:-}"
+    [ -n "$target" ] || target="$(orchestrator_pane)"
+    tab="${HERDR_TAB_ID:-}"
+    if [ -z "$tab" ] && [ -n "$target" ]; then
+        tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
+    fi
+    [ -n "$tab" ] || die "no tab for the panel: run this from a Herdr pane, or start the orchestrator first" 2
+    jump="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-jump.json"
+    mkdir -p "$(dirname "$jump")"
+    jq -cn --arg k "$kind" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg t "$tab" --arg id "$$-$RANDOM" \
+        '{kind: $k, at: $at, tab: $t, id: $id}' >"$jump.$$" && mv "$jump.$$" "$jump"
+    take_lock
+    # a stale panel shell in this tab becomes the panel (the toggle path): never a second one beside it
+    sweep_stale "$tab" >/dev/null
+    panel="$(panels "$tab" | head -n 1)"
+    if [ -z "$panel" ]; then
+        open_panel "$target"
+        panel="$(panels "$tab" | head -n 1)"
+    fi
+    [ -z "$panel" ] || hx plugin pane focus "$panel" >/dev/null 2>&1 || true
+    echo "JUMP $kind $tab" ;;
 open-link)
     url="${HERDR_PLUGIN_CLICKED_URL:-}"
     [ -n "$url" ] || die "no clicked URL" 2
@@ -589,5 +624,5 @@ worktree-removed)
             bash "$HERE/engine.sh" close --repo "$r" --lane "$lane"
         done
     done ;;
-*) usage "panel-action.sh toggle|data-toggle|refresh|next-needs-me|open-link|restore|worktree-removed" ;;
+*) usage "panel-action.sh toggle|data-toggle|refresh|next-needs-me|next --kind K|open-link|restore|worktree-removed" ;;
 esac

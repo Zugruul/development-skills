@@ -150,9 +150,12 @@ utc_at() {
 
 # kill9_tree PID: KILL for PID, then for every process under it (listed first: once PID is gone they
 # have no parent to find them by). A test that kills a gate or a loop with -9 to fake a crash stops its
-# children too, so none is left at the section's end (run-tests.sh: LEFTOVER)
+# children too, so none is left at the section's end (run-tests.sh: LEFTOVER). PID is stopped
+# (STOP) before its children are listed: a loop that started its next "sleep 5.0" between the list
+# and its KILL left that sleep with no parent (LEFTOVER sleep 5.0)
 kill9_tree() {
     local kids
+    kill -STOP "$1" 2>/dev/null
     kids="$(ps -A -o pid=,ppid= 2>/dev/null | awk -v top="$1" '{ kid[$2] = kid[$2] " " $1 }
         END { n = 1; q[1] = top; while (n > 0) { p = q[n]; n--; m = split(kid[p], k, " "); for (i = 1; i <= m; i++) { print k[i]; n++; q[n] = k[i] } } }')"
     kill -9 "$1" 2>/dev/null

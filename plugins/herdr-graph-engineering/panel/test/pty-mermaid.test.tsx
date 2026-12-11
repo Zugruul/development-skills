@@ -13,7 +13,7 @@ const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const COLS = 40;
-const ROWS = 30;
+const ROWS = 34; // 30 rows and the next move card (4 rows) above the list
 
 test('PTY 40 columns: boxes and Node: under the map; > selects the next node; v does nothing', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});

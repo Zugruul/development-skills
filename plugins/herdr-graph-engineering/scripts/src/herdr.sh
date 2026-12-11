@@ -168,6 +168,8 @@ hx() {
         sock="${HERDR_SOCKET_PATH:-}"
     fi
     herdr_bin || { printf '%s\n' "$HERDR_BIN_ERROR" >&2; return 127; }
+    # a call that may change the agents drops the tick's agent list (agent_list_memo)
+    [ -z "${HERDR_GRAPH_AGENT_LIST_MEMO:-}" ] || herdr_read_verb "${1:-}" "${2:-}" || [ ! -f "$HERDR_GRAPH_AGENT_LIST_MEMO" ] || : 2>/dev/null >"$HERDR_GRAPH_AGENT_LIST_MEMO"
     if [ -n "$sock" ]; then
         env -u HERDR_SESSION -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} HERDR_SOCKET_PATH="$sock" "$HERDR_BIN_FOUND" "$@"
     else
@@ -201,6 +203,27 @@ hj() { # jq arguments, applied to the last herdr answer
 err_code() {
     [ "$HC_JSON" -eq 1 ] || return 0
     hj -r '(.error | objects | .code) // ""'
+}
+
+# herdr_read_verb VERB SUB: 0 for a call that only reads (it changes no agent, pane or workspace)
+herdr_read_verb() {
+    case "$1 $2" in
+        "agent list" | "agent get" | "agent read" | "pane list" | "pane get" | "pane read" | "workspace list" | "workspace get" | "tab list" | "tab get" | "plugin list" | "--version "* | "--help "*) return 0 ;;
+    esac
+    return 1
+}
+
+# agent_list_memo: `hx agent list`, read at most once while HERDR_GRAPH_AGENT_LIST_MEMO names a file
+# that exists (engine.sh tick makes it empty at its start and removes it at its end, and its lane
+# steps, the processes it starts included, read the one list). An empty file is no memo; a failed
+# read is not kept; hx empties it on any call that may change the agents. A loop that waits for an
+# agent's state calls hx itself, never this.
+agent_list_memo() {
+    local m="${HERDR_GRAPH_AGENT_LIST_MEMO:-}" out
+    if [ -n "$m" ] && [ -s "$m" ]; then cat "$m" 2>/dev/null && return 0; fi
+    out="$(hx agent list)" || return $?
+    if [ -n "$m" ] && [ -f "$m" ]; then printf '%s\n' "$out" >"$m.$$" 2>/dev/null && mv -f "$m.$$" "$m" 2>/dev/null; rm -f "$m.$$" 2>/dev/null; fi
+    printf '%s\n' "$out"
 }
 
 err_text() {

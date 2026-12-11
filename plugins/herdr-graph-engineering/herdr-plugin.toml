@@ -4,7 +4,7 @@
 # or, from a checkout: herdr plugin link plugins/herdr-graph-engineering
 id = "herdr-graph-engineering.graph"
 name = "Graph"
-version = "0.124.0"
+version = "0.125.0"
 min_herdr_version = "0.9.5"
 description = "The graph engineering panel: lanes that need you, are working or are done, with refresh, an interval toggle, jump, answer and detail."
 platforms = ["linux", "macos"]
@@ -75,6 +75,24 @@ id = "next-needs-me"
 title = "Graph: next lane that needs me"
 contexts = ["pane", "workspace"]
 command = ["bash", "scripts/panel-action.sh", "next-needs-me"]
+
+[[actions]]
+id = "next-blocked"
+title = "Graph: next blocked lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "blocked"]
+
+[[actions]]
+id = "next-failed"
+title = "Graph: next failed lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "failed"]
+
+[[actions]]
+id = "next-done"
+title = "Graph: next done lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "done"]
 
 [[actions]]
 id = "open-link"

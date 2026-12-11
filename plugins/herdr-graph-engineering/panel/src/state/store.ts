@@ -51,10 +51,14 @@ export function createStore(
   const set = (next: PanelState): void => {
     if (next === state) return;
     const was = state.armed;
+    const wasCard = state.cardArmed;
     state = next;
     // a new arm: its timer disarms it after ARM_MS unless a second press or another key came first
     const armed = next.armed;
     if (armed && armed !== was) platform().later(options.armMs ?? ARM_MS, () => store.dispatch({type: 'disarm', seq: armed.seq}));
+    // the next move card's [x] the same (state.cardArmed)
+    const card = next.cardArmed;
+    if (card && card !== wasCard) platform().later(options.armMs ?? ARM_MS, () => store.dispatch({type: 'disarm', seq: card.seq}));
     for (const l of listeners) l();
   };
 

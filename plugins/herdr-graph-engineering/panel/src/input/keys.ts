@@ -29,7 +29,10 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'k': return {type: 'move', delta: -1};
     case 'g': return {type: 'edge', to: 'first'};
     case 'G': return {type: 'edge', to: 'last'};
-    case 'n': return {type: 'nextNeeds'};
+    case 'n': return {type: 'nextKind', kind: 'needs', delta: 1};
+    case 'b': return {type: 'nextKind', kind: 'blocked', delta: 1};
+    case 'e': return {type: 'nextKind', kind: 'failed', delta: 1};
+    case 'd': return {type: 'nextKind', kind: 'done', delta: 1};
     case ' ': return {type: 'fold', open: null};
     case '-': return {type: 'foldGroup', section: null, open: false};
     case '+': case '=': return {type: 'foldGroup', section: null, open: true};
@@ -112,7 +115,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · s or [share] shares every update of it (a heading: every change under it) · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
-  ['n', 'next lane that needs you'],
+  ['n b e d', 'next lane that needs you, next blocked (paused, a blocked node), failed (a failed node or a failed check of an open PR), done (landable, merged, done); each wraps'],
   ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file · a MONITORING or INGESTION row, a note: unfold, fold'],
   ['← → Space', 'fold, unfold, toggle'],
   ['- +', 'collapse, expand every lane of the group'],
@@ -138,7 +141,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['< >', 'graph tab: previous, next node of the boxes under the map; a click on a box selects it too · audit sub-tab: previous, next filter'],
   ['P H R J U F T L', 'graph tab: open a file of the selected node: plan md, plan html, report, result, summary, findings, posting, gate log (the Node box lists them; a click opens one too)'],
   ['v', 'report tab: mermaid diagrams drawn or as source'],
-  ['m', 'the overview strip above the list (every lane): on or off'],
+  ['m', 'the overview strip and the next move card above the list: on or off'],
   ['M', 'stats: the numbers of today over every lane, each with its source and coverage; one lane: tab 5'],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],

@@ -80,6 +80,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 # shellcheck source=src/gh.sh
 . "$HERE/src/gh.sh"
 # shellcheck source=src/afk.sh
@@ -263,7 +265,7 @@ can_land() {
     b="${b:-main}"
     h="$(git -C "$repo" rev-parse --verify -q "refs/heads/$branch")"
     if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-        git -C "$repo" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>/dev/null || true
+        git_limit -C "$repo" fetch -q origin "+refs/heads/$b:refs/remotes/origin/$b" 2>/dev/null || true
     fi
     ! git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$b" >/dev/null || b="origin/$b"
     if git -C "$repo" merge-base --is-ancestor "$b" "$h" 2>/dev/null; then hold=true skip=""; else skip="its head ${h:0:7} does not include $b"; fi
@@ -296,7 +298,7 @@ lane_checkout() {
     wt_broken=""
     [ -n "$wt" ] && [ -z "$(git -C "$wt" rev-parse --git-dir 2>&1 >/dev/null)" ] && return 0
     git -C "$repo" remote get-url origin >/dev/null 2>&1 || return 0
-    git -C "$repo" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || return 0
+    git_limit -C "$repo" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || return 0
     h="$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$branch")" || return 0
     # a local branch with commits origin does not have keeps its own head (the push check refuses it)
     [ -z "$head" ] || git -C "$repo" merge-base --is-ancestor "$head" "$h" 2>/dev/null || return 0
@@ -304,7 +306,7 @@ lane_checkout() {
 }
 tmp_wt_remove() {
     [ -n "$tmp_wt" ] || return 0
-    git -C "$repo" worktree remove --force "$tmp_wt" >/dev/null 2>&1 || true
+    git_limit -C "$repo" worktree remove --force "$tmp_wt" >/dev/null 2>&1 || true
     rm -rf "${tmp_wt:?}"
     [ -z "$tmp_br" ] || git -C "$repo" branch -q -D "$tmp_br" >/dev/null 2>&1 || true
 }
@@ -317,7 +319,7 @@ bump_checkout() {
         trap tmp_wt_remove EXIT
         # bump-at-merge.sh needs a branch: a temporary one, deleted with the worktree
         tmp_br="herdr-graph-merge-bump/${tmp_wt##*.}"
-        git -C "$repo" worktree add -q -b "$tmp_br" "$tmp_wt" "$head" >/dev/null 2>&1 ||
+        git_limit -C "$repo" worktree add -q -b "$tmp_br" "$tmp_wt" "$head" >/dev/null 2>&1 ||
             no "the lane's checkout of $branch is broken and a temporary worktree of it could not be made" "tell the user"
     fi
     bwt="$tmp_wt"
@@ -368,8 +370,8 @@ if [ -n "$bypass" ]; then
     [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
     base="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"$pj")"
     if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
-        git -C "$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null || no "could not fetch $base from origin" "try again later"
-        git -C "$repo" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || no "could not fetch $branch from origin" "push the branch"
+        git_limit -C "$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null || no "could not fetch $base from origin" "try again later"
+        git_limit -C "$repo" fetch -q origin "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null || no "could not fetch $branch from origin" "push the branch"
         [ "$(git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$branch")" = "$head" ] || no "the checkout's head ${head:0:7} is not pushed" "push the branch (never forced)"
         base="origin/$base"
     fi
@@ -517,7 +519,7 @@ pj_identity
 base="$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"$pj")"
 if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
     # the versions and the lane's own diff are compared with the base as it is now
-    git -C "$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null ||
+    git_limit -C "$repo" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" 2>/dev/null ||
         no "could not fetch $base from origin" "sweep again later" land
 fi
 ! git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null || base="origin/$base"

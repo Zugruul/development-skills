@@ -19,6 +19,8 @@ import {frameRows, splitWidth} from '../model/layout.js';
 import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
+import type {NextKind} from '../model/next-move.js';
+import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
@@ -69,9 +71,11 @@ export interface AppProps {
   readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
   /** Writes this panel's selection for its data pane (source/select-source.ts); none in --mock. */
   readonly selection?: SelectionWriter | null;
+  /** The Herdr actions next-blocked, next-failed, next-done (source/jump.ts): checked on each poll of the source. */
+  readonly jump?: {readonly check: () => NextKind | null} | null;
 }
 
-export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null}: AppProps) {
+export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null, jump = null}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
@@ -155,8 +159,13 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     store.dispatch(intent);
     if (intent.type !== 'hover') noteAction(actionText(intent, store.getState().cursorId));
   }, [store]);
+  // a Herdr action (next-blocked, next-failed, next-done) for this tab: on the next poll the cursor jumps
+  useEffect(() => source.onPoll?.(() => {
+    const kind = jump?.check();
+    if (kind) apply({type: 'nextKind', kind, delta: 1});
+  }), [source, jump, apply]);
 
-  const mode: KeyMode = state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup ? 'popup' : 'list';
+  const mode: KeyMode =state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup ? 'popup' : 'list';
   // A stdin that is not a terminal (a pipe, /dev/null) has no raw mode: the panel draws and reads no input.
   const {stdin, internal_eventEmitter: events, isRawModeSupported: rawMode} = useStdin();
   const isRawModeSupported = rawMode === true; // stdin.isTTY is undefined, not false, for a pipe
@@ -244,6 +253,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
+      {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {state.screen === 'standup'
         ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} shareable={shareable} />
         : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}

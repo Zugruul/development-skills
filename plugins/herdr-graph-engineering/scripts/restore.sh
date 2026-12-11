@@ -24,6 +24,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -72,7 +74,7 @@ drop_stale_record() { # checkout
             "$admin" "$(LC_ALL=C ls -Ap "$admin" | awk '{printf "%s%s", s, $0; s = ", "}')" "$repo" "$1"
         die "WORKTREE NOT RESTORED: git's record of the missing checkout $1 holds files git did not write"
     fi
-    git -C "$repo" worktree remove "$1" 2>/dev/null
+    git_limit -C "$repo" worktree remove "$1" 2>/dev/null
 }
 
 # Each create is recorded around its call (plan G.6): the intent first (an entry `creating`), then

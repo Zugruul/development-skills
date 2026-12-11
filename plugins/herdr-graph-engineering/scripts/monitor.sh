@@ -217,11 +217,19 @@ lane_path() { # lane -> its file, open or closed, or nothing
     if [ -f "$dir/$1.yaml" ]; then printf '%s' "$dir/$1.yaml"
     elif [ -f "$dir/closed/$1.yaml" ]; then printf '%s' "$dir/closed/$1.yaml"; fi
 }
+# mon_file: mf, the monitor's lane file, and MON_UNTIL and MON_TARGETS, its inputs (a line break in
+# one read as ";", which both readers split on), from one yq; this script never writes them
+MON_MF="" MON_UNTIL="" MON_TARGETS=""
 mon_file() {
+    local pat=""
     [ -n "$mon" ] || usage "monitor.sh $cmd --monitor M [--repo DIR]"
     mf="$(lane_path "$mon")"
     [ -n "$mf" ] || die "NO LANE: $mon" 6
-    [ "$(yq -r '.pattern // ""' "$mf")" = monitor ] || die "NOT A MONITOR: lane $mon is no monitor lane" 6
+    [ "$MON_MF" != "$mf" ] || return 0
+    { IFS= read -r pat; IFS= read -r MON_UNTIL; IFS= read -r MON_TARGETS; } < <(yq -r '(.pattern // "" | tostring | sub("\n"; " ")),
+        (.inputs.until // "" | tostring | sub("\n"; ";")), (.inputs.targets // "" | tostring | sub("\n"; ";"))' "$mf" 2>/dev/null)
+    [ "$pat" = monitor ] || die "NOT A MONITOR: lane $mon is no monitor lane" 6
+    MON_MF="$mf"
 }
 
 # targets_of LIST: one "kind<TAB>value" line per target (lane, pr, cmd)
@@ -238,7 +246,7 @@ targets_of() {
         esac
     done
 }
-mon_targets() { mon_file; targets_of "$(yq -r '.inputs.targets // ""' "$mf")"; }
+mon_targets() { mon_file; targets_of "$MON_TARGETS"; }
 
 # the facts cache entry of a pull request URL (this repository's by number, another's by URL)
 cache_pr() {
@@ -254,7 +262,7 @@ checks_line() { # PR json -> "name: result, ..."
 AGENTS="[]"
 agents_load() {
     herdr_bin || return 0
-    AGENTS="$(hx agent list 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
+    AGENTS="$(agent_list_memo 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
     [ -n "$AGENTS" ] || AGENTS="[]"
 }
 
@@ -366,7 +374,7 @@ until_cond() { # target -> its condition
 do_until() {
     local u k v c f lj st prs node all=0 any=0 ev met
     mon_file
-    u="$(yq -r '.inputs.until // ""' "$mf")"
+    u="$MON_UNTIL"
     while IFS=$'\t' read -r k v; do
         [ -n "$k" ] || continue
         any=1 met=0 ev=""

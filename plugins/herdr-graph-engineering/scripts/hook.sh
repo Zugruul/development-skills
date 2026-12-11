@@ -34,6 +34,10 @@ panes="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
 HERE="$(cd "$HERE" 2>/dev/null && pwd)" || exit 0
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
+copy_handover hook.sh "$@"
 # a hook runs on every agent turn: it never calls gh (src/gh.sh refuses it on this path)
 export HERDR_GRAPH_PANEL=1
 # shellcheck source=src/result.sh
