@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {costsLines} from '../src/model/costs-cells.js';
+import {reportView} from '../src/model/detail-lines.js';
+import type {ReportDoc} from '../src/model/report-doc.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {mapLines} from '../src/model/flow-cells.js';
 import {lineText, type Line} from '../src/model/lines.js';
@@ -82,6 +84,19 @@ test('look diagrams boxes: Mermaid plain boxes get rounded corners', () => {
   const boxed = withLook({diagrams: 'boxes'}, () => text(mermaidLines(src, 80)));
   assert.match(boxed, /╭/);
   assert.doesNotMatch(boxed, /┌/);
+});
+
+test('look diagrams boxes: the report tab draws its Mermaid again after a diagrams change, on the same doc', () => {
+  const base = lane('rate-limit');
+  const l: Lane = {...base, nodes: base.nodes.map((n, i) => (i === 0 ? {...n, ref: '/abs/impl.md'} : n))};
+  const md = '# Impl\n\n```mermaid\nflowchart LR\n  a[start] --> b[end]\n```\n';
+  const doc: ReportDoc = {path: '/abs/impl.md', state: 'ok', text: md, cut: false, size: md.length};
+  const today = text(reportView(l, 60, 0, doc).lines);
+  assert.match(today, /┌/);
+  const boxed = withLook({diagrams: 'boxes'}, () => text(reportView(l, 60, 0, doc).lines));
+  assert.match(boxed, /╭/);
+  assert.doesNotMatch(boxed, /┌/);
+  assert.match(text(reportView(l, 60, 0, doc).lines), /┌/, 'back to today draws square corners again');
 });
 
 test('look motion spinner: the running node draws the frame\'s braille cell on both maps; off keeps its mark', () => {

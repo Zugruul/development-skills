@@ -19,7 +19,8 @@ import {lineText, type Line} from '../src/model/lines.js';
 import {LOOK_FIRST_ROW, lookLines, setDrawLook} from '../src/model/look-cells.js';
 import {TODAY, type Look} from '../src/model/look.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
-import {popupBox} from '../src/model/targets-cells.js';
+import {windowFor} from '../src/model/scroll.js';
+import {popupBox, popupClick} from '../src/model/targets-cells.js';
 import type {ViewSnapshot} from '../src/model/types.js';
 import {realEffects} from '../src/source/effects.js';
 import {readLook, uiStatePath} from '../src/source/ui-state.js';
@@ -44,8 +45,8 @@ function golden(name: string, actual: string): void {
   assert.equal(actual, readFileSync(file, 'utf8').replace(/\n$/, ''), `golden ${name}`);
 }
 
-function ctxFor(state: PanelState, snap: ViewSnapshot = FIXTURE) {
-  return contextFor(state, {snap, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), columns: COLS, paneRows: ROWS,
+function ctxFor(state: PanelState, snap: ViewSnapshot = FIXTURE, paneRows = ROWS) {
+  return contextFor(state, {snap, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), columns: COLS, paneRows,
     listWidth: splitWidth(COLS).list, rowsFor: createRowsCache()});
 }
 const step = (s: PanelState, ...intents: Parameters<typeof update>[1][]): [PanelState, Effect | null] => {
@@ -106,12 +107,54 @@ test('look popup: a click on a row\'s ‹ or › steps that row', () => {
   assert.deepEqual(e, {type: 'saveLook', look: {...TODAY, diagrams: 'boxes'}});
 });
 
+test('look popup in a short pane: the window follows the cursor, so › motion shows after j ×5', async () => {
+  for (const rows of [16, 17, 18]) {
+    const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: COLS, rows}} mouse={false} />);
+    try {
+      await sleep(20);
+      app.stdin.write('V');
+      await sleep(20);
+      for (let i = 0; i < 5; i++) { app.stdin.write('j'); await sleep(10); }
+      const frame = strip(app.lastFrame());
+      assert.match(frame, /› motion/, `${rows} rows: the cursor's row is drawn`);
+      assert.doesNotMatch(frame, /PgUp PgDn/, `${rows} rows: the hint names no keys that do nothing`);
+    } finally {
+      app.unmount();
+      setDrawLook(TODAY, 3, 0);
+    }
+  }
+});
+
+test('look popup in a short pane: a click on the scroll hint does nothing; a click on a shown row\'s › steps that row', () => {
+  const rows = 17;
+  let s: PanelState = update(INITIAL, {type: 'look'}, ctxFor(INITIAL, FIXTURE, rows))[0];
+  for (let i = 0; i < 5; i++) s = update(s, {type: 'move', delta: 1}, ctxFor(s, FIXTURE, rows))[0];
+  const ctx = ctxFor(s, FIXTURE, rows);
+  const box = popupBox(s, ctx, COLS);
+  assert.ok(box);
+  const lines = ctx.popup.lines ?? [];
+  const win = windowFor(lines.length, ctx.popup.rows);
+  assert.ok(win.scrollable, 'the pane is short enough to scroll the popup');
+  const hintLine = box.top + 2 + win.rows;
+  for (let col = box.left; col < box.left + box.width; col++) assert.equal(popupClick(s, ctx, COLS, hintLine, col), null, `hint column ${col}`);
+  // the motion row (the cursor's) is drawn: find its › on screen
+  let hit = false;
+  for (let at = 0; at < win.rows && !hit; at++) {
+    for (let col = box.textLeft; col < box.textLeft + popupTextWidth(COLS); col++) {
+      const i = popupClick(s, ctx, COLS, box.top + 2 + at, col);
+      if (i && typeof i === 'object' && i.type === 'lookStep' && i.kind === 'motion' && i.delta === 1) { hit = true; break; }
+    }
+  }
+  assert.ok(hit, 'the shown motion row steps on a click');
+});
+
 test('look popup lines: hint, 6 rows with ‹ style › and a sample, footer; needs 256 colours at a low depth; goldens at 80 and 58 columns', () => {
   const t = text(lookLines(PICKED, 0, popupTextWidth(80), 3));
   assert.match(t, /↑↓ kind · ←→ style · 0 all today · Esc/);
   assert.match(t, /saved in panel-ui\.json · V opens/);
   for (const k of ['line', 'bars', 'spark', 'heatmap', 'diagrams', 'motion']) assert.match(t, new RegExp(`${k}\\s+‹ \\S`), k);
   assert.match(text(lookLines(PICKED, 0, popupTextWidth(80), 1)), /line\s+‹ area\+axes\s+›\s+needs 256 colours/);
+  assert.match(t, /motion\s+‹ spinner\s+›\s+\S 2 a second/, 'the sample states the spinner rate the motion timer runs (2 frames a second)');
   for (const cols of [80, 58]) {
     const lines = lookLines(PICKED, 1, popupTextWidth(cols), 3);
     for (const l of lines) assert.ok(lineText(l).length <= popupTextWidth(cols), `${cols}: ${lineText(l)}`);
