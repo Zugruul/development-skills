@@ -61,8 +61,17 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-11
+### v0.125.1 — 2026-12-11
 
+- fix(herdr-graph-engineering): at an equal version the copy with the later commit wins, so the loop and the hooks run the same copy (#941) (`ea74f4ed`)
+
+### v0.125.0 — 2026-12-11
+
+- feat(herdr-graph-engineering): the control screen shows the next move card, and b, e, d jump to the next blocked, failed or done lane (#939) (`0b767703`)
+
+### v0.124.4 — 2026-12-11
+
+- perf(herdr-graph-engineering): engine ticks and event passes start far fewer processes (#937) (`a8834d52`)
 - test(herdr-graph-engineering): kill9_tree stops the loop before it lists its children, so no sleep 5.0 is left (#940) (`bf019ced`)
 - test(herdr-graph-engineering): the slow-lane handoff test keeps its tick budget and start on a slow runner (#938) (`d83323e6`)
 

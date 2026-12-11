@@ -475,6 +475,25 @@ printf '       3\n' >"$P_REPO/padded.txt"
 check_eq "a raw value has no leading spaces (BSD wc -l pads its count)" "3 ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat padded.txt' --test '== 3' 2>&1 | jq -r '"\(.value) \(.state)"')"
 rm -f "$P_REPO/padded.txt"
 check "grep with no match inside a pipe is no failure" "ok" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: cat app.log | grep NOPE | wc -l' --test '== 0' 2>&1 | jq -r .state)"
+# ping exits 1 when no reply comes (a total outage): a value the test reads, not a failed read;
+# exit 2 (bad host, no permission) stays a failed read
+cat >"$P_BIN/ping" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *badhost*) echo "ping: badhost: Name or service not known" >&2; exit 2 ;;
+    *) printf '4 packets transmitted, 0 received, 100%% packet loss, time 3062ms\n'; exit 1 ;;
+esac
+EOF
+chmod +x "$P_BIN/ping"
+cp "$P_BIN/ping" "$P_BIN/ping.exe"
+printf 'monitor_allow:\n  - "ping -c 4 1.1.1.1"\n  - "ping.exe -n 4 1.1.1.1"\n  - "ping -c 4 badhost"\n' >"$P_REPO/.herdr-graph/settings.yaml"
+P_LOSS='regex:([0-9]+)% packet loss'
+check_eq "ping exit 1 with 100% loss fails the test with value 100" "100 fail" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: ping -c 4 1.1.1.1' --parse "$P_LOSS" --test '< 50' 2>&1 | jq -r '"\(.value) \(.state)"')"
+check_eq "ping.exe exit 1 is a value too" "100 fail" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: ping.exe -n 4 1.1.1.1' --parse "$P_LOSS" --test '< 50' 2>&1 | jq -r '"\(.value) \(.state)"')"
+check "ping exit 2 stays a failed read" "error" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: ping -c 4 badhost' --parse "$P_LOSS" --test '< 50' 2>&1 | jq -r .state)"
+check "grep's exit 2 stays a failed read" "error" "$(ps_ monitor probe --repo "$P_REPO" --read 'cmd: grep -c x /nonexistent-monitor-review' --test '== 0' 2>&1 | jq -r .state)"
+rm -f "$P_BIN/ping" "$P_BIN/ping.exe"
+: >"$P_REPO/.herdr-graph/settings.yaml"
 
 echo "== probe: the session monitor's own health target passes the guard, nothing else of bash =="
 check "the health target is allowed" "ALLOWED" "$(pg "bash \"$PLUGIN/scripts/session-monitor.sh\" health --repo \"$P_REPO\"")"
