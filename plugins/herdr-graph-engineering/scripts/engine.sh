@@ -251,6 +251,17 @@ if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     case "$tl_b" in '' | *[!0-9]* | 0) tl_b=60 ;; esac
     case "$tl_l" in '' | *[!0-9]* | 0) tl_l=45 ;; esac
     case "$tl" in '' | *[!0-9]* | 0) tl=$((tl_b + tl_l + 30)) ;; esac
+    # a signal to this wrapper stops the tick under it and waits for its EXIT trap (its temporary
+    # files and its lock go), then the watchdog
+    tl_stop() {
+        set -- "$1" ${RUN_LIMIT_KIDS:-}
+        [ -z "${2:-}" ] || { kill_tree "$2"; wait "$2" 2>/dev/null; }
+        [ -z "${3:-}" ] || kill "$3" 2>/dev/null
+        exit "$1"
+    }
+    trap 'tl_stop 143' TERM
+    trap 'tl_stop 129' HUP
+    trap 'tl_stop 130' INT
     HERDR_GRAPH_TICK_LIMITED=1 run_limit "$tl" bash "$HERE/engine.sh" "$@"
     rc=$?
     if [ "$rc" -eq 124 ]; then
