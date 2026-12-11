@@ -16,10 +16,12 @@ interface Props {
   readonly changed?: boolean;
   /** [start] left of the badges: a NEEDS YOU lane with no recorded question. */
   readonly start?: string | undefined;
+  /** The Look part (model/look-cells.ts laneLook); absent: from the Look as drawn now. */
+  readonly look?: string | undefined;
 }
 
 /** A lane's first line: chevron, name, pattern, repository, "<node> failing", and badges on the right. */
-export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false, start}: Props) {
+export const LaneHead = memo(function LaneHead({lane, folded, selected, width, changed = false, start, look: given}: Props) {
   const right = laneBadges(lane);
   const repo = lane.repo.split('/').at(-1) ?? '';
   const note = lane.addressedNote ? ` · ${lane.addressedNote}` : '';
@@ -29,7 +31,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
   const failing = tag ? ` · ${tag}` : '';
   // the Look on the lane row: the spinner while a node runs, the nodes done of all with eighths+pie;
   // dropped whole when the row would not fit, never cutting the name, the badges, the age or the PR
-  const look = laneLook(lane);
+  const look = given ?? laneLook(lane);
   const extra = look && `${base}${failing}${note}`.length + look.length + tail <= width ? look : '';
   const left = `${base}${failing}${note}${extra}`;
   const pad = Math.max(1, width - left.length - tail);

@@ -1,0 +1,10 @@
+↑↓ kind · ←→ style · 0 all today · Esc
+
+  line     ‹ area+axes   ›  ┤▄▆█▆▄ cpu 72
+› bars     ‹ eighths+pie ›  ◑ ████▊ 62%
+  spark    ‹ marks       ›  ▁▃▅▇▅▃ ↓2 ↑9 ≥8
+  heatmap  ‹ today       ›  ░▒▓█▓▒
+  diagrams ‹ boxes       ›  ╭✓╮▶┏▶┓▶╌·╌
+  motion   ‹ spinner     ›  ⠋ 4 a second
+
+saved in panel-ui.json · V opens

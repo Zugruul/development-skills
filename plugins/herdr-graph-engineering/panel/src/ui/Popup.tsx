@@ -14,6 +14,8 @@ import {fit} from '../model/derive.js';
 import {seg, type Line} from '../model/lines.js';
 import type {RenderedHeading} from '../model/markdown-cells.js';
 import {theme} from './theme.js';
+import {lookLines} from '../model/look-cells.js';
+import type {Look} from '../model/look.js';
 
 interface Props {
   readonly popup: PopupState;
@@ -31,6 +33,8 @@ interface Props {
   readonly real?: ReadonlyMap<string, string>;
   /** The link target under the mouse pointer (PanelState.hoverLink): a link in the popup's lines shows the hover style. */
   readonly hoverLink?: string | null;
+  /** The Look, for the Look popup. */
+  readonly look?: Look;
 }
 
 /** One line a heading, indented by level; the cursor's line has › and is inverse. */
@@ -54,7 +58,7 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null, look}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
@@ -96,6 +100,12 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
           <Text bold>Stats: each number with its source and coverage</Text>
           <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or M closes</Text>
+        </>
+      )}
+      {popup.kind === 'look' && look && (
+        <>
+          <Text bold>Look: a drawing style per chart kind</Text>
+          <LinesView lines={lookLines(look, popup.cursor, tw)} scroll={0} rows={inner - POPUP_FIXED_ROWS.look} keys={SCROLL_KEYS} />
         </>
       )}
       {popup.kind === 'why' && lane && (

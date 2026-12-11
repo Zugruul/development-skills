@@ -21,7 +21,7 @@ export function popupInnerRows(listHeight: number): number {
 }
 
 /** Rows a popup keeps for fixed lines (title, hints, the draft), by kind. */
-export const POPUP_FIXED_ROWS = {answer: 4, help: 2, alerts: 2, outline: 2, stats: 2, why: 2, rounds: 2, note: 2} as const;
+export const POPUP_FIXED_ROWS = {answer: 4, help: 2, alerts: 2, outline: 2, stats: 2, why: 2, rounds: 2, note: 2, look: 1} as const;
 
 /** Rows for a detail tab's body: header and tab bar take 2, one blank row, and the action bar the last row. */
 export function detailBodyRows(listHeight: number): number {

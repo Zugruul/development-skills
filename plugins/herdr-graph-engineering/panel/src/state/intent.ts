@@ -5,6 +5,7 @@
 import type {Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
+import type {LookKind} from '../model/look.js';
 
 export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe' | 'standup';
 export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe', 'standup'];
@@ -107,5 +108,11 @@ export type Intent =
   | {readonly type: 'standupCopyDay'; readonly day: string}
   /** [- collapse all] or [+ expand all] of the standup screen footer (- and + are foldGroup). */
   | {readonly type: 'standupFoldAll'; readonly open: boolean}
+  /** V: the Look popup (a drawing style per chart kind) opens, or closes. */
+  | {readonly type: 'look'}
+  /** ←→ h l Enter Space in the Look popup, or a click on a row's ‹ ›: that kind's style (kind: the cursor's when absent) steps by delta. */
+  | {readonly type: 'lookStep'; readonly delta: -1 | 1; readonly kind?: LookKind}
+  /** 0 in the Look popup: every kind today. */
+  | {readonly type: 'lookReset'}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
   | {readonly type: 'disarm'; readonly seq: number};
