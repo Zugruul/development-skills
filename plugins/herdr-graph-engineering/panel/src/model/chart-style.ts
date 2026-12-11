@@ -6,6 +6,7 @@
 // again and ignores anything else.
 
 import type {ColorName} from './lines.js';
+import type {Look} from './look.js';
 
 export type LineStyle = 'asciichart' | 'braille';
 export type YFormat = 'auto' | 'fixed' | 'si';
@@ -45,6 +46,21 @@ export interface ChartStyle {
   /** The colours of the chart parts that are no series. */
   readonly axis: ColorName;
   readonly label: ColorName;
+  // The Look (model/look.ts, set by lookStyle); a stream's meta.style cannot set these.
+  /** line axes: ticks at 1, 2, 2.5 or 5 × 10ⁿ, the unit on top, end labels, ┴ ticks and now. */
+  readonly axes: boolean;
+  /** line area: the first series as half blocks over a filled area (needs 256 colours). */
+  readonly area: boolean;
+  /** bars and gauges in steps of one eighth of a cell. */
+  readonly eighths: boolean;
+  /** a pie glyph before each gauge. */
+  readonly pie: boolean;
+  /** spark marks: ↓min ↑max, the smallest threshold and the breach cells. */
+  readonly spark_marks: boolean;
+  /** the heatmap: today's shades, or the ramp (2 keys a line with ▀, needs 256 colours). */
+  readonly heat: 'shades' | 'ramp';
+  /** No colour (NO_COLOR): a spark row with a breach gets ! after it. */
+  readonly mono: boolean;
 }
 
 export const DEFAULT_STYLE: ChartStyle = {
@@ -67,7 +83,32 @@ export const DEFAULT_STYLE: ChartStyle = {
   frame: '┌┐└┘─│',
   axis: 'dim',
   label: 'grey',
+  axes: false,
+  area: false,
+  eighths: false,
+  pie: false,
+  spark_marks: false,
+  heat: 'shades',
+  mono: false,
 };
+
+/**
+ * The chart style of the Look's line, bars, spark and heatmap kinds at a colour depth (0 to 3): today's
+ * look is DEFAULT_STYLE itself; area and ramp need 256 colours and draw today's line and shades below.
+ * The stream's own meta.style comes on top of it (styleOf(meta, lookStyle(...))).
+ */
+export function lookStyle(look: Look, level: number): ChartStyle {
+  const deep = level >= 2;
+  const area = deep && (look.line === 'area' || look.line === 'area+axes');
+  const axes = look.line === 'axes' || look.line === 'area+axes';
+  const heat = deep && look.heatmap === 'ramp' ? 'ramp' : 'shades';
+  const eighths = look.bars !== 'today';
+  const pie = look.bars === 'eighths+pie';
+  const marks = look.spark === 'marks';
+  const mono = level <= 0;
+  if (!area && !axes && heat === 'shades' && !eighths && !marks) return DEFAULT_STYLE;
+  return {...DEFAULT_STYLE, axes, area, heat, eighths, pie, spark_marks: marks, mono};
+}
 
 /** The tone names of references/monitor.md and model/tones.ts, as colours. */
 const TONES: Readonly<Record<string, ColorName>> = {cyan: 'cyan', amber: 'amber', red: 'red', green: 'green', grey: 'grey', purple: 'purple', blue: 'blue'};

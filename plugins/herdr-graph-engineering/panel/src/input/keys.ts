@@ -1,8 +1,8 @@
 // Keys → intents. Pure: Ink's (input, key) pair in, one intent or null out.
 // The mode says who takes the keys: the list, a text field (filter, answer
-// draft), or a popup without a field (confirm, help).
+// draft), a popup without a field (confirm, help), or the Look popup (its rows and styles).
 
-export type KeyMode = 'list' | 'text' | 'popup';
+export type KeyMode = 'list' | 'text' | 'popup' | 'look';
 
 import type {Key} from 'ink';
 import type {Intent} from '../state/intent.js';
@@ -13,6 +13,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
   const typing = mode === 'text';
   if (MOUSE.test(input)) return null;
   if (key.escape) return {type: 'back'};
+  if (mode === 'look') return lookKey(input, key);
   // Enter confirms in a field or a popup; in the list it acts on the row.
   if (key.return) return mode === 'list' ? {type: 'activate'} : {type: 'submit'};
   if (key.backspace || key.delete) return typing ? {type: 'erase'} : null;
@@ -54,6 +55,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '>': return {type: 'nodeStep', delta: 1};
     case 'm': return {type: 'strip'};
     case 'M': return {type: 'stats'};
+    case 'V': return {type: 'look'};
     case 'X': return {type: 'closedButton', button: 'all'};
     case 'K': return {type: 'closedButton', button: 'some'};
     case 'C': return {type: 'closedButton', button: 'configure'};
@@ -77,6 +79,24 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '}': return {type: 'heading', delta: 1};
     case '[': return {type: 'tab', delta: -1};
     case ']': return {type: 'tab', delta: 1};
+    default: return null;
+  }
+}
+
+/** The Look popup's keys: ↑↓ j k move between kinds, ←→ h l Enter Space step the style, 0 every kind today, V closes. */
+function lookKey(input: string, key: Key): Intent | null {
+  if (key.upArrow) return {type: 'move', delta: -1};
+  if (key.downArrow) return {type: 'move', delta: 1};
+  if (key.leftArrow) return {type: 'lookStep', delta: -1};
+  if (key.rightArrow || key.return) return {type: 'lookStep', delta: 1};
+  if (key.pageUp || key.pageDown || key.tab || key.ctrl || key.meta) return null;
+  switch (input) {
+    case 'j': return {type: 'move', delta: 1};
+    case 'k': return {type: 'move', delta: -1};
+    case 'h': return {type: 'lookStep', delta: -1};
+    case 'l': case ' ': return {type: 'lookStep', delta: 1};
+    case '0': return {type: 'lookReset'};
+    case 'V': return {type: 'look'};
     default: return null;
   }
 }
@@ -143,6 +163,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['v', 'report tab: mermaid diagrams drawn or as source'],
   ['m', 'the overview strip and the next move card above the list: on or off'],
   ['M', 'stats: the numbers of today over every lane, each with its source and coverage; one lane: tab 5'],
+  ['V', "the Look popup: a drawing style per chart kind (line, bars, spark, heatmap, diagrams, motion); 0 in it = today's look"],
   ['/', 'filter by name'],
   ['Esc', 'back, clear the filter'],
   ['?', 'this help'],

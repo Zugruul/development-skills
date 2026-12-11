@@ -168,6 +168,7 @@ yq -i '.branch = "feat-a"' "$TK_DIR/a.yaml"
 mkdir -p "$TK_DIR/merge" && printf '{"verdict":"wait"}\n' >"$TK_DIR/merge/a.json"
 printf 'refs/heads/feat-a' >"$TK_TMP/git.slowarg"
 t0="$(date +%s)"
+# shellcheck disable=SC2016  # the inner bash expands its own arguments
 (HERDR_GRAPH_LOOP_TICK_LIMIT=3 TK_SHIM=1 timeout 25 bash -c 'cd "$1" && shift && "$@"' _ "$TK_TMP" env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_TICK_LIMITED \
     PATH="$TK_TMP/shim:$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$TK_TMP" GH_STUB_DIR="$TK_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 \
     bash "$PLUGIN/scripts/engine.sh" view --repo "$TK_REPO" >/dev/null 2>&1)

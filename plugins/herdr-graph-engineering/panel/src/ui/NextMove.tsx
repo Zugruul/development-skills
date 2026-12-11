@@ -4,7 +4,7 @@
 import {memo} from 'react';
 import {Box, Text} from 'ink';
 import type {CardLine, CardTone} from '../model/next-move-cells.js';
-import {theme} from './theme.js';
+import {color, theme} from './theme.js';
 
 const TONE: Readonly<Record<CardTone, string | undefined>> = {
   accent: theme.cyan, fg: theme.fg, grey: theme.grey, dim: theme.dim, red: theme.red, chip: theme.blue,
@@ -15,7 +15,7 @@ function Card({lines}: {readonly lines: readonly CardLine[]}) {
     <Box flexDirection="column">
       {lines.map((line, i) => (
         <Text key={i} wrap="truncate-end">
-          {line.map((s, j) => <Text key={j} color={s.color ? theme[s.color] : TONE[s.tone]} bold={s.bold}>{s.text}</Text>)}
+          {line.map((s, j) => <Text key={j} color={s.color ? color(s.color) : TONE[s.tone]} bold={s.bold}>{s.text}</Text>)}
         </Text>
       ))}
     </Box>
