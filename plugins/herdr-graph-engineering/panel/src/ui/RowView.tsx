@@ -44,7 +44,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
-    case 'header': return <SectionHeader row={row} width={width} />;
+    case 'header': return <SectionHeader row={row} width={width} selected={selected} />;
     case 'cols': return <Text color={theme.dim} wrap="truncate-end">{row.text}</Text>;
     case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
       ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />

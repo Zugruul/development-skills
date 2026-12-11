@@ -20,6 +20,8 @@ export type Intent =
   /** A button of the next move card: it acts on the card's move (by its data, never the cursor row); label: the option of
    * a plan approval (act choose); delta: [‹] -1, [›] 1 (act step); url: the PR of a PR button (act openPr). */
   | {readonly type: 'card'; readonly move: MoveRef; readonly act: CardAct; readonly label?: string; readonly delta?: 1 | -1; readonly url?: string}
+  /** Shift+← →: step the next move card to the previous (-1) or next (1) move, as its [‹][›], from the card's own move. */
+  | {readonly type: 'cardStep'; readonly delta: 1 | -1}
   | {readonly type: 'activate'}
   | {readonly type: 'back'}
   | {readonly type: 'fold'; readonly open: boolean | null}
@@ -51,7 +53,7 @@ export type Intent =
   | {readonly type: 'zoom'}
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */
   | {readonly type: 'start'}
-  /** [address all] on the NEEDS YOU header (key N): every open NEEDS YOU item to its orchestrator, one message each. */
+  /** [N address all] on the NEEDS YOU header (key N): every open NEEDS YOU item to its orchestrator, one message each. */
   | {readonly type: 'addressAll'}
   | {readonly type: 'hover'; readonly line: number; readonly col: number}
   /** The report tab: the previous or next report file (keys , and ., its ‹ › arrows). */

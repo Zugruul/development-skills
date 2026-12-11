@@ -109,6 +109,14 @@ for msg in 'Start NEEDS YOU item v1\nitem: lane-question\nid: 1' 'Answer for lan
     check_absent "never asks if the user is still away" "still away" "$out"
 done
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
+# a close or a done the user confirmed in the graph panel ([confirm?] or the confirm popup): run it, ask nothing
+for msg in 'Close lane q (/r): the user pressed close on it in the graph panel and confirmed it there.' 'Mark lane q (/r) done: the user pressed [move to DONE] in the graph panel and confirmed it there.'; do
+    out="$(hook w1:p1 prompt "{\"prompt\":\"$msg\"}")"
+    check "a panel-confirmed close while AFK runs at once: ${msg%% (*}" "confirmed in the graph panel" "$out"
+    check "it opens no question dialog" "open no question dialog" "$out"
+    check "and AFK stays on" "AFK stays on" "$out"
+    check_absent "never one dialog for it" "Open ONE question dialog" "$out"
+done
 out="$(hook w1:p1 prompt '{"prompt":"please Start NEEDS YOU item 3"}')"
 check "the panel's words inside a message are no click" "Open no question dialog" "$out"
 hs session afk off >/dev/null

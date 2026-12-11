@@ -16,7 +16,7 @@ import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeGraphView, writeLook, writeMapLayout, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
 import {weekdayText} from '../model/standup-summary.js';
 
@@ -72,6 +72,7 @@ function mockLine(effect: Effect): string {
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
+      case 'doneLane': return `mock: asked ${effect.lane.owner} to mark ${effect.lane.lane} done`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
@@ -82,6 +83,7 @@ function mockLine(effect: Effect): string {
       case 'saveLook': return `mock: look ${LOOK_KINDS.map((k) => `${k} ${effect.look[k]}`).join(', ')} (not saved in --mock)`;
       case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
+      case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
@@ -338,9 +340,18 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           }
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
           if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);
+          // the panel sends this only after its own confirm ([confirm?] or the confirm popup): the orchestrator asks no second time
           const {code, out} = await herdr(['agent', 'prompt', owner,
-            `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
+            `Close lane ${lane} (${root}): the user pressed close on it in the graph panel and confirmed it there. Do not ask again: run engine.sh close --lane ${lane} --repo ${root} --yes now (it releases what the lane created; a worktree with changes stops the close, then tell the user why).`]);
           return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; close ${lane} in its chat`);
+        }
+        case 'doneLane': {
+          // [move to DONE], confirmed in the panel: the lane's owner releases its agents (dispose.sh), the lane moves to DONE
+          const {lane, root, owner} = effect.lane;
+          if (!owner) return bad(`no orchestrator owns ${lane}; mark it done in its chat`);
+          const {code, out} = await herdr(['agent', 'prompt', owner,
+            `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`]);
+          return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; mark ${lane} done in its chat`);
         }
         case 'dismiss': {
           const {target} = effect;
@@ -471,6 +482,19 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const n = effect.items ?? 0;
           const message = effect.day ? `copied the standup of ${weekdayText(effect.day)}: ${n} change${n === 1 ? '' : 's'}; select it and copy it` : 'standup note: select it and copy it';
           return {ok: true, message, text: parts.join('\n\n')};
+        }
+        case 'saveNeedsFold': {
+          // the NEEDS YOU fold, kept like the standup folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
+          try {
+            writeNeedsOpen(uiStatePath(env), effect.open);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`NEEDS YOU fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
         }
         case 'saveStandupFold': {
           // the collapsed standup days and repositories, kept like the screen; the choice stays in memory when it fails

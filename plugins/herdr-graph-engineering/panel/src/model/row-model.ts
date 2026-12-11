@@ -30,8 +30,9 @@ export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?:
 export type Row =
   /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
   /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null). */
+  /** needs (NEEDS YOU only): the section is open (its rows drawn) or folded to this one line under the next move card. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
-     readonly closed?: {readonly keep: string | null}}
+     readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded'}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
@@ -69,9 +70,17 @@ export type Row =
 /** Joins a lane row id and a child part. A lane key holds a path, so never '/'. */
 export const ID_SEP = '\u001f';
 
-/** Whether a row is a place the cursor can stop on. */
+/** The id of the NEEDS YOU header row. */
+export const NEEDS_HEADER_ID = 'Hneeds';
+
+/** The NEEDS YOU header folded to one line (the next move card holds its items). */
+export function isFoldedNeeds(r: Row | undefined): boolean {
+  return r?.kind === 'header' && r.needs === 'folded';
+}
+
+/** Whether a row is a place the cursor can stop on (the folded NEEDS YOU header too: Space unfolds it). */
 export function isSelectable(r: Row): boolean {
-  return r.kind === 'title' || r.kind === 'note' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+  return isFoldedNeeds(r) || r.kind === 'title' || r.kind === 'note' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */

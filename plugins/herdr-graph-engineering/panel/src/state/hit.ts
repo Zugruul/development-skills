@@ -20,9 +20,8 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
-  type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape,
-} from './update.js';
+  chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
 export type {Effect, PanelState} from './update.js';
@@ -84,7 +83,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     const hit = intent.type === 'click' && !state.popup && card && intent.line >= card.top && intent.line < card.top + card.rows
       ? cardTargetAt(card.lines, intent.line - card.top, intent.col) : null;
     const keeps = intent.type === 'hover'
-      || (hit?.type === 'card' && hit.act === 'dismiss' && moveKey(hit.move) === state.cardArmed.move);
+      || (hit?.type === 'card' && hit.act === state.cardArmed.act && moveKey(hit.move) === state.cardArmed.move);
     if (!keeps) return update({...state, cardArmed: null, message: ''}, intent, c);
   }
   // A popup takes every intent first; a click acts on its buttons, and outside it closes help and alerts.
@@ -184,7 +183,9 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const all = addressAllButton(target, listWidth);
     if (all && col >= all.from && col < all.to) return () => update(state, {type: 'addressAll'}, ctx);
     const b = groupButtons(target, listWidth).find((g) => col >= g.from && col < g.to);
-    return b ? () => foldGroup(state, target.section, b.open, ctx) : null;
+    if (b) return () => foldGroup(state, target.section, b.open, ctx);
+    // NEEDS YOU: a click on the header (▸ or ▾, its words) folds or unfolds the section
+    return target.section === 'needs' ? () => needsFold(state, !state.needsOpen) : null;
   }
   if (!target || !isSelectable(target)) return null;
   return () => rowClick(state, target, idx, line, col, ctx);

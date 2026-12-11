@@ -4,7 +4,7 @@
 // banner shows only for a listed report file whose real path is the question's ref.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -26,7 +26,10 @@ import {parseView} from '../src/source/parse-view.js';
 import {resolveRealPaths} from '../src/source/real-paths.js';
 import {Screen} from './vt.js';
 import type {Intent} from '../src/state/intent.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 
 const PLAN = '/plans/ap-plan-r1.md';
 const q = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'approve', kind: 'human', asked_at: '2026-11-30T21:00:00Z', title: `Q${id}`, text: `Question ${id}?`, waits: true, ...extra});
@@ -232,7 +235,7 @@ test('mounted: the NEEDS YOU list shows the option buttons under question 7 only
   const {App} = await import('../src/ui/App.js');
   const {MockSource} = await import('../src/source/view-source.js');
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: [lane]};
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false} />);
   await new Promise((r) => setTimeout(r, 10));
   const f = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');
   assert.match(f, /\? Approve plan/);
@@ -254,6 +257,9 @@ test('PTY: the option buttons and the report banner draw once each, with no ghos
   const view = join(dir, 'view.json');
   const onDisk = {...lane, root: dir, repo: dir, nodes: [{...planNode, ref: md}], questions: [{...other, ref: md}, {...approval, ref: md}]};
   writeFileSync(view, JSON.stringify([onDisk]));
+  // the NEEDS YOU list open (panel-ui.json): this test reads its rows
+  mkdirSync(join(dir, 'state', 'herdr-graph'), {recursive: true});
+  writeFileSync(join(dir, 'state', 'herdr-graph', 'panel-ui.json'), '{"graph_view":"map","map_layout":"auto","needs_open":true}\n');
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --view-dir ${dir} --poll-ms 250`, '/dev/null'],
     {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, XDG_STATE_HOME: join(dir, 'state')}});
   let out = '';
