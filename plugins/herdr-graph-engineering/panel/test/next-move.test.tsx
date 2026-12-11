@@ -501,3 +501,21 @@ test('hit: a click on [confirm?] of [move to CLOSED] sends; a click elsewhere di
   const [off] = update(armed, {type: 'click', line: ctx.layout.listTop + 1, col: 5}, ctx);
   assert.equal(off.cardArmed, null);
 });
+
+// ---- hide auto moves: the view's finish field (src/afk.sh finish_owner) ----
+
+test('a merged or done lane the engine finishes by itself is no move; the user\'s and an older view\'s stay', () => {
+  const fin = (by: 'engine' | 'user', why: string) => ({finish: {by, why}}) as Partial<Lane>;
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [
+    mk('auto-merged', 'merged', fin('engine', 'close-on-merge (default)')),
+    mk('auto-done', 'done', fin('engine', 'auto-close (session)')),
+    mk('mine', 'merged', fin('user', 'auto-done off')),
+    mk('old-view', 'done'),
+    mk('stopped', 'merged', fin('user', 'auto-done (lane), but agent entries not confirmed')),
+  ]};
+  assert.deepEqual(ids(moves(snap, '')), ['4:merged:mine', '4:done:old-view', '4:merged:stopped']);
+  const stopped = moves(snap, '').find((m) => m.lane?.lane === 'stopped') as Move;
+  assert.equal(stopped.text, 'merged · auto-done (lane), but agent entries not confirmed', 'line 2 says why it came back to the user');
+  const mine = moves(snap, '').find((m) => m.lane?.lane === 'mine') as Move;
+  assert.equal(mine.text, 'merged', 'a lane the settings give to the user: line 2 as before');
+});
