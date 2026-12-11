@@ -444,7 +444,7 @@ export function footerChips(state: {readonly message: string; readonly filter: s
   ctx: {readonly alerts: readonly string[]; readonly alertsAll: readonly string[]; readonly statusLine?: number},
   snap: ViewSnapshot, width: number): Target[] {
   const parts = statusParts({
-    needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0 || state.message.length > width - 2,
+    needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0,
     filter: state.filter, filterEditing: state.filterEditing, writtenAt: snap.writtenAt, facts: factsStatus(snap.lanes, snap.now),
   });
   const line = ctx.statusLine ?? -1;
