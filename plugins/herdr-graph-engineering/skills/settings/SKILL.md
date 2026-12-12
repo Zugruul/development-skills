@@ -20,7 +20,7 @@ Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `pr
 | `auto-ask` | on, off, status | **on** (`HERDR_GRAPH_AUTO_ASK=off` turns the default off) | session | no | while AFK is off, each new NEEDS YOU item (a lane question never put to the user, a session need) is a watcher event (`ask-user #N`, `ask-need #N`) that says to put it to the user at once in one AskUserQuestion dialog; with AFK on, the AFK rules decide (`../../references/auto-ask.md`) |
 | `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path); a hotfix lane lands without a gate pass or CI (`../../references/hotfix.md`) |
 | `merge` (a hotfix lane's input) | on, off | on | lane (`lane.sh new --input merge=off`) | no | the merge step of a hotfix lane: `on` merges it at once while auto-merge is on, then its `assert` node checks the fix on the base; `off` ends the lane at the open draft pull request |
-| `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents, then DONE |
+| `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents (not while paused), then DONE |
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
 | `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |
 | `prune` | on, off, status, clear | **on** (`HERDR_GRAPH_PRUNE=off` turns the default off) | session, repository, lane | no | a running lane keeps one finished agent, the one of the node that started last (the farthest node reached), plus any whose node still runs, is blocked or asks, and the agent a retry edge targets while that edge can still fire (an implementer stays while its review or gate can send work back; a written feedback note does not change this): every other finished agent of the lane is disposed of, its kind and session id recorded; `reopen.sh --lane L --agent NAME` brings one back (`prune.sh`). Never another orchestrator's lane, an adopted one, or a working or blocked agent |
@@ -187,7 +187,7 @@ Auto-done is **off by default**. A setting persists across sessions and compacti
 
 ### What on means
 
-`engine.sh tick` then runs `dispose.sh` for a MERGED lane, whose pull request is verified merged (the orchestrate skill's closing reference, "After a merge"). It records each agent's kind and session id, closes its pane and records the disposal for the user (`decide.sh digest`). It never disposes of a working or blocked agent, or an adopted one, and never removes a worktree (that is auto-close).
+`engine.sh tick` then runs `dispose.sh` for a MERGED lane that is not paused, whose pull request is verified merged (a paused one holds until `engine.sh resume`; the orchestrate skill's closing reference, "After a merge"). It records each agent's kind and session id, closes its pane and records the disposal for the user (`decide.sh digest`). It never disposes of a working or blocked agent, or an adopted one, and never removes a worktree (that is auto-close).
 
 With auto-done off, ask the user, and only on their yes run `bash "../../scripts/dispose.sh" --lane L --repo R --yes`.
 
