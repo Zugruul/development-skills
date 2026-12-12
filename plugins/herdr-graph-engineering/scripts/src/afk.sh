@@ -119,6 +119,8 @@ automerge_state() { # session, repo root, lane
 # its open question) is the user's, and so is a lane still there FINISH_GRACE seconds after it
 # entered the state (a stop the lane file cannot show: a busy agent, feedback due). It reads the lane
 # file JSON and the settings only: no gh call, no dispose.sh. Needs STATE_JQ and DONE_JQ (state.sh, done.sh).
+# A fifth argument "settings" answers from the settings, the pause and the lane kind only, before the
+# stop checks: the merged and done steps of engine.sh act on it (each stop has its own line there).
 FINISH_GRACE=600
 finish_owner() {
     local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age why="" v
@@ -136,6 +138,8 @@ finish_owner() {
                or any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true and .answer == null) then "stopped" else "-" end),
            ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end)]
         | map(if . == "" then "-" else . end) | join("\u001f")' <<<"$4" 2>/dev/null)
+    # no line from the read (a jq error on an odd lane file): never taken for a pause or a setting
+    [ -n "$st" ] || { echo "user lane file unreadable"; return 0; }
     [ "$paused" = - ] || { echo "user paused"; return 0; }
     case "$st" in
     merged)
@@ -154,6 +158,7 @@ finish_owner() {
         [ -n "$why" ] || { echo "user auto-close off"; return 0; } ;;
     *) return 0 ;;
     esac
+    [ "${5:-}" != settings ] || { echo "engine $why"; return 0; }
     # the engine stopped: it waits for the user whatever the settings say
     [ "$unconf" = - ] || { echo "user $why, but agent entries not confirmed"; return 0; }
     if [ "$st" = "done" ] && { [ "$pattern" = review ] || [ "$pattern" = review-stack ]; } && [ "$fwd" = - ]; then echo "user $why, but findings not forwarded"; return 0; fi

@@ -61,6 +61,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.131.1 — 2026-12-12
+
+- fix(herdr-graph-engineering): the engine uses finish_owner; a paused merged lane holds before auto-done (#954) (`b129e940`)
+
+### v0.131.0 — 2026-12-12
+
+- feat(herdr-graph-engineering): attach a ticket to a running lane, share a change's standup in one click, and define a ticket (#933) (`d8e0bc64`)
+
+### v0.130.2 — 2026-12-11
+
+- fix(herdr-graph-engineering): a long panel message wraps to 3 footer lines and shows in full (#953) (`cc212429`)
+
 ### v0.130.1 — 2026-12-11
 
 - fix(herdr-graph-engineering): the action bar keeps key and word on every button and drops whole buttons when narrow, like the next move card (#952) (`630795b2`)

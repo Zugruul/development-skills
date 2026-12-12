@@ -5,6 +5,7 @@
 // repository, its items by project (no project heading); a block and a group fold (standupItems). What Enter opens and the day labels
 // are decided here, so every front end does the same.
 
+import {canShareAll} from './standup.js';
 import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -246,3 +247,37 @@ export const LANE_CLEARED = "this change's lane was cleared";
 export const NEEDS_NEWER_ENGINE = 'the standup summary needs a newer engine';
 /** The line shown instead when the engine is current but could not build the summary (view-standup.error). */
 export const standupFailedText = (reason: string): string => `standup summary failed: ${reason}`;
+
+/** The share id of a change ([share] beside it): its repository root and key. */
+export const shareIdOf = (item: StandupGoing | StandupDone): string => `${item.root}\n${item.key}`;
+/** The share id of a day heading ([share] beside its [copy]). */
+export const shareDayId = (day: string): string => `day:${day}`;
+export const NO_SHARE: ReadonlySet<string> = new Set();
+
+/** The lanes of a change that the control list shows and that have updates not shared yet: what its [share] writes. */
+export function itemShareLanes(item: StandupGoing | StandupDone, shown: ReadonlyMap<string, Lane>): Lane[] {
+  const out: Lane[] = [];
+  for (const ref of item.lanes) {
+    for (const l of shown.values()) if (l.lane === ref.lane && l.root === item.root && canShareAll(l) && !out.includes(l)) out.push(l);
+  }
+  return out;
+}
+
+/** The share ids of the changes and days with something to share (a [share] shows beside each). */
+export function standupShareable(s: StandupSummary | undefined, shown: ReadonlyMap<string, Lane>): ReadonlySet<string> {
+  if (!s) return NO_SHARE;
+  const out = new Set<string>();
+  for (const x of s.still_going) if (itemShareLanes(x, shown).length) out.add(shareIdOf(x));
+  for (const d of s.days) for (const x of d.done) if (itemShareLanes(x, shown).length) { out.add(shareIdOf(x)); out.add(shareDayId(d.day)); }
+  return out.size ? out : NO_SHARE;
+}
+
+/** The lanes a [share] (or s) at a stop writes: a change its own; a day or a repository heading every change under it. */
+export function stopShareLanes(stop: StandupItem, shown: ReadonlyMap<string, Lane>): Lane[] {
+  const items: readonly (StandupGoing | StandupDone)[] = stop.kind === 'going' || stop.kind === 'done' ? [stop.item]
+    : stop.kind === 'block' ? stop.block.groups.flatMap((g) => g.items as readonly (StandupGoing | StandupDone)[])
+      : (stop.block.groups.find((g) => g.id === stop.id)?.items ?? []) as readonly (StandupGoing | StandupDone)[];
+  const out: Lane[] = [];
+  for (const x of items) for (const l of itemShareLanes(x, shown)) if (!out.includes(l)) out.push(l);
+  return out;
+}

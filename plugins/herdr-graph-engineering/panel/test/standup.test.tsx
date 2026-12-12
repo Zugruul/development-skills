@@ -230,3 +230,45 @@ test('exclude: a click on [-] excludes at once, [+] includes; one write per lane
   const [, inc] = update(ok, {type: 'standupExclude', key, id: 2}, shownCtx(lane, ok));
   assert.deepEqual(inc && inc.type === 'standupExclude' ? inc.exclude : null, false, '[+] includes it again');
 });
+
+// share all: one click shares every entry of a lane, as the [ ] click on its newest entry does
+test('share all: [share all] in the tab header while something is not shared; a click shares up to the newest entry', () => {
+  const lane = withStandup({shared: 1});
+  const key = laneKey(lane);
+  const s0: PanelState = {...INITIAL, cursorId: `L${key}`, mode: 'detail', tab: 'standup'};
+  const ctx = shownCtx(lane, s0);
+  const d = ctx.layout.detail;
+  assert.ok(d);
+  const lines = standupLines(lane, NOW, d.width);
+  const row = lines.findIndex((l) => l.some((s) => s.shareAll === true));
+  assert.ok(row >= 0, lines.map(lineText).join('\n'));
+  assert.match(lineText(lines[row] ?? []), /\[share all\]/);
+  assert.equal(standupLines(withStandup({shared: 3}), NOW, d.width).some((l) => l.some((s) => s.shareAll === true)), false, 'nothing new: no button');
+  const segs = lines[row] ?? [];
+  const col = d.left + lineText(segs.slice(0, segs.findIndex((g) => g.shareAll === true))).length;
+  assert.deepEqual(targetAt(s0, {layout: ctx.layout, lane, now: NOW}, d.top + 3 + row, col)?.intent, {type: 'standupShare', keys: [key]});
+  const [s1, e] = update(s0, {type: 'standupShare', keys: [key]}, ctx);
+  assert.deepEqual(e && e.type === 'standupShare' ? e.lanes.map((l) => l.lane) : null, [lane.lane]);
+  assert.ok(e);
+  // the marker shows at the newest entry at once, the badge is 0
+  const running = {...s1, pending: new Map(s1.pending).set(effectTarget(e), e.type)};
+  const shown = shownCtx(lane, running).lanes.get(key) as Lane;
+  assert.equal(shown.standup?.shared, 3);
+  assert.equal(standupBadge(shown), 0);
+  const [, again] = update(running, {type: 'standupMark', key, id: 2}, shownCtx(lane, running));
+  assert.equal(again, null, 'one write per lane at a time');
+  const back = settle(running, e, {ok: false, message: 'exit 6'});
+  assert.equal((shownCtx(lane, back).lanes.get(key) as Lane).standup?.shared, 1, 'a failed write puts the marker back');
+  const [, none] = update(s0, {type: 'standupShare', keys: [laneKey(withStandup({shared: 3}))]}, shownCtx(withStandup({shared: 3}), s0));
+  assert.equal(none, null, 'nothing new: no write');
+});
+
+test('share all: the marker is the newest entry; an excluded entry stays excluded', () => {
+  const lane = withExcluded({});
+  const key = laneKey(lane);
+  const s0: PanelState = {...INITIAL, cursorId: `L${key}`, mode: 'detail', tab: 'standup'};
+  const [s1] = update(s0, {type: 'standupShare', keys: [key]}, shownCtx(lane, s0));
+  const shown = shownCtx(lane, s1).lanes.get(key) as Lane;
+  assert.equal(shown.standup?.shared, 3);
+  assert.deepEqual(shown.standup?.entries.map((x) => x.excluded === true), [false, true, false]);
+});

@@ -43,6 +43,8 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 
 Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs. Never pick `hotfix` by default either: only for the words above. It has no gate and no review node, and with auto-merge on it merges at once; when in doubt between `fast` and `hotfix`, ask.
 
+**A ticket** ([Tickets](../README.md#tickets)): any pattern carries one. When the idea names a ticket, start the lane with `--input ticket=<id>`; an `investigate` lane and the lane that builds what it found can share it. A ticket made after the lane started: `lane.sh set --lane <lane> --key ticket --value <id>`. No ticket is fine: never ask for one.
+
 About `atomic`:
 
 - "Atomic" as a property of the code does **not** match: "make the file write atomic" is `solo`.

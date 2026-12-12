@@ -18,7 +18,7 @@ import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_FILES, type NodeFile} from '../model/node-file.js';
 import {platform} from '../platform/index.js';
-import {standupBlockIds, standupItems} from '../model/standup-summary.js';
+import {standupBlockIds, standupItems, standupShareable} from '../model/standup-summary.js';
 import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
 import {colorLevel, lookLines, setDrawLook} from '../model/look-cells.js';
@@ -106,10 +106,11 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
       armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : []}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
-  const screen = standupScreen(su, inp.columns - 2, state.standupCursor, state.standupCollapsed, inp.snap.standupError);
+  const shareable = standupShareable(su, inp.lanes);
+  const screen = standupScreen(su, inp.columns - 2, state.standupCursor, state.standupCollapsed, inp.snap.standupError, shareable);
   const standup = {items: standupItems(su, state.standupCollapsed), blockIds: standupBlockIds(su), ...(su ? {summary: su} : {}),
     relayout: (collapsed: ReadonlySet<string>) => {
-      const other = standupScreen(su, inp.columns - 2, -1, collapsed);
+      const other = standupScreen(su, inp.columns - 2, -1, collapsed, '', shareable);
       return {itemLines: other.itemLines, itemLast: other.itemLast, total: other.lines.length};
     },
     itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: Math.max(1, listHeight - 1), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines,

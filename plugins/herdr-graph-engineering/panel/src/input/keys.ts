@@ -136,7 +136,7 @@ export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
 /** The key help, one source for the footer and the help popup. */
 export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['`', 'the top tabs: control (the lanes) or standup (everything done since the start, what still goes); a click on a name too'],
-  ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
+  ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · s or [share] shares every update of it (a heading: every change under it) · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
   ['Shift+← →', 'step the NEXT card to the previous, next move (as its [‹][›]); each wraps. A terminal that sends no Shift with the arrows: use the card\'s [‹][›]'],
@@ -146,7 +146,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['← → Space', 'fold, unfold, toggle; on the NEEDS YOU header: the section (folded, its items are on the next move card)'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-6', 'detail tabs: graph, report, act, info, observability, standup'],
-  ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back'],
+  ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back; [share all] shares every entry'],
   ['← → , .', 'observability tab: previous, next sub-tab (metrics, timeline, audit, events, charts, costs); a click on its name too'],
   [', . { }', 'report tab: previous, next file; previous, next heading'],
   ['a', 'answer the question'],
