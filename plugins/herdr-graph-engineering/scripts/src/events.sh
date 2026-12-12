@@ -535,10 +535,10 @@ box_empty() { # screen text with ANSI styles, client kind
 CLEAR_ROUNDS=20
 orchestrator_ready() { # session -> READY_AGENT; says why not
     local status
-    READY_AGENT="$(orchestrator_agent "$1")" || { echo "not typed: orchestrator not in its pane"; return 1; }
+    READY_AGENT="$(orchestrator_agent "$1")" || { echo "not sent: orchestrator not in its pane"; return 1; }
     status="$(jq -r '.agent_status // "unknown"' <<<"$READY_AGENT")"
     case "$status" in idle | done) return 0 ;; esac
-    echo "not typed: the orchestrator is $status"
+    echo "not sent: orchestrator is $status"
     [ "$status" = working ] && return 3
     return 4
 }
@@ -561,7 +561,7 @@ clear_box() { # session (after orchestrator_ready)
     while [ "$i" -lt "$CLEAR_ROUNDS" ]; do
         # checked before every keystroke: a turn may start, or the pane may change hands
         [ "$i" -eq 0 ] || orchestrator_ready "$s" || return
-        hx pane send-keys "$pane" ctrl+e ctrl+u >/dev/null 2>&1 || { echo "not typed: herdr could not send keys"; return 1; }
+        hx pane send-keys "$pane" ctrl+e ctrl+u >/dev/null 2>&1 || { echo "not sent: herdr could not send keys"; return 1; }
         i=$((i + 1))
         case "$kind" in
             claude | codex)
@@ -569,17 +569,17 @@ clear_box() { # session (after orchestrator_ready)
                 if box_empty "$(orchestrator_screen "$name")" "$kind"; then CLEARED=1; break; fi ;;
         esac
     done
-    case "$kind" in claude | codex) [ "$CLEARED" -eq 1 ] || { echo "not typed: the input box did not clear"; return 1; } ;; esac
+    case "$kind" in claude | codex) [ "$CLEARED" -eq 1 ] || { echo "not sent: the input box did not clear"; return 1; } ;; esac
 }
 type_prompt() { # session, entry id, prompt number (from 0)
     local s="$1" text pane
     text="$(prompt_text "$@")"
-    [ -n "$text" ] || { echo "not typed: that prompt is gone"; return 1; }
+    [ -n "$text" ] || { echo "not sent: that prompt is gone"; return 1; }
     orchestrator_ready "$s" || return
     clear_box "$s" || return
     pane="$(jq -r .pane_id <<<"$READY_AGENT")"
     orchestrator_ready "$s" || return
-    hx pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not typed: herdr could not send the text"; return 1; }
+    hx pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not sent: herdr could not send the text"; return 1; }
     # submitted once, as [start] does, only when the box was recognisably empty: then it holds
     # exactly the prompt the user pressed [send] on, and nothing of their own
     [ "$CLEARED" -eq 1 ] || { echo "typed: check the box, then press Enter"; return 0; }
@@ -636,7 +636,7 @@ click_prompt() { # session, entry id, prompt number
     f="$(prompt_file "$1")" text="$(prompt_text "$@")"
     if jq -e --argjson id "$2" --argjson n "$3" --arg t "$text" '.id == $id and .n == $n and .text == $t and .state == "waiting"' "$f" >/dev/null 2>&1; then
         rm -f "$f"
-        echo "cancelled: you pressed [send] again while it waited for the busy orchestrator; press [send] to queue it again"
+        echo "cancelled: [send] pressed again while waiting; press [send] to queue it again"
         return 0
     fi
     out="$(type_prompt "$@")"
@@ -647,11 +647,11 @@ click_prompt() { # session, entry id, prompt number
             # under AFK nothing waits: when the turn ends, nobody may be at the screen to press Enter
             if afk_is_on "$1"; then
                 rm -f "$f"
-                echo "not typed: the orchestrator is busy, and under AFK no prompt waits for it, as nobody may be at the screen to press Enter; press [send] when it is idle"
+                echo "not sent: orchestrator busy (AFK); press [send] when it is idle"
                 return 1
             fi
             prompt_mark "$@" "$text" waiting
-            echo "waiting: the orchestrator is busy; it is typed when the orchestrator is idle (press [send] again to cancel)"
+            echo "waiting: orchestrator busy; sent when it is idle (press [send] again to cancel)"
             return 1 ;;
         *) rm -f "$f" ;;
     esac
@@ -681,8 +681,8 @@ retry_prompt() { # session
         return 0
     fi
     out=""
-    if afk_is_on "$1"; then out="not typed: AFK is on, so nobody may be at the screen to press Enter"
-    elif [ "$(prompt_age "$f")" -gt "$PROMPT_WAIT" ]; then out="not typed: it waited more than $PROMPT_WAIT s for the busy orchestrator; press [send] again"; fi
+    if afk_is_on "$1"; then out="not sent: AFK turned on while it waited; press [send] again"
+    elif [ "$(prompt_age "$f")" -gt "$PROMPT_WAIT" ]; then out="not sent: orchestrator busy for over $PROMPT_WAIT s; press [send] again"; fi
     if [ -n "$out" ]; then
         rm -f "$f"
         printf '%s\n' "$out"

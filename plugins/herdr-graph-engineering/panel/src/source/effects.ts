@@ -432,7 +432,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'saveView': {
           // D7: the one file the panel writes, only on t, atomically; the choice stays in memory when it fails
           // a later storage epoch (multi-server P1): the panel writes nothing, checked at the key
-          if (!epochOk(env)) return bad(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
+          if (!epochOk(env)) return bad(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'} (not saved: plugin too old for the state folder; update the plugin)`);
           try {
             writeGraphView(uiStatePath(env), effect.view);
             saveFailed = false;
@@ -445,7 +445,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'saveLook': {
           // the Look popup: the same file as D7, atomically, on each change; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad('look (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
+          if (!epochOk(env)) return bad('look (not saved: plugin too old for the state folder; update the plugin)');
           try {
             writeLook(uiStatePath(env), effect.look);
             saveFailed = false;
@@ -458,7 +458,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'saveScreen': {
           // the top tab: the same file as D7, atomically; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad(`${effect.screen} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
+          if (!epochOk(env)) return bad(`${effect.screen} (not saved: plugin too old for the state folder; update the plugin)`);
           try {
             writeScreen(uiStatePath(env), effect.screen);
             saveFailed = false;
@@ -485,7 +485,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'saveNeedsFold': {
           // the NEEDS YOU fold, kept like the standup folds; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
+          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: plugin too old for the state folder; update the plugin)');
           try {
             writeNeedsOpen(uiStatePath(env), effect.open);
             saveFailed = false;
@@ -498,7 +498,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'saveStandupFold': {
           // the collapsed standup days and repositories, kept like the screen; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad('standup folds (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)');
+          if (!epochOk(env)) return bad('standup folds (not saved: plugin too old for the state folder; update the plugin)');
           try {
             writeStandupFolds(uiStatePath(env), effect.collapsed);
             saveFailed = false;
@@ -522,7 +522,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'saveLayout': {
           // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails
           // a later storage epoch (multi-server P1): the panel writes nothing, checked at the click
-          if (!epochOk(env)) return bad(`map layout: ${effect.layout} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
+          if (!epochOk(env)) return bad(`map layout: ${effect.layout} (not saved: plugin too old for the state folder; update the plugin)`);
           try {
             writeMapLayout(uiStatePath(env), effect.layout);
             saveFailed = false;

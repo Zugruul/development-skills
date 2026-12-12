@@ -28,14 +28,14 @@ pg session add --list needs --text "Reload" --prompt "/reload-plugins" >/dev/nul
 echo "== prompt: each outcome of [send] says why and what next =="
 pstate working
 out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
-check "a busy orchestrator: it waits, and says so" "waiting: the orchestrator is busy; it is typed when the orchestrator is idle (press [send] again to cancel)" "$out"
+check "a busy orchestrator: it waits, and says so" "waiting: orchestrator busy; sent when it is idle (press [send] again to cancel)" "$out"
 check "the line is marked waiting" "waiting" "$(pmark)"
 out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
-check "a second click cancels, with the cause and the next step" "cancelled: you pressed [send] again while it waited for the busy orchestrator; press [send] to queue it again" "$out"
+check "a second click cancels, with the cause and the next step" "cancelled: [send] pressed again while waiting; press [send] to queue it again" "$out"
 check "the cancel removes the mark" "none" "$(pmark)"
 pg session afk on >/dev/null 2>&1
 out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
-check "under AFK a busy orchestrator gets no queued prompt, and why" "not typed: the orchestrator is busy, and under AFK no prompt waits for it, as nobody may be at the screen to press Enter; press [send] when it is idle" "$out"
+check "under AFK a busy orchestrator gets no queued prompt, and why" "not sent: orchestrator busy (AFK); press [send] when it is idle" "$out"
 check "under AFK no mark is left" "none" "$(pmark)"
 pg session afk off >/dev/null 2>&1
 
@@ -48,7 +48,7 @@ check "under 60 s it still waits" "waiting" "$(pmark)"
 P_CLOCK=1000061
 pstate idle
 out="$(pg notify prompt --session graph --retry 2>&1)"
-check "after 60 s it is dropped, and said" "not typed: it waited more than 60 s for the busy orchestrator; press [send] again" "$out"
+check "after 60 s it is dropped, and said" "not sent: orchestrator busy for over 60 s; press [send] again" "$out"
 check "nothing is typed" "0" "$(ptyped)"
 check "the mark is gone" "none" "$(pmark)"
 
@@ -58,7 +58,7 @@ pg notify prompt --session graph --id 1 --index 0 >/dev/null 2>&1
 pg session afk on >/dev/null 2>&1
 pstate idle
 out="$(pg notify prompt --session graph --retry 2>&1)"
-check "AFK drops it, and says why" "not typed: AFK is on, so nobody may be at the screen to press Enter" "$out"
+check "AFK drops it, and says why" "not sent: AFK turned on while it waited; press [send] again" "$out"
 check "under AFK nothing is typed" "0" "$(ptyped)"
 check "no mark stays" "none" "$(pmark)"
 pg session afk off >/dev/null 2>&1
