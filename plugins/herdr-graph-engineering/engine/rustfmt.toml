@@ -1,0 +1,9 @@
+# rustfmt settings of the Google Rust style guide that stable rustfmt accepts (docs/engine-rust.md,
+# "Code style"). The guide's other three (format_macro_matchers, imports_granularity = "Module",
+# hex_literal_case = "Lower") need nightly rustfmt; the engine keeps one pinned stable toolchain,
+# so they are written by hand and the review checks them.
+edition = "2024"
+max_width = 100
+newline_style = "Unix"
+use_field_init_shorthand = true
+use_try_shorthand = true

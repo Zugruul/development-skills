@@ -15,6 +15,7 @@ You give many ideas to one chat. Each idea becomes a **lane**: its own Herdr wor
 - `bash` 3.2 or later (the macOS default; WSL or Git Bash on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
 - `gh`, logged in, for pull requests.
 - Node.js 20 or later, for the side panel only.
+- Optional: a Rust toolchain, for the Rust engine binary. The bash engine is the default and needs none. Build, switch and fallback: [The Rust engine](docs/engine-rust.md).
 
 On WSL, keep your repositories on the Linux file system (for example `~/src`), not under `/mnt/c` or another Windows drive. The lane files, the locks and the temporary files live in the `.git` folder of the repository. On a Windows drive (`/mnt/*`, the 9p file system) each file operation is slower: a `cat` of a lane file takes about 2.5 times as long as on ext4. The engine also depends on `mkdir` and `rename` for its locks, and these were not tested on 9p.
 
@@ -244,6 +245,7 @@ Scopes, defaults and rules: [Settings](docs/settings.md).
 | [Lanes, patterns and lane types](docs/lane-types.md) | Shipped patterns; queued, atomic, browser-check lanes |
 | [Agents](docs/agents.md) | Agent kinds, dialogs, adopting, limits of the orchestrator |
 | [The engine](docs/engine.md) | Phase goals, gates, results, waking, events |
+| [The Rust engine](docs/engine-rust.md) | Build, switch, fallback, compatibility, code style |
 | [GitHub calls](docs/github.md) | Rate limits and the facts cache |
 | [The Herdr panel](docs/panel.md) | Install, shortcut, actions |
 | [Files and state](docs/files-and-state.md) | State files, repositories shown, compaction |

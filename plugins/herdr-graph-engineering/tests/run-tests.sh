@@ -203,6 +203,27 @@ spawn_ms() {
 # scratch folder: every script refuses it while the suite runs (src/testguard.sh, Item 5)
 export HERDR_GRAPH_TEST_REAL_STATE="${HERDR_GRAPH_TEST_REAL_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph}"
 
+# The engine the suite runs (the Rust move, scripts/src/bin.sh): HERDR_GRAPH_TEST_ENGINE=bash (the
+# default) runs every bash body, whatever the caller's HERDR_GRAPH_ENGINE says; =rust runs the whole
+# suite with HERDR_GRAPH_ENGINE=rust, so each ported script runs the Rust binary: HERDR_GRAPH_BIN,
+# else engine/target/release/herdr-graph. The suite never builds it (scripts/engine-preflight.sh
+# build does): with none, the run stops at once.
+case "${HERDR_GRAPH_TEST_ENGINE:-bash}" in
+    bash) unset HERDR_GRAPH_ENGINE HERDR_GRAPH_BIN HERDR_GRAPH_ENGINE_BASH HERDR_GRAPH_TEST_BIN ;;
+    rust)
+        if [ -z "${HERDR_GRAPH_TEST_BIN:-}" ]; then
+            # shellcheck source=plugins/herdr-graph-engineering/scripts/src/bin.sh
+            HERDR_GRAPH_TEST_BIN="$(. "$PLUGIN/scripts/src/bin.sh" && bin_path)" || {
+                echo "FAIL HERDR_GRAPH_TEST_ENGINE=rust: no engine binary (set HERDR_GRAPH_BIN, or run scripts/engine-preflight.sh build)"
+                exit 2
+            }
+        fi
+        export HERDR_GRAPH_TEST_ENGINE HERDR_GRAPH_TEST_BIN HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$HERDR_GRAPH_TEST_BIN"
+        unset HERDR_GRAPH_ENGINE_BASH
+        ;;
+    *) echo "FAIL HERDR_GRAPH_TEST_ENGINE=$HERDR_GRAPH_TEST_ENGINE: give bash or rust"; exit 2 ;;
+esac
+
 if [ "${1:-}" != --one ]; then
     jobs="${HERDR_GRAPH_TEST_JOBS:-}" limit="${HERDR_GRAPH_TEST_TIMEOUT:-900}" shard="" limit_given="${HERDR_GRAPH_TEST_TIMEOUT:+1}"
     want=()
@@ -318,6 +339,7 @@ if [ "${1:-}" != --one ]; then
     echo "run-tests: ${#sections[@]} sections, up to $jobs at a time (host pool of $jobs, $others held by other runs)"
     [ "$max_load" = 0 ] || echo "run-tests: a section starts only while the load average is under $max_load (HERDR_GRAPH_TEST_MAX_LOAD); it is $(runner_load) now"
     [ -z "$limit_why" ] || echo "run-tests: a section may take $limit s ($limit_why; --timeout or HERDR_GRAPH_TEST_TIMEOUT sets it)"
+    [ -z "${HERDR_GRAPH_TEST_BIN:-}" ] || echo "run-tests: engine rust (HERDR_GRAPH_TEST_ENGINE): the ported scripts run $HERDR_GRAPH_TEST_BIN"
     load_at=0 load_low=1
     # load_ok: the load is under L (always, with L 0 or no load to read); read at most once a second
     load_ok() {

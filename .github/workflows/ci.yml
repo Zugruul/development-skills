@@ -70,6 +70,99 @@ jobs:
           git config --global user.name ci
           bash plugins/herdr-graph-engineering/tests/run-tests.sh --shard ${{ matrix.shard }}/8
 
+  engine:
+    # the Rust engine binary (plugins/herdr-graph-engineering/engine, docs/engine-rust.md): the
+    # toolchain pinned in rust-toolchain.toml through the plugin's own preflight (rustup into the
+    # home, no sudo), then fmt, clippy -D warnings, docs, unit tests and the release build; the
+    # Linux binary goes to the herdr-graph-tests-rust jobs, the macOS one runs its sections here
+    name: engine (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: plugins/herdr-graph-engineering/engine
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain (engine-preflight.sh install)
+        run: bash ../scripts/engine-preflight.sh install
+      - name: fmt
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: doc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --no-deps --document-private-items --locked
+      - name: test
+        run: cargo test --workspace --locked
+      - name: build (engine-preflight.sh build)
+        run: bash ../scripts/engine-preflight.sh build
+      - name: no unsafe code
+        run: |
+          if grep -rnw unsafe crates --include='*.rs' | grep -v '^[^:]*:[0-9]*: *//'; then
+            echo "unsafe code in the engine (docs/engine-rust.md, Unsafe code)"; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: herdr-graph-linux-x86_64
+          path: plugins/herdr-graph-engineering/engine/target/release/herdr-graph
+          if-no-files-found: error
+      - name: jq and yq (macOS)
+        if: matrix.os == 'macos-latest'
+        run: |
+          command -v jq >/dev/null || brew install jq
+          command -v yq >/dev/null || brew install yq
+      - name: the engine sections on the binary, bash 3.2 (macOS)
+        if: matrix.os == 'macos-latest'
+        working-directory: .
+        env:
+          HERDR_GRAPH_TEST_TIMEOUT: 1800
+          HERDR_GRAPH_TEST_ENGINE: rust
+        run: |
+          mkdir -p "$RUNNER_TEMP/bash32"
+          ln -s /bin/bash "$RUNNER_TEMP/bash32/bash"
+          export PATH="$RUNNER_TEMP/bash32:$PATH"
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          bash plugins/herdr-graph-engineering/tests/run-tests.sh bin enginepreflight engineparity wait
+
+  herdr-graph-tests-rust:
+    # the whole herdr-graph-engineering suite again, with HERDR_GRAPH_TEST_ENGINE=rust: every ported
+    # script runs the Rust binary the engine job built (HERDR_GRAPH_ENGINE=rust), the rest their bash
+    # bodies; one eighth per job, as herdr-graph-tests
+    name: herdr-graph tests on the Rust binary ${{ matrix.shard }}/8
+    needs: engine
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: herdr-graph-linux-x86_64
+          path: ${{ runner.temp }}/engine
+      - name: herdr-graph-engineering tests on the Rust binary
+        env:
+          HERDR_GRAPH_TEST_TIMEOUT: 1800
+          HERDR_GRAPH_TEST_ENGINE: rust
+        run: |
+          chmod +x "$RUNNER_TEMP/engine/herdr-graph"
+          export HERDR_GRAPH_BIN="$RUNNER_TEMP/engine/herdr-graph"
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          bash plugins/herdr-graph-engineering/tests/run-tests.sh --shard ${{ matrix.shard }}/8
+
   validate-manifests:
     runs-on: ubuntu-latest
     steps:

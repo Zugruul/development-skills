@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# section-engineparity.sh -- sourced by run-tests.sh; do not run standalone.
+# The golden check of the Rust move: each ported command runs once through its bash body
+# (HERDR_GRAPH_ENGINE=bash) and once through the Rust binary (HERDR_GRAPH_ENGINE=rust) on the same
+# input; stdout, stderr and the exit code must be byte-equal. The bash body is the reference.
+# It needs a built binary (HERDR_GRAPH_BIN, else engine/target/release/herdr-graph): without one it
+# says SKIP and checks nothing (build it: scripts/engine-preflight.sh build). CI builds it first.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+# shellcheck source=plugins/herdr-graph-engineering/scripts/src/bin.sh
+P_BIN="$(bash -c '. "$1/scripts/src/bin.sh" && bin_path' _ "$PLUGIN")"
+if [ -z "$P_BIN" ]; then
+    echo "SKIP engineparity: no engine binary (scripts/engine-preflight.sh build, or HERDR_GRAPH_BIN)"
+else
+    P_TMP="$(mktemp -d)"
+    : >"$P_TMP/here"
+    printf 'line one\nALL PASS\n' >"$P_TMP/log"
+    sleep 300 &
+    P_PID=$!
+
+    # parity NAME SCRIPT ARGS...: the same call through bash and through the binary
+    parity() {
+        local name="$1" script="$2" b_out b_err b_rc r_out r_err r_rc
+        shift 2
+        HERDR_GRAPH_ENGINE=bash bash "$PLUGIN/scripts/$script" "$@" >"$P_TMP/b.out" 2>"$P_TMP/b.err"; b_rc=$?
+        HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/$script" "$@" >"$P_TMP/r.out" 2>"$P_TMP/r.err"; r_rc=$?
+        b_out="$(cat "$P_TMP/b.out")" b_err="$(cat "$P_TMP/b.err")" r_out="$(cat "$P_TMP/r.out")" r_err="$(cat "$P_TMP/r.err")"
+        check_rc "$name: the same exit code" "$b_rc" "$r_rc"
+        check_eq "$name: the same stdout" "$b_out" "$r_out"
+        check_eq "$name: the same stderr" "$b_err" "$r_err"
+        cmp -s "$P_TMP/b.out" "$P_TMP/r.out" && cmp -s "$P_TMP/b.err" "$P_TMP/r.err"
+        check_rc "$name: byte-equal (final newline included)" 0 "$?"
+    }
+    # parity_out NAME SCRIPT ARGS...: as parity, stdout and the exit code only: bash prints its own
+    # arithmetic error lines (with its script path and line number) on stderr, a listed difference
+    parity_out() {
+        local name="$1" script="$2" b_rc r_rc
+        shift 2
+        HERDR_GRAPH_ENGINE=bash bash "$PLUGIN/scripts/$script" "$@" >"$P_TMP/b.out" 2>/dev/null; b_rc=$?
+        HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/$script" "$@" >"$P_TMP/r.out" 2>/dev/null; r_rc=$?
+        check_rc "$name: the same exit code" "$b_rc" "$r_rc"
+        check_eq "$name: the same stdout" "$(cat "$P_TMP/b.out")" "$(cat "$P_TMP/r.out")"
+        cmp -s "$P_TMP/b.out" "$P_TMP/r.out"
+        check_rc "$name: stdout byte-equal" 0 "$?"
+    }
+
+    echo "== parity: wait.sh usage and refusals =="
+    parity "wait: no arguments" wait.sh
+    parity "wait: a flag without its value" wait.sh --timeout
+    parity "wait: no --timeout" wait.sh --file "$P_TMP/here"
+    parity "wait: a timeout that is not whole seconds" wait.sh --timeout 1.5 --file "$P_TMP/here"
+    parity "wait: an empty timeout" wait.sh --timeout "" --file "$P_TMP/here"
+    parity "wait: nothing to wait on" wait.sh --timeout 5
+    parity "wait: an unknown flag" wait.sh --timeout 5 --file "$P_TMP/here" --verbose yes
+    parity "wait: --every 0" wait.sh --timeout 5 --every 0 --file "$P_TMP/here"
+    parity "wait: --every not a number" wait.sh --timeout 5 --every x --file "$P_TMP/here"
+    parity "wait: a pid that is not a number" wait.sh --timeout 5 --pid 12a
+    parity "wait: an empty file name" wait.sh --timeout 5 --file ""
+
+    echo "== parity: wait.sh conditions that hold =="
+    parity "wait: a file that exists" wait.sh --timeout 5 --file "$P_TMP/here"
+    parity "wait: a folder counts as there" wait.sh --timeout 5 --file "$P_TMP"
+    parity "wait: a file that holds the text" wait.sh --timeout 5 --file "$P_TMP/log" --contains "ALL PASS"
+    parity "wait: an empty --contains waits for the file only" wait.sh --timeout 5 --file "$P_TMP/here" --contains ""
+    parity "wait: a file that is gone" wait.sh --timeout 5 --gone "$P_TMP/none"
+    parity "wait: --gone wins over --file" wait.sh --timeout 5 --file "$P_TMP/none" --gone "$P_TMP/none"
+    parity "wait: --pid wins over --file" wait.sh --timeout 5 --file "$P_TMP/here" --pid 999999999
+    parity "wait: a pid that does not run" wait.sh --timeout 5 --pid 999999999
+    parity "wait: the last value of a flag counts" wait.sh --timeout 5 --file "$P_TMP/none" --file "$P_TMP/here"
+    parity "wait: a leading zero" wait.sh --timeout 010 --file "$P_TMP/here"
+
+    echo "== parity: wait.sh conditions that never hold stop at the limit =="
+    parity "wait: --timeout 0" wait.sh --timeout 0 --file "$P_TMP/none"
+    parity "wait: a missing file" wait.sh --timeout 1 --every 1 --file "$P_TMP/none"
+    parity "wait: a file without the text" wait.sh --timeout 1 --every 1 --file "$P_TMP/log" --contains "NEVER"
+    parity "wait: a folder never holds text" wait.sh --timeout 1 --every 1 --file "$P_TMP" --contains "x"
+    parity "wait: a file that stays" wait.sh --timeout 1 --every 1 --gone "$P_TMP/here"
+    parity "wait: a pid that runs on" wait.sh --timeout 1 --every 1 --pid "$P_PID"
+
+    echo "== parity: wait.sh numbers that bash arithmetic reads in its own way =="
+    parity_out "wait: --timeout 08, a missing file (bash: exit 1, no stdout)" wait.sh --timeout 08 --file "$P_TMP/none"
+    parity_out "wait: --timeout 08, a file that exists" wait.sh --timeout 08 --file "$P_TMP/here"
+    parity_out "wait: --every 09, a missing file (bash: TIMEOUT at once)" wait.sh --timeout 2 --every 09 --file "$P_TMP/none"
+    parity "wait: --every 09, a file that exists" wait.sh --timeout 2 --every 09 --file "$P_TMP/here"
+    parity "wait: --timeout 2^64 - 1 wraps to -1" wait.sh --timeout 18446744073709551615 --file "$P_TMP/none"
+    P_START=$SECONDS
+    HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/wait.sh" --timeout 6 --every 09 --file "$P_TMP/none" >/dev/null 2>&1
+    check_rc "wait: --every 09 stops after the first look, as bash does (under 3 s)" 0 "$(( SECONDS - P_START < 3 ? 0 : 1 ))"
+
+    echo "== parity: wait.sh into a reader that went away =="
+    # closed ENGINE PIPE [make]: the exit code of wait.sh whose stdout reader closed its stdin
+    # first, with SIGPIPE at its default action (PIPE default) or ignored (PIPE ignore: a caller such
+    # as the macOS CI runner leaves it so). perl sets SIGPIPE, as bash cannot undo an ignore that it
+    # started with. With make, the reader makes the file only after it closed, so the DONE line
+    # always meets a closed pipe; without it, the wait times out and the TIMEOUT line meets it.
+    closed() {
+        local later="$P_TMP/later.$1.$2" make="" limit=1
+        rm -f "$later"
+        [ -z "${3:-}" ] || make="$later" limit=10
+        perl -e '$SIG{PIPE} = shift eq "ignore" ? "IGNORE" : "DEFAULT"; exec @ARGV or exit 127' "$2" \
+            bash -c 'HERDR_GRAPH_ENGINE="$1" HERDR_GRAPH_BIN="$2" bash "$3/scripts/wait.sh" --timeout "$5" --every 1 --file "$4" 2>/dev/null | (exec 0<&-; [ -z "$6" ] || : >"$6"; sleep 3); echo "${PIPESTATUS[0]}"' \
+            _ "$1" "$P_BIN" "$PLUGIN" "$later" "$limit" "$make"
+    }
+    if command -v perl >/dev/null 2>&1; then
+        b_rc="$(closed bash default make)" r_rc="$(closed rust default make)"
+        check_eq "wait into a closed pipe: bash dies of SIGPIPE (141)" 141 "$b_rc"
+        check_eq "wait into a closed pipe: the same exit code" "$b_rc" "$r_rc"
+        b_rc="$(closed bash ignore make)" r_rc="$(closed rust ignore make)"
+        check_eq "wait into a closed pipe, SIGPIPE ignored: bash goes on to exit 0" 0 "$b_rc"
+        check_eq "wait into a closed pipe, SIGPIPE ignored: the same exit code" "$b_rc" "$r_rc"
+        b_rc="$(closed bash ignore)" r_rc="$(closed rust ignore)"
+        check_eq "wait TIMEOUT into a closed pipe, SIGPIPE ignored: bash goes on to exit 124" 124 "$b_rc"
+        check_eq "wait TIMEOUT into a closed pipe, SIGPIPE ignored: the same exit code" "$b_rc" "$r_rc"
+    else
+        echo "SKIP wait into a closed pipe: no perl to set SIGPIPE"
+    fi
+    unset -f closed
+
+    echo "== parity: wait.sh with a closed stdout or stderr =="
+    # the Rust runtime opens /dev/null on a closed fd 0, 1 or 2 when it starts; bash writes to the
+    # closed fd and fails: the exit code stays equal (bash's write error line is a listed difference)
+    # shut ENGINE REDIRECT ARGS...: the exit code of wait.sh with the fd that REDIRECT closes
+    shut() {
+        local engine="$1" redirect="$2"
+        shift 2
+        HERDR_GRAPH_ENGINE="$engine" HERDR_GRAPH_BIN="$P_BIN" bash -c 'r="$1"; shift; case "$r" in out) exec >&- ;; err) exec 2>&- ;; esac; exec bash "$@"' _ "$redirect" "$PLUGIN/scripts/wait.sh" "$@" >/dev/null 2>&1
+        echo "$?"
+    }
+    check_eq "wait, closed stdout, DONE: the same exit code" "$(shut bash out --timeout 1 --file "$P_TMP/here")" "$(shut rust out --timeout 1 --file "$P_TMP/here")"
+    check_eq "wait, closed stdout, TIMEOUT: the same exit code" "$(shut bash out --timeout 0 --file "$P_TMP/none")" "$(shut rust out --timeout 0 --file "$P_TMP/none")"
+    check_eq "wait, closed stderr, usage: the same exit code" "$(shut bash err --timeout x)" "$(shut rust err --timeout x)"
+    unset -f shut
+
+    echo "== wait: the pid check without kill in PATH (the binary alone: wait.sh needs PATH) =="
+    out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid "$P_PID" 2>&1)"; rc=$?
+    check_rc "no kill in PATH, a pid that runs: exit 124" 124 "$rc"
+    check_eq "no kill in PATH, a pid that runs: the TIMEOUT line" "TIMEOUT wait.sh: pid $P_PID still runs after 1 s" "$out"
+    out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid 999999999 2>&1)"; rc=$?
+    check_rc "no kill in PATH, a pid that does not run: exit 0 (from /bin/kill)" 0 "$rc"
+    check_eq "no kill in PATH, a pid that does not run: DONE" "DONE pid 999999999" "$out"
+    # pid 1 of another user: kill -0 fails (permission denied), so bash reads it as not running
+    if ! kill -0 1 2>/dev/null; then
+        out="$(env PATH=/nonexistent "$P_BIN" wait --timeout 1 --every 1 --pid 1 2>&1)"; rc=$?
+        check_rc "no kill in PATH, another user's pid: exit 0, as kill -0 says" 0 "$rc"
+        check_eq "no kill in PATH, another user's pid: DONE" "DONE pid 1" "$out"
+    fi
+
+    echo "== parity: the binary's own commands =="
+    out="$("$P_BIN" version 2>&1)"; rc=$?
+    check_rc "herdr-graph version: exit 0" 0 "$rc"
+    check "herdr-graph version: names itself" "herdr-graph " "$out"
+    out="$("$P_BIN" commands 2>&1)"
+    # shellcheck source=plugins/herdr-graph-engineering/scripts/src/bin.sh
+    check_eq "herdr-graph commands: the ported list of bin.sh" "$(bash -c '. "$1/scripts/src/bin.sh" && printf "%s\n" $BIN_PORTED' _ "$PLUGIN")" "$out"
+    out="$("$P_BIN" frobnicate 2>&1)"; rc=$?
+    check_rc "herdr-graph frobnicate: exit 2" 2 "$rc"
+    check "herdr-graph frobnicate: says so" "herdr-graph: unknown command frobnicate" "$out"
+    out="$("$P_BIN" 2>&1)"; rc=$?
+    check_rc "herdr-graph alone: exit 2" 2 "$rc"
+    check "herdr-graph alone: usage" "usage: herdr-graph" "$out"
+
+    kill "$P_PID" 2>/dev/null
+    wait "$P_PID" 2>/dev/null
+    rm -rf "${P_TMP:?}"
+    unset -f parity parity_out
+fi
