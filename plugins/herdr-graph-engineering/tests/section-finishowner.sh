@@ -54,6 +54,8 @@ check_eq "a report lane without a pull request never closes by itself" "user rep
     "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"done":["report"],"pr":"","facts":{}}')" "${OFF[@]}")"
 check_eq "a monitor lane neither" "user monitor lane" "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"pattern":"monitor"}')" "${OFF[@]}")"
 check_eq "a working lane: no answer" "" "$(fo '{}' "$(fl working)")"
+check_eq "a lane JSON the read fails on (a note that is a string): unreadable, never paused" "user lane file unreadable" "$(fo '{}' '{"state":"merged","paused":null,"notes":["plain string"]}')"
+check_eq "a lane JSON the read fails on (done as a string): unreadable, never paused" "user lane file unreadable" "$(fo '{}' '{"state":"merged","paused":null,"done":"merged"}' FO_MODE=settings)"
 check_eq "settings only (the engine): a paused lane is the user's" "user paused" "$(fo '{"autodone":{"lanes":{"/r|a":"on"}}}' "$(fl merged '{"paused":{"by":"user"}}')" "${OFF[@]}" FO_MODE=settings)"
 check_eq "settings only: no stop check (dispose.sh names the unconfirmed entry)" "engine auto-done (lane)" \
     "$(fo '{"autodone":{"lanes":{"/r|a":"on"}}}' "$(fl merged '{"owned":[{"n":1,"kind":"agent","status":"unconfirmed","name":"claude-a"}]}')" "${OFF[@]}" FO_MODE=settings)"
