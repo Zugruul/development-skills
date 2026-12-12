@@ -10,7 +10,7 @@
 // right of its first line; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
 
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
-import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
+import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, NO_SHARE, shareDayId, shareIdOf, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
 import type {StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
@@ -47,14 +47,17 @@ export interface StandupScreen {
   readonly itemLast: readonly number[];
 }
 
-/** The standup screen's body at `width`, the stop at `cursor` shown selected, the fold ids in `collapsed` folded; with no summary, `error` (view-standup.error) when the engine says why. */
-export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error = ''): StandupScreen {
+/** The standup screen's body at `width`, the stop at `cursor` shown selected, the fold ids in `collapsed` folded; with no summary, `error` (view-standup.error) when the engine says why.
+ * `shareable`: the share ids (standupShareable) of the changes and days with updates not shared yet: each gets [share] at the right (40 columns and wider). */
+export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error = '', shareable: ReadonlySet<string> = NO_SHARE): StandupScreen {
   if (!summary) return {lines: [[seg(error ? standupFailedText(error) : NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: [], itemLast: []};
   const wide = width >= 40;
   const lines: Line[] = [];
   const itemLines: number[] = [];
   const itemLast: number[] = [];
   const prSeg = (pr: {n: number; url: string} | null): Seg[] => (pr && wide ? [{text: `#${pr.n}`, color: 'blue', open: pr.url}] : []);
+  // [share] at the right of a change or a day with updates not shared yet: one click shares them all
+  const shareSeg = (id: string, at: number): Seg[] => (wide && shareable.has(id) ? [{text: SHARE, color: 'blue', share: at}, seg(' ')] : []);
   let i = 0;
   const stop = (add: () => void): void => {
     itemLines.push(lines.length);
@@ -81,7 +84,7 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
       const name = b.kind === 'going' ? 'Still going' : dayLabel(b.day, summary.today);
       const left: Seg[] = [{text: shut ? '▸ ' : '▾ ', color: 'grey', fold: b.id, item: i}, {text: name, bold: true, inverse: sel, fold: b.id, item: i},
         ...(shut ? [seg(`  (${b.count})`, 'dim')] : b.kind === 'going' && width >= 46 ? [seg('  (started earlier, not finished)', 'dim')] : [])];
-      lines.push(...spread(left, b.kind === 'day' ? [{text: COPY_DAY, color: 'blue', copyDay: b.day}] : [], width, 2));
+      lines.push(...spread(left, b.kind === 'day' ? [...shareSeg(shareDayId(b.day), i), {text: COPY_DAY, color: 'blue', copyDay: b.day}] : [], width, 2));
     });
     if (shut) continue;
     for (const g of b.groups) {
@@ -96,13 +99,13 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
           const sel = i === cursor;
           const blocked = x.status === 'blocked' || x.status === 'needs_you';
           lines.push(...spread([seg('    '), {text: statusMark(x.status), color: blocked ? 'red' : 'amber', bold: blocked}, seg(' '), {text: x.name, bold: true, inverse: sel, item: i}],
-            wide ? [seg(ageText(x.age_days), 'grey')] : [], width, 6));
+            wide ? [...shareSeg(shareIdOf(x), i), seg(ageText(x.age_days), 'grey')] : [], width, 6));
           const now: Seg[] = [seg('      '), ...(blocked ? [{text: 'blocked: ', color: 'red', bold: true} as Seg] : []), {text: x.now, color: 'grey', item: i}];
           lines.push(...spread(now, prSeg(x.pr), width, 6));
         });
       } else {
         for (const x of b.groups.find((y) => y.id === g.id)?.items ?? []) stop(() => {
-          lines.push(...spread([seg('    '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], prSeg(x.pr), width, 6));
+          lines.push(...spread([seg('    '), seg('✓', 'green', true), seg(' '), {text: x.name, inverse: i === cursor, item: i}], [...shareSeg(shareIdOf(x), i), ...prSeg(x.pr)], width, 6));
         });
       }
     }
@@ -165,3 +168,6 @@ export function segAt(line: Line | undefined, col: number): Seg | null {
   }
   return null;
 }
+
+/** The button at the right of a change or a day with updates not shared yet: shares them all (lane.sh standup share --all). */
+export const SHARE = '[share]';

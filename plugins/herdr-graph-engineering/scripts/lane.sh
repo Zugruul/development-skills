@@ -111,7 +111,11 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|stop --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|stop --value V [--gate-unchecked]
+#                                                 ticket: the lane's ticket (.inputs.ticket, as --input ticket=ID; the
+#                                                 standup reads it first), attached after the lane started, changed, or
+#                                                 cleared with --value ""; one line, at most 200 characters (2 else)
+#                                                 (what a ticket is: README.md, "Tickets" #tickets)
 #                                                 targets (a monitor lane): its watched set, .inputs.targets; each
 #                                                 node brief that holds the old set changes with it
 #                                                 until (a monitor lane): its end condition, .inputs.until, the same way
@@ -261,6 +265,9 @@
 #   lane.sh standup progress --lane L --text WORDS  the pinned In progress line (.standup.in_progress), replaced in place
 #   lane.sh standup mark --lane L --id E          shared up to entry E (.standup.shared): the panel's [x] only
 #   lane.sh standup unmark --lane L               no entry shared: the panel's [x] on the first entry only
+#   lane.sh standup share --lane L --all [--closed]   every entry shared: the marker at the newest entry, as
+#                                                 the [ ] click on it (the panel's [share all] and [share]);
+#                                                 excluded entries stay as they are; nothing new: says so
 #   lane.sh standup auto --lane L [--text HOLD]   the engine's entries (engine.sh reconcile, inside a tick): started,
 #                                                 in_review, done and the blocker trigger, each once per event
 #   lane.sh standup backfill --lane L | --all     the automatic entries (started, in_review, done, the blocker
@@ -370,7 +377,7 @@ goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -427,7 +434,7 @@ while [ $# -gt 0 ]; do
             title="$2"; shift 2 ;;
         --until) need_value "$1" $#; huntil="$2"; shift 2 ;;
         --key) need_value "$1" $#; key="$2"; shift 2 ;;
-        --value) need_value "$1" $#; value="$2"; shift 2 ;;
+        --value) need_value "$1" $#; value="$2"; value_set=1; shift 2 ;;
         --met) need_value "$1" $#; met="$2"; shift 2 ;;
         --gen) need_value "$1" $#; gen="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
@@ -1492,7 +1499,24 @@ supersede)
 set)
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until | ticket) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket or after" 2 ;; esac
+    # ticket: the lane's ticket, attached after the lane started (made later), changed or cleared ("").
+    # It is .inputs.ticket, the field lane.sh new --input ticket=ID writes and the standup reads first
+    if [ "$key" = ticket ]; then
+        [ "$value_set" = 1 ] || die "--key ticket needs --value ID; --value \"\" clears it" 2
+        if [ -z "$value" ]; then
+            update 'del(.inputs.ticket)' "ticket cleared"
+            printf 'TICKET %s cleared\n' "$lane"
+            exit 0
+        fi
+        case "$value" in *$'\n'* | *$'\r'*) die "ticket must be one line" 2 ;; esac
+        [ -n "${value//[[:space:]]/}" ] || die "ticket must not be blank; --value \"\" clears it" 2
+        [ "${#value}" -le 200 ] || die "ticket must be at most 200 characters" 2
+        ! looks_secret "$value" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        update '.inputs.ticket = $v' "ticket = $value" --arg v "$value"
+        printf 'TICKET %s %s\n' "$lane" "$value"
+        exit 0
+    fi
     # after: a queued lane's start condition (src/startwhen.sh); a new one clears a failed start
     if [ "$key" = after ]; then
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
@@ -2157,6 +2181,22 @@ standup)
         update_locked '.standup.shared = $i' "standup: shared up to entry $id" --argjson i "$id"
         unlock
         printf 'STANDUP %s shared %s\n' "$lane" "$id" ;;
+    share)
+        # the panel's [share all] (and [share] on the standup screen): every entry of the lane shared, the
+        # same marker as the [ ] click on its newest entry; an excluded entry stays as it is
+        need_lane
+        [ "$all" -eq 1 ] || usage "lane.sh standup share --lane L --all"
+        lock "$repo"
+        newest="$(read_json "$file" | jq -r '[(.standup.entries // [])[].id] | max // empty')"
+        cur="$(read_json "$file" | jq -r '.standup.shared // empty')"
+        if [ -z "$newest" ] || [ "$cur" = "$newest" ]; then
+            unlock
+            printf 'STANDUP %s nothing to share\n' "$lane"
+            exit 0
+        fi
+        update_locked '.standup.shared = $i' "standup: every entry shared (up to entry $newest)" --argjson i "$newest"
+        unlock
+        printf 'STANDUP %s shared %s\n' "$lane" "$newest" ;;
     exclude | include)
         # the user's toggle in the panel: an entry left out of the standup (it stays in the file), or back in
         need_lane

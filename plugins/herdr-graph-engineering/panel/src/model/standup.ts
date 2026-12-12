@@ -168,3 +168,14 @@ export function reconcileStandupShared(map: StandupShared, snap: {readonly lanes
   }));
   return kept.size === map.size ? map : kept;
 }
+
+/** The newest entry of a lane's standup: where [share all] puts the marker (as the [ ] click on it); null with no entry. */
+export function newestEntry(lane: Lane): number | null {
+  const ids = standupOf(lane).entries.map((e) => e.id);
+  return ids.length ? Math.max(...ids) : null;
+}
+
+/** Whether [share all] has something to share: an entry (not excluded) the marker does not cover yet. */
+export function canShareAll(lane: Lane): boolean {
+  return standupBadge(lane) > 0;
+}

@@ -51,6 +51,10 @@ export interface Seg {
   readonly copyDay?: string;
   /** A click on this footer button of the standup screen collapses (false) or expands (true) every block. */
   readonly foldAll?: boolean;
+  /** A click on this [share all] of the standup tab shares every entry of its lane (lane.sh standup share --all). */
+  readonly shareAll?: true;
+  /** A click on this [share] of the standup screen shares every update of the change or day at this stop (its index in standupItems). */
+  readonly share?: number;
   /** A click on this ‹ or › of the Look popup steps that kind's style (model/look-cells.ts lookLines). */
   readonly lookStep?: {readonly kind: LookKind; readonly delta: -1 | 1};
 }

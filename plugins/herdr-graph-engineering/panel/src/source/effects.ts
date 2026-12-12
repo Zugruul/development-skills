@@ -86,6 +86,8 @@ function mockLine(effect: Effect): string {
       case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
+      // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
+      case 'standupShare': return effect.lanes.map((l) => `mock: lane.sh standup share --all --repo ${shellWord(l.root)} --lane ${shellWord(l.lane)}${l.section === 'closed' ? ' --closed' : ''}`).join('; ');
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
       case 'standupMark': return effect.write.action === 'mark'
         ? `mock: lane.sh standup mark --lane ${effect.lane.lane} --id ${effect.write.id}`
@@ -372,6 +374,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['standup', effect.exclude ? 'exclude' : 'include', '--repo', root, '--lane', lane, '--id', String(effect.id)]);
           const what = effect.exclude ? `entry ${effect.id} left out of the standup` : `entry ${effect.id} back in the standup`;
           return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
+        }
+        case 'standupShare': {
+          // [share all] and [share]: lane.sh is the only writer of the shared marker; one call per lane
+          for (const l of effect.lanes) {
+            const args = ['standup', 'share', '--all', '--repo', l.root, '--lane', l.lane, ...(l.section === 'closed' ? ['--closed'] : [])];
+            const {code, out} = await script('lane.sh', args);
+            if (code !== 0) return bad(`could not share the standup of ${l.lane} (exit ${code})${tail(out)}`);
+          }
+          return ok(`standup: every update of ${effect.what} shared`);
         }
         case 'standupMark': {
           // the user's [x] in the standup tab: lane.sh is the only writer of the shared marker
