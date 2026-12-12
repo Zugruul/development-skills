@@ -61,6 +61,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.131.0 — 2026-12-12
+
+- feat(herdr-graph-engineering): attach a ticket to a running lane, share a change's standup in one click, and define a ticket (#933) (`d8e0bc64`)
+
 ### v0.130.2 — 2026-12-11
 
 - fix(herdr-graph-engineering): a long panel message wraps to 3 footer lines and shows in full (#953) (`cc212429`)
