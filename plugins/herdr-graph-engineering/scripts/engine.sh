@@ -696,9 +696,10 @@ reason_for() {
             | if $c == "" then "every node finished" else "current node \($c)" end end' <<<"$1"
 }
 
-# E.7, E.8 What the engine does itself for a merged or done lane: a merged lane's agents are
-# released while auto-done is on (dispose.sh, which keeps its busy and feedback checks); a done lane
-# is closed while auto-close is on and it is not paused, else the user is asked once.
+# E.7, E.8 What the engine does itself for a merged or done lane, as finish_owner (src/afk.sh) says: a
+# merged lane's agents are released while auto-done is on and it is not paused (dispose.sh, which keeps
+# its busy and feedback checks); a done lane is closed while auto-close is on and it is not paused, else
+# the user is asked once. A paused merged lane holds: no close-on-merge, no auto-done.
 # forwards LANE-JSON: one FORWARD line per reviewed pull request that an open lane owns, for a
 # done review lane whose findings were neither forwarded nor declined (review-owner.sh)
 forwards() {
@@ -963,18 +964,30 @@ act() { # repo file
             printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
             return 0
         fi
-        [ "$paused" != null ] || stuck "$r" "$f" "$st"
-        [ "$paused" != null ] || ! close_on_merge "$r" "$f" "$sess" || return 0
-        case "$(toggle_state autodone "$sess" "$r" "$n")" in
-        "on "*)
+        # a paused lane holds: no close-on-merge, no auto-done (the engine's own read of the pause)
+        [ "$paused" = null ] || return 0
+        # who moves it on: finish_owner, the rule the view's finish field shows (settings only: each
+        # stop has its own line below)
+        out="$(finish_owner "$sess" "$r" "$n" "$lj" settings)"
+        stuck "$r" "$f" "$st"
+        # close_on_merge checks again (the setting, the work planned after the merge, which it names,
+        # and the merge in the facts cache); when it does not act, auto-done goes on as finish_owner says
+        ! close_on_merge "$r" "$f" "$sess" || return 0
+        case "$out" in
+        "engine close-on-merge "*)
+            case "$(toggle_state autodone "$sess" "$r" "$n")" in "on "*) out="engine auto-done" ;; esac ;;
+        esac
+        case "$out" in
+        "engine auto-done"*)
             # the same flow as before: a refused release (or a failed move) goes to dispose_held
             # shellcheck disable=SC2015
             out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
                 lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "settled and its agents released (auto-done)" >/dev/null && act "$r" "$f"; } ||
                 dispose_held "$r" "$n" "$out" "auto-done releases them" ;;
+        "user lane file unreadable")
+            printf 'WAIT %s merged; finish_owner could not read the lane file, so nothing moves it on; next: the user checks the lane file\n' "$n" ;;
         # auto-done off: the lane waits for the user, and every tick says so (never unseen)
-        *) [ "$paused" != null ] ||
-               printf 'WAIT %s merged; its agents stay until the user marks it done; next: dispose.sh --repo %s --lane %s, or auto-done on\n' "$n" "$r" "$n" ;;
+        *) printf 'WAIT %s merged; its agents stay until the user marks it done; next: dispose.sh --repo %s --lane %s, or auto-done on\n' "$n" "$r" "$n" ;;
         esac ;;
     done)
         # a done monitor lane: a stuck question belongs to the watch, which ended (nothing is written
@@ -987,16 +1000,15 @@ act() { # repo file
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
         if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
         local why=""
-        # close-on-merge: the merge was verified, nothing is planned after it
-        if jq -e "$STATE_JQ$DONE_JQ"' settled and (after_merge_lines | length) == 0' >/dev/null <<<"$lj"; then
-            case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) why="close-on-merge" ;; esac
-        fi
-        [ -n "$why" ] || case "$(toggle_state autoclose "$sess" "$r" "$n")" in "on "*) why="auto-close" ;; esac
-        # a lane whose only done check is its report, with no pull request (investigate, plan, a custom
-        # plan-only pattern), never closes by itself: the rule follows the done check, not the pattern
-        # name (Item 4); a monitor or ingest lane neither. Its report and agent wait for the user's close.
-        if jq -e '((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == ""' >/dev/null 2>&1 <<<"$lj"; then why=""; fi
-        case "$pattern" in investigate | monitor | ingest) why="" ;; esac
+        # who closes it: finish_owner, the rule the view's finish field shows (settings only): close-on-merge
+        # (the merge was verified, nothing is planned after it), else auto-close. A lane whose only done
+        # check is its report, with no pull request (investigate, plan, a custom plan-only pattern), never
+        # closes by itself: the rule follows the done check, not the pattern name (Item 4); a monitor or
+        # ingest lane neither. Its report and agent wait for the user's close.
+        case "$(finish_owner "$sess" "$r" "$n" "$lj" settings)" in
+            "engine close-on-merge"*) why="close-on-merge" ;;
+            "engine auto-close"*) why="auto-close" ;;
+        esac
         # the last close question, answered yes (its answer starts with yes, ok, sure or close) while the
         # lane is done (answered since it became done, so a restored lane never closes on an old yes): the
         # engine closes on that answer, once; a close that stops is noted with the reason and the lane

@@ -17,7 +17,7 @@ fo() {
     # shellcheck disable=SC2016  # the inner script expands its own arguments
     env -u HERDR_GRAPH_CLOSE_ON_MERGE XDG_STATE_HOME="$FO_TMP/state" XDG_CONFIG_HOME="$FO_TMP/config" "${@:3}" bash -c '
         HERE="$1/scripts"; . "$HERE/src/common.sh"; . "$HERE/src/state.sh"; . "$HERE/src/afk.sh"; . "$HERE/src/done.sh"
-        finish_owner s /r a "$2"' _ "$PLUGIN" "$2" 2>&1
+        finish_owner s /r a "$2" ${FO_MODE:-}' _ "$PLUGIN" "$2" 2>&1
 }
 # a lane of state $1 with its own merged pull request, made now; $2 adds to it
 fl() { local add='{}'; [ -n "${2:-}" ] && add=$2; jq -cn --arg s "$1" --arg now "$FO_NOW" --argjson x "$add" '{lane: "a", state: $s, pattern: "pair", paused: null, state_since: $now,
@@ -54,6 +54,13 @@ check_eq "a report lane without a pull request never closes by itself" "user rep
     "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"done":["report"],"pr":"","facts":{}}')" "${OFF[@]}")"
 check_eq "a monitor lane neither" "user monitor lane" "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"pattern":"monitor"}')" "${OFF[@]}")"
 check_eq "a working lane: no answer" "" "$(fo '{}' "$(fl working)")"
+check_eq "a lane JSON the read fails on (a note that is a string): unreadable, never paused" "user lane file unreadable" "$(fo '{}' '{"state":"merged","paused":null,"notes":["plain string"]}')"
+check_eq "a lane JSON the read fails on (done as a string): unreadable, never paused" "user lane file unreadable" "$(fo '{}' '{"state":"merged","paused":null,"done":"merged"}' FO_MODE=settings)"
+check_eq "settings only (the engine): a paused lane is the user's" "user paused" "$(fo '{"autodone":{"lanes":{"/r|a":"on"}}}' "$(fl merged '{"paused":{"by":"user"}}')" "${OFF[@]}" FO_MODE=settings)"
+check_eq "settings only: no stop check (dispose.sh names the unconfirmed entry)" "engine auto-done (lane)" \
+    "$(fo '{"autodone":{"lanes":{"/r|a":"on"}}}' "$(fl merged '{"owned":[{"n":1,"kind":"agent","status":"unconfirmed","name":"claude-a"}]}')" "${OFF[@]}" FO_MODE=settings)"
+check_eq "settings only: no grace time" "engine auto-close (session)" \
+    "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" "{\"state_since\":\"$FO_OLD\"}")" "${OFF[@]}" FO_MODE=settings)"
 
 echo "== finishowner: the view's finish field =="
 check "the contract names the field" '"finish"' "$(cat "$PLUGIN/references/view.schema.json")"
