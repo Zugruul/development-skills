@@ -138,6 +138,8 @@ finish_owner() {
                or any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true and .answer == null) then "stopped" else "-" end),
            ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end)]
         | map(if . == "" then "-" else . end) | join("\u001f")' <<<"$4" 2>/dev/null)
+    # no line from the read (a jq error on an odd lane file): never taken for a pause or a setting
+    [ -n "$st" ] || { echo "user lane file unreadable"; return 0; }
     [ "$paused" = - ] || { echo "user paused"; return 0; }
     case "$st" in
     merged)

@@ -964,10 +964,11 @@ act() { # repo file
             printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
             return 0
         fi
+        # a paused lane holds: no close-on-merge, no auto-done (the engine's own read of the pause)
+        [ "$paused" = null ] || return 0
         # who moves it on: finish_owner, the rule the view's finish field shows (settings only: each
-        # stop has its own line below). A paused lane holds: no close-on-merge, no auto-done
+        # stop has its own line below)
         out="$(finish_owner "$sess" "$r" "$n" "$lj" settings)"
-        [ "$out" != "user paused" ] || return 0
         stuck "$r" "$f" "$st"
         # close_on_merge checks again (the setting, the work planned after the merge, which it names,
         # and the merge in the facts cache); when it does not act, auto-done goes on as finish_owner says
@@ -983,6 +984,8 @@ act() { # repo file
             out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
                 lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "settled and its agents released (auto-done)" >/dev/null && act "$r" "$f"; } ||
                 dispose_held "$r" "$n" "$out" "auto-done releases them" ;;
+        "user lane file unreadable")
+            printf 'WAIT %s merged; finish_owner could not read the lane file, so nothing moves it on; next: the user checks the lane file\n' "$n" ;;
         # auto-done off: the lane waits for the user, and every tick says so (never unseen)
         *) printf 'WAIT %s merged; its agents stay until the user marks it done; next: dispose.sh --repo %s --lane %s, or auto-done on\n' "$n" "$r" "$n" ;;
         esac ;;
