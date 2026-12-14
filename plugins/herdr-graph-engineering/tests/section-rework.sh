@@ -47,7 +47,7 @@ rw lane node --repo "$RW_REPO" --lane a --node impl --status "done" --result pas
 tick >/dev/null
 check "impl done, no new PR yet: still working, not landable or merged" "working" "$(rwl a .state)"
 check_absent "the next step is not the release of a merged lane" "the engine releases its agents" "$(rw status --json --no-gh --cached 2>/dev/null | jq -r '.[] | select(.lane == "a") | .next_step.waits_for // ""')"
-check "the nodes the merge skipped wait to run again" "waiting" "$(rwl a .nodes.tests.status)"
+check "the nodes the merge skipped run again (its gate)" "done pass" "$(rwl a '.nodes.tests.status + " " + .nodes.tests.result')"
 
 echo "== rework: a new own PR replaces the old one, and the state follows it =="
 # the agent names its new PR on a pending RESULT line after a follow-up: report.sh links it at once
@@ -62,7 +62,8 @@ check "the new PR of the worktree's branch is the lane's own PR" "https://github
 check "its facts are read" "OPEN" "$(rwl a .facts.pr.state)"
 check "the lane's branch follows it" "feat/a2" "$(rwl a .branch)"
 check "the old merged PR stays listed as history" "MERGED" "$(rwl a '.facts.own_prs[] | select(.number == 31) | .state')"
-check "the state follows the new open PR: landable" "landable" "$(rwl a .state)"
+check "the state follows the new open PR: its review of the new work" "reviewing" "$(rwl a .state)"
+check_absent "no longer re-opened work on the old PR" "re-opened work" "$(rwl a .state_reason)"
 prim="$(rw status --json --no-gh --cached 2>/dev/null | jq -r '.[] | select(.lane == "a") | (.prs | (map(select(.state == "OPEN"))[0] // .[0]) | .url)')"
 check "the panel's primary PR is the new open one" "https://github.com/o/r/pull/32" "$prim"
 rgh "{\"https://github.com/o/r/pull/31\": $(rpr 31 feat/a MERGED), \"https://github.com/o/r/pull/32\": $(rpr 32 feat/a2 MERGED)}"

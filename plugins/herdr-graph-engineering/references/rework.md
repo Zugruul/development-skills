@@ -14,7 +14,7 @@ The engine records it once per old PR in `.facts.rework` (`{pr, at, node}`), and
 
 While the old PR is still the lane's own PR (`rework_open`, `src/state.sh`):
 
-- the state is that of the new work: the running node's stage (planning for a plan or re-plan node, working for an implementer, reviewing for a review), else the node of the follow-up round, else the next node, else working;
+- the state is that of the new work: the running node's stage (planning for a plan or re-plan node, working for an implementer, reviewing for a review), else the node of the follow-up round, else working (a node that is only ready shows nothing before the new PR);
 - the old merge settles nothing (`settled`, `src/done.sh`): no MERGED, no close-on-merge, no auto-done on it;
 - the next step says the lane waits for a new pull request of the re-opened work.
 
