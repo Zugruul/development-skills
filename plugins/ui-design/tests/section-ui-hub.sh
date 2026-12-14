@@ -78,6 +78,15 @@ check "ask writes the card id" '"id": "d1"' "$card"
 check "ask writes the card title" '"title": "T"' "$card"
 check "ask --blocking flags the card" '"blocking": true' "$card"
 check "ask stamps the card's creation time" '"created": ' "$card"
+# the worktree that asks: the graph engine shows the card under that lane's NEEDS YOU
+mkdir -p "$_hubtmp/wt" && git -C "$_hubtmp/wt" init -q 2>/dev/null
+_wt="$(cd -P "$_hubtmp/wt" && pwd -P)"
+( cd "$_hubtmp/wt" && bash "$HUB" ask d2 "T2" "$_hubtmp/d.html" >/dev/null 2>&1 )
+check "ask names the worktree that asks" "$_wt" "$(jq -r '.worktree' "$UI_HUB_STATE/inbox/d2.json" 2>/dev/null)"
+mkdir -p "$_hubtmp/nogit"
+( cd "$_hubtmp/nogit" && GIT_CEILING_DIRECTORIES="$_hubtmp" bash "$HUB" ask d3 "T3" "$_hubtmp/d.html" >/dev/null 2>&1 )
+check "outside a repository the card has no worktree" "null" "$(jq -r '.worktree' "$UI_HUB_STATE/inbox/d3.json" 2>/dev/null)"
+rm -f "$UI_HUB_STATE/inbox/d2.json" "$UI_HUB_STATE/inbox/d3.json"
 out="$(bash "$HUB" ask 2>&1)"; rc=$?
 check_rc "ask without arguments exits 1" 1 "$rc"
 out="$(bash "$HUB" bogus 2>&1)"; rc=$?

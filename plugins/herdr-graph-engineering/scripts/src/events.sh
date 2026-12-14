@@ -294,6 +294,8 @@ CONDITIONS_JQ='
              # a question never put to the user that waits for nobody (view.sh waits) is no event, so never a manual mark
              | select(.waits != false) | del(.waits)
              | select($l.paused == null or .deliver)),
+          # a ui-design hub decision an agent waits on (view.json ui_asks, src/uiasks.sh): one event per card and ask
+          ( (.ui_asks // [])[] | $at + {node: "", run: "", rev: 0, ref: "ui:\(.id):\(.created)", reason: "ask-ui", deliver: true} ),
           ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
           ( select(.conflict == true) | $at + {node: "", run: "", rev: 0, ref: "", reason: "pr-conflicts", deliver: true} ),
           ( select(.cleanup == "confirmed") | $at + {node: "", run: "", rev: 0, ref: "", reason: "cleanup-confirmed", deliver: true} ) ) ]'
@@ -478,11 +480,13 @@ pending() { # session: reminders brought up to date from the stored times
 
 # One line: the fixed prefix, then lane and node names (cut to safe characters) and fixed reason
 # codes only. How to handle it is the orchestrate skill's, not the message's.
-# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh).
+# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
+# an ask-ui item ends with the hub card id.
 message() { # pending JSON
     jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
-             + (if (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+             + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
+                elif (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .reason == "monitor-finding" then " \(.ref | safe)" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }

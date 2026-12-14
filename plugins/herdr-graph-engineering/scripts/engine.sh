@@ -288,6 +288,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/goals.sh"
 # shellcheck source=src/queue.sh
 . "$HERE/src/queue.sh"
+# shellcheck source=src/uiasks.sh
+. "$HERE/src/uiasks.sh"
 # shellcheck source=src/view.sh
 . "$HERE/src/view.sh"
 # shellcheck source=src/done.sh

@@ -93,7 +93,7 @@
 #                                         moved entry leaves the file; one without a lane or whose lane.sh
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
 #                                         approved the pattern and gate
-#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--url URL]
+#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]...
 #                                         the orchestrator itself needs the user (a slash command only
 #                                         the user can type, a restart, a decision): the graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
@@ -102,9 +102,6 @@
 #                                         A prompt is one line and does not start with -.
 #                                         --group: one entry that groups items (an investigator's action
 #                                         items): the panel folds it, one line per prompt with [send]
-#                                         --url URL: a page the user opens for it (a ui-design hub decision,
-#                                         http://127.0.0.1:<port>/...): the title shows [open] in place of
-#                                         [start], which opens it; the orchestrator does not address it
 #   session.sh del --list LIST (--id N | --lane L)
 #   session.sh idea add --name NAME --text T   the user's own notes (the note skill, /note): a note named
 #                                         NAME gets one entry with its time; a new name starts a note.
@@ -140,7 +137,7 @@ epoch_guard
 USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" url="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
 pattern="solo" pattern_given=0 gate="" mafter="user" to=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -161,12 +158,6 @@ while [ $# -gt 0 ]; do
             esac
             prompts+=("$2"); shift 2 ;;
         --group) group=1; shift ;;
-        --url) need_value "$1" $#
-            case "$2" in
-                http://* | https://*) case "$2" in *[[:space:][:cntrl:]]*) die "--url must be one http:// or https:// address without spaces" 2 ;; esac ;;
-                *) die "--url must be one http:// or https:// address without spaces" 2 ;;
-            esac
-            url="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
@@ -241,7 +232,6 @@ add)
     [ "$list" = needs ] || [ "${#prompts[@]}" -eq 0 ] || die "--prompt is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
-    [ "$list" = needs ] || [ -z "$url" ] || die "--url is only for --list needs" 2
     no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"}
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
@@ -252,9 +242,8 @@ add)
                         + (if $ref != "" then {ref: $ref} else {} end)
                         + (if ($ps | length) > 0 then {prompts: $ps} else {} end)
                         + (if $ti != "" then {title: $ti} else {} end)
-                        + (if $g == 1 then {group: true} else {} end)
-                        + (if $u != "" then {url: $u} else {} end)]' \
-        --argjson ps "$pj" --argjson g "$group" --arg u "$url" \
+                        + (if $g == 1 then {group: true} else {} end)]' \
+        --argjson ps "$pj" --argjson g "$group" \
         --arg ti "$title" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)

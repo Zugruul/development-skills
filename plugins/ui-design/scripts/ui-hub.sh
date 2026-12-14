@@ -14,7 +14,8 @@
 #   ui-hub.sh doctor                  what the hub and the gate need, in one table (exit 1
 #       when the gate cannot run)
 #   ui-hub.sh ask <id> <title> <html-file> [--blocking] [--draft]
-#       enqueue a decision card; --draft serves the page at /decision/<id> for
+#       enqueue a decision card; the card names the worktree that asks ("worktree"),
+#       so a graph engine lane shows it under NEEDS YOU; --draft serves the page at /decision/<id> for
 #       ui-gate.sh without showing a card. Exit 3 when the hub is stopped or its
 #       port answers as another hub (the card is still written).
 #   ui-hub.sh publish <id> [--force]  show a draft card, once ui-gate.sh passed on
@@ -303,8 +304,10 @@ case "$cmd" in
         did="$1"; title="$2"; html_file="$3"
         blocking=false
         has_flag --blocking "$@" && blocking=true
-        card="$(jq -n --indent 1 --arg id "$did" --arg t "$title" --argjson b "$blocking" --argjson c "$(date +%s)" \
-            '{id: $id, title: $t, blocking: $b, created: $c}')"
+        # the worktree that asks (its top folder): the graph engine shows the card under that lane's NEEDS YOU
+        wt="$(git rev-parse --show-toplevel 2>/dev/null)" && wt="$(_ui_design_canon "$wt")" || wt=""
+        card="$(jq -n --indent 1 --arg id "$did" --arg t "$title" --argjson b "$blocking" --argjson c "$(date +%s)" --arg wt "$wt" \
+            '{id: $id, title: $t, blocking: $b, created: $c} + (if $wt != "" then {worktree: $wt} else {} end)')"
         if has_flag --draft "$@"; then
             # D2: served for the gate, not shown. A pending card of this id
             # leaves the hub BEFORE its page changes, so an open hub tab never

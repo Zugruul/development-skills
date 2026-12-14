@@ -279,8 +279,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       wrap(`? ${first}`, w - 2).forEach((p, i) => rows.push(piece(p, i)));
       continue;
     }
-    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : {kind: 'none', key};
-    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
+    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})});
     // a plan approval question: its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
       const qid = r.ref.id;
@@ -353,7 +353,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
       rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id},
-        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.url ? {open: n.url} : {})});
+        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {})});
       const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
         wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));

@@ -29,7 +29,6 @@ The ui-design plugin's skills: `ui-design:ui-mode` and `ui-design:ui-options` (O
    - Claude Code: run it with `run_in_background` true. Its end wakes you.
    - Codex and OpenCode: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
    Always scope `answers --consume` to your own round id: the hub is shared with other agents.
-   - Show the round under NEEDS YOU while it waits: `bash {scripts}/session.sh add --list needs --lane {lane} --repo {repo} --title "UI decision: <round id>" --text "Pick an option on the decision hub" --url <hub url>`, with the hub URL that `$HUB status` prints (`RUNNING <url>`). The panel shows `[open]`, which opens the hub. It prints `ADDED needs <n>`: once the answer is in, remove it with `bash {scripts}/session.sh del --list needs --id <n>`.
 5. Stop the rounds when the picks are clear, or when the user says so. Do not ask more than needed.
 
 **The swipe step** (the brief's "Swipe step"). When swipe is off or none, do the rounds above and nothing more. When it is on, do the swipe step first, then fewer rounds (only for what the swipe left open):

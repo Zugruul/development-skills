@@ -106,7 +106,7 @@ export type MoveRef =
   | {readonly kind: 'lane'; readonly key: string};
 
 /** What the move is: it decides the card's buttons (the plan's table 1.3). */
-export type MoveKind = 'approval' | 'question' | 'live' | 'need-prompt' | 'need' | 'need-group' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
+export type MoveKind = 'approval' | 'question' | 'live' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
 
 export interface Move {
   readonly ref: MoveRef;
@@ -130,13 +130,13 @@ export function moveKey(ref: MoveRef): string {
 }
 
 const LABEL: Readonly<Record<MoveKind, string>> = {
-  approval: 'plan approval', question: 'question', live: 'live ask', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator',
+  approval: 'plan approval', question: 'question', live: 'live ask', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator',
   'needs-lane': 'needs you', failed: 'failed', landable: 'landable', merged: 'merged', done: 'done',
 };
 
 function requestMove(l: Lane, r: OpenRequest): Move {
   const key = laneKey(l);
-  const kind: MoveKind = r.ref.kind === 'question' ? (approvalOf(l, r.ref.id) ? 'approval' : 'question') : 'live';
+  const kind: MoveKind = r.ref.kind === 'question' ? (approvalOf(l, r.ref.id) ? 'approval' : 'question') : r.ref.kind === 'ui' ? 'ui' : 'live';
   return {ref: {kind: 'request', key, ref: r.ref}, kind, tier: 1, lane: l, request: r, name: l.lane, label: LABEL[kind], since: r.since, text: requestLine(r) || r.title};
 }
 
@@ -202,14 +202,13 @@ export function moveLaneKey(m: Move): string | null {
 export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
   if (m.ref.kind === 'request' && m.request) {
     const r = m.request;
-    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : {kind: 'none', key: m.ref.key};
-    return {kind: 'title', id: titleRowId(m.ref.key, r.ref), key: m.ref.key, title: r.title, text: '', dismiss, ref: r.ref};
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key: m.ref.key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key: m.ref.key};
+    return {kind: 'title', id: titleRowId(m.ref.key, r.ref), key: m.ref.key, title: r.title, text: '', dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})};
   }
   if (m.ref.kind === 'need' && m.need) {
     const n = m.need;
     return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id},
       ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}),
-      ...(n.url && !n.group ? {open: n.url} : {}),
       ...(n.group ? {fold: {key: `G${n.session}:${n.id}`, folded: true}} : {})};
   }
   return null;
@@ -388,8 +387,10 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     }
     case 'question': return [answer(true), start(), focus(), dismiss()];
     case 'live': return [focus(true), answer(), start()];
+    // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [x], nothing else
+    case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
-    case 'need': case 'need-group': return [keyed('s', title?.open !== undefined ? 'open' : 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
+    case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
     case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
     case 'landable': return [...openPr(true), show];
@@ -400,7 +401,7 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
 
 /** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
 function dismissKey(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : `none:${d.key}`;
 }
 
 /** "5m", "2h", "3d" since an ISO time, from the snapshot's now; '' without one. */

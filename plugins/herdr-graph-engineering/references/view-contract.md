@@ -57,6 +57,11 @@ A front end also reads files that are not in this contract: the session files (`
 Rules of a lane entry:
 
 - `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`.
+- `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
+- The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.
+- A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
+- While a lane has one, it is under NEEDS YOU. A front end shows one item per card, with `[open]` (the `url`) and `[x]` (`ui-asks.sh dismiss`).
+- An item clears when the pick is sent back, when the card goes back to a draft, when the lane closes, or after `[x]`. A new round of the card shows again.
 - `closed` is the close time. It is an empty text while the lane is open.
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
