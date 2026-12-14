@@ -95,8 +95,8 @@ test('a click on [Approve] under question 7 sends {qid 7, text Approve}; questio
   const ctx = ctxOf([lane]);
   const c = ctx(INITIAL);
   const idx = c.rows.findIndex((r) => r.kind === 'choices');
-  // the row is drawn "  │   [Approve] [Request changes]": the first button starts at column 6
-  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 7}, c);
+  // the row is drawn "  │   [open plan] [Approve] [Request changes]": [Approve] starts at column 18
+  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 19}, c);
   assert.equal(e?.type, 'sendAnswer');
   if (e?.type !== 'sendAnswer') return;
   assert.deepEqual([e.ref.kind === 'question' ? e.ref.id : null, e.text, e.title], [7, 'Approve', 'Approve plan']);
@@ -336,7 +336,8 @@ function listButtons(l: Lane, columns: number): {text: string; to: number; width
   const out: {text: string; to: number; width: number; label: string | null}[] = [];
   c.rows.forEach((r, idx) => {
     if (r.kind !== 'choices') return;
-    for (const b of choiceRowButtons(l, r, c.layout.listWidth, new Map(), new Map())) {
+    // [open plan] comes first and opens the plan (test/plan-wait.test.tsx): the option buttons follow it
+    for (const b of choiceRowButtons(l, r, c.layout.listWidth, new Map(), new Map()).filter((x) => x.intent.type !== 'openPlan')) {
       const [s, e] = update(INITIAL, {type: 'click', line: c.layout.listTop + idx, col: b.from}, c);
       const label = sendsOf(e)?.[1] ?? (s.popup?.kind === 'answer' ? s.popup.draft.replace(/: $/, '') : null);
       out.push({text: b.text, to: b.to, width: c.layout.listWidth, label});
@@ -455,7 +456,7 @@ test('audit: an option answer is recorded in the addressed map as "option <label
   const {addressedHow} = await import('../src/model/addressed.js');
   const c = ctxOf([lane])(INITIAL);
   const idx = c.rows.findIndex((r) => r.kind === 'choices');
-  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 7}, c);
+  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 19}, c);
   assert.ok(e && e.type === 'sendAnswer');
   assert.equal(addressedHow(e!), 'option Approve');
   assert.equal(addressedHow({type: 'sendAnswer', lane, ref: {kind: 'question', id: 7}, title: 'Approve plan', text: 'Approve'}), 'answered');

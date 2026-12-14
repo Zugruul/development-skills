@@ -210,6 +210,7 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `auto-merge` | While on (off by default), the orchestrator may merge a lane's pull request after its gate and reviews pass |
 | `auto-done` | While on (off by default), a finished lane's agent is disposed of without asking |
 | `auto-close` | While on (off by default), a DONE lane's worktree is removed without asking |
+| `auto-open-plans` | While on (off by default), a lane's finished plan opens in the browser once per revision, never while AFK is on |
 | `force-close-lane` | Force-closes one lane from any state on your explicit word; the branch and a checkout with changes stay |
 | `auto-update` | While on (off by default), a merge in the repository the installed plugins come from updates them at once |
 | `auto-compact` | Compacts the orchestrator's chat by itself at a share of its context, 40% recommended |

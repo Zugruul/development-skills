@@ -49,7 +49,7 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
-# A toggle with a lane scope (automerge, autodone, autoclose):
+# A toggle with a lane scope (automerge, autodone, autoclose, autoopenplans):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
 toggle_state() { # key, session, repo root, lane
     local entry root="$3"

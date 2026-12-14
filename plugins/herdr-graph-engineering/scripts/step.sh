@@ -221,6 +221,11 @@ open)
     d="${dir:-$(pwd)}"
     if [ -n "${HERDR_GRAPH_OPENER:-}" ]; then ( cd "$d" 2>/dev/null || exit 1; $HERDR_GRAPH_OPENER "$what" ) >/dev/null 2>&1 </dev/null &
     elif [[ "$what" =~ ^https?:// ]] || [ -e "$what" ] || [ -e "$d/$what" ]; then
+        # never the system opener under the tests (src/common.sh open_in_browser): HERDR_GRAPH_OPENER there
+        if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
+            printf 'REAL OPENER refused under the tests: %s\n' "$what" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}" 2>/dev/null
+            die "NOT OPENED: no real opener under the tests (set HERDR_GRAPH_OPENER)" 1
+        fi
         if command -v wslview >/dev/null 2>&1; then opener=wslview
         elif command -v explorer.exe >/dev/null 2>&1; then opener=explorer.exe
         elif [ "$(uname -s)" = Darwin ]; then opener=open

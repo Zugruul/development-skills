@@ -101,6 +101,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `cleanup-confirmed` | The user said yes and it has not run: `engine.sh close --lane L --repo R --yes` |
 | `retry-limit` | Ask the user what now |
 | `ask-user #N`, `ask-need #N` | auto-ask (AFK off): put the item to the user at once, one dialog for the items that came together (`auto-ask.md`) |
+| `ask-plan #N` | A plan waits for the user (question N, recorded by `lane.sh plan`): tell the user at once, with or without auto-ask; the answer as "A plan that waits for the user" says |
 | `ask-ui <card>` | An agent of the lane waits on a ui-design hub decision: tell the user it is under NEEDS YOU, and that `[open]` opens its hub page. Then `ack`. It clears by itself once the pick is sent back |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
@@ -133,6 +134,8 @@ Never merge approvals into "approve all"; with more than 4 options, show them al
 2. The decision and what it starts: read the next node from the lane graph ("approve the plan? The implementer then changes the panel and opens a draft PR.").
 3. Every material risk from `RISKS`, in a few words ("Risk: it removes the old key map."), and a `RISK HINT` risk that `## Risks` leaves out.
 4. With `RISKS NOT LISTED`, read the whole plan for material risks: secrets, a push, a force, a deletion, a migration, anything that cannot be undone. Start with the `RISK HINT` lines, but do not stop there: a risk can be written without a risk word. Name each one in the question; only when the reading finds none, write "risks: none found in the plan". With `SUMMARY MISSING` or `SUMMARY FALLBACK`, read the plan and write its one-line summary yourself, marked "(summary by the orchestrator)".
+
+The lane records the approval question itself: the engine runs `lane.sh plan` when the approval node comes up (next section). Its `ask-plan #N` event names it: put that question to the user and record no second one. Only when no plan item is open, record it yourself as below.
 
 Record the question as you ask it: `bash "../../scripts/lane.sh" ask --lane L --node N --kind human --purpose plan-approval --title "Approve plan" --text "<the short question>" --ref <newest plan md> --option Approve --option "Request changes"` (no `Request changes` without a retry edge). `lane.sh` refuses the purpose on a node that needs no plan, without a `.md` `--ref`, or while the node has another open approval question. The panel then offers the options as buttons, bound to this question id and this plan file. Only the answer options are `--option` values of the recorded question (`Approve`, `Request changes`); a view option ("See visual plan (HTML)", "See Markdown plan") is never an --option, because a view is never an answer. An answer from the panel is one of those labels or free text; record it on its question id first (`lane.sh answer --id`), then read it with `plan-view.sh answer`: `Approve` prints `APPROVE`, `Request changes: <why>` a change request with the why. Free text goes through `plan-view.sh answer`: a decision choice ("S4 b") approves with it; other text is a change request: record the node `--result changes`, then `lane.sh retry` with the text. With `--plain`, the recommended decisions are in the Markdown plan its `Detail:` line names.
 
@@ -223,6 +226,32 @@ Detail the orchestrate skill points to.
 **Panel keys.** On `KEYS MISSING` or `KEYS UNLABELED` from `install-keys.sh --check`, for either key, offer once what its `Fix:` lines say: one `--write` adds or labels each key that is free; a key that something else already uses is never written: offer its hand-binding `Fix:` line. It edits the user's Herdr config, so run it only after the user says yes, then `herdr server reload-config`. Never hold a lane for the answer.
 
 **Session monitor.** The orchestrate skill asks once whether to start it. Do not ask when the setting answers it (`bash "../../scripts/session.sh" setting session-monitor status` shows `on` or `off (session)`), when a standing answer holds it, nor after a compaction: while it is on, `start.sh` and `resume.sh` already start it. After a compaction the `SETTINGS` lines of the resume block hold it.
+
+**A plan that waits for the user.** When a lane's plan is finished, the lane puts it in NEEDS YOU itself. You do nothing for it.
+
+- A plan node's plan: the engine records it when the plan approval node comes up (`lane.sh plan --node <approval node>`).
+- An agent's plan, such as a plan-only follow-up: the agent records it with `lane.sh plan --lane L --ref <plan .md or .html>`.
+- `plan-view.sh open` records the plan it opens.
+
+`lane.sh plan` renders the HTML of a Markdown plan (`plan-view.sh render-file`). It records the plan approval question with the options approve, decline, steer and fix.
+
+The item is titled "Plan r<N> waits for you: <file>". Its text has a changed-since note and a `file://` link to the HTML.
+
+The panel shows `[open plan] [approve] [decline] [steer] [fix]` under it. `[open plan]` opens the HTML in the browser.
+
+A new revision replaces the open item. `lane.sh plan --withdraw` clears it. A merged or done lane takes none.
+
+You get an `ask-plan #N` event, with or without auto-ask.
+
+With `auto-open-plans` on (the `settings` skill), the HTML also opens in the browser, once per revision, never while AFK is on.
+
+Read each answer with `plan-view.sh answer`:
+
+- `approve`: `APPROVE`. Record the answer, then record the approval node `--result pass`.
+- `decline`: `DECLINE <why>`. Record the answer, then stop the plan step: the approval node `--result fail` with no retry; for a plan-only follow-up, tell the agent with `brief.sh`.
+- `steer: <text>` and `fix: <text>`: `STEER` or `FIX`. Send the text to the lane's agent with `brief.sh`. Record `lane.sh asked`, never `lane.sh answer`: the item stays open until the agent records its new revision.
+
+Only lanes that produced a plan for the user to approve get this item. A gate, a review, a merged lane or an agent that finished other work never does.
 
 **Plan revisions.** The approval question reads the newest plan revision, `<lane>-plan-r<N>.md`. The planner writes each revision once, with its "Changes since revision <n>" section.
 
