@@ -55,6 +55,16 @@ A command that the binary does not port always runs its bash body. The binary ru
 
 A stale binary still runs. `engine-preflight.sh check` shows `stale`; run `build` after an update.
 
+### Which copy finds the binary
+
+The switch reaches a script only through its environment. The engine loop gets the environment of the shell that starts it. A lane agent gets the environment of its Herdr pane, so it usually runs the bash body. Both bodies give the same result.
+
+The engine loop and the hooks run the installed plugin copy (README, "One copy runs"). `engine/target/` is not in git, so a new installed copy has no binary. Each plugin update makes a new copy folder. So:
+
+- With `auto` and no `HERDR_GRAPH_BIN`, the installed copy runs the bash body until you run `engine-preflight.sh build` in that copy. Nothing fails.
+- With `rust` and no binary in the copy that runs, each ported call fails with exit 127. The engine calls `wait.sh` with its output sent to `/dev/null` (`verify_wait` in `engine.sh`, and `fetch.sh`), so you see only that the agent's verify file did not come, at once and not after `HERDR_GRAPH_VERIFY_WAIT` seconds. Use `rust` only where a binary resolves: CI, the test suite, or with `HERDR_GRAPH_BIN`.
+- To run one binary in every copy, set `HERDR_GRAPH_BIN` to an absolute path outside the plugin folders, and copy the build there after each `build`.
+
 ## Tests on the binary
 
 ```bash
@@ -96,6 +106,8 @@ Known differences of the `wait` port, each on input that no caller gives:
 A closed stdout (the reader of the output went away) gives the exit code of bash. The shell does what the caller left SIGPIPE to do. At its default action, SIGPIPE kills the script: exit 141. When the caller ignored it (a parent that set SIGPIPE to ignored before the start, such as the macOS CI runner), bash cannot trap it, the write fails, and the script goes on to its own exit code (0 after `DONE`, 124 after `TIMEOUT`). The Rust runtime ignores SIGPIPE in both cases. So `bin.sh` tries a trap on SIGPIPE before the `exec`: the trap takes only when SIGPIPE was not ignored. `bin.sh` then passes `HERDR_GRAPH_SIGPIPE=default` or `ignore` to the binary, which does the same as bash. The binary run without `bin.sh` acts as `default`.
 
 Numbers of 2^63 or more wrap as in bash arithmetic (`18446744073709551615` is -1): a limit of zero or below gives the `TIMEOUT` line after the first look, in bash and in the port.
+
+A `--contains` file that cannot be read (no read permission) holds nothing. At each look, bash's `grep` prints `grep: PATH: <reason>` on stderr, with the system's error text, and so does the port.
 
 ## Code style
 
