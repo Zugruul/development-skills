@@ -273,6 +273,14 @@ export interface Question {
   readonly options?: readonly string[];
 }
 
+/** A ui-design hub decision a lane waits on (src/uiasks.sh): the hub card, the hub page of its port, its ask time (epoch s). */
+export interface UiAsk {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly created: number;
+}
+
 /** A live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions. */
 export interface LiveAsk {
   readonly node: string;
@@ -449,6 +457,9 @@ export interface Lane {
   readonly state_since: string | null;
   /** Each live ask of an agent (view.json asks[]); missing in an older view. */
   readonly asks?: readonly LiveAsk[];
+  /** Each ui-design hub decision an agent of the lane waits on (view.json ui_asks[]): its card id and title,
+   * its hub page and when it was asked; missing in an older view. */
+  readonly ui_asks?: readonly UiAsk[];
   /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
   readonly base_section?: Section;
   /** Who finishes a merged or done lane (view.json finish); missing in an older view (the lane is then the user's). */

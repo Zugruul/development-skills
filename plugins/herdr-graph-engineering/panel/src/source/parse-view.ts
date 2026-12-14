@@ -373,6 +373,8 @@ function toLane(raw: unknown): Lane | null {
   return {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
     ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map((a) => ({node: str(a['node']), agent: str(a['agent']), text: str(a['text'])}))} : {}),
+    ...(Array.isArray(raw['ui_asks']) ? {ui_asks: raw['ui_asks'].filter(isObject).filter((a) => typeof a['id'] === 'string' && /^https?:\/\//.test(str(a['url'])))
+      .map((a) => ({id: str(a['id']), title: str(a['title']), url: str(a['url']), created: typeof a['created'] === 'number' ? a['created'] : 0}))} : {}),
     lane: raw['lane'],
     repo: str(raw['repo']),
     root: str(raw['root'], str(raw['repo'])),

@@ -13,6 +13,7 @@ Run `pwd` and read the repository's commit message rules. Go straight to the cod
 ## Boundaries
 - Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the lane's gate node runs the full gate, not you).
 - Work only in this checkout and on this branch. Do not merge or rebase onto anything unless a follow-up asks you to.
+- **Another checkout.** When the work needs a checkout of another repository, or a second checkout of this one, make none yourself: ask (`NEED DECISION:`) with the options of `{scripts}/../references/worktree-options.md`, "Same lane, new Git worktree" among them. On that option, make it, record it with `lane.sh own --kind worktree --extra` and name it in your report, as that file says.
 - You push this branch and open or update its draft pull request, only as the `## Pull request` section of your brief says. Without that section, do not push and do not open or edit a pull request.
 - Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - The smallest fix that does what the brief asks. No refactors, no clean-ups, no unrelated changes. If the brief is too ambiguous to act on, ask.

@@ -72,7 +72,7 @@ step_dir_of() {
     local t
     t="$(jq -r '(.inputs.target // "") | select(. != "none")' <<<"$1")"
     [ -n "$t" ] && [ -d "$t" ] && { printf '%s\n' "$t"; return 0; }
-    t="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$1")"
+    t="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "" and (.extra | not))][-1].path // ""' <<<"$1")"
     [ -n "$t" ] && [ -d "$t" ] && { printf '%s\n' "$t"; return 0; }
     printf '%s\n' "$repo"
 }

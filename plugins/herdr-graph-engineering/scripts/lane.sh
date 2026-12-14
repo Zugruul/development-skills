@@ -220,6 +220,8 @@
 #   lane.sh own --lane L --kind agent|tab|workspace|worktree (--intent [--id ...] | --id ID [--pane P]
 #               [--workspace W] [--path DIR] | --entry N --failed TEXT | --entry N --released TEXT
 #               | --entry N --transferred QID | --entry N --owned-by TEXT [--id ...] | --entry N --not-ours)
+#               --kind worktree --extra (--intent) --path DIR: a lane's extra pure Git worktree, no workspace
+#               (references/worktree-options.md); released at close with git worktree remove
 #                                                 the resources the lane created, by exact id (engine.sh close
 #                                                 releases only these). --intent before a create (status creating),
 #                                                 --id after it (owned), --failed when it failed. Prints ENTRY <n>.
@@ -377,7 +379,7 @@ goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -478,6 +480,7 @@ while [ $# -gt 0 ]; do
         --profile) need_value "$1" $#; profile="$2"; shift 2 ;;
         --verified) verified=1; shift ;;
         --intent) intent=1; shift ;;
+        --extra) extra=1; shift ;;
         --unconfirmed) unconfirmed=1; shift ;;
         --closed) closed=1; shift ;;
         --json) as_json=1; shift ;;
@@ -1868,6 +1871,12 @@ own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
     ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" --arg pr "$profile" '{name: $a, pane: $p, workspace: $w, path: $d, profile: $pr} | with_entries(select(.value != ""))')"
+    # --extra: a worktree the lane's agent made for more work of the same lane (references/worktree-options.md):
+    # a pure Git worktree, no workspace; never the lane's own checkout
+    if [ "$extra" -eq 1 ]; then
+        [ "$kind" = worktree ] && [ -z "$entry" ] && [ -n "$path" ] && [ -z "$workspace" ] || die "--extra is for a new worktree entry with --path and no --workspace" 2
+        ids="$(jq -c '. + {extra: true}' <<<"$ids")"
+    fi
     if [ -z "$entry" ]; then
         # a new entry: the intent before a create, the ids after it, or an old id (migrate)
         st=owned
