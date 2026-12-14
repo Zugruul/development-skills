@@ -36,12 +36,10 @@ pr_facts() {
 # open_url URL: the browser, in the background; 0 when an opener was found
 open_url() {
     local o
-    for o in ${BROWSER:-} wslview xdg-open open; do
-        command -v "$o" >/dev/null 2>&1 || continue
-        ("$o" "$1" </dev/null >/dev/null 2>&1 &)
-        return 0
-    done
-    return 1
+    if [ -n "${BROWSER:-}" ] && command -v "$BROWSER" >/dev/null 2>&1; then ("$BROWSER" "$1" </dev/null >/dev/null 2>&1 &); return 0; fi
+    # HERDR_GRAPH_OPEN_CMD, the system opener, or none under the tests (src/common.sh)
+    open_in_browser "$1"; o=$?
+    [ "$o" -eq 0 ]
 }
 
 lane_json() {

@@ -3593,7 +3593,19 @@ start_ready() {
             printf 'DO %s pr %s: push the lane branch, open or update its draft pull request, then record the node (references/running.md, pr node)\n' "$n" "$node" ;;
         human)
             if grep -qx "$node" <<<"$afk"; then printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node"
-            else printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"; fi ;;
+            else
+                # a plan approval node: its finished plan waits in NEEDS YOU at once (lane.sh plan), from
+                # the lane itself, with no step of the orchestrator; once, while no plan item of it is open
+                pref="$(jq -r --arg k "$node" "$STATE_JQ"' . as $l | if (plan_approval_node($k) | not)
+                    or any((.questions // [])[]; .answer == null and .purpose == "plan-approval" and (.node // "") == $k) then ""
+                    else [upstream($k)[] | . as $u | select($l | isplan($u)) | $l.nodes[$u] // {}
+                          | select(.status == "done" and ((.ref // "") | test("^/.*\\.(md|html)$")))
+                          | {p: ((.node // "") | test("^(re)?plan($|-)")), ref}] | (map(select(.p)) + .)[0].ref // "" end' <<<"$lj" 2>/dev/null)"
+                if [ -n "$pref" ] && [ -f "$pref" ] && out="$(lane_sh plan --repo "$r" --lane "$n" --node "$node" --ref "$pref" 2>&1)"; then
+                    printf 'DID %s plan %s waits for the user: %s\n' "$n" "$node" "$(tail -1 <<<"$out")"; MOVED=1
+                fi
+                printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"
+            fi ;;
         step) start_step "$r" "$n" "$node" "$rest" "$lj" && MOVED=1 ;;
         esac
     done <<<"$readyout"

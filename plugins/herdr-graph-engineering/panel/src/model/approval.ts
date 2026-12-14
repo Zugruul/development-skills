@@ -33,14 +33,14 @@ export function approvalOf(lane: Lane, id: number): Approval | null {
   return {question: q, options: q.options ?? []};
 }
 
-/** The option that asks for changes: it opens the answer popup so the user says why. */
+/** An option that needs the user's words (request changes; a waiting plan's steer and fix): it opens the answer popup. */
 export function isRequestChanges(label: string): boolean {
-  return label.trim().toLowerCase() === 'request changes';
+  return ['request changes', 'steer', 'fix'].includes(label.trim().toLowerCase());
 }
 
-/** The HTML view beside a plan's Markdown file (plan-view.sh render writes it). */
+/** The HTML view of a plan: an HTML plan itself, else the file beside its Markdown (plan-view.sh render writes it). */
 export function planHtml(ref: string): string {
-  return ref.replace(/\.md$/i, '') + '.html';
+  return /\.html?$/i.test(ref) ? ref : ref.replace(/\.md$/i, '') + '.html';
 }
 
 /** The pending/outcome key of an answer to question `id` of the lane (the sendAnswer effect's target). */

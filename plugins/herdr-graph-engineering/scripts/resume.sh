@@ -94,7 +94,7 @@ fresh_or_stale() {
 settings_block() { # session
     local n
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
+    for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
         bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
     done
     bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'
@@ -325,7 +325,7 @@ render() {
     jq -r '(.queued // []) | if length == 0 then empty else "  NOT MIGRATED: \(length) queued entr\(if length == 1 then "y" else "ies" end) in the session file; after the user approved their pattern and gate: session.sh migrate-queued --pattern P --gate CMD", (.[] | "    #\(.id) \(.lane // "(no lane)")" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)") end' <<<"$sess"
     if [ -n "$name" ]; then
         afk_line "$name"
-        for t in automerge autodone autoclose; do
+        for t in automerge autodone autoclose autoopenplans; do
             printf '%s %s\n' "$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]')" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
         done
         # while auto-merge is on: MISSING names the fix for a Claude Code permission stop of merge.sh

@@ -7,6 +7,8 @@
 # Usage:
 #   plan-view.sh newest   --lane L --dir D               the newest revision's path
 #   plan-view.sh render   --lane L --dir D               write <lane>-plan-r<N>.html; print its path
+#   plan-view.sh render-file --file F.md               write the HTML view beside any Markdown plan; print its path
+#       (lane.sh plan renders a recorded Markdown plan with it)
 #   plan-view.sh question --lane L --dir D [--no-retry] [--plain]
 #       labelled lines for a TL;DR-first question: SUMMARY (the "## TL;DR" section, up to 3 lines; else
 #       the first plain line and SUMMARY FALLBACK; else SUMMARY MISSING), RISKS (the "## Risks" lines, or
@@ -16,11 +18,14 @@
 #       the approve node has no retry edge), and one OPTION line each with its one sentence. --plain:
 #       the options lettered A-D with both absolute paths and "Detail: <md>", for a client without a
 #       question tool.
-#   plan-view.sh open md|html --lane L --dir D          show one view, then ASK AGAIN (a view is never
+#   plan-view.sh open md|html --lane L --dir D [--repo R]          show one view, then ASK AGAIN (a view is never
 #       an answer): in Herdr a tab of the lane's workspace (a pager, or the system opener); without
 #       Herdr both absolute paths
+#       It also records the plan as the lane's waiting plan (lane.sh plan, the repository R or the current
+#       folder): PLAN <lane> question <id> revision <n>, or PLAN NOT RECORDED: <why>
 #   plan-view.sh answer --lane L --dir D --text T [--no-retry]   what free text means:
-#       APPROVE (the text is the option label "Approve") | DECISIONS S4=b (approve with the other recommended
+#       APPROVE (the text is the option label "Approve") | DECLINE <why> (the option "decline") | STEER <text>
+#       and FIX <text> (the options "steer" and "fix": send the text to the lane's agent with brief.sh) | DECISIONS S4=b (approve with the other recommended
 #       options) | REQUEST CHANGES (also the option label "Request changes", with or without ": <why>") (retry the plan
 #       node with the text) | ANSWER (no retry edge: the user's answer, for the chat)
 # Exit codes: 0 ok, 2 usage, 6 no plan file.
@@ -31,23 +36,33 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="plan-view.sh newest|render|question|open md|html|answer --lane L --dir D [--no-retry] [--plain] [--text T]"
+USAGE="plan-view.sh newest|render|render-file|question|open md|html|answer --lane L --dir D [--repo R] [--file F.md] [--no-retry] [--plain] [--text T]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 view=""
 case "$cmd" in open) view="${1:-}"; shift || true; case "$view" in md | html) ;; *) usage "$USAGE" ;; esac ;; esac
-lane="" dir="" noretry=0 plain=0 text=""
+lane="" dir="" noretry=0 plain=0 text="" prepo="" pfile=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --dir) need_value "$1" $#; dir="$2"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --repo) need_value "$1" $#; prepo="$2"; shift 2 ;;
+        --file) need_value "$1" $#; pfile="$2"; shift 2 ;;
         --no-retry) noretry=1; shift ;;
         --plain) plain=1; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
+if [ "$cmd" = render-file ]; then
+    # any Markdown plan (a lane agent's recorded plan, lane.sh plan): its HTML view beside it
+    [ -n "$pfile" ] || usage "plan-view.sh render-file --file F.md"
+    case "$pfile" in *.md) ;; *) die "NOT MARKDOWN: $pfile" 2 ;; esac
+    [ -f "$pfile" ] || die "NO PLAN: $pfile" 6
+    lane="${lane:-$(basename "${pfile%.md}")}"
+    dir="$(cd "$(dirname "$pfile")" && pwd)"
+fi
 [ -n "$lane" ] && [ -n "$dir" ] || usage "$USAGE"
 dir="$(cd "$dir" 2>/dev/null && pwd)" || die "NO DIR: $dir" 2
 
@@ -86,11 +101,11 @@ section() { # md heading-regex -> the lines under it, up to the next ## heading
     awk -v h="$2" '$0 ~ "^## " { on = ($0 ~ h); next } on && NF' "$1"
 }
 
-md="$(newest)" || exit $?
+if [ "$cmd" = render-file ]; then md="$(cd "$(dirname "$pfile")" && pwd)/$(basename "$pfile")"; else md="$(newest)" || exit $?; fi
 html="${md%.md}.html"
 case "$cmd" in
 newest) printf '%s\n' "$md" ;;
-render) render "$md" ;;
+render | render-file) render "$md" ;;
 question)
     [ -f "$html" ] || render "$md" >/dev/null
     # labelled lines; the orchestrator builds the short question from them (running.md, "The approval question")
@@ -129,14 +144,26 @@ open)
     target="$md"; [ "$view" = md ] || target="$html"
     if [ -n "${HERDR_ENV:-}" ] && herdr_bin && [ -n "${HERDR_WORKSPACE_ID:-}" ]; then
         if [ "$view" = md ]; then hx tab create --workspace "$HERDR_WORKSPACE_ID" --label "$lane plan" --command "less $target" >/dev/null 2>&1
-        else opener="$(command -v xdg-open || command -v open || command -v wslview || true)"; [ -z "$opener" ] || "$opener" "$target" >/dev/null 2>&1 & fi
+        else open_in_browser "$target" || true; fi
     fi
+    # the plan it opens is the lane's waiting plan in NEEDS YOU (lane.sh plan; a repeat changes nothing)
+    if rec="$(cd "${prepo:-.}" 2>/dev/null && bash "$HERE/lane.sh" plan --repo "$(pwd)" --lane "$lane" --ref "$md" 2>&1)"; then printf '%s\n' "$(tail -1 <<<"$rec")"
+    else printf 'PLAN NOT RECORDED: %s\n' "$(tail -1 <<<"$rec")"; fi
     printf 'PLAN %s\nPLAN HTML %s\nASK AGAIN: a view is never an answer; put the same question again\n' "$md" "$html" ;;
 answer)
     [ -n "$text" ] || usage "$USAGE"
     # an option label of the approval question (lane.sh ask --option; the panel sends it as the answer)
     lower="$(tr "[:upper:]" "[:lower:]" <<<"$text" | sed "s/^[[:space:]]*//; s/[[:space:].]*\$//")"
     if [ "$lower" = approve ]; then printf "APPROVE (with every recommended decision)\n"; exit 0; fi
+    # the waiting plan's other options (lane.sh plan): decline, steer, fix, each with its text after ":"
+    case "$lower" in decline | decline:* | steer | steer:* | fix | fix:*)
+        word="${lower%%:*}" rest="$(sed -E "s/^[[:space:]]*[A-Za-z]+:?[[:space:]]*//" <<<"$text")"
+        case "$word" in
+        decline) printf 'DECLINE %s (record the answer; stop the plan step: the approve node --result fail with no retry, or the plan-only follow-up ends; tell the agent with brief.sh)\n' "${rest:-(no reason given)}" ;;
+        *) printf '%s %s (send it to the lane'"'"'s agent with brief.sh; lane.sh asked, never lane.sh answer: keep the plan item open until the agent records its new revision with lane.sh plan)\n' "$(tr "[:lower:]" "[:upper:]" <<<"$word")" "${rest:-(no text given)}" ;;
+        esac
+        exit 0 ;;
+    esac
     reqc=0
     case "$lower" in "request changes:"* | "request changes") reqc=1; text="$(sed -E "s/^[[:space:]]*[Rr]equest [Cc]hanges:?[[:space:]]*//" <<<"$text")" ;; esac
     [ -n "$text" ] || text="(no reason given)"

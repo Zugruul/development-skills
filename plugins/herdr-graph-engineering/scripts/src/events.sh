@@ -276,6 +276,7 @@ answered_event() { # repo, lane, node
 
 # What the facts say needs the orchestrator or the user now, one object per condition.
 # $ask: auto-ask acts (src/afk.sh autoask_active); then a question never put to the user is ask-user.
+# A plan approval question never put to the user is ask-plan, with or without auto-ask.
 CONDITIONS_JQ='
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       # a paused lane waits for its --until condition: no node of it is an event, and an open
@@ -288,6 +289,8 @@ CONDITIONS_JQ='
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
+                  # a plan that waits for the user (purpose plan-approval) always wakes the orchestrator: ask-plan
+                  elif .asked_at == null and .purpose == "plan-approval" and $l.paused == null then {deliver: true, reason: "ask-plan"}
                   # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
                   elif .asked_at == null and $ask and $l.paused == null then {deliver: true, reason: "ask-user"}
                   else {deliver: false, reason: "awaiting-user", waits: (.waits != false or .asked_at != null)} end)

@@ -998,8 +998,9 @@ view_build() {
                  # a stuck question of a merged or done lane waits for feedback or auto-done, not for the user
                  waits: (waits_for_user($afkids) and ((.kind == "stuck" and (($l.state // "") | IN("merged", "done"))) | not))}
                  # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;
-                 # approval_ok while its node is still a plan approval node (a pattern change can end it)
-                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
+                 # approval_ok while its node is still a plan approval node (a pattern change can end it);
+                 # a waiting plan (lane.sh plan, .plan) is approval_ok with or without its node
+                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and (.plan == true or ($qn != "" and ($l | plan_approval_node($qn)))))} else {} end)
                  + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
              asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | (.drift.ask // .drift.ref // "") as $t

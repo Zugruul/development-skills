@@ -278,6 +278,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
           const refused = notAFile(target);
           if (refused) return bad(`could not open ${shown}: ${refused}`);
+          // under the tests (HERDR_GRAPH_TEST_RUN) the system opener is never reached: GRAPH_BROWSER must name a stub
+          if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
           const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
           const {code, out} = await open(browser, [target]);
           if (code === 'running') return ok(`opened ${shown} (the opener still runs)`);

@@ -52,6 +52,25 @@ EVENT_MESSAGE_RE="^${EVENT_PREFIX}(${EVENT_ITEM_RE})(, (${EVENT_ITEM_RE}))*\$"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# open_in_browser TARGET: open a file or URL in the user's browser. HERDR_GRAPH_OPEN_CMD, when set, is
+# the opener (run in the foreground, the target its one argument). Under the tests (HERDR_GRAPH_TEST_RUN)
+# the system opener is never reached: the call is refused, logged for run-tests.sh, and returns 3.
+# Else the first of wslview, xdg-open, open, detached. 0 started, 1 no opener.
+open_in_browser() {
+    local o
+    if [ -n "${HERDR_GRAPH_OPEN_CMD:-}" ]; then $HERDR_GRAPH_OPEN_CMD "$1" </dev/null >/dev/null 2>&1; return 0; fi
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
+        printf 'REAL OPENER refused under the tests: %s\n' "$1" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}" 2>/dev/null
+        return 3
+    fi
+    for o in wslview xdg-open open; do
+        command -v "$o" >/dev/null 2>&1 || continue
+        (nohup "$o" "$1" </dev/null >/dev/null 2>&1 &)
+        return 0
+    done
+    return 1
+}
+
 # findings_open_count FINDINGS-FILE [LANE-JSON]: the one open-findings count of a monitor lane (the
 # panel's find column, status.sh, view.json monitor.findings_open and open_findings, monitor.sh
 # findings --count). A finding is open from its last RAISED line until a CLEARED line, a ROUTED ...
