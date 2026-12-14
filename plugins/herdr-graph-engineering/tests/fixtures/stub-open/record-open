@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# HERDR_GRAPH_OPEN_CMD for the tests: records each target, one line, in HERDR_GRAPH_OPEN_LOG; opens nothing
+printf '%s\n' "$*" >>"${HERDR_GRAPH_OPEN_LOG:?HERDR_GRAPH_OPEN_LOG must name the record file}"

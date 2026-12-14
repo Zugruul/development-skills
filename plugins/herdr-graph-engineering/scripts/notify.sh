@@ -71,6 +71,8 @@
 #   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"
+#   ask-plan          a lane's plan waits for the user (lane.sh plan; its question id follows): tell
+#                     the user at once (running.md, "A plan that waits for the user")
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
 #                     reads it for every merged lane (feedback.sh due), with or without the engine's event
 # An event that closed while its cause still holds is opened again (reraised: true, reraise_why), and

@@ -82,6 +82,18 @@
 #                                                 [--purpose plan-approval] (with --kind human --node N --ref PLAN.md) the plan
 #                                                 approval question: N must need a plan node (state.sh plan_approval_node),
 #                                                 the ref a regular .md file, and N has no other open approval question
+#   lane.sh plan --lane L --ref PLAN.md|PLAN.html [--node N] [--text CHANGED]
+#                                                 a plan that waits for the user's decision (the engine records a plan node's
+#                                                 plan at its approval node; a lane agent records its own, a plan-only
+#                                                 follow-up; plan-view.sh open records the one it opens): the plan approval
+#                                                 question, options approve, decline, steer and fix, titled "Plan r<N> waits
+#                                                 for you: <file>", its text with the changed-since note (--text, else the
+#                                                 plan's "## Changes since revision" lines) and a file:// link to the HTML
+#                                                 view (a Markdown plan is rendered, plan-view.sh render-file). It replaces
+#                                                 the lane's open plan item (withdrawn: replaced by revision <N>); the same
+#                                                 plan again changes nothing. Prints PLAN <lane> question <id> revision <N>.
+#                                                 Refused (6) on a merged or done lane. An ask-plan event wakes the orchestrator.
+#   lane.sh plan --lane L --withdraw              withdraw the open plan item: PLAN <lane> withdrawn <count>
 #   lane.sh asked --lane L --id N                 record that the question was put to the user
 #   lane.sh answer --lane L [--id N] [--by user|afk] --text A
 #                                                 record the user's answer to one question (--id may be left out
@@ -359,7 +371,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|pr|posted|step|reject|tab-closed|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|pr|posted|step|reject|tab-closed|retry|ask|plan|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -376,6 +388,7 @@ fi
 pr_add="" pr_remove=""
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
+pwithdraw=0 planwait=0
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
@@ -458,6 +471,8 @@ while [ $# -gt 0 ]; do
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
         --file) need_value "$1" $#; gfile="$2"; shift 2 ;;
         --undo) undo=1; shift ;;
+        --withdraw) pwithdraw=1; shift ;;
+        --plan-wait) planwait=1; shift ;;
         --after-merge) after_merge=true; shift ;;
         --queued) queued=1; shift ;;
         --after) need_value "$1" $#; after="$2"; shift 2 ;;
@@ -1171,6 +1186,12 @@ node)
     if [ "$status" = running ] && [ -n "$kind" ]; then
         update '.nodes[$n].kind = $k' "$node runs as $kind" --arg n "$node" --arg k "$kind"
     fi
+    # an approval node that ended (done, skipped, failed): its waiting plan item (lane.sh plan) is withdrawn
+    case "$status" in done | skipped | failed)
+        for q in $(read_json "$file" | jq -r --arg n "$node" '(.questions // [])[] | select(.answer == null and .plan == true and (.node // "") == $n) | .id'); do
+            bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$lane" --id "$q" --reason "its approval node $node is $status" >/dev/null 2>&1 || true
+        done ;;
+    esac
     if [ "$status" = running ]; then
         printf 'RUN %s\n' "$(yq -r ".nodes[\"$node\"].run" "$file")"
         # where this node's agent lives, so its hooks and Herdr events find the node (src/panes.sh)
@@ -1356,13 +1377,25 @@ ask)
     if [ -n "$purpose" ]; then
         [ "$purpose" = plan-approval ] || die "--purpose must be plan-approval" 2
         [ "$kind" = human ] || die "--purpose plan-approval needs --kind human" 2
-        [ -n "$node" ] || die "--purpose plan-approval needs --node (the approval node)" 2
-        read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null ||
-            die "--purpose plan-approval: $node is not a plan approval node (a human node that needs a plan node, directly or not)" 2
+        # --plan-wait (lane.sh plan): a waiting plan, with or without its approval node, Markdown or HTML
+        if [ "$planwait" -eq 0 ] || [ -n "$node" ]; then
+            [ -n "$node" ] || die "--purpose plan-approval needs --node (the approval node)" 2
+            read_json "$file" | jq -e --arg n "$node" "$STATE_JQ"' plan_approval_node($n)' >/dev/null ||
+                die "--purpose plan-approval: $node is not a plan approval node (a human node that needs a plan node, directly or not)" 2
+        fi
         [ -n "$ref" ] || die "--purpose plan-approval needs --ref (the plan's Markdown file)" 2
         [ -f "$qref" ] || die "--purpose plan-approval: --ref $ref is not a regular file" 2
-        case "$qref" in *.md) ;; *) die "--purpose plan-approval: --ref $ref is not a .md file" 2 ;; esac
+        case "$qref" in *.md) ;; *.html) [ "$planwait" -eq 1 ] || die "--purpose plan-approval: --ref $ref is not a .md file" 2 ;; *) die "--purpose plan-approval: --ref $ref is not a .md file" 2 ;; esac
         had="$(read_json "$file" | jq -r --arg n "$node" '[(.questions // [])[] | select(.answer == null and .node == $n and .purpose == "plan-approval") | .id][0] // ""')"
+        # the lane's own plan item on that node (lane.sh plan, the engine): the orchestrator's question takes
+        # it over in place, same id, with its own title, text, plan file and options
+        if [ -n "$had" ] && [ "$planwait" -eq 0 ] && read_json "$file" | jq -e --arg i "$had" '.questions[] | select((.id | tostring) == $i) | .plan == true' >/dev/null; then
+            ! looks_secret "$text$title" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+            update '(.questions[] | select((.id | tostring) == $i)) |= (del(.plan) | .text = $q | .ref = $qr | .options = $op
+                | if $ti != "" then .title = $ti else del(.title) end)' "question $had taken over by the approval question of $node" \
+                --arg i "$had" --arg q "$text" --arg qr "$qref" --arg ti "$title" --argjson op "$options"
+            printf 'QUESTION %s\n' "$had"; exit 0
+        fi
         [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
     fi
     # a marked lane (data rules, phase 6): the text of an agent's, a human node's or a failure's question
@@ -1395,10 +1428,70 @@ ask)
         | (if $qr != "" then .questions[-1].ref = $qr else . end)
         | (if ($op | length) > 0 then .questions[-1].options = $op else . end)
         | (if $qp then .questions[-1].protected = true else . end)
+        | (if $pw then .questions[-1].plan = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson qp "$qprot" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
+plan)
+    # a plan that waits for the user's decision: the plan approval question with its own options (header)
+    need_lane
+    case "$(read_json "$file" | jq -r '.state // ""')" in merged | done) die "NOT WAITING: lane $lane is $(read_json "$file" | jq -r '.state'); no plan waits there" 6 ;; esac
+    plan_open() { read_json "$file" | jq -r '[(.questions // [])[] | select(.answer == null and .purpose == "plan-approval")] | .[] | .id'; }
+    plan_drop() { # why: withdraw every open plan item; prints how many
+        local q n=0
+        for q in $(plan_open); do
+            bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$lane" --id "$q" --reason "$1" >/dev/null 2>&1 && n=$((n + 1))
+        done
+        printf '%s' "$n"
+    }
+    if [ "$pwithdraw" -eq 1 ]; then printf 'PLAN %s withdrawn %s\n' "$lane" "$(plan_drop "plan withdrawn")"; exit 0; fi
+    [ -n "$ref" ] || usage "lane.sh plan --lane L --ref PLAN.md|PLAN.html [--node N] [--text CHANGED] | --withdraw"
+    ! looks_secret "$ref$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    [ -f "$ref" ] || die "NO PLAN FILE: $ref is not a regular file" 2
+    pref="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"
+    case "$pref" in
+    *.md) phtml="$(bash "$HERE/plan-view.sh" render-file --file "$pref" 2>&1)" || die "the HTML view could not be rendered: $(tail -1 <<<"$phtml")" 1 ;;
+    *.html) phtml="$pref" ;;
+    *) die "NOT A PLAN: $ref is no .md or .html file" 2 ;;
+    esac
+    pbase="$(basename "$pref")"
+    # its revision: the file's -r<N>, else one more than the lane's earlier plans
+    prev="$(sed -n 's/.*-r\([0-9][0-9]*\)\.[a-z]*$/\1/p' <<<"$pbase")"
+    [ -n "$prev" ] || prev="$(read_json "$file" | jq -r '[(.questions // [])[] | select(.plan == true)] | length + 1')"
+    # the changed-since note: --text, else the plan's own "## Changes since revision <n>" lines
+    pnote=""
+    if [ -n "$text" ]; then pnote="Changed since: $text"
+    elif [ "${pref##*.}" = md ]; then
+        pfrom="$(sed -n 's/^## Changes since revision \([0-9][0-9]*\).*/\1/p' "$pref" | head -1)"
+        plines="$(awk '/^## / { on = ($0 ~ /^## Changes since revision/); next } on && NF' "$pref" | sed 's/^[-*] *//' | paste -sd ';' - | sed 's/;/; /g')"
+        [ -z "$plines" ] || pnote="Changed since revision ${pfrom:-?}: $plines"
+    fi
+    ptitle="Plan r$prev waits for you: $pbase"
+    ptext="Plan $pbase (revision $prev) waits for your decision: approve, decline, steer or fix."
+    [ -z "$pnote" ] || ptext="$ptext"$'\n'"$pnote"
+    ptext="$ptext"$'\n'"Open: file://$phtml"
+    # the same plan again: nothing changes
+    had="$(read_json "$file" | jq -r --arg r "$pref" --arg t "$ptext" '[(.questions // [])[] | select(.answer == null and .purpose == "plan-approval" and .ref == $r and .text == $t) | .id][0] // ""')"
+    if [ -n "$had" ]; then printf 'PLAN %s question %s revision %s (already open)\n' "$lane" "$had" "$prev"; exit 0; fi
+    plan_drop "replaced by revision $prev" >/dev/null
+    out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --purpose plan-approval --plan-wait ${node:+--node "$node"} \
+        --ref "$pref" --title "$ptitle" --text "$ptext" --option approve --option decline --option steer --option fix 2>&1)" ||
+        die "the plan could not be recorded: $(tail -1 <<<"$out")" 1
+    # auto-open-plans on (session, repository or lane; never while AFK is on): its HTML opens in the
+    # browser once per plan revision (.plans_opened keeps "<file>#r<N>")
+    psess="$(lane_session "" "$(read_json "$file" | jq -r '.owner // ""')")"
+    pkey="$pref#r$prev"
+    case "$(toggle_state autoopenplans "$psess" "$repo" "$lane")" in
+    "on "*)
+        if [ "$(afk_json "$psess" | jq -r '.state')" = on ]; then echo "NOT OPENED: AFK is on (auto-open-plans waits for you)"
+        elif read_json "$file" | jq -e --arg k "$pkey" '(.plans_opened // []) | index($k) != null' >/dev/null; then :
+        elif open_in_browser "$phtml"; then
+            update '.plans_opened = ((.plans_opened // []) + [$k])[-50:]' "plan opened in the browser: $pbase r$prev" --arg k "$pkey"
+            printf 'OPENED %s\n' "$phtml"
+        else echo "NOT OPENED: no browser opener"; fi ;;
+    esac
+    printf 'PLAN %s question %s revision %s\n' "$lane" "$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | tail -1)" "$prev" ;;
 asked)
     need_lane
     case "$id" in '' | *[!0-9]*) usage "lane.sh asked --lane L --id N" ;; esac

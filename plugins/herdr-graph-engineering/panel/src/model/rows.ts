@@ -3,7 +3,7 @@
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
 import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
-import {CHOICES_LEFT, optionLines} from './approval-cells.js';
+import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {laneReason, openRequests, refKey, requestLine} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
 import {monitorHead} from './monitor-cells.js';
@@ -281,10 +281,10 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
     rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})});
-    // a plan approval question: its own options as buttons, right under its title, on as many rows as they need
+    // a plan approval question: [open plan] and its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
       const qid = r.ref.id;
-      optionLines(l, qid, width, CHOICES_LEFT, NO_MARKS, NO_MARKS).forEach((_, line) =>
+      needsChoiceLines(l, qid, width, CHOICES_LEFT, NO_MARKS, NO_MARKS).forEach((_, line) =>
         rows.push({kind: 'choices', id: `L${key}${ID_SEP}c${rid}${line ? `:${line}` : ''}`, key, qid, line}));
     }
     if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
