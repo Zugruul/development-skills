@@ -60,6 +60,7 @@ function mockLine(effect: Effect): string {
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
         if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
+        if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
@@ -363,6 +364,13 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
           if (target.kind === 'none') return bad('a live ask has no [x]: answer it or start it');
+          if (target.kind === 'ui') {
+            // hides it from NEEDS YOU (ui-asks.sh, the engine's own record): the agent still waits, the hub keeps the card
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss', '--repo', lane.root, '--lane', lane.lane, '--id', target.id, '--created', String(target.created)]);
+            return code === 0 ? ok(`dismissed "${effect.title}": the hub keeps the card`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
           // awaited: the row shows [x …] until lane.sh (and its tick) exits; only exit 0 withdraws
           const lane = effect.lane;
           if (!lane) return bad('that lane is gone');

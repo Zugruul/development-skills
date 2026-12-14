@@ -61,6 +61,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.131.3 — 2026-12-14
+
+- fix(herdr-graph-engineering): waiting ui-design hub decisions show under NEEDS YOU with [open] (#955) (`1d59fe2c`)
+
+### v0.131.2 — 2026-12-14
+
+- fix(herdr-graph-engineering): every follow-up round to a finished agent wakes the orchestrator (#956) (`fdc8f337`)
+
 ### v0.131.1 — 2026-12-12
 
 - fix(herdr-graph-engineering): the engine uses finish_owner; a paused merged lane holds before auto-done (#954) (`b129e940`)
@@ -1469,6 +1477,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.4.1 — 2026-12-14
+
+- fix(herdr-graph-engineering): waiting ui-design hub decisions show under NEEDS YOU with [open] (#955) (`1d59fe2c`)
 
 ### v0.4.0 — 2026-12-10
 

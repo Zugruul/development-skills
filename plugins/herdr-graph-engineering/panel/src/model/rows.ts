@@ -279,8 +279,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       wrap(`? ${first}`, w - 2).forEach((p, i) => rows.push(piece(p, i)));
       continue;
     }
-    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : {kind: 'none', key};
-    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref});
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
+    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})});
     // a plan approval question: [open plan] and its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
       const qid = r.ref.id;

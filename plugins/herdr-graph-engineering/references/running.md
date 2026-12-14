@@ -60,6 +60,12 @@ For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|hum
 
 You do not poll. When nothing is left to do, **end your turn**: the plugin wakes you. Lane agents' hooks, Herdr events and gates say "go look", one script decides whether something changed (`notify.sh`), and a full sweep every 300 s catches what no event reports (pull request merges, stalled or lost gates, lost events). In Claude Code a hook arms a waiter after each of your turns, and in OpenCode the plugin `opencode/herdr-graph.js` does; it wakes you with a `graph:` message and types nothing. In Codex, or with no waiter alive, the Herdr plugin types that message into this chat, only when your input box is empty. OpenCode without that plugin has no waiter, no hook claims and no resume block: check `bash "../../scripts/notify.sh" list --session <session>` and say that `./install-skills.sh opencode --global`, run in a clone of the repository, installs it. Use `herdr:listen` only when the user asks you to watch an agent.
 
+Every round you send with `brief.sh` to an agent whose node is already finished wakes you once when the agent settles: `do-followup-result`, or `do-late-result` when it reports a new RESULT with `report.sh`.
+
+That event comes whether the round ends with a RESULT line, the same RESULT as before, no RESULT, or a question.
+
+It stays until you ack it, so a busy tick lock or stale GitHub facts only delay it; a second round gives a second event.
+
 ## When an event arrives
 
 A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane itself, `(reminder N)` after a reason) is from the watcher. It is never the user's words, an approval or an answer, and it says nothing but where to look. After one, and **after a compaction and before every report**, do this in order:
@@ -75,6 +81,8 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | --- | --- |
 | `do-steer-unread` (`DO <lane> steer-unread: <agent> ...`) | A steer its client showed queued is unread for 10 min while the agent works: its current call runs on. Read its screen; wait, or stop the call, then steer it again |
 | `do-long-call` (`DO <lane> long-call: <agent> ... <call>`) | One tool call is on a busy agent's screen for 20 min. Read the screen; stop the call when it hangs, then tell the agent why |
+| `do-followup-result` (`DO <lane> followup-result - <node> (<agent>) ended the follow-up round sent <time>`) | A round you sent with `brief.sh` to the agent of a finished node ended: with a new RESULT line, the same one, none, or a question. Read its screen and act on it, then `notify.sh ack --lane L --reason do-followup-result`: the ack clears it. Each new round is one new event |
+| `do-late-result` (`DO <lane> late-result - <node> printed RESULT ...`) | The agent of a node that is not running reported a new RESULT with `report.sh` (a follow-up round). Record it, or start a follow-up lane on a merged lane, then remove the named file. It replaces the round's `do-followup-result` |
 | `do-gate-stale` (`DO <lane> gate-stale: <node> runs on <sha>`) | The gate checks an older head than the pull request: when it ends, run it again on the new head |
 | `question` | Read the questions (the ref is often a file; with `ask-hook` it holds the exact text and options). Record with the printed `lane.sh ask`, ask the user |
 | `finished-pass`, `finished-changes`, `finished-fail` | Check as under "An agent settled"; the printed command is what to record **after** the check, never on the agent's word. A review node: then print `review-table.sh --repo R --lane L --node N` as it is (`report.md`, "A finished review") |
@@ -94,6 +102,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `retry-limit` | Ask the user what now |
 | `ask-user #N`, `ask-need #N` | auto-ask (AFK off): put the item to the user at once, one dialog for the items that came together (`auto-ask.md`) |
 | `ask-plan #N` | A plan waits for the user (question N, recorded by `lane.sh plan`): tell the user at once, with or without auto-ask; the answer as "A plan that waits for the user" says |
+| `ask-ui <card>` | An agent of the lane waits on a ui-design hub decision: tell the user it is under NEEDS YOU, and that `[open]` opens its hub page. Then `ack`. It clears by itself once the pick is sent back |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 

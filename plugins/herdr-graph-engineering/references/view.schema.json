@@ -125,6 +125,7 @@
         "entered_today": {"type": "array", "items": {"$ref": "#/$defs/entered"}},
         "questions": {"description": "The open questions (no answer yet).", "type": "array", "items": {"$ref": "#/$defs/question"}},
         "asks": {"description": "The live asks of agents, beside the recorded questions.", "type": "array", "items": {"$ref": "#/$defs/ask"}},
+        "ui_asks": {"description": "The ui-design hub decisions an agent of the lane waits on (src/uiasks.sh); absent when none. The lane is under NEEDS YOU while one is open.", "type": "array", "items": {"$ref": "#/$defs/uiAsk"}},
         "open_criteria": {"$ref": "#/$defs/texts"},
         "closed": {"description": "The close time; empty while the lane is open.", "$ref": "#/$defs/text"},
         "close_id": {"description": "The id of the lane's last close (the CLOSED snapshot hash); empty when none.", "$ref": "#/$defs/text"},
@@ -354,6 +355,18 @@
         "ref": {"description": "The file the question is about.", "type": "string"},
         "options": {"description": "Its answer options, in order.", "type": "array", "items": {"type": "string"}}
       }
+    },
+    "uiAsk": {
+      "description": "A ui-design hub decision a lane waits on: the hub card, its hub page and its ask time.",
+      "type": "object",
+      "required": ["id", "title", "url", "created"],
+      "properties": {
+        "id": {"description": "The hub card id.", "type": "string"},
+        "title": {"description": "The hub card title.", "type": "string"},
+        "url": {"description": "The hub page: http://127.0.0.1:<port>, the port from the hub's port file.", "type": "string"},
+        "created": {"description": "When the card was asked (epoch seconds). A new round has a new one.", "type": "integer"}
+      },
+      "additionalProperties": false
     },
     "ask": {
       "description": "A live ask of an agent (its screen or its Stop hook).",

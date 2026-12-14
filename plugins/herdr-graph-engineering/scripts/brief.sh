@@ -17,6 +17,8 @@
 # "Arrived" means Herdr saw the agent start on it: no screen shows a long prompt whole.
 # A steer to a working agent whose screen then shows the text as queued prints QUEUED, not SENT, and
 # records it in <state>/herdr-graph/steers/<agent>.json for the engine (engine.sh agent_watch).
+# Every send that is SENT or QUEUED records the round in <state>/herdr-graph/followups/<agent>.json:
+# for a node that is not running, its end is one orchestrator event (engine.sh followup_results).
 # Exit codes: 0 sent (or queued), 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
 # 5 unconfirmed or partial (never send it again before reading the screen), 6 not in that pane.
 set -uo pipefail
@@ -70,7 +72,17 @@ unconfirmed() { # why
     printf '%s\n' "$SCREEN_TEXT"
     exit 5
 }
+# every send is a round the orchestrator hears the end of: <state>/herdr-graph/followups/<agent>.json
+# {agent, at, file, seq: the agent's state_change_seq before the send}. For a node that is not running
+# (a follow-up to a finished agent), the engine says one DO followup-result line once the agent
+# settles after it (engine.sh followup_results); notify.sh ack or a late RESULT (report.sh) clears it.
+followup_record() {
+    local fd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups"
+    mkdir -p "$fd" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --arg q "$seq" --argjson t "$(date +%s)" \
+        '{agent: $a, at: $t, file: $f, seq: $q}' >"$fd/$agent.json" 2>/dev/null
+}
 sent() { # how, what Herdr showed
+    followup_record
     printf 'SENT %s bytes of %s to %s (%s, 1 submit); %s\n' "$bytes" "$file" "$agent" "$1" "$2"
     # the agent took this later text, so it took an earlier queued steer too (Addition 13)
     rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers/${agent:?}.json" 2>/dev/null
@@ -81,6 +93,7 @@ sent() { # how, what Herdr showed
 queued_or_sent() { # how
     screen "$agent" visible 30
     if grep -qiE 'queued' <<<"$SCREEN_TEXT"; then
+        followup_record
         printf 'QUEUED %s bytes of %s to %s (%s, 1 submit); its client shows it queued: the agent reads it after its current call. Do not send it again.\n' "$bytes" "$file" "$agent" "$1"
         # the engine watches it: unread for HERDR_GRAPH_STEER_UNREAD seconds is a DO line (engine.sh agent_watch)
         sdir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers"
