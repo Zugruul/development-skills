@@ -111,10 +111,12 @@ else
     parity "wait: --pid 0 (the process group runs)" wait.sh --timeout 0 --pid 0
     parity "wait: --pid with leading zeros" wait.sh --timeout 0 --pid "0$P_PID"
     parity "wait: --pid past the pid range" wait.sh --timeout 0 --pid 99999999999999999999
-    # a zombie: its parent never reaps it, so kill -0 still finds it, in bash and in the binary
+    # a zombie: its parent never reaps it, so kill -0 still finds it, in bash and in the binary. The
+    # wait is for a whole line ($'\n': any line), not only the file: perl opens it before it writes
     perl -e 'my $c = fork; exit 0 unless $c; open my $f, ">", shift or die; print $f "$c\n"; close $f; sleep 10' "$P_TMP/zombie" &
     P_ZP=$!
-    bash "$PLUGIN/scripts/wait.sh" --timeout 5 --every 1 --file "$P_TMP/zombie" --contains "" >/dev/null 2>&1
+    bash "$PLUGIN/scripts/wait.sh" --timeout 5 --every 1 --file "$P_TMP/zombie" --contains $'\n' >/dev/null 2>&1
+    check_eq "wait: the zombie's pid is known" "1" "$(grep -c '^[0-9][0-9]*$' "$P_TMP/zombie")"
     parity "wait: a zombie pid still runs" wait.sh --timeout 1 --every 1 --pid "$(cat "$P_TMP/zombie")"
     kill "$P_ZP" 2>/dev/null
     wait "$P_ZP" 2>/dev/null

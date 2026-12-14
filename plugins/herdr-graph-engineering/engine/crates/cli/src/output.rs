@@ -71,8 +71,10 @@ pub(crate) fn line(text: &[u8]) {
 ///
 /// A failed write is dropped, and the exit code stays the command's own. bash differs here when
 /// SIGPIPE is at its default action: an `echo ... >&2` into a closed stderr pipe also gets SIGPIPE
-/// and ends the script with exit 141. The ports write to stderr only the usage lines before exit 2
-/// and the write error line above, and a caller that closes stderr reads none of them.
+/// and ends the script with exit 141. The ports write to stderr the usage lines before exit 2, the
+/// write error line above, and grep's error line of `wait` for a `--contains` file it cannot read.
+/// A caller that closes stderr reads none of them. A failed write of the grep line keeps bash's
+/// exit code too: in bash, the `grep` child gets the SIGPIPE, not the script.
 pub(crate) fn error_line(text: &[u8]) {
     let mut stderr = io::stderr().lock();
     // A failed write is dropped on purpose: see the documentation above.
