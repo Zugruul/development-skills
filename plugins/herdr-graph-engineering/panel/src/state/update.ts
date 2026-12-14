@@ -366,7 +366,7 @@ export function effectTarget(e: Effect): string {
 
 /** The target of a NEEDS YOU title row's [x] (the same key as its dismiss effect). */
 export function dismissTarget(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : `none:${d.key}`;
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
@@ -523,6 +523,8 @@ export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>,
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
+  // [open]: a ui-design hub decision (a ui request) opens its lane's hub page
+  if (row?.kind === 'title' && row.open !== undefined) return [state, {type: 'openUrl', url: row.open}];
   if (row?.kind === 'title' && row.dismiss.kind !== 'orch' && row.ref) {
     const l = ctx.lanes.get(row.dismiss.key);
     const r = l ? findRequest(l, row.ref) : undefined;
@@ -572,6 +574,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     if (l.section !== 'needs') continue;
     const reqs = openRequests(l);
     for (const r of reqs) {
+      // a ui-design hub decision is the user's own pick on the hub: no orchestrator addresses it
+      if (r.ref.kind === 'ui') continue;
       if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
       else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
       else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
@@ -585,6 +589,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
 
 /** The answer popup for one open request of a lane. */
 function answerPopup(state: PanelState, lane: Lane, ref: RequestRef): [PanelState, Effect | null] {
+  // a ui-design hub decision is answered on its hub page, never in the panel: Enter and a open it
+  if (ref.kind === 'ui') return [state, {type: 'openUrl', url: ref.url}];
   return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: '', scroll: 0}}, null];
 }
 
