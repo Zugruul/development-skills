@@ -2,7 +2,9 @@
 # shellcheck source-path=SCRIPTDIR
 # report.sh -- an agent node reports its own completion, so the engine records it at once and the
 # orchestrator is woken: no wait for its screen to settle or for a client hook.
-# Usage: report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR]
+# Usage: report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--closed PR-URL]...
+#   --closed  a pull request the agent closed or replaced (any repository), repeatable: attached to the lane
+#             (lane.sh pr --add), listed with its CLOSED state, never its own PR
 # Each role's brief ends with this command, run just before its RESULT line; the RESULT line on the
 # screen stays the fallback (drift.sh, the stop hook).
 # It writes the node's claim (<lane folder>/claims/<lane>/<node>.json, src/result.sh claim_file):
@@ -13,8 +15,9 @@
 # A node that is not running keeps a new result as a late one (<lane folder>/late/<lane>/<node>.json,
 # src/result.sh late_file; prints LATE): every tick says it as a DO line (late-result) until the
 # node's ref is that result or the file is removed. The same ref as the node's recorded one is refused.
-# A pull request URL in a late ref (a follow-up's PR, in any repository) is attached to the lane at
-# once (lane.sh pr --add): listed under the lane with its facts, never its own PR.
+# Every pull request URL of the ref (a late one too: a follow-up's PR, in any repository) and of --closed is
+# attached to the lane first, before any check of the node, with no GitHub facts needed (lane.sh pr --add):
+# listed under the lane; engine.sh own_pr makes one of the lane's branch its own PR once its facts are read.
 # Then engine.sh tick --lane L records it (auto_record: the next node starts, a changes verdict goes
 # back to the kept worker, each record raises one orchestrator event, every DO line one more), and
 # notify.sh signal runs in the background (a question shows under NEEDS YOU).
@@ -39,8 +42,8 @@ if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
 fi
 unset HERDR_GRAPH_NEWEST
 
-USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR]"
-repo="$(pwd)" lane="" node="" result="" ref="" run=""
+USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--closed PR-URL]..."
+repo="$(pwd)" lane="" node="" result="" ref="" run="" closed=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -49,15 +52,22 @@ while [ $# -gt 0 ]; do
         --result) need_value "$1" $#; result="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
         --run) need_value "$1" $#; run="$2"; shift 2 ;;
+        --closed) need_value "$1" $#; closed="$closed $2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
 [ -n "$lane" ] && [ -n "$node" ] || usage "$USAGE"
-case "$result" in pass | changes | fail | question) ;; *) usage "$USAGE" ;; esac
 require_tools jq yq git
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
+# link first (no facts, no node check): each PR of the ref and each closed one is the lane's at once
+while IFS= read -r u; do
+    [ -n "$u" ] || continue
+    HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" pr --repo "$repo" --lane "$lane" --add "$u" >/dev/null 2>&1 || true
+done < <(printf '%s %s\n' "$ref" "$closed" | grep -oE 'https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+')
+# a word no role ends with (pending, a typo) still linked its PRs above
+case "$result" in pass | changes | fail | question) ;; *) usage "$USAGE" ;; esac
 st="$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // ""' "$file")"
 cur="$(NODE="$node" yq -r '.nodes[strenv(NODE)].run // ""' "$file")"
 role="$(NODE="$node" yq -r '.graph[strenv(NODE)].agent // ""' "$file")"
@@ -83,11 +93,6 @@ if [ "$st" != running ]; then
     # this late result is the follow-up round's event: no followup-result line for the same round
     ag="$(NODE="$node" yq -r '.nodes[strenv(NODE)].agent // ""' "$file")"
     [ -z "$ag" ] || rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups/${ag:?}.json" 2>/dev/null
-    # a PR a follow-up opened (its RESULT ref names it, in any repository) is the lane's at once (lane.sh pr)
-    while IFS= read -r u; do
-        [ -n "$u" ] || continue
-        bash "$HERE/lane.sh" pr --repo "$repo" --lane "$lane" --add "$u" >/dev/null 2>&1 || true
-    done < <(grep -oE 'https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+' <<<"$ref")
     printf 'LATE %s %s %s: node %s is %s, so the orchestrator records it or starts a follow-up lane\n' "$lane" "$node" "$result" "$node" "$st"
     env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait >/dev/null 2>&1
     (env -u HERDR_GRAPH_IN_TICK bash "$HERE/notify.sh" signal >/dev/null 2>&1 &)

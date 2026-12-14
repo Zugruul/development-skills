@@ -109,6 +109,20 @@ STATE_JQ='
           elif isplan($n) then "planning" elif review_lane or isreview($n) then "reviewing" else "working" end;
     def monitor_lane: (.pattern // "") | IN("monitor", "ingest");
     def ingest_lane: (.pattern // "") == "ingest";
+    # re-opened work (references/rework.md): the engine records .facts.rework {pr, at, node} when new
+    # work starts after the own pull request merged or closed. rework_open: that old PR is still the
+    # own PR of the lane (no new own PR yet); pr_replaced: a new own PR, not merged, after a settled merge;
+    # reworked: either, so the old merge drives nothing
+    def rework_open: ((.facts.rework.pr // "") | ascii_downcase) as $w
+        | $w != "" and ((.facts.pr.url // "") | ascii_downcase) == $w;
+    def pr_replaced: (.settled.pr // null) != null and (.facts.pr.number // null) != null
+        and (.facts.pr.error // null) == null and .facts.pr.number != .settled.pr and (.facts.pr.state // "") != "MERGED";
+    def reworked: rework_open or pr_replaced;
+    # the state of re-opened work while no new own PR exists: the running node, else the node of the
+    # follow-up round ($fu, from the view entry), else working (it waits for its new PR; a node only ready shows nothing)
+    def rework_state($fu): . as $l
+        | ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0] // ($fu // [])[0]) as $c
+        | if $c != null then stage_of($c) else "working" end;
     def node_state:
         current as $cur
         | if monitor_lane then (if $cur != null then "monitoring" else "done" end)
@@ -144,6 +158,9 @@ STATE_JQ='
                 landable:  ["working", "merged", "done"],
                 merged:    ["done"]}[$a] // []) | index($b) != null
                 or ($a == "planning" and $b == "done" and ($l | report_lane))
+                # re-opened work: from any open state to the state of the new work
+                or (($l | reworked) and ($a | IN("planning", "working", "reviewing", "landable", "merged"))
+                    and ($b | IN("planning", "working", "reviewing", "landable")))
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
@@ -225,7 +242,7 @@ WHY_JQ='
     def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
     def next_step_of($section; $am; $waits; $queue): . as $l
         | if $section == "closed" or $section == "done" then null
-          elif $section == "merged" or (.facts.pr.state // "") == "MERGED" then {station: "done", waits_for: "the engine releases its agents"}
+          elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: "the engine releases its agents"}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n
             | ([(.facts.pr.checks // []) | if type == "array" then .[] else empty end]) as $cs
@@ -233,6 +250,7 @@ WHY_JQ='
             | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: (.queue.after // "user" | start_text)}
               elif $n != null then {station: $n, kind: "node", waits_for: node_waits($n)}
               elif report_lane then {station: "done", waits_for: "the definition of done (a report lane has no pull request)"}
+              elif rework_open then {station: "pr", waits_for: "a new pull request of the re-opened work (PR \(.facts.pr.number // "?") is \((.facts.pr.state // "") | ascii_downcase))"}
               elif lane_pr == "" then {station: "pr", waits_for: "a pull request of the lane (lane.sh set --key pr)"}
               elif (.facts.pr.error // null) != null or (.facts.pr.state // "") == "" then {station: "pr", waits_for: "PR facts unknown: \(.facts.pr.error // "not read yet")"}
               elif (.facts.pr.state // "") != "OPEN" then {station: "pr", waits_for: "the pull request is \(.facts.pr.state)"}

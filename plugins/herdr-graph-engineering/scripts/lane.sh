@@ -256,7 +256,7 @@
 #                                                 after_merge, planned after it) become skipped by merge, open questions are withdrawn (the close question
 #                                                 stays), unmet extras are follow-ups; records .settled
 #                                                 (the close question stays); records .settled, once per lane
-#   lane.sh facts --lane L --key pr|own_prs|mentioned|follow-up --value JSON   facts the engine read (its own pull
+#   lane.sh facts --lane L --key pr|own_prs|mentioned|follow-up|rework --value JSON   facts the engine read (its own pull
 #                                                 request, the pull requests the lane mentions); never a state
 #   lane.sh pr --lane L --add|--remove PR-URL      a pull request of the lane in any repository, kept in
 #                                                 .attached_prs (a follow-up PR in another repository, a PR
@@ -1077,14 +1077,8 @@ node)
     case "$result" in '' | pass | changes | fail | question) ;; *) die "--result must be pass, changes, fail or question" 2 ;; esac
     case "$exitc" in '' | *[!0-9]*) [ -z "$exitc" ] || die "--exit must be a number" 2 ;; esac
     yq -e ".graph | has(\"$node\")" "$file" >/dev/null 2>&1 || die "NO NODE: $node in lane $lane" 6
-    # a merged lane runs no node again (only an after_merge node; a done lane may: work again takes the disposal back): a follow-up pull request
-    # on the same branch is a new lane, so a lane is never merged with its nodes running
-    case "$status" in running | waiting)
-        st_now="$(yq -r '.state // ""' "$file")"
-        if [ "$st_now" = merged ] && ! yq -e ".graph[\"$node\"].after_merge == true" "$file" >/dev/null 2>&1; then
-            die "LANE MERGED: lane $lane is $st_now (PR #$(yq -r '.facts.pr.number // "?"' "$file")); its nodes do not run again. Start the follow-up as a new lane: lane.sh new --lane $lane-2 --pattern $(yq -r '.pattern // "solo"' "$file") --branch $(yq -r '.branch // "B"' "$file") --idea TEXT" 6
-        fi ;;
-    esac
+    # a merged lane may run a node again: that is re-opened work (references/rework.md). engine.sh records it
+    # (.facts.rework) and the lane leaves merged for the state of that work, until a new own PR exists
     # one rule for an agent's fail: a failed node, which lane.sh retry and the tick's route take up
     # (a human node's fail is the user's no and stays done)
     if [ "$status" = "done" ] && [ "$result" = fail ] && yq -e ".graph[\"$node\"].agent != null" "$file" >/dev/null 2>&1; then
@@ -2082,7 +2076,7 @@ pr)
     [ -z "$pr_add" ] || bash "$HERE/ghfacts.sh" request >/dev/null 2>&1 || true ;;
 facts)
     need_lane
-    case "$key" in pr | own_prs | mentioned | follow-up | bots) ;; *) die "--key must be pr, own_prs, mentioned, follow-up or bots" 2 ;; esac
+    case "$key" in pr | own_prs | mentioned | follow-up | bots | rework) ;; *) die "--key must be pr, own_prs, mentioned, follow-up, bots or rework" 2 ;; esac
     jq -e . >/dev/null 2>&1 <<<"$value" || die "--value must be JSON" 2
     # the same facts again write nothing: a repeated read is no history line
     same="$(read_json "$file" | jq --arg k "$key" --argjson v "$value" '(.facts // {})[$k] == $v')"

@@ -488,8 +488,39 @@ facts_write() {
 # pr_url_key URL: a pull request URL to compare: lower case, http read as https
 pr_url_key() { local u; u="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"; printf '%s' "${u/#http:/https:}"; }
 
+# own_pr_pick REPO FILE: a pull request linked to the lane (attached or mentioned: a RESULT line, report.sh,
+# lane.sh pr) becomes its own PR once the fetcher read it (references/rework.md): this repository, not a
+# fork, OPEN, its head the lane's branch or the branch the lane's worktree has checked out, the newest
+# one; only while the lane has no own PR or its own PR is MERGED or CLOSED. A new head branch is recorded too.
+own_pr_pick() {
+    local r="$1" f="$2" lj n url pst wt wtb branch u p pick=""
+    [ -n "$GH_NWO" ] || return 0
+    lj="$(read_json "$f")" || return 0
+    case "$lj" in (*/pull/*) ;; (*) return 0 ;; esac
+    IFS=$'\x1f' read -r n url pst branch wt < <(jq -r "[.lane, ($PR_JQ), (if .facts.pr.error then \"?\" else .facts.pr.state // \"\" end), (.branch // \"\"),
+        ([(.owned // [])[] | select(.kind == \"worktree\" and (.status // \"owned\") != \"released\") | .path // empty][0] // \"\")]
+        | map(tostring | gsub(\"[\\u001f\\n]\"; \" \")) | join(\"\\u001f\")" <<<"$lj" 2>/dev/null)
+    [ -z "$url" ] || [ "$pst" = MERGED ] || [ "$pst" = CLOSED ] || return 0
+    wtb=""; [ -z "$wt" ] || wtb="$(git -C "$wt" symbolic-ref --short -q HEAD 2>/dev/null)"
+    [ -n "$branch$wtb" ] || return 0
+    while IFS= read -r u; do
+        [ -n "$u" ] && [ "$(pr_url_key "$u")" != "$(pr_url_key "$url")" ] || continue
+        p="$(cache_pr "$u")" || continue
+        p="$(jq -c --arg nwo "$GH_NWO" --arg b "$branch" --arg w "$wtb" 'objects | select(.state == "OPEN" and ((.isCrossRepository // false) | not)
+            and ((.url | capture("github.com/(?<o>[^/]+/[^/]+)/pull/") | .o | ascii_downcase) == ($nwo | ascii_downcase))
+            and ((.headRefName // "") as $h | $h != "" and ($h == $b or $h == $w)))' <<<"$p" 2>/dev/null)"
+        [ -n "$p" ] || continue
+        if [ -z "$pick" ] || [ "$(jq -r '.createdAt // ""' <<<"$p")" \> "$(jq -r '.createdAt // ""' <<<"$pick")" ]; then pick="$p"; fi
+    done < <(jq -r '[(.attached_prs // [])[], ((.facts.mentioned // [])[] | .url // empty)] | unique_by(ascii_downcase) | .[]' <<<"$lj" 2>/dev/null)
+    [ -n "$pick" ] || return 0
+    u="$(jq -r '.headRefName' <<<"$pick")"
+    [ "$u" = "$branch" ] || lane_sh set --repo "$r" --lane "$n" --key branch --value "$u" >/dev/null
+    lane_sh set --repo "$r" --lane "$n" --key pr --value "$(jq -r .url <<<"$pick")" >/dev/null
+}
+
 own_pr() { # repo file: writes .facts.pr and .facts.own_prs (and the recorded PR when a newer own one is found)
     local r="$1" f="$2" lj n st pst purl url branch created out nwo found err="" stale
+    own_pr_pick "$r" "$f"
     lj="$(read_json "$f")" || return 0
     # the fields in one jq (a unit separator: read would merge the tabs around an empty field)
     # a MERGED state recorded with an error (the fetch failed as the PR merged) is unknown, not final
@@ -670,7 +701,9 @@ target() {
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
-          elif $s == "merged" then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
+          # re-opened work (references/rework.md): the new work sets the state until a new own PR exists
+          elif rework_open then rework_state($v.followup)
+          elif $s == "merged" and (reworked | not) then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
           else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
@@ -689,6 +722,8 @@ reason_for() {
         elif monitor_lane and $to == "done" then "every target met its until; its final report is recorded"
         elif $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
+        elif rework_open and ($to | IN("planning", "working", "reviewing")) then
+            "re-opened work after PR #\(.facts.pr.number // "?") \((.facts.pr.state // "") | ascii_downcase): \(if current != null then "current node \(current)" else "node \(.facts.rework.node // "?"); next: its new PR" end)"
         elif .restored != null then "restored by the user"
         elif $to == "working" and conflicting then "PR conflicts with \(.facts.pr.baseRefName // "main") (PR #\(.facts.pr.number))"
         elif $to == "working" and ($v.ci_hold // "") != "" and (. as $l | all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) or ($l | over($n)))) then $v.ci_hold
@@ -753,6 +788,12 @@ close_on_merge() {
     case "$(closeonmerge_state "$sess" "$r" "$n")" in "on "*) ;; *) return 1 ;; esac
     planned="$(jq -r "$STATE_JQ$DONE_JQ"' after_merge_lines | join("; ")' <<<"$lj")"
     if [ -n "$planned" ]; then printf 'WAIT %s planned after the merge: %s\n' "$n" "$planned"; return 1; fi
+    # re-opened work (references/rework.md): a node that runs, or a new own PR not merged, holds the close
+    # and auto-done alike (return 0: nothing else acts on this tick)
+    out="$(jq -r "$STATE_JQ$DONE_JQ"' . as $l | if reworked then "re-opened work" else
+        ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
+          | select(($l.graph[.].after_merge // false) != true)][0] // "" | if . != "" then "node \(.) runs" else "" end) end' <<<"$lj")"
+    if [ -n "$out" ]; then printf 'WAIT %s close-on-merge: %s; next: that work ends\n' "$n" "$out"; return 0; fi
     url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
     [ -n "$url" ] || return 1
     # the merge, as the facts cache has it now (the batched query reads mergedBy; no gh call)
@@ -1730,14 +1771,57 @@ followup_results() {
         | [.node, .agent, (.live // "" | if . == "" then "-" else . end), (.seq // "-" | tostring), (.ended_at // "" | fromdateiso8601? // 0)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
+# followup_nodes VIEW-ENTRY: a JSON array of the nodes whose agent works on a follow-up round (brief.sh
+# send recorded it after the node ended, and the round is not acked yet): new work for rework_mark
+followup_nodes() {
+    local fd node agent ended at out="[]"
+    fd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups"
+    [ -d "$fd" ] || { printf '[]'; return 0; }
+    while IFS=$'\t' read -r node agent ended; do
+        [ -f "$fd/$agent.json" ] && [ "$ended" -gt 0 ] || continue
+        at="$(jq -r '.at // 0' "$fd/$agent.json" 2>/dev/null)"
+        [ "${at:-0}" -gt "$ended" ] || continue
+        out="$(jq -c --arg n "$node" '. + [$n]' <<<"$out")"
+    done < <(jq -r '(.nodes // [])[] | select((.agent // "") != "" and ((.status // "") | IN("running", "starting") | not))
+        | [.node, .agent, (.ended_at // "" | fromdateiso8601? // 0)] | @tsv' <<<"$1" 2>/dev/null)
+    printf '%s' "$out"
+}
+
+# rework_mark REPO FILE FOLLOWUP-JSON: new work after the lane's own pull request merged (and the lane
+# settled it) or closed: a node runs again, or a follow-up round goes on. Records .facts.rework
+# {pr, at, node} once per old PR (references/rework.md): the old PR then drives no state.
+rework_mark() {
+    local r="$1" f="$2" lj v
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    v="$(jq -c --argjson fu "${3:-[]}" --arg now "$(now)" "$STATE_JQ"'
+        . as $l | (.facts.pr // {}) as $p
+        | select((monitor_lane | not) and ((.state // "") | IN("planning", "working", "reviewing", "landable", "merged"))
+            and ($p.error // null) == null and ($p.url // "") != "" and (rework_open | not)
+            and (($p.state == "MERGED" and (.settled.pr // null) == $p.number) or $p.state == "CLOSED"))
+        | ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
+            | select(($l.graph[.].after_merge // false) != true)] + $fu)[0] // empty
+        | {pr: $p.url, at: $now, node: .}' <<<"$lj" 2>/dev/null)"
+    [ -n "$v" ] || return 0
+    facts_write "$r" "$(path_base "$f" .yaml)" rework "$v" "$f"
+    # the nodes the merge skipped run again for the new work (its checks and reviews)
+    jq -r '.nodes // {} | to_entries[] | select(.value.status == "skipped" and (.value.by // "") == "merge") | .key' <<<"$lj" |
+        while IFS= read -r k; do
+            [ -z "$k" ] || lane_sh node --repo "$r" --lane "$(path_base "$f" .yaml)" --node "$k" --status waiting >/dev/null 2>&1 || true
+        done
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
-    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves
+    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu
     n="$(path_base "$f" .yaml)"
     view_entry "$n" null; ve="$VE" ves="$VE_SECTION"
     if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
         hold="$(ci_hold "$r" "$lj")"
         [ -z "$hold" ] || ve="$(jq -c --arg h "$hold" '(. // {}) + {ci_hold: $h}' <<<"$ve")"
+        # re-opened work: the follow-up rounds count as new work, recorded before the target
+        fu="$(followup_nodes "$ve")"
+        ve="$(jq -c --argjson fu "$fu" '(. // {}) + {followup: $fu}' <<<"$ve")"
+        rework_mark "$r" "$f" "$fu"
     fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0

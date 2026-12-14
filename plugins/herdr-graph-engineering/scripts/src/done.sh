@@ -70,7 +70,9 @@ DONE_JQ='
         + [unmet_custom(false)[] | "not met: \(.)"]
         + [open_user_qs[] | "open question \(.id): \(.text)"];
     def complete: (def_end == "draft" or def_end == "ready") and (complete_lines | length) == 0;
-    def settled: pr_known and pr_fact.state == "MERGED";
+    # a merged own PR that new work re-opened (rework_open, src/state.sh) settles nothing: its
+    # merge is history until the new own PR merges
+    def settled: pr_known and pr_fact.state == "MERGED" and (rework_open | not);
     # the work planned after the merge (close-on-merge waits while there is any): a node marked
     # after_merge that is not done, an unmet after-merge criterion, a queued follow-up lane
     def after_merge_lines: . as $l
