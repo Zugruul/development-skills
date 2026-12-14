@@ -80,6 +80,9 @@ if [ "$st" != running ]; then
         '{result: $res, ref: $ref, status: $st, at: $at}' >"$lf"; then
         die "could not keep the late result of $lane/$node" 1
     fi
+    # this late result is the follow-up round's event: no followup-result line for the same round
+    ag="$(NODE="$node" yq -r '.nodes[strenv(NODE)].agent // ""' "$file")"
+    [ -z "$ag" ] || rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups/${ag:?}.json" 2>/dev/null
     # a PR a follow-up opened (its RESULT ref names it, in any repository) is the lane's at once (lane.sh pr)
     while IFS= read -r u; do
         [ -n "$u" ] || continue

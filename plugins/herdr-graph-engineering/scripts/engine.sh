@@ -1687,6 +1687,36 @@ agent_watch() {
     done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // ""), (.seq // "" | tostring)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
+# followup_results REPO LANE FILE VIEW-ENTRY: a round sent to the agent of a node that is not running
+# (brief.sh send records it in <state>/herdr-graph/followups/<agent>.json) is a DO followup-result
+# line at every tick once that agent settled after the send (idle, done, blocked or gone; its
+# state_change_seq moved on): with a RESULT line, without one, or with the same one as recorded, so
+# the orchestrator always hears the end of the round. Node "-", as late-result: the node's earlier
+# events do not cover it. The sent time is in the line, so each new round is a new event. A late
+# RESULT of the round (report.sh) is its event instead: report.sh drops the record. notify.sh ack of
+# the event drops it too; a node that runs again drops it (its own drift and record events cover it).
+followup_results() {
+    local r="$1" n="$2" f="$3" ve="$4" fd lj node agent live seq st rf at
+    fd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups"
+    [ -d "$fd" ] || return 0
+    lj="$(read_json "$f" 2>/dev/null)" || return 0
+    while IFS=$'\t' read -r node agent live seq; do
+        rf="$fd/$agent.json"
+        [ -f "$rf" ] || continue
+        st="$(jq -r --arg x "$node" '.nodes[$x].status // ""' <<<"$lj")"
+        case "$st" in running | starting) rm -f "${rf:?}" 2>/dev/null; continue ;; esac
+        [ "$live" != working ] || continue
+        [ -z "$live" ] || [ "$seq" != "$(jq -r '.seq // "" | tostring' "$rf" 2>/dev/null)" ] || continue
+        [ ! -f "$(lane_dir "$r")/late/$n/$node.json" ] || continue
+        at="$(jq -r '.at // 0 | todate' "$rf" 2>/dev/null)"
+        # the lane it was said for, once: notify.sh ack finds the record by it
+        jq -e '.said == true' "$rf" >/dev/null 2>&1 ||
+            { jq -c --arg l "$n" --arg x "$node" '. + {lane: $l, node: $x, said: true}' "$rf" >"$rf.$$" && mv "$rf.$$" "$rf"; }
+        printf 'DO %s followup-result - %s (%s) ended the follow-up round sent %s; why: it is %s; read its screen (herdr agent read %s --source visible --lines 60) and act on it, then notify.sh ack --lane %s --reason do-followup-result\n' \
+            "$n" "$node" "$agent" "$at" "${live:-gone}" "$agent" "$n"
+    done < <(jq -r '(.nodes // [])[] | select((.agent // "") != "") | [.node, .agent, (.live // ""), (.seq // "" | tostring)] | @tsv' <<<"$ve" 2>/dev/null)
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
     local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves
@@ -1733,6 +1763,7 @@ reconcile() {
     [ "$c" -eq 1 ] || act "$r" "$f"
     [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
     [ "$c" -eq 1 ] || agent_watch "$r" "$d" "$n" "$ve"
+    [ "$c" -eq 1 ] || followup_results "$r" "$n" "$f" "$ve"
     # a finished lane held by CI: what it waits for, or what to do
     if [ -n "$hold" ] && [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" = working ]; then
         case "$hold" in

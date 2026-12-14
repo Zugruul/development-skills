@@ -105,6 +105,45 @@ H_OUT="$(hs engine tick --repo "$H_REPO" --lane p2 --wait 2>&1)"
 check_absent "once recorded, the DO line ends" "late-result" "$H_OUT"
 check "and its file is removed" "gone" "$([ -e "$H_DIR/late/p2/review.json" ] && echo kept || echo gone)"
 
+echo "== handoff: each follow-up round to a finished node's agent wakes the orchestrator once when it ends =="
+hlane pf pair
+hs engine start --repo "$H_REPO" --lane pf --node impl >/dev/null 2>&1
+H_IMP="$(hl pf .nodes.impl.agent)"
+hw node --lane pf --node impl --status "done" --result pass --ref abc1234
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+hagent "$H_IMP" idle
+H_FU="$H_TMP/followup.md" && printf 'Write a plan for the next step.\n' >"$H_FU"
+check "a follow-up is sent to the finished agent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+check_absent "while it works, no follow-up event" "followup-result" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+H_RC=0; hs report --repo "$H_REPO" --lane pf --node impl --result pass --ref abc1234 >/dev/null 2>&1 || H_RC=$?
+check_rc "the same RESULT as recorded is refused by report.sh" 6 "$H_RC"
+hagent "$H_IMP" idle
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check "its round ended with the same RESULT: a DO line" "DO pf followup-result - impl ($H_IMP) ended the follow-up round" "$H_OUT"
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+check "one event, also when the tick says it again" "1" "$(hs notify list --session graph 2>&1 | grep -c 'pf/- do-followup-result')"
+check "acking it" "ACKED pf/- do-followup-result" "$(hs notify ack --session graph --lane pf --reason do-followup-result 2>&1)"
+check_absent "clears it: the next tick says no more" "followup-result" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check_absent "and no event of it waits for the orchestrator" "do-followup-result" "$(hs notify list --session graph 2>&1 | grep -v acknowledged)"
+check "a second follow-up is sent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+hagent "$H_IMP" "done"
+check "its round ends without a RESULT: a DO line again" "DO pf followup-result - impl ($H_IMP)" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check "a second event" "pf/- do-followup-result" "$(hs notify list --session graph 2>&1)"
+hs notify ack --session graph --lane pf --reason do-followup-result >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+check "a third follow-up is sent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+hagent "$H_IMP" blocked
+check "its round ends on a question: a DO line" "DO pf followup-result - impl ($H_IMP)" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+hs notify ack --session graph --lane pf --reason do-followup-result >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+hagent "$H_IMP" idle
+check "a fourth follow-up is sent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+check "its new RESULT is kept late" "LATE pf impl pass" "$(hs report --repo "$H_REPO" --lane pf --node impl --result pass --ref def5678 2>&1)"
+hagent "$H_IMP" idle
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check "a new RESULT is the late-result line" "DO pf late-result - impl printed RESULT pass def5678" "$H_OUT"
+check_absent "and no second event for the same round" "followup-result" "$H_OUT"
+
 echo "== handoff: a retry's older run id counts for the live run =="
 hlane pr9 pair
 hs engine start --repo "$H_REPO" --lane pr9 --node impl >/dev/null 2>&1
