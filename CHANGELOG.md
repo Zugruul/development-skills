@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.131.5 — 2026-12-14
+
+- fix(herdr-graph-engineering): a finished plan waits in NEEDS YOU with [open plan], approve, decline, steer and fix; auto-open-plans (#958) (`1cc43879`)
+
 ### v0.131.4 — 2026-12-14
 
 - fix(herdr-graph-engineering): offer "Same lane, new Git worktree" when a lane needs another checkout (#957) (`b55a636b`)
