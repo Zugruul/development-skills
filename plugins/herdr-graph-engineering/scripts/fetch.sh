@@ -99,7 +99,7 @@ cmd_start() {
         printf 'NO PROFILE %s: no allowed profile may read %s; nothing is fetched\n' "$id" "$src"; exit 6
     fi
     ws="$(lj | jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // .workspace // ""')"
-    co="$(lj | jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""')"
+    co="$(lj | jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "" and (.extra | not))][-1].path // ""')"
     [ -n "$ws" ] || { printf 'NO WORKSPACE: lane %s has no workspace; the fetch waits\n' "$lane"; exit 6; }
     name="$(agent_name "$kind" "$id" fetch)"
     vfile="$LDIR/protected/verify/$name.json"

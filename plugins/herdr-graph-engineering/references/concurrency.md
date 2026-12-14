@@ -43,6 +43,8 @@ The script knows the `plugins/<name>/` layout only (`BUMP NOTHING` elsewhere): i
 
 **One writer per checkout.** Only one agent edits a given worktree at a time. Two writers in one checkout interleave edits, commit each other's half-finished work and break each other's tests. A second implementer gets its own lane and worktree. Readers (reviewers, investigators) may share a checkout only if they do not write: no edits, no commits, no `git checkout` of another ref.
 
+A writer that needs a checkout of another repository, or a second checkout, asks first with the options of [Worktree options](worktree-options.md). With "Same lane, new Git worktree", the same agent writes there, in the same lane: it is still one writer per checkout.
+
 ## A reviewer and an implementer on the same pull request
 
 - The reviewer reviews a fixed commit. Give it the commit id; if the implementer pushes meanwhile, the review is of the old commit and says so.
