@@ -209,6 +209,7 @@ export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
     const n = m.need;
     return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id},
       ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}),
+      ...(n.url && !n.group ? {open: n.url} : {}),
       ...(n.group ? {fold: {key: `G${n.session}:${n.id}`, folded: true}} : {})};
   }
   return null;
@@ -388,7 +389,7 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'question': return [answer(true), start(), focus(), dismiss()];
     case 'live': return [focus(true), answer(), start()];
     case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
-    case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
+    case 'need': case 'need-group': return [keyed('s', title?.open !== undefined ? 'open' : 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
     case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
     case 'landable': return [...openPr(true), show];

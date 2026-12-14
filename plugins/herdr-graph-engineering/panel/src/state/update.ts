@@ -533,6 +533,8 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
     const {session, id} = row.dismiss;
+    // [open]: a need with a page (a ui-design hub decision) opens it
+    if (row.open !== undefined) return [state, {type: 'openUrl', url: row.open}];
     // [send]: a prompt only the user can send is typed into the orchestrator's pane and submitted, as its prompt line's Enter
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
     const n = ctx.needs?.find((x) => x.session === session && x.id === id);
@@ -563,7 +565,7 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
   };
   for (const n of ctx.needs ?? []) {
-    if (n.prompts.length || n.group) continue;
+    if (n.prompts.length || n.group || n.url) continue;
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null}, n.orchestrator ?? n.session);

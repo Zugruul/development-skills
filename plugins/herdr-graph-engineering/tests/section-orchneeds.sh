@@ -31,6 +31,12 @@ ng session add --list needs --text x --prompt "-flag" >/dev/null 2>&1
 check_rc "a prompt starting with - is refused (herdr would read a flag)" 2 $?
 ng session add --list notes --text x --prompt y >/dev/null 2>&1
 check_rc "--prompt is only for the needs list" 2 $?
+ng session add --list needs --title "UI decision: header" --text "Pick a header option on the hub" --url "http://127.0.0.1:4748/" >/dev/null
+check "a need keeps its --url (a ui-design hub page: the panel shows [open])" "http://127.0.0.1:4748/" "$(ng session show --json | jq -r ".needs[-1].url")"
+ng session add --list needs --text x --url "file:///etc/passwd" >/dev/null 2>&1
+check_rc "a --url that is not http or https is refused" 2 $?
+ng session add --list notes --text x --url "http://127.0.0.1:4747/" >/dev/null 2>&1
+check_rc "--url is only for the needs list" 2 $?
 
 echo "== orchestrator needs: typing a prompt (notify.sh prompt, what the panel runs) =="
 nprompt() { ng notify prompt --session graph --id 1 --index "${1:-0}" 2>&1; }

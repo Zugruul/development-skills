@@ -23,6 +23,7 @@ import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect,
 // the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
 const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
 type PanelStateOpen = typeof INITIAL_FOLDED;
+import {addressAllOf} from '../src/state/update.js';
 import {App} from '../src/ui/App.js';
 import {StartButton} from '../src/ui/StartButton.js';
 import {NO_COLOR} from '../src/ui/theme.js';
@@ -188,4 +189,19 @@ test('a lane head draws [start] left of its badges, bold, and a click there star
   const app = render(<App initial={{needsOpen: true}} source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
   assert.match(strip(app.lastFrame()), /flaky-login-test .*\[start\] ‼ manual/);
   app.unmount();
+});
+
+test('a need with a url (a ui-design hub decision) shows [open], not [start]; [open] opens its page and address-all leaves it', () => {
+  const hub: OrchestratorNeed = {session: 'graph', id: 9, title: 'UI decision: header', text: 'Pick a header option on the hub', prompts: [], url: 'http://127.0.0.1:4748/'};
+  assert.equal(sessionNeeds('graph', JSON.stringify({needs: [{id: 9, text: 't', url: 'http://127.0.0.1:4748/'}]}))[0]?.url, 'http://127.0.0.1:4748/');
+  const snap: ViewSnapshot = {...FIXTURE, needs: [hub]};
+  const rows = buildRows(snap, {flipped: new Set(), allClosed: false, filter: '', width: 78});
+  const row = titleRow(rows, (r) => r.id === 'Ograph:9');
+  assert.ok(row);
+  assert.equal(row.open, 'http://127.0.0.1:4748/');
+  assert.deepEqual(itemButtons(row, new Map(), new Map()).map((b) => b.text), ['[open]', '[x]']);
+  const ctx: Context = {...ctxFor(INITIAL), rows, needs: snap.needs};
+  const [, effect] = update({...INITIAL, cursorId: row.id}, {type: 'start'}, ctx);
+  assert.deepEqual(effect, {type: 'openUrl', url: 'http://127.0.0.1:4748/'});
+  assert.deepEqual(addressAllOf(INITIAL, ctx), addressAllOf(INITIAL, {...ctx, needs: []}));
 });
