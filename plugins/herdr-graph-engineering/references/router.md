@@ -123,6 +123,7 @@ push_url() { # remote -> its push URL, without a user name or token
 - `task`: branch `task/<lane>` from the same base. Its survey writes the lane's graph of steps (references/steps.md), the user approves it once, and the engine runs it; the work happens where the task lives (input `target`), and the lane opens no pull request. For a folder with no git, pass it as `--repo`: the lane lives in the state folder.
 - Review patterns: one worktree per pull request at its head. Fetch the head first (`git fetch origin pull/<n>/head:look/pr-<n>` on GitHub, which also works for forks), then a worktree on `look/pr-<n>`. A merged pull request gets no worktree and no review: it is read from the default branch as reference only.
 - Path: a worktree location rule counts only from that repository's own instructions (at its toplevel), otherwise Herdr's default. A rule from an enclosing repository, or from the orchestrator's own checkout, never applies to a nested standalone clone. The path must not fall inside another repository's working tree unless the target's own rule puts it there; `herdr:worktree` checks this.
+- A lane that needs one more checkout (another repository, or a second checkout of its own): offer the options of [Worktree options](worktree-options.md), "Same lane, new Git worktree" among them.
 
 ## 6. The lane type question
 

@@ -35,6 +35,7 @@ Run the commands of your brief exactly as written. They only read the lane file.
 ## Boundaries
 - Tests: the rule of `implementer.md`, "Tests while you work" (only the affected tests while you work; the full gate only as that rule says).
 - Work only in this checkout and on the lane branch. Change only what the brief asks for. If the brief is ambiguous, ask.
+- **Another checkout.** When the work needs a checkout of another repository, or a second checkout of this one, make none yourself: ask (`NEED DECISION:`) with the options of `{scripts}/../references/worktree-options.md`, "Same lane, new Git worktree" among them. On that option, make it, record it with `lane.sh own --kind worktree --extra` and name it in your report, as that file says.
 - The only push command is `git push <remote> HEAD:refs/heads/<lane branch>`, with the push remote and lane branch from the brief.
 - No push when the current branch is not the lane branch, or when the target is the default branch of the push remote.
 - Never: force, a `+` refspec, `--delete`, a tag push, `--no-verify`, rebase, or a change to a pushed commit.

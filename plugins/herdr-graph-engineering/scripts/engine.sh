@@ -1354,7 +1354,7 @@ impl_evidence() {
     [ -n "$head" ] && [ -n "$url" ] || { echo "no commit and pull request url in the RESULT line"; return 1; }
     branch="$(jq -r '.branch // ""' <<<"$lj")"
     [ -n "$branch" ] || { echo "the lane has no branch"; return 1; }
-    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
+    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "" and (.extra | not))][-1].path // ""' <<<"$lj")"
     [ -n "$co" ] || co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$branch" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
     [ -n "$co" ] && [ -d "$co" ] || { echo "no checkout of branch $branch"; return 1; }
     head="$(git -C "$co" rev-parse --verify -q "$head^{commit}")" || { echo "commit $(cut -d' ' -f1 <<<"$ref") is not in the checkout"; return 1; }
@@ -1556,7 +1556,7 @@ close_question() {
             | if $x == 0 then empty elif $x == 1 then "1 \($one)" else "\($x) \($many)" end;
         [(if any($o[]; .kind == "worktree") then "workspace and worktree" else empty end),
          c("workspace"; "workspace"; "workspaces"), c("tab"; "tab"; "tabs"), c("agent"; "agent"; "agents")] | join(", ")' <<<"$lj")"
-    wt="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree") | .path // empty][0] // ""' <<<"$lj")"
+    wt="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree" and (.extra | not)) | .path // empty][0] // ""' <<<"$lj")"
     SAFE=""; [ -z "$wt" ] || [ ! -d "$wt" ] || ignored_split "$wt"
     case "$k" in
         0) printf 'Close lane %s? Nothing it owns is left to release; the branch stays.' "$n" ;;
@@ -3143,7 +3143,7 @@ start_node() {
     [ -n "$role" ] || { echo "NOT STARTED: $node is not an agent node"; return 1; }
     # where the agent works: the workspace the lane owns (G.6); without one the chat starts it
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
-    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
+    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "" and (.extra | not))][-1].path // ""' <<<"$lj")"
     [ -n "$ws" ] || { printf 'DO %s start %s %s; why: the lane owns no workspace\n' "$n" "$node" "$role"; return 1; }
     # an older lane records no checkout path: Herdr's workspace names it; never the main checkout,
     # where the orchestrator's own pane works. Unknown: the agents in the workspace's panes count
@@ -3667,7 +3667,7 @@ start_ready() {
 gate_tab() {
     local r="$1" n="$2" node="$3" lj="$4" ws co entry out pane tab
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
-    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "")][-1].path // ""' <<<"$lj")"
+    co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "" and (.extra | not))][-1].path // ""' <<<"$lj")"
     [ -n "$ws" ] || { echo "the lane owns no workspace to open the gate tab in"; return 1; }
     herdr_bin || { echo "herdr is not available to open the gate tab"; return 1; }
     entry="$(lane_sh own --repo "$r" --lane "$n" --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
@@ -3811,7 +3811,7 @@ land() {
         MERGED\ *) printf 'DID %s merged %s\n' "$ln" "${line#MERGED "$ln" }"; MOVED=1 ;;
         WAIT\ *"the version is not set"*)
             br="$(yq -r '.branch // ""' "$d/$ln.yaml")"
-            wt="$(yq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned")][-1].path // ""' "$d/$ln.yaml")"
+            wt="$(yq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned" and (.extra | not))][-1].path // ""' "$d/$ln.yaml")"
             [ -n "$wt" ] || wt="$(git -C "$r" worktree list --porcelain | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
             if [ -z "$wt" ] || [ -z "$br" ]; then printf 'DO %s bump; why: no checkout of %s to bump in\n' "$ln" "${br:-its branch}"; continue; fi
             # a fresh read right before the bump and right before its push: a pull request GitHub
@@ -4090,6 +4090,40 @@ hold_release() {
 # ---- E.8 close -------------------------------------------------------------------------------
 # the worktree checks of the old cleanup, kept: clean, no ignored file that is not build output,
 # nothing unpushed (nothing beyond origin/<branch> or the recorded PR head), no other open lane records the path
+# extra_common PATH: the git common dir when PATH is the top of a linked worktree (never a main
+# checkout), else nothing
+extra_common() {
+    local p="$1" top gd cdir
+    top="$(git -C "$p" rev-parse --show-toplevel 2>/dev/null)" || return 0
+    [ "$(cd -P "$p" 2>/dev/null && pwd)" = "$(cd -P "$top" 2>/dev/null && pwd)" ] || return 0
+    gd="$(git -C "$p" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
+    cdir="$(git -C "$p" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    [ "$gd" != "$cdir" ] || return 0
+    printf '%s\n' "$cdir"
+}
+
+# extra_release REPO LANE LANE-JSON ENTRY PATH: release an extra worktree of the lane (lane.sh own
+# --extra, references/worktree-options.md) with git worktree remove, by the same keep rules as the
+# lane's own checkout (worktree_kept, on the extra's own branch). Sets fails and kept of release_owned.
+extra_release() {
+    local r="$1" n="$2" lj="$3" ent="$4" p="$5" cdir br why out
+    if [ ! -e "$p" ]; then
+        lane_sh own --repo "$r" --lane "$n" --kind worktree --entry "$ent" --released "found absent" >/dev/null; return 0
+    fi
+    cdir="$(extra_common "$p")"
+    [ -n "$cdir" ] || { fails="$fails${fails:+; }extra worktree $p: not a linked git worktree, left as it is"; return 0; }
+    br="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)" || br=""
+    why="$(worktree_kept "$r" "$(jq -c --arg b "$br" '.branch = $b | del(.facts.pr)' <<<"$lj")" "$p")"
+    if [ -n "$why" ] && [ "${force:-0}" -eq 1 ]; then
+        lane_sh own --repo "$r" --lane "$n" --kind worktree --entry "$ent" --transferred "force close: kept, $why" >/dev/null
+        kept="$kept${kept:+
+}KEPT $p: $why"; return 0
+    fi
+    [ -z "$why" ] || { fails="$fails${fails:+; }extra worktree kept: $why ($p)"; return 0; }
+    out="$(git --git-dir="$cdir" worktree remove "$p" 2>&1)" || { fails="$fails${fails:+; }extra worktree $p: $(head -1 <<<"$out")"; return 0; }
+    lane_sh own --repo "$r" --lane "$n" --kind worktree --entry "$ent" --released "extra worktree removed" >/dev/null
+}
+
 worktree_kept() { # repo lane-json path -> a reason, or nothing
     local r="$1" lj="$2" wt="$3" head n other br seen st
     [ -d "$wt" ] || return 0
@@ -4296,7 +4330,15 @@ resolve_creating() {
                 lane_sh own --repo "$r" --lane "$n" --kind tab --entry "$ent" --failed "never confirmed: it closes with the lane's workspace $ws" >/dev/null
             fi ;;
         workspace | worktree)
-            later="$(jq -r --argjson n "$ent" '[(.owned // [])[] | select((.kind | IN("worktree", "workspace")) and .n > $n and .status != "creating") | .n][0] // empty' <<<"$lj")"
+            # an extra worktree (lane.sh own --extra): owned when git lists its path, else failed
+            out="$(jq -r 'if .extra then .path // "" else "" end' <<<"$e")"
+            if [ -n "$out" ]; then
+                if [ -n "$(extra_common "$out")" ]; then
+                    lane_sh own --repo "$r" --lane "$n" --kind worktree --entry "$ent" --path "$out" >/dev/null
+                else lane_sh own --repo "$r" --lane "$n" --kind worktree --entry "$ent" --failed "found absent: no worktree at $out" >/dev/null; fi
+                continue
+            fi
+            later="$(jq -r --argjson n "$ent" '[(.owned // [])[] | select((.kind | IN("worktree", "workspace")) and .n > $n and .status != "creating" and (.extra | not)) | .n][0] // empty' <<<"$lj")"
             if [ -n "$later" ]; then
                 lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --failed "superseded by entry $later" >/dev/null; continue
             fi
@@ -4413,6 +4455,9 @@ release_owned() {
             else fails="$fails${fails:+; }tab $tab: $(head -1 <<<"$out")"; fi ;;
         workspace | worktree)
             ws="$(jq -r '.workspace // ""' <<<"$e")" path="$(jq -r '.path // ""' <<<"$e")"
+            if [ "$(jq -r '.extra // false' <<<"$e")" = true ]; then
+                extra_release "$r" "$n" "$lj" "$ent" "$path"; continue
+            fi
             if ! wl="$(hx workspace list 2>/dev/null)" || ! jq -e '.result.workspaces | arrays' >/dev/null 2>&1 <<<"$wl"; then
                 fails="$fails${fails:+; }workspace $ws: READ FAILED (herdr workspace list)"; continue
             fi

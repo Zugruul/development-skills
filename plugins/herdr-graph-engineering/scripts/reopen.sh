@@ -73,7 +73,7 @@ else
     [ "${#closed[@]}" -eq 0 ] || die "NOT REOPENED: lane $lane is closed and owns no workspace: pass --pane P (reopen.sh opens a new tab with the lane-agent mark in the workspace of P)" 6
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
     [ -n "$ws" ] || die "NOT REOPENED: lane $lane owns no workspace: pass --pane P" 6
-    [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree")][-1].path // ""' <<<"$lj")"
+    [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree" and (.extra | not))][-1].path // ""' <<<"$lj")"
     [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
     entry="$(own --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     [ -n "$entry" ] || die "the intent of a tab create could not be recorded; nothing was created"
