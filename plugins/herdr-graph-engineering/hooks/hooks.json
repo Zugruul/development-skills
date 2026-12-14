@@ -93,6 +93,16 @@
                         "timeout": 20
                     }
                 ]
+            },
+            {
+                "matcher": "Bash|shell|exec_command",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" tool",
+                        "timeout": 20
+                    }
+                ]
             }
         ],
         "PermissionRequest": [

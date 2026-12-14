@@ -139,7 +139,7 @@ check "another orchestrator's questions are not mine" "[]" "[$(hook w1:p1 stop '
 echo "== hooks: the manifests =="
 HJ="$PLUGIN/hooks/hooks.json"
 hcmd() { jq -r --arg e "$1" '[.hooks[$e][]?.hooks[].command] | join("\n")' "$HJ"; }
-for pair in Stop:stop UserPromptSubmit:prompt PreToolUse:ask PostToolUse:ask-done PermissionRequest:permission StopFailure:stop-failure; do
+for pair in Stop:stop UserPromptSubmit:prompt PreToolUse:ask PostToolUse:ask-done PermissionRequest:permission StopFailure:stop-failure PostToolUse:tool; do
     check "${pair%:*} runs hook.sh ${pair#*:}" "hook.sh\" ${pair#*:}" "$(hcmd "${pair%:*}")"
 done
 check "the question hooks match Claude Code's and Codex's question tools" "AskUserQuestion|request_user_input AskUserQuestion|request_user_input" "$(jq -r '"\(.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("hook.sh"))) | .matcher) \(.hooks.PostToolUse[0].matcher)"' "$HJ")"
