@@ -1183,6 +1183,12 @@ node)
     if [ "$status" = running ] && [ -n "$kind" ]; then
         update '.nodes[$n].kind = $k' "$node runs as $kind" --arg n "$node" --arg k "$kind"
     fi
+    # an approval node that ended (done, skipped, failed): its waiting plan item (lane.sh plan) is withdrawn
+    case "$status" in done | skipped | failed)
+        for q in $(read_json "$file" | jq -r --arg n "$node" '(.questions // [])[] | select(.answer == null and .plan == true and (.node // "") == $n) | .id'); do
+            bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$lane" --id "$q" --reason "its approval node $node is $status" >/dev/null 2>&1 || true
+        done ;;
+    esac
     if [ "$status" = running ]; then
         printf 'RUN %s\n' "$(yq -r ".nodes[\"$node\"].run" "$file")"
         # where this node's agent lives, so its hooks and Herdr events find the node (src/panes.sh)

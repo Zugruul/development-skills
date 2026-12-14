@@ -141,6 +141,8 @@ pw engine tick --repo "$W_REPO" --lane pv --no-gh >/dev/null
 check "a second tick records it once" "1" "$(wl pv '[.questions[] | select(.purpose == "plan-approval")] | length')"
 pw engine tick --repo "$W_REPO" --lane pv --no-gh >/dev/null
 check "approval_ok in the view" "true" "$(wv pv '.questions[] | select(.purpose == "plan-approval") | .approval_ok')"
+pw lane node --repo "$W_REPO" --lane pv --node approve --status "done" --result pass >/dev/null
+check "its approval node recorded done clears the item" "0" "$(wl pv '[.questions[] | select(.answer == null and .purpose == "plan-approval")] | length')"
 
 echo "== plan waits: no plan waiting, no plan item =="
 pw lane new --repo "$W_REPO" --lane np --pattern investigate --idea x --owner graph >/dev/null
