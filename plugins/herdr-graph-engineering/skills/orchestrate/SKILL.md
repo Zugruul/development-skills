@@ -105,7 +105,6 @@ The engine moves every lane; you do what its lines name. After every event, ever
 | `bump` | run the named `bump-at-merge.sh` in the lane's checkout and push |
 | `stuck in <state> ...; <action>` | do the recovery action it names |
 | `brief <node>` | send the named brief file with `brief.sh` |
-| `followup-result - <node> ...` | a follow-up round you sent to a finished node's agent ended: read its screen, act, then `notify.sh ack --reason do-followup-result` |
 | `await-env <node>; why: ...` | run the `await-env.sh` it names (running.md, "Browser check") |
 | `record <node> <result> <ref>` | the engine records agent nodes itself (report file or `report.sh`); else check it and record it now (running.md, "An agent settled"); action items: closing.md |
 
