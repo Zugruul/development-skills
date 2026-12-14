@@ -7,6 +7,7 @@
 
 use std::ffi::{OsStr, OsString};
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::{Command, ExitCode, Stdio};
@@ -213,14 +214,19 @@ fn process_runs(pid: &OsStr) -> bool {
 /// Whether the regular file at `path` holds `text` as `grep -qF -- TEXT FILE` finds it.
 ///
 /// `grep -F` reads a newline in the text as a separator of alternatives; any one in any line is
-/// a match, and an empty alternative matches any line, so only a file with a line at all.
+/// a match, and an empty alternative matches any line, so only a file with a line at all. A file
+/// that cannot be read holds nothing, and grep says why on stderr at each look: so does this.
 fn file_holds(path: &Path, text: &[u8]) -> bool {
     let is_file = fs::metadata(path).is_ok_and(|metadata| metadata.is_file());
     if !is_file {
         return false;
     }
-    let Ok(content) = fs::read(path) else {
-        return false;
+    let content = match fs::read(path) {
+        Ok(content) => content,
+        Err(error) => {
+            output::error_line(&grep_error_line(path.as_os_str(), &error));
+            return false;
+        }
     };
     text.split(|&byte| byte == b'\n').any(|alternative| {
         if alternative.is_empty() {
@@ -231,6 +237,17 @@ fn file_holds(path: &Path, text: &[u8]) -> bool {
                 .any(|window| window == alternative)
         }
     })
+}
+
+/// The line grep prints on stderr for a file it cannot read: `grep: PATH: TEXT`, with the text of
+/// the system's `strerror`, as GNU grep and BSD grep both print it.
+fn grep_error_line(path: &OsStr, error: &io::Error) -> Vec<u8> {
+    let message = error.to_string();
+    let reason = error
+        .raw_os_error()
+        .and_then(|code| message.strip_suffix(&format!(" (os error {code})")))
+        .unwrap_or(&message);
+    [b"grep: ", path.as_bytes(), b": ", reason.as_bytes()].concat()
 }
 
 /// The `<what>` of the `DONE` line: `pid PID` or `file PATH`.
@@ -292,7 +309,7 @@ fn timeout_line(request: &Request) -> Vec<u8> {
 mod tests {
     use std::ffi::OsString;
 
-    use super::{Condition, Refusal, Request, parse, timeout_line};
+    use super::{Condition, Refusal, Request, grep_error_line, parse, timeout_line};
 
     fn arguments(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
@@ -431,6 +448,27 @@ mod tests {
             timeout_line(&request),
             b"TIMEOUT wait.sh: file f does not hold \"ALL PASS\" after 1 s".to_vec(),
             "the --contains line"
+        );
+    }
+
+    #[test]
+    fn grep_error_line_has_no_rust_suffix() {
+        let error = std::io::Error::from_raw_os_error(13);
+        let reason = error.to_string();
+        let reason = reason
+            .strip_suffix(" (os error 13)")
+            .unwrap_or(&reason)
+            .to_owned();
+        assert_eq!(
+            grep_error_line(std::ffi::OsStr::new("a/f"), &error),
+            format!("grep: a/f: {reason}").into_bytes(),
+            "grep's own format: no (os error N)"
+        );
+        let other = std::io::Error::other("no reason code");
+        assert_eq!(
+            grep_error_line(std::ffi::OsStr::new("f"), &other),
+            b"grep: f: no reason code".to_vec(),
+            "an error without a code keeps its text"
         );
     }
 }
