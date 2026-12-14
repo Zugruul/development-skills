@@ -101,6 +101,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `cleanup-confirmed` | The user said yes and it has not run: `engine.sh close --lane L --repo R --yes` |
 | `retry-limit` | Ask the user what now |
 | `ask-user #N`, `ask-need #N` | auto-ask (AFK off): put the item to the user at once, one dialog for the items that came together (`auto-ask.md`) |
+| `ask-ui <card>` | An agent of the lane waits on a ui-design hub decision: tell the user it is under NEEDS YOU, and that `[open]` opens its hub page. Then `ack`. It clears by itself once the pick is sent back |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 

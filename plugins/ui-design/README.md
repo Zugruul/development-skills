@@ -46,6 +46,9 @@ The plugin has no hooks. A sandbox that turns the network off (Codex `workspace-
 
 The hub server is [socat](http://www.dest-unreach.org/socat/) listening on 127.0.0.1 only and running `scripts/src/hub-handler.sh` for each connection. socat is the one extra dependency: bash cannot accept TCP connections itself, and the `nc` variants differ between systems and serve one connection at a time. When socat is missing, `ui-hub.sh start` falls back to a small inline server in `node`, else in `python3`, with the same handler contract and the same 127.0.0.1-only bind. It prints which server runs: `SERVER socat`, `SERVER node (socat is not installed)` or `SERVER python3 (socat is not installed)`.
 
+Each card that `ui-hub.sh ask` writes (`.claude/ui-hub/inbox/<id>.json`) names the worktree that asked it, in `worktree`.
+Other tools may read it. The graph engine plugin uses it, with the hub's `port` file, to show an open decision under that lane's NEEDS YOU.
+
 ## Requirements
 
 `bash` 3.2 or later (the macOS default works; WSL on Windows), `jq`, `git`, `socat` for the hub (else `node` or `python3` for the fallback server), and Chrome or Chromium for the accessibility gate (`ui-gate.sh` runs it headless; on WSL the Windows `chrome.exe` works). No Python, except the inline fallback server in `ui-hub.sh` when socat and node are both missing.
