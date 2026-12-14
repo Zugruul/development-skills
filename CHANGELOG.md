@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.131.6 — 2026-12-14
+
+- fix(herdr-graph-engineering): reworked lanes show their real state and link every PR their agents name (#959) (`de7447e4`)
+
 ### v0.131.5 — 2026-12-14
 
 - fix(herdr-graph-engineering): a finished plan waits in NEEDS YOU with [open plan], approve, decline, steer and fix; auto-open-plans (#958) (`1cc43879`)
