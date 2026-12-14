@@ -143,6 +143,7 @@ hagent "$H_IMP" idle
 H_OUT="$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
 check "a new RESULT is the late-result line" "DO pf late-result - impl printed RESULT pass def5678" "$H_OUT"
 check_absent "and no second event for the same round" "followup-result" "$H_OUT"
+check_absent "a node's own start brief is no follow-up round (p1's nodes ran and ended)" "p1/- do-followup-result" "$(hs notify list --session graph 2>&1)"
 
 echo "== handoff: a retry's older run id counts for the live run =="
 hlane pr9 pair

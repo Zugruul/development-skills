@@ -906,7 +906,7 @@ do_events() { # repo
             | [$it[] | select(.owner == $o and .action != "" and (.verb | IN("record", "merge-base", "feedback") | not)) | . as $a
                | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
                | ($r + "|" + .lane + "|do|" + .action)
-               | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null)] | unique | length' 2>/dev/null)"
+               | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null and ((test("\\|do\\|followup-result ") and ($st.acks // {})[.] != null) | not))] | unique | length' 2>/dev/null)"
         state_change "$s" '
             [$it[] | select(.owner == $o)] as $mine
             | ([$mine[].lane] | unique) as $ticked
@@ -923,6 +923,8 @@ do_events() { # repo
             | .sent = ((.sent // {}) | with_entries(select(stale | not)))
             | reduce $acts[] as $a (.;
                 if .open[$a.key] != null or .sent[$a.key] != null then .
+                # a follow-up round acked already: a tick that began before the ack says it no more (one event per round)
+                elif $a.verb == "followup-result" and (.acks // {})[$a.key] != null then .
                 else .open[$a.key] = {key: $a.key, fp: $a.key, repo: $r, lane: $a.lane, node: $a.node, reason: ("do-" + $a.verb),
                     ref: "", run: "", rev: 0, do: true, report: true, deliver: true, first_seen: $now, delivered_at: null,
                     reminders: 0, due: false, notify_due: false, manual: false} end)' \
