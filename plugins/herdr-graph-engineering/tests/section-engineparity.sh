@@ -87,6 +87,38 @@ else
     HERDR_GRAPH_ENGINE=rust HERDR_GRAPH_BIN="$P_BIN" bash "$PLUGIN/scripts/wait.sh" --timeout 6 --every 09 --file "$P_TMP/none" >/dev/null 2>&1
     check_rc "wait: --every 09 stops after the first look, as bash does (under 3 s)" 0 "$(( SECONDS - P_START < 3 ? 0 : 1 ))"
 
+    echo "== parity: wait.sh on paths and pids at the edge =="
+    ln -s "$P_TMP/none" "$P_TMP/dangling"
+    parity "wait: a broken symlink is not there" wait.sh --timeout 0 --file "$P_TMP/dangling"
+    parity "wait: a broken symlink counts as gone" wait.sh --timeout 5 --gone "$P_TMP/dangling"
+    ln -s "$P_TMP/log" "$P_TMP/link"
+    parity "wait: --contains reads through a symlink" wait.sh --timeout 5 --file "$P_TMP/link" --contains "ALL PASS"
+    printf 'ALL PASS\n' >"$P_TMP/locked"
+    chmod 000 "$P_TMP/locked"
+    if [ -r "$P_TMP/locked" ]; then
+        echo "SKIP wait: an unreadable file (this user reads every file)"
+    else
+        parity "wait: an unreadable file never holds the text" wait.sh --timeout 0 --file "$P_TMP/locked" --contains "ALL PASS"
+        parity "wait: an unreadable file is there" wait.sh --timeout 5 --file "$P_TMP/locked"
+    fi
+    chmod 600 "$P_TMP/locked"
+    parity "wait: --contains text that starts with a dash" wait.sh --timeout 0 --file "$P_TMP/log" --contains "-e ALL"
+    parity "wait: --contains text with a newline matches either line" wait.sh --timeout 5 --file "$P_TMP/log" --contains $'NEVER\nline one'
+    parity "wait: --contains on an empty file" wait.sh --timeout 0 --file "$P_TMP/here" --contains $'x\n'
+    : >"$P_TMP/name"$'\xff'
+    parity "wait: a path that is not UTF-8" wait.sh --timeout 5 --file "$P_TMP/name"$'\xff'
+    parity "wait: a missing path that is not UTF-8" wait.sh --timeout 0 --file "$P_TMP/none"$'\xff'
+    parity "wait: --pid 0 (the process group runs)" wait.sh --timeout 0 --pid 0
+    parity "wait: --pid with leading zeros" wait.sh --timeout 0 --pid "0$P_PID"
+    parity "wait: --pid past the pid range" wait.sh --timeout 0 --pid 99999999999999999999
+    # a zombie: its parent never reaps it, so kill -0 still finds it, in bash and in the binary
+    perl -e 'my $c = fork; exit 0 unless $c; open my $f, ">", shift or die; print $f "$c\n"; close $f; sleep 10' "$P_TMP/zombie" &
+    P_ZP=$!
+    bash "$PLUGIN/scripts/wait.sh" --timeout 5 --every 1 --file "$P_TMP/zombie" --contains "" >/dev/null 2>&1
+    parity "wait: a zombie pid still runs" wait.sh --timeout 1 --every 1 --pid "$(cat "$P_TMP/zombie")"
+    kill "$P_ZP" 2>/dev/null
+    wait "$P_ZP" 2>/dev/null
+
     echo "== parity: wait.sh into a reader that went away =="
     # closed ENGINE PIPE [make]: the exit code of wait.sh whose stdout reader closed its stdin
     # first, with SIGPIPE at its default action (PIPE default) or ignored (PIPE ignore: a caller such
