@@ -5,7 +5,8 @@ import {statsLines} from '../model/stats-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {popupButtons} from '../model/targets.js';
-import {confirmLines, popupChoiceRows} from '../model/targets-cells.js';
+import {confirmLines, fileScroll, popupChoiceRows} from '../model/targets-cells.js';
+import {filePopupLines} from '../model/file-cells.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';
@@ -92,6 +93,13 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
         <>
           <Text bold>Outline</Text>
           <LinesView lines={outlineLines(headings, popup.cursor, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.outline} keys="↑↓ PgUp PgDn" />
+          <Buttons popup={popup} />
+        </>
+      )}
+      {popup.kind === 'files' && (
+        <>
+          <Text bold>Files of this item</Text>
+          <LinesView lines={filePopupLines(popup.buttons, popup.cursor, tw)} scroll={fileScroll(popup.buttons.length, inner - POPUP_FIXED_ROWS.files, popup.cursor)} rows={inner - POPUP_FIXED_ROWS.files} keys="↑↓" />
           <Buttons popup={popup} />
         </>
       )}

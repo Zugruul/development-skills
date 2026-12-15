@@ -175,6 +175,11 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     const b = choiceRowButtons(ctx.lanes.get(target.key), target, listWidth, state.pending, state.outcomes).find((x) => col >= x.from && col < x.to);
     return b ? () => update(state, b.intent, ctx) : null;
   }
+  // the open buttons of an item's files, under its title
+  if (target?.kind === 'files') {
+    const b = target.buttons.find((x) => col >= x.from && col < x.to);
+    return b ? () => update(state, b.intent, ctx) : null;
+  }
   // CLOSED's [remove some] [remove all] [configure], at the bottom right of the section: arm, then send
   const cb = closedButtonAt(state, line, col, ctx);
   if (cb) return () => closedButton(state, cb, ctx);

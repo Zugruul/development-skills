@@ -10,7 +10,8 @@ import {render} from 'ink-testing-library';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {splitWidth} from '../src/model/layout.js';
-import {moves, type Move} from '../src/model/next-move.js';
+import {moveButtons, moves, type Move} from '../src/model/next-move.js';
+import {fitButtons} from '../src/model/next-move-cells.js';
 import {reasonOf, type ReasonLink} from '../src/model/reason.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
@@ -90,13 +91,23 @@ test('the link: a file, a folder and a missing path; the URL on Linux and macOS,
     const ask = (text: string): ViewSnapshot => snapOf([mk('a', 'needs', {asks: [{node: 'sheet', agent: 'x', text, gen: 'g'}]})]);
     const label = (snap: ViewSnapshot) => ctxOf(snap, 100, 40, resolveReasonLinks(snap, new Map(), () => '')).card.lines.flat().find((s) => s.link);
     const report = label(ask(file));
-    assert.deepEqual([report?.text, report?.intent], ['open report', {type: 'open', url: file}]);
+    assert.deepEqual([report?.text, report?.intent], ['open report', {type: 'openFiles', paths: [file]}]);
     assert.match(report?.link ?? '', /^file:\/\/\/.*panel%20reason%20%231-.*\/report\.md$/, 'spaces and # are escaped');
     assert.equal(label(ask(join(dir, 'gone.md'))), undefined, 'a missing file: no link');
     const plan = snapOf([mk('a', 'needs', {questions: [q({purpose: 'plan-approval', approval_ok: true, ref: file, options: ['Approve']})]})]);
     assert.equal(label(plan)?.text, 'open plan');
     const folder = label(snapOf([mk('a', 'needs', {questions: [q({ref: join(dir, 'shots')})]})]));
-    assert.deepEqual([folder?.text, folder?.intent], ['open folder', {type: 'open', url: join(dir, 'shots'), folder: true}]);
+    assert.deepEqual([folder?.text, folder?.intent], ['open folder', {type: 'openFiles', paths: [join(dir, 'shots')]}]);
+    // a file that a system could run, or a folder that may be a package: the terminal gets no link of its own
+    // (it would open it past open-files.sh); the click stays, and open-files.sh decides
+    for (const name of ['run.bat', 'tool', 'a.desktop', 'code.js']) {
+      writeFileSync(join(dir, name), 'x\n');
+      const snap = snapOf([mk('a', 'needs', {questions: [q({ref: join(dir, name)})]})]);
+      const seg = ctxOf(snap, 100, 40, resolveReasonLinks(snap, new Map(), () => '')).card.lines.flat().find((s) => s.text === 'open file');
+      assert.deepEqual([seg?.link, seg?.intent], [undefined, {type: 'openFiles', paths: [join(dir, name)]}], name);
+    }
+    mkdirSync(join(dir, 'x.app'));
+    assert.equal(resolveReasonLinks(snapOf([mk('a', 'needs', {questions: [q({ref: join(dir, 'x.app')})]})]), new Map(), () => '').get(join(dir, 'x.app'))?.url, '');
     // WSL: the Windows form, asked once per path
     let calls = 0;
     const win = (): string => { calls++; return 'F:\\work\\my report.md'; };
@@ -119,7 +130,7 @@ test('only a file reference is a link: never a URL, a commit id or a network pat
   assert.deepEqual(reasonOf(one(snapOf([mk('a', 'needs', {questions: [q({ref: 'docs/plan.md'})]})]))).refs, [`${ROOT}/docs/plan.md`]);
 });
 
-test('a click on the link opens it; the terminal link is an OSC 8 file link; a folder opens only from its link', async () => {
+test('a click on the link goes through open-files.sh, also for a folder; the terminal link is an OSC 8 file link', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'panel-reason-'));
   try {
     const snap = snapOf([mk('a', 'needs', {questions: [q({ref: dir})]})]);
@@ -128,9 +139,11 @@ test('a click on the link opens it; the terminal link is an OSC 8 file link; a f
     const segs = ctx.card.lines[line] ?? [];
     const col = segs.slice(0, segs.findIndex((s) => s.link)).reduce((n, s) => n + s.text.length, 0);
     const [, effect] = update(INITIAL, {type: 'click', line: ctx.card.top + line, col}, ctx);
-    assert.deepEqual(effect, {type: 'openUrl', url: dir, folder: true});
+    assert.deepEqual(effect, {type: 'openFiles', paths: [dir]});
+    // the panel's browser opener is never reached: open-files.sh gets the path, and its refusal is the message
+    writeFileSync(join(dir, 'open-files.sh'), 'echo "NOT OPENED $3: $1 $2 refused"; exit 1\n');
     const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: 'true'}});
-    assert.equal((await fx.run({type: 'openUrl', url: dir, folder: true})).ok, true);
+    assert.equal((await fx.run({type: 'openFiles', paths: [dir]})).message, `could not open ${dir}: open -- refused`);
     assert.match((await fx.run({type: 'openUrl', url: dir})).message, /not a regular file/);
     const app = render(<NextMove lines={ctx.card.lines} />);
     assert.ok((app.lastFrame() ?? '').includes(`\x1b]8;;file://${dir}\x07`), JSON.stringify(app.lastFrame()));
@@ -162,4 +175,65 @@ test('narrow or short: the Reason wraps, then is cut with …; the link, the but
   const short = textOf(ctxOf(snap, 60, 15, links));
   assert.equal(short.length, 1);
   assert.match(short[0] ?? '', /^▶ needs you: a · Keep the .*… +\[answer\] \[›\]$/);
+});
+
+test('a live ask whose ask is only its report: plain words, also in the words of the view', () => {
+  for (const text of ['/p/report.md', 'a question, written in /p/report.md']) {
+    const r = reasonOf(one(snapOf([mk('a', 'needs', {asks: [{node: 'sheet', agent: 'x', text, gen: 'g'}]})])));
+    assert.equal(r.text, 'The sheet step has a question for you. The question is in its report. Read the report, then answer the agent.', text);
+    assert.deepEqual([r.refs, r.label], [['/p/report.md'], 'open report']);
+  }
+});
+
+test('the link and an [open] button of one file: shown once, as the button; the link is back when the button has no room', () => {
+  const ref = `${ROOT}/report.md`;
+  const links = new Map([[ref, {url: `file://${ref}`, folder: false}]]);
+  const of = (files: Question['files']): ViewSnapshot => snapOf([mk('a', 'needs', {questions: [q({ref, files: files ?? []})]})]);
+  const card = (files: Question['files'], columns = 100): {text: string; link: boolean; rows: number; lines: number} => {
+    const c = ctxOf(of(files), columns, 40, links);
+    return {text: textOf(c).join('\n'), link: c.card.lines.flat().some((s) => s.link), rows: c.card.rows, lines: c.card.lines.length};
+  };
+  const same = card([{path: ref, kind: 'file'}]);
+  assert.match(same.text, /\[open\]/);
+  assert.equal(same.link, false, same.text);
+  assert.equal(card([{path: `${ROOT}/a.png`, kind: 'file'}, {path: ref, kind: 'file'}]).link, false, 'a file of the [open files] list');
+  const other = card([{path: `${ROOT}/a.png`, kind: 'file'}]);
+  assert.ok(other.link && other.text.includes('[open]'), 'another file: both');
+  const narrow = card([{path: ref, kind: 'file'}], 14);
+  assert.ok(!narrow.text.includes('[open]') && narrow.link, narrow.text);
+  for (let columns = 14; columns <= 100; columns++) {
+    const c = card([{path: ref, kind: 'file'}], columns);
+    assert.equal(c.text.includes('[open]'), !c.link, `${columns}: exactly one of them\n${c.text}`);
+    assert.equal(c.rows, c.lines, `${columns}: the rows the list leaves are the rows drawn`);
+  }
+});
+
+test('narrow: one drop order for [dismiss], an armed [confirm?] and the [open] buttons, on every card with files', () => {
+  const files = [{path: '/art/a.png', kind: 'file'}] as const;
+  const snaps: readonly (readonly [string, ViewSnapshot, readonly string[]])[] = [
+    // [kind, snapshot, the order in which its buttons leave]
+    ['question', snapOf([mk('a', 'needs', {questions: [q({files})]})]), ['[dismiss]', '[focus]', '[start]', '[open]', '[answer]']],
+    ['approval', snapOf([mk('a', 'needs', {questions: [q({files, purpose: 'plan-approval', approval_ok: true, options: ['Yes', 'No']})]})]), ['[dismiss]', '[start]', '[answer]', '[open]']],
+    ['live', snapOf([mk('a', 'needs', {asks: [{node: 'impl', agent: 'x', text: 'Which?', gen: 'g', files}]})]), ['[dismiss]', '[start]', '[answer]', '[open]', '[focus]']],
+    ['need', snapOf([], [need({files})]), ['[dismiss]', '[open]', '[start]']],
+    ['need-prompt', snapOf([], [need({files, prompts: ['/x']})]), ['[dismiss]', '[open]', '[send]']],
+  ];
+  for (const [kind, snap, order] of snaps) {
+    const m = one(snap);
+    assert.equal(m.kind, kind);
+    for (const armed of [undefined, 'dismiss'] as const) {
+      const buttons = moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map(), armed});
+      const left: string[] = [];
+      let had = buttons.map((b) => b.text);
+      for (let w = 120; w >= 0; w--) {
+        const now = fitButtons(buttons, w).map((x) => x.text);
+        left.push(...had.filter((t) => !now.includes(t)).reverse());
+        had = now;
+        assert.ok(now.every((t) => buttons.some((b) => b.text === t)), 'a label is never shortened');
+      }
+      const options = buttons.filter((b) => b.option !== undefined).map((b) => b.text);
+      assert.deepEqual(left, armed ? order.filter((t) => t !== '[dismiss]') : order, `${kind} ${armed ?? ''}`);
+      assert.deepEqual([...had].sort(), [...options, ...(armed ? ['[confirm?]'] : [])].sort(), 'an option and an armed [confirm?] never leave');
+    }
+  }
 });

@@ -18,6 +18,7 @@ data model/node-file.ts
 data model/fixture.ts
 data model/start-message.ts
 data model/requests.ts
+data model/file-refs.ts
 data model/facts.ts
 data model/monitor.ts
 data model/ingest.ts
@@ -59,6 +60,7 @@ cell model/chart-style.ts
 cell model/tones.ts
 cell model/targets-cells.ts
 cell model/approval-cells.ts
+cell model/file-cells.ts
 cell model/flow-cells.ts
 cell model/observe-cells.ts
 cell model/charts-cells.ts

@@ -231,6 +231,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
       const to = x + s.text.length;
       if (col >= x && col < to) {
         if (s.node) return {line, from: x, to, intent: {type: 'nodeSelect', node: s.node}};
+        if (s.files) return {line, from: x, to, intent: {type: 'openFiles', paths: s.files}};
         if (s.layout) return s.layout === state.mapLayout ? null : {line, from: x, to, intent: {type: 'mapLayout', layout: s.layout}};
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
         return null;
@@ -332,12 +333,18 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
     case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
-    case 'outline': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
+    case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
   }
   const buttonLine = top + content;
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
     choiceLine: choiceRows.length ? buttonLine - 1 - choiceRows.length : -1, choices, choiceRows};
+}
+
+/** The files popup's first line on screen: the window that keeps the cursor's line in view. */
+export function fileScroll(total: number, rows: number, cursor: number): number {
+  const win = windowFor(total, rows);
+  return Math.max(0, Math.min(cursor - win.rows + 1, win.max));
 }
 
 /**
@@ -383,6 +390,12 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
       x += s.text.length;
     }
     return null;
+  }
+  if (state.popup?.kind === 'files') {
+    // a line of the list opens what it names; the window follows the cursor (fileScroll)
+    const win = windowFor(ctx.popup.total, ctx.popup.rows);
+    const at = line - (box.top + 2);
+    if (at >= 0 && at < Math.min(win.rows, ctx.popup.total)) return state.popup.buttons[fileScroll(ctx.popup.total, ctx.popup.rows, state.popup.cursor) + at]?.intent ?? null;
   }
   const choiceRow = box.choiceLine >= 0 ? box.choiceRows[line - box.choiceLine] : undefined;
   if (choiceRow) {

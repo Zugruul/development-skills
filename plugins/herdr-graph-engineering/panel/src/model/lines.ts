@@ -21,6 +21,8 @@ export interface Seg {
   readonly inverse?: boolean;
   /** A click opens this URL or file (a link in a report, the report file itself). */
   readonly open?: string;
+  /** A click opens these files or folders (an open button of a question's files). */
+  readonly files?: readonly string[];
   /** A click steps the report tab's file by this much (its ‹ › arrows). */
   readonly step?: -1 | 1;
   /** A click shows this view of the graph tab (its map │ time switch). */

@@ -3,6 +3,8 @@
 // panel reads are typed; the engine may add more, and the panel ignores them.
 
 /** The engine's shown state of a lane (src/state.sh), in display order. */
+import type {FileRef} from './file-refs.js';
+
 export type Section =
   | 'needs'
   | 'monitoring'
@@ -271,6 +273,8 @@ export interface Question {
   readonly ref?: string;
   /** Its answer options (lane.sh ask --option), in their order: the panel offers them as buttons. */
   readonly options?: readonly string[];
+  /** The files it is about (lane.sh ask --file), with their open buttons (model/file-refs.ts). */
+  readonly files?: readonly FileRef[];
 }
 
 /** A ui-design hub decision a lane waits on (src/uiasks.sh): the hub card, the hub page of its port, its ask time (epoch s). */
@@ -289,6 +293,8 @@ export interface LiveAsk {
   /** The ask's generation (src/view.sh: a hash of its text, the agent's run and its Herdr state seq):
    * a new ask of the same agent has a new one. An older view.json has none (model/requests.ts askGen). */
   readonly gen?: string;
+  /** The files it is about (the agent's FILE lines). */
+  readonly files?: readonly FileRef[];
 }
 
 export interface Goal {
@@ -628,6 +634,8 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** The files it is about (session.sh add --list needs --file). */
+  readonly files?: readonly FileRef[];
   /** A panel alert, not an orchestrator's entry (source/live-source.ts): information with only a dismiss. */
   readonly alert?: AlertRef;
 }

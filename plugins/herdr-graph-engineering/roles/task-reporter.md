@@ -29,6 +29,7 @@ End the report with a `## Action items` section that the engine reads, in the fo
 ## Ask
 When you need access you do not have, stop and ask it in this pane, then wait.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED DECISION:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

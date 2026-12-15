@@ -4,6 +4,7 @@
 // nothing else, so no request hides another and none takes another's identity. Pure.
 
 import {laneKey, shortTitle, waitsForUser} from './derive.js';
+import type {FileRef} from './file-refs.js';
 import type {Lane, LiveAsk} from './types.js';
 
 /** A request's identity: a recorded question by id, a live ask by its node, agent and generation, a ui-design
@@ -23,6 +24,9 @@ export interface OpenRequest {
   readonly title: string;
   readonly text: string;
   readonly since: string | null;
+  /** The files it is about and its answer options: the open buttons (model/file-refs.ts). */
+  readonly files?: readonly FileRef[];
+  readonly options?: readonly string[];
 }
 
 /** A short stable hash (FNV-1a, 32 bits, base 36). */
@@ -67,11 +71,12 @@ export function openRequests(lane: Lane): OpenRequest[] {
   for (const q of waiting) {
     // an older view without the question's text: its one question line is that text
     const text = q.text ?? (waiting.length === 1 && lane.questions.length === 1 ? lane.question : '');
-    out.push({ref: {kind: 'question', id: q.id}, node: q.node, agent: '', title: shortTitle(q.title, text), text, since: q.asked_at ?? null});
+    out.push({ref: {kind: 'question', id: q.id}, node: q.node, agent: '', title: shortTitle(q.title, text), text, since: q.asked_at ?? null,
+      ...(q.files?.length ? {files: q.files} : {}), ...(q.options ? {options: q.options} : {})});
   }
   for (const a of lane.asks ?? []) {
     const line = liveLine(a.node, a.agent, a.text);
-    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null});
+    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null, ...(a.files?.length ? {files: a.files} : {})});
   }
   // a ui-design hub decision an agent waits on: the user picks on the lane's hub page ([open])
   for (const u of lane.ui_asks ?? []) {

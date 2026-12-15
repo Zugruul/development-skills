@@ -16,6 +16,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 | `auto-done` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator disposes of the agent of a finished, ready lane without asking (DONE). Off by default |
 | `auto-close` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator removes the worktree of a DONE lane without asking, when every removal check holds (CLOSED). Off by default |
 | `auto-open-plans` | `on` or `off`, for the session, one repository or one lane. While it is on, a lane's finished plan opens in the browser once per revision when its NEEDS YOU item is recorded. Never while AFK is on. Off by default |
+| `auto-open-files` | `on` or `off`, for the session, one repository or one lane. While it is on, the files a question is about open right before the orchestrator asks it, at most 4. Never while AFK is on. On by default |
 | `force-close-lane` | Force-closes one lane from any state, also working, paused, with open questions or with running agents. It runs only on your explicit word, after one confirm question. It disposes of the lane's agents (also working ones), closes its tabs, withdraws its open questions, records your words and moves the lane to CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay. A checkout with changes stays (`KEPT`). See `references/closing.md`, "Force close" |
 | `auto-update` | `on`, `off` or `status`, for the session or one repository. While it is on, a merge in the repository that the installed plugins come from updates them at once and types `/reload-plugins` into each idle Claude Code orchestrator, then wakes it. Off by default |
 | `auto-compact` | `on [percentage]`, `off` or `status`. It compacts the orchestrator's chat by itself at a share of its context. 40% is recommended; the orchestrator asks once at its start. It writes only the local settings of the folder that the orchestrator starts in, after a backup. Lane agents keep the default. Off by default |
@@ -77,6 +78,19 @@ Command: `/herdr-graph-engineering:auto-open-plans on|off|status|clear`, for the
 - While it is on, a lane's finished plan opens in the browser once per revision, as soon as its NEEDS YOU item is recorded.
 - Never while AFK is on: nobody is there to read it.
 - The NEEDS YOU item and its `[open plan]` button show either way.
+
+## Auto-open files
+
+Command: `/herdr-graph-engineering:auto-open-files on|off|status|clear`, for the session, a repository or a lane.
+
+- The narrowest setting wins: lane, then repository, then session.
+- On by default. `HERDR_GRAPH_AUTO_OPEN_FILES=off` turns the default off.
+- While it is on, the files a question is about open right before the orchestrator asks it. It opens at most 4; more are offered.
+- Never while AFK is on.
+- The `[open]` buttons of the NEEDS YOU item show either way.
+- `HERDR_GRAPH_EDITOR` names the program that opens text and code: one program, no arguments. Without it, the default text editor of the system opens them.
+
+The format, the buttons and what never opens are in [file-refs.md](../references/file-refs.md).
 
 ## Auto-merge
 

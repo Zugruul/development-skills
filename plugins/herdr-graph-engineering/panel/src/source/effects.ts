@@ -56,6 +56,7 @@ function mockLine(effect: Effect): string {
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
+      case 'openFiles': return `mock: open-files.sh open ${effect.paths.map(cleanText).join(' ')}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
@@ -153,10 +154,9 @@ function expandHome(target: string, home: string | undefined): string {
 
 /**
  * Why a target cannot be opened ('' for a web URL or a regular file): the opener gets only those.
- * folder: a folder may open too (the [open folder] link of the next move card).
  * A file URL is checked as its local path; one with another host, or that does not parse, is refused.
  */
-function notAFile(target: string, folder = false): string {
+function notAFile(target: string): string {
   let path = target;
   if (/^file:/i.test(target)) {
     try {
@@ -167,12 +167,14 @@ function notAFile(target: string, folder = false): string {
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
   try {
     const st = statSync(path);
-    return st.isFile() || (folder && st.isDirectory()) ? '' : 'not a regular file';
+    return st.isFile() ? '' : 'not a regular file';
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
 }
 
+/** A path on the message line: cleaned, one line. */
+const shownPath = (s: string): string => cleanText(s).replace(/\n/g, ' ');
 /** The last non-empty line of a command's output. */
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
 /** ": <last line>" of a failed command's output, or nothing. */
@@ -277,11 +279,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await herdr(['tab', 'focus', tab]);
             return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
           }
-          // a file goes to the opener only when it is a regular file (never a FIFO or a device; a folder only from a folder link)
+          // a file goes to the opener only when it is a regular file (never a folder, a FIFO or a device)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
-          const refused = notAFile(target, effect.folder);
+          const refused = notAFile(target);
           if (refused) return bad(`could not open ${shown}: ${refused}`);
           // under the tests (HERDR_GRAPH_TEST_RUN) the system opener is never reached: GRAPH_BROWSER must name a stub
           if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
@@ -291,6 +293,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (code === 0) return ok(`opened ${shown}`);
           if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);
           return bad(`could not open ${shown}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
+        }
+        case 'openFiles': {
+          // open-files.sh checks each path again and picks the program; a path is one argument, after --
+          const {code, out} = await script('open-files.sh', ['open', '--', ...effect.paths]);
+          const [first] = effect.paths;
+          if (code === 0) return ok(`opened ${effect.paths.length === 1 ? shownPath(first ?? '') : `${effect.paths.length} files`}`);
+          const refused = out.split('\n').filter((l) => l.startsWith('NOT OPENED ')).map((l) => l.slice('NOT OPENED '.length));
+          if (!refused.length) return bad(`could not open the files (exit ${code})${tail(out)}`);
+          return bad(`could not open ${shownPath(refused[0] ?? '')}${refused.length > 1 ? ` (and ${refused.length - 1} more)` : ''}`);
         }
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
