@@ -183,7 +183,7 @@ show)
     n="$(jq '(.files // []) | length' <<<"$item")"
     [ "$n" -gt 0 ] || { echo "NO FILES"; exit 0; }
     jq -r '.files[] | "FILE \(.label // "-") \(.path)"' <<<"$item"
-    word=files; [ "$n" -ne 1 ] || word=file
+    word=files; [ "$n" -ne 1 ] || word='file'
     if [ "$(afk_json "$session" | jq -r .state)" = on ]; then echo "NOT SHOWN: AFK is on; the item waits under NEEDS YOU with its open buttons"; exit 0; fi
     if [ "$yes" -eq 0 ]; then
         st="$(autoopenfiles_state "$session" "$repo" "$lane")"

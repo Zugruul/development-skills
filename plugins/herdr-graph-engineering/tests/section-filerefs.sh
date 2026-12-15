@@ -181,6 +181,7 @@ check "drift.sh's lane.sh ask line carries the files" "--file 'y | $A/b dir'" "$
 echo "== open-files: the right program per system =="
 F_BIN="$F_TMP/bin"; mkdir -p "$F_BIN"
 for b in explorer.exe notepad.exe xdg-open open ed; do
+    # shellcheck disable=SC2016  # the stub's own variables
     printf '#!/usr/bin/env bash\nprintf "%%s" "${0##*/}" >>"%s"; for a in "$@"; do printf " [%%s]" "$a" >>"%s"; done; echo >>"%s"\n' "$F_LOG" "$F_LOG" "$F_LOG" >"$F_BIN/$b"
 done
 # explorer.exe ends with 1 also when it opened the file
@@ -211,7 +212,7 @@ mkdir -p "$A/demo.xcodeproj" "$A/plain/Contents"
 fo macos open "$A/demo.xcodeproj" "$A/plain" >/dev/null
 check_eq "macos: a folder that may be a package is shown in Finder, its application never starts" "open [-R] [$A/demo.xcodeproj]
 open [-R] [$A/plain]" "$(cat "$F_LOG")"
-F_ED=ed fo linux open "$A/notes.md" "$A/rain.png" >/dev/null
+F_ED='ed' fo linux open "$A/notes.md" "$A/rain.png" >/dev/null
 check_eq "HERDR_GRAPH_EDITOR opens text, never an image" "ed [$A/notes.md]
 xdg-open [$A/rain.png]" "$(cat "$F_LOG")"
 fo linux open "$A/b dir/a b;\$(touch x).png" >/dev/null

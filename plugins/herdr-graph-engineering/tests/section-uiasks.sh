@@ -27,6 +27,7 @@ UA_VIEW="$(jq -cn --arg t "$UA_TMP" '[
     {lane: "lane-alpha", root: "\($t)/alpha", section: "working", base_section: "working", nodes: [], questions: [], lane_file: "\($t)/lanes/lane-alpha.yaml"},
     {lane: "lane-beta", root: "\($t)/beta", section: "reviewing", base_section: "reviewing", nodes: [], questions: [], lane_file: "\($t)/lanes/lane-beta.yaml"},
     {lane: "lane-gone", root: "\($t)/alpha", section: "closed", base_section: "closed", nodes: [], questions: [], lane_file: ""}]')"
+# shellcheck disable=SC2030  # the state folder is for this subshell only
 ua() { ( export XDG_STATE_HOME="$UA_TMP/state"
     # shellcheck source=/dev/null
     . "$PLUGIN/scripts/src/common.sh" 2>/dev/null
@@ -96,6 +97,7 @@ XDG_STATE_HOME="$UA_TMP/state" bash "$PLUGIN/scripts/ui-asks.sh" dismiss --repo 
 check_rc "dismiss refuses a created that is no number" 2 $?
 
 # the [dismiss] of a lane's own card: the view gives its id back on that lane only, and nothing else changes
+# shellcheck disable=SC2031  # each runner sets its own state folder in its own subshell
 uac() { ( export XDG_STATE_HOME="$UA_TMP/state"
     # shellcheck source=/dev/null
     . "$PLUGIN/scripts/src/common.sh" 2>/dev/null

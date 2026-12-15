@@ -99,7 +99,7 @@ check "the default policy changes nothing: a failed check refuses" "CI checks no
 gc session setting gate-policy fast --pattern solo >/dev/null
 out="$(gc merge check --repo "$G_REPO" --lane g 2>&1)"
 check "a policy whose remote ignores CI lets the lane land" "MERGE READY g" "$out"
-check "and names it as the reason" "lint (gate-policy)" "$out"
+check "and names it as the reason" "1 failed (lint), ignored: the gate policy does not wait for CI" "$out"
 gc session setting ignore-ci off --repo "$G_REPO" --lane g >/dev/null
 check "an explicit ignore-ci off wins over the policy" "CI checks not passed: lint" "$(gc merge check --repo "$G_REPO" --lane g 2>&1)"
 gc session setting ignore-ci clear --repo "$G_REPO" --lane g >/dev/null

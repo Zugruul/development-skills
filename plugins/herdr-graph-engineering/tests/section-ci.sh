@@ -40,7 +40,7 @@ kill "$Q_HOLD" 2>/dev/null; wait "$Q_HOLD" 2>/dev/null; rm -rf "${Q_REPO:?}/.git
 qc session setting ignore-ci on --repo "$Q_REPO" --lane c >/dev/null
 out="$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "on for the lane: it merges" "MERGE READY c" "$out"
-check "and names the check as skipped" "(CI skipped: lint (ignore-ci))" "$out"
+check "and names the failed check" "(CI: 0 passed, 1 failed (lint), ignored: ignore-ci is on)" "$out"
 qc session setting ignore-ci clear --repo "$Q_REPO" --lane c >/dev/null
 qc session setting ignore-ci on --repo "$Q_REPO" >/dev/null
 check "on for the repository" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
@@ -79,7 +79,7 @@ echo "== ci: billing still counts as skipped with ignore-ci off =="
 rm -f "$Q_REPO/.herdr-graph/settings.yaml"
 printf '[{"message": "The job was not started because recent account payments have failed or your spending limit needs to be increased."}]' >"$Q_TMP/annotations-43.json"
 qgh c "$LINT"
-check "billing" "(CI skipped, not started for billing: lint)" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+check "billing" "(CI: 0 passed, 1 not started by GitHub for billing (lint))" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 rm -f "$Q_TMP/annotations-43.json"
 
 echo "== ci: GitHub refusing the merge =="
@@ -195,7 +195,47 @@ check "the old question does not stop the merge, and the pull request is read af
 check "one merge call" "1" "$(qmerges)"
 rm -f "$Q_TMP/merge-lost"
 
+echo "== ci: the record of a merge tells the real state of CI =="
+qrun() { # name, conclusion (RUN: it still runs): one check run
+    jq -cn --arg n "$1" --arg c "$2" '{__typename: "CheckRun", name: $n, status: (if $c == "RUN" then "IN_PROGRESS" else "COMPLETED" end), conclusion: (if $c == "RUN" then "" else $c end)}'; }
+qmerge() { # lane checks-json [ignore-ci]: merges the lane; $out its output, $why its record, $note its lane note
+    qlane "$1"
+    [ -z "${3:-}" ] || qc session setting ignore-ci on --repo "$Q_REPO" --lane "$1" >/dev/null
+    qgh "$1" "$2"
+    out="$(qc merge run --repo "$Q_REPO" --lane "$1" 2>&1)"
+    why="$(qc session show --json | jq -r --arg l "$1" '[.decisions[] | select(.class == "merge" and .lane == $l) | .why] | last')"
+    note="$(yq -r '[.notes[].text | select(test("^auto-merged "))] | join(" ")' "$Q_REPO/.git/herdr-graph/$1.yaml")"
+}
+qmerge t1 "[$(qrun lint SUCCESS), $(qrun test SUCCESS)]"
+check "all passed: the record says so" "hold for that commit; every CI check passed" "$why"
+check "the lane note too" "; every CI check passed" "$note"
+check_absent "the MERGED line needs no CI text" "CI" "$(grep '^MERGED ' <<<"$out")"
+qmerge t2 "[$(qrun lint SUCCESS), $(qrun test FAILURE)]" on
+want="CI: 1 passed, 1 failed (test), ignored: ignore-ci is on"
+check "one failed with ignore-ci on: the record names it" "$want" "$why"
+check "the MERGED line too" "MERGED t2 https://github.com/o/r/pull/9 ($want)" "$out"
+check "the lane note too" "$want" "$note"
+check_absent "and never says that all passed" "every CI check" "$why$out$note"
+qmerge t3 "[$(qrun lint SUCCESS), $(qrun test RUN), $(qrun build RUN), $(qrun docs SKIPPED)]" on
+check "some still run: the record names them" "CI: 1 passed, 2 still running (test, build), 1 skipped (docs), ignored: ignore-ci is on" "$why"
+check_absent "and never says that all passed" "every CI check" "$why$out$note"
+qmerge t4 '[]' on
+check "no check yet: the record says so" "CI: no check reported on head $(git -C "$Q_TMP/wt-t4" rev-parse --short=7 HEAD), ignored: ignore-ci is on" "$why"
+check_absent "and never says that all passed" "every CI check" "$why$out$note"
+qmerge t5 "[$(qrun lint SUCCESS), $(qrun docs SKIPPED)]"
+check "a skipped check is no passed check" "CI: 1 passed, 1 skipped (docs)" "$why"
+qtext() { # pull request json, expected head: the text of ci_verdict (the facts merge.sh refuses, or cannot read in full)
+    # shellcheck source=/dev/null
+    (. "$PLUGIN/scripts/src/ci.sh"; ci_verdict "$1" "" "$Q_REPO" x "$2"; printf '%s' "$CI_TEXT"); }
+qfacts() { # check-list-json total: the facts of head aaaaaaaaaa
+    jq -cn --argjson c "$1" --argjson t "$2" '{headRefOid: "aaaaaaaaaa", statusCheckRollup: $c, checksTotal: $t}'; }
+Q_ONE="[$(qrun lint SUCCESS)]"
+Q_NULL="$(qfacts null null)" Q_FULL="$(qfacts "$Q_ONE" 1)" Q_CUT="$(qfacts "$Q_ONE" 3)"
+check "no check list: unknown" "CI: state unknown" "$(qtext "$Q_NULL" aaaaaaaaaa)"
+check "facts of an older head: unknown" "CI: state unknown, the facts are of aaaaaaa, not of head bbbbbbb" "$(qtext "$Q_FULL" bbbbbbbbbb)"
+check "a list that was not read in full: the missing ones" "CI: 1 passed, 2 missing (not read)" "$(qtext "$Q_CUT" aaaaaaaaaa)"
+
 for w in "$Q_TMP"/wt-*; do git -C "$Q_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "$Q_TMP"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-unset -f qc qgh qopen qmerges qlane
+unset -f qc qgh qopen qmerges qlane qrun qmerge qtext qfacts
