@@ -152,9 +152,10 @@ function expandHome(target: string, home: string | undefined): string {
 
 /**
  * Why a target cannot be opened ('' for a web URL or a regular file): the opener gets only those.
+ * folder: a folder may open too (the [open folder] link of the next move card).
  * A file URL is checked as its local path; one with another host, or that does not parse, is refused.
  */
-function notAFile(target: string): string {
+function notAFile(target: string, folder = false): string {
   let path = target;
   if (/^file:/i.test(target)) {
     try {
@@ -164,7 +165,8 @@ function notAFile(target: string): string {
     }
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
   try {
-    return statSync(path).isFile() ? '' : 'not a regular file';
+    const st = statSync(path);
+    return st.isFile() || (folder && st.isDirectory()) ? '' : 'not a regular file';
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
@@ -274,11 +276,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await herdr(['tab', 'focus', tab]);
             return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
           }
-          // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
+          // a file goes to the opener only when it is a regular file (never a FIFO or a device; a folder only from a folder link)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
-          const refused = notAFile(target);
+          const refused = notAFile(target, effect.folder);
           if (refused) return bad(`could not open ${shown}: ${refused}`);
           // under the tests (HERDR_GRAPH_TEST_RUN) the system opener is never reached: GRAPH_BROWSER must name a stub
           if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);

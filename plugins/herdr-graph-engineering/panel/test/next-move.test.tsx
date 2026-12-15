@@ -331,7 +331,7 @@ test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the qu
   assert.equal(lines.length, 5, 'four items need you: the also: line');
   assert.match(lines[0] as string, /^▌ NEEDS YOU +● Plugins updated · orchestrator/, 'a NEEDS YOU move: its word is NEEDS YOU');
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
-  assert.match(lines[1] as string, /^▌ Reload the plugins/);
+  assert.match(lines[1] as string, /^▌ Reason: Reload the plugins/);
   assert.match(lines[2] as string, /^▌ \[send\] \[dismiss\]/);
   assert.match(lines[3] as string, /^▌ also: next-move-card · plan approval|^▌ also: next-move-card/, 'also: the next NEEDS YOU item');
   assert.match(lines[4] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
@@ -375,6 +375,19 @@ test('narrow: a button that does not fit drops whole; [a answer] stays whole', (
   assert.deepEqual(fitButtons(b, 5).map((x) => x.text), [], 'nothing fits: no button, never [a]');
 });
 
+test('narrow: an armed [confirm?] never drops, also beside the 4 options of a waiting plan', () => {
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('plan', 'needs', {questions: [q(4, {purpose: 'plan-approval', approval_ok: true, options: ['approve', 'decline', 'steer', 'fix']})]}), mk('ask', 'needs', {questions: [q(5)]})]};
+  const [plan, ask] = moves(snap, '') as [Move, Move];
+  for (const width of [60, 42, 24, 16]) {
+    for (const m of [plan, ask]) {
+      const line = cardLines({moves: [m], index: 0, buttons: moveButtons(m, {...NO_MARKS, armed: 'dismiss'}), now: SNAP.now, filter: '', working: 0}, width, 4)[2] ?? [];
+      const shown = line.map((x) => x.text).join('').slice(0, width);
+      assert.ok(shown.includes('[confirm?]'), `${m.name} at ${width}: ${shown}`);
+    }
+  }
+  assert.deepEqual(fitButtons(moveButtons(plan, {...NO_MARKS, armed: 'dismiss'}), 40).map((x) => x.text), ['[confirm?]', '[approve]', '[decline]', '[steer]', '[fix]'], 'no option drops');
+});
+
 /** The segment of a card line whose text is `t` (or starts with it). */
 const segOf = (line: readonly CardSeg[] | undefined, t: string): CardSeg => (line ?? []).find((x) => x.text === t || x.text.startsWith(t)) ?? {text: `(no ${t})`, tone: 'dim'};
 
@@ -395,7 +408,7 @@ test('colours: the card takes the colours of the move\'s section, never blue', (
   // tier 2 failed: red; line 2 in the plain text colour; the bold first button in the move colour, the others grey
   const failed = ctxFor(onLane('cache-bundle')).card.lines;
   assert.deepEqual([segOf(failed[0], '▌').color, segOf(failed[0], 'NEXT').color], ['red', 'red']);
-  assert.deepEqual([segOf(failed[1], 'tests').tone, segOf(failed[1], 'tests').color], ['text', 'fg']);
+  assert.deepEqual([segOf(failed[1], "The tests").tone, segOf(failed[1], "The tests").color], ['text', 'fg']);
   assert.deepEqual([segOf(failed[2], '[f focus]').tone, segOf(failed[2], '[f focus]').color], ['move', 'red']);
   assert.equal(segOf(failed[2], '[show]').tone, 'grey');
   // tier 3 landable: green; tier 4 merged: purple; done: green
