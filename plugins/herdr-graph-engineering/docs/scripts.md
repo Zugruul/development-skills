@@ -75,7 +75,7 @@ The tests are hermetic. They use throwaway repositories and a stub `herdr`. They
 - The first line of a run names its job count.
 - Each section has a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s). A section that passes the limit ends in one FAIL line.
 - To run only some sections, name them: `run-tests.sh gate e2e-code`.
-- Each section prints a `SECTION <name> <seconds>s` line. The run ends with the 10 slowest sections.
+- Each section prints a `SECTION <name> <seconds>s <ok|N FAIL>` line. `, N SKIP` at its end counts its `SKIP` lines: each one names checks that did not run, and why. The run ends with the 10 slowest sections.
 
 The `section-e2e-*.sh` sections drive every lane type from `lane.sh new` to closed. They use the real `engine.sh tick`, with stub herdr, gh and agents. Their helpers are in `tests/_e2e.sh`. A check marked `KNOWN` is a real engine bug that stays visible. It is not counted. It fails when the bug is fixed.
 
