@@ -106,7 +106,7 @@ export type MoveRef =
   | {readonly kind: 'lane'; readonly key: string};
 
 /** What the move is: it decides the card's buttons (the plan's table 1.3). */
-export type MoveKind = 'approval' | 'question' | 'live' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
+export type MoveKind = 'approval' | 'question' | 'live' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'alert' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
 
 export interface Move {
   readonly ref: MoveRef;
@@ -130,7 +130,7 @@ export function moveKey(ref: MoveRef): string {
 }
 
 const LABEL: Readonly<Record<MoveKind, string>> = {
-  approval: 'plan approval', question: 'question', live: 'live ask', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator',
+  approval: 'plan approval', question: 'question', live: 'live ask', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator', alert: 'panel alert',
   'needs-lane': 'needs you', failed: 'failed', landable: 'landable', merged: 'merged', done: 'done',
 };
 
@@ -141,7 +141,7 @@ function requestMove(l: Lane, r: OpenRequest): Move {
 }
 
 function needMove(n: OrchestratorNeed): Move {
-  const kind: MoveKind = n.group ? 'need-group' : n.prompts.length ? 'need-prompt' : 'need';
+  const kind: MoveKind = n.alert ? 'alert' : n.group ? 'need-group' : n.prompts.length ? 'need-prompt' : 'need';
   const title = shortTitle(n.title, n.text);
   return {ref: {kind: 'need', session: n.session, id: n.id}, kind, tier: 1, lane: null, need: n, name: `● ${title}`, label: LABEL[kind], since: n.at ?? null,
     text: n.text.split('\n')[0] ?? ''};
@@ -168,7 +168,7 @@ let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = nu
 
 /**
  * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
- * open request of each NEEDS YOU lane, lanes in list order; tier 2 failed lanes; tier 3 landable; tier 4
+ * open request of each NEEDS YOU lane, lanes in list order, then the panel alerts; tier 2 failed lanes; tier 3 landable; tier 4
  * merged and done, but those the engine finishes by itself (view.json finish). Built from the snapshot, never from the drawn rows. The same snapshot and filter give
  * the same array.
  */
@@ -176,13 +176,15 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   if (memo && memo.snap === snap && memo.filter === filter) return memo.out;
   const lanes = SECTION_ORDER.flatMap((s) => snap.lanes.filter((l) => l.section === s && laneMatches(l, filter)));
   const out: Move[] = [];
-  if (!filter) for (const n of snap.needs) out.push(needMove(n));
+  if (!filter) for (const n of snap.needs) if (!n.alert) out.push(needMove(n));
   for (const l of lanes) {
     if (l.section !== 'needs') continue;
     const reqs = openRequests(l);
     if (reqs.length) for (const r of reqs) out.push(requestMove(l, r));
     else out.push(laneMove(l, 'needs-lane', 1));
   }
+  // a panel alert is information: after everything that waits for an answer
+  if (!filter) for (const n of snap.needs) if (n.alert) out.push(needMove(n));
   for (const l of lanes) if (isFailed(l)) out.push(laneMove(l, 'failed', 2));
   for (const l of lanes) if (l.section === 'landable' && !isFailed(l)) out.push(laneMove(l, 'landable', 3));
   for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) out.push(laneMove(l, l.section, 4));
@@ -208,7 +210,7 @@ export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
   }
   if (m.ref.kind === 'need' && m.need) {
     const n = m.need;
-    return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id},
+    return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
       ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}),
       ...(n.group ? {fold: {key: `G${n.session}:${n.id}`, folded: true}} : {})};
   }
@@ -392,6 +394,8 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
     case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
+    // a panel alert is information: only [dismiss]
+    case 'alert': return [dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
     case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
     case 'landable': return [...openPr(true), show];

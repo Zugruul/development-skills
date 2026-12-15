@@ -186,6 +186,8 @@ export function reasonOf(m: Move): Reason {
   const lane = m.lane;
   if (m.need) {
     const n = m.need;
+    // a panel alert says it all itself (source/live-source.ts): what failed, the effect, the next step
+    if (m.kind === 'alert') return {text: sentences(ownWords(n.text), 3).map(ended).join(' '), refs: [], label: 'open file'};
     const act = m.kind === 'need-group' ? `${n.prompts.length} item${n.prompts.length === 1 ? ' waits' : 's wait'} for you.` : m.kind === 'need-prompt' ? 'A prompt is ready for you to send.' : 'You can start it or dismiss it.';
     return {text: [...sentences(ownWords(n.text) || ownWords(n.title ?? ''), 2).map(ended), act].join(' '), refs: refsOf(n.repo ?? '', n.text), label: 'open file'};
   }

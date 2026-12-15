@@ -49,6 +49,8 @@ interface FileState {
   stamp: string;
   lanes: readonly Lane[];
   problem: string;
+  /** The view.json of a view_version this panel does not know, else null. */
+  newer: {readonly version: number; readonly path: string} | null;
   mtimeMs: number;
   watcher: FSWatcher | null;
   /** The full records of the open summaries, by lane key, with the summary they were read for. */
@@ -254,11 +256,8 @@ export class FileSource implements ViewSource {
       try {
         const parsed = parseView(read.text);
         st.lanes = parsed.lanes;
-        const notes = [
-          parsed.newer !== null ? `view.json version ${parsed.newer} is newer than this panel: update the plugin (${path})` : '',
-          parsed.skipped ? `${parsed.skipped} view entries skipped: ${path}` : '',
-        ];
-        st.problem = notes.filter(Boolean).join('; ');
+        st.newer = parsed.newer !== null ? {version: parsed.newer, path} : null;
+        st.problem = parsed.skipped ? `${parsed.skipped} view entries skipped: ${path}` : '';
       } catch (err) {
         st.problem = `bad view (last good view kept): ${path}: ${err instanceof Error ? err.message : String(err)}`;
       }
@@ -274,12 +273,18 @@ export class FileSource implements ViewSource {
       needs: [],
       writtenAt: new Date(newest || Date.now()).toISOString(),
       now: new Date().toISOString(),
-      problems: states.map((s) => s.problem).filter(Boolean),
+      problems: states.flatMap((s) => [s.newer ? `${newerLine(s.newer.version)} (${s.newer.path})` : '', s.problem]).filter(Boolean),
+      ...((v) => (v > 0 ? {viewNewer: v} : {}))(Math.max(0, ...states.map((s) => s.newer?.version ?? 0))),
       ...mergeRepos(states.map((s) => s.repos)),
       ...((st) => (st ? {standup: st} : {}))(mergeStandupSummaries(states.map((s) => s.standup && s.standup.roots[0] === '' && s.lanes.length ? withRoot(s.standup, rootOf(s.lanes, '')) : s.standup))),
       ...((e) => (e ? {standupError: e} : {}))(states.map((s) => s.standupError).find(Boolean)),
     };
   }
+}
+
+/** The alert line of a view.json newer than this panel, without its path. */
+export function newerLine(version: number): string {
+  return `view.json version ${version} is newer than this panel: update the plugin`;
 }
 
 /** The repository facts of every folder: each orchestrator and each repository once (the first folder's copy); none when no folder has the file. */
@@ -296,7 +301,7 @@ function mergeRepos(all: readonly (RepoFacts | null)[]): {repos?: RepoFacts} {
 }
 
 function newState(): FileState {
-  return {stamp: '', lanes: [], problem: '', mtimeMs: 0, watcher: null, full: new Map(), repos: null, standupStamp: '', standup: null, standupErrorStamp: '', standupError: ''};
+  return {stamp: '', lanes: [], problem: '', newer: null, mtimeMs: 0, watcher: null, full: new Map(), repos: null, standupStamp: '', standup: null, standupErrorStamp: '', standupError: ''};
 }
 
 /** The file to read in a lane folder: view-panel.json when it is there and current, else view.json; its stamp. */
