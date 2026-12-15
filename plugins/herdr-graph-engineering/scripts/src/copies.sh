@@ -57,6 +57,8 @@ loop_newest() {
     while IFS= read -r c; do
         [ -n "$c" ] || continue
         if [ ! -f "$c/engine.sh" ]; then gone=1; continue; fi
+        # a copy in a linked worktree whose siblings are in it too: none of them counts, so ask no version
+        ! { copy_linked "$c" && copy_linked "${c%/*/*}"; } || continue
         n="$(HERE="$c" newest_scripts 2>/dev/null)"
         for c in "$c" "$n"; do
             case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac

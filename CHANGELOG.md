@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.132.3 — 2026-12-15
+
+- fix(herdr-graph-engineering): a tick from a linked worktree starts no more jq than one from a plain checkout (#970) (`99e5afcd`)
+
 ### v0.132.2 — 2026-12-15
 
 - fix(herdr-graph-engineering): shellcheck passes again, so CI on main is green (#969) (`68940398`)
