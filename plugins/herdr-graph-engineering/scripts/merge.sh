@@ -74,6 +74,11 @@
 # never started over billing (the check run's annotations say it) counts as skipped, not failed;
 # the MERGE READY and MERGED lines and the merge record name it. The merge is recorded for the
 # user like any AFK decision (decide.sh), whether or not AFK is on.
+# A merge call that fails: a network error, DNS, a timeout, a rate limit or a 5xx (gh_unreachable) is a
+# wait, "GitHub could not be reached: ...", and the next sweep tries again (after a rate limit, past
+# the backoff of src/gh.sh). Only GitHub's own refusal, or an error nobody knows (its text as
+# printed), asks the user; that question does not stop a new attempt HERDR_GRAPH_MERGE_RETRY
+# seconds later (600), and it leaves when the merge gets past it or when its cause was the network.
 # Exit codes: 0 ok, 1 error (gh refused), 2 usage, 6 not mergeable.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -248,6 +253,9 @@ branch=""
 merged_url="" start="[]"
 # for the sweep's queue: whether this lane's round can still land, else why not
 hold=false skip=""
+# when a merge call last failed with a question (epoch), kept over the verdicts
+tried="$(jq -r '.tried // 0 | numbers' "$cache" 2>/dev/null)"
+tried="${tried:-0}"
 
 verdict() { # ready true|false, reason, next action: kept for status.sh
     local h=""
@@ -255,8 +263,8 @@ verdict() { # ready true|false, reason, next action: kept for status.sh
     mkdir -p "${cache%/*}" 2>/dev/null &&
         jq -cn --argjson ok "$1" --arg r "$2" --arg n "$3" --arg h "$h" --arg at "$(now)" \
             --arg m "$merged_url" --argjson s "$start" \
-            --argjson ho "$hold" --arg sk "$skip" \
-        '{ready: $ok, reason: $r, next: $n, head: $h, at: $at, merged: $m, start: $s, hold: $ho, skip: $sk}' >"$cache.$$" && mv "$cache.$$" "$cache"
+            --argjson ho "$hold" --arg sk "$skip" --argjson t "$tried" \
+        '{ready: $ok, reason: $r, next: $n, head: $h, at: $at, merged: $m, start: $s, hold: $ho, skip: $sk, tried: $t}' >"$cache.$$" && mv "$cache.$$" "$cache"
 }
 # a round can still land only on a head that includes the base as it is now
 can_land() {
@@ -325,6 +333,45 @@ bump_checkout() {
     bwt="$tmp_wt"
 }
 
+# away: after a gh_read that failed: GitHub could not be reached, so the lane waits; else returns 1
+away() {
+    [ "$GH_RC" -ne 0 ] || return 1
+    gh_unreachable "$GH_RC" "$GH_ERR" || return 1
+    no "GitHub could not be reached: $GH_ERR" "sweep again later" land
+}
+# merge_pr: the merge call; 0: the pull request is merged. 1: it is not; $failed says why, $todo what
+# comes next and $question what to ask. Only an error GitHub gave as a refusal is called one; a
+# network error is a wait (no). Any error but a refusal may have hidden a merge: read it first.
+failed="" question=""
+merge_pr() {
+    local out rc said
+    out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)" && return 0
+    rc=$?
+    said="$(grep -m1 '[^[:space:]]' <<<"$out")"
+    said="${said:-gh exited $rc}"
+    if gh_refusal "$out"; then
+        failed="GitHub refused: $said" todo="the user changes the repository rule or lets the check run"
+        question="GitHub refused to merge $url: $said. Change the repository rule, or let the check run?"
+        return 1
+    fi
+    case "$(gh_pr_settled "$repo" "$url")" in
+        MERGED) return 0 ;;
+        CLOSED) no "the pull request is CLOSED" "tell the user" ;;
+    esac
+    ! gh_unreachable "$rc" "$out" || no "GitHub could not be reached: $said" "sweep again later" land
+    failed="the merge failed: $said" todo="tell the user"
+    question="The merge of $url failed: $said. Try the merge again?"
+    return 1
+}
+# merge_questions: the open questions a failed merge asked, "id<TAB>text" (an older release's too)
+merge_questions() {
+    jq -r '(.questions // [])[] | select(.answer == null and ((.text // "") | test("^(GitHub refused to merge [^ ]+|The merge of [^ ]+ failed): ")))
+        | "\(.id)\t\(.text | gsub("[\t\n]"; " "))"' <<<"$l"
+}
+drop_question() { # id, why
+    bash "$HERE/lane.sh" withdraw --repo "$repo" --lane "$lane" --id "$1" --reason "$2" >/dev/null 2>&1 || true
+}
+
 [ "$cmd" != run ] || gh_installed || no "gh is not installed" "tell the user"
 l="$(read_json "$file")" || die "could not read $file"
 branch="$(jq -r '.branch // ""' <<<"$l")"
@@ -360,7 +407,7 @@ if [ -n "$bypass" ]; then
     lane_checkout
     [ -n "$wt" ] || [ -n "$wt_broken" ] || no "branch $branch has no checkout: the version bump needs one" "tell the user"
     [ -z "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || no "the checkout has uncommitted changes ($wt)" "commit them or restore them, then push"
-    gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "try again later"
+    gh_read "$repo" pr view "$url" --json "$PR_JSON" || away || no "gh could not read $url: $GH_ERR" "try again later"
     pj="$GH_OUT"
     case "$(jq -r '.state // ""' <<<"$pj")" in
         OPEN) ;;
@@ -406,17 +453,17 @@ if [ -n "$bypass" ]; then
         tries=$((tries - 1))
         [ "$tries" -gt 0 ] || no "GitHub does not have the head ${head:0:7} yet" "run this again in a minute"
         sleep 3
-        gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "try again later"
+        gh_read "$repo" pr view "$url" --json "$PR_JSON" || away || no "gh could not read $url: $GH_ERR" "try again later"
         pj="$GH_OUT"
     done
     [ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || no "the pull request has a conflict" "merge $base into the branch, resolve, push"
     if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
-        gh_read "$repo" pr ready "$url" || die "MERGE FAILED $lane: gh pr ready $url failed: $GH_ERR; tell the user"
+        gh_read "$repo" pr ready "$url" || away || die "MERGE FAILED $lane: gh pr ready $url failed: $GH_ERR; tell the user"
     fi
     # GitHub's own rules still hold: never --admin, --auto or --delete-branch
-    if ! out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
-        verdict false "GitHub refused: $(head -1 <<<"$out")" "tell the user"
-        die "MERGE FAILED $lane: GitHub refused: $(head -1 <<<"$out"); next: tell the user (nothing else was tried; never --admin)" 6
+    if ! merge_pr; then
+        verdict false "$failed" "tell the user"
+        die "MERGE FAILED $lane: $failed; next: tell the user (nothing else was tried; never --admin)" 6
     fi
     merged_url="$url" hold=false
     gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" --arg h "$head" '{state: "MERGED", mergedAt: $now, headRefOid: $h, isDraft: false}')"
@@ -442,7 +489,22 @@ case "$state" in "on "*) ;; *) no "auto-merge is off for this lane ($state): the
 case "$branch" in look/pr-*) no "a review lane never merges" "nothing to merge" ;; esac
 [ "$(jq -r '.pattern' <<<"$l")" != review ] || no "a review lane never merges" "nothing to merge"
 [ "$(jq -r '.state' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
-jq -e '(.question // "") == ""' >/dev/null <<<"$l" || no "the lane has an open question" "ask the user"
+# an open question holds the merge, but not one that a failed merge opened: with a network cause it
+# is withdrawn, any other is tried again every HERDR_GRAPH_MERGE_RETRY seconds (600)
+if ! jq -e '(.question // "") == ""' >/dev/null <<<"$l"; then
+    passed_qs="[]"
+    while IFS=$'\t' read -r id q; do
+        [ -n "$id" ] || continue
+        q="${q#*: }"
+        if gh_unreachable 0 "${q%. Change the repository rule*}"; then
+            [ "$cmd" != run ] || drop_question "$id" "its cause was a network error: the merge is tried again"
+        elif [ $(($(date +%s) - tried)) -lt "${HERDR_GRAPH_MERGE_RETRY:-600}" ]; then continue
+        fi
+        passed_qs="$(jq -c --argjson i "$id" '. + [$i]' <<<"$passed_qs")"
+    done <<<"$(merge_questions)"
+    jq -e --argjson p "$passed_qs" 'has("questions") and all(.questions[]; .answer != null or ((.kind // "") | IN("close", "advice")) or (.id | IN($p[])))' >/dev/null <<<"$l" ||
+        no "the lane has an open question" "ask the user"
+fi
 pattern="$(jq -r '.pattern' <<<"$l")"
 if [ -z "$method" ]; then
     method=squash
@@ -639,6 +701,7 @@ atomic_checks() {
         if [ -z "$answer" ] && gh_read "$repo" api "repos/$slug" --jq .allow_rebase_merge; then
             answer="$GH_OUT"
             case "$answer" in true | false) gh_cache_update "$repo" --argjson a "$answer" '.settings.rebaseMergeAllowed = $a' ;; esac
+        elif [ -z "$answer" ]; then away || true
         fi
         case "$answer" in
             true) ;;
@@ -654,7 +717,7 @@ atomic_checks() {
                 answer="$GH_OUT"
                 case "$answer" in true | false) gh_cache_patch "$repo" "$url" "$(jq -cn --argjson r "$answer" --arg h "$head" '{rebaseable: $r, rebaseableHead: $h}')" ;; esac
             else
-                answer="error"
+                away || answer="error"
             fi
         fi
         case "$answer" in
@@ -688,7 +751,7 @@ if [ "$cmd" = run ]; then
     # at most HERDR_GRAPH_MERGE_TRIES reads (10), HERDR_GRAPH_MERGE_POLL seconds apart (3)
     tries="${HERDR_GRAPH_MERGE_TRIES:-10}"
     while :; do
-        gh_read "$repo" pr view "$url" --json "$PR_JSON" || no "gh could not read $url: $GH_ERR" "sweep again later" land
+        gh_read "$repo" pr view "$url" --json "$PR_JSON" || away || no "gh could not read $url: $GH_ERR" "sweep again later" land
         jq -e 'objects' >/dev/null 2>&1 <<<"$GH_OUT" || no "gh gave no pull request for $url: $GH_ERR" "sweep again later" land
         pj="$GH_OUT"
         [ "$(jq -r .state <<<"$pj")" = OPEN ] || break
@@ -713,16 +776,21 @@ if [ "$cmd" = check ]; then
     exit 0
 fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
-    gh_read "$repo" pr ready "$url" || die "MERGE FAILED $lane: gh pr ready $url failed: $GH_ERR; tell the user"
+    gh_read "$repo" pr ready "$url" || away || die "MERGE FAILED $lane: gh pr ready $url failed: $GH_ERR; tell the user"
     gh_cache_patch "$repo" "$url" '{"isDraft": false}'
 fi
-if ! out="$(cd "$repo" && gh_call pr merge "$url" "--$method" --match-head-commit "$head" 2>&1)"; then
+if ! merge_pr; then
     # GitHub's own rules (a required check, a ruleset) are never bypassed: no --admin, a question
-    hold=false skip="GitHub refused the merge"
-    verdict false "GitHub refused: $(head -1 <<<"$out")" "the user changes the repository rule or lets the check run"
-    bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human \
-        --text "GitHub refused to merge $url: $(head -1 <<<"$out"). Change the repository rule, or let the check run?" >/dev/null 2>&1 || true
-    die "MERGE FAILED $lane: GitHub refused: $(head -1 <<<"$out"); next: the user changes the repository rule or lets the check run (nothing else was tried; never --admin)" 6
+    hold=false skip="$failed" tried="$(date +%s)"
+    verdict false "$failed" "$todo"
+    # asked once: the same question stays open, one with another text takes the place of an old one
+    if ! merge_questions | cut -f2- | grep -qxF -- "$question"; then
+        while IFS=$'\t' read -r id _; do
+            [ -z "$id" ] || drop_question "$id" "a later merge attempt failed in another way"
+        done <<<"$(merge_questions)"
+        bash "$HERE/lane.sh" ask --repo "$repo" --lane "$lane" --kind human --text "$question" >/dev/null 2>&1 || true
+    fi
+    die "MERGE FAILED $lane: $failed; next: $todo (nothing else was tried; never --admin)" 6
 fi
 merged_url="$url" hold=false
 # the cache says MERGED at once: no sweep before the next fetch tries this one again
