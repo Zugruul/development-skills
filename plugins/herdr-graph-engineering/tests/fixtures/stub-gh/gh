@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hermetic stand-in for gh. Every call is appended to $GH_STUB_DIR/gh.log; a file
-# $GH_STUB_DIR/gh-fail makes every call fail.
+# $GH_STUB_DIR/gh-fail makes every call fail (its content on stderr).
 #   pr list --head B   answers from $GH_STUB_DIR/head-<B, / as _>.json (else [])
 #   pr ready|merge REF change that entry of gh.json
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
@@ -33,7 +33,7 @@ if [ -f "$d/gh-hint" ] && [ -z "${GH_STUB_HINTED:-}" ]; then
     exit "$rc"
 fi
 printf '%s\n' "$*" >>"$d/gh.log"
-[ -f "$d/gh-fail" ] && exit 1
+[ -f "$d/gh-fail" ] && { cat "$d/gh-fail" >&2; exit 1; }
 if [ "${1:-} ${2:-}" = "api -i" ]; then
     shift 2
     inm="" q="" path=""
@@ -180,10 +180,12 @@ case "${1:-} ${2:-}" in
     [ -f "$f" ] || { echo "no pull requests found for ${3:-}" >&2; exit 1; }
     cat "$f" ;;
 "pr ready" | "pr merge")
-    # changes gh.json: ready clears isDraft; merge sets MERGED ($GH_STUB_DIR/merge-fail refuses)
-    [ "$2" != merge ] || [ ! -f "$d/merge-fail" ] || { echo "merge refused" >&2; exit 1; }
+    # changes gh.json: ready clears isDraft; merge sets MERGED ($GH_STUB_DIR/merge-fail and ready-fail
+    # fail it with their content on stderr; merge-lost: it merges, then fails with its content)
+    [ ! -f "$d/$2-fail" ] || { cat "$d/$2-fail" >&2; exit 1; }
     change='.isDraft = false'
     [ "$2" = ready ] || change='.state = "MERGED"'
-    jq -c --arg r "$3" "if has(\$r) then .[\$r] |= ($change) else . end" "$d/gh.json" >"$d/gh.json.tmp" && mv "$d/gh.json.tmp" "$d/gh.json" ;;
+    jq -c --arg r "$3" "if has(\$r) then .[\$r] |= ($change) else . end" "$d/gh.json" >"$d/gh.json.tmp" && mv "$d/gh.json.tmp" "$d/gh.json"
+    [ "$2" != merge ] || [ ! -f "$d/merge-lost" ] || { cat "$d/merge-lost" >&2; exit 1; } ;;
 *) exit 1 ;;
 esac
