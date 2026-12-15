@@ -91,6 +91,8 @@ export type Intent =
   | {readonly type: 'rounds'}
   /** m: the overview strip above the list on or off. */
   | {readonly type: 'strip'}
+  /** i: the [dismiss] of the next move card (the first press arms it, the second dismisses). */
+  | {readonly type: 'cardDismiss'}
   /** M: the stats popup (today's numbers, each with its source and coverage). */
   | {readonly type: 'stats'}
   /** The observability tab: show this sub-tab (a click on its name in the row under the tab bar). */

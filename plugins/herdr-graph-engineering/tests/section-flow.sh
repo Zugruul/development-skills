@@ -202,6 +202,15 @@ check_eq "a failure past the first 100: the next step is ci, failed" '"ci" true'
 check_eq "no rollup and 100 of 120 read: ci_state null, the next step is ci, unknown" 'null "ci" true' \
     "$(wview ci12 '.flow.post.ci_state, .next_step.station, (.next_step.waits_for | test("CI state unknown"))' | tr '\n' ' ' | sed 's/ $//')"
 
+echo "== flow: ignored checks: the next step is what the lane really waits for =="
+check_eq "a failed check counts by default" 'false' "$(wview ci10 .ci_ignored)"
+wn session ignore-ci on --repo "$W_REPO" --lane ci10 >/dev/null
+wtick
+check_eq "the view gives the stuck limit" '7200' "$(wview ci10 .stuck_after)"
+check_eq "ignore-ci on: the view says so" 'true' "$(wview ci10 .ci_ignored)"
+check_eq "ignore-ci on: the next step is past ci" 'false' "$(wview ci10 '.next_step.station == "ci"')"
+check_eq "another lane's failed check still counts" 'false "ci"' "$(wview ci11 '.ci_ignored, .next_step.station' | tr '\n' ' ' | sed 's/ $//')"
+
 echo "== flow: an unknown check total is never a complete list; missing review facts are unknown =="
 # 100 checks read, all pass, no rollup state and no total (an incomplete cache): unknown, never a pass
 jq '.number = 13 | .url = "https://github.com/o/f/pull/13" | .headRefName = "feat/ci13" | del(.checkState) | .contextsTotal = null' "$W_TMP/gh/pr-11.json" >"$W_TMP/gh/pr-13.json"

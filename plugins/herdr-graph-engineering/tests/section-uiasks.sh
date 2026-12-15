@@ -95,4 +95,17 @@ check_eq "a new round of the card shows again" "1796000500" "$(ua collect | jq -
 XDG_STATE_HOME="$UA_TMP/state" bash "$PLUGIN/scripts/ui-asks.sh" dismiss --repo "$UA_TMP/alpha" --lane lane-alpha --id x --created soon >/dev/null 2>&1
 check_rc "dismiss refuses a created that is no number" 2 $?
 
+# the [dismiss] of a lane's own card: the view gives its id back on that lane only, and nothing else changes
+uac() { ( export XDG_STATE_HOME="$UA_TMP/state"
+    # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/src/common.sh" 2>/dev/null
+    # shellcheck source=/dev/null
+    . "$PLUGIN/scripts/src/uiasks.sh"
+    jq -c --slurpfile cf <(card_dismissed_json) "$CARDS_DISMISSED_JQ" <<<"$UA_VIEW" ); }
+out="$(XDG_STATE_HOME="$UA_TMP/state" bash "$PLUGIN/scripts/ui-asks.sh" dismiss-card --repo "$UA_TMP/beta" --lane lane-beta --card "failed #963@abc:build,lint")"
+check "dismiss-card says so" "DISMISSED lane-beta card" "$out"
+check_eq "the view gives the dismissed card back on its lane only" '["failed #963@abc:build,lint"]' "$(uac | jq -c '[.[] | select(.dismissed_cards) | .dismissed_cards[]]')"
+check_eq "the lane itself does not change" "$(jq -c . <<<"$UA_VIEW")" "$(uac | jq -c 'map(del(.dismissed_cards))')"
+check_rc "dismiss-card needs --card" 2 "$(XDG_STATE_HOME="$UA_TMP/state" bash "$PLUGIN/scripts/ui-asks.sh" dismiss-card --repo "$UA_TMP/beta" --lane lane-beta >/dev/null 2>&1; echo $?)"
+
 rm -rf "${UA_TMP:?}"

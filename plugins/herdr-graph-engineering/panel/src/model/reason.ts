@@ -5,8 +5,8 @@
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
 import {cleanText} from './clean.js';
-import {failingTag} from './derive.js';
-import {prFailing, type Move} from './next-move.js';
+import {laneNext, nobody} from './lane-next.js';
+import type {Move} from './next-move.js';
 import {reportFiles} from './targets.js';
 import type {Lane} from './types.js';
 import {platform} from '../platform/index.js';
@@ -29,7 +29,8 @@ export interface ReasonLink {
 // never a part of a URL, a slash command (/reload-plugins) or "and/or"
 const PATH = /(?<![\w:/.~\\-])(?:(?:~|\.{1,2})?\/(?:[^\s/"'`()<>,;]+\/)+[^\s/"'`()<>,;]*|[A-Za-z]:[\\/][^\s"'`()<>,;]+|(?:[\w.@-]+\/)+[\w.@-]+\.[A-Za-z]\w{0,4}\b)/g;
 const END = /[.:!?]+$/;
-const ACT_ORCH = 'The orchestrator must act. You do not need to do anything.';
+/** The end of a Reason while the card's button shows [waiting]. */
+const HAS_IT = 'The orchestrator has it.';
 
 const baseName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 
@@ -70,6 +71,7 @@ interface Cause {
   /** The most important cause has the lowest rank. */
   readonly rank: number;
   readonly says: string;
+  /** What the user must do; '' when the orchestrator acts. */
   readonly act: string;
   readonly refs?: readonly string[];
 }
@@ -97,19 +99,19 @@ function manualSays(what: string): string {
 function causeOf(lane: Lane, line: string): Cause | null {
   let m: RegExpExecArray | null;
   if ((m = /^(\S+) finished: (\w+) (.*) \([^()]*\); check and record$/.exec(line))) {
-    return {rank: 1, says: unrecorded(m[1] ?? '', m[2] ?? ''), act: 'The orchestrator must check it.', refs: [...refsOf(lane.root, '', m[3]), ...reportsOf(lane, m[1] ?? '')]};
+    return {rank: 1, says: unrecorded(m[1] ?? '', m[2] ?? ''), act: '', refs: [...refsOf(lane.root, '', m[3]), ...reportsOf(lane, m[1] ?? '')]};
   }
   if ((m = /^(\S+): .* is blocked, waiting for (approval|an answer)/.exec(line))) {
     return {rank: 0, says: `The ${m[1]} step waits for ${m[2] === 'approval' ? 'an approval' : 'an answer'} on its agent's screen.`, act: 'You must open the agent and answer it.'};
   }
-  if ((m = /^(\S+): .* failed: (.*)$/.exec(line))) return {rank: 2, says: `The agent of the ${m[1]} step failed.`, act: 'The orchestrator must check it.', refs: refsOf(lane.root, m[2] ?? '')};
-  if ((m = /^(\S+): agent .* is gone$/.exec(line))) return {rank: 2, says: `The ${m[1]} step has no running agent.`, act: 'The orchestrator must check it.'};
-  if ((m = /^(\S+): .* stopped without a RESULT line$/.exec(line))) return {rank: 2, says: `The agent of the ${m[1]} step stopped and gave no result.`, act: 'The orchestrator must check it.'};
-  if ((m = /^(\S+) finished EXIT=(\d+) but was never recorded/.exec(line))) return {rank: 1, says: unrecorded(m[1] ?? '', m[2] === '0' ? 'pass' : 'fail'), act: 'The orchestrator must check it.'};
-  if ((m = /^(\S+): gate process .* is gone/.exec(line))) return {rank: 2, says: `The ${m[1]} check stopped and gave no result.`, act: 'The orchestrator must check it.'};
-  if ((m = /^(\S+): no gate output for (.*?)(?: \(last: .*)?$/.exec(line))) return {rank: 3, says: `The ${m[1]} check gave no output for ${m[2]}.`, act: 'The orchestrator must check it.'};
+  if ((m = /^(\S+): .* failed: (.*)$/.exec(line))) return {rank: 2, says: `The agent of the ${m[1]} step failed.`, act: '', refs: refsOf(lane.root, m[2] ?? '')};
+  if ((m = /^(\S+): agent .* is gone$/.exec(line))) return {rank: 2, says: `The ${m[1]} step has no running agent.`, act: ''};
+  if ((m = /^(\S+): .* stopped without a RESULT line$/.exec(line))) return {rank: 2, says: `The agent of the ${m[1]} step stopped and gave no result.`, act: ''};
+  if ((m = /^(\S+) finished EXIT=(\d+) but was never recorded/.exec(line))) return {rank: 1, says: unrecorded(m[1] ?? '', m[2] === '0' ? 'pass' : 'fail'), act: ''};
+  if ((m = /^(\S+): gate process .* is gone/.exec(line))) return {rank: 2, says: `The ${m[1]} check stopped and gave no result.`, act: ''};
+  if ((m = /^(\S+): no gate output for (.*?)(?: \(last: .*)?$/.exec(line))) return {rank: 3, says: `The ${m[1]} check gave no output for ${m[2]}.`, act: ''};
   if (line.startsWith('stuck: ')) return stuckCause(lane, line);
-  if (/^PR #\d+ conflicts with /.test(line)) return {rank: 5, says: 'The pull request has merge conflicts.', act: 'The branch needs a merge from its base.'};
+  if (/^PR #\d+ conflicts with /.test(line)) return {rank: 5, says: 'The pull request has merge conflicts.', act: ''};
   if ((m = /^PR #\d+ merged, follow-up: (.*)$/.exec(line))) return {rank: 5, says: `The pull request is merged, but follow-up work is open: ${ended(sentences(ownWords(m[1] ?? ''), 1)[0] ?? '')}`, act: ''};
   return null;
 }
@@ -123,49 +125,37 @@ function stuckCause(lane: Lane, line: string): Cause {
   const failed = /^(\S+) failed\b/.exec(cause)?.[1];
   const last = changes ? `: the ${changes} step asked for changes` : failed ? `: the ${failed} step failed` : '';
   const says = rounds > 0 ? `The work went back ${rounds} time${rounds === 1 ? '' : 's'} and is not finished${last}.` : `The work is not finished${age ? ` after ${age}` : ''}${last}.`;
-  return {rank: 4, says, act: 'The orchestrator must check it.', refs: [...refsOf(lane.root, cause), ...reportsOf(lane, changes ?? failed ?? '')]};
+  return {rank: 4, says, act: '', refs: [...refsOf(lane.root, cause), ...reportsOf(lane, changes ?? failed ?? '')]};
 }
 
-/** A NEEDS YOU lane with no open request: its own question line, else its most important cause and who must act. */
-function laneReasonOf(lane: Lane): Reason {
-  if (lane.question) return {text: ownWords(lane.question), refs: refsOf(lane.root, lane.question), label: 'open file'};
+/** A NEEDS YOU lane with no open request: its own question line, else its most important cause; what to do, and whether the user acts (else the orchestrator). */
+function laneCause(lane: Lane): {readonly says: string; readonly act: string; readonly user: boolean; readonly refs: readonly string[]} {
+  if (lane.question) return {says: ended(ownWords(lane.question)), act: '', user: true, refs: refsOf(lane.root, lane.question)};
   const manual = lane.attention.map((a) => /needs manual intervention: (.*) unhandled after two reminders; (the orchestrator|you) acts?$/.exec(a)).find((x) => x !== null);
   const causes = lane.attention.flatMap((a) => causeOf(lane, a) ?? []).sort((a, b) => a.rank - b.rank);
   const what = (manual?.[1] ?? '').split(', ')[0] ?? '';
   const top: Cause | undefined = causes[0] ?? (manual ? {rank: 9, says: manualSays(what), act: '', refs: reportsOf(lane, what.split(' ')[0] ?? '')} : undefined);
-  if (top) {
-    const act = top.rank === 0 ? top.act : manual ? (manual[2] === 'you' ? 'You must act.' : top.act.startsWith('The orchestrator') ? `${top.act} You do not need to do anything.` : ACT_ORCH) : top.act;
-    return {text: [top.says, act].filter(Boolean).join(' '), refs: top.refs ?? [], label: 'open report'};
-  }
   const blocked = lane.nodes.find((n) => n.status === 'blocked');
-  if (blocked) return {text: `The ${blocked.node} step is blocked. It waits for you.`, refs: reportsOf(lane, blocked.node), label: 'open report'};
-  return {text: 'This lane needs you, but no cause is recorded. Open the lane to see its state.', refs: [], label: 'open report'};
-}
-
-function failedReason(lane: Lane): Reason {
-  const nodes = lane.nodes.filter((n) => n.status === 'failed').map((n) => n.node);
-  if (failingTag(lane, 999)) {
-    const says = nodes.length === 1 ? `The ${nodes[0]} step failed.` : `${nodes.length} steps failed: ${nodes.join(', ')}.`;
-    return {text: `${says} It waits for a retry or your answer.`, refs: nodes.flatMap((n) => reportsOf(lane, n)), label: 'open report'};
+  if (top && top.rank === 0) return {says: top.says, act: top.act, user: true, refs: top.refs ?? []};
+  if (blocked) return {says: `The ${blocked.node} step is blocked.`, act: 'It waits for you.', user: true, refs: reportsOf(lane, blocked.node)};
+  if (top) {
+    const you = manual?.[2] === 'you';
+    return {says: top.says, act: you ? 'You must act.' : nobody('start'), user: you, refs: top.refs ?? []};
   }
-  const pr = lane.prs.find(prFailing);
-  return {text: `${pr ? `Pull request #${pr.number} has failed checks.` : 'The lane failed.'} It waits for a fix or a new run.`, refs: [], label: 'open report'};
+  return {says: 'This lane needs you, but no cause is recorded.', act: 'Open the lane to see its state.', user: true, refs: []};
 }
 
-/** What a landable lane waits for, from the engine's next step (src/state.sh next_step_of). */
-function landableText(lane: Lane): string {
-  const step = lane.next_step;
-  const waits = step?.waits_for || lane.waiting_merge || '';
-  const done = 'The work is finished.';
-  if (waits === 'you: auto-merge is off') return `${done} Auto-merge is off. You must approve the merge.`;
-  if (waits === 'you: mark it ready') return `${done} Its pull request is a draft. You must mark it ready.`;
-  if (waits === 'the engine marks it ready') return `${done} Its pull request is a draft. The engine marks it ready.`;
-  if (waits === 'changes requested') return `${done} A reviewer asked for changes on the pull request.`;
-  if (step?.station === 'ci') return `${done} The CI checks did not all pass: ${ended(ownWords(waits))}`;
-  if (step?.station === 'queue') return `${done} It waits in the merge queue, at ${ended(waits)}`;
-  if (step?.station === 'done') return `${done} The lane ends at its pull request or report.`;
-  return waits ? `${done} It waits for this: ${ended(sentences(ownWords(waits), 1)[0] ?? '')}` : `${done} It is ready to merge.`;
+/** Whether a NEEDS YOU lane with no open request waits for the user; else the orchestrator acts next. */
+export function needsUser(lane: Lane): boolean {
+  return laneCause(lane).user;
 }
+
+/** A stop of the engine (src/afk.sh finish_owner) in plain words; another one is not shown. */
+const STOPS: Readonly<Record<string, string>> = {
+  'agent entries not confirmed': 'The engine stopped, because it cannot confirm that every agent ended.',
+  'findings not forwarded': 'The engine stopped, because the review findings are not sent on yet.',
+  'close stopped': 'The engine stopped, because the last close did not finish.',
+};
 
 /** A merged or done lane: what is left, and why the engine does not finish it (src/afk.sh finish_owner). */
 function finishedReason(lane: Lane): string {
@@ -176,7 +166,7 @@ function finishedReason(lane: Lane): string {
   const why = lane.finish?.by === 'user' ? lane.finish.why : '';
   const stop = /, but (.*)$/.exec(why)?.[1] ?? '';
   const late = /^waits since (\S+):/.exec(stop)?.[1];
-  const because = late ? `The engine did not finish it in ${late}.` : stop ? `The engine stopped: ${ended(stop)}`
+  const because = late ? `The engine did not finish it in ${late}.` : stop ? STOPS[stop] ?? 'The engine stopped.'
     : why === 'paused' ? 'The lane is paused.' : /^auto-(done|close) off$/.test(why) ? `${why.replace('auto', 'Auto').replace(' off', ' is off')}.` : '';
   return [says, because, merged ? 'You can move it to DONE.' : 'You can move it to CLOSED.'].filter(Boolean).join(' ');
 }
@@ -209,8 +199,12 @@ export function reasonOf(m: Move): Reason {
     if (!text || /^[0-9a-f]{7,40}$/.test(text)) return {text: `${step} has a question for you, but its text is not recorded. Open the agent to read it.`, refs: reportsOf(lane, r.node), label: 'open report'};
     return {text: ownWords(text), refs: refsOf(lane.root, text), label: 'open file'};
   }
-  if (m.kind === 'failed') return failedReason(lane);
-  if (m.kind === 'landable') return {text: landableText(lane), refs: [], label: 'open report'};
+  const next = m.kind === 'failed' || m.kind === 'landable' ? laneNext(lane) : null;
+  if (next) {
+    const refs = m.kind === 'failed' ? lane.nodes.filter((n) => n.status === 'failed').flatMap((n) => reportsOf(lane, n.node)) : [];
+    return {text: m.handed ? `${next.says} ${HAS_IT}` : next.text, refs, label: 'open report'};
+  }
   if (m.kind === 'merged' || m.kind === 'done') return {text: finishedReason(lane), refs: [], label: 'open report'};
-  return laneReasonOf(lane);
+  const c = laneCause(lane);
+  return {text: [c.says, m.handed ? HAS_IT : c.act].filter(Boolean).join(' '), refs: c.refs, label: lane.question ? 'open file' : 'open report'};
 }

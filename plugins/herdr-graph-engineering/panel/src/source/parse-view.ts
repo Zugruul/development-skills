@@ -97,7 +97,9 @@ function toOptions(raw: unknown): readonly string[] | undefined {
 /** One open question: the engine's fields, with the approval fields checked (purpose, approval_ok, ref, options). */
 function toAsk(a: Raw): LiveAsk {
   const files = toFiles(a['files']);
-  return {node: str(a['node']), agent: str(a['agent']), text: str(a['text']), ...(files ? {files} : {})};
+  // gen names this one ask: without it a dismiss or a [start] names another ask than the engine's
+  const gen = str(a['gen']);
+  return {node: str(a['node']), agent: str(a['agent']), text: str(a['text']), ...(gen ? {gen} : {}), ...(files ? {files} : {})};
 }
 
 function toQuestion(raw: Raw): Question {
@@ -416,6 +418,10 @@ function toLane(raw: unknown): Lane | null {
       ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),
     ...(raw['slim'] === true ? {slim: true} : {}),
     finished: raw['finished'] === true,
+    ...(raw['ci_ignored'] === true ? {ci_ignored: true} : {}),
+    ...(typeof raw['stuck_after'] === 'number' ? {stuck_after: raw['stuck_after']} : {}),
+    ...(raw['conflict'] === true ? {conflict: true} : {}),
+    ...(Array.isArray(raw['dismissed_cards']) ? {dismissed_cards: raw['dismissed_cards'].filter((c): c is string => typeof c === 'string')} : {}),
     manual: raw['manual'] === true,
     queue: toQueue(raw['queue']),
     start: toStart(raw['start']),

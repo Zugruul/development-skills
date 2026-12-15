@@ -17,6 +17,9 @@ export type Dismiss =
   | {readonly kind: 'ui'; readonly key: string; readonly id: string; readonly created: number}
   // an agent's live ask, from its card: [dismiss] hides this ask only (ui-asks.sh dismiss-live); nothing is sent to the agent
   | {readonly kind: 'live'; readonly key: string; readonly node: string; readonly agent: string; readonly gen: string}
+  // a lane's own card (no request): [dismiss] hides it while it is about the same thing (model/lane-next.ts cardId;
+  // ui-asks.sh dismiss-card); nothing changes in the lane
+  | {readonly kind: 'card'; readonly key: string; readonly id: string}
   | {readonly kind: 'none'; readonly key: string};
 
 /** The CLOSED section's buttons: [remove all] (X), [remove some] (K), [configure] (C). */

@@ -2,7 +2,7 @@
 // 3 sentences; its link (source/reason-links.ts) names only a file or a folder that exists; a narrow or a
 // short card cuts the Reason, never a button, the counter or the also: line.
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -25,7 +25,7 @@ const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const ROOT = '/work/example-app';
 const mk = (name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
   ...base, lane: name, root: ROOT, section, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
-  prs: [], nodes: [], goal: null, state_since: '2026-12-11T09:40:00Z', closed: null, ...extra,
+  prs: [], nodes: [], goal: null, state_since: '2026-11-30T12:00:00Z', closed: null, ...extra,
 });
 const node = (name: string, status: GraphNode['status'], ref = ''): GraphNode => ({...(base.nodes[0] as GraphNode), node: name, status, ref});
 const q = (extra: Partial<Question> = {}): Question => ({id: 7, node: 'plan', kind: 'decision', asked_at: null, title: 'Keep the key', text: 'Keep the idempotency key for 24 h or 7 days?', ...extra});
@@ -47,10 +47,10 @@ const KINDS: readonly (readonly [string, ViewSnapshot, string])[] = [
   ['need', snapOf([], [need()]), 'Reload the plugins. You can start it or dismiss it.'],
   ['need-group', snapOf([], [need({group: true, prompts: ['a', 'b']})]), 'Reload the plugins. 2 items wait for you.'],
   ['needs-lane', snapOf([mk('a', 'needs', {nodes: [node('impl', 'blocked')]})]), 'The impl step is blocked. It waits for you.'],
-  ['failed', snapOf([mk('a', 'working', {nodes: [node('tests', 'failed')]})]), 'The tests step failed. It waits for a retry or your answer.'],
-  ['failed', snapOf([mk('a', 'working', {prs: [pr({checks: 'fail'})]})]), 'Pull request #820 has failed checks. It waits for a fix or a new run.'],
+  ['failed', snapOf([mk('a', 'working', {nodes: [node('tests', 'failed')]})]), 'The tests step failed. Nobody works on it. Press fix to hand it to the orchestrator.'],
+  ['failed', snapOf([mk('a', 'working', {prs: [pr({checks: 'fail'})]})]), 'Pull request #820 has failed checks. Nobody works on it. Press fix to hand it to the orchestrator.'],
   ['landable', snapOf([mk('a', 'landable', {next_step: {station: 'merge', kind: 'post', waits_for: 'you: auto-merge is off'}})]), 'The work is finished. Auto-merge is off. You must approve the merge.'],
-  ['landable', snapOf([mk('a', 'landable', {next_step: null, waiting_merge: ''})]), 'The work is finished. It is ready to merge.'],
+  ['landable', snapOf([mk('a', 'landable', {next_step: null, waiting_merge: ''})]), 'The work is finished, but the next step is not recorded. Nobody works on it. Press fix to hand it to the orchestrator.'],
   ['merged', snapOf([mk('a', 'merged', {finish: {by: 'user', why: 'auto-done off'}})]), 'The pull request is merged, but the lane is not marked done. Auto-done is off. You can move it to DONE.'],
   ['done', snapOf([mk('a', 'done', {finish: {by: 'user', why: 'auto-close on (session), but waits since 3h: the engine did not finish it'}})]), 'The work is done, but the lane is not closed. The engine did not finish it in 3h. You can move it to CLOSED.'],
 ];
@@ -71,13 +71,13 @@ test('every kind of card: the line under the head starts with Reason:, at most 3
 test('the engine lines become plain words, the most important cause first; no cause is made up', () => {
   const says = (...a: string[]): string => reasonOf(one(att(...a))).text;
   const manual = (what: string, who = 'the orchestrator acts'): string => `‼ needs manual intervention: ${what} unhandled after two reminders; ${who}`;
-  assert.equal(says('stuck: 2 rounds, 30h 5m in flight; last cause: none recorded; waits on: no node runs'), 'The work went back 2 times and is not finished. The orchestrator must check it.');
-  assert.equal(says('stuck: 0 rounds, 30h 5m in flight; last cause: none recorded; waits on: no node runs'), 'The work is not finished after 30h 5m. The orchestrator must check it.');
+  assert.equal(says('stuck: 2 rounds, 30h 5m in flight; last cause: none recorded; waits on: no node runs'), 'The work went back 2 times and is not finished. Nobody works on it. Press start to hand it to the orchestrator.');
+  assert.equal(says('stuck: 0 rounds, 30h 5m in flight; last cause: none recorded; waits on: no node runs'), 'The work is not finished after 30h 5m. Nobody works on it. Press start to hand it to the orchestrator.');
   assert.equal(says('stuck: 5 rounds; last cause: tests failed abc1234; do: ask review for one full sweep', 'impl: claude-a-impl is blocked, waiting for approval (Bash(ls /etc/x))'),
     "The impl step waits for an approval on its agent's screen. You must open the agent and answer it.", 'what waits for the user comes first');
-  assert.equal(says('impl: agent claude-a-impl is gone', manual('impl gone')), 'The impl step has no running agent. The orchestrator must check it. You do not need to do anything.');
-  assert.equal(says('tests finished EXIT=1 but was never recorded: gate.sh --collect'), 'The tests step failed, but its result is not recorded yet. The orchestrator must check it.');
-  assert.equal(says(manual('review finished-changes')), 'The review step asked for changes, but its result is not recorded yet. The orchestrator must act. You do not need to do anything.');
+  assert.equal(says('impl: agent claude-a-impl is gone', manual('impl gone')), 'The impl step has no running agent. Nobody works on it. Press start to hand it to the orchestrator.');
+  assert.equal(says('tests finished EXIT=1 but was never recorded: gate.sh --collect'), 'The tests step failed, but its result is not recorded yet. Nobody works on it. Press start to hand it to the orchestrator.');
+  assert.equal(says(manual('review finished-changes')), 'The review step asked for changes, but its result is not recorded yet. Nobody works on it. Press start to hand it to the orchestrator.');
   assert.equal(says(manual('plan awaiting-user', 'you act')), 'The plan step has a question that is not answered. You must act.');
   assert.equal(says(), 'This lane needs you, but no cause is recorded. Open the lane to see its state.');
 });
@@ -118,6 +118,28 @@ test('the link: a file, a folder and a missing path; the URL on Linux and macOS,
     assert.equal(fileUrl('/home/u/a.md', '\\\\wsl.localhost\\Ubuntu\\home\\u\\a.md'), 'file://wsl.localhost/Ubuntu/home/u/a.md');
     assert.equal(fileUrl('/Users/u/a b.md', ''), 'file:///Users/u/a%20b.md');
     assert.equal(fileUrl('C:\\work\\a.md', ''), 'file:///C:/work/a.md');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('the terminal link judges the file itself: a symbolic link to a program or a package, and a package folder, give none', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-reason-link-'));
+  try {
+    const at = (name: string): string => join(dir, name);
+    writeFileSync(at('run.command'), 'x');
+    writeFileSync(at('real.md'), '# x\n');
+    for (const d of ['x.app', 'plain', 'bundle']) mkdirSync(at(d));
+    mkdirSync(join(at('bundle'), 'Contents'));
+    symlinkSync(at('run.command'), at('report.md'));
+    symlinkSync(at('x.app'), at('shots'));
+    symlinkSync(at('real.md'), at('other.md'));
+    const url = (name: string): string | undefined => {
+      const snap = snapOf([mk('a', 'needs', {questions: [q({ref: at(name)})]})]);
+      return resolveReasonLinks(snap, new Map(), () => '').get(at(name))?.url;
+    };
+    for (const name of ['report.md', 'shots', 'bundle']) assert.equal(url(name), '', `${name}: a click opens it, the terminal does not`);
+    for (const name of ['other.md', 'real.md', 'plain']) assert.match(url(name) ?? '', /^file:/, name);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

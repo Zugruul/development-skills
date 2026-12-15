@@ -236,6 +236,10 @@ export interface Check {
   readonly status?: string;
   readonly conclusion?: string | null;
   readonly state?: string;
+  /** Its page on GitHub or of its CI: a CheckRun has detailsUrl, a StatusContext targetUrl. */
+  readonly detailsUrl?: string | null;
+  readonly completedAt?: string | null;
+  readonly targetUrl?: string | null;
 }
 
 export interface PullRequest {
@@ -248,6 +252,8 @@ export interface PullRequest {
   /** The mock's CI roll-up, or the facts cache's list of checks. */
   readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
+  /** The commit its branch is at; missing on a mentioned pull request. */
+  readonly headRefOid?: string;
 }
 
 export interface Question {
@@ -510,6 +516,14 @@ export interface Lane {
   readonly next_step?: {readonly station: string; readonly kind?: 'node' | 'post'; readonly waits_for: string} | null;
   /** The lane file's absolute path, for [open lane history]. */
   readonly lane_file?: string;
+  /** A failed or running GitHub check does not block the lane's merge (view.json ci_ignored: ignore-ci, or the gate policy). */
+  readonly ci_ignored?: boolean;
+  /** After how many seconds with no work a problem of the lane is stuck (view.json stuck_after). */
+  readonly stuck_after?: number;
+  /** The lane's open pull request has a merge conflict with its base (view.json conflict). */
+  readonly conflict?: boolean;
+  /** The cards of this lane the user dismissed, by what they are about (model/lane-next.ts cardId; ui-asks.sh dismiss-card). */
+  readonly dismissed_cards?: readonly string[];
   /** What the merge waits for (merge.sh's last check). */
   readonly waiting_merge?: string;
   /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */

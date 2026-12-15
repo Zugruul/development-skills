@@ -47,6 +47,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'O': return {type: 'itemFiles'};
     case 'r': return {type: 'refresh'};
     case 'x': return {type: 'close'};
+    case 'i': return {type: 'cardDismiss'};
     case 'z': return {type: 'zoom'};
     case 's': return {type: 'start'};
     case 'N': return {type: 'addressAll'};
@@ -156,8 +157,9 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['O', 'open the files a NEEDS YOU item is about: one at once; several in a list (↑↓, Enter opens, Esc closes); a click on its [open] buttons too'],
   ['r', 'refresh now'],
   ['N', '[N address all] (on the NEEDS YOU header, folded or open; left of [collapse] when open): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
-  ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; an INGESTION row: start its proposal or next item now (ingest.sh start)'],
+  ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; a failed or landable lane: the first button of its card, [fix] (its orchestrator repairs it), [approve merge] or [mark ready] (press twice); an INGESTION row: start its proposal or next item now (ingest.sh start)'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed, an ingest lane too (MONITORING, INGESTION or DONE; its button [x move to closed]), after a yes · a note (NOTES): press twice (the first shows a red [confirm deletion?]) to delete it'],
+  ['i', '[dismiss] of the next move card: press twice (the first shows a red [confirm?]). The card of a lane stays away until its problem changes; the lane goes on as before'],
   ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],
   ['X K C', 'CLOSED (bottom right): [remove all], [remove some], [configure]; press twice (the first shows a red [confirm?]): the request goes to a live orchestrator, which asks you how many or the keep limit'],
   ['S', 'stop → done: a MONITORING lane writes its final report, then moves to DONE (open questions stay); an INGESTION lane moves to DONE, its files stay; a click on its [stop] or its [S stop → done] button too'],

@@ -15,14 +15,15 @@ import {closedTargets} from '../model/closed-target.js';
 import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
-import {laneNeedsStart, reportFiles, type Button} from '../model/targets.js';
+import {laneNext} from '../model/lane-next.js';
+import {handTarget, laneNeedsStart, needsTarget, reportFiles, type Button} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {fileButtonList} from '../model/file-refs.js';
-import {currentMove, filesTarget, KIND_NONE, KIND_WORD, kindLine, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
+import {cardDismiss, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -135,6 +136,9 @@ export interface PanelState {
   /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
    * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
   readonly cardMove: string | null;
+  /** The hand-overs of lane cards that reached their orchestrator (their effect's key, model/targets.ts handTarget), with the
+   * time: the button shows [waiting] and sends nothing again, until the problem changes or HANDED_MS pass. In memory only. */
+  readonly handed: ReadonlyMap<string, number>;
 }
 
 export type Effect =
@@ -298,7 +302,19 @@ export const INITIAL: PanelState = {
   cardArmed: null,
   needsOpen: false,
   cardMove: null,
+  handed: new Map(),
 };
+
+/** After this time a hand-over that changed nothing can be sent again: a lost message never leaves a card with no action. */
+export const HANDED_MS = 30 * 60_000;
+
+/** The hand-overs still open: their lane's card is about the same problem, and HANDED_MS did not pass. */
+export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number): PanelState['handed'] {
+  if (!handed.size) return handed;
+  const open = new Set(lanes.flatMap((l) => [handTarget(l), ...(laneNeedsStart(l) ? [needsTarget(laneKey(l))] : [])]));
+  const kept = new Map([...handed].filter(([k, at]) => open.has(k) && now - at < HANDED_MS));
+  return kept.size === handed.size ? handed : kept;
+}
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
 export const ARM_MS = 5000;
@@ -352,7 +368,7 @@ export function effectTarget(e: Effect): string {
     case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
     case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
-    case 'startItem': return e.item.kind === 'lane-needs' ? `start:lane-needs:${laneKey(e.item.lane)}` : `start:${itemKey(e.item)}`;
+    case 'startItem': return e.item.kind === 'lane-needs' ? needsTarget(laneKey(e.item.lane)) : `start:${itemKey(e.item)}`;
     case 'addressAll': return 'address-all';
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
@@ -372,7 +388,7 @@ export function effectTarget(e: Effect): string {
 
 /** The target of a NEEDS YOU title row's [x] (the same key as its dismiss effect). */
 export function dismissTarget(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : d.kind === 'card' ? `card:${d.key}:${d.id}` : `none:${d.key}`;
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
@@ -402,7 +418,8 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
   const message = (effect.type === 'saveStandupFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
-  return {...state, pending, outcomes, popup, addressed, standupShared, message};
+  const handed = effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs') && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
+  return {...state, pending, outcomes, popup, addressed, standupShared, handed, message};
 }
 
 const WHEEL_STEP = 3;
@@ -551,6 +568,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
       title: row.title, text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? session);
   }
   if (lane && laneNeedsStart(lane)) {
+    if (state.handed.has(needsTarget(laneKey(lane)))) return [{...state, message: `${lane.owner} has it already: nothing sent again`}, null];
     // no open request: the lane's own reasons (a blocked node, manual, a note)
     const text = [lane.question, ...lane.attention].filter(Boolean).join('\n');
     return go({kind: 'lane-needs', id: null, lane, title: lane.lane, text, since: lane.state_since}, lane.owner);
@@ -743,6 +761,16 @@ function observeKey(state: PanelState, intent: Intent): PanelState | null {
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   // a click or a hover at a terminal line and column: state/hit.ts maps it (the Ink panel); here it does nothing
   if (intent.type === 'click' || intent.type === 'hover') return [state, null];
+  // i: the card's [dismiss]; s on a row of a lane whose card hands it over: that button. The same as a click on it
+  if ((intent.type === 'cardDismiss' || intent.type === 'start') && !state.popup && !state.filterEditing && state.screen === 'control') {
+    const at = ctx.rows[cursorIndex(state, ctx.rows)];
+    const m = cardMoveOf(state, ctx, at);
+    const over = m && intent.type === 'start' && keyActsOnMove('s', at, m) ? handOver(m) : null;
+    if (m && over) return update(state, {type: 'card', move: m.ref, act: over.act}, ctx);
+    if (intent.type === 'cardDismiss') {
+      return m && ctx.cardHeight !== 0 ? update(state, {type: 'card', move: m.ref, act: 'dismiss'}, ctx) : [{...state, message: m ? 'i: the next move card is hidden (m shows it)' : 'nothing to dismiss'}, null];
+    }
+  }
   // an armed CLOSED button: its timer, its own second press or click and the mouse moving keep it;
   // Esc only disarms; any other key or click disarms it and then acts (a click: state/hit.ts)
   if (intent.type === 'disarm') {
@@ -1021,7 +1049,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const scroll = clampScroll(listScroll(state, ctx) + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight);
       return [scroll === state.scroll ? state : {...state, scroll}, null];
     }
-    case 'text': case 'erase': case 'submit':
+    case 'text': case 'erase': case 'submit': case 'cardDismiss':
       return [state, null];
   }
 }
@@ -1118,10 +1146,24 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return lane && m.ref.kind === 'request' ? answerPopup(state, lane, m.ref.ref) : [{...state, message: 'nothing to answer here'}, null];
     case 'start':
       return startOf(state, moveTitleRow(m) ?? undefined, lane, ctx);
+    case 'fix': case 'approve': {
+      const next = lane ? laneNext(lane) : null;
+      const over = handOver(m);
+      if (!lane || !next?.wanted || over?.act !== intent.act) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
+      if (state.handed.has(over.target)) return [{...state, cardArmed: null, message: `${lane.owner} has it already: nothing sent again`}, null];
+      if (intent.act === 'approve' && !armedOn(state, k, 'approve')) return [arm(state, k, 'approve', `a second press on [confirm?] asks the orchestrator to ${next.wanted === 'merge' ? `merge ${lane.lane}` : `mark the pull request of ${lane.lane} ready`}; Esc cancels`), null];
+      const item: StartItem = {kind: 'lane-next', id: null, about: next.about, wanted: next.wanted, lane, title: lane.lane, text: next.text, since: lane.state_since};
+      return [{...state, cardArmed: null, message: ''}, {type: 'startItem', item, owner: lane.owner, message: startMessage(item, ctx.now ?? new Date().toISOString())}];
+    }
     case 'focus':
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'no lane agent for this one'}, null];
     case 'dismiss': {
       const title = moveTitleRow(m);
+      const card = cardDismiss(m);
+      if (card && lane) {
+        if (armedOn(state, k, 'dismiss')) return [{...state, cardArmed: null, message: ''}, {type: 'dismiss', target: card, lane, title: lane.lane}];
+        return [arm(state, k, 'dismiss', 'a second press on [confirm?] hides this card until its problem changes; the lane goes on as before; Esc cancels'), null];
+      }
       if (!title) return [{...state, message: 'nothing to dismiss here'}, null];
       if (armedOn(state, k, 'dismiss')) return dismissOf({...state, cardArmed: null, message: ''}, title, ctx);
       if (title.dismiss.kind === 'none') return dismissOf(state, title, ctx);

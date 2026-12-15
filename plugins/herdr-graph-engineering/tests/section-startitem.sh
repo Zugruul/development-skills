@@ -57,6 +57,9 @@ check "lane-needs: a blocked node is a reason" "OPEN: bl waits for the user (blo
 check "a lane that is gone is stale" "STALE: lane nope is gone" "$(si lane item --repo "$SI_A" --lane nope)"
 check "a DONE lane is stale" "STALE: lane dn is DONE" "$(si lane item --repo "$SI_A" --lane dn --id 1)"
 
+jq '(.[] | select(.lane == "it")) |= (.asks = [] | .manual = true)' "$SI_DA/view.json" >"$SI_TMP/view.json" && mv "$SI_TMP/view.json" "$SI_DA/view.json"
+check "lane-needs: an event that nobody handled is a reason" "OPEN: it has an event that nobody handled" "$(si lane item --repo "$SI_A" --lane it)"
+
 echo "== start item: the same lane name in another repository =="
 si lane new --repo "$SI_B" --lane it --pattern solo --idea x --gate true --branch feat/it >/dev/null
 si lane ask --repo "$SI_B" --lane it --kind human --text "Other repo?" >/dev/null
@@ -66,6 +69,8 @@ check "and the first one stays stale" "STALE: question 1 of it is answered" "$(s
 echo "== start item: the reference carries the identity into every read and write =="
 SI_REF="$(cat "$PLUGIN/references/start-item.md")"
 check "the stale check uses lane.sh item with --repo" 'lane.sh item --repo <root> --lane <lane>' "$SI_REF"
+check "a lane card's hand-over is checked with its repository" 'lane.sh show --repo <root> --lane <lane>' "$SI_REF"
+check "an approved merge goes through merge.sh run" 'merge.sh run --repo <root> --lane <lane>' "$SI_REF"
 check "a live ask is checked by its node, agent and generation" 'lane.sh item --repo <root> --lane <lane> --node <node> --agent <agent> --gen <gen>' "$SI_REF"
 check "no drift.sh in the stale checks (it can run a tick)" "none" "$(sed -n '/^## 1\./,/^## 2\./p' <<<"$SI_REF" | grep -q 'drift\.sh' || echo none)"
 check "not the cached view" "" "$(grep -o 'status.sh --cached' <<<"$SI_REF")"

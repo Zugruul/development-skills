@@ -22,6 +22,19 @@ live_dismissed_json() {
     printf '%s\n' "${out:-[]}"
 }
 
+# card_dismissed_json -- the lane cards the user dismissed (ui-asks.sh dismiss-card, the same file): a JSON array
+# of {root, lane, id}. The id says what the card is about (panel/src/model/lane-next.ts cardId): the engine only
+# keeps it and gives it back, and a front end hides the card while the id is the same.
+card_dismissed_json() {
+    local out
+    out="$(jq -Rcn '[inputs | split("\t") | select(length == 5 and .[2] == "card") | {root: .[0], lane: .[1], id: .[4]}]' "$(ui_dismissed_file)" 2>/dev/null)" || out=""
+    printf '%s\n' "${out:-[]}"
+}
+
+# CARDS_DISMISSED_JQ: puts each open lane's dismissed cards in .dismissed_cards; input the view, $cf[0] the list.
+CARDS_DISMISSED_JQ='$cf[0] as $c | map(. as $l | [$c[] | select(.root == $l.root and .lane == $l.lane) | .id] as $ids
+    | if ($ids | length) == 0 or $l.section == "closed" then . else .dismissed_cards = $ids end)'
+
 # ui_hub_live <state dir> -- 0 while the hub's server runs (its pid file names a live process).
 ui_hub_live() {
     local pid

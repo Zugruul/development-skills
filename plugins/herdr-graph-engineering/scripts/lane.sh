@@ -1033,7 +1033,9 @@ item)
     # this lane's live asks in view.json ([] without one)
     asks="$(jq -c --arg l "$lane" '[.[]? | select(.lane == $l) | .asks // [] | .[]]' "$dir/view.json" 2>/dev/null)" || asks='[]'
     [ -n "$asks" ] || asks='[]'
-    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" \
+    # an event that stayed unhandled after two reminders puts the lane under NEEDS YOU too (view.json manual)
+    manual="$(jq -c --arg l "$lane" 'any(.[]?; .lane == $l and .manual == true)' "$dir/view.json" 2>/dev/null)" || manual=false
+    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" --argjson manual "${manual:-false}" \
         --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
         (.state // "working") as $st
         | if $closed or $st == "closed" then "STALE: lane \($l) is CLOSED"
@@ -1054,6 +1056,7 @@ item)
               | if ($qs | length) > 0 then "OPEN: \($l) waits for the user (question\(if ($qs | length) > 1 then "s" else "" end) \($qs | join(", ")))"
                 elif ($bl | length) > 0 then "OPEN: \($l) waits for the user (blocked: \($bl | join(", ")))"
                 elif ($asks | length) > 0 then "OPEN: \($l) waits for the user (live ask\(if ($asks | length) > 1 then "s" else "" end): \([$asks[] | "\(.node) (\(.agent))"] | join(", ")))"
+                elif $manual then "OPEN: \($l) has an event that nobody handled"
                 else "STALE: \($l) has no open question, no blocked node and no live ask" end
           end' ;;
 list)

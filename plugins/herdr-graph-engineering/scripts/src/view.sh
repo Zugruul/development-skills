@@ -425,6 +425,18 @@ view_automerge() {
         | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
 }
 
+# view_ci_ignored: the open lanes with a pull request, of the lane entries on stdin, whose failed or running CI
+# checks do not block their merge (src/ci.sh ci_ignored), as JSON members "root|lane":true, each followed by a comma
+view_ci_ignored() {
+    local root lane owner
+    declare -F ci_ignored >/dev/null || return 0
+    while IFS=$'\t' read -r root lane owner; do
+        [ -n "$lane" ] && [ -n "$(ci_ignored "$(lane_session "" "${owner#=}")" "$root" "$lane")" ] || continue
+        printf '%s:true,' "$(json_text "$root|$lane")"
+    done < <(jq -r '.[] | select(.closed_file != true and ((.state // "") | IN("closed", "merged", "done") | not)) | ('"$PR_JQ"') as $u | select($u != "")
+        | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
+}
+
 # view_finish: who finishes each open merged or done lane of the lane entries on stdin (finish_owner,
 # by the lane owner's session), as JSON members "root|lane":{"by":"engine","why":"..."}, each followed
 # by a comma; the panel's next move card hides the engine's
@@ -457,7 +469,7 @@ view_decisions() {
 }
 
 view_build() {
-    local uia kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -492,7 +504,7 @@ view_build() {
     case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
     # one JSON object per lane, open or closed, each repository's lane folder read once
-    lanes="[]" seen="" amap="" fmap="" gxs="" keeps="{}"
+    lanes="[]" seen="" amap="" fmap="" imap="" gxs="" keeps="{}"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
@@ -578,17 +590,18 @@ view_build() {
         # time, reviews and their total, review threads), by URL, from the repository's facts cache
         amap="$amap$(view_automerge <<<"${rl:-[]}")"
         fmap="$fmap$(view_finish <<<"${rl:-[]}")"
+        imap="$imap$(view_ci_ignored <<<"${rl:-[]}")"
         [ ! -f "$d/gh-facts.json" ] || gxs="$gxs$(jq -c '[(.prs // {})[] | objects | select(.url != null)
             | {key: (.url | ascii_downcase), value: {createdAt, reviews, reviewsTotal, threads}}] | from_entries' "$d/gh-facts.json" 2>/dev/null)"$'\n'
     done < <(printf '%s\n' "$repos")
-    amap="{${amap%,}}" fmap="{${fmap%,}}"
+    amap="{${amap%,}}" fmap="{${fmap%,}}" imap="{${imap%,}}"
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
-    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"places":%s,"hidden":%s}\n' "$agents" "$amap" "$fmap" "${places:-[]}" "$(live_dismissed_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, places: $places, hidden: $hidden} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
@@ -986,7 +999,8 @@ view_build() {
                  merge: {auto: ($am | startswith("on")), waits: $waits},
                  deploy: null}} as $flow
           | ($l | why_text($sec; $am) | .[0:400]) as $why
-          | ($l | next_step_of($sec; $am; $waits; $qp)) as $next_step
+          | ($imap["\($l.root)|\($l.lane)"] // false) as $ci_ignored
+          | ($l | next_step_of($sec; $am; $waits; $qp; $ci_ignored)) as $next_step
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
@@ -999,7 +1013,7 @@ view_build() {
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
-             recorded_pr: $pr, waiting_merge: $waits, next: $next,
+             ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
                  title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]),
@@ -1069,6 +1083,10 @@ view_build() {
     # under NEEDS YOU while one is open; it clears when the pick is sent back, the card is withdrawn or the lane closes
     uia="$(ui_asks_collect "$view" 2>/dev/null)" || uia='[]'
     if [ "${uia:-[]}" != '[]' ] && v2="$(jq -c --slurpfile uf <(printf '%s' "$uia") "$UI_ASKS_JQ" <<<"$view")"; then view="$v2"; fi
+
+    # the lane cards the user dismissed in the panel (ui-asks.sh dismiss-card): .dismissed_cards; nothing else changes
+    cards="$(card_dismissed_json)"
+    if [ "$cards" != '[]' ] && v2="$(jq -c --slurpfile cf <(printf '%s' "$cards") "$CARDS_DISMISSED_JQ" <<<"$view")"; then view="$v2"; fi
 
     # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
     # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:

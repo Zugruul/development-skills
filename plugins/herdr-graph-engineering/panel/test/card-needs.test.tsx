@@ -25,7 +25,7 @@ import {readNeedsOpen, writeGraphView, writeNeedsOpen} from '../src/source/ui-st
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const mk = (name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
   ...base, lane: name, section, branch: `feat/${name}`, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
-  prs: [], nodes: [], goal: null, state_since: '2026-12-11T09:40:00Z', closed: null, ...extra,
+  prs: [], nodes: [], goal: null, state_since: '2026-11-30T12:00:00Z', closed: null, ...extra,
 });
 const q = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'plan', kind: 'decision', asked_at: '2026-12-11T09:50:00Z', title: `Question ${id}`, text: `Question ${id} text`, ...extra});
 const need = (id: number, title: string, prompts: string[] = []): OrchestratorNeed => ({session: 'graph', id, title, text: `${title} now`, prompts});
@@ -107,9 +107,9 @@ const STUCK = mk('retry-limit', 'needs', {attention: [
 test('the Reason of a stuck lane: what happened and who must act, in plain words', () => {
   const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [STUCK]};
   assert.deepEqual(cardText(INITIAL, snap).slice(0, 4).map((l) => l.trimEnd()).slice(1), [
-    '▌ Reason: The review-post step passed, but its result is not recorded yet. The orchestrator must',
-    '▌ check it. You do not need to do anything.',
-    '▌ [start] [focus] [show]']);
+    '▌ Reason: The review-post step passed, but its result is not recorded yet. Nobody works on it.',
+    '▌ Press start to hand it to the orchestrator.',
+    '▌ [start] [focus] [show] [dismiss]']);
 });
 
 test('the Reason of a live ask that is only a report path: no path and no agent name', () => {

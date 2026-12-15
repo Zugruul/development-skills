@@ -2,14 +2,16 @@
 // card with [open], its only action beside [x]; [open] (and Enter) opens that lane's own hub page. The
 // browser opener is a stub in every test here (GRAPH_BROWSER): no real browser opens.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join} from 'node:path';
+import {join, resolve} from 'node:path';
 import {test} from 'node:test';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
-import {moves} from '../src/model/next-move.js';
+import {moves, moveTitleRow, type Move} from '../src/model/next-move.js';
+import {openRequests} from '../src/model/requests.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {itemButtons} from '../src/model/targets.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
@@ -38,6 +40,35 @@ test('view.json ui_asks reach the lane; one without an http url is dropped', () 
   const v = parseView(JSON.stringify([raw]));
   const lane = 'lanes' in v ? v.lanes[0] : undefined;
   assert.deepEqual(lane?.ui_asks, [{id: 'envvars-placement', title: 'T', url: 'http://127.0.0.1:4747', created: 1}]);
+});
+
+// the engine's own files: ui-asks.sh writes the record, src/uiasks.sh reads it for the next view (tests/section-textasks.sh runs the engine)
+test('[dismiss] of a live ask, the whole way: the view\'s gen reaches ui-asks.sh, the ask leaves the next view, and a new gen shows', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'panel-live-dismiss-'));
+  try {
+    const scriptsDir = resolve('..', 'scripts');
+    const env = {...process.env, XDG_STATE_HOME: dir};
+    const view = (gen: string): ViewSnapshot => {
+      const hidden = JSON.parse(execFileSync('bash', ['-c', '. "$1/src/common.sh"; . "$1/src/uiasks.sh"; live_dismissed_json', '_', scriptsDir], {env, encoding: 'utf8'})) as string[];
+      const asks = [{node: 'impl', agent: 'claude-x', text: 'Which port?', gen}].filter((a) => !hidden.includes(['/r', 'envvars', a.node, a.agent, a.gen].join('\t')));
+      const v = parseView(JSON.stringify([{view_version: 1, lane: 'envvars', root: '/r', repo: '/r', section: 'needs', pattern_name: 'solo', asks}]));
+      return {...SNAP, lanes: 'lanes' in v ? v.lanes : []};
+    };
+    const first = view('c12.5');
+    const lane = first.lanes[0] as Lane;
+    const ask = openRequests(lane)[0];
+    assert.deepEqual(ask?.ref, {kind: 'live', node: 'impl', agent: 'claude-x', gen: 'c12.5'});
+    const row = moveTitleRow(moves(first, '')[0] as Move);
+    assert.ok(row && row.dismiss.kind === 'live');
+    const done = await realEffects({scriptsDir, sessionDir: dir, env}).run({type: 'dismiss', target: row.dismiss, lane, title: row.title});
+    assert.equal(done.ok, true, done.message);
+    assert.equal(openRequests(view('c12.5').lanes[0] as Lane).length, 0, 'the dismissed ask is gone');
+    assert.equal(openRequests(view('c12.6').lanes[0] as Lane).length, 1, 'the next ask shows');
+    const bare = parseView(JSON.stringify([{view_version: 1, lane: 'envvars', root: '/r', repo: '/r', section: 'needs', pattern_name: 'solo', asks: [{node: 'impl', agent: 'x', text: 'T', gen: ''}]}]));
+    assert.ok('lanes' in bare && !('gen' in (bare.lanes[0]?.asks?.[0] ?? {})), 'an empty gen is left out');
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
 });
 
 test('each lane gets its own NEEDS YOU item, named by its card, with [open] to its own hub and [x]', () => {

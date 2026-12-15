@@ -42,6 +42,7 @@ data model/standup-summary.ts
 data model/look.ts
 data model/next-move.ts
 data model/reason.ts
+data model/lane-next.ts
 data state/update.ts
 data state/store.ts
 data state/intent.ts

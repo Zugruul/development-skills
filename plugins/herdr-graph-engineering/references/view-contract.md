@@ -51,6 +51,8 @@ A front end also reads files that are not in this contract: the session files (`
 | `ingest_from` | an ingest lane fed the lane |
 | `review` | the lane is open and a review summary exists (it can also be null) |
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
+| `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
+| `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event stayed unhandled after two reminders (then always `true`) |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue`, `gh` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
 
@@ -63,6 +65,9 @@ Rules of a lane entry:
 - A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
 - While a lane has one, it is under NEEDS YOU. A front end shows one item per card, with `[open]` (the `url`) and `[x]` (`ui-asks.sh dismiss`).
 - An item clears when the pick is sent back, when the card goes back to a draft, when the lane closes, or after `[x]`. A new round of the card shows again.
+- `ci_ignored` is true while a failed or running GitHub check does not block the lane's merge (`src/ci.sh` `ci_ignored`: ignore-ci is on, or the gate policy does not wait for CI). `next_step` then passes over the step `ci`. A front end shows no failure for these checks, and says that they are ignored.
+- `stuck_after` is the stuck limit in seconds. A front end shows a problem that the orchestrator or an agent handles only in the list. It becomes a card once no agent works and the last sign of work is older than this limit (`panel/src/model/lane-next.ts` `unhandled`).
+- `dismissed_cards` lists what the dismissed cards of the lane are about (`ui-asks.sh dismiss-card --repo --lane --card <id>`). The front end makes the id: the kind, and the failed step with its run, or the pull request with its head and its failed checks (`panel/src/model/lane-next.ts` `cardId`). It holds no time that passes. The front end hides the card while its id is in the list. The engine only keeps the id: the section, the merge and the events of the lane do not change.
 - `questions[].files` and `asks[].files` (`$defs/fileRef`) are the files that a question or a live ask is about: `path`, `kind` (`file`, `folder`, or `blocked` for a file that never opens) and an optional `label`. The field is absent when there are none. A front end shows open buttons for them and opens them with `open-files.sh open` (`file-refs.md` has the buttons and the limits). A session need has the same field in its session file.
 - `asks[].text` is the agent's own question (its `NEED` line) when it gave one, not only its report path.
 - `closed` is the close time. It is an empty text while the lane is open.
