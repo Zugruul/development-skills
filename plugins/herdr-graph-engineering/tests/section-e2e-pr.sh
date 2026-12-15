@@ -38,7 +38,7 @@ check "outside merge: settled to closed under auto-done and auto-close" "closed"
 check_absent "outside merge: merge.sh did not merge it" "pr merge" "$(cat "$E_TMP/gh.log")"
 e2e session autodone off >/dev/null; e2e session autoclose off >/dev/null
 
-echo "== e2e pr: a merged lane refuses node writes; the follow-up is a new lane =="
+echo "== e2e pr: a merged lane waits for the user; a follow-up can be a new lane =="
 e2e_land y-mg
 e2e_pr y-mg MERGED >/dev/null
 e2e_tick y-mg >/dev/null
@@ -47,9 +47,6 @@ check "merged" "merged" "$(e2e_l y-mg .state)"
 # live: every tick says that it waits for the user (a WAIT line), never unseen
 out="$(e2e_tick y-mg)"
 check "merged, auto-done off: the tick says what waits" "WAIT y-mg merged; its agents stay until the user marks it done" "$out"
-out="$(e2e lane node --repo "$E_REPO" --lane y-mg --node impl --status running 2>&1)"
-check "a node write on a merged lane is refused" "LANE MERGED: lane y-mg is merged" "$out"
-check "and names the follow-up lane" "lane.sh new --lane y-mg-2" "$out"
 e2e session automerge on >/dev/null; e2e session autodone on >/dev/null; e2e session autoclose on >/dev/null
 git -C "$E_TMP/wt-y-mg" checkout -q -b feat/y-mg-2 2>/dev/null
 git -C "$E_REPO" worktree move "$E_TMP/wt-y-mg" "$E_TMP/wt-y-mg-2" 2>/dev/null

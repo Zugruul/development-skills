@@ -6,6 +6,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr
 
+### v0.11.4 — 2026-12-14
+
+- fix(herdr-graph-engineering): offer "Same lane, new Git worktree" when a lane needs another checkout (#957) (`b55a636b`)
+
 ### v0.11.3 — 2026-12-03
 
 - fix(herdr): find the herdr binary on Windows (Git Bash), WSL, Linux and macOS in one place (#774) (`43e9771d`)
@@ -60,6 +64,26 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(herdr): add the herdr and herdr-development-skills plugins (`c4c151cc`)
 
 ## herdr-graph-engineering
+
+### v0.131.6 — 2026-12-14
+
+- fix(herdr-graph-engineering): reworked lanes show their real state and link every PR their agents name (#959) (`de7447e4`)
+
+### v0.131.5 — 2026-12-14
+
+- fix(herdr-graph-engineering): a finished plan waits in NEEDS YOU with [open plan], approve, decline, steer and fix; auto-open-plans (#958) (`1cc43879`)
+
+### v0.131.4 — 2026-12-14
+
+- fix(herdr-graph-engineering): offer "Same lane, new Git worktree" when a lane needs another checkout (#957) (`b55a636b`)
+
+### v0.131.3 — 2026-12-14
+
+- fix(herdr-graph-engineering): waiting ui-design hub decisions show under NEEDS YOU with [open] (#955) (`1d59fe2c`)
+
+### v0.131.2 — 2026-12-14
+
+- fix(herdr-graph-engineering): every follow-up round to a finished agent wakes the orchestrator (#956) (`fdc8f337`)
 
 ### v0.131.1 — 2026-12-12
 
@@ -1469,6 +1493,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.4.1 — 2026-12-14
+
+- fix(herdr-graph-engineering): waiting ui-design hub decisions show under NEEDS YOU with [open] (#955) (`1d59fe2c`)
 
 ### v0.4.0 — 2026-12-10
 

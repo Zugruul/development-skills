@@ -25,7 +25,7 @@ import type {ReportDoc} from './report-doc.js';
 import type {NodeFile} from './node-file.js';
 import {standupBadge} from './standup.js';
 import {standupLines} from './standup-cells.js';
-import {bannerLines, CHOICES_LEFT, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
+import {bannerLines, CHOICES_LEFT, needsChoiceLines, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
 import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
 
 export {CHOICES_LEFT};
@@ -271,7 +271,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
 /** The buttons of a NEEDS YOU choices row as drawn, with their columns: those of its line of the options. */
 export function choiceRowButtons(lane: Lane | undefined, row: Extract<Row, {kind: 'choices'}>, width: number, pending: Marks, outcomes: Outcomes): PlacedButton[] {
   if (!lane) return [];
-  return optionLines(lane, row.qid, width, CHOICES_LEFT, pending, outcomes)[row.line] ?? [];
+  return needsChoiceLines(lane, row.qid, width, CHOICES_LEFT, pending, outcomes)[row.line] ?? [];
 }
 
 // ---- popups: one box model for the view and the click ----

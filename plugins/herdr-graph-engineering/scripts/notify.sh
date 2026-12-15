@@ -71,6 +71,8 @@
 #   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"
+#   ask-plan          a lane's plan waits for the user (lane.sh plan; its question id follows): tell
+#                     the user at once (running.md, "A plan that waits for the user")
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
 #                     reads it for every merged lane (feedback.sh due), with or without the engine's event
 # An event that closed while its cause still holds is opened again (reraised: true, reraise_why), and
@@ -184,8 +186,16 @@ prompt)
 ack)
     if [ -z "$session" ] || [ -z "$lane" ]; then usage "notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]"; fi
     ! looks_secret "$note" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-    ack_events "$session" "$lane" "$node" "$reason" "$note" ||
-        die "NOTHING TO ACK: no open event matches lane $lane${node:+ node $node}${reason:+ reason $reason} (notify.sh list --session $session)" 1 ;;
+    acked="$(ack_events "$session" "$lane" "$node" "$reason" "$note")" ||
+        die "NOTHING TO ACK: no open event matches lane $lane${node:+ node $node}${reason:+ reason $reason} (notify.sh list --session $session)" 1
+    printf '%s\n' "$acked"
+    # an acked follow-up round is handled: its record goes, so the engine says it no more (engine.sh followup_results)
+    if grep -q ' do-followup-result$' <<<"$acked"; then
+        for fu in "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups"/*.json; do
+            [ -f "$fu" ] || continue
+            jq -e --arg l "$lane" '.said == true and .lane == $l' "$fu" >/dev/null 2>&1 && rm -f "${fu:?}"
+        done
+    fi ;;
 answered)
     if [ -z "$repo" ] || [ -z "$lane" ] || [ -z "$node" ]; then usage "notify.sh answered --repo R --lane L --node N"; fi
     answered_event "$repo" "$lane" "$node" ;;

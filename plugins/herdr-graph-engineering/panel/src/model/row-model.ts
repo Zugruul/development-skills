@@ -11,6 +11,8 @@ import type {Lane, RepoFacts, Section} from './types.js';
 export type Dismiss =
   | {readonly kind: 'orch'; readonly session: string; readonly id: number}
   | {readonly kind: 'question'; readonly key: string; readonly id: number}
+  // a ui-design hub decision: [x] hides it (ui-asks.sh dismiss); the agent still waits and the hub keeps the card
+  | {readonly kind: 'ui'; readonly key: string; readonly id: string; readonly created: number}
   | {readonly kind: 'none'; readonly key: string};
 
 /** The CLOSED section's buttons: [remove all] (X), [remove some] (K), [configure] (C). */
@@ -36,9 +38,10 @@ export type Row =
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}}
+  /** open: a ui-design hub decision's page (a ui request, model/requests.ts): the title shows [open], not [start], and [open] or Enter opens it. */
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}; readonly open?: string}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
-   * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts optionLines). */
+   * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts needsChoiceLines: [open plan], then the options). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   /** send: a line of a grouped need, with its own [send] (SEND_COLS); a click there types it. */
@@ -96,6 +99,8 @@ export const START_MARK = '[start]';
 
 /** "[send]" in place of [start] on a NEEDS YOU title whose action is a prompt the user sends. */
 export const SEND_MARK = '[send]';
+/** "[open]" in place of [start] on a ui-design hub decision: it opens the lane's hub page. */
+export const OPEN_MARK = '[open]';
 /** "[waiting]" in place of [send] while its prompt waits for the busy orchestrator; a press cancels it. */
 export const WAITING_MARK = '[waiting]';
 

@@ -10,7 +10,7 @@ import {hasLiveRequest, openRequests} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Intent} from '../state/intent.js';
 import type {Popup} from '../state/update.js';
-import {DISMISS_MARK, SEND_MARK, START_MARK, WAITING_MARK, type Row} from './row-model.js';
+import {DISMISS_MARK, OPEN_MARK, SEND_MARK, START_MARK, WAITING_MARK, type Row} from './row-model.js';
 import {approvalBanners, optionButtons} from './approval.js';
 
 /** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
@@ -166,7 +166,9 @@ export function endWaiting<O extends {readonly ok: boolean; readonly message?: s
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
   const send = sendTarget(row);
   // a queued prompt shows [waiting] in place of [send]: a press now cancels it
-  const start: Button = send && !pending.has(send) && waits(outcomes.get(send))
+  const start: Button = row.open !== undefined
+    ? {text: OPEN_MARK, intent: {type: 'start'}}
+    : send && !pending.has(send) && waits(outcomes.get(send))
     ? {text: WAITING_MARK, intent: {type: 'start'}}
     : send
     ? {text: markedLabel(SEND_MARK.slice(1, -1), [send], pending, outcomes), intent: {type: 'start'}}

@@ -576,7 +576,13 @@ mt="$(mktemp -d)" && {
     fi
     rmdir "$mt"
 }
-export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
+export PATH="$FIX/stub-open:$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
+# no test opens anything for real: open, xdg-open and wslview are stubs that record the call here (a
+# FAIL at the section's end), and the scripts' opener (open_in_browser, src/common.sh) refuses the real
+# one while HERDR_GRAPH_TEST_RUN is set; a test that opens sets HERDR_GRAPH_OPEN_CMD to
+# fixtures/stub-open/record-open and reads HERDR_GRAPH_OPEN_LOG
+export HERDR_GRAPH_REAL_OPENER_LOG="$TEST_STATE/real-opener.log"
+unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_GRAPH_OPEN_CMD HERDR_GRAPH_OPEN_LOG BROWSER GRAPH_BROWSER
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
 # nor a herdr found off PATH (herdr_bin in src/herdr.sh): the binary Herdr passes to its panes, an
@@ -622,6 +628,10 @@ left="$(leftovers "$TEST_STATE/" "$HERDR_GRAPH_TEST_RUN/")"
 if [ -n "$left" ]; then
     while read -r lp _ la; do echo "FAIL $name: LEFTOVER $lp $la"; fails=$((fails + 1)); done <<<"$left"
     stop_leftovers "$left"
+fi
+# no test reached a real browser opener (the stubs above, or open_in_browser's refusal)
+if [ -s "$HERDR_GRAPH_REAL_OPENER_LOG" ]; then
+    while IFS= read -r l; do echo "FAIL $name: $l (set HERDR_GRAPH_OPEN_CMD to the record-open stub)"; fails=$((fails + 1)); done <"$HERDR_GRAPH_REAL_OPENER_LOG"
 fi
 
 echo "---"

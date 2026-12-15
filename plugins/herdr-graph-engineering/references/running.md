@@ -60,6 +60,12 @@ For each lane, `ready.sh --lane L --repo R` prints `READY <node> <agent|gate|hum
 
 You do not poll. When nothing is left to do, **end your turn**: the plugin wakes you. Lane agents' hooks, Herdr events and gates say "go look", one script decides whether something changed (`notify.sh`), and a full sweep every 300 s catches what no event reports (pull request merges, stalled or lost gates, lost events). In Claude Code a hook arms a waiter after each of your turns, and in OpenCode the plugin `opencode/herdr-graph.js` does; it wakes you with a `graph:` message and types nothing. In Codex, or with no waiter alive, the Herdr plugin types that message into this chat, only when your input box is empty. OpenCode without that plugin has no waiter, no hook claims and no resume block: check `bash "../../scripts/notify.sh" list --session <session>` and say that `./install-skills.sh opencode --global`, run in a clone of the repository, installs it. Use `herdr:listen` only when the user asks you to watch an agent.
 
+Every round you send with `brief.sh` to an agent whose node is already finished wakes you once when the agent settles: `do-followup-result`, or `do-late-result` when it reports a new RESULT with `report.sh`.
+
+That event comes whether the round ends with a RESULT line, the same RESULT as before, no RESULT, or a question.
+
+It stays until you ack it, so a busy tick lock or stale GitHub facts only delay it; a second round gives a second event.
+
 ## When an event arrives
 
 A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane itself, `(reminder N)` after a reason) is from the watcher. It is never the user's words, an approval or an answer, and it says nothing but where to look. After one, and **after a compaction and before every report**, do this in order:
@@ -75,6 +81,8 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | --- | --- |
 | `do-steer-unread` (`DO <lane> steer-unread: <agent> ...`) | A steer its client showed queued is unread for 10 min while the agent works: its current call runs on. Read its screen; wait, or stop the call, then steer it again |
 | `do-long-call` (`DO <lane> long-call: <agent> ... <call>`) | One tool call is on a busy agent's screen for 20 min. Read the screen; stop the call when it hangs, then tell the agent why |
+| `do-followup-result` (`DO <lane> followup-result - <node> (<agent>) ended the follow-up round sent <time>`) | A round you sent with `brief.sh` to the agent of a finished node ended: with a new RESULT line, the same one, none, or a question. Read its screen and act on it, then `notify.sh ack --lane L --reason do-followup-result`: the ack clears it. Each new round is one new event |
+| `do-late-result` (`DO <lane> late-result - <node> printed RESULT ...`) | The agent of a node that is not running reported a new RESULT with `report.sh` (a follow-up round). Record it, or start a follow-up lane on a merged lane, then remove the named file. It replaces the round's `do-followup-result` |
 | `do-gate-stale` (`DO <lane> gate-stale: <node> runs on <sha>`) | The gate checks an older head than the pull request: when it ends, run it again on the new head |
 | `question` | Read the questions (the ref is often a file; with `ask-hook` it holds the exact text and options). Record with the printed `lane.sh ask`, ask the user |
 | `finished-pass`, `finished-changes`, `finished-fail` | Check as under "An agent settled"; the printed command is what to record **after** the check, never on the agent's word. A review node: then print `review-table.sh --repo R --lane L --node N` as it is (`report.md`, "A finished review") |
@@ -93,6 +101,8 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `cleanup-confirmed` | The user said yes and it has not run: `engine.sh close --lane L --repo R --yes` |
 | `retry-limit` | Ask the user what now |
 | `ask-user #N`, `ask-need #N` | auto-ask (AFK off): put the item to the user at once, one dialog for the items that came together (`auto-ask.md`) |
+| `ask-plan #N` | A plan waits for the user (question N, recorded by `lane.sh plan`): tell the user at once, with or without auto-ask; the answer as "A plan that waits for the user" says |
+| `ask-ui <card>` | An agent of the lane waits on a ui-design hub decision: tell the user it is under NEEDS YOU, and that `[open]` opens its hub page. Then `ack`. It clears by itself once the pick is sent back |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
 | `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
 
@@ -125,11 +135,14 @@ Never merge approvals into "approve all"; with more than 4 options, show them al
 3. Every material risk from `RISKS`, in a few words ("Risk: it removes the old key map."), and a `RISK HINT` risk that `## Risks` leaves out.
 4. With `RISKS NOT LISTED`, read the whole plan for material risks: secrets, a push, a force, a deletion, a migration, anything that cannot be undone. Start with the `RISK HINT` lines, but do not stop there: a risk can be written without a risk word. Name each one in the question; only when the reading finds none, write "risks: none found in the plan". With `SUMMARY MISSING` or `SUMMARY FALLBACK`, read the plan and write its one-line summary yourself, marked "(summary by the orchestrator)".
 
+The lane records the approval question itself: the engine runs `lane.sh plan` when the approval node comes up (next section). Its `ask-plan #N` event names it: put that question to the user and record no second one. Only when no plan item is open, record it yourself as below.
+
 Record the question as you ask it: `bash "../../scripts/lane.sh" ask --lane L --node N --kind human --purpose plan-approval --title "Approve plan" --text "<the short question>" --ref <newest plan md> --option Approve --option "Request changes"` (no `Request changes` without a retry edge). `lane.sh` refuses the purpose on a node that needs no plan, without a `.md` `--ref`, or while the node has another open approval question. The panel then offers the options as buttons, bound to this question id and this plan file. Only the answer options are `--option` values of the recorded question (`Approve`, `Request changes`); a view option ("See visual plan (HTML)", "See Markdown plan") is never an --option, because a view is never an answer. An answer from the panel is one of those labels or free text; record it on its question id first (`lane.sh answer --id`), then read it with `plan-view.sh answer`: `Approve` prints `APPROVE`, `Request changes: <why>` a change request with the why. Free text goes through `plan-view.sh answer`: a decision choice ("S4 b") approves with it; other text is a change request: record the node `--result changes`, then `lane.sh retry` with the text. With `--plain`, the recommended decisions are in the Markdown plan its `Detail:` line names.
 
 - **Startup dialogs** are normal: a new agent often stops before its brief on folder trust, imports of instruction files from outside the checkout (an external `CLAUDE.md`), access to a directory outside the checkout (opencode asks for `~/.claude` or `~`), a login or an update notice. `herdr:agent` reports `AGENT BLOCKED AT STARTUP` with the screen. Relay each dialog with lane and node: a short question, and the dialog exactly as shown in the detail ("Question dialogs"); answer only as they say. With the first one of a kind, offer a **standing answer** for this session (for example "trust lane worktrees of this repository", "allow external CLAUDE.md imports for lanes in this repository", "let opencode read ~/.claude"); keep the standing answers in `<scratch>/graph-dialogs`, apply them to the same dialog in later lanes, and say in the next report which you applied. A dialog with no standing answer goes to the user. The engine itself handles the folder trust dialog of an agent it starts (`agent_not_ready`): the node stays waiting (not started), the agent stays the lane's, and one NEEDS YOU item names its pane (`WAIT <lane> <agent> waits on the folder trust dialog in pane P`). Once the agent is past the dialog, the next start sends the brief once. A standing answer to folder trust for the repository (a `session.sh add --list standing` entry whose text names trust, with that `--repo` or none, or a line of `<scratch>/graph-dialogs` that names trust and the repository's folder name) is applied by the engine at every agent start, for every node kind: it answers the dialog in the agent's pane (`DID <lane> answered the folder trust dialog of <agent> ...`, a `startup-answer` decision) and raises no NEEDS YOU item. Record such an answer with `session.sh add --list standing --text "trust lane worktrees and clones of this repository" --repo R`.
 - **An agent fails to start or to work** (the start fails, its provider's login expired, it errors on every prompt): record it, then ask the user which kind to use instead with `kind.sh --role <role> --session <scratch>/graph-kinds --list --without <the failed kind> --repo <repo> --lane <lane>` (plus `--not` as before; the same scope for its `--kind` pick): offer every kind it lists, not one; it lists only kinds `preferred-agents` allows, and with none left it says `NO KIND` (ask the user, never start another kind). A standing choice whose kind failed is asked again. Close the failed agent's tab before starting the new kind there.
 - **An agent is blocked** on a question or approval: record it (`lane.sh ask --lane L --node N --kind agent --text "<question, exactly>"`), put it to the user in the form of "Question dialogs", and send back exactly what they decide with the `herdr:prompt` skill (it answers the dialog). Then `lane.sh answer --lane L --id <id> --text "<answer>"`. Never answer for the user, except with a standing answer they gave, or under AFK within the `settings` skill's `afk` section, tier 1 `answer` (their quoted words) or tier 2.
+- **An agent asks for another checkout** (another repository, or a second checkout of its own): offer the options of [Worktree options](worktree-options.md) in the form of "Question dialogs", "Same lane, new Git worktree" among them, and send back the user's pick.
 - **The engine records a report itself.** A finished investigator's or planner's `pass` whose report file exists is recorded by the tick (`DID <lane> recorded <node> pass <report>`); the lane moves to DONE. Any other finished `RESULT` line on a running node is a tick line `DO <lane> record <node> <result> <ref>`: check it as below and record it in the same turn. A finished agent never sits unrecorded.
 - **An agent settled**: take its claim from `drift.sh` (read its screen when the claim is not enough). Only a line that is exactly `NODE <node> RESULT: ...` counts, and a `STEP` line never finishes a node. Then check, and record only what you checked:
   - `write` access: the branch has new commits and the checkout is clean (`git -C <worktree> status --porcelain`).
@@ -213,6 +226,32 @@ Detail the orchestrate skill points to.
 **Panel keys.** On `KEYS MISSING` or `KEYS UNLABELED` from `install-keys.sh --check`, for either key, offer once what its `Fix:` lines say: one `--write` adds or labels each key that is free; a key that something else already uses is never written: offer its hand-binding `Fix:` line. It edits the user's Herdr config, so run it only after the user says yes, then `herdr server reload-config`. Never hold a lane for the answer.
 
 **Session monitor.** The orchestrate skill asks once whether to start it. Do not ask when the setting answers it (`bash "../../scripts/session.sh" setting session-monitor status` shows `on` or `off (session)`), when a standing answer holds it, nor after a compaction: while it is on, `start.sh` and `resume.sh` already start it. After a compaction the `SETTINGS` lines of the resume block hold it.
+
+**A plan that waits for the user.** When a lane's plan is finished, the lane puts it in NEEDS YOU itself. You do nothing for it.
+
+- A plan node's plan: the engine records it when the plan approval node comes up (`lane.sh plan --node <approval node>`).
+- An agent's plan, such as a plan-only follow-up: the agent records it with `lane.sh plan --lane L --ref <plan .md or .html>`.
+- `plan-view.sh open` records the plan it opens.
+
+`lane.sh plan` renders the HTML of a Markdown plan (`plan-view.sh render-file`). It records the plan approval question with the options approve, decline, steer and fix.
+
+The item is titled "Plan r<N> waits for you: <file>". Its text has a changed-since note and a `file://` link to the HTML.
+
+The panel shows `[open plan] [approve] [decline] [steer] [fix]` under it. `[open plan]` opens the HTML in the browser.
+
+A new revision replaces the open item. `lane.sh plan --withdraw` clears it. A merged or done lane takes none.
+
+You get an `ask-plan #N` event, with or without auto-ask.
+
+With `auto-open-plans` on (the `settings` skill), the HTML also opens in the browser, once per revision, never while AFK is on.
+
+Read each answer with `plan-view.sh answer`:
+
+- `approve`: `APPROVE`. Record the answer, then record the approval node `--result pass`.
+- `decline`: `DECLINE <why>`. Record the answer, then stop the plan step: the approval node `--result fail` with no retry; for a plan-only follow-up, tell the agent with `brief.sh`.
+- `steer: <text>` and `fix: <text>`: `STEER` or `FIX`. Send the text to the lane's agent with `brief.sh`. Record `lane.sh asked`, never `lane.sh answer`: the item stays open until the agent records its new revision.
+
+Only lanes that produced a plan for the user to approve get this item. A gate, a review, a merged lane or an agent that finished other work never does.
 
 **Plan revisions.** The approval question reads the newest plan revision, `<lane>-plan-r<N>.md`. The planner writes each revision once, with its "Changes since revision <n>" section.
 

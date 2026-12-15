@@ -12,6 +12,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 
 ## Boundaries
 - Work only in this checkout and on this branch. Do not merge or rebase onto anything unless a follow-up asks you to.
+- **Another checkout.** When the work needs a checkout of another repository, or a second checkout of this one, make none yourself: ask (`NEED DECISION:`) with the options of `{scripts}/../references/worktree-options.md`, "Same lane, new Git worktree" among them. On that option, make it, record it with `lane.sh own --kind worktree --extra` and name it in your report, as that file says.
 - You push this branch and open or update its draft pull request, only as the `## Pull request` section of your brief says. Without that section, do not push and do not open or edit a pull request.
 - Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - Change only what the brief asks for. If the brief is ambiguous, ask.
@@ -60,3 +61,4 @@ With a `## Pull request` section, a `pass` ends `RESULT: pass <last commit id> <
 `pass` = committed and your checks pass. `fail` = you could not make it work (say why above the line). `question` = you are waiting for an answer.
 Print `RESULT` only when the whole node is done. For a finished step with more to do, print `NODE {node} STEP: <name> <pass|fail> <ref>` and go on. When the brief gives a run id, write `{output_path}.result.json` just before that last line: `{"node": "{node}", "run": "{run}", "result": "<pass|fail|question>", "ref": "<the same ref>", "final": true}`.
 Then, still before that last line, report it with one command: `bash {scripts}/report.sh --repo {repo} --lane {lane} --node {node} --run {run} --result <your result> --ref "<the same ref>"`. It records the node for the engine at once and wakes the orchestrator; the RESULT line stays the fallback.
+When you close or replace a pull request, add `--closed <its url>` to that command, once per pull request: it is linked to the lane (references/rework.md).

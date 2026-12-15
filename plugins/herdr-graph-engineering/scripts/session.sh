@@ -35,6 +35,10 @@
 #                                         auto-done (a finished lane's agent is disposed of without asking) and
 #                                         auto-close (a DONE lane's worktree is removed without asking), both
 #                                         off by default; only their skills set them; scopes as automerge
+#   session.sh autoopenplans on|off|status|clear [--repo DIR [--lane L]]
+#                                         auto-open-plans (off by default): a lane's finished plan opens in the
+#                                         browser once per revision when its NEEDS YOU item is recorded (lane.sh
+#                                         plan), never while AFK is on; scopes as automerge, the narrowest wins
 #   session.sh closeonmerge on|off|status|clear [--repo DIR [--lane L]]
 #                                         close-on-merge (a merged lane with nothing planned after the merge
 #                                         closes by itself): the one setting ON by default; scopes as
@@ -45,7 +49,7 @@
 #                                         turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
 #                                         the one command for every setting: afk, auto-ask, auto-merge, auto-done,
-#                                         auto-close, close-on-merge, prune, auto-update, feedback, session-monitor, ignore-ci, ci-local, gates (the toggle
+#                                         auto-close, auto-open-plans, close-on-merge, prune, auto-update, feedback, session-monitor, ignore-ci, ci-local, gates (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
@@ -134,7 +138,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|autoopenplans|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=()
 session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -180,7 +184,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | autoopenplans | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -363,7 +367,7 @@ setting)
     [ "$pattern_given" -eq 0 ] || rest+=(--pattern "$pattern")
     [ -z "$text" ] || rest+=(--text "$text")
     case "$name" in
-        auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
+        auto-merge | auto-done | auto-close | auto-open-plans | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
         afk) exec bash "$0" afk "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
         session-monitor) exec bash "$0" sessionmonitor "$value" ${rest[@]+"${rest[@]}"} ;;
@@ -371,7 +375,7 @@ setting)
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
         preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -427,7 +431,7 @@ autoask)
         status) printf 'AUTO-ASK %s\n' "$(autoask_state "$session")" ;;
         *) usage "session.sh autoask on|off|status" ;;
     esac ;;
-automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local | gates)
+automerge | autodone | autoclose | autoopenplans | closeonmerge | prune | ignore-ci | ci-local | gates)
     root=""
     if [ -n "$repo" ] || [ -n "$lane" ]; then
         entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/view.sh -- sourced by engine.sh (after src/common.sh, src/afk.sh, src/goals.sh, src/gatefile.sh, src/startwhen.sh,
+# src/view.sh -- sourced by engine.sh (after src/common.sh, src/afk.sh, src/goals.sh, src/gatefile.sh, src/startwhen.sh, src/uiasks.sh,
 # src/state.sh and src/queue.sh); not run by itself.
 # view_build: the picture of every lane of the repositories in $repos (one primary checkout per
 # line), as one JSON array on stdout, one object per lane, open or closed. engine.sh writes it to
@@ -457,7 +457,7 @@ view_decisions() {
 }
 
 view_build() {
-    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local uia kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -998,8 +998,9 @@ view_build() {
                  # a stuck question of a merged or done lane waits for feedback or auto-done, not for the user
                  waits: (waits_for_user($afkids) and ((.kind == "stuck" and (($l.state // "") | IN("merged", "done"))) | not))}
                  # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;
-                 # approval_ok while its node is still a plan approval node (a pattern change can end it)
-                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
+                 # approval_ok while its node is still a plan approval node (a pattern change can end it);
+                 # a waiting plan (lane.sh plan, .plan) is approval_ok with or without its node
+                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and (.plan == true or ($qn != "" and ($l | plan_approval_node($qn)))))} else {} end)
                  + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
              asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | (.drift.ask // .drift.ref // "") as $t
@@ -1053,6 +1054,11 @@ view_build() {
     if [ "${manual:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$manual") '$mf[0] as $m | map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
         | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
             | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"; then view="$v2"; fi
+
+    # each ui-design hub decision an agent of an open lane waits on (src/uiasks.sh): .ui_asks, and the lane
+    # under NEEDS YOU while one is open; it clears when the pick is sent back, the card is withdrawn or the lane closes
+    uia="$(ui_asks_collect "$view" 2>/dev/null)" || uia='[]'
+    if [ "${uia:-[]}" != '[]' ] && v2="$(jq -c --slurpfile uf <(printf '%s' "$uia") "$UI_ASKS_JQ" <<<"$view")"; then view="$v2"; fi
 
     # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
     # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:

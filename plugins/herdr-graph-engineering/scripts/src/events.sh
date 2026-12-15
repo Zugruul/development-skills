@@ -276,6 +276,7 @@ answered_event() { # repo, lane, node
 
 # What the facts say needs the orchestrator or the user now, one object per condition.
 # $ask: auto-ask acts (src/afk.sh autoask_active); then a question never put to the user is ask-user.
+# A plan approval question never put to the user is ask-plan, with or without auto-ask.
 CONDITIONS_JQ='
     [ .[] | . as $l | {repo: .root, lane: .lane} as $at
       # a paused lane waits for its --until condition: no node of it is an event, and an open
@@ -288,12 +289,16 @@ CONDITIONS_JQ='
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then
                       {deliver: true, reason: (if .kind == "cleanup" then (if ($l.cleanup | startswith("blocked")) then "cleanup-blocked" else "cleanup-ready" end) else .kind end)}
+                  # a plan that waits for the user (purpose plan-approval) always wakes the orchestrator: ask-plan
+                  elif .asked_at == null and .purpose == "plan-approval" and $l.paused == null then {deliver: true, reason: "ask-plan"}
                   # auto-ask on and AFK off: every other question never put to the user wakes the orchestrator
                   elif .asked_at == null and $ask and $l.paused == null then {deliver: true, reason: "ask-user"}
                   else {deliver: false, reason: "awaiting-user", waits: (.waits != false or .asked_at != null)} end)
              # a question never put to the user that waits for nobody (view.sh waits) is no event, so never a manual mark
              | select(.waits != false) | del(.waits)
              | select($l.paused == null or .deliver)),
+          # a ui-design hub decision an agent waits on (view.json ui_asks, src/uiasks.sh): one event per card and ask
+          ( (.ui_asks // [])[] | $at + {node: "", run: "", rev: 0, ref: "ui:\(.id):\(.created)", reason: "ask-ui", deliver: true} ),
           ( select((.held // "") != "") | $at + {node: "", run: "", rev: 0, ref: .held, reason: "held", deliver: true} ),
           ( select(.conflict == true) | $at + {node: "", run: "", rev: 0, ref: "", reason: "pr-conflicts", deliver: true} ),
           ( select(.cleanup == "confirmed") | $at + {node: "", run: "", rev: 0, ref: "", reason: "cleanup-confirmed", deliver: true} ) ) ]'
@@ -478,11 +483,13 @@ pending() { # session: reminders brought up to date from the stored times
 
 # One line: the fixed prefix, then lane and node names (cut to safe characters) and fixed reason
 # codes only. How to handle it is the orchestrate skill's, not the message's.
-# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh).
+# An ask-user or ask-need item ends with " #<id>": the question (lane.sh) or the need (session.sh);
+# an ask-ui item ends with the hub card id.
 message() { # pending JSON
     jq -r --arg p "$EVENT_PREFIX" 'def safe: gsub("[^A-Za-z0-9._-]"; "") | .[0:40];
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
-             + (if (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
+             + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
+                elif (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .reason == "monitor-finding" then " \(.ref | safe)" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }
@@ -906,7 +913,7 @@ do_events() { # repo
             | [$it[] | select(.owner == $o and .action != "" and (.verb | IN("record", "merge-base", "feedback") | not)) | . as $a
                | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
                | ($r + "|" + .lane + "|do|" + .action)
-               | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null)] | unique | length' 2>/dev/null)"
+               | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null and ((test("\\|do\\|followup-result ") and ($st.acks // {})[.] != null) | not))] | unique | length' 2>/dev/null)"
         state_change "$s" '
             [$it[] | select(.owner == $o)] as $mine
             | ([$mine[].lane] | unique) as $ticked
@@ -923,6 +930,8 @@ do_events() { # repo
             | .sent = ((.sent // {}) | with_entries(select(stale | not)))
             | reduce $acts[] as $a (.;
                 if .open[$a.key] != null or .sent[$a.key] != null then .
+                # a follow-up round acked already: a tick that began before the ack says it no more (one event per round)
+                elif $a.verb == "followup-result" and (.acks // {})[$a.key] != null then .
                 else .open[$a.key] = {key: $a.key, fp: $a.key, repo: $r, lane: $a.lane, node: $a.node, reason: ("do-" + $a.verb),
                     ref: "", run: "", rev: 0, do: true, report: true, deliver: true, first_seen: $now, delivered_at: null,
                     reminders: 0, due: false, notify_due: false, manual: false} end)' \

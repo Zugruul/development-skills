@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # hook.sh -- the client hooks (hooks/hooks.json): what an agent's own client says, as it happens.
-# Usage: hook.sh stop|prompt|ask|ask-done|permission|stop-failure     (the hook's JSON on stdin)
+# Usage: hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool     (the hook's JSON on stdin)
 # These hooks load in every chat where the plugin is enabled, so a pane that is neither a lane
 # agent's nor the orchestrator's leaves after one file test, with no tool run (src/panes.sh).
 #
@@ -16,6 +16,8 @@
 #                 (OpenCode, through opencode/herdr-graph.js)
 #   permission    the tool an approval is asked for
 #   stop-failure  the client's own error (rate limit, login, ...)
+#   tool          a shell call ended: a pull request it closed (gh pr close) is attached to the lane
+#   stop and tool attach each PR URL of a RESULT line, or closed, also outside a run (link_prs)
 #
 # In the orchestrator's pane:
 #   stop    asks the client not to end the turn while a lane it owns has an open question never put
@@ -63,12 +65,49 @@ signal() { # repo, lane: look again, once herdr has caught up with the agent's s
     (nohup env -u HERDR_GRAPH_PANEL bash "$HERE/notify.sh" signal --delay 5 >/dev/null 2>&1 </dev/null &)
 }
 
+PR_URL_RE='https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+'
+# closed_prs: the pull requests a shell call closed (gh pr close URL|N [-R|--repo OWNER/REPO]), as URLs;
+# a bare number is of the -R repository, else of the call's folder's origin remote
+closed_prs() {
+    local cmd seg num nwo
+    cmd="$(field '.tool_input.command // .tool_input.cmd // "" | if type == "array" then join(" ") else tostring end')"
+    case "$cmd" in *"gh pr close"*) ;; *) return 0 ;; esac
+    while IFS= read -r seg; do
+        case "$seg" in *"gh pr close"*) ;; *) continue ;; esac
+        seg="${seg#*gh pr close}"
+        if grep -qE "$PR_URL_RE" <<<"$seg"; then grep -oE "$PR_URL_RE" <<<"$seg"; continue; fi
+        num="$(grep -oE '(^|[[:space:]])#?[0-9]+([[:space:]]|$)' <<<"$seg" | head -1 | tr -dc '0-9')"
+        [ -n "$num" ] || continue
+        nwo="$(grep -oE '(-R|--repo)[= ]+[^[:space:]]+' <<<"$seg" | head -1 | sed -E 's/^(-R|--repo)[= ]+//')"
+        [ -n "$nwo" ] || nwo="$(git -C "$(field '.cwd // "."')" remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed -E 's/\.git$//')"
+        nwo="${nwo#https://github.com/}"
+        case "$nwo" in */*) printf 'https://github.com/%s/pull/%s\n' "$nwo" "$num" ;; esac
+    done < <(tr ';&|' '\n' <<<"$cmd")
+}
+
+# link_prs REPO LANE: each pull request an agent of the lane names on a RESULT line of its final message
+# (any word: pass, pending, a follow-up round's) or closes in a shell call is attached to the lane at once
+# (lane.sh pr --add, no facts needed; engine.sh own_pr makes one of its own branch its own PR, and the
+# fetcher fills in the facts later). Also while the node is not running (a follow-up round)
+link_prs() {
+    local u urls=""
+    case "$event" in
+        stop) urls="$(field '.last_assistant_message // ""' | grep -E 'RESULT:' | grep -oE "$PR_URL_RE")" ;;
+        tool) urls="$(closed_prs)" ;;
+    esac
+    for u in $urls; do
+        HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" pr --repo "$1" --lane "$2" --add "$u" >/dev/null 2>&1 || true
+    done
+}
+
 lane_hook() {
     local ref repo lane node agent file run dir out claim bg
     ref="$(cat "$panes/$key.lane" 2>/dev/null)"
     repo="$(jq -r .repo <<<"$ref")" lane="$(jq -r .lane <<<"$ref")" node="$(jq -r .node <<<"$ref")" agent="$(jq -r .agent <<<"$ref")"
     file="$(lane_file "$repo" "$lane")"
     [ -f "$file" ] || return 0
+    case "$event" in stop | tool) link_prs "$repo" "$lane" ;; esac
+    [ "$event" != tool ] || return 0
     # only while the node still runs with this agent; the claim belongs to its current run
     run="$(read_json "$file" | jq -r --arg n "$node" --arg a "$agent" '.nodes[$n] | select((.status == "running" or .status == "blocked") and .agent == $a) | .run // ""')"
     [ -n "$run" ] || return 0

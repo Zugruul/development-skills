@@ -49,7 +49,7 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
-# A toggle with a lane scope (automerge, autodone, autoclose):
+# A toggle with a lane scope (automerge, autodone, autoclose, autoopenplans):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
 toggle_state() { # key, session, repo root, lane
     local entry root="$3"
@@ -123,8 +123,8 @@ automerge_state() { # session, repo root, lane
 # stop checks: the merged and done steps of engine.sh act on it (each stop has its own line there).
 FINISH_GRACE=600
 finish_owner() {
-    local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age why="" v
-    IFS=$'\x1f' read -r st paused pattern pend pr planned settled report unconf fwd stopped age < <(jq -r --argjson now "$(date +%s)" "$STATE_JQ$DONE_JQ"'
+    local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age running why="" v
+    IFS=$'\x1f' read -r st paused pattern pend pr planned settled report unconf fwd stopped age running < <(jq -r --argjson now "$(date +%s)" "$STATE_JQ$DONE_JQ"'
         . as $l
         | [(.state // ""), (if .paused == null then "" else "paused" end), (.pattern // ""),
            ([(.graph // {}) | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not))] | length | tostring),
@@ -136,11 +136,14 @@ finish_owner() {
            (if (.forwarded // "") == "" then "-" else "forwarded" end),
            (if any((.notes // [])[]; (.text // "") | startswith("the close you said yes to"))
                or any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true and .answer == null) then "stopped" else "-" end),
-           ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end)]
+           ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end),
+           ([(.nodes // {}) | to_entries[] | select((.value.status // "") | IN("running", "starting", "blocked")) | .key | select($l.graph[.].after_merge != true)][0] // "-")]
         | map(if . == "" then "-" else . end) | join("\u001f")' <<<"$4" 2>/dev/null)
     # no line from the read (a jq error on an odd lane file): never taken for a pause or a setting
     [ -n "$st" ] || { echo "user lane file unreadable"; return 0; }
     [ "$paused" = - ] || { echo "user paused"; return 0; }
+    # a node that runs (re-opened work, references/rework.md): never closed or released under it
+    case "$st" in merged | done) [ "$running" = - ] || { echo "engine node $running runs"; return 0; } ;; esac
     case "$st" in
     merged)
         # a node marked after_merge runs first (the engine starts it; its fail asks the user)
