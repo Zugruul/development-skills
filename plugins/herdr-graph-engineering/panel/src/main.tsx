@@ -129,6 +129,7 @@ const source: ViewSource = mock
       registryPath: join(state, 'repos'),
       sessionDir: join(state, 'sessions'),
       ghStatusPath: join(state, 'gh', 'status.json'),
+      uiStatePath: uiStatePath(),
       sessionToJson: (text) => yamlToJson(text),
       pollMs: Number(flag('--poll-ms') ?? FILE_SOURCE_DEFAULTS.pollMs),
       debounceMs: FILE_SOURCE_DEFAULTS.debounceMs,

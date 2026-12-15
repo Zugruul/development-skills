@@ -169,6 +169,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Let the orchestrator decide safe things while you are away | `/herdr-graph-engineering:afk on` |
 | Let the orchestrator merge after the gate and reviews pass | `/herdr-graph-engineering:auto-merge on` |
 | Open each finished plan in your browser at once | `/herdr-graph-engineering:auto-open-plans on` |
+| Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
 | Set what must pass before a lane is done | `/herdr-graph-engineering:gate-policy strict` |
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
@@ -226,6 +227,7 @@ Every setting is off by default unless the table says so.
 | `auto-done` | A finished lane's agent is disposed of without asking. |
 | `auto-close` | A DONE lane's worktree is removed without asking. |
 | `auto-open-plans` | A lane's finished plan opens in your browser once per revision, never while AFK is on. |
+| `auto-open-files` | The files a question is about open right before the orchestrator asks it, at most 4, never while AFK is on. **On by default.** |
 | `auto-update` | A merge in the plugins' source repository updates the installed plugins. |
 | `auto-compact` | The orchestrator's chat compacts at a share of its context (40% recommended). Off by default, opt-in: it writes only on your command, in `<folder>/.claude/settings.local.json`. |
 | `feedback-loop` | Lessons from lanes become improvement pull requests, never with task details. |

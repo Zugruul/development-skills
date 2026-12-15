@@ -4,6 +4,7 @@
 
 import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
 import {hasLiveRequest, laneReason, openRequests, requestLine} from './requests.js';
+import {fileSegs} from './file-cells.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
@@ -167,6 +168,7 @@ export function graphHead(lane: Lane, width: number): Line[] {
       const lead = requests.length > 1 ? '? ' : '';
       out.push(...fitSegs([seg(`${lead}${first}`, 'red')], width, lead.length));
       for (const line of rest) out.push(...(line.trim() ? fitSegs([seg(`${' '.repeat(lead.length)}${line}`, 'grey')], width, lead.length) : [[]]));
+      out.push(...fileSegs(r.files, r.options, width));
     }
     out.push([]);
   } else if (laneReason(lane)) {

@@ -1,6 +1,7 @@
-// What a lane card asks of the user, as data: who acts next, the button that resolves it or hands it to the
-// lane's orchestrator, its Reason in plain words, and the card's identity (what it is about), which [dismiss]
-// keeps. A lane that the engine, CI or a running agent moves on by itself says so and has no such button. Pure.
+// What a lane asks of the user, as data: who acts next, the button that resolves it or hands it to the lane's
+// orchestrator, its Reason in plain words, and the card's identity (what it is about), which [dismiss] keeps.
+// Only a lane the user can act on has a card: the engine, CI, an agent or the orchestrator acts on the others,
+// until a problem stays for longer than the stuck limit with nobody at work on it. Pure.
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
 import {failingTag} from './derive.js';
@@ -11,11 +12,15 @@ import type {Check, GraphNode, Lane, PullRequest} from './types.js';
 export type Wanted = 'fix' | 'merge' | 'ready';
 
 export interface LaneNext {
-  /** What to do; null: nothing is needed from the user. */
+  /** Who acts next: the user; the orchestrator (a problem: a card only once nobody handles it, unhandled()); the engine, CI or an agent (no card). */
+  readonly by: 'user' | 'orchestrator' | 'engine';
+  /** The card's hand-over; null: nothing to hand over. */
   readonly wanted: Wanted | null;
   /** What it is about, one stable word: the message's id and a part of the card's identity. */
   readonly about: string;
-  /** The Reason: at most 3 short sentences. */
+  /** What is the case, in plain words; the card adds what to do, or that the orchestrator has it. */
+  readonly says: string;
+  /** The Reason while the button can be pressed: at most 3 short sentences. */
   readonly text: string;
 }
 
@@ -41,24 +46,32 @@ export function failedChecks(p: PullRequest): {readonly name: string; readonly u
     .map((c) => ({name: c.name ?? c.context ?? 'check', url: c.detailsUrl ?? c.targetUrl ?? ''})).sort((a, b) => (a.name < b.name ? -1 : 1));
 }
 
-const NOTHING = 'You do not need to do anything.';
-const HAND = 'Press fix to hand it to the orchestrator.';
-const fix = (about: string, says: string): LaneNext => ({wanted: 'fix', about, text: `${says} ${HAND}`});
-const engine = (about: string, says: string): LaneNext => ({wanted: null, about, text: `${says} ${NOTHING}`});
+/** The end of a Reason whose problem nobody handles, for the button that hands it over. */
+export const nobody = (button: string): string => `Nobody works on it. Press ${button} to hand it to the orchestrator.`;
+const fix = (about: string, says: string): LaneNext => ({by: 'orchestrator', wanted: 'fix', about, says, text: `${says} ${nobody('fix')}`});
+const engine = (about: string): LaneNext => ({by: 'engine', wanted: null, about, says: '', text: ''});
+const user = (wanted: Wanted, about: string, says: string, act: string): LaneNext => ({by: 'user', wanted, about, says, text: `${says} ${act}`});
+
+/** The stuck limit of an older view (src/view.sh HERDR_GRAPH_STUCK_AGE), in seconds. */
+const STUCK_AFTER = 7200;
+
+/**
+ * Nobody handles the lane's problem: no agent works on it, and its last sign of work (its state, a run, a line of
+ * its history, the end of a failed check) is older than the stuck limit. With no time recorded at all: nobody does.
+ */
+export function unhandled(l: Lane, now: string): boolean {
+  if (l.nodes.some((n) => n.status === 'running' && (n.live === 'working' || n.background))) return false;
+  const times = [l.state_since, ...l.nodes.flatMap((n) => [n.started_at, n.ended_at]), ...l.recent.map((r) => r.split(' ')[0]),
+    ...l.prs.flatMap((p) => (Array.isArray(p.checks) ? (p.checks as readonly Check[]).filter((c) => checkVerdict(c) === 'failed').map((c) => c.completedAt) : []))];
+  const last = Math.max(...times.map((t) => Date.parse(t ?? '')).filter((t) => !Number.isNaN(t)));
+  return !(Date.parse(now) - last < (l.stuck_after ?? STUCK_AFTER) * 1000);
+}
 
 /** A failed lane: its failed steps, else the failed checks of its pull request. */
 export function failedNext(l: Lane): LaneNext {
-  const nodes = l.nodes.filter((n) => n.status === 'failed');
-  const p = failingPrs(l)[0];
-  const names = nodes.map((n) => n.node);
-  const says = failingTag(l, 999) ? (names.length === 1 ? `The ${names[0]} step failed.` : `${names.length} steps failed: ${names.join(', ')}.`)
-    : `Pull request #${p?.number ?? '?'} has failed checks.`;
-  const about = names.length ? 'failed-step' : 'failed-checks';
-  // a retry that is due, or the implementer at work: the lane moves on by itself
-  if (nodes.length && nodes.every((n) => n.loops?.some((x) => x.pending))) return engine(about, `${says} The engine runs it again next.`);
-  const at = l.nodes.find((n) => n.role === 'implementer' && n.status === 'running' && n.live !== 'blocked');
-  if (at) return engine(about, `${says} The ${at.node} step works on the lane now.`);
-  return fix(about, says);
+  const names = l.nodes.filter((n) => n.status === 'failed').map((n) => n.node);
+  if (failingTag(l, 999)) return fix('failed-step', names.length === 1 ? `The ${names[0]} step failed.` : `${names.length} steps failed: ${names.join(', ')}.`);
+  return fix('failed-checks', `Pull request #${failingPrs(l)[0]?.number ?? '?'} has failed checks.`);
 }
 
 /** What merge.sh's last refusal means, in plain words; the first match counts. */
@@ -78,12 +91,10 @@ const REFUSALS: readonly (readonly [RegExp, string, string])[] = [
 /** Reasons of merge.sh that the engine's next check clears by itself. */
 const PASSES = /^(ready to merge|the merge check$|not checked yet|new commits since|held for queue|could not fetch|GitHub has not said|CI checks not passed|only the version lines|the pull request is MERGED)|the version is not set|version bump/;
 
-function stepNext(done: string, name: string, waits: string): LaneNext {
+function stepNext(name: string, waits: string): LaneNext {
   const about = `step-${name}`;
-  if (waits === 'runs' || waits.startsWith('waits for data')) return engine(about, `${done} The ${name} step runs now.`);
-  if (waits === 'its start' || waits.startsWith('needs: ')) return engine(about, `${done} The ${name} step starts next.`);
-  if (waits.startsWith('asked for changes')) return engine(about, `The ${name} step asked for changes. The engine starts the work again next.`);
-  if (waits === 'you' || waits.startsWith('blocked')) return fix(about, `The ${name} step waits for your decision.`);
+  if (/^(runs$|waits for data|its start$|needs: |asked for changes)/.test(waits)) return engine(about);
+  if (waits === 'you' || waits.startsWith('blocked')) return user('fix', about, `The ${name} step waits for your decision.`, 'Press fix, and the orchestrator asks you.');
   return fix(about, `The ${name} step did not pass yet.`);
 }
 
@@ -93,25 +104,22 @@ export function landableNext(l: Lane): LaneNext {
   const waits = step?.waits_for || l.waiting_merge || '';
   const failed = l.prs.some(prFailing) || ['FAILURE', 'ERROR'].includes(l.flow?.post.ci_state ?? '');
   const done = l.ci_ignored && failed ? 'The failed checks are ignored.' : 'The work is finished.';
-  if (step?.kind === 'node') return stepNext(done, step.station, waits);
-  if (/^(a|a new) pull request of /.test(waits)) return fix('no-pull-request', `${done.replace(/\.$/, '')}, but it has no pull request.`);
+  if (step?.kind === 'node') return stepNext(step.station, waits);
+  if (/^(a|a new) pull request of /.test(waits)) return fix('no-pull-request', 'The work is finished, but it has no pull request.');
   if (waits.startsWith('the pull request is ') && !waits.endsWith('MERGED')) return fix('pull-request-closed', 'The pull request is closed and not merged.');
   if (waits.startsWith('PR facts unknown') || waits.startsWith('CI state unknown')) return fix('stale-facts', 'The facts from GitHub are missing or incomplete.');
-  if (step?.station === 'done') return engine('ends', `${done} The engine moves the lane to DONE next.`);
+  if (step?.station === 'done') return engine('ends');
   if (l.conflict) return fix('conflict', 'The pull request has a merge conflict.');
   if (l.gh?.stale_since) return fix('stale-facts', 'The facts from GitHub are old, so the lane cannot go on.');
   switch (step?.station) {
-    case 'ci': return waits.includes('failed') ? fix('failed-checks', 'The pull request has failed checks.') : engine('ci', `${done} The checks on GitHub still run.`);
+    case 'ci': return waits.includes('failed') ? fix('failed-checks', 'The pull request has failed checks.') : engine('ci');
     case 'reviews': return waits === 'changes requested' ? fix('changes-requested', 'A reviewer asked for changes on the pull request.') : fix('review-required', 'The pull request needs an approving review on GitHub.');
-    case 'ready': return waits.startsWith('you') ? {wanted: 'ready', about: 'draft', text: `${done} Its pull request is a draft. You must mark it ready.`}
-      : engine('draft', `${done} Its pull request is a draft, and the engine marks it ready next.`);
-    case 'queue': return engine('queue', `${done} It is number ${waits.replace(/^place /, '').replace('/', ' of ')} in the merge queue.`);
+    case 'ready': return waits.startsWith('you') ? user('ready', 'draft', `${done} Its pull request is a draft.`, 'You must mark it ready.') : engine('draft');
+    case 'queue': return engine('queue');
   }
-  if (waits === 'you: auto-merge is off' || (step && l.flow?.post.merge?.auto === false && PASSES.test(waits))) {
-    return {wanted: 'merge', about: 'approve-merge', text: `${done} Auto-merge is off. You must approve the merge.`};
-  }
-  if (PASSES.test(waits)) return engine('merge', `${done} The engine merges it next.`);
-  if (!waits) return fix('not-recorded', `${done.replace(/\.$/, '')}, but the next step is not recorded.`);
+  if (waits === 'you: auto-merge is off' || (step && l.flow?.post.merge?.auto === false && PASSES.test(waits))) return user('merge', 'approve-merge', done, 'Auto-merge is off. You must approve the merge.');
+  if (PASSES.test(waits)) return engine('merge');
+  if (!waits) return fix('not-recorded', 'The work is finished, but the next step is not recorded.');
   const hit = REFUSALS.find(([re]) => re.test(waits));
   return hit ? fix(hit[1], hit[2]) : fix('merge-check', 'The merge check found a problem.');
 }
@@ -125,6 +133,12 @@ export function laneFailed(l: Lane): boolean {
 export function laneNext(l: Lane): LaneNext | null {
   if (l.section === 'closed' || l.section === 'needs') return null;
   return laneFailed(l) ? failedNext(l) : l.section === 'landable' ? landableNext(l) : null;
+}
+
+/** Whether a failed or landable lane has a card: the user acts next, or a problem that nobody handles. */
+export function laneAsks(l: Lane, now: string): boolean {
+  const next = laneNext(l);
+  return next !== null && (next.by === 'user' || (next.by === 'orchestrator' && unhandled(l, now)));
 }
 
 // ---- the card's identity ----

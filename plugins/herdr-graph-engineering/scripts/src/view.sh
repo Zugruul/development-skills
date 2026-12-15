@@ -611,14 +611,19 @@ view_build() {
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
-               elif $k == "question" then {kind: "question", ref: (.ref // "")}
+            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end) + (if .result == "question" and ((.files // []) | length) > 0 then {files} else {} end)
+               elif $k == "question" then {kind: "question", ref: (.ref // "")} + (if ((.files // []) | length) > 0 then {files} else {} end)
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
                elif $k == "step" and .result != "pass" then
                    {kind: "step-\(.result)", ref: ([.name, .result, .ref] | map(select((. // "") != "")) | join(" ")), name: .name, result: .result, stepref: (.ref // "")}
                else {kind: "stopped"} end)
             | if . == null then null else . + {source: ($o.source // "screen"), at: ($o.seen_at // $o.at // "")} end;
+        # what an agent asks, in words: its ask, else its ref; a ref that is only a path says so, and its
+        # file is the one the item is about
+        def ref_path: ((.ask // "") == "") and ((.ref // "") | test("^/\\S+$"));
+        def ask_words: if ref_path then "a question, written in \(.ref)" else (.ask // .ref // "") end;
+        def ask_files: if ((.files // []) | length) > 0 then .files elif ref_path then [{path: .ref, kind: "file"}] else [] end;
         # how often a lane went back to node $n (run again after it ended), and the last reason
         # its history gives: a failure, a review asking for changes, or the note of the new run
         def rounds($n):
@@ -777,7 +782,7 @@ view_build() {
               | (if ($found.kind // "") != "question" or $stamp == "" then false
                  else (($stamp | tonumber?) // ($stamp | fromdateiso8601?) // null) as $asked_at
                    | $asked_at != null and any(($l.questions // [])[]; .answer != null and .node == $n
-                         and ($found.ref // "") != "" and (.text | contains($found.ref))
+                         and ((($found.ref // "") != "" and (.text | contains($found.ref))) or (($found.ask // "") != "" and (.text | contains($found.ask))))
                          and ((.answered_at // "" | fromdateiso8601?) // 0) >= $asked_at)
                  end) as $answered
               | (if $found == null or $answered then null
@@ -1008,7 +1013,7 @@ view_build() {
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
-             ci_ignored: $ci_ignored, recorded_pr: $pr, waiting_merge: $waits, next: $next,
+             ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
                  title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]),
@@ -1018,10 +1023,12 @@ view_build() {
                  # approval_ok while its node is still a plan approval node (a pattern change can end it);
                  # a waiting plan (lane.sh plan, .plan) is approval_ok with or without its node
                  + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and (.plan == true or ($qn != "" and ($l | plan_approval_node($qn)))))} else {} end)
-                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
+                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)
+                 # the files it is about (lane.sh ask --file, references/file-refs.md)
+                 + (if ((.files // []) | length) > 0 then {files} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
-             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | (.drift.ask // .drift.ref // "") as $t
-                 | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],
+             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | (.drift.ask // .drift.ref // "") as $t | (.drift | ask_files) as $f
+                 | {node, agent: (.agent // ""), text: (.drift | ask_words), gen: ask_gen($t; .run; .seq)} + (if ($f | length) > 0 then {files: $f} else {} end)],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
              # that close (the CLOSED snapshot hash of the panel)

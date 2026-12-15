@@ -25,7 +25,7 @@ const INITIAL: PanelState = {...INITIAL_FOLDED, needsOpen: true};
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const mk = (name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
   ...base, lane: name, section, branch: `feat/${name}`, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
-  prs: [], nodes: [], goal: null, state_since: '2026-12-11T09:40:00Z', closed: null, ...extra,
+  prs: [], nodes: [], goal: null, state_since: '2026-11-30T12:00:00Z', closed: null, ...extra,
 });
 const q = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'plan', kind: 'decision', asked_at: '2026-12-11T09:50:00Z', title: `Question ${id}`, text: `Question ${id} text`, ...extra});
 const pr = (number: number, extra: Partial<PullRequest> = {}): PullRequest => ({number, url: `https://github.com/example/app/pull/${number}`, state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: null, ...extra});
@@ -139,40 +139,37 @@ test('buttons by kind: the table of the plan', () => {
 });
 
 const NO_MARKS = {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()};
-/** A landable lane with these PRs that waits for CI (no button but the PRs is bold), its snapshot and its move. */
+/** A landable lane with these PRs that waits for your approval, its snapshot and its move. */
 function prLane(prs: PullRequest[]) {
-  const lane = mk('multi', 'landable', {prs, next_step: {station: 'ci', kind: 'post', waits_for: '2 running'}});
+  const lane = mk('multi', 'landable', {prs, next_step: {station: 'merge', kind: 'post', waits_for: 'you: auto-merge is off'}});
   const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [lane]};
   const m = moves(snap, '')[0] as Move;
   return {lane, snap, m, buttons: moveButtons(m, NO_MARKS)};
 }
-const line3Of = (x: ReturnType<typeof prLane>, width = COLS) => cardLines({moves: [x.m], index: 0, buttons: x.buttons, now: x.snap.now, filter: '', working: 0}, width, 4)[2] ?? [];
+const line3Of = (x: ReturnType<typeof prLane>, width = COLS) => cardLines({moves: [x.m], index: 0, buttons: x.buttons, now: x.snap.now, filter: '', working: []}, width, 4)[2] ?? [];
 const lineText = (l: readonly {readonly text: string}[]): string => l.map((s) => s.text).join('');
 
 test('PR buttons: one PR [open PR #n]; three: the first full, the rest only the number; five: [+2 more] opens the lane view', () => {
-  assert.deepEqual(prLane([pr(943)]).buttons.map((b) => b.text), ['[open PR #943]', '[show]', '[dismiss]']);
+  assert.deepEqual(prLane([pr(943)]).buttons.map((b) => b.text), ['[approve merge]', '[open PR #943]', '[show]', '[dismiss]']);
   const three = prLane([pr(943), pr(944), pr(945)]);
-  assert.deepEqual(three.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[show]', '[dismiss]']);
+  assert.deepEqual(three.buttons.map((b) => b.text), ['[approve merge]', '[open PR #943]', '[#944]', '[#945]', '[show]', '[dismiss]']);
   const five = prLane([pr(943), pr(944), pr(945), pr(946), pr(947)]);
-  assert.deepEqual(five.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]', '[dismiss]']);
+  assert.deepEqual(five.buttons.map((b) => b.text), ['[approve merge]', '[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]', '[dismiss]']);
   const more = five.buttons.find((b) => b.more !== undefined) as CardButton;
   const s: PanelState = {...INITIAL, cursorId: `L${laneKey(five.lane)}`};
   const [shown] = update(s, {type: 'card', move: five.m.ref, act: more.act}, ctxFor(s, five.snap));
   assert.equal(shown.mode, 'detail', '[+2 more] opens the lane view');
   const merged = prLane([pr(943, {state: 'MERGED'}), pr(944)]);
-  assert.deepEqual(merged.buttons.map((b) => b.text), ['[open PR #944]', '[#943]', '[show]', '[dismiss]'], 'the first is the PR the key opened before: the first open one');
+  assert.deepEqual(merged.buttons.map((b) => b.text), ['[approve merge]', '[open PR #944]', '[#943]', '[show]', '[dismiss]'], 'the first is the PR the key opened before: the first open one');
 });
 
 test('PR buttons: each number in the colour of its PR state; the brackets and "open PR" keep the button colour', () => {
   const x = prLane([pr(943), pr(944, {isDraft: true}), pr(945, {state: 'MERGED'})]);
   const line = line3Of(x);
   assert.deepEqual(line.filter((s) => s.text.startsWith('#')).map((s) => `${s.text}:${s.color}`), ['#943:blue', '#944:grey', '#945:purple']);
-  const rest = line.filter((s) => s.intent && s.tone !== 'move' && !s.text.startsWith('#'));
-  assert.deepEqual(rest.map((s) => s.text), ['[', ']', '[', ']', '[show]']);
-  assert.ok(rest.every((s) => s.tone === 'grey'), 'the brackets of the other buttons keep the grey button colour');
-  const first = line.filter((s) => s.intent && s.tone === 'move' && s.text !== '[dismiss]' && !s.text.startsWith('#'));
-  assert.deepEqual(first.map((s) => s.text), ['[open PR ', ']'], 'the bold first button: the move colour (landable green)');
-  assert.ok(first.every((s) => s.color === 'green' && s.bold));
+  const rest = line.filter((s) => s.intent && s.tone !== 'move' && s.tone !== 'start' && !s.text.startsWith('#'));
+  assert.deepEqual(rest.map((s) => s.text), ['[open PR ', ']', '[', ']', '[', ']', '[show]']);
+  assert.ok(rest.every((s) => s.tone === 'grey'), 'the words and brackets of the PR buttons keep the grey button colour');
   assert.deepEqual(line3Of(prLane([pr(950, {state: 'CLOSED'})])).filter((s) => s.text.startsWith('#')).map((s) => s.color), ['red']);
 });
 
@@ -194,12 +191,13 @@ test('PR buttons: a click on the second button opens the second PR; the key stil
 
 test('PR buttons on a narrow card: [show] drops, then the PRs after the first go into [+N more]', () => {
   const x = prLane([pr(943), pr(944), pr(945), pr(946), pr(947)]);
-  assert.deepEqual(fitButtons(x.buttons, 200).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]', '[dismiss]']);
-  assert.deepEqual(fitButtons(x.buttons, 40).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]']);
-  assert.deepEqual(fitButtons(x.buttons, 33).map((y) => y.text), ['[open PR #943]', '[#944]', '[+3 more]']);
-  assert.deepEqual(fitButtons(x.buttons, 26).map((y) => y.text), ['[open PR #943]', '[+4 more]']);
+  assert.deepEqual(fitButtons(x.buttons, 200).map((y) => y.text), ['[approve merge]', '[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]', '[dismiss]']);
+  assert.deepEqual(fitButtons(x.buttons, 56).map((y) => y.text), ['[approve merge]', '[open PR #943]', '[#944]', '[#945]', '[+2 more]']);
+  assert.deepEqual(fitButtons(x.buttons, 49).map((y) => y.text), ['[approve merge]', '[open PR #943]', '[#944]', '[+3 more]']);
+  assert.deepEqual(fitButtons(x.buttons, 42).map((y) => y.text), ['[approve merge]', '[open PR #943]', '[+4 more]']);
   const three = prLane([pr(943), pr(944), pr(945)]);
-  assert.deepEqual(fitButtons(three.buttons, 26).map((y) => y.text), ['[open PR #943]', '[+2 more]']);
+  assert.deepEqual(fitButtons(three.buttons, 42).map((y) => y.text), ['[approve merge]', '[open PR #943]', '[+2 more]']);
+  assert.deepEqual(fitButtons(x.buttons, 20).map((y) => y.text), ['[approve merge]'], 'the resolving button drops last');
   for (const w of [30, 40, 60]) assert.ok(lineText(line3Of(x, w)).length <= w, `fits ${w} columns`);
 });
 
@@ -380,7 +378,7 @@ test('narrow: an armed [confirm?] never drops, also beside the 4 options of a wa
   const [plan, ask] = moves(snap, '') as [Move, Move];
   for (const width of [60, 42, 24, 16]) {
     for (const m of [plan, ask]) {
-      const line = cardLines({moves: [m], index: 0, buttons: moveButtons(m, {...NO_MARKS, armed: 'dismiss'}), now: SNAP.now, filter: '', working: 0}, width, 4)[2] ?? [];
+      const line = cardLines({moves: [m], index: 0, buttons: moveButtons(m, {...NO_MARKS, armed: 'dismiss'}), now: SNAP.now, filter: '', working: []}, width, 4)[2] ?? [];
       const shown = line.map((x) => x.text).join('').slice(0, width);
       assert.ok(shown.includes('[confirm?]'), `${m.name} at ${width}: ${shown}`);
     }
@@ -437,7 +435,7 @@ test('colours: an armed button is a filled red [confirm?]; the one-line lead in 
 
 test('nothing waits: one line, with how many lanes work; under a filter it names the filter', () => {
   const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('a', 'working'), mk('b', 'working')]};
-  assert.deepEqual(text(ctxFor(INITIAL, quiet).card.lines), ['✓ nothing needs you · 2 lanes working']);
+  assert.deepEqual(text(ctxFor(INITIAL, quiet).card.lines), ['✓ nothing needs you · 2 lanes go on: a, b']);
   assert.deepEqual(text(ctxFor({...INITIAL, filter: 'zzz'}, SNAP).card.lines), ['✓ nothing needs you in filter "zzz"']);
 });
 

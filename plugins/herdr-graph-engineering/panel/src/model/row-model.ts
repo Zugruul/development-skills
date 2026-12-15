@@ -4,12 +4,14 @@
 import type {PrTone} from './derive.js';
 import {keepSeen} from './closed-message.js';
 import {refKey, type RequestRef} from './requests.js';
-import type {Lane, RepoFacts, Section} from './types.js';
+import type {AlertRef, Lane, RepoFacts, Section} from './types.js';
+import type {Intent} from '../state/intent.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
  * 'none': no [x]: a live ask's row in the list (its card has [dismiss], kind 'live'), or an older view's question line. */
 export type Dismiss =
-  | {readonly kind: 'orch'; readonly session: string; readonly id: number}
+  // alert: a panel alert's item; [x] hides this occurrence (panel-ui.json), and it has no [start]
+  | {readonly kind: 'orch'; readonly session: string; readonly id: number; readonly alert?: AlertRef}
   | {readonly kind: 'question'; readonly key: string; readonly id: number}
   // a ui-design hub decision: [x] hides it (ui-asks.sh dismiss); the agent still waits and the hub keeps the card
   | {readonly kind: 'ui'; readonly key: string; readonly id: string; readonly created: number}
@@ -48,6 +50,9 @@ export type Row =
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
    * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts needsChoiceLines: [open plan], then the options). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
+  /** The open buttons of the item's files (model/file-cells.ts fileLines), under its title: an answer option's text (lead), then buttons with their columns. */
+  | {readonly kind: 'files'; readonly id: string; readonly key?: string; readonly lead?: string;
+     readonly buttons: readonly {readonly text: string; readonly from: number; readonly to: number; readonly intent: Intent}[]}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   /** send: a line of a grouped need, with its own [send] (SEND_COLS); a click there types it. */
   | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string; readonly send?: boolean}

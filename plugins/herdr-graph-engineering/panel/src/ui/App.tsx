@@ -318,7 +318,7 @@ function rowMarks(rows: Context['rows'], pending: PanelState['pending'], outcome
 function startTexts(rows: Context['rows'], width: number, pending: PanelState['pending'], outcomes: PanelState['outcomes']): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   for (const r of rows) {
-    if (r.kind === 'title') out.set(r.id, itemButtons(r, pending, outcomes)[0]?.text ?? '');
+    if (r.kind === 'title') out.set(r.id, itemButtons(r, pending, outcomes).find((b) => b.intent.type === 'start')?.text ?? '');
     else if (r.kind === 'lane') {
       const s = laneHeadStart(r.lane, width, pending, outcomes);
       if (s?.text) out.set(r.id, s.text);

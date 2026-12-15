@@ -16,8 +16,8 @@
 #       900 for each 5 ms the host takes to start a process, at most 3600: the run names it):
 #       past it, its processes are stopped and it is one FAIL line ("FAIL <section>: timed out
 #       after S s"). Each section's output is printed whole when it ends, then one line
-#       "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10 slowest sections and the wall
-#       time. Exits nonzero if any check failed.
+#       "SECTION <name> <seconds>s <ok|N FAIL>[, N SKIP]" (its SKIP lines: checks it did not run);
+#       at the end the 10 slowest sections and the wall time. Exits nonzero if any check failed.
 #   run-tests.sh --one SECTION-FILE
 #       Runs one section in this process (what each parallel job runs). Sets HERE/PLUGIN/FIX,
 #       sources _lib.sh (check/check_rc/check_absent) and the section.
@@ -353,10 +353,11 @@ if [ "${1:-}" != --one ]; then
     # the real state folder must hold nothing of this run at its end: files changed after this stamp are read
     : >"$RUN/start"
     finish() { # index rc [timed-out]
-        local i="$1" rc="$2" n="${names[$1]}" d nf sc="" left lp la
+        local i="$1" rc="$2" n="${names[$1]}" d nf ns sc="" left lp la
         d=$(( $(ms) - starts[i] ))
         cat "$RUN/$n.log"
         nf="$(grep -c '^FAIL' "$RUN/$n.log")"
+        ns="$(grep -c '^SKIP' "$RUN/$n.log")"
         if [ -n "${3:-}" ]; then
             echo "FAIL $n: timed out after ${limit} s (HERDR_GRAPH_TEST_TIMEOUT); its processes were stopped"
             nf=$((nf + 1))
@@ -376,7 +377,7 @@ if [ "${1:-}" != --one ]; then
         kill_marked "${marks[$i]}" "${groups[$i]}"
         fails=$((fails + nf))
         pool_give "${slots[$i]}"; slots[i]=0
-        printf 'SECTION %s %d.%01ds %s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")"
+        printf 'SECTION %s %d.%01ds %s%s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")" "$([ "$ns" -eq 0 ] || echo ", $ns SKIP")"
         printf '%d\t%s\n' "$d" "$n" >>"$RUN/times"
         pids[i]="" running=$((running - 1))
     }

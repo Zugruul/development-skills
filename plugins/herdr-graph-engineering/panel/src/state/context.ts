@@ -23,7 +23,7 @@ import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
 import {colorLevel, lookLines, setDrawLook} from '../model/look-cells.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
-import {currentMove, moveButtons, moveKey, moves as movesOf, workingCount} from '../model/next-move.js';
+import {currentMove, handKey, moveButtons, moveKey, moves as movesOf, workingLanes, type Move} from '../model/next-move.js';
 import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
 import type {ReasonLink} from '../model/reason.js';
 import {INK_MAP, type Context} from './hit.js';
@@ -98,15 +98,18 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const moves = movesOf(inp.snap, state.filter);
   const cursorRow = rows[cursorIndex(state, rows)];
   const index = currentMove(moves, cursorRow, state.cardMove);
-  const shownMove = moves[index];
-  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, inp.columns - 2, inp.paneRows) : 1);
+  const current = moves[index];
+  const key = current ? handKey(current) : null;
+  const shownMove: Move | undefined = current && key && state.handed.has(key) ? {...current, handed: true} : current;
+  const buttons = shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(), handed: state.handed,
+    armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : [];
+  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, inp.columns - 2, inp.paneRows) : 1);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
-  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
-    buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(), handed: state.handed,
-      armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : []}, inp.columns - 2, cardH) : []};
+  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
+    buttons}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
   const shareable = standupShareable(su, inp.lanes);
@@ -169,6 +172,8 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     const pl = inp.lanes.get(p.key);
     const lines = pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines : [];
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.rounds};
+  } else if (p?.kind === 'files') {
+    popup = {total: p.buttons.length, rows: inner - POPUP_FIXED_ROWS.files};
   } else if (p?.kind === 'look') {
     const lines = lookLines(state.look, p.cursor, tw);
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};

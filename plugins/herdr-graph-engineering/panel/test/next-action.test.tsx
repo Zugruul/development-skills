@@ -1,12 +1,13 @@
-// What the user can do on each lane card (model/lane-next.ts): the first button resolves the problem or hands it
-// to the lane's orchestrator ([fix], [approve merge], [mark ready]), or the Reason says that nothing is needed.
+// Which lanes have a card, and what the user can do on it (model/lane-next.ts). Only a lane the user can act on has
+// one: its first button resolves it or hands it to the orchestrator ([fix], [approve merge], [mark ready]). A lane
+// where the engine, CI, an agent or the orchestrator acts next stays in the list only.
 // [dismiss] hides a card until what it is about changes; it changes nothing in the lane.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {applyAddressed, reconcile} from '../src/model/addressed.js';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {cardId} from '../src/model/lane-next.js';
+import {cardId, nobody} from '../src/model/lane-next.js';
 import {splitWidth} from '../src/model/layout.js';
 import {fitButtons} from '../src/model/next-move-cells.js';
 import {moveButtons, moves, type Move} from '../src/model/next-move.js';
@@ -26,9 +27,9 @@ const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const {flow: baseFlow, ...bare} = base;
 const mk = (section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
   ...bare, lane: 'a', root: '/work/app', owner: 'graph', section, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
-  prs: [], nodes: [], goal: null, gh: null, state_since: '2026-12-11T09:40:00Z', closed: null, waiting_merge: '', next_step: null, finish: null, manual: false, ...extra,
+  prs: [], nodes: [], goal: null, gh: null, state_since: '2026-11-30T12:00:00Z', closed: null, waiting_merge: '', next_step: null, finish: null, manual: false, ...extra,
 });
-const node = (name: string, status: GraphNode['status'], extra: Partial<GraphNode> = {}): GraphNode => ({...(base.nodes[0] as GraphNode), node: name, status, ref: '', role: '', live: '', runs_total: 1, loops: [], ...extra});
+const node = (name: string, status: GraphNode['status'], extra: Partial<GraphNode> = {}): GraphNode => ({...(base.nodes[0] as GraphNode), node: name, status, ref: '', role: '', live: '', runs_total: 1, loops: [], started_at: null, ended_at: null, gate: null, ...extra});
 const bad = (name: string) => ({name, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `https://ci.example/${name}`});
 const pr = (extra: Partial<PullRequest> = {}): PullRequest => ({number: 963, url: 'https://github.com/example/app/pull/963', state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: [], headRefOid: 'abc1234567', ...extra});
 const snapOf = (...lanes: Lane[]): ViewSnapshot => ({...FIXTURE, needs: [], lanes});
@@ -40,8 +41,32 @@ const land = (station: string, waits: string, extra: Partial<Lane> = {}): Lane =
 const ctxOf = (s: PanelState, snap: ViewSnapshot, columns = 100, paneRows = 40) =>
   contextFor(s, {snap, lanes: new Map(snap.lanes.map((l) => [laneKey(l), l])), columns, paneRows, listWidth: splitWidth(columns).list, rowsFor: createRowsCache()});
 const cardText = (s: PanelState, snap: ViewSnapshot, columns = 100, paneRows = 40): string[] => ctxOf(s, snap, columns, paneRows).card.lines.map((l) => l.map((x) => x.text).join(''));
+const RECENT = '2026-11-30T21:40:00Z';
+const LONG_AGO = '2026-11-30T12:00:00Z';
 const NOPR = 'a pull request of the lane (lane.sh set --key pr)';
 const failing = mk('reviewing', {prs: [pr({checks: [bad('lint'), bad('build')]})]});
+
+// the user's example: failed checks that the orchestrator handles now
+test('failed checks that somebody handles: no card and no place in the counter; the lane stays in the list', () => {
+  const fresh = {...failing, state_since: RECENT};
+  const waits = land('merge', 'you: auto-merge is off', {lane: 'b'});
+  assert.deepEqual(moves(snapOf(fresh), ''), []);
+  assert.deepEqual(cardText(INITIAL, snapOf(fresh)), ['✓ nothing needs you · 1 lane goes on: a']);
+  assert.match(cardText(INITIAL, snapOf(fresh, waits))[0] ?? '', /1 of 1/);
+  const row = ctxOf(INITIAL, snapOf(fresh)).rows.filter((r) => r.kind === 'lane' || r.kind === 'pr');
+  assert.ok(row.some((r) => r.kind === 'lane' && r.lane.lane === 'a') && row.some((r) => r.kind === 'pr' && /fail/.test(r.label)), 'in the list, with its state');
+});
+
+test('nobody handles a problem: no agent works, and no sign of work for longer than the stuck limit', () => {
+  const card = (extra: Partial<Lane>): boolean => moves(snapOf({...failing, ...extra}), '').length === 1;
+  assert.ok(card({}));
+  assert.ok(!card({recent: [`${RECENT} note by graph: the fix is on its way`]}), 'a line of the history');
+  assert.ok(!card({nodes: [node('impl', 'done', {started_at: LONG_AGO, ended_at: RECENT})]}), 'a run that ended now');
+  assert.ok(!card({nodes: [node('impl', 'running', {live: 'working', started_at: LONG_AGO, ended_at: null})]}), 'an agent works');
+  assert.ok(card({nodes: [node('impl', 'running', {live: 'idle', started_at: LONG_AGO, ended_at: null})]}), 'an idle agent does not');
+  assert.ok(!card({prs: [pr({checks: [{...bad('lint'), completedAt: RECENT}]})]}), 'the check failed now');
+  assert.ok(!card({stuck_after: 86_400}), 'the limit of the view counts');
+});
 
 test('the card of failed checks: its first button hands them to the orchestrator', () => {
   assert.equal(texts(failing)[0], '[fix]');
@@ -54,15 +79,15 @@ test('the card of a finished lane with no pull request: a first button, and no i
   assert.doesNotMatch(cardText(INITIAL, snapOf(l)).join(' '), /lane\.sh|--key/);
 });
 
-// every kind and state of a lane card: its Reason and its first button; engine: nothing is needed from the user
+// every state of a lane: the first button and the Reason of its card; ENGINE: never a card
 const FIX = '[fix]';
-const ENGINE = 'engine';
+const ENGINE = 'no card';
 const auto = (on: boolean): Partial<Lane> => ({flow: {states: [], states_total: 0, post: {...(baseFlow?.post ?? {}), merge: {auto: on, waits: ''}} as never}});
+const MANUAL = '‼ needs manual intervention: review finished-pass unhandled after two reminders; the orchestrator acts';
 const STATES: readonly (readonly [string, Lane, string, RegExp])[] = [
   ['a failed step', mk('working', {nodes: [node('tests', 'failed')]}), FIX, /^The tests step failed\./],
-  ['a failed step, its retry is due', mk('working', {nodes: [node('tests', 'failed', {loops: [{to: 'impl', on: 'fail', taken: 0, last_at: null, pending: true, stopped: null}]})]}), ENGINE, /runs it again next/],
-  ['failed checks, the implementer runs', {...failing, nodes: [node('impl', 'running', {role: 'implementer'})]}, ENGINE, /The impl step works on the lane now/],
-  ['failed checks, only a reviewer runs', {...failing, nodes: [node('review', 'running', {role: 'reviewer'})]}, FIX, /failed checks/],
+  ['failed checks, the implementer runs', {...failing, nodes: [node('impl', 'running', {role: 'implementer', live: 'working'})]}, ENGINE, /./],
+  ['failed checks, a reviewer runs', {...failing, nodes: [node('review', 'running', {role: 'reviewer', live: 'working'})]}, ENGINE, /./],
   ['no pull request', mk('landable', {next_step: {station: 'pr', kind: 'post', waits_for: NOPR}}), FIX, /no pull request/],
   ['re-opened work with no pull request', land('pr', 'a new pull request of the re-opened work (PR 4 is merged)'), FIX, /no pull request/],
   ['unknown facts', land('pr', 'PR facts unknown: HTTP 502'), FIX, /GitHub/],
@@ -74,48 +99,56 @@ const STATES: readonly (readonly [string, Lane, string, RegExp])[] = [
   ['a required review', land('reviews', 'a required review'), FIX, /review/],
   ['a failed check past the ones read', land('ci', 'failed (a check past the ones read)'), FIX, /failed checks/],
   ['CI state unknown', land('ci', 'CI state unknown: 3 checks read, no total and no rollup state'), FIX, /GitHub/],
-  ['CI runs', land('ci', '2 running'), ENGINE, /checks.*still run/],
+  ['CI runs', land('ci', '2 running'), ENGINE, /./],
   ['the user approves the merge', land('merge', 'you: auto-merge is off'), '[approve merge]', /You must approve the merge/],
   ['a version bump with auto-merge off', land('bump', 'plugin x: the version is not set', auto(false)), '[approve merge]', /You must approve the merge/],
-  ['a version bump with auto-merge on', land('bump', 'plugin x: the version is not set', auto(true)), ENGINE, /merges it next/],
+  ['a version bump with auto-merge on', land('bump', 'plugin x: the version is not set', auto(true)), ENGINE, /./],
   ['the user marks it ready', land('ready', 'you: mark it ready'), '[mark ready]', /draft/],
-  ['the engine marks it ready', land('ready', 'the engine marks it ready'), ENGINE, /draft/],
-  ['the merge queue', land('queue', 'place 2/3'), ENGINE, /number 2 of 3/],
-  ['the engine merges', land('merge', 'ready to merge'), ENGINE, /^The work is finished\. The engine merges it next\. You do not need to do anything\.$/],
-  ['the merge check is due', land('merge', 'not checked yet (merge.sh check)'), ENGINE, /merges it next/],
+  ['the engine marks it ready', land('ready', 'the engine marks it ready'), ENGINE, /./],
+  ['the merge queue', land('queue', 'place 2/3'), ENGINE, /./],
+  ['the engine merges', land('merge', 'ready to merge'), ENGINE, /./],
+  ['the merge check is due', land('merge', 'not checked yet (merge.sh check)'), ENGINE, /./],
   ['the merge check refused', land('merge', 'an ask is not met: ask 2: docs'), FIX, /part of the request is not done/],
   ['an unknown refusal', land('merge', 'branch feat/a is not in /work/app'), FIX, /merge check found a problem/],
-  ['a graph step runs', mk('landable', {next_step: {station: 'docs', kind: 'node', waits_for: 'runs'}}), ENGINE, /docs step runs/],
+  ['a graph step runs', mk('landable', {next_step: {station: 'docs', kind: 'node', waits_for: 'runs'}}), ENGINE, /./],
   ['a graph step waits for a person', mk('landable', {next_step: {station: 'look', kind: 'node', waits_for: 'you'}}), FIX, /look step waits for your decision/],
-  ['the lane ends at its pull request', land('done', 'the definition ends at the pull request (ready)'), ENGINE, /DONE next/],
+  ['the lane ends at its pull request', land('done', 'the definition ends at the pull request (ready)'), ENGINE, /./],
   ['nothing recorded', mk('landable'), FIX, /not recorded/],
   ['merged', mk('merged', {finish: {by: 'user', why: 'auto-done off'}}), '[move to DONE]', /move it to DONE/],
   ['done', mk('done', {finish: {by: 'user', why: 'auto-close (lane), but agent entries not confirmed'}}), '[move to CLOSED]', /move it to CLOSED/],
-  ['needs you, no question', mk('needs', {manual: true, attention: ['‼ needs manual intervention: review finished-pass unhandled after two reminders; the orchestrator acts']}), '[start]', /./],
+  ['needs you, a blocked step', mk('needs', {nodes: [node('impl', 'blocked')]}), '[start]', /waits for you/],
+  ['needs you, no question', mk('needs', {manual: true, attention: [MANUAL]}), '[start]', /not recorded yet\. Nobody works on it\. Press start/],
 ];
 
-test('every state of a lane card has an answer to "what can I do?"', () => {
+// the states where the user acts next: their card does not wait for the stuck limit
+const USER = /approves|marks it ready$|version bump with auto-merge off|for a person|^merged|^done|blocked step/;
+
+test('every state: a card only where the user can act, with an action and no internal word', () => {
   for (const [name, l, act, says] of STATES) {
-    const m = one(l);
-    const b = moveButtons(m, NO_MARKS);
+    const ms = moves(snapOf(l), '');
+    if (act === ENGINE) { assert.equal(ms.length, 0, `${name}: no card`); continue; }
+    const m = ms[0];
+    assert.ok(m, `${name}: a card`);
     const r = reasonOf(m).text;
     assert.match(r, says, name);
     assert.ok(r.split(/(?<=[.!?])\s/).length <= 3, `${name}: ${r}`);
-    assert.doesNotMatch(r, /lane\.sh|merge\.sh|--\w|\bPR facts\b|entries|rollup/, `${name}: no internal word: ${r}`);
-    if (act === ENGINE) {
-      assert.match(r, /You do not need to do anything\.$/, name);
-      assert.ok(!b.some((x) => x.act === 'fix' || x.act === 'approve'), name);
-    } else assert.equal(b[0]?.text, act, `${name}: ${b.map((x) => x.text).join(' ')}`);
+    assert.doesNotMatch(r, /lane\.sh|merge\.sh|--\w|\bPR facts\b|entries|rollup|do not need to do/, `${name}: ${r}`);
+    const b = moveButtons(m, NO_MARKS);
+    assert.equal(b[0]?.text, act, name);
     assert.equal(b.at(-1)?.text, '[dismiss]', name);
+    const user = USER.test(name) && !name.startsWith('the engine');
+    assert.equal(moves(snapOf({...l, state_since: RECENT}), '').length, user ? 1 : 0, `${name}: ${user ? 'the user acts: at once' : 'the orchestrator acts first'}`);
+    assert.equal(r.includes('Nobody works on it.'), !user, name);
   }
 });
 
-test('failed checks while ignore-ci is on: no failure card; the Reason says what the lane really waits for', () => {
+test('failed checks while ignore-ci is on: no card, or the card of what the lane really waits for', () => {
   const ignored = {...failing, ci_ignored: true};
   assert.equal(moves(snapOf(ignored), '').length, 0, 'a lane in review: no card');
   const l = {...ignored, section: 'landable' as const, next_step: {station: 'merge', kind: 'post' as const, waits_for: 'ready to merge (CI skipped: lint (ignore-ci))'}};
-  assert.equal(one(l).kind, 'landable');
-  assert.equal(reasonOf(one(l)).text, 'The failed checks are ignored. The engine merges it next. You do not need to do anything.');
+  assert.equal(moves(snapOf(l), '').length, 0, 'the engine merges it next: no card');
+  const mine = {...l, next_step: {station: 'merge', kind: 'post' as const, waits_for: 'you: auto-merge is off'}};
+  assert.equal(reasonOf(one(mine)).text, 'The failed checks are ignored. Auto-merge is off. You must approve the merge.');
 });
 
 const press = (l: Lane, act: 'fix' | 'approve' | 'dismiss'): Intent => ({type: 'card', move: one(l).ref, act});
@@ -130,6 +163,8 @@ test('[fix] sends one complete message; the button then waits, and a second pres
   await store.settled();
   await new Promise((r) => { setTimeout(r, 5); });
   assert.match(cardText(store.getState(), snap).join('\n'), /▌ \[waiting\]/);
+  assert.match(cardText(store.getState(), snap).join(' '), /Pull request #963 has failed checks\. The orchestrator has it\./);
+  assert.doesNotMatch(cardText(store.getState(), snap).join(' '), /Press fix/);
   store.dispatch(press(failing, 'fix'));
   assert.equal(sent.length, 1);
   const e = sent[0] as Extract<Effect, {type: 'startItem'}>;
@@ -139,6 +174,19 @@ test('[fix] sends one complete message; the button then waits, and a second pres
   // a new head with failed checks is a new problem: the button acts again
   store.reconcile(snapOf({...failing, prs: [pr({headRefOid: 'fff', checks: [bad('lint')]})]}));
   assert.equal(store.getState().handed.size, 0);
+});
+
+test('[start] of a NEEDS YOU lane with no question waits the same way', async () => {
+  const l = mk('needs', {manual: true, attention: [MANUAL]});
+  const snap = snapOf(l);
+  let sent = 0;
+  const store = createStore(INITIAL, (s) => ctxOf(s, snap), {run: async () => { sent++; return {ok: true, message: 'sent'}; }}, undefined, {update, markMs: 0});
+  store.dispatch({type: 'card', move: one(l).ref, act: 'start'});
+  await store.settled();
+  await new Promise((r) => { setTimeout(r, 5); });
+  assert.match(cardText(store.getState(), snap).join(' '), /not recorded yet\. The orchestrator has it\. .*\[waiting\]/);
+  store.dispatch({type: 'card', move: one(l).ref, act: 'start'});
+  assert.equal(sent, 1);
 });
 
 test('a hand-over that failed does not wait: the button acts again', async () => {
@@ -181,6 +229,7 @@ test('[dismiss] hides the card and its place in the counter, until what it is ab
   for (const [name, l] of STATES) {
     const other = {...failing, lane: 'b'};
     const hidden = {...l, dismissed_cards: [cardId(l) as string]};
+    if (moves(snapOf(l), '').length === 0) continue; // no card to dismiss
     const ms = moves(snapOf(hidden, other), '');
     assert.deepEqual(ms.map((m) => m.lane?.lane), ['b'], name);
     const ctx = ctxOf(INITIAL, snapOf(hidden));
@@ -220,10 +269,24 @@ test('a dismissal hides the card at once, and stays from the view after a tick a
   assert.equal(reconcile(map, snapOf(l)).size, 0, 'the engine has it');
 });
 
+test('i is the one dismiss key: it works on every kind of card that has [dismiss]', () => {
+  const alert: ViewSnapshot = {...snapOf(), needs: [{session: 'panel', id: 1, title: 'GitHub facts are stale', text: 'GitHub could not be read.', prompts: [], alert: {key: 'gh', since: LONG_AGO}} as never]};
+  const ask = snapOf(mk('needs', {asks: [{node: 'impl', agent: 'x', text: 'Which port?', gen: 'g1'}]}));
+  const need: ViewSnapshot = {...snapOf(), needs: [{session: 'graph', id: 2, title: 'Reload', text: 'Reload', prompts: []}]};
+  for (const snap of [alert, ask, need, snapOf(failing)]) {
+    const [armed] = update(INITIAL, {type: 'cardDismiss'}, {...ctxOf(INITIAL, snap), needs: snap.needs});
+    assert.equal(armed.cardArmed?.act, 'dismiss');
+    assert.equal(update(armed, {type: 'cardDismiss'}, {...ctxOf(armed, snap), needs: snap.needs})[1]?.type, 'dismiss', moves(snap, '')[0]?.kind);
+  }
+  assert.equal(nobody('fix'), 'Nobody works on it. Press fix to hand it to the orchestrator.');
+});
+
 test('narrow and short cards: the first button drops last', () => {
   for (const l of [failing, land('merge', 'you: auto-merge is off'), mk('landable')]) {
     const b = moveButtons(one(l), NO_MARKS);
     assert.deepEqual(fitButtons(b, b[0]?.text.length ?? 0).map((x) => x.text), [b[0]?.text]);
+    const armed = moveButtons(one(l), {...NO_MARKS, armed: 'dismiss'});
+    assert.deepEqual(fitButtons(armed, `${b[0]?.text} [confirm?]`.length).map((x) => x.text), [b[0]?.text, '[confirm?]'], 'with an armed [confirm?]');
     const short = cardText(INITIAL, snapOf(l), 60, 15);
     assert.equal(short.length, 1);
     assert.ok(short[0]?.includes(b[0]?.text ?? '-'), short[0]);

@@ -1,12 +1,12 @@
 # Start NEEDS YOU item
 
-The panel's green `[start]` (key `s`) on a NEEDS YOU item sends its orchestrator one message. An orchestrator entry with a prompt shows `[send]` instead: it types the prompt into the orchestrator's pane and submits it, and sends no other message. It starts with the line `Start NEEDS YOU item v1`, then one field per line: `item` (`lane-question`, `session-need`, `live-ask`, `lane-needs` or `lane-next`), `id` (for a `live-ask`: `node <node>, agent <agent>, ask <gen>`, where `<gen>` is the ask's generation: a new ask of the same agent has a new one), `lane`, `waiting since`, `lane state`, `nodes`, `blocked or asking`, `PR`, `last note`, then `check`, `record` and `clear if stale` (a `live-ask` adds `relay`): the exact commands for this item. The item's own words follow between a `<<<` line and a `>>>` line.
+The panel's green `[start]` (key `s`) on a NEEDS YOU item sends its orchestrator one message. An orchestrator entry with a prompt shows `[send]` instead: it types the prompt into the orchestrator's pane and submits it, and sends no other message. It starts with the line `Start NEEDS YOU item v1`, then one field per line: `item` (`lane-question`, `session-need`, `live-ask`, `lane-needs` or `lane-next`), `id` (for a `live-ask`: `node <node>, agent <agent>, ask <gen>`, where `<gen>` is the ask's generation: a new ask of the same agent has a new one), `lane`, `waiting since`, `lane state`, `nodes`, `blocked or asking`, `PR`, `last note`, for an item with files one `file` line each (at most 6) and `show files` (the command of section 2), then `check`, `record` and `clear if stale` (a `live-ask` adds `relay`): the exact commands for this item. The item's own words follow between a `<<<` line and a `>>>` line.
 
 `[N address all]` (key `N`, on the NEEDS YOU header, folded or open) sends one message that starts with the line `Address all NEEDS YOU items v1`, then `count: <n>`, then one `Start NEEDS YOU item v1` block per open item this orchestrator owns, separated by blank lines (entries with a prompt are left out: the user sends those). Handle each block by this file, one at a time: check it (section 1), and ask the user one question per item that still holds (section 2), never several at once. A last line `<n> more item(s) not in this message` means the message hit its size cap: read those with `lane.sh item` and `session.sh show`.
 
 ## A lane card's hand-over (`lane-next`)
 
-The first button of a failed or landable lane's card (`[fix]`, `[approve merge]`, `[mark ready]`) sends an item of the kind `lane-next`. The user saw the problem and wants you to act: the item asks no question, so section 2 applies only when you cannot go on without a decision. Its extra fields: `id` (what it is about, such as `failed-checks`, `failed-step`, `no-pull-request`, `stale-facts`, `conflict`, `changes-requested`, `approve-merge`), `wanted` (`fix`, `merge` or `ready`), `failed steps`, `failed checks` (each with its link), `waits for` (the engine's next step), `link` and `head` (the lane's pull request and its head commit).
+The first button of a failed or landable lane's card (`[fix]`, `[approve merge]`, `[mark ready]`) sends an item of the kind `lane-next`. The panel shows a problem only after nobody worked on it for longer than the stuck limit, so it waits for you. The user wants you to act: the item asks no question, so section 2 applies only when you cannot go on without a decision. Its extra fields: `id` (what it is about, such as `failed-checks`, `failed-step`, `no-pull-request`, `stale-facts`, `conflict`, `changes-requested`, `approve-merge`), `wanted` (`fix`, `merge` or `ready`), `failed steps`, `failed checks` (each with its link), `waits for` (the engine's next step), `link` and `head` (the lane's pull request and its head commit).
 
 1. Check it with the `check` line (`lane.sh show --repo <root> --lane <lane>`). The problem is gone: say so in one line and stop.
 2. Act by `wanted`:
@@ -17,6 +17,7 @@ The first button of a failed or landable lane's card (`[fix]`, `[approve merge]`
      - `stale-facts`: `ghfacts.sh request`. When the read fails again, tell the user the error.
      - `conflict`, `changes-requested`, `old-pass`, `not-pushed`, `uncommitted`, `request-not-done`: send it to the implementer, with the link.
      - `review-required`: ask the user who reviews it, or for their own review on GitHub.
+     - `step-<node>`: the step waits for a decision of the user: ask them as section 2 says.
      - Another id: the `waits for` line says what is missing.
    - `merge`: the user approved the merge of the pull request at `head`, and confirmed it in the panel. Do not ask again. A newer head than `head` is not approved: tell the user and stop. Else turn auto-merge on for this lane only (`session.sh automerge on --repo <root> --lane <lane>`) and run `merge.sh run --repo <root> --lane <lane>`, which makes every check. When it refuses, turn auto-merge off for the lane again and tell the user the reason. Never `gh pr merge`, and never `--bypass-checks`: the press is not the user's word to skip a check.
    - `ready`: the user approved that the pull request at `link` is marked ready, and confirmed it in the panel: `gh pr ready <url>`. It is no approval of the merge.
@@ -59,6 +60,8 @@ Ask with your client's question tool:
 | Codex | request_user_input |
 | OpenCode | the `question` tool |
 | none | a numbered plain-text block: the question, then one numbered option per line |
+
+**Show the files first.** For an item with files, run the message's `show files` command before the dialog: `bash "../../scripts/open-files.sh" show` with `--repo <root> --lane <lane> --id <id>` (a `live-ask`: `--node <node>`; a `session-need`: `--session <session> --id <id>`). Name each path it prints in the question text. On `OFFER`, offer to open them, and on a yes run it again with `--yes`. While AFK is on it opens nothing: name the paths and the panel's `[open]` buttons. Never ask the user to judge a file that was not shown. The format and the lines: `file-refs.md`.
 
 While AFK is on, the click is the user's: open one dialog for this item only, as below, record the answer, and stay AFK. Never turn AFK off for it, never ask whether the user is still away, and open no dialog for any other item. The `settings` skill (`afk`, "When the user is back") holds this rule.
 

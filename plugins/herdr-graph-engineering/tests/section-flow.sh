@@ -206,6 +206,7 @@ echo "== flow: ignored checks: the next step is what the lane really waits for =
 check_eq "a failed check counts by default" 'false' "$(wview ci10 .ci_ignored)"
 wn session ignore-ci on --repo "$W_REPO" --lane ci10 >/dev/null
 wtick
+check_eq "the view gives the stuck limit" '7200' "$(wview ci10 .stuck_after)"
 check_eq "ignore-ci on: the view says so" 'true' "$(wview ci10 .ci_ignored)"
 check_eq "ignore-ci on: the next step is past ci" 'false' "$(wview ci10 '.next_step.station == "ci"')"
 check_eq "another lane's failed check still counts" 'false "ci"' "$(wview ci11 '.ci_ignored, .next_step.station' | tr '\n' ' ' | sed 's/ $//')"

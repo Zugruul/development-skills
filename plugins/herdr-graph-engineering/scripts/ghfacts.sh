@@ -48,7 +48,8 @@
 # Every repository of the cycle gets stale_since and backoff_until in its cache, also the ones the
 # cycle had not reached when it stopped, and so does a cycle that starts during a backoff.
 # It never retries in the same cycle. A success clears stale_since, and so does a cycle that finds
-# a repository with no open lane that wants facts (nothing to fetch is no failure).
+# a repository with no open lane that wants facts (nothing to fetch is no failure); when no repository
+# wants any, status.json's clears too. A repository with no GitHub remote is skipped and never stale.
 # ETag gate (fetch only, not refresh; OFF unless HERDR_GRAPH_GH_ETAG=1): before the GraphQL query, one conditional REST request
 # `GET repos/O/R/pulls?state=all&sort=updated&direction=desc&per_page=50` with If-None-Match and the
 # ETag stored in the cache (.etag). A 304 (no pull request of the repository changed: a push, a
@@ -158,6 +159,23 @@ nwo_of() {
     printf '%s' "$n"
 }
 
+# has_github REPO: a remote on github.com, or a repository that gh named (the cache's .repo, or this
+# cycle's DONE_REPOS: an SSH host alias, GitHub Enterprise). Asks gh nothing.
+DONE_REPOS=()
+has_github() {
+    local r
+    git -C "$1" remote -v 2>/dev/null | grep -E $'\t''([a-z+]+://)?([^/@]*@)?github\.com[:/]' >/dev/null && return 0
+    for r in ${DONE_REPOS[@]+"${DONE_REPOS[@]}"}; do [ "$r" != "$1" ] || return 0; done
+    [ -n "$(cache_read "$1" | jq -r '.repo // empty')" ]
+}
+# clear_stale REPO: takes the stale mark off its cache (nothing to fetch there is no failure)
+clear_stale() {
+    local c
+    c="$(cache_read "$1")"
+    [ "$(jq -r '.stale_since // ""' <<<"$c")" = "" ] ||
+        cache_write "$1" "$(jq -c '.stale_since = null | .backoff_until = null | .error = null' <<<"$c")"
+}
+
 # wants REPO: {urls: [...], branches: [...]}: what the open lanes of the repository need read now.
 # A recorded or mentioned pull request already known MERGED (or a final mentioned CLOSED) is left out.
 # The branch is wanted only for a lane that can open a pull request: a graph node with access write,
@@ -233,11 +251,13 @@ NORM='def norm: {number, url, title: (.title // ""), state, isDraft, mergedAt, u
 # mark_stale SINCE UNTIL ERROR: every repository of the cycle (repo_list, with a lane folder) gets
 # the backoff in its cache, also the ones the cycle did not reach before it stopped: their facts
 # are unknown too, never shown as current. SINCE is kept where the cache already has one.
+# A repository with no GitHub remote has no facts to fetch: never stale.
 mark_stale() {
     local r
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         lane_dir "$r" >/dev/null 2>&1 && [ -d "$(lane_dir "$r")" ] || continue
+        has_github "$r" || { clear_stale "$r"; continue; }
         cache_write "$r" "$(jq -c --arg s "$1" --arg u "$2" --arg e "$3" '. + {schema: 1, stale_since: (.stale_since // $s), backoff_until: $u, error: $e}
             | .prs //= {} | .branches //= {} | .foreign //= {}' <<<"$(cache_read "$r")")"
     done < <(repo_list)
@@ -352,7 +372,8 @@ unchanged() {
 
 # cycle FORCE: one fetch cycle over the repositories
 cycle() {
-    local force="$1" st now bu gbu r nwo w c last gap done_repos=() rc=0
+    local force="$1" st now bu gbu r nwo w c last gap wanted=0 rc=0
+    DONE_REPOS=()
     gh_installed || { echo "FAILED gh is not installed"; return 1; }
     now="$(epoch)" st="$(status_read)"
     bu="$(iso_epoch "$(jq -r '.backoff_until // ""' <<<"$st")")"
@@ -376,6 +397,7 @@ cycle() {
         if [ $((now - last)) -lt "$gap" ] && { [ "$force" -eq 0 ] || ! wants "$r" >"$GHDIR/wants.$$" 2>/dev/null ||
             ! jq -e --argjson c "$(jq -c '.wants.urls // []' <<<"$c")" 'any(.urls[]; . as $u | $c | index($u) | not)' "$GHDIR/wants.$$" >/dev/null 2>&1; }; then
             rm -f "$GHDIR/wants.$$"
+            wanted=1
             printf 'SKIP %s fetched %ss ago\n' "$r" $((now - last)); continue
         fi
         # a lane file that cannot be read: FAILED, the facts marked unknown (stale, with why), no query
@@ -383,19 +405,19 @@ cycle() {
             w="$(printf '%s' "$w" | tr '\n' ' ' | sed 's/ *$//' | cut -c1-300)"
             # the repository too, so the engine shows this error, not "no GitHub facts yet"
             nwo="$(nwo_of "$r")"
+            rm -f "$GHDIR/wants.$$"
+            [ -n "$nwo" ] || { clear_stale "$r"; printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
             cache_write "$r" "$(jq -c --arg now "$(now)" --arg e "$w" --arg nwo "$nwo" '. + {schema: 1, stale_since: (.stale_since // $now), error: $e}
-                | (if $nwo != "" then .repo = $nwo else . end)
+                | .repo = $nwo
                 | .prs //= {} | .branches //= {} | .foreign //= {}' <<<"$c")"
             printf 'FAILED %s %s\n' "$r" "$w"
-            rm -f "$GHDIR/wants.$$"; rc=1; continue
+            wanted=1 rc=1; continue
         fi
         w="$(cat "$GHDIR/wants.$$")"; rm -f "$GHDIR/wants.$$"
         if [ "$(jq '(.urls | length) + (.branches | length)' <<<"$w")" -eq 0 ]; then
             # nothing to fetch is no failure: a stale mark left from an earlier failure clears, else
             # it never would (no query runs here again until a lane wants facts)
-            if [ "$(jq -r '.stale_since // ""' <<<"$c")" != "" ]; then
-                cache_write "$r" "$(jq -c '.stale_since = null | .backoff_until = null | .error = null' <<<"$c")"
-            fi
+            clear_stale "$r"
             printf 'SKIP %s no open lane with a pull request or branch\n' "$r"; continue
         fi
         # no wanted pull request OPEN (or not yet read): only branches waiting for one, IDLE_EVERY
@@ -403,11 +425,11 @@ cycle() {
             (.prs // {}) as $p | (.foreign // {}) as $f | (.branches // {}) as $b
             | any($w.urls[]; . as $u | (($f[$u] // ([$p[] | select(.url == $u)] | first)) // {state: "OPEN"}).state == "OPEN")
               or any($w.branches[]; $b[.] == null or any($b[.][]; ($p[tostring].state // "") == "OPEN"))' >/dev/null <<<"$c"; then
-            printf 'SKIP %s fetched %ss ago, no open pull request (every %ss)\n' "$r" $((now - last)) "$IDLE_EVERY"; continue
+            printf 'SKIP %s fetched %ss ago, no open pull request (every %ss)\n' "$r" $((now - last)) "$IDLE_EVERY"; wanted=1; continue
         fi
         nwo="$(nwo_of "$r")"
-        [ -n "$nwo" ] || { printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
-        done_repos+=("$r")
+        [ -n "$nwo" ] || { clear_stale "$r"; printf 'SKIP %s not a GitHub repository\n' "$r"; continue; }
+        DONE_REPOS+=("$r")
         if [ "$force" -eq 0 ] && [ "$ETAG_GATE" = 1 ]; then
             unchanged "$r" "$nwo" "$w"
             case $? in
@@ -426,9 +448,12 @@ cycle() {
             *) fail_cycle "$FAIL_KIND" "$FAIL_HDR" "$FAIL_MSG"; return 4 ;;
         esac
     done < <(repo_list)
-    if [ ${#done_repos[@]} -gt 0 ]; then
+    if [ ${#DONE_REPOS[@]} -gt 0 ]; then
         status_write "$(jq -c --arg now "$(now)" --arg next "$(epoch_iso $(($(epoch) + EVERY)))" \
             '. + {ok_at: $now, stale_since: null, backoff_until: null, error: null, kind: null, fails: 0, next_at: $next}' <<<"$(status_read)")"
+    elif [ "$wanted" -eq 0 ] && [ -z "$repos" ] && [ "$(jq -r '.stale_since // ""' <<<"$st")" != "" ]; then
+        # no repository wants facts any more: the panel's stale alert clears, no later fetch would do it
+        status_write "$(jq -c '. + {stale_since: null, backoff_until: null, error: null, kind: null, fails: 0}' <<<"$(status_read)")"
     fi
     return "$rc"
 }
