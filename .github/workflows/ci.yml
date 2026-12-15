@@ -74,13 +74,9 @@ jobs:
     # the Rust engine binary (plugins/herdr-graph-engineering/engine, docs/engine-rust.md): the
     # toolchain pinned in rust-toolchain.toml through the plugin's own preflight (rustup into the
     # home, no sudo), then fmt, clippy -D warnings, docs, unit tests and the release build; the
-    # Linux binary goes to the herdr-graph-tests-rust jobs, the macOS one runs its sections here
-    name: engine (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    # binary goes to the herdr-graph-tests-rust jobs
+    name: engine (ubuntu-latest)
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: plugins/herdr-graph-engineering/engine
@@ -109,18 +105,37 @@ jobs:
             echo "unsafe code in the engine (docs/engine-rust.md, Unsafe code)"; exit 1
           fi
       - uses: actions/upload-artifact@v4
-        if: matrix.os == 'ubuntu-latest'
         with:
           name: herdr-graph-linux-x86_64
           path: plugins/herdr-graph-engineering/engine/target/release/herdr-graph
           if-no-files-found: error
-      - name: jq and yq (macOS)
-        if: matrix.os == 'macos-latest'
+
+  engine-macos:
+    # the same binary on macOS, and the engine sections on it with bash 3.2. A job of its own: no
+    # Linux job waits for a macOS runner, or is skipped when GitHub has none
+    name: engine (macos-latest)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: plugins/herdr-graph-engineering/engine
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain (engine-preflight.sh install)
+        run: bash ../scripts/engine-preflight.sh install
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: test
+        run: cargo test --workspace --locked
+      - name: build (engine-preflight.sh build)
+        run: bash ../scripts/engine-preflight.sh build
+      - name: jq and yq
         run: |
           command -v jq >/dev/null || brew install jq
           command -v yq >/dev/null || brew install yq
-      - name: the engine sections on the binary, bash 3.2 (macOS)
-        if: matrix.os == 'macos-latest'
+      - name: the engine sections on the binary, bash 3.2
         working-directory: .
         env:
           HERDR_GRAPH_TEST_TIMEOUT: 1800

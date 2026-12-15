@@ -77,7 +77,7 @@ HERDR_GRAPH_TEST_ENGINE=rust bash plugins/herdr-graph-engineering/tests/run-test
 - `section-engineparity.sh` runs each ported command through its bash body and through the binary on the same input. Stdout, stderr and the exit code must be byte-equal. Without a binary, it prints `SKIP`.
 - `section-bin.sh` tests the switch with a fake binary. `section-enginepreflight.sh` tests the preflight with stub tools.
 
-In CI, the `engine` job runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo doc`, `cargo test` and the release build on Linux and macOS. The `herdr-graph-tests-rust` jobs run the whole suite on the Linux binary.
+In CI, the `engine` job runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo doc`, `cargo test` and the release build on Linux. The `herdr-graph-tests-rust` jobs then run the whole suite on that binary. The `engine-macos` job runs clippy, the tests and the release build on macOS, and the engine sections on that binary with bash 3.2. No Linux job waits for it.
 
 Sections that run the same in both modes: a section that sources `scripts/src/*.sh` tests bash functions, and a section that calls a script with `env -i` or its own environment drops the switch. Both run bash bodies in both modes. This is correct: only a ported command changes.
 
