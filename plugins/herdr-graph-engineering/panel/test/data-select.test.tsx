@@ -12,6 +12,7 @@ import {mockEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 import {uiStatePath, writeGraphView, writeMapLayout} from '../src/source/ui-state.js';
+import {EVENT_LIMIT} from './budget.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const scratch = (): string => mkdtempSync(join(tmpdir(), 'data-select-'));
@@ -56,14 +57,14 @@ for (const watch of [true, false]) {
     b.start((s) => { if (s) seenB.push(s); });
     try {
       writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon-a'});
-      await until(() => seenA.length, (n) => n === 1, 1500);
+      await until(() => seenA.length, (n) => n === 1, EVENT_LIMIT);
       assert.equal(seenB.length, 0, 'the other data pane does not move');
       writeSelection(dir, 'w2:p2', {repo: '/r/b/.git', lane: 'mon-a'});
-      await until(() => seenB.length, (n) => n === 1, 1500);
+      await until(() => seenB.length, (n) => n === 1, EVENT_LIMIT);
       assert.equal(seenA.length, 1);
       assert.deepEqual([seenA[0]?.repo, seenB[0]?.repo], ['/r/a/.git', '/r/b/.git'], 'two repositories with the same lane name stay apart');
       writeSelection(dir, 'w1:p2', {repo: '/r/a/.git', lane: 'mon-c'});
-      await until(() => a.current()?.lane, (l) => l === 'mon-c', 1500);
+      await until(() => a.current()?.lane, (l) => l === 'mon-c', EVENT_LIMIT);
       assert.equal(b.current()?.lane, 'mon-a');
     } finally {
       a.stop();
@@ -124,7 +125,7 @@ test('the graph panel with no monitor selected writes its monitors\' repository,
   const app = render(<App source={new MockSource({lanes, needs: [], writtenAt: '', now: '2026-12-04T00:20:00Z'})} effects={mockEffects}
     size={{columns: 90, rows: 30}} mouse={false} selection={w} />);
   try {
-    const s = await until(() => readSelection(join(dir, 'w1:p2.json')), (v) => v !== null, 1500);
+    const s = await until(() => readSelection(join(dir, 'w1:p2.json')), (v) => v !== null, EVENT_LIMIT);
     assert.equal(s?.repo, '/r/app/.git', 'the monitors\' git common dir');
     assert.equal(s?.lane, '', 'no lane: the data pane shows All');
     assert.deepEqual([...(s?.lanes ?? [])].sort(), ['mon', 'mon-b']);

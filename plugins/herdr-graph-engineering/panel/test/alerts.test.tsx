@@ -15,6 +15,7 @@ import {App} from '../src/ui/App.js';
 import {Footer} from '../src/ui/Footer.js';
 import {messageLines} from '../src/model/derive.js';
 import {footerRows, messageRowsOf} from '../src/state/context.js';
+import {EVENT_LIMIT} from './budget.js';
 
 const OPT = {flipped: new Set<string>(), allClosed: false, filter: '', width: 60};
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -66,11 +67,11 @@ test('mounted: an action message never hides a missing view; the warning clears 
     app.stdin.write('r');
     await until(app.lastFrame, /mock: ghfacts\.sh request/, true, 1000, 'the refresh message shows');
     unlinkSync(join(dir, 'view.json'));
-    const f = await until(app.lastFrame, /missing \(last good view kept\)/, true, 1500, 'the missing-view warning shows');
+    const f = await until(app.lastFrame, /missing \(last good view kept\)/, true, EVENT_LIMIT, 'the missing-view warning shows');
     assert.match(f, /mock: ghfacts\.sh request/, 'the old action message is still there, on its own line');
     assert.match(f, /checkout-retry/, 'the last good lanes stay');
     writeView(FIXTURE.lanes);
-    await until(app.lastFrame, /missing \(last good view kept\)/, false, 1500, 'the warning clears once a valid view returns');
+    await until(app.lastFrame, /missing \(last good view kept\)/, false, EVENT_LIMIT, 'the warning clears once a valid view returns');
     app.unmount();
   } finally {
     rmSync(dir, {recursive: true, force: true});
