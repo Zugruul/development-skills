@@ -9,7 +9,9 @@
 # shell, only when it exists, and never to a program that could run it.
 
 FILES_MAX=40    # the most references of one question
+# shellcheck disable=SC2034  # open-files.sh reads it
 FILES_SHOW=4    # open-files.sh show opens this many by itself; more are offered (panel: FILES_FEW)
+# shellcheck disable=SC2034  # open-files.sh reads it
 FILES_ALL=12    # the most files one [open all], or show --yes, opens (panel: FILES_ALL)
 
 # file_system: linux, macos, wsl or windows (Git Bash, MSYS, Cygwin). HERDR_GRAPH_SYSTEM overrides it.
@@ -94,18 +96,18 @@ file_ref() {
     if [[ "$v" == *" | "* ]]; then label="${v%%" | "*}" path="${v#*" | "}"; else path="$v"; fi
     while [ "${path#"$strip"}" != "$path" ]; do path="${path#"$strip"}"; done
     while [ "${path%"$strip"}" != "$path" ]; do path="${path%"$strip"}"; done
+    # shellcheck disable=SC2088  # the user's home, written as ~/
     case "$path" in
         '') printf 'NOT A PATH: the path is empty\n' >&2; return 2 ;;
         *[[:cntrl:]]*) printf 'NOT A PATH: it holds a control character\n' >&2; return 2 ;;
         '<'*) printf 'NOT A PATH: %s\n' "$path" >&2; return 2 ;;
-        # shellcheck disable=SC2088  # the user's home, written as ~/
         "~/"*) path="$HOME/${path#"~/"}" ;;
     esac
     [[ ! "$path" =~ ^[A-Za-z][A-Za-z0-9+.-]+: ]] || { printf 'NOT A PATH: %s is a URL; give the path of a file or a folder\n' "$path" >&2; return 2; }
     [ "${#path}" -le 1024 ] || { printf 'NOT A PATH: longer than 1024 characters\n' >&2; return 2; }
     case "$path" in /* | [A-Za-z]:[/\\]*) ;; *) path="${2:-$(pwd)}/${path#./}" ;; esac
     [ "$path" = / ] || path="${path%/}"
-    kind=file
+    kind='file'
     case "$(file_class "$path")" in
         folder) kind=folder ;;
         blocked*) kind=blocked ;;
@@ -148,6 +150,7 @@ file_marks() {
 
 # file_absolute VALUE: the value of a FILE: line holds an absolute path, and nothing secret
 file_absolute() {
+    # shellcheck disable=SC2088  # the text ~/ as the agent wrote it
     case "${1#*" | "}" in /* | "~/"* | [A-Za-z]:[/\\]*) ;; *) return 1 ;; esac
     ! declare -F looks_secret >/dev/null || ! looks_secret "$1"
 }
