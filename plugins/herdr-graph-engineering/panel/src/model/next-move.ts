@@ -202,7 +202,8 @@ export function moveLaneKey(m: Move): string | null {
 export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
   if (m.ref.kind === 'request' && m.request) {
     const r = m.request;
-    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key: m.ref.key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key: m.ref.key};
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key: m.ref.key, id: r.ref.id, created: r.ref.created}
+      : r.ref.kind === 'live' ? {kind: 'live', key: m.ref.key, node: r.ref.node, agent: r.ref.agent, gen: r.ref.gen} : {kind: 'none', key: m.ref.key};
     return {kind: 'title', id: titleRowId(m.ref.key, r.ref), key: m.ref.key, title: r.title, text: '', dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})};
   }
   if (m.ref.kind === 'need' && m.need) {
@@ -312,7 +313,7 @@ export function moveColour(m: Move): CardColour {
 export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step' | 'toDone' | 'toClosed';
 
 export interface CardButton {
-  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. A narrow card drops it whole, never shortens it. */
+  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[dismiss]", with its marks. A narrow card drops it whole, never shortens it. */
   readonly text: string;
   readonly act: CardAct;
   /** An option button (plan approval): never shortened, never dropped. */
@@ -339,11 +340,11 @@ export interface ButtonInputs {
   readonly pending: Marks;
   readonly outcomes: Outcomes;
   readonly real: ReadonlyMap<string, string>;
-  /** The armed button of this move (state.cardArmed.act): [x], [move to DONE] or [move to CLOSED] shows [confirm?]. */
+  /** The armed button of this move (state.cardArmed.act): [dismiss], [move to DONE] or [move to CLOSED] shows [confirm?]. */
   readonly armed?: CardAct | undefined;
 }
 
-/** An armed card button ([x], [move to DONE], [move to CLOSED]). */
+/** An armed card button ([dismiss], [move to DONE], [move to CLOSED]). */
 export const CARD_CONFIRM = '[confirm?]';
 
 /** The card's buttons of a move, first (bold) first, in the order of the plan's table 1.3. */
@@ -372,7 +373,7 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     });
     return prs.length > CARD_PRS ? [...out, moreButton(prs.length - CARD_PRS)] : out;
   };
-  const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('x', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
+  const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('dismiss', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
   const show = plain('show', 'show');
   // [move to DONE] (no key: no list key marks a merged lane done) and [move to CLOSED] (x, where x closes): bold; armed [confirm?]
   const toDone = (): CardButton => (inp.armed === 'toDone' ? {text: CARD_CONFIRM, act: 'toDone', bold: true} : plain('move to DONE', 'toDone', lk ? [`done:${lk}`] : [], true));
@@ -386,8 +387,8 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
       return [...options, ...html, answer(), start(), dismiss()];
     }
     case 'question': return [answer(true), start(), focus(), dismiss()];
-    case 'live': return [focus(true), answer(), start()];
-    // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [x], nothing else
+    case 'live': return [focus(true), answer(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
+    // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [dismiss], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
     case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
@@ -401,7 +402,7 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
 
 /** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
 function dismissKey(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : `none:${d.key}`;
 }
 
 /** "5m", "2h", "3d" since an ISO time, from the snapshot's now; '' without one. */

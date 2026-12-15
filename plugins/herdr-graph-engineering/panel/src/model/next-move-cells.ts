@@ -126,7 +126,7 @@ export const CARD_COLOR: Readonly<Record<CardColour, ColorName>> = {
   needs: SECTION_COLOR.needs, failed: STATUS_COLOR.failed, landable: SECTION_COLOR.landable, merged: SECTION_COLOR.merged, done: SECTION_COLOR.done,
 };
 
-/** A button's tone: [confirm?] filled red; [start] and [send] filled green; an option, [x] and the bold first button the move colour; the rest grey. */
+/** A button's tone: [confirm?] filled red; [start] and [send] filled green; an option, [dismiss] and the bold first button the move colour; the rest grey. */
 function buttonTone(b: CardButton, text: string): CardTone {
   if (text === CARD_CONFIRM) return 'confirm';
   if (b.act === 'start') return 'start';
@@ -136,7 +136,7 @@ function buttonTone(b: CardButton, text: string): CardTone {
 
 /**
  * The buttons that fit in `avail` columns, each with the text it shows: option buttons never drop;
- * [open HTML], [show] and [x] drop first (from the right); then the PR buttons after the first go into
+ * [open HTML], [show] and [dismiss] drop first (from the right; an armed [confirm?] stays); then the PR buttons after the first go into
  * [+N more], from the right; then whole buttons drop from the right, the bold one last. A label never shortens.
  */
 export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
@@ -148,7 +148,7 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
     items = items.filter((_, j) => j !== i);
     return true;
   };
-  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act) && b.more === undefined));
+  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act) && b.more === undefined && b.text !== CARD_CONFIRM));
   const intoMore = (): boolean => {
     const firstPr = items.findIndex((x) => x.b.pr);
     const i = items.findLastIndex((x, j) => x.b.pr && j > firstPr);
@@ -161,8 +161,10 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
     return true;
   };
   while (len() > avail && intoMore());
-  while (len() > avail && dropLast((b) => !b.bold));
-  while (len() > avail && dropLast(() => true));
+  while (len() > avail && dropLast((b) => !b.bold && b.text !== CARD_CONFIRM));
+  while (len() > avail && dropLast((b) => b.text !== CARD_CONFIRM));
+  // only options and an armed [confirm?] are left and they are too wide: [confirm?] first, so the cut at the card's edge never hides it
+  if (len() > avail) items = [...items.filter((x) => x.text === CARD_CONFIRM), ...items.filter((x) => x.text !== CARD_CONFIRM)];
   return items;
 }
 
@@ -179,7 +181,7 @@ export function emptyText(view: Pick<CardView, 'filter' | 'working'>): string {
 /**
  * The card's lines at a width: `rows` as cardRows gives them: 4 or more (the full card), 1 (the short line) or 0. The full card: NEEDS YOU (a tier 1 move) or NEXT, the lane, the kind, the age and at the right
  * the counter and [‹][›]; the Reason, in the rows left for it; the buttons; also: the next NEEDS YOU item; a rule.
- * The short line: "▶ next:", the lane, the Reason cut, one button (never a decision, never [x]) and [›].
+ * The short line: "▶ next:", the lane, the Reason cut, one button (never a decision, never [dismiss]) and [›].
  */
 export function cardLines(view: CardView, width: number, rows: number): readonly CardLine[] {
   if (rows <= 0) return [];

@@ -366,7 +366,7 @@ export function effectTarget(e: Effect): string {
 
 /** The target of a NEEDS YOU title row's [x] (the same key as its dismiss effect). */
 export function dismissTarget(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : `none:${d.key}`;
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
@@ -514,7 +514,7 @@ function cardMoveOf(state: PanelState, ctx: Context, row: Row | undefined): Move
 /** The dismiss effect of a title row, or a message when its lane is gone. */
 export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
-  if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x]: answer it (a) or start it (s); it clears when the agent moves on'}, null];
+  if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x] here: [dismiss] on its card hides it, a answers it, s starts it'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
 }
