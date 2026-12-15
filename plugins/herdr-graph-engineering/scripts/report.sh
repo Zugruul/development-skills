@@ -123,8 +123,9 @@ if [ "$result" = question ]; then
         jq -e 'type == "object"' >/dev/null 2>&1 <<<"$said" || said='{}'
     fi
     # the screen's files belong to the screen's ask: they never join another one
-    said="$(jq -c --arg a "$ask" --argjson f "$files" '(if $a != "" and (.ask // "") != $a then {} else . end)
-        | (if $a != "" then .ask = $a else . end) | (if ($f | length) > 0 then .files = $f else . end)' <<<"$said")"
+    [ -z "$ask" ] || same_ask "$ask" "$(jq -r '.ask // ""' <<<"$said")" || said='{}'
+    said="$(jq -c --arg a "$ask" --argjson f "$files" '
+        (if $a != "" then .ask = $a else . end) | (if ($f | length) > 0 then .files = $f else . end)' <<<"$said")"
     if looks_secret "$(jq -r '.ask // ""' <<<"$said")"; then said='{}'; fi
 fi
 cf="$(claim_file "$(lane_dir "$repo")" "$lane" "$node")"

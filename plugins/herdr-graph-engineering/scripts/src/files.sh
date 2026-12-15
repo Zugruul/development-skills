@@ -57,7 +57,15 @@ file_class() {
         jar | jnlp | docm | dotm | xlsm | xltm | xlam | pptm | potm | ppam | ppsm | sldm | iso | img | vhd | vhdx)
             echo "blocked a .$ext can run something"; return 0 ;;
     esac
-    [ ! -d "$p" ] || { echo folder; return 0; }
+    if [ -d "$p" ]; then
+        # a folder that macOS loads or runs as code; a file of such a name is judged by what it holds
+        case "$ext" in
+            saver | kext | dext | systemextension | plugin | framework | component | appex | xpc | qlgenerator | mdimporter | osax | wdgt | service | colorpicker | vst | vst3)
+                echo "blocked a .$ext folder holds a program" ;;
+            *) echo folder ;;
+        esac
+        return 0
+    fi
     [ -f "$p" ] || { echo "none not a regular file"; return 0; }
     [ -r "$p" ] || { echo "none it cannot be read"; return 0; }
     # a program or a script under another name
@@ -110,31 +118,36 @@ file_ref() {
     return "$rc"
 }
 
-# file_refs_lax CANDIDATES-JSON: the references of an agent's FILE: lines (src/result.sh, files_raw):
-# a list, per line, of its possible readings (joined with the lines under it, which a terminal may have
-# wrapped, the longest first). The first one that exists wins, else the line as it is, the last one; a line that is no
-# absolute path is left out. Prints a JSON list, never fails.
-file_refs_lax() {
-    local n i=0 c one first out='[]'
-    n="$(jq 'length' <<<"$1" 2>/dev/null)" || n=0
-    while [ "$i" -lt "${n:-0}" ] && [ "$i" -lt "$FILES_MAX" ]; do
-        first=""
-        while IFS= read -r c; do
-            case "${c#*" | "}" in /* | "~/"* | [A-Za-z]:[/\\]*) ;; *) continue ;; esac
-            if declare -F looks_secret >/dev/null && looks_secret "$c"; then continue; fi
-            if one="$(file_ref "$c" 2>/dev/null)"; then first="$one"; break; fi
-            [ -z "$one" ] || first="$one"
-        done < <(jq -r --argjson i "$i" '.[$i][] | gsub("\n"; "")' <<<"$1")
-        [ -z "$first" ] || out="$(jq -c --argjson f "$first" 'if any(.[]; .path == $f.path) then . else . + [$f] end' <<<"$out")"
-        i=$((i + 1))
-    done
-    printf '%s\n' "$out"
+# file_marks TEXT WRAPPED: the FILE: lines of an agent's text (src/result.sh file_lines), [{at: its line,
+# n: the lines under it that belong to its path, file: the reference or null}]. WRAPPED true: a screen, where
+# the terminal may have cut a path. The first reading that exists wins, the longest first; else the line with
+# what can only be the rest of its path. A line that is no absolute path, or looks like a secret, has no file.
+# The last FILES_MAX lines count: those of the newest turn. Prints a JSON list, never fails.
+file_marks() {
+    local lines k one text n ref out='[]'
+    case "$1" in *FILE:*) ;; *) printf '[]\n'; return 0 ;; esac
+    lines="$(printf '%s' "$1" | jq -Rsc --argjson w "$2" "$CLAIM_JQ$ASK_JQ"'split("\n") | file_lines($w)' 2>/dev/null)" || lines='[]'
+    while IFS= read -r k; do
+        [ -n "$k" ] || continue
+        ref="" n=""
+        while IFS=$'\t' read -r one text; do
+            file_absolute "$text" || continue
+            if ref="$(file_ref "$text" 2>/dev/null)"; then n="$one"; break; fi
+            ref=""
+        done < <(jq -r '.raw[] | "\(.n)\t\(.text)"' <<<"$k")
+        if [ -z "$n" ]; then
+            n="$(jq -r .miss <<<"$k")"
+            text="$(jq -r '.miss as $n | first(.raw[] | select(.n == $n) | .text)' <<<"$k")"
+            ! file_absolute "$text" || ref="$(file_ref "$text" 2>/dev/null)"
+        fi
+        out="$(jq -c --argjson at "$(jq .at <<<"$k")" --argjson n "$n" --argjson f "${ref:-null}" '. + [{at: $at, n: $n, file: $f}]' <<<"$out")"
+    done < <(jq -c --argjson m "$FILES_MAX" '.[-$m:][]' <<<"$lines")
+    # lines before the last FILES_MAX are still no words of the ask
+    jq -cn --argjson l "$lines" --argjson o "$out" --argjson m "$FILES_MAX" '[$l[:-$m][]? | {at, n: 0, file: null}] + $o'
 }
 
-# claim_files CLAIM-JSON: a claim (src/result.sh) with its files_raw resolved to files
-claim_files() {
-    local f
-    case "$1" in *'"files_raw"'*) ;; *) printf '%s\n' "$1"; return 0 ;; esac
-    f="$(file_refs_lax "$(jq -c '.files_raw // []' <<<"$1")")"
-    jq -c --argjson f "${f:-[]}" 'del(.files_raw) | if ($f | length) > 0 then .files = $f else . end' <<<"$1"
+# file_absolute VALUE: the value of a FILE: line holds an absolute path, and nothing secret
+file_absolute() {
+    case "${1#*" | "}" in /* | "~/"* | [A-Za-z]:[/\\]*) ;; *) return 1 ;; esac
+    ! declare -F looks_secret >/dev/null || ! looks_secret "$1"
 }

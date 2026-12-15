@@ -38,9 +38,10 @@ CLAIM_JQ='
 # codex `└`) and the indented lines under it, up to the next bullet, prompt or unindented line.
 # A template (`NEED <WHAT>:`), a quote in prose and a question in the middle of the turn are none.
 # The files the ask is about stand on lines of their own, `FILE: LABEL | PATH` (references/file-refs.md),
-# anywhere in the turn: ask_split takes them out, so they are never part of the ask's words. A terminal
-# may wrap a path: the lines under it (3 at most) give the other readings, the longest first
-# (src/files.sh file_refs_lax picks the one that exists).
+# anywhere in the turn: the turn is read as if they were not there. A terminal may wrap a path: on a
+# screen the lines under it (3 at most) give the other readings, the longest first, and only the lines of
+# the reading that exists go with it (src/files.sh file_marks). A final message is never wrapped. Every
+# other line stays a word of the agent.
 # A RESULT question line says that the agent asks: without an ask at the end of the turn, its last
 # marker line anywhere in the turn is the ask (asked_of).
 ASK_JQ='
@@ -63,18 +64,25 @@ ASK_JQ='
               else . end
             | if ($x | test("\\S")) then .prev = $i else . end)
         | .out;
-    def ask_split: # {t: the lines with the FILE: lines blank, raw: the readings of each}
-        [.[] | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")] as $t
+    def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "");
+    def file_lines($wrapped): # the FILE: lines of a text, {at, miss, raw: the readings {n: lines under it, text}}
+        map(plain) as $t
         | ($t | ask_tools) as $tool
-        | reduce range(0; $t | length) as $i ({t: $t, parts: [], open: 0};
-            $t[$i] as $x
-            | if any($tool[]; . == $i) then .open = 0
-              elif ($x | ask_file) then .t[$i] = "" | .open = 3 | .parts += [[$x | ask_body | sub("^FILE:\\s+"; "")]]
-              elif .open > 0 and (($x | ask_deco) or ($x | ask_protocol) or ($x | ask_marker) or ($x | test("^\\s*[⏺●•◦▪⬤❯›]|\\?\\s*$")) | not)
-              then .t[$i] = "" | .open -= 1 | .parts[-1] += [$x | ask_body]
-              else .open = 0 end)
-        | {t, raw: [.parts[] | . as $p | [range($p | length; 0; -1) as $n | ($p[:$n] | join("")), ($p[:$n] | join(" "))] | reduce .[] as $c ([]; if index([$c]) then . else . + [$c] end)]};
-    def with_files($raw): if ($raw | length) > 0 then . + {files_raw: $raw} else . end;
+        | def tool($i): any($tool[]; . == $i);
+          def rest($i): $t[$i] | (ask_deco or ask_protocol or ask_marker or ask_file or test("^\\s*[⏺●•◦▪⬤❯›]|\\?\\s*$") or tool($i)) | not;
+          [range(0; $t | length) as $i | select($t[$i] | ask_file) | select(tool($i) | not)
+           | (if $wrapped then [range($i + 1; [$i + 4, ($t | length)] | min)] else [] end) as $under
+           | ([$under[] | select(rest(.) | not)] | first // ($i + 1 + ($under | length))) as $end
+           | ([$t[$i] | ask_body | sub("^FILE:\\s+"; "")] + [$t[$i + 1:$end][] | ask_body]) as $p
+           | {at: $i,
+              # of a path that is nowhere: the lines under it that can only be its rest (one word, with a / or an extension)
+              miss: ([range(1; $p | length) | select($p[.] | test("^\\S*(/\\S*|\\.[A-Za-z0-9]+)$") | not)] | first // ($p | length) | . - 1),
+              raw: [range($p | length; 0; -1) as $n | {n: ($n - 1), text: ($p[:$n] | join(""))}, (select($n > 1) | {n: ($n - 1), text: ($p[:$n] | join(" "))})]}];
+    def turn($marks; $a; $b): # the lines from $a to before $b, as if its FILE: lines were not there
+        [range($a; $b) as $i | select(any($marks[]; .at <= $i and $i <= .at + .n) | not) | .[$i] | plain];
+    def with_files($marks; $a; $b):
+        (reduce ($marks[] | select(.at >= $a and .at < $b) | .file | values) as $f ([]; if any(.[]; .path == $f.path) then . else . + [$f] end)) as $f
+        | if ($f | length) > 0 then . + {files: $f} else . end;
     def askof:
         . as $t
         | ($t | ask_tools) as $tool
@@ -115,7 +123,9 @@ ASK_JQ='
 # claim {kind: question, ref: the asked text}; a RESULT question line of that turn carries it as
 # "ask". A turn with no line of the agent's (a brief echoed in the prompt) has no ask.
 screen_claim() { # node, text
-    claim_files "$(printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ$ASK_JQ"'
+    local marks
+    marks="$(file_marks "$2" true)"
+    printf '%s' "$2" | jq -Rsc --arg n "$1" --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         def asked: test("^ ?[❯›][\\s ]+[^\\s ]");
         split("\n") as $lines
         | ([range(0; $lines | length) as $i | $lines[$i] | lineclaim($n) | {at: $i, claim: .}] | last) as $hit
@@ -125,33 +135,37 @@ screen_claim() { # node, text
         | (if $newest == null then 0
            else [range($newest + 1; $box) | select($lines[.] | test("^\\s*[⏺●•]"))] | first // $box end) as $start
         | if $hit != null and $hit.at >= $start and $hit.at < $box then
-              (if $hit.claim.result == "question" then ($lines[$start:$hit.at] | ask_split) else {t: [], raw: []} end) as $s
-              | ($s.t | asked_of) as $a
-              | $hit.claim + (if $a != null then {ask: $a.text} else {} end) | with_files($s.raw)
+              if $hit.claim.result == "question" then
+                  ($lines | turn($marks; $start; $hit.at) | asked_of) as $a
+                  | $hit.claim + (if $a != null then {ask: $a.text} else {} end) | with_files($marks; $start; $hit.at)
+              else $hit.claim end
           else
-              ($lines[$start:$box] | ask_split) as $s
-              | ($s.t | askof) as $a
-              | if $a != null then $a | askclaim | with_files($s.raw)
+              ($lines | turn($marks; $start; $box) | askof) as $a
+              | if $a != null then $a | askclaim | with_files($marks; $start; $box)
                 elif $hit == null then nothing
                 elif $hit.claim.result == "question"
                      and any($prompts[:-1][]; . > $hit.at and ($lines[.] | asked)) then nothing
                 else $hit.claim end
-          end')"
+          end'
 }
 
 # screen_ask SCREEN: what the agent asks in the turn its screen shows, also while it still works (its
 # report command runs after it wrote its ask): {ask?, files?}
 screen_ask() {
-    claim_files "$(printf '%s' "$1" | jq -Rsc "$CLAIM_JQ$ASK_JQ"'
+    local marks
+    marks="$(file_marks "$1" true)"
+    printf '%s' "$1" | jq -Rsc --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         split("\n") as $lines
         | ([range(0; $lines | length) as $i | select($lines[$i] | test("^ ?[❯›]")) | $i]) as $prompts
         | ($prompts | last // ($lines | length)) as $box
         | (([$prompts[:-1][] | select($lines[.] | test("^ ?[❯›][\\s ]+[^\\s ]"))] | last) // -1) as $newest
         | ([range($newest + 1; $box) | select($newest < 0 or ($lines[.] | test("^\\s*[⏺●•]")))] | first // $box) as $start
-        | ($lines[$start:$box] | ask_split) as $s
-        | ($s.t | asked_of) as $a
-        | if $a == null then {} else {ask: $a.text} | with_files($s.raw) end')"
+        | ($lines | turn($marks; $start; $box) | asked_of) as $a
+        | if $a == null then {} else {ask: $a.text} | with_files($marks; $start; $box) end'
 }
+
+# same_ask A B: 0 when both are one ask, as the readers above write it (no bold, one space, 300 characters)
+same_ask() { jq -ne --arg a "$1" --arg b "$2" "$CLAIM_JQ$ASK_JQ"'([$a] | ask_text) == ([$b] | ask_text)' >/dev/null 2>&1; }
 
 # The text of `herdr agent read`: plain text, or the text field of a JSON answer.
 screen_of() { # agent [source] [lines]
@@ -168,15 +182,19 @@ screen_of() { # agent [source] [lines]
 # protocol line (a RESULT question line carries the ask above it as "ask"), else an ask in plain
 # text at its end (askof) as a question claim, else nothing.
 message_claim() { # node, message
-    claim_files "$(printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ$ASK_JQ"'
+    local marks
+    marks="$(file_marks "$2" false)"
+    printf '%s' "$2" | jq -Rsc --arg n "$1" --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         split("\n") as $lines
         | ([range(0; $lines | length) | select($lines[.] | test("\\S"))] | last) as $l
         | (if $l == null then null else [$lines[$l] | lineclaim($n)] | .[0] end) as $hit
-        | if $hit != null then
-              (if $hit.result == "question" then ($lines[:$l] | ask_split) else {t: [], raw: []} end) as $s
-              | ($s.t | asked_of) as $a
-              | $hit + (if $a != null then {ask: $a.text} else {} end) | with_files($s.raw)
-          else ($lines | ask_split) as $s | ($s.t | askof) as $a | if $a != null then $a | askclaim | with_files($s.raw) else nothing end end')"
+        | if $hit != null and $hit.result == "question" then
+              ($lines | turn($marks; 0; $l) | asked_of) as $a
+              | $hit + (if $a != null then {ask: $a.text} else {} end) | with_files($marks; 0; $l)
+          elif $hit != null then $hit
+          else ($lines | length) as $end
+              | ($lines | turn($marks; 0; $end) | askof) as $a
+              | if $a != null then $a | askclaim | with_files($marks; 0; $end) else nothing end end'
 }
 
 # Whether an idle agent's screen says work of its own still runs in the background. Only the

@@ -1076,7 +1076,6 @@ function arm(state: PanelState, k: string, act: CardAct, message: string): Panel
   return {...state, cardArmed: {move: k, act, seq}, armSeq: seq, message};
 }
 
-/** A button of the next move card: resolved against the card's move (ctx.moves), never against the cursor row. */
 /** The open buttons of the row's item: its request, its orchestrator entry, else the lane's first request with files. */
 function itemFileButtons(row: Row | undefined, lane: Lane | null, ctx: Context): Button[] {
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
@@ -1096,6 +1095,7 @@ function openItemFiles(state: PanelState, buttons: readonly Button[]): [PanelSta
   return [{...state, popup: {kind: 'files', buttons, cursor: 0}}, null];
 }
 
+/** A button of the next move card: resolved against the card's move (ctx.moves), never against the cursor row. */
 function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx: Context): [PanelState, Effect | null] {
   const ms = ctx.moves ?? [];
   const k = moveKey(intent.move);

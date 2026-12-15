@@ -30,8 +30,12 @@ const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 /** Words of an agent as a button shows them: no control or direction characters, no brackets, one line. */
 const word = (s: string): string => {
   const t = cleanText(s).replace(/[\n[\]]/g, '').trim();
-  return t.length > LABEL_MAX ? `${t.slice(0, LABEL_MAX - 1)}…` : t;
+  return t.length > LABEL_MAX ? `${t.slice(0, LABEL_MAX - 1).trimEnd()}…` : t;
 };
+
+/** An option as a button shows it once scripts/src/files.sh file_ref kept it as a label: the same steps, 24 characters. */
+const asLabel = (option: string): string =>
+  word(Array.from(option.replace(/[\p{Cc}\p{Cf}[\]]/gu, '').replace(/\s+/g, ' ').replace(/^ /, '')).slice(0, LABEL_MAX).join('').replace(/ $/, ''));
 
 /** The references of raw view or session data: a bad entry is dropped; undefined when none is left. */
 export function toFiles(raw: unknown): readonly FileRef[] | undefined {
@@ -92,14 +96,18 @@ export function fileButtons(files: readonly FileRef[], options: readonly string[
     used.add(f);
     return openButton(f.kind === 'blocked' ? `[open folder of ${name}]` : `[open ${name}]`, [target(f)]);
   };
+  const same = (l: string | undefined, text: string): boolean => l !== undefined && l.toLowerCase() === text.toLowerCase();
   let byOption: OptionFile[];
   if (options.length) {
     byOption = options.map((option, i): OptionFile => {
       const letter = String.fromCharCode(65 + i);
       const lead = `${letter}. ${option}`;
-      const same = (l: string | undefined, text: string): boolean => l !== undefined && l.toLowerCase() === text.toLowerCase();
-      const own = files.find((f) => !used.has(f) && same(f.label, word(option)));
-      if (own) return {lead, button: optionButton(own, word(option))};
+      const label = asLabel(option);
+      // options with one label share their files in order, when there is one for each; their letter names them
+      const twins = options.filter((o) => same(asLabel(o), label)).length;
+      const own = files.filter((f) => same(f.label, label));
+      const free = own.length >= twins ? own.find((f) => !used.has(f)) : undefined;
+      if (free) return {lead, button: optionButton(free, twins > 1 ? `option ${letter}` : word(option))};
       const nth = files.find((f) => !used.has(f) && (same(f.label, `option ${letter}`) || same(f.label, letter)));
       return nth ? {lead, button: optionButton(nth, `option ${letter}`)} : {lead};
     });

@@ -46,7 +46,7 @@
 #                                         HERDR_GRAPH_AUTO_OPEN_FILES=off turns the default off
 #   session.sh closeonmerge on|off|status|clear [--repo DIR [--lane L]]
 #                                         close-on-merge (a merged lane with nothing planned after the merge
-#                                         closes by itself): the one setting ON by default; scopes as
+#                                         closes by itself): ON by default; scopes as
 #                                         automerge; HERDR_GRAPH_CLOSE_ON_MERGE=off turns the default off
 #   session.sh prune on|off|status|clear [--repo DIR [--lane L]]
 #                                         prune (a running lane's superseded, finished agents are disposed of,

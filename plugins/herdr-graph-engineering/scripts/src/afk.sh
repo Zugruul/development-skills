@@ -76,7 +76,7 @@ setting_state() {
     printf '%s\n' "$v"
 }
 
-# close-on-merge, the one setting that is on by default: "off (lane|repository|session)" only from the
+# close-on-merge (on by default): "off (lane|repository|session)" only from the
 # user's command, "off (user)" from HERDR_GRAPH_CLOSE_ON_MERGE=off, else "on (...)" or "on (default)".
 closeonmerge_state() { # session, repo root, lane
     local v

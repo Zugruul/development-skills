@@ -14,11 +14,11 @@
 #       NO FILES    the item names none
 #       --yes: the user asked for them: all of them, or only their folders when they are more than 12
 # What opens what (src/files.sh file_class): an image, a PDF, an HTML file in the default viewer; text and
-# code in the text editor, never in a program that could run it; a folder in the file manager. A script, a
+# code in the text editor (linux: the default program of its type); a folder in the file manager. A script, a
 # program, a shortcut, an installer or a file of unknown type never opens: its folder is offered.
 #   system   viewer, file manager   text editor
 #   linux    xdg-open               xdg-open
-#   macos    open                   open -t
+#   macos    open, Finder           open -t       (a folder that may be a package is shown in Finder)
 #   wsl      explorer.exe           notepad.exe   (with the Windows path, wslpath -w)
 #   windows  explorer.exe           notepad.exe   (with the Windows path, cygpath -w)
 # HERDR_GRAPH_EDITOR names another text editor (one program, no arguments, with a window of its own);
@@ -78,7 +78,7 @@ start_opener() {
 
 # open_path PATH: one path, resolved, in the program of its class; its line on stdout
 open_path() {
-    local p="$1" class real native why=""
+    local p="$1" class real native why="" package=""
     [[ "$p" == /* || "$p" =~ ^[A-Za-z]:[/\\] ]] || { printf 'NOT OPENED %s: not a path\n' "$(printf '%s' "$p" | tr -d '[:cntrl:]')"; return 1; }
     class="$(file_class "$p")"
     case "$class" in
@@ -105,6 +105,10 @@ open_path() {
     else
         case "$SYS:$class" in
             macos:text) start_opener open -t "$native" ;;
+            macos:folder)
+                # a package is a folder that its application opens: Finder shows it instead
+                case "${native##*/}" in *.*) package=1 ;; *) [ ! -e "$native/Contents" ] || package=1 ;; esac
+                if [ -n "$package" ]; then start_opener open -R "$native"; else start_opener open -a Finder "$native"; fi ;;
             macos:*) start_opener open "$native" ;;
             linux:*) start_opener xdg-open "$native" ;;
             *:text) start_opener "$(win_tool notepad.exe)" "$native" ;;

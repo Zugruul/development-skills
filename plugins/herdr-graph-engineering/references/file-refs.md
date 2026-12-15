@@ -14,9 +14,11 @@ One reference is `<label> | <absolute path>`, or only `<absolute path>`. The pat
 | `report.sh`, `lane.sh ask` | `--file '<label> \| <path>'`, once per file |
 | `session.sh add --list needs` | `--file '<label> \| <path>'`, once per file |
 
-The stored form is `files: [{"path", "kind": "file"|"folder"|"blocked", "label"?}]` (`view-contract.md`). A path that does not exist is refused by `lane.sh ask` and `session.sh add`. `report.sh` and an agent's screen drop it, keep the question, and `report.sh` prints `NO SUCH FILE: <path>`. A question without references works as before.
+The stored form is `files: [{"path", "kind": "file"|"folder"|"blocked", "label"?}]` (`view-contract.md`). A path that does not exist is refused by `lane.sh ask` and `session.sh add`. `report.sh` and the `FILE:` lines of an agent keep the reference and the question: `report.sh` prints `NO SUCH FILE: <path>`, and the open button says that the file is not there. A question without references works as before.
 
-The file of an answer option takes the option's own text as its label, or `option A`, `option B`.
+The file of an answer option takes the option's own text as its label, or `option A`, `option B`. Use the letters when two options start with the same 24 characters.
+
+A `FILE:` line is no part of the question. Every other line stays in it. On a screen, the lines that a terminal made of one long path go with its `FILE:` line.
 
 ## The shared wording of the roles
 
@@ -59,7 +61,7 @@ The detail view also lists every path.
 | System | Image, PDF, HTML | Text and code | Folder |
 | --- | --- | --- | --- |
 | Linux | `xdg-open` | `xdg-open` | `xdg-open` |
-| macOS | `open` | `open -t` | `open` |
+| macOS | `open` | `open -t` | `open -a Finder`; `open -R` for a folder that may be a package (a dot in its name, or a `Contents` folder) |
 | WSL | `explorer.exe` with the `\\wsl.localhost\...` path | `notepad.exe` | `explorer.exe` |
 | Windows (Git Bash) | `explorer.exe` with the Windows path | `notepad.exe` | `explorer.exe` |
 
@@ -67,4 +69,4 @@ The detail view also lists every path.
 
 ## What never opens
 
-The paths come from agents, so they are data. Each path is one argument of a program, never part of a shell string. These never open, and their folder is offered instead: an executable file, a script, a program, a shortcut (`.desktop`, `.lnk`, `.url`), an installer, an application bundle, and a file of unknown type. A link is judged by the file it points to. A URL is no file reference.
+The paths come from agents, so they are data. Each path is one argument of a program, never part of a shell string. These never open, and their folder is offered instead: an executable file, a script, a program, a shortcut (`.desktop`, `.lnk`, `.url`), an installer, an application bundle, another macOS bundle that holds code (`.saver`, `.kext`, `.plugin`), and a file of unknown type. A link is judged by the file it points to. A URL is no file reference.
