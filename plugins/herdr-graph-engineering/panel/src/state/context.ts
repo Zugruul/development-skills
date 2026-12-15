@@ -99,14 +99,15 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const cursorRow = rows[cursorIndex(state, rows)];
   const index = currentMove(moves, cursorRow, state.cardMove);
   const shownMove = moves[index];
-  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, inp.columns - 2, inp.paneRows) : 1);
+  const buttons = shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
+    armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : [];
+  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, inp.columns - 2, inp.paneRows) : 1);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
-    buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
-      armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : []}, inp.columns - 2, cardH) : []};
+    buttons}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
   const shareable = standupShareable(su, inp.lanes);

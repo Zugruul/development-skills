@@ -5,7 +5,7 @@
 // Cell module (panel/module-kinds.txt).
 
 import {fit, wrap} from './derive.js';
-import {ageText, CARD_CONFIRM, moreButton, moveColour, type CardButton, type CardColour, type Move} from './next-move.js';
+import {ageText, CARD_CONFIRM, moreButton, moveColour, moveFiles, type CardButton, type CardColour, type Move} from './next-move.js';
 import {reasonOf, type ReasonLink} from './reason.js';
 import type {Intent} from '../state/intent.js';
 import type {ColorName} from './lines.js';
@@ -29,7 +29,7 @@ export interface CardSeg {
   /** The colour of a move or text segment, and the "#943" of a PR button (its PR's state). */
   readonly color?: ColorName;
   readonly intent?: Intent;
-  /** The file URL of the Reason's link (an OSC 8 link). */
+  /** The file URL of the Reason's link (an OSC 8 link), for a file that the terminal may open by itself. */
   readonly link?: string;
 }
 export type CardLine = readonly CardSeg[];
@@ -46,12 +46,24 @@ export function cardRows(state: {readonly strip: boolean; readonly screen: 'cont
 }
 
 type Links = ReadonlyMap<string, ReasonLink> | undefined;
+/** The buttons the card draws (fitButtons). */
+type Shown = readonly {readonly b: CardButton; readonly text: string}[];
 
-/** The first reference of the move's reason that exists, with its link and its words, or null. */
-function linkOf(m: Move, links: Links): {readonly path: string; readonly label: string; readonly link: ReasonLink} | null {
+/** A path without its last separator: "/a/b/" is "/a/b". */
+const samePath = (p: string): string => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p);
+
+/**
+ * The first reference of the move's reason that exists, with its link and its words; null without one, or
+ * when an open button drawn under it (`shown`) opens the same file: one file is shown once, as the button.
+ */
+function linkOf(m: Move, links: Links, shown: Shown): {readonly path: string; readonly label: string; readonly link: ReasonLink} | null {
   const reason = reasonOf(m);
   for (const path of reason.refs) {
     const link = links?.get(path);
+    if (link && shown.some((x) => x.b.act === 'files')) {
+      const opened = moveFiles(m).flatMap((b) => (b.intent.type === 'openFiles' ? b.intent.paths : []));
+      if (opened.some((p) => samePath(p) === samePath(path))) return null;
+    }
     if (link) return {path, label: link.folder ? 'open folder' : reason.label, link};
   }
   return null;
@@ -60,8 +72,8 @@ function linkOf(m: Move, links: Links): {readonly path: string; readonly label: 
 const REASON = 'Reason: ';
 
 /** The Reason wrapped to `width` in at most `max` lines: its text is cut with … first, its link (at the end) never. */
-function reasonLines(m: Move, links: Links, width: number, max: number, color: ColorName): CardLine[] {
-  const at = linkOf(m, links);
+function reasonLines(m: Move, links: Links, shown: Shown, width: number, max: number, color: ColorName): CardLine[] {
+  const at = linkOf(m, links, shown);
   const label = at && at.label.length <= width ? at.label : '';
   // the link is one word for wrap(): its spaces are a character no text holds (model/clean.ts)
   const word = label.replace(/ /g, '\u0001');
@@ -81,13 +93,13 @@ function reasonLines(m: Move, links: Links, width: number, max: number, color: C
     const cut = word && at ? rest.indexOf(word) : -1;
     if (cut < 0 || !at) return [...segs, {text: rest, tone: 'text', color}];
     if (cut) segs.push({text: rest.slice(0, cut), tone: 'text', color});
-    return [...segs, {text: label, tone: 'text', color: 'blue', link: at.link.url, intent: {type: 'open', url: at.path, ...(at.link.folder ? {folder: true as const} : {})}}];
+    return [...segs, {text: label, tone: 'text', color: 'blue', ...(at.link.url ? {link: at.link.url} : {}), intent: {type: 'openFiles', paths: [at.path]}}];
   });
 }
 
-/** The lines the Reason takes on a card `width` columns wide: what it needs, at most 2 in a pane of CARD_FULL_ROWS and one more for each 6 rows, up to 6. */
-export function reasonRows(m: Move, links: Links, width: number, paneRows: number): number {
-  return reasonLines(m, links, width - 2, Math.max(1, Math.min(6, 2 + Math.floor((paneRows - CARD_FULL_ROWS) / 6))), 'fg').length;
+/** The lines the Reason takes on a card `width` columns wide, with the card's buttons (cardLines draws the same ones): what it needs, at most 2 in a pane of CARD_FULL_ROWS and one more for each 6 rows, up to 6. */
+export function reasonRows(m: Move, links: Links, buttons: readonly CardButton[], width: number, paneRows: number): number {
+  return reasonLines(m, links, fitButtons(buttons, width - 2), width - 2, Math.max(1, Math.min(6, 2 + Math.floor((paneRows - CARD_FULL_ROWS) / 6))), 'fg').length;
 }
 
 /** The also: line's item: the NEEDS YOU item after the card's (its name, since when), and how many more come after it. */
@@ -137,7 +149,9 @@ function buttonTone(b: CardButton, text: string): CardTone {
 /**
  * The buttons that fit in `avail` columns, each with the text it shows: option buttons never drop;
  * [open HTML], [show] and [dismiss] drop first (from the right; an armed [confirm?] stays); then the PR buttons after the first go into
- * [+N more], from the right; then whole buttons drop from the right, the bold one last. A label never shortens.
+ * [+N more], from the right; then whole buttons drop from the right, the bold one last. The [open] of a question's files
+ * stands right after the bold button or the options (moveButtons), so it is the last one to drop before the bold one.
+ * A label never shortens.
  */
 export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
   let items = buttons.map((b) => ({b, text: b.text}));
@@ -215,8 +229,8 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
     {text: counter, tone: 'grey'}, mv('[‹]', {intent: step(-1)}), mv('[›]', {intent: step(1)})];
   const also = rows >= 5 ? view.also : null;
-  const reason = reasonLines(m, view.links, width - 2, Math.max(1, rows - (also ? 4 : 3)), textColor).map((l): CardLine => [bar, ...l]);
   const shown = fitButtons(view.buttons, width - 2);
+  const reason = reasonLines(m, view.links, shown, width - 2, Math.max(1, rows - (also ? 4 : 3)), textColor).map((l): CardLine => [bar, ...l]);
   const line3: CardSeg[] = [bar];
   shown.forEach((x, i) => {
     if (i) line3.push({text: ' ', tone: 'dim'});

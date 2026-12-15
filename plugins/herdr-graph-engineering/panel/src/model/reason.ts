@@ -19,7 +19,7 @@ export interface Reason {
   readonly label: 'open report' | 'open plan' | 'open file';
 }
 
-/** A reference that exists (source/reason-links.ts): its file URL, and whether it is a folder. */
+/** A reference that exists (source/reason-links.ts): its file URL ('' when only open-files.sh may open it), and whether it is a folder. */
 export interface ReasonLink {
   readonly url: string;
   readonly folder: boolean;
@@ -201,7 +201,8 @@ export function reasonOf(m: Move): Reason {
   }
   if (r?.ref.kind === 'ui') return {text: `${ownWords(r.title.replace(/^UI decision: /, ''))} waits for your choice. Open the decision hub and pick an option.`, refs: [], label: 'open file'};
   if (r) {
-    const text = r.text.trim();
+    // the view says "a question, written in <path>" for an ask that is only a path (src/view.sh ask_words)
+    const text = r.text.trim().replace(/^a question, written in (?=\S)/, '');
     const step = r.node ? `The ${r.node} step` : 'An agent';
     // the ask is only a reference (a report, a commit): its question is not in the data
     if (text && onlyPath(text)) return {text: `${step} has a question for you. The question is in its report. Read the report, then answer the agent.`, refs: refsOf(lane.root, '', text), label: 'open report'};

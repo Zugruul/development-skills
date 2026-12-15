@@ -139,8 +139,8 @@ export interface PanelState {
 
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
-  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. folder: `url` may be a folder. */
-  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string; readonly folder?: true}
+  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
+  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
   /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
@@ -930,7 +930,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'tabTo':
       if (state.mode === 'detail') return [intent.tab === state.tab ? state : {...state, tab: intent.tab, detailScroll: 0, fileCursor: 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
-    case 'open': return [state, {type: 'openUrl', url: intent.url, ...(intent.folder ? {folder: true as const} : {})}];
+    case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'openFiles': return [state, {type: 'openFiles', paths: intent.paths}];
     case 'itemFiles': {
