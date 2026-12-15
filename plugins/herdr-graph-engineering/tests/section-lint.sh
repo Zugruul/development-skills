@@ -34,6 +34,10 @@ check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.
 
 py="$(find "$PLUGIN" -name '*.py' -not -path '*/node_modules/*' | sed "s#^$PLUGIN/##")"  # panel/node_modules is never committed (the bundle is); a package there may carry Python
 check_rc "no Python files in the plugin" 0 "${#py}"
+# ShellCheck cannot parse a file with a directive before one branch of a case (SC1124): put it before the case
+bad="$(awk 'FNR == 1 { d = 0 } d && !/^[[:space:]]*(case|for) / && /^[[:space:]]*[^()#]+\)([[:space:]]|$)/ { print FILENAME ":" FNR } { d = /^[[:space:]]*# shellcheck / }' \
+    "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/tests/*.sh)"
+check_eq "no shellcheck directive stands before a case branch" "" "$bad"
 while IFS= read -r ref; do
     ok=0; [[ -f "$PLUGIN/scripts/$ref" ]] || ok=1
     check_rc "skills name an existing script: $ref" 0 "$ok"
