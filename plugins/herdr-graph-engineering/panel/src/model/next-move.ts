@@ -107,7 +107,7 @@ export type MoveRef =
   | {readonly kind: 'lane'; readonly key: string};
 
 /** What the move is: it decides the card's buttons (the plan's table 1.3). */
-export type MoveKind = 'approval' | 'question' | 'live' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
+export type MoveKind = 'approval' | 'question' | 'live' | 'ui' | 'need-prompt' | 'need' | 'need-group' | 'alert' | 'needs-lane' | 'failed' | 'landable' | 'merged' | 'done';
 
 export interface Move {
   readonly ref: MoveRef;
@@ -121,7 +121,7 @@ export interface Move {
   readonly name: string;
   readonly label: string;
   readonly since: string | null;
-  /** Line 2: the question or the reason. */
+  /** The question or the reason as recorded; the card shows it in plain words (model/reason.ts). */
   readonly text: string;
 }
 
@@ -131,7 +131,7 @@ export function moveKey(ref: MoveRef): string {
 }
 
 const LABEL: Readonly<Record<MoveKind, string>> = {
-  approval: 'plan approval', question: 'question', live: 'live ask', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator',
+  approval: 'plan approval', question: 'question', live: 'live ask', ui: 'ui decision', 'need-prompt': 'orchestrator', need: 'orchestrator', 'need-group': 'orchestrator', alert: 'panel alert',
   'needs-lane': 'needs you', failed: 'failed', landable: 'landable', merged: 'merged', done: 'done',
 };
 
@@ -142,7 +142,7 @@ function requestMove(l: Lane, r: OpenRequest): Move {
 }
 
 function needMove(n: OrchestratorNeed): Move {
-  const kind: MoveKind = n.group ? 'need-group' : n.prompts.length ? 'need-prompt' : 'need';
+  const kind: MoveKind = n.alert ? 'alert' : n.group ? 'need-group' : n.prompts.length ? 'need-prompt' : 'need';
   const title = shortTitle(n.title, n.text);
   return {ref: {kind: 'need', session: n.session, id: n.id}, kind, tier: 1, lane: null, need: n, name: `● ${title}`, label: LABEL[kind], since: n.at ?? null,
     text: n.text.split('\n')[0] ?? ''};
@@ -169,7 +169,7 @@ let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = nu
 
 /**
  * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
- * open request of each NEEDS YOU lane, lanes in list order; tier 2 failed lanes; tier 3 landable; tier 4
+ * open request of each NEEDS YOU lane, lanes in list order, then the panel alerts; tier 2 failed lanes; tier 3 landable; tier 4
  * merged and done, but those the engine finishes by itself (view.json finish). Built from the snapshot, never from the drawn rows. The same snapshot and filter give
  * the same array.
  */
@@ -177,13 +177,15 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   if (memo && memo.snap === snap && memo.filter === filter) return memo.out;
   const lanes = SECTION_ORDER.flatMap((s) => snap.lanes.filter((l) => l.section === s && laneMatches(l, filter)));
   const out: Move[] = [];
-  if (!filter) for (const n of snap.needs) out.push(needMove(n));
+  if (!filter) for (const n of snap.needs) if (!n.alert) out.push(needMove(n));
   for (const l of lanes) {
     if (l.section !== 'needs') continue;
     const reqs = openRequests(l);
     if (reqs.length) for (const r of reqs) out.push(requestMove(l, r));
     else out.push(laneMove(l, 'needs-lane', 1));
   }
+  // a panel alert is information: after everything that waits for an answer
+  if (!filter) for (const n of snap.needs) if (n.alert) out.push(needMove(n));
   for (const l of lanes) if (isFailed(l)) out.push(laneMove(l, 'failed', 2));
   for (const l of lanes) if (l.section === 'landable' && !isFailed(l)) out.push(laneMove(l, 'landable', 3));
   for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) out.push(laneMove(l, l.section, 4));
@@ -203,12 +205,13 @@ export function moveLaneKey(m: Move): string | null {
 export function moveTitleRow(m: Move): Extract<Row, {kind: 'title'}> | null {
   if (m.ref.kind === 'request' && m.request) {
     const r = m.request;
-    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key: m.ref.key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key: m.ref.key};
+    const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key: m.ref.key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key: m.ref.key, id: r.ref.id, created: r.ref.created}
+      : r.ref.kind === 'live' ? {kind: 'live', key: m.ref.key, node: r.ref.node, agent: r.ref.agent, gen: r.ref.gen} : {kind: 'none', key: m.ref.key};
     return {kind: 'title', id: titleRowId(m.ref.key, r.ref), key: m.ref.key, title: r.title, text: '', dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})};
   }
   if (m.ref.kind === 'need' && m.need) {
     const n = m.need;
-    return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id},
+    return {kind: 'title', id: `O${n.session}:${n.id}`, title: shortTitle(n.title, n.text), text: '', dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
       ...(n.prompts[0] !== undefined && !n.group ? {prompt: n.prompts[0]} : {}),
       ...(n.group ? {fold: {key: `G${n.session}:${n.id}`, folded: true}} : {})};
   }
@@ -314,7 +317,7 @@ export function moveColour(m: Move): CardColour {
 export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'files' | 'show' | 'step' | 'toDone' | 'toClosed';
 
 export interface CardButton {
-  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. A narrow card drops it whole, never shortens it. */
+  /** As drawn: "[a answer]", "[answer]", "[Approve]", "[dismiss]", with its marks. A narrow card drops it whole, never shortens it. */
   readonly text: string;
   readonly act: CardAct;
   /** An option button (plan approval): never shortened, never dropped. */
@@ -341,11 +344,11 @@ export interface ButtonInputs {
   readonly pending: Marks;
   readonly outcomes: Outcomes;
   readonly real: ReadonlyMap<string, string>;
-  /** The armed button of this move (state.cardArmed.act): [x], [move to DONE] or [move to CLOSED] shows [confirm?]. */
+  /** The armed button of this move (state.cardArmed.act): [dismiss], [move to DONE] or [move to CLOSED] shows [confirm?]. */
   readonly armed?: CardAct | undefined;
 }
 
-/** An armed card button ([x], [move to DONE], [move to CLOSED]). */
+/** An armed card button ([dismiss], [move to DONE], [move to CLOSED]). */
 export const CARD_CONFIRM = '[confirm?]';
 
 /** The open buttons of the files a move is about (model/file-refs.ts). */
@@ -379,7 +382,7 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     });
     return prs.length > CARD_PRS ? [...out, moreButton(prs.length - CARD_PRS)] : out;
   };
-  const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('x', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
+  const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('dismiss', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
   const show = plain('show', 'show');
   // the files the item is about: one button opens them, several open the list of them ([open files])
   const fileButtonsOf = moveFiles(m);
@@ -398,11 +401,13 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
       return [...options, ...html, ...files, answer(), start(), dismiss()];
     }
     case 'question': return [answer(true), ...files, start(), focus(), dismiss()];
-    case 'live': return [focus(true), ...files, answer(), start()];
-    // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [x], nothing else
+    case 'live': return [focus(true), ...files, answer(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
+    // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [dismiss], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), ...files, dismiss()];
     case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), ...files, dismiss()];
+    // a panel alert is information: only [dismiss]
+    case 'alert': return [dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
     case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
     case 'landable': return [...openPr(true), show];
@@ -416,7 +421,7 @@ export const filesTarget = (paths: readonly string[]): string => `files:${paths.
 
 /** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
 function dismissKey(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : `none:${d.key}`;
 }
 
 /** "5m", "2h", "3d" since an ISO time, from the snapshot's now; '' without one. */

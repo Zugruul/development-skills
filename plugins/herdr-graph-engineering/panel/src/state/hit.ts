@@ -253,7 +253,7 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
   if (target.kind === 'title' && onDismiss(col, ctx)) return dismissOf(next, target, ctx);
   if (target.kind === 'title') {
-    const len = itemButtons(target, state.pending, state.outcomes)[0]?.text.length ?? 0;
+    const len = itemButtons(target, state.pending, state.outcomes).find((b) => b.intent.type === 'start')?.text.length ?? 0;
     const end = listWidth - DISMISS_MARK.length - 1;
     if (col >= end - len && col < end) return startOf(next, target, null, ctx);
   }

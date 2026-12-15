@@ -165,6 +165,8 @@ export function endWaiting<O extends {readonly ok: boolean; readonly message?: s
 
 /** The buttons at the right end of a NEEDS YOU title: [start] ([send] for a prompt the user sends), then [x] only where a command removes the item. */
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
+  // a panel alert is information: nothing to start
+  if (row.dismiss.kind === 'orch' && row.dismiss.alert) return [{text: DISMISS_MARK, intent: {type: 'close'}}];
   const send = sendTarget(row);
   // a queued prompt shows [waiting] in place of [send]: a press now cancels it
   const start: Button = row.open !== undefined

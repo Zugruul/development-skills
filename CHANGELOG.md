@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.131.8 — 2026-12-15
+
+- fix(herdr-graph-engineering): the NEEDS YOU card has [dismiss], also on a live ask (#961) (`fa9f773d`)
+
+### v0.131.7 — 2026-12-15
+
+- fix(herdr-graph-engineering): ui-asks.sh calls epoch_guard before it acts (#960) (`cbf02677`)
+
 ### v0.131.6 — 2026-12-14
 
 - fix(herdr-graph-engineering): reworked lanes show their real state and link every PR their agents name (#959) (`de7447e4`)

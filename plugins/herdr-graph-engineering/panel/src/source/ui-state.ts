@@ -4,7 +4,8 @@
 // {"graph_view": "map", "map_layout": "auto"}, with the top tab (screen) and the collapsed standup
 // days and repositories (standup_collapsed, at most 100 fold ids), and the Look (look: a drawing style per
 // chart kind, model/look.ts). Read once at start with the bounded reader;
-// written only when the user changes one (t or a click), atomically (a temporary file in the
+// the dismissed panel alerts (dismissed_alerts: alert key -> the occurrence dismissed) are also read when the
+// file changes (source/live-source.ts). It is written only when the user changes one (t or a click), atomically (a temporary file in the
 // same folder, then a rename), never on a poll. A write keeps the other key of the file.
 // A missing, broken or unknown value means "map" and "auto": the file is never needed to draw.
 
@@ -13,6 +14,7 @@ import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {readBoundedSync} from './bounded-read.js';
 import {parseLook, type Look} from '../model/look.js';
+import type {AlertRef} from '../model/types.js';
 
 export type SavedView = 'map' | 'time';
 /** The map's layout: auto picks tall or wide by the detail's width; tall and wide force one. */
@@ -70,6 +72,8 @@ export function readScreen(path: string): 'control' | 'standup' {
 
 /** At most this many fold ids are kept: the file stays far under the 16 KiB the reader takes. */
 const MAX_FOLDS = 100;
+/** At most this many dismissed alerts are kept: one per alert key. */
+const MAX_ALERTS = 20;
 
 /** The saved collapsed standup days and repositories (fold ids, model/standup-summary.ts standupItems); none when the file is missing, too big, broken or holds anything else. */
 export function readStandupFolds(path: string): Set<string> {
@@ -82,13 +86,20 @@ export function readNeedsOpen(path: string): boolean {
   return readState(path)['needs_open'] === true;
 }
 
+/** The dismissed panel alerts, alert key -> its occurrence; none when the file is missing, broken or holds anything else. */
+export function readDismissedAlerts(path: string): Readonly<Record<string, string>> {
+  const v = readState(path)['dismissed_alerts'];
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string').slice(0, MAX_ALERTS));
+}
+
 /** The saved Look (model/look.ts): each kind's known style, else today for that kind; today's look when the file is missing, too big or broken. */
 export function readLook(path: string): Look {
   return parseLook(readState(path)['look']);
 }
 
-/** Writes the keys atomically, with the saved screen, standup folds, look and NEEDS YOU fold kept; throws on a failure (the caller says so once in the footer). */
-function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: 'control' | 'standup'; standup_collapsed?: readonly string[]; look?: Look; needs_open?: boolean}): void {
+/** Writes the keys atomically, with the saved screen, standup folds, look, NEEDS YOU fold and dismissed alerts kept; throws on a failure (the caller says so once in the footer). */
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: 'control' | 'standup'; standup_collapsed?: readonly string[]; look?: Look; needs_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
   // the screen key only once it was chosen (the file of an older panel stays as it was)
@@ -98,9 +109,10 @@ function writeState(path: string, state: {graph_view: SavedView; map_layout: Map
   // the look and the NEEDS YOU fold only once each was set; every other write keeps them
   const look = state.look ?? (readState(path)['look'] !== undefined ? readLook(path) : undefined);
   const needsOpen = state.needs_open ?? (typeof readState(path)['needs_open'] === 'boolean' ? readNeedsOpen(path) : undefined);
+  const alerts = state.dismissed_alerts ?? readDismissedAlerts(path);
   const full = {graph_view: state.graph_view, map_layout: state.map_layout, ...(screen ? {screen} : {}), ...(needsOpen !== undefined ? {needs_open: needsOpen} : {}),
     ...(folds ? {standup_collapsed: folds.filter((x) => x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS)} : {}),
-    ...(look ? {look} : {})};
+    ...(look ? {look} : {}), ...(Object.keys(alerts).length ? {dismissed_alerts: alerts} : {})};
   try {
     writeFileSync(tmp, `${JSON.stringify(full)}\n`, {mode: 0o600});
     renameSync(tmp, path);
@@ -128,6 +140,11 @@ export function writeScreen(path: string, screen: 'control' | 'standup'): void {
 /** Writes the NEEDS YOU fold and keeps every other key. */
 export function writeNeedsOpen(path: string, open: boolean): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), needs_open: open});
+}
+
+/** Records the dismissed occurrence of a panel alert (it replaces the alert's earlier one) and keeps every other key. */
+export function writeDismissedAlert(path: string, alert: AlertRef): void {
+  writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), dismissed_alerts: {...readDismissedAlerts(path), [alert.key]: alert.of}});
 }
 
 /** Writes the collapsed standup days and repositories and keeps the view, the map layout and the screen. */
