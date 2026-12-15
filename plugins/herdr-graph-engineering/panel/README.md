@@ -389,4 +389,6 @@ npm run build && node bench/data-bench.mjs [--base /mnt/f/...] [--monitors 8] [-
 FORCE_COLOR=3 npm run capture   # text captures in $TMPDIR/herdr-graph/captures/<checkout>/
 ```
 
+The `panel-tests` job of `.github/workflows/ci.yml` runs the type check and `npm test` on each pull request and on `main`.
+
 `npm run capture` writes to a temporary folder, `$TMPDIR/herdr-graph/captures/<checkout folder>/` (the system temporary directory when `TMPDIR` is unset), so a lane's worktree keeps no ignored leftovers and its close can remove it. `CAPTURE_DIR=<dir>` picks another folder. To put the captures in a pull request, write them into the worktree: `npm run capture -- --in-tree` writes `panel/captures/`.
