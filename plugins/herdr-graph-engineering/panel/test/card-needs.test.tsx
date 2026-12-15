@@ -98,6 +98,27 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   assert.doesNotMatch(cardText(INITIAL, two)[3] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
 });
 
+const REPORT = '/work/example-app/.git/herdr-graph/reports/retry-limit-20261211T090000.md';
+const STUCK = mk('retry-limit', 'needs', {attention: [
+  `review-post finished: pass ${REPORT} (claude-retry-limit-review); check and record`,
+  `stuck: 9 rounds, 86h 16m in flight; last cause: review done changes ${REPORT} - recorded by the engine: its agen; do: ask review for one full sweep (every instance of the class of each finding, and the classes found clean), then send impl back to fix each class`,
+  '‼ needs manual intervention: review-post finished-pass unhandled after two reminders; the orchestrator acts']});
+
+test('the Reason of a stuck lane: what happened and who must act, in plain words', () => {
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [STUCK]};
+  assert.deepEqual(cardText(INITIAL, snap).slice(0, 4).map((l) => l.trimEnd()).slice(1), [
+    '▌ Reason: The review-post step passed, but its result is not recorded yet. The orchestrator must',
+    '▌ check it. You do not need to do anything.',
+    '▌ [start] [focus] [show]']);
+});
+
+test('the Reason of a live ask that is only a report path: no path and no agent name', () => {
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('price-table', 'needs', {asks: [{node: 'sheet', agent: 'claude-price-table-sheet', text: REPORT, gen: 'g1'}]})]};
+  const card = cardText(INITIAL, snap).join(' ').replace(/ ▌ /g, ' ');
+  assert.match(card, /Reason: The sheet step has a question for you\. The question is in its report\. Read the report, then answer the agent\./);
+  assert.doesNotMatch(card, /\/work|\.md|claude-/);
+});
+
 test('cardStep: no card says so; no move says so', () => {
   assert.equal(act({...INITIAL, strip: false}, SHIFT_R)[0].message, 'Shift+← →: the next move card is hidden (m shows it)');
   const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('busy', 'working')]};

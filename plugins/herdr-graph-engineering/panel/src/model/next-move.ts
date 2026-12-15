@@ -120,7 +120,7 @@ export interface Move {
   readonly name: string;
   readonly label: string;
   readonly since: string | null;
-  /** Line 2: the question or the reason. */
+  /** The question or the reason as recorded; the card shows it in plain words (model/reason.ts). */
   readonly text: string;
 }
 

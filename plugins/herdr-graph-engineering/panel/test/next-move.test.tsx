@@ -305,7 +305,7 @@ test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the qu
   assert.equal(lines.length, 5, 'four items need you: the also: line');
   assert.match(lines[0] as string, /^▌ NEEDS YOU +● Plugins updated · orchestrator/, 'a NEEDS YOU move: its word is NEEDS YOU');
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
-  assert.match(lines[1] as string, /^▌ Reload the plugins/);
+  assert.match(lines[1] as string, /^▌ Reason: Reload the plugins/);
   assert.match(lines[2] as string, /^▌ \[send\] \[x\]/);
   assert.match(lines[3] as string, /^▌ also: next-move-card · plan approval|^▌ also: next-move-card/, 'also: the next NEEDS YOU item');
   assert.match(lines[4] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
@@ -369,7 +369,7 @@ test('colours: the card takes the colours of the move\'s section, never blue', (
   // tier 2 failed: red; line 2 in the plain text colour; the bold first button in the move colour, the others grey
   const failed = ctxFor(onLane('cache-bundle')).card.lines;
   assert.deepEqual([segOf(failed[0], '▌').color, segOf(failed[0], 'NEXT').color], ['red', 'red']);
-  assert.deepEqual([segOf(failed[1], 'tests').tone, segOf(failed[1], 'tests').color], ['text', 'fg']);
+  assert.deepEqual([segOf(failed[1], "The tests").tone, segOf(failed[1], "The tests").color], ['text', 'fg']);
   assert.deepEqual([segOf(failed[2], '[f focus]').tone, segOf(failed[2], '[f focus]').color], ['move', 'red']);
   assert.equal(segOf(failed[2], '[show]').tone, 'grey');
   // tier 3 landable: green; tier 4 merged: purple; done: green
