@@ -10,6 +10,7 @@ import {alertsFor} from '../src/model/alerts.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {moveButtons, moveKey, moves, moveTitleRow} from '../src/model/next-move.js';
 import {cardLines} from '../src/model/next-move-cells.js';
+import {reasonOf} from '../src/model/reason.js';
 import {buildRows} from '../src/model/rows.js';
 import {itemButtons} from '../src/model/targets.js';
 import type {ViewSnapshot} from '../src/model/types.js';
@@ -86,10 +87,22 @@ test('stale GitHub facts stand once under NEEDS YOU and on the card, with the re
     assert.deepEqual(moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()}).map((b) => b.act), ['dismiss']);
     const buttons = moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()});
     const short = cardLines({moves: [m], index: 0, buttons, now: snap.now, filter: '', working: 0}, 90, 1);
-    assert.ok(short[0]!.some((x) => x.text === '[x]' && x.intent?.type === 'card' && x.intent.act === 'dismiss'), 'the one-line card can dismiss it too');
+    assert.ok(short[0]!.some((x) => x.text === '[dismiss]' && x.intent?.type === 'card' && x.intent.act === 'dismiss'), 'the one-line card can dismiss it too');
+    assert.equal(reasonOf(m).text, text, 'the card gives the same Reason');
+    assert.equal(text.split(/(?<=\.) /).length, 3, 'three sentences');
+    assert.match(cardLines({moves: [m], index: 0, buttons, now: snap.now, filter: '', working: 0}, 90, 5).map((l) => l.map((x) => x.text).join('')).join('\n'), /Reason: GitHub could not be read.*No lane.*stale facts.*next try/s);
     assert.deepEqual(itemButtons(moveTitleRow(m)!, new Map(), new Map()).map((b) => b.text), ['[x]']);
     assert.ok(alertsFor(snap, buildRows(snap, OPT)).some((a) => a.startsWith('GitHub facts stale since')), 'the red line stays until it is dismissed');
   } finally { s.end(); }
+});
+
+test('on the card an alert comes after every item that waits for an answer', () => {
+  const need = {session: 'graph', id: 7, title: 'Pick a name', text: 'Pick a name', prompts: []};
+  const alert = {session: '(panel)', id: 1, title: 'GitHub facts are stale', text: 'x', prompts: [], alert: {key: 'gh-facts', of: SINCE}};
+  const tier1 = moves({...FIXTURE, needs: [alert, need]}, '').filter((m) => m.tier === 1);
+  assert.ok(tier1.length > 2, 'the fixture has lanes with a question');
+  assert.equal(tier1[0]!.name, '● Pick a name');
+  assert.equal(tier1.at(-1)!.kind, 'alert');
 });
 
 test('an alert item is never put to an orchestrator: no [start], not in [address all]', () => {

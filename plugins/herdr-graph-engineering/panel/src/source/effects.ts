@@ -59,7 +59,8 @@ function mockLine(effect: Effect): string {
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
-        if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
+        if (effect.target.kind === 'none') return 'nothing to dismiss here';
+        if (effect.target.kind === 'live') return `mock: ui-asks.sh dismiss-live --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
         if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
         if (effect.target.kind === 'orch' && effect.target.alert) return `mock: alert ${effect.target.alert.key} dismissed (not saved in --mock)`;
         return effect.target.kind === 'orch'
@@ -152,9 +153,10 @@ function expandHome(target: string, home: string | undefined): string {
 
 /**
  * Why a target cannot be opened ('' for a web URL or a regular file): the opener gets only those.
+ * folder: a folder may open too (the [open folder] link of the next move card).
  * A file URL is checked as its local path; one with another host, or that does not parse, is refused.
  */
-function notAFile(target: string): string {
+function notAFile(target: string, folder = false): string {
   let path = target;
   if (/^file:/i.test(target)) {
     try {
@@ -164,7 +166,8 @@ function notAFile(target: string): string {
     }
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
   try {
-    return statSync(path).isFile() ? '' : 'not a regular file';
+    const st = statSync(path);
+    return st.isFile() || (folder && st.isDirectory()) ? '' : 'not a regular file';
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
@@ -274,11 +277,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await herdr(['tab', 'focus', tab]);
             return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
           }
-          // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
+          // a file goes to the opener only when it is a regular file (never a FIFO or a device; a folder only from a folder link)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
-          const refused = notAFile(target);
+          const refused = notAFile(target, effect.folder);
           if (refused) return bad(`could not open ${shown}: ${refused}`);
           // under the tests (HERDR_GRAPH_TEST_RUN) the system opener is never reached: GRAPH_BROWSER must name a stub
           if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
@@ -374,7 +377,14 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
             return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
-          if (target.kind === 'none') return bad('a live ask has no [x]: answer it or start it');
+          if (target.kind === 'none') return bad('nothing to dismiss here: answer it or start it');
+          if (target.kind === 'live') {
+            // hides this ask from NEEDS YOU (the engine's own record): nothing goes to the agent, its next ask shows again
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss-live', '--repo', lane.root, '--lane', lane.lane, '--node', target.node, '--agent', target.agent, '--gen', target.gen]);
+            return code === 0 ? ok(`dismissed "${effect.title}": the agent still waits`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
           if (target.kind === 'ui') {
             // hides it from NEEDS YOU (ui-asks.sh, the engine's own record): the agent still waits, the hub keeps the card
             const lane = effect.lane;

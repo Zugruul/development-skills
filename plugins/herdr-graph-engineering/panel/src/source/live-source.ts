@@ -314,7 +314,7 @@ export class LiveSource implements ViewSource {
     const newer = lanes.viewNewer;
     const alerts = [
       ...(this.ghStale ? [{id: 1, key: 'gh-facts', of: this.ghStale.since, at: this.ghStale.since, title: 'GitHub facts are stale', text: this.ghStale.text, line: this.ghStale.line}] : []),
-      ...(newer ? [{id: 2, key: 'view-newer', of: String(newer), title: 'Update the plugin', text: `The engine writes view.json version ${newer}, which this panel does not know. Update the plugin and restart the panel: until then the panel can miss new data.`, line: newerLine(newer)}] : []),
+      ...(newer ? [{id: 2, key: 'view-newer', of: String(newer), title: 'Update the plugin', text: `The engine writes view.json version ${newer}, which this panel does not know. The panel can miss new data. Update the plugin and restart the panel.`, line: newerLine(newer)}] : []),
       ...(this.discoverProblem === NO_FOLDER ? [{id: 3, key: 'no-lane-folder', of: this.registryStamp, title: 'No lane folder found', text: 'The panel found no lane folder, so it shows no lane. Start a lane, or start the panel with --view-dir.', line: NO_FOLDER}] : []),
     ];
     const hidden = alerts.filter((a) => this.dismissed[a.key] === a.of);

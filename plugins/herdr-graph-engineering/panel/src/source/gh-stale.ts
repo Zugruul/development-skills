@@ -30,7 +30,7 @@ export function ghStaleOf(status: unknown): GhStale | null {
   return {
     since,
     line: `GitHub facts stale since ${hm(since)} (${why}; next try ${next})`,
-    text: `GitHub could not be read since ${hm(since)}: ${why.trim().replace(/\.+$/, '')}. No lane merges on stale facts. ${next === '?' ? 'The engine tries again by itself.' : `The next try is at ${next}.`}`,
+    text: `GitHub could not be read since ${hm(since)}: ${(why.trim().split(/[.!?]\s/)[0] ?? '').replace(/[.!?]+$/, '')}. No lane merges on stale facts. ${next === '?' ? 'The engine tries again by itself.' : `The next try is at ${next}.`}`,
   };
 }
 

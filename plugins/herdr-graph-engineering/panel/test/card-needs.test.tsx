@@ -98,6 +98,27 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   assert.doesNotMatch(cardText(INITIAL, two)[3] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
 });
 
+const REPORT = '/work/example-app/.git/herdr-graph/reports/retry-limit-20261211T090000.md';
+const STUCK = mk('retry-limit', 'needs', {attention: [
+  `review-post finished: pass ${REPORT} (claude-retry-limit-review); check and record`,
+  `stuck: 9 rounds, 86h 16m in flight; last cause: review done changes ${REPORT} - recorded by the engine: its agen; do: ask review for one full sweep (every instance of the class of each finding, and the classes found clean), then send impl back to fix each class`,
+  '‼ needs manual intervention: review-post finished-pass unhandled after two reminders; the orchestrator acts']});
+
+test('the Reason of a stuck lane: what happened and who must act, in plain words', () => {
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [STUCK]};
+  assert.deepEqual(cardText(INITIAL, snap).slice(0, 4).map((l) => l.trimEnd()).slice(1), [
+    '▌ Reason: The review-post step passed, but its result is not recorded yet. The orchestrator must',
+    '▌ check it. You do not need to do anything.',
+    '▌ [start] [focus] [show]']);
+});
+
+test('the Reason of a live ask that is only a report path: no path and no agent name', () => {
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('price-table', 'needs', {asks: [{node: 'sheet', agent: 'claude-price-table-sheet', text: REPORT, gen: 'g1'}]})]};
+  const card = cardText(INITIAL, snap).join(' ').replace(/ ▌ /g, ' ');
+  assert.match(card, /Reason: The sheet step has a question for you\. The question is in its report\. Read the report, then answer the agent\./);
+  assert.doesNotMatch(card, /\/work|\.md|claude-/);
+});
+
 test('cardStep: no card says so; no move says so', () => {
   assert.equal(act({...INITIAL, strip: false}, SHIFT_R)[0].message, 'Shift+← →: the next move card is hidden (m shows it)');
   const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('busy', 'working')]};
@@ -144,7 +165,7 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   const s0 = run(INITIAL, SHIFT_L);
   assert.equal(cardAt(s0), 3);
   const buttons = cardText(s0)[2] ?? '';
-  assert.match(buttons, /\[a answer\] \[s start\] \[focus\] \[x\]/, 'the header counts as the item\'s title row for a and s (f acts on a lane row)');
+  assert.match(buttons, /\[a answer\] \[s start\] \[focus\] \[dismiss\]/, 'the header counts as the item\'s title row for a and s (f acts on a lane row)');
   const [answered] = act(s0, {type: 'answer'});
   assert.deepEqual(answered.popup?.kind === 'answer' ? [answered.popup.key, answered.popup.ref] : null, [key('checkout-retry'), {kind: 'question', id: 7}]);
   const [, started] = act(s0, {type: 'start'});
@@ -155,11 +176,11 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   const [, e2] = act(armed, {type: 'close'});
   assert.equal(e2?.type === 'dismiss' && e2.target.kind === 'question' ? e2.target.id : null, 7, 'x again dismisses it');
   // the card on the orchestrator need with a prompt: [s send]
-  assert.match(cardText(INITIAL.cursorId ? INITIAL : {...INITIAL, cursorId: 'Hneeds'})[2] ?? '', /\[s send\] \[x\]/);
+  assert.match(cardText(INITIAL.cursorId ? INITIAL : {...INITIAL, cursorId: 'Hneeds'})[2] ?? '', /\[s send\] \[dismiss\]/);
   // the cursor on a working lane: the card keeps its move, its buttons show words
   const onBusy: PanelState = {...s0, cursorId: `L${key('busy')}`};
   assert.equal(cardAt(onBusy), 3, 'the card keeps its own move');
-  assert.match(cardText(onBusy)[2] ?? '', /\[answer\] \[start\] \[focus\] \[x\]/);
+  assert.match(cardText(onBusy)[2] ?? '', /\[answer\] \[start\] \[focus\] \[dismiss\]/);
 });
 
 test('open: the cursor on a NEEDS YOU title row makes it the card\'s move', () => {
@@ -168,7 +189,7 @@ test('open: the cursor on a NEEDS YOU title row makes it the card\'s move', () =
   assert.equal(cardAt(s), 3);
   const t: PanelState = {...INITIAL, needsOpen: true, cursorId: 'Ograph:2'};
   assert.equal(cardAt(t), 2);
-  assert.match(cardText(t)[2] ?? '', /\[s start\] \[x\]/, 'on its own title row s starts it');
+  assert.match(cardText(t)[2] ?? '', /\[s start\] \[dismiss\]/, 'on its own title row s starts it');
 });
 
 test('heights: 5 rows while two or more need you, else 4; 1 in a short pane', () => {
