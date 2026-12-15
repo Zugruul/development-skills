@@ -27,6 +27,8 @@ import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import {resolveRealPaths} from '../source/real-paths.js';
+import {resolveReasonLinks} from '../source/reason-links.js';
+import type {ReasonLink} from '../model/reason.js';
 import {nodeFiles} from '../source/node-files.js';
 import type {NodeFile} from '../model/node-file.js';
 import type {ViewSource} from '../source/view-source.js';
@@ -96,7 +98,9 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   useEffect(() => source.onPoll?.(() => eventsReader.check()), [source, eventsReader]);
   // the approval banner's real paths: resolved once per new snapshot, after its render, never in the render path
   const [real, setReal] = useState<ReadonlyMap<string, string>>(() => new Map());
-  useEffect(() => { setReal(resolveRealPaths(snap)); }, [snap]);
+  // and the links of the card's Reason, in the same render
+  const [links, setLinks] = useState<ReadonlyMap<string, ReasonLink>>(() => new Map());
+  useEffect(() => { setReal(resolveRealPaths(snap)); setLinks((prev) => resolveReasonLinks(snap, prev)); }, [snap]);
 
   const listWidth = splitWidth(size.columns).list;
   // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
@@ -118,7 +122,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     filesCache.current.set(k, {snap, files});
     return files;
   }, [givenFilesOf, snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, events: eventLog, filesOf};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, links, events: eventLog, filesOf};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -314,7 +318,7 @@ function rowMarks(rows: Context['rows'], pending: PanelState['pending'], outcome
 function startTexts(rows: Context['rows'], width: number, pending: PanelState['pending'], outcomes: PanelState['outcomes']): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
   for (const r of rows) {
-    if (r.kind === 'title') out.set(r.id, itemButtons(r, pending, outcomes)[0]?.text ?? '');
+    if (r.kind === 'title') out.set(r.id, itemButtons(r, pending, outcomes).find((b) => b.intent.type === 'start')?.text ?? '');
     else if (r.kind === 'lane') {
       const s = laneHeadStart(r.lane, width, pending, outcomes);
       if (s?.text) out.set(r.id, s.text);

@@ -425,6 +425,18 @@ view_automerge() {
         | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
 }
 
+# view_ci_ignored: the open lanes with a pull request, of the lane entries on stdin, whose failed or running CI
+# checks do not block their merge (src/ci.sh ci_ignored), as JSON members "root|lane":true, each followed by a comma
+view_ci_ignored() {
+    local root lane owner
+    declare -F ci_ignored >/dev/null || return 0
+    while IFS=$'\t' read -r root lane owner; do
+        [ -n "$lane" ] && [ -n "$(ci_ignored "$(lane_session "" "${owner#=}")" "$root" "$lane")" ] || continue
+        printf '%s:true,' "$(json_text "$root|$lane")"
+    done < <(jq -r '.[] | select(.closed_file != true and ((.state // "") | IN("closed", "merged", "done") | not)) | ('"$PR_JQ"') as $u | select($u != "")
+        | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
+}
+
 # view_finish: who finishes each open merged or done lane of the lane entries on stdin (finish_owner,
 # by the lane owner's session), as JSON members "root|lane":{"by":"engine","why":"..."}, each followed
 # by a comma; the panel's next move card hides the engine's
@@ -457,7 +469,7 @@ view_decisions() {
 }
 
 view_build() {
-    local uia kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -492,7 +504,7 @@ view_build() {
     case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
     # one JSON object per lane, open or closed, each repository's lane folder read once
-    lanes="[]" seen="" amap="" fmap="" gxs="" keeps="{}"
+    lanes="[]" seen="" amap="" fmap="" imap="" gxs="" keeps="{}"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
@@ -578,31 +590,40 @@ view_build() {
         # time, reviews and their total, review threads), by URL, from the repository's facts cache
         amap="$amap$(view_automerge <<<"${rl:-[]}")"
         fmap="$fmap$(view_finish <<<"${rl:-[]}")"
+        imap="$imap$(view_ci_ignored <<<"${rl:-[]}")"
         [ ! -f "$d/gh-facts.json" ] || gxs="$gxs$(jq -c '[(.prs // {})[] | objects | select(.url != null)
             | {key: (.url | ascii_downcase), value: {createdAt, reviews, reviewsTotal, threads}}] | from_entries' "$d/gh-facts.json" 2>/dev/null)"$'\n'
     done < <(printf '%s\n' "$repos")
-    amap="{${amap%,}}" fmap="{${fmap%,}}"
+    amap="{${amap%,}}" fmap="{${fmap%,}}" imap="{${imap%,}}"
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
-    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"places":%s}\n' "$agents" "$amap" "$fmap" "${places:-[]}") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, places: $places} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
+        # false for a live ask the user dismissed in the panel (src/uiasks.sh): this node, agent and generation only
+        def ask_shown($l): ([$l.root, $l.lane, .node, (.agent // ""), ask_gen(.drift.ask // .drift.ref // ""; .run; .seq)] | join("\t")) as $k
+            | any($hidden[]; . == $k) | not;
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
-               elif $k == "question" then {kind: "question", ref: (.ref // "")}
+            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end) + (if .result == "question" and ((.files // []) | length) > 0 then {files} else {} end)
+               elif $k == "question" then {kind: "question", ref: (.ref // "")} + (if ((.files // []) | length) > 0 then {files} else {} end)
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
                elif $k == "step" and .result != "pass" then
                    {kind: "step-\(.result)", ref: ([.name, .result, .ref] | map(select((. // "") != "")) | join(" ")), name: .name, result: .result, stepref: (.ref // "")}
                else {kind: "stopped"} end)
             | if . == null then null else . + {source: ($o.source // "screen"), at: ($o.seen_at // $o.at // "")} end;
+        # what an agent asks, in words: its ask, else its ref; a ref that is only a path says so, and its
+        # file is the one the item is about
+        def ref_path: ((.ask // "") == "") and ((.ref // "") | test("^/\\S+$"));
+        def ask_words: if ref_path then "a question, written in \(.ref)" else (.ask // .ref // "") end;
+        def ask_files: if ((.files // []) | length) > 0 then .files elif ref_path then [{path: .ref, kind: "file"}] else [] end;
         # how often a lane went back to node $n (run again after it ended), and the last reason
         # its history gives: a failure, a review asking for changes, or the note of the new run
         def rounds($n):
@@ -761,7 +782,7 @@ view_build() {
               | (if ($found.kind // "") != "question" or $stamp == "" then false
                  else (($stamp | tonumber?) // ($stamp | fromdateiso8601?) // null) as $asked_at
                    | $asked_at != null and any(($l.questions // [])[]; .answer != null and .node == $n
-                         and ($found.ref // "") != "" and (.text | contains($found.ref))
+                         and ((($found.ref // "") != "" and (.text | contains($found.ref))) or (($found.ask // "") != "" and (.text | contains($found.ask))))
                          and ((.answered_at // "" | fromdateiso8601?) // 0) >= $asked_at)
                  end) as $answered
               | (if $found == null or $answered then null
@@ -817,14 +838,14 @@ view_build() {
           | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0]) // ""
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | (.text // "" | tostring | split("\n")[0] // "")] | join(" | ") end) as $q
           # a NEED DATA ask with a recorded data request is no live ask: the request (and its question) holds it
-          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
+          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final
           | (if (($l.facts.pr.state // "") == "MERGED") then $l.facts.pr else null end) as $own
           | ([$nodes[] | select(.status != "done" and .status != "skipped") | .node]) as $unfinished
           | $own as $merged
           | ($merged != null) as $is_merged
-          | ([$nodes[] | .node as $n | .agent as $ag | .drift | select(. != null) |
+          | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
                if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
@@ -978,7 +999,8 @@ view_build() {
                  merge: {auto: ($am | startswith("on")), waits: $waits},
                  deploy: null}} as $flow
           | ($l | why_text($sec; $am) | .[0:400]) as $why
-          | ($l | next_step_of($sec; $am; $waits; $qp)) as $next_step
+          | ($imap["\($l.root)|\($l.lane)"] // false) as $ci_ignored
+          | ($l | next_step_of($sec; $am; $waits; $qp; $ci_ignored)) as $next_step
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
@@ -991,7 +1013,7 @@ view_build() {
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
-             recorded_pr: $pr, waiting_merge: $waits, next: $next,
+             ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
                  title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]),
@@ -1001,10 +1023,12 @@ view_build() {
                  # approval_ok while its node is still a plan approval node (a pattern change can end it);
                  # a waiting plan (lane.sh plan, .plan) is approval_ok with or without its node
                  + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and (.plan == true or ($qn != "" and ($l | plan_approval_node($qn)))))} else {} end)
-                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
+                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)
+                 # the files it is about (lane.sh ask --file, references/file-refs.md)
+                 + (if ((.files // []) | length) > 0 then {files} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
-             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | (.drift.ask // .drift.ref // "") as $t
-                 | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],
+             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | (.drift.ask // .drift.ref // "") as $t | (.drift | ask_files) as $f
+                 | {node, agent: (.agent // ""), text: (.drift | ask_words), gen: ask_gen($t; .run; .seq)} + (if ($f | length) > 0 then {files: $f} else {} end)],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
              # that close (the CLOSED snapshot hash of the panel)
@@ -1059,6 +1083,10 @@ view_build() {
     # under NEEDS YOU while one is open; it clears when the pick is sent back, the card is withdrawn or the lane closes
     uia="$(ui_asks_collect "$view" 2>/dev/null)" || uia='[]'
     if [ "${uia:-[]}" != '[]' ] && v2="$(jq -c --slurpfile uf <(printf '%s' "$uia") "$UI_ASKS_JQ" <<<"$view")"; then view="$v2"; fi
+
+    # the lane cards the user dismissed in the panel (ui-asks.sh dismiss-card): .dismissed_cards; nothing else changes
+    cards="$(card_dismissed_json)"
+    if [ "$cards" != '[]' ] && v2="$(jq -c --slurpfile cf <(printf '%s' "$cards") "$CARDS_DISMISSED_JQ" <<<"$view")"; then view="$v2"; fi
 
     # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
     # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:

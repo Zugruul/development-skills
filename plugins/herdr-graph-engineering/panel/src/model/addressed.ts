@@ -5,6 +5,7 @@
 // memory: after a restart the engine's state shows, which is the truth.
 
 import {duration, laneKey, waitsForUser} from './derive.js';
+import {cardDismissed, cardId} from './lane-next.js';
 import {addressedRequestKey, liveAskKey, liveLine} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Effect} from '../state/update.js';
@@ -18,7 +19,9 @@ export const ADDRESSED_TIMEOUT_MS = 10 * 60_000;
 export function addressedKey(e: Effect): string | null {
   switch (e.type) {
     case 'sendAnswer': return addressedRequestKey(e.lane, e.ref);
-    case 'dismiss': return e.target.kind === 'orch' ? `session-need:${e.target.session}:${e.target.id}` : e.target.kind === 'question' ? `lane-question:${e.target.key}:${e.target.id}` : null;
+    case 'dismiss': return e.target.kind === 'orch' ? `session-need:${e.target.session}:${e.target.id}` : e.target.kind === 'question' ? `lane-question:${e.target.key}:${e.target.id}`
+      : e.target.kind === 'live' ? `live-ask:${e.target.key}:${e.target.node}:${e.target.agent}:${e.target.gen}`
+      : e.target.kind === 'card' ? `card:${e.target.key}:${e.target.id}` : null;
     default: return null;
   }
 }
@@ -40,6 +43,9 @@ export function reconcile(map: Addressed, snap: ViewSnapshot): Addressed {
   for (const l of snap.lanes) {
     for (const q of l.questions) open.add(`lane-question:${laneKey(l)}:${q.id}`);
     for (const a of l.asks ?? []) open.add(liveAskKey(l, a));
+    // a dismissed lane card: until the view has it, or the card is about something else
+    const card = cardId(l);
+    if (card !== null && !cardDismissed(l)) open.add(`card:${laneKey(l)}:${card}`);
   }
   for (const n of snap.needs) open.add(`session-need:${n.session}:${n.id}`);
   const kept = new Map([...map].filter(([k]) => open.has(k)));
@@ -53,7 +59,11 @@ export function applyAddressed(snap: ViewSnapshot, map: Addressed, now: number):
     const e = map.get(k);
     return e && now - e.at < ADDRESSED_TIMEOUT_MS ? e : undefined;
   };
-  const lanes = snap.lanes.map((l) => laneShown(l, map, live, now));
+  const lanes = snap.lanes.map((l) => {
+    const card = cardId(l);
+    const shown = laneShown(l, map, live, now);
+    return card !== null && live(`card:${laneKey(l)}:${card}`) ? {...shown, dismissed_cards: [...(l.dismissed_cards ?? []), card]} : shown;
+  });
   const needs = snap.needs.filter((n) => !live(`session-need:${n.session}:${n.id}`));
   return {...snap, lanes, needs};
 }
@@ -82,8 +92,10 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
   // the lane leaves NEEDS YOU only when nothing else needs the user: no open request, no agent
   // blocked on its screen, no node blocked except by a hidden request, no manual intervention
   const askedNodes = new Set(hidden.map((i) => i.node).filter((n) => n !== ''));
+  // a dismissed live ask: its agent may still wait on its screen; that is the ask the user hid
+  const dismissed = new Set((l.asks ?? []).filter((x) => live(liveAskKey(l, x))?.how === 'dismissed').map((x) => x.node));
   const otherReason = waiting.length > 0 || (asks?.length ?? 0) > 0 || oldLive || l.manual
-    || l.nodes.some((n) => n.live === 'blocked' || (n.status === 'blocked' && !askedNodes.has(n.node)));
+    || l.nodes.some((n) => (n.live === 'blocked' && !dismissed.has(n.node)) || (n.status === 'blocked' && !askedNodes.has(n.node)));
   const section = l.section === 'needs' && !otherReason ? l.base_section ?? 'working' : l.section;
   // the question line as the engine would write it now, never an answered request
   const question = waiting.length > 0 ? waiting.map((x) => (x.text ?? '').split('\n')[0] ?? '').join(' | ')

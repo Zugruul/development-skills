@@ -16,7 +16,7 @@ import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeDismissedAlert, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
 import {weekdayText} from '../model/standup-summary.js';
 
@@ -56,11 +56,15 @@ function mockLine(effect: Effect): string {
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
+      case 'openFiles': return `mock: open-files.sh open ${effect.paths.map(cleanText).join(' ')}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
-        if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
+        if (effect.target.kind === 'none') return 'nothing to dismiss here';
+        if (effect.target.kind === 'live') return `mock: ui-asks.sh dismiss-live --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
         if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
+        if (effect.target.kind === 'card') return `mock: ui-asks.sh dismiss-card --lane ${effect.lane?.lane ?? ''} --card "${effect.target.id}"`;
+        if (effect.target.kind === 'orch' && effect.target.alert) return `mock: alert ${effect.target.alert.key} dismissed (not saved in --mock)`;
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
@@ -163,12 +167,15 @@ function notAFile(target: string): string {
     }
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
   try {
-    return statSync(path).isFile() ? '' : 'not a regular file';
+    const st = statSync(path);
+    return st.isFile() ? '' : 'not a regular file';
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
 }
 
+/** A path on the message line: cleaned, one line. */
+const shownPath = (s: string): string => cleanText(s).replace(/\n/g, ' ');
 /** The last non-empty line of a command's output. */
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
 /** ": <last line>" of a failed command's output, or nothing. */
@@ -273,7 +280,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await herdr(['tab', 'focus', tab]);
             return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
           }
-          // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
+          // a file goes to the opener only when it is a regular file (never a folder, a FIFO or a device)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
@@ -287,6 +294,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (code === 0) return ok(`opened ${shown}`);
           if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);
           return bad(`could not open ${shown}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
+        }
+        case 'openFiles': {
+          // open-files.sh checks each path again and picks the program; a path is one argument, after --
+          const {code, out} = await script('open-files.sh', ['open', '--', ...effect.paths]);
+          const [first] = effect.paths;
+          if (code === 0) return ok(`opened ${effect.paths.length === 1 ? shownPath(first ?? '') : `${effect.paths.length} files`}`);
+          const refused = out.split('\n').filter((l) => l.startsWith('NOT OPENED ')).map((l) => l.slice('NOT OPENED '.length));
+          if (!refused.length) return bad(`could not open the files (exit ${code})${tail(out)}`);
+          return bad(`could not open ${shownPath(refused[0] ?? '')}${refused.length > 1 ? ` (and ${refused.length - 1} more)` : ''}`);
         }
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
@@ -358,18 +374,42 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'dismiss': {
           const {target} = effect;
+          if (target.kind === 'orch' && target.alert) {
+            // a panel alert: this occurrence stays hidden, also after a restart
+            if (!epochOk(env)) return bad(`could not dismiss "${effect.title}": plugin too old for the state folder; update the plugin`);
+            try {
+              writeDismissedAlert(uiStatePath(env), target.alert);
+              return ok(`dismissed "${effect.title}"`);
+            } catch (err) {
+              return bad(`could not dismiss "${effect.title}" (${err instanceof Error ? err.message : String(err)})`);
+            }
+          }
           if (target.kind === 'orch') {
             // the entry leaves NEEDS YOU at once
             const {code, out} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
             return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
-          if (target.kind === 'none') return bad('a live ask has no [x]: answer it or start it');
+          if (target.kind === 'none') return bad('nothing to dismiss here: answer it or start it');
+          if (target.kind === 'live') {
+            // hides this ask from NEEDS YOU (the engine's own record): nothing goes to the agent, its next ask shows again
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss-live', '--repo', lane.root, '--lane', lane.lane, '--node', target.node, '--agent', target.agent, '--gen', target.gen]);
+            return code === 0 ? ok(`dismissed "${effect.title}": the agent still waits`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
           if (target.kind === 'ui') {
             // hides it from NEEDS YOU (ui-asks.sh, the engine's own record): the agent still waits, the hub keeps the card
             const lane = effect.lane;
             if (!lane) return bad('that lane is gone');
             const {code, out} = await script('ui-asks.sh', ['dismiss', '--repo', lane.root, '--lane', lane.lane, '--id', target.id, '--created', String(target.created)]);
             return code === 0 ? ok(`dismissed "${effect.title}": the hub keeps the card`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
+          if (target.kind === 'card') {
+            // hides the lane's card while it is about the same thing (the engine's own record): nothing changes in the lane
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss-card', '--repo', lane.root, '--lane', lane.lane, '--card', target.id]);
+            return code === 0 ? ok(`dismissed the card of ${lane.lane}: the lane goes on as before`) : bad(`could not dismiss the card of ${lane.lane} (exit ${code})${tail(out)}`);
           }
           // awaited: the row shows [x …] until lane.sh (and its tick) exits; only exit 0 withdraws
           const lane = effect.lane;

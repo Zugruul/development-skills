@@ -5,11 +5,12 @@
 
 import {reconcile} from '../model/addressed.js';
 import {reconcileStandupShared} from '../model/standup.js';
+import {cleanText} from '../model/clean.js';
 import {laneSignature} from '../model/derive.js';
 import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
-import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {ARM_MS, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/row-model.js';
 import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
@@ -69,7 +70,8 @@ export function createStore(
     const outcomes = new Map(state.outcomes);
     outcomes.delete(key);
     // the outcome rule: a refresh or an opener says it runs, never its success, until it exits
-    const said = effect.type === 'refresh' ? 'refreshing …' : effect.type === 'openUrl' ? `opening ${effect.url} …` : null;
+    const said = effect.type === 'refresh' ? 'refreshing …' : effect.type === 'openUrl' ? `opening ${effect.url} …`
+      : effect.type === 'openFiles' ? `opening ${effect.paths.length === 1 ? cleanText(effect.paths[0] ?? '') : `${effect.paths.length} files`} …` : null;
     set({...state, pending: new Map(state.pending).set(key, effect.type), outcomes, ...(said ? {message: said} : {})});
     onEffect?.(effect);
     const done = effects
@@ -116,6 +118,8 @@ export function createStore(
     reconcile(snap) {
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
+      const handed = openHanded(state.handed, snap.lanes, Date.now());
+      if (handed !== state.handed) set({...state, handed});
       // the panel's own standup marker, until the view agrees
       const shared = reconcileStandupShared(state.standupShared, snap);
       if (shared !== state.standupShared) set({...state, standupShared: shared});

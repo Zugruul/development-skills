@@ -3,6 +3,8 @@
 // panel reads are typed; the engine may add more, and the panel ignores them.
 
 /** The engine's shown state of a lane (src/state.sh), in display order. */
+import type {FileRef} from './file-refs.js';
+
 export type Section =
   | 'needs'
   | 'monitoring'
@@ -234,6 +236,10 @@ export interface Check {
   readonly status?: string;
   readonly conclusion?: string | null;
   readonly state?: string;
+  /** Its page on GitHub or of its CI: a CheckRun has detailsUrl, a StatusContext targetUrl. */
+  readonly detailsUrl?: string | null;
+  readonly completedAt?: string | null;
+  readonly targetUrl?: string | null;
 }
 
 export interface PullRequest {
@@ -246,6 +252,8 @@ export interface PullRequest {
   /** The mock's CI roll-up, or the facts cache's list of checks. */
   readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
+  /** The commit its branch is at; missing on a mentioned pull request. */
+  readonly headRefOid?: string;
 }
 
 export interface Question {
@@ -271,6 +279,8 @@ export interface Question {
   readonly ref?: string;
   /** Its answer options (lane.sh ask --option), in their order: the panel offers them as buttons. */
   readonly options?: readonly string[];
+  /** The files it is about (lane.sh ask --file), with their open buttons (model/file-refs.ts). */
+  readonly files?: readonly FileRef[];
 }
 
 /** A ui-design hub decision a lane waits on (src/uiasks.sh): the hub card, the hub page of its port, its ask time (epoch s). */
@@ -289,6 +299,8 @@ export interface LiveAsk {
   /** The ask's generation (src/view.sh: a hash of its text, the agent's run and its Herdr state seq):
    * a new ask of the same agent has a new one. An older view.json has none (model/requests.ts askGen). */
   readonly gen?: string;
+  /** The files it is about (the agent's FILE lines). */
+  readonly files?: readonly FileRef[];
 }
 
 export interface Goal {
@@ -504,6 +516,14 @@ export interface Lane {
   readonly next_step?: {readonly station: string; readonly kind?: 'node' | 'post'; readonly waits_for: string} | null;
   /** The lane file's absolute path, for [open lane history]. */
   readonly lane_file?: string;
+  /** A failed or running GitHub check does not block the lane's merge (view.json ci_ignored: ignore-ci, or the gate policy). */
+  readonly ci_ignored?: boolean;
+  /** After how many seconds with no work a problem of the lane is stuck (view.json stuck_after). */
+  readonly stuck_after?: number;
+  /** The lane's open pull request has a merge conflict with its base (view.json conflict). */
+  readonly conflict?: boolean;
+  /** The cards of this lane the user dismissed, by what they are about (model/lane-next.ts cardId; ui-asks.sh dismiss-card). */
+  readonly dismissed_cards?: readonly string[];
   /** What the merge waits for (merge.sh's last check). */
   readonly waiting_merge?: string;
   /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */
@@ -628,6 +648,16 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** The files it is about (session.sh add --list needs --file). */
+  readonly files?: readonly FileRef[];
+  /** A panel alert, not an orchestrator's entry (source/live-source.ts): information with only a dismiss. */
+  readonly alert?: AlertRef;
+}
+
+/** An alert and its occurrence: a dismissal hides this occurrence only (source/ui-state.ts). */
+export interface AlertRef {
+  readonly key: string;
+  readonly of: string;
 }
 
 /** A note of the user's (the note skill, session.sh idea): a name and its entries, oldest first. Not a lane. */
@@ -650,6 +680,8 @@ export interface ViewSnapshot {
   readonly now: string;
   /** Files that could not be read or parsed; their last good lanes stay. */
   readonly problems?: readonly string[];
+  /** The newest view_version this panel does not know, while a view.json has one (its line is in `problems`). */
+  readonly viewNewer?: number;
   /** "GitHub facts stale since ..." while the facts fetcher is stale, else empty or missing. */
   readonly ghStale?: string;
   /** The repository facts of every lane folder (view-repos.json); missing from an older engine: the lanes' copies. */

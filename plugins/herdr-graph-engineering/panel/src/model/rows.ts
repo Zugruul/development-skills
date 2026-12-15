@@ -4,6 +4,8 @@
 
 import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
+import {fileLines} from './file-cells.js';
+import type {FileRef} from './file-refs.js';
 import {laneReason, openRequests, refKey, requestLine} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
 import {monitorHead} from './monitor-cells.js';
@@ -205,6 +207,11 @@ const INDENT = 4;
 
 
 
+/** The open buttons of an item's files as rows, at the choices rows' column. */
+function fileRows(id: string, files: readonly FileRef[] | undefined, options: readonly string[] | undefined, width: number, key?: string): Row[] {
+  return fileLines(files, options, width, CHOICES_LEFT).map((l, i): Row => ({kind: 'files', id: `${id}${i ? `:${i}` : ''}`, ...(key ? {key} : {}), ...l}));
+}
+
 function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   const key = laneKey(l);
   const rows: Row[] = [{kind: 'lane', id: `L${key}`, key, lane: l, folded}];
@@ -287,6 +294,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       needsChoiceLines(l, qid, width, CHOICES_LEFT, NO_MARKS, NO_MARKS).forEach((_, line) =>
         rows.push({kind: 'choices', id: `L${key}${ID_SEP}c${rid}${line ? `:${line}` : ''}`, key, qid, line}));
     }
+    rows.push(...fileRows(`L${key}${ID_SEP}f${rid}`, r.files, r.options, width, key));
     if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
   }
   const reason = laneReason(l);
@@ -344,6 +352,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
         const title = shortTitle(n.title, n.text);
         rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${folded ? '▸' : '▾'} ${title}`, opt.width - 4 - START_ROOM),
           dismiss: {kind: 'orch', session: n.session, id: n.id}, fold: {key, folded}});
+        rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
         if (folded) continue;
         const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
         wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));
@@ -352,9 +361,10 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       }
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
-      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id},
+      rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
         ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {})});
-      const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
+      rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
+      const detail = n.session === 'graph' || n.alert ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
         wrap(detail, opt.width - 2).forEach((text, i) => rows.push({kind: 'orch', id: `O${n.session}:${n.id}~${i}`, session: n.session, text}));
       }

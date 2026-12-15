@@ -119,9 +119,12 @@ STATE_JQ='
         and (.facts.pr.error // null) == null and .facts.pr.number != .settled.pr and (.facts.pr.state // "") != "MERGED";
     def reworked: rework_open or pr_replaced;
     # the state of re-opened work while no new own PR exists: the running node, else the node of the
-    # follow-up round ($fu, from the view entry), else working (it waits for its new PR; a node only ready shows nothing)
+    # follow-up round ($fu, from the view entry), else working (it waits for its new PR; a node only ready shows nothing);
+    # a node the pattern places after the merge (after_merge) is never the new work
     def rework_state($fu): . as $l
-        | ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0] // ($fu // [])[0]) as $c
+        | ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true)
+            | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0]
+          // ([($fu // [])[] | select(($l.graph[.].after_merge // false) != true)][0])) as $c
         | if $c != null then stage_of($c) else "working" end;
     def node_state:
         current as $cur
@@ -206,11 +209,12 @@ STATE_JQ='
 #   why_text($section; $am)  the one line engine.sh why prints (without its tick lock line) and
 #                    view.json carries as "why": $section the shown state, $am the lane's
 #                    auto-merge toggle (toggle_state automerge: "on (lane)", "off", ...)
-#   next_step_of($section; $am; $waits; $queue)  the first unmet step on the way to MERGED, as
+#   next_step_of($section; $am; $waits; $queue; $ci_ignored)  the first unmet step on the way to MERGED, as
 #                    {station, kind, waits_for}: kind "node", a node of the graph, or kind "post", a step
 #                    after the pull request (pr, ci, reviews, ready, queue, bump, merge, done; CI from the
 #                    commit's rollup state, checkState); null for a done or closed
-#                    lane. $waits: the merge check's reason (view.json waiting_merge); $queue: the
+#                    lane. $ci_ignored: a check that did not pass does not count (src/ci.sh ci_ignored), so the
+#                    step ci is passed over; without this argument it counts. $waits: the merge check's reason (view.json waiting_merge); $queue: the
 #                    lane's place {pos, of} in its merge queue, or null
 WHY_JQ='
     def why_text($section; $am):
@@ -240,13 +244,13 @@ WHY_JQ='
     def check_failed: (.conclusion // "" | IN("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))
         or (.state // "" | IN("FAILURE", "ERROR"));
     def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
-    def next_step_of($section; $am; $waits; $queue): . as $l
+    def next_step_of($section; $am; $waits; $queue; $ci_ignored): . as $l
         | if $section == "closed" or $section == "done" then null
           elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: "the engine releases its agents"}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n
-            | ([(.facts.pr.checks // []) | if type == "array" then .[] else empty end]) as $cs
-            | (.facts.pr.checkState // "") as $rs
+            | (if $ci_ignored then [] else [(.facts.pr.checks // []) | if type == "array" then .[] else empty end] end) as $cs
+            | (if $ci_ignored then "" else .facts.pr.checkState // "" end) as $rs
             | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: (.queue.after // "user" | start_text)}
               elif $n != null then {station: $n, kind: "node", waits_for: node_waits($n)}
               elif report_lane then {station: "done", waits_for: "the definition of done (a report lane has no pull request)"}
@@ -277,4 +281,5 @@ WHY_JQ='
               elif ($am | startswith("on") | not) then {station: "merge", waits_for: "you: auto-merge is off"}
               else {station: "merge", waits_for: (if $waits != "" then $waits else "the merge check" end)} end end
           # kind: a node of the graph or a step after the pull request (a node may be named pr)
-          | if . == null then null else {station, kind: (.kind // "post"), waits_for} end;'
+          | if . == null then null else {station, kind: (.kind // "post"), waits_for} end;
+    def next_step_of($section; $am; $waits; $queue): next_step_of($section; $am; $waits; $queue; false);'

@@ -129,6 +129,63 @@ out="$(env -u HERDR_GRAPH_CLOSE_ON_MERGE XDG_STATE_HOME="$FO_DIR/state" XDG_CONF
     finish_owner s /r a "$2"' _ "$PLUGIN" "$fo_lane" 2>&1)"
 check_eq "a merged lane with a running node: close-on-merge does not finish it" "engine node impl runs" "$out"
 
+echo "== rework: a node the pattern places after the merge (hotfix assert) is not re-opened work =="
+# impl pass, pr merged, then assert (after_merge) runs: merged, not working; its pass goes done, then closed
+hlane() { # lane pr-number: a hotfix lane, impl and pr done, its own PR recorded and merged
+    rw lane new --repo "$RW_REPO" --lane "$1" --pattern hotfix --idea x --branch "fix/$1" >/dev/null
+    printf '%s' "$(jq -cn --arg a "claude-$1" --arg p "p-$1" '{agents: {($a): {name: $a, pane_id: $p, agent: "claude", agent_status: "idle", cwd: "/x"}}}')" >"$RW_TMP/state.json"
+    rw lane node --repo "$RW_REPO" --lane "$1" --node impl --status running --agent "claude-$1" >/dev/null 2>&1
+    rw lane set --repo "$RW_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
+    rw lane node --repo "$RW_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null 2>&1
+    rw lane node --repo "$RW_REPO" --lane "$1" --node pr --status "done" --result pass --ref "https://github.com/o/r/pull/$2" >/dev/null 2>&1
+    rgh "{\"https://github.com/o/r/pull/$2\": $(rpr "$2" "fix/$1" MERGED)}"
+    tick >/dev/null
+}
+hlane h 71
+check "the hotfix PR merged: merged" "merged" "$(rwl h .state)"
+rw lane node --repo "$RW_REPO" --lane h --node assert --status running --agent claude-h-assert >/dev/null 2>&1
+tick >/dev/null
+check "assert runs after the merge: still merged, not working" "merged" "$(rwl h .state)"
+check "no re-opened work is recorded for it" "null" "$(rwl h .facts.rework)"
+rw lane node --repo "$RW_REPO" --lane h --node assert --status "done" --result pass >/dev/null 2>&1
+printf '{}' >"$RW_TMP/state.json"
+COM=on tick >/dev/null
+check "assert passes: the lane closes through done (auto-close)" "closed" "$(rwl h .state)"
+check "through merged -> done" "state merged -> done" "$(rwl h '.history | join("\n")')"
+echo "== rework: a follow-up round after the hotfix merged that brings no new work ends; the lane closes =="
+# the case of the stuck lane: a round sent to the finished impl agent after the merge marked re-opened work
+# that nothing cleared, so the lane stayed working through the assert pass and never closed
+hlane hq 74
+printf '%s' '{"agents": {"i": {"name": "claude-hq", "pane_id": "p-hq", "agent": "claude", "agent_status": "idle", "cwd": "/x"}}}' >"$RW_TMP/state.json"
+jq -cn --argjson at "$(($(date +%s) + 5))" '{at: $at, seq: 1}' >"$XDG_STATE_HOME/herdr-graph/followups/claude-hq.json"
+tick >/dev/null
+check "while the round to impl is open it is new work: working" "working" "$(rwl hq .state)"
+check "marked as a follow-up round" "followup" "$(rwl hq .facts.rework.via)"
+rm -f "${XDG_STATE_HOME:?}/herdr-graph/followups/claude-hq.json"
+rw lane node --repo "$RW_REPO" --lane hq --node assert --status running --agent claude-hq-assert >/dev/null 2>&1
+tick >/dev/null
+check "the round ended with nothing new: back to merged while assert runs" "merged" "$(rwl hq .state)"
+check "the mark is withdrawn" "https://github.com/o/r/pull/74" "$(rwl hq .facts.rework.withdrawn)"
+jq -cn --argjson at "$(($(date +%s) + 5))" '{at: $at, seq: 1}' >"$XDG_STATE_HOME/herdr-graph/followups/claude-hq-assert.json"
+rw lane node --repo "$RW_REPO" --lane hq --node assert --status "done" --result pass >/dev/null 2>&1
+printf '{}' >"$RW_TMP/state.json"
+COM=on tick >/dev/null
+check "assert passes: the lane closes" "closed" "$(rwl hq .state)"
+check "a round to the asserter marks no new work" "https://github.com/o/r/pull/74" "$(rwl hq .facts.rework.withdrawn)"
+rm -f "${XDG_STATE_HOME:?}/herdr-graph/followups/claude-hq-assert.json"
+hlane hr 72
+rw lane node --repo "$RW_REPO" --lane hr --node impl --status running --agent claude-hr >/dev/null 2>&1
+tick >/dev/null
+check "a re-run impl after the hotfix merged still shows working" "working" "$(rwl hr .state)"
+check "recorded against the merged PR" "impl" "$(rwl hr .facts.rework.node)"
+hlane hf 73
+rw lane node --repo "$RW_REPO" --lane hf --node assert --status running --agent claude-hf-assert >/dev/null 2>&1
+tick >/dev/null
+rw lane node --repo "$RW_REPO" --lane hf --node assert --status "done" --result fail >/dev/null 2>&1
+out="$(tick)"
+check "a failed assert is not re-opened work" "null" "$(rwl hf .facts.rework)"
+check "a failed assert still shows: the lane is not done" "merged" "$(rwl hf .state)"
+
 git -C "$RW_REPO" worktree remove --force "$RW_TMP/wt-a" 2>/dev/null
 rm -rf "${RW_TMP:?}"
 unset -f rw rwl rpr rgh rlane tick hk

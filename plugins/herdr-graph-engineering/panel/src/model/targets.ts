@@ -6,6 +6,7 @@
 import {platform} from '../platform/index.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
+import {cardId} from './lane-next.js';
 import {hasLiveRequest, openRequests} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Intent} from '../state/intent.js';
@@ -104,6 +105,7 @@ export function popupButtons(popup: Popup): Button[] {
     case 'confirm': return [{text: '[Enter yes]', intent: {type: 'submit'}}, {text: '[Esc no]', intent: {type: 'back'}}];
     case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    case 'files': return [{text: '[Enter open]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'outline': return [{text: '[Enter jump]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'rounds': return [{text: '[Enter open lane history]', intent: {type: 'submit'}}, {text: '[Esc back]', intent: {type: 'back'}}];
     default: return [];
@@ -145,6 +147,14 @@ export function laneStartTarget(lane: Lane): string {
   return `start:lane-needs:${lane.root}#${lane.lane}`;
 }
 
+/** The key of the [start] of a NEEDS YOU lane with no open request. */
+export const needsTarget = (key: string): string => `start:lane-needs:${key}`;
+
+/** The key of a lane card's hand-over ([fix], [approve merge], [mark ready]; the same key as its startItem effect): the same problem, the same key. */
+export function handTarget(lane: Lane): string {
+  return `start:lane-next:${lane.root}#${lane.lane}:${cardId(lane) ?? ''}`;
+}
+
 /** The pending/outcome key of a title row's [send] (the same key as its typePrompt effect), or null when it has none. */
 export function sendTarget(row: Extract<Row, {kind: 'title'}>): string | null {
   return row.prompt !== undefined && row.dismiss.kind === 'orch' ? `prompt:${row.dismiss.session}:${row.dismiss.id}:0` : null;
@@ -164,6 +174,8 @@ export function endWaiting<O extends {readonly ok: boolean; readonly message?: s
 
 /** The buttons at the right end of a NEEDS YOU title: [start] ([send] for a prompt the user sends), then [x] only where a command removes the item. */
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
+  // a panel alert is information: nothing to start
+  if (row.dismiss.kind === 'orch' && row.dismiss.alert) return [{text: DISMISS_MARK, intent: {type: 'close'}}];
   const send = sendTarget(row);
   // a queued prompt shows [waiting] in place of [send]: a press now cancels it
   const start: Button = row.open !== undefined

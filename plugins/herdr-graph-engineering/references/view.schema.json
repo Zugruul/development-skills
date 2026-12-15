@@ -132,6 +132,9 @@
         "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
         "held": {"$ref": "#/$defs/text"},
         "conflict": {"description": "The lane's own open pull request conflicts with its base.", "type": "boolean"},
+        "ci_ignored": {"description": "A failed or running GitHub check does not block the lane's merge (ignore-ci, or a gate policy that does not wait for CI; src/ci.sh ci_ignored). Not in older views.", "type": "boolean"},
+        "stuck_after": {"description": "After how many seconds with no work the lane is stuck (HERDR_GRAPH_STUCK_AGE). Not in older views: 7200.", "type": "integer"},
+        "dismissed_cards": {"description": "What the lane's cards the user dismissed are about (ui-asks.sh dismiss-card), in the front end's own words; absent when none. The lane and its section do not change.", "$ref": "#/$defs/texts"},
         "finished": {"type": "boolean"},
         "disposed": {"type": "boolean"},
         "manual": {"description": "Present and true when an event stayed unhandled after two reminders.", "type": "boolean"},
@@ -268,7 +271,7 @@
         "agent": {"description": "The agent's name; empty when none.", "$ref": "#/$defs/text"},
         "live": {"description": "The agent's Herdr status (working, idle, blocked, done, ...); empty when not seen.", "$ref": "#/$defs/text"},
         "seq": {"description": "The agent's Herdr state change number, or null.", "type": ["integer", "null"]},
-        "drift": {"description": "What the agent said that the lane file does not hold yet (a result, a question, a failure), or null.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string"}, "ref": {"type": "string"}, "ask": {"type": "string"}, "stamp": {"type": "string"}, "source": {"type": "string"}}}]},
+        "drift": {"description": "What the agent said that the lane file does not hold yet (a result, a question, a failure), or null.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["kind"], "properties": {"kind": {"type": "string"}, "ref": {"type": "string"}, "ask": {"type": "string"}, "files": {"type": "array", "items": {"$ref": "#/$defs/fileRef"}}, "stamp": {"type": "string"}, "source": {"type": "string"}}}]},
         "bgkey": {"$ref": "#/$defs/text"},
         "background": {"description": "The agent is idle or done, but a screen showed work of its own in the background.", "type": "boolean"},
         "run": {"description": "The current run id; empty when none.", "$ref": "#/$defs/text"},
@@ -336,6 +339,16 @@
         "stopped": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["at", "max"], "properties": {"at": {"type": "string"}, "max": {"type": "integer"}}}]}
       }
     },
+    "fileRef": {
+      "description": "One file or folder a question is about (references/file-refs.md).",
+      "type": "object",
+      "required": ["path", "kind"],
+      "properties": {
+        "path": {"description": "An absolute path.", "type": "string"},
+        "kind": {"description": "blocked: a file that never opens (a script, a program, an unknown type); its folder does.", "enum": ["file", "folder", "blocked"]},
+        "label": {"description": "A few words for its open button.", "type": "string"}
+      }
+    },
     "question": {
       "description": "An open recorded question of the lane.",
       "type": "object",
@@ -353,7 +366,8 @@
         "purpose": {"description": "plan-approval for the plan approval question; missing on any other.", "type": "string"},
         "approval_ok": {"type": "boolean"},
         "ref": {"description": "The file the question is about.", "type": "string"},
-        "options": {"description": "Its answer options, in order.", "type": "array", "items": {"type": "string"}}
+        "options": {"description": "Its answer options, in order.", "type": "array", "items": {"type": "string"}},
+        "files": {"description": "The files it is about; absent when there are none.", "type": "array", "items": {"$ref": "#/$defs/fileRef"}}
       }
     },
     "uiAsk": {
@@ -376,7 +390,8 @@
         "node": {"type": "string"},
         "agent": {"type": "string"},
         "text": {"type": "string"},
-        "gen": {"description": "The ask's generation: a new ask of the same agent has a new one.", "type": "string"}
+        "gen": {"description": "The ask's generation: a new ask of the same agent has a new one.", "type": "string"},
+        "files": {"description": "The files it is about; absent when there are none.", "type": "array", "items": {"$ref": "#/$defs/fileRef"}}
       }
     },
     "goal": {
@@ -573,6 +588,7 @@
         "isDraft": {"type": "boolean"},
         "reviewDecision": {"type": ["string", "null"]},
         "mergedAt": {"$ref": "#/$defs/time"},
+        "headRefOid": {"description": "The head commit; not on a mentioned pull request.", "type": "string"},
         "checks": {"description": "A roll-up text, the list of checks, or null.", "anyOf": [{"type": "null"}, {"type": "string"}, {"type": "array", "items": {"$ref": "#/$defs/check"}}]},
         "error": {"type": "string"}
       }
@@ -585,7 +601,10 @@
         "context": {"type": "string"},
         "status": {"type": "string"},
         "conclusion": {"type": ["string", "null"]},
-        "state": {"type": "string"}
+        "state": {"type": "string"},
+        "detailsUrl": {"description": "A CheckRun's page.", "type": ["string", "null"]},
+        "completedAt": {"description": "When a CheckRun ended.", "type": ["string", "null"]},
+        "targetUrl": {"description": "A StatusContext's page.", "type": ["string", "null"]}
       }
     },
     "prRef": {"type": "object", "required": ["number", "url"], "properties": {"number": {"type": "integer"}, "url": {"type": "string"}}},

@@ -80,17 +80,6 @@ cached=()
 [ -z "${HERDR_GRAPH_PANEL:-}" ] || cached=(--cached)
 view() { bash "$HERE/status.sh" --json --no-gh ${cached[@]+"${cached[@]}"} ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
 
-# The text of `herdr agent read`: plain text, or the text field of a JSON answer.
-screen_of() { # agent [source] [lines]
-    local out
-    out="$(hx agent read "$1" --source "${2:-recent-unwrapped}" --lines "${3:-120}" 2>/dev/null)" || return 0
-    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$out"; then
-        jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$out"
-    else
-        printf '%s\n' "$out"
-    fi
-}
-
 # What a settled agent finished with, in this order: its hook's claim (status.sh reads that
 # itself, so the screen is not touched), its result file, then a strict screen line.
 refresh() { # repo root, lane folder, its running nodes whose agents are idle or done (JSON)
@@ -283,6 +272,7 @@ out="$(jq -r '
        | "DRIFT \($l.lane)/\($n.node) "
          + if $d.kind == "question" then
                "question: \($n.agent) asks: \($d.ask // $d.ref) | lane.sh ask \($at) \($at2) --text \("\($n.node) (\($n.agent)) asks: \($d.ask // $d.ref)" | q)"
+               + ([($d.files // [])[] | " --file " + ((if (.label // "") != "" then "\(.label) | " else "" end) + .path | q)] | join(""))
            elif $d.kind == "pass" then
                "finished pass \($d.ref): verify it, then | lane.sh node \($at) \($at2) --status done --result pass --ref \($d.ref | q)"
            elif $d.kind == "fail" then

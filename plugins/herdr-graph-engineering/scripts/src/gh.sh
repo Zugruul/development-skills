@@ -145,6 +145,21 @@ gh_limited() {
     printf '%s' "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly|HTTP 429|RATE_LIMITED|^HTTP/[0-9.]+ 429'
 }
 
+# gh_refusal TEXT: 0 when GitHub itself refused a merge (branch protection, a ruleset, a required
+# review or check, not mergeable), so its text names the cause
+gh_refusal() {
+    printf '%s' "$1" | grep -qiE 'not mergeable|base branch policy|protected branch|rule violations|required status check|approving review|review is required|merge conflict|(commits|merges|merging) (is|are) not allowed'
+}
+
+# gh_unreachable RC TEXT: 0 when the call failed on the way and not on its content: it did not run
+# (budget, backoff, refused path), a rate limit, the network, DNS, a timeout or a 5xx. Try later.
+gh_unreachable() {
+    case "$1" in "$GH_REFUSED_EXIT" | "$GH_DEFER_EXIT") return 0 ;; esac
+    ! gh_refusal "$2" || return 1
+    ! gh_limited "$2" || return 0
+    printf '%s' "$2" | grep -qiE 'error connecting to|could not resolve|no such host|name resolution|dial tcp|network is unreachable|no route to host|connection (refused|reset|timed out)|broken pipe|(i/o|handshake|client|request|gateway) ?time-?out|Client\.Timeout|timeout (exceeded|awaiting)|(operation|request) timed out|deadline exceeded|unexpected EOF|: EOF|HTTP 5[0-9][0-9]|status code:? 5[0-9][0-9]|bad gateway|service unavailable|something went wrong while executing your query'
+}
+
 # gh_backoff_set UNTIL WHY [same]: no gh call of the user before UNTIL (epoch); a later time already
 # set stays; "same" does not count one more limited answer (the caller saw the one gh_call counted)
 gh_backoff_set() {

@@ -54,6 +54,13 @@ touch "$TJ_CNT/held"
 i=0; while [ ! -e "$TJ_CNT/release" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 check "held section released" "ok" "ok"
 HOLD
+# a section that skipped checks says so in its result line; one that skipped none does not
+rm -f "$TJ_CNT"/*
+echo 'echo "SKIP skips: a tool is missing"; check "the rest ran" "ok" "ok"' >"$TJ_P/tests/section-skips.sh"
+out="$(tj_run bash "$TJ_P/tests/run-tests.sh" skips fake1 2>&1)"
+check_rc "a section's result line counts its SKIP lines" 1 "$(grep -cE '^SECTION skips [0-9.]+s ok, 1 SKIP$' <<<"$out")"
+check_rc "a section with no SKIP line ends with ok" 1 "$(grep -cE '^SECTION fake1 [0-9.]+s ok$' <<<"$out")"
+rm -f "$TJ_P/tests/section-skips.sh"
 # 3. two runs at once share the pool: together they never run more than its 3 sections
 rm -f "$TJ_CNT"/*
 tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/a.out" 2>&1 &

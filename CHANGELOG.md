@@ -65,6 +65,35 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.132.0 — 2026-12-15
+
+- feat(herdr-graph-engineering): questions show the files they are about, with open buttons (#964) (`d983c970`)
+
+### v0.131.12 — 2026-12-15
+
+- fix(herdr-graph-engineering): a merged lane leaves re-opened work once a follow-up round brings nothing new (#968) (`a366a85f`)
+- fix(herdr-graph-engineering): the view contract test knows UiAsk, and a section's result counts its skips (#966) (`5964bfd6`)
+
+### v0.131.11 — 2026-12-15
+
+- fix(herdr-graph-engineering): a network error is not a refusal to merge (#965) (`c7e11527`)
+
+### v0.131.10 — 2026-12-15
+
+- fix(herdr-graph-engineering): a panel alert also stands under NEEDS YOU, where the user can dismiss it (#963) (`ce4cb0d6`)
+
+### v0.131.9 — 2026-12-15
+
+- fix(herdr-graph-engineering): every NEEDS YOU and NEXT card says why in a plain Reason line, with a link to its file (#962) (`1b2a6730`)
+
+### v0.131.8 — 2026-12-15
+
+- fix(herdr-graph-engineering): the NEEDS YOU card has [dismiss], also on a live ask (#961) (`fa9f773d`)
+
+### v0.131.7 — 2026-12-15
+
+- fix(herdr-graph-engineering): ui-asks.sh calls epoch_guard before it acts (#960) (`cbf02677`)
+
 ### v0.131.6 — 2026-12-14
 
 - fix(herdr-graph-engineering): reworked lanes show their real state and link every PR their agents name (#959) (`de7447e4`)

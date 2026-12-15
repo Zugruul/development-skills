@@ -9,15 +9,20 @@
 //           `sessionToJson` (yq on standard input: it never gets the path).
 //   notes   the user's notes: `ideas` of the same session files (session.sh idea, the note skill).
 //   ghStale the GitHub facts stale line, from the fetcher's status.json.
+//   alerts  a footer alert that asks something of the user (stale GitHub facts, a view newer than
+//           the panel, no lane folder) is also one NEEDS YOU item (OrchestratorNeed.alert). The user's
+//           dismissal of an occurrence (panel-ui.json dismissed_alerts) hides the item and the line.
 //   now     a clock for the durations; it reads no file and spawns nothing.
 // While nothing changes it spawns nothing: one stat per watched file per poll.
 
 import {readdirSync, statSync, watch, type FSWatcher} from 'node:fs';
 import {readBounded, readBoundedSync} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
+import {toFiles} from '../model/file-refs.js';
 import type {OrchestratorNeed, UserNote, ViewSnapshot} from '../model/types.js';
-import {FileSource} from './file-source.js';
-import {staleLine} from './gh-stale.js';
+import {FileSource, newerLine} from './file-source.js';
+import {ghStaleOf, type GhStale} from './gh-stale.js';
+import {readDismissedAlerts} from './ui-state.js';
 import type {ViewSource} from './view-source.js';
 
 export interface LiveSourceOptions {
@@ -28,6 +33,8 @@ export interface LiveSourceOptions {
   readonly registryPath?: string;
   readonly sessionDir: string;
   readonly ghStatusPath: string;
+  /** panel-ui.json, for the dismissed alerts; without it none is dismissed. */
+  readonly uiStatePath?: string;
   /** One session file's text (YAML) as JSON text: yq -o=json -p=yaml - (source/yq.ts). */
   readonly sessionToJson: (text: string) => Promise<string>;
   readonly pollMs: number;
@@ -51,6 +58,10 @@ export const STATUS_MAX = 64 * 1024;
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** The session name of the alert items: no session file has it. */
+const ALERT_SESSION = '(panel)';
+const NO_FOLDER = 'no lane folder found (scripts/panel-sources.sh): start a lane, or pass --view-dir';
+
 /** A file's change stamp, or "missing". */
 function stampOf(path: string): string {
   try {
@@ -72,8 +83,9 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
     const prompts = Array.isArray(n['prompts']) ? n['prompts'].filter((p): p is string => typeof p === 'string') : [];
     const title = typeof n['title'] === 'string' && n['title'] !== '' ? {title: n['title']} : {};
     const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});
+    const files = toFiles(n['files']);
     needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts, ...(n['group'] === true ? {group: true} : {}),
-      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator'])});
+      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
   }
   return needs;
 }
@@ -104,7 +116,9 @@ export class LiveSource implements ViewSource {
   private readonly stopFiles: () => void;
   private snap: ViewSnapshot;
   private ghStamp = '';
-  private ghStale = '';
+  private ghStale: GhStale | null = null;
+  private uiStamp = '';
+  private dismissed: Readonly<Record<string, string>> = {};
   private registryStamp = '';
   private discovering = false;
   private discoverAgain = false;
@@ -115,6 +129,7 @@ export class LiveSource implements ViewSource {
   constructor(private readonly opt: LiveSourceOptions) {
     this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch});
     this.checkGh();
+    this.checkDismissed();
     this.snap = this.build();
     this.stopFiles = this.files.subscribe(() => this.emit());
     if (!opt.laneDirs) {
@@ -181,7 +196,8 @@ export class LiveSource implements ViewSource {
       }
     }
     this.checkSessions();
-    if (this.checkGh()) this.emit();
+    const gh = this.checkGh();
+    if (this.checkDismissed() || gh) this.emit();
     for (const p of this.pollers) p();
   }
 
@@ -193,7 +209,7 @@ export class LiveSource implements ViewSource {
     this.discovering = true;
     discover().then(
       (dirs) => {
-        this.discoverProblem = dirs.length ? '' : 'no lane folder found (scripts/panel-sources.sh): start a lane, or pass --view-dir';
+        this.discoverProblem = dirs.length ? '' : NO_FOLDER;
         this.files.setDirs(dirs);
       },
       (err: unknown) => {
@@ -258,18 +274,28 @@ export class LiveSource implements ViewSource {
     const stamp = stampOf(this.opt.ghStatusPath);
     if (stamp === this.ghStamp) return false;
     this.ghStamp = stamp;
-    let line = '';
+    let stale: GhStale | null = null;
     if (stamp !== 'missing') {
       const read = readBoundedSync(this.opt.ghStatusPath, STATUS_MAX);
       try {
         if (!read.ok || read.cut) throw new Error('not read');
-        line = staleLine(JSON.parse(read.text));
+        stale = ghStaleOf(JSON.parse(read.text));
       } catch {
-        line = this.ghStale; // a half-written, refused or too large file keeps the last line
+        stale = this.ghStale; // a half-written, refused or too large file keeps the last line
       }
     }
-    if (line === this.ghStale) return false;
-    this.ghStale = line;
+    if (stale?.line === this.ghStale?.line && stale?.since === this.ghStale?.since) return false;
+    this.ghStale = stale;
+    return true;
+  }
+
+  /** Re-reads the dismissed alerts when panel-ui.json changed (this panel or another wrote it); true when it was read. */
+  private checkDismissed(): boolean {
+    if (!this.opt.uiStatePath) return false;
+    const stamp = stampOf(this.opt.uiStatePath);
+    if (stamp === this.uiStamp) return false;
+    this.uiStamp = stamp;
+    this.dismissed = readDismissedAlerts(this.opt.uiStatePath);
     return true;
   }
 
@@ -284,14 +310,25 @@ export class LiveSource implements ViewSource {
     const sorted = [...this.sessions.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
     const needs = sorted.flatMap(([, st]) => st.needs);
     const notes = sorted.flatMap(([, st]) => st.notes);
+    const problems = [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
+      ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)];
+    // the alerts that ask something of the user: `of` names this occurrence, `line` its footer lines
+    const newer = lanes.viewNewer;
+    const alerts = [
+      ...(this.ghStale ? [{id: 1, key: 'gh-facts', of: this.ghStale.since, at: this.ghStale.since, title: 'GitHub facts are stale', text: this.ghStale.text, line: this.ghStale.line}] : []),
+      ...(newer ? [{id: 2, key: 'view-newer', of: String(newer), title: 'Update the plugin', text: `The engine writes view.json version ${newer}, which this panel does not know. The panel can miss new data. Update the plugin and restart the panel.`, line: newerLine(newer)}] : []),
+      ...(this.discoverProblem === NO_FOLDER ? [{id: 3, key: 'no-lane-folder', of: this.registryStamp, title: 'No lane folder found', text: 'The panel found no lane folder, so it shows no lane. Start a lane, or start the panel with --view-dir.', line: NO_FOLDER}] : []),
+    ];
+    const hidden = alerts.filter((a) => this.dismissed[a.key] === a.of);
+    const items = alerts.flatMap((a): OrchestratorNeed[] => (hidden.includes(a) ? [] : [{session: ALERT_SESSION, id: a.id, title: a.title, text: a.text, prompts: [],
+      ...(a.at ? {at: a.at} : {}), alert: {key: a.key, of: a.of}}]));
     return {
       ...lanes,
-      needs,
+      needs: [...needs, ...items],
       notes,
       now: new Date().toISOString(),
-      problems: [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
-        ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)],
-      ghStale: this.ghStale,
+      problems: problems.filter((p) => !hidden.some((a) => p.startsWith(a.line))),
+      ghStale: hidden.some((a) => a.key === 'gh-facts') ? '' : this.ghStale?.line ?? '',
     };
   }
 }

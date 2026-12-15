@@ -79,6 +79,9 @@
 #                                                 [--ref FILE] the file the question is about (kept as an absolute path);
 #                                                 [--option LABEL]... its answer options (at most 6, one line of at most 40
 #                                                 characters each, no leading -): the panel offers them as buttons;
+#                                                 [--file "LABEL | PATH"]... a file or folder the user must see to answer it
+#                                                 (references/file-refs.md; at most 40, each one there now): the panel shows
+#                                                 its open button, open-files.sh show opens it before the dialog;
 #                                                 [--purpose plan-approval] (with --kind human --node N --ref PLAN.md) the plan
 #                                                 approval question: N must need a plan node (state.sh plan_approval_node),
 #                                                 the ref a regular .md file, and N has no other open approval question
@@ -368,6 +371,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/stream.sh"
 # shellcheck source=src/standup.sh
 . "$HERE/src/standup.sh"
+# shellcheck source=src/files.sh
+. "$HERE/src/files.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -387,7 +392,7 @@ if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
 fi
 pr_add="" pr_remove=""
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile=""
+goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
@@ -469,7 +474,7 @@ while [ $# -gt 0 ]; do
             options="$(jq -cn --argjson o "$options" --arg v "$2" '$o + [$v]')"; shift 2 ;;
         --purpose) need_value "$1" $#; purpose="$2"; shift 2 ;;
         --path) need_value "$1" $#; path="$2"; shift 2 ;;
-        --file) need_value "$1" $#; gfile="$2"; shift 2 ;;
+        --file) need_value "$1" $#; gfile="$2"; qfiles+=("$2"); shift 2 ;;
         --undo) undo=1; shift ;;
         --withdraw) pwithdraw=1; shift ;;
         --plan-wait) planwait=1; shift ;;
@@ -1028,7 +1033,9 @@ item)
     # this lane's live asks in view.json ([] without one)
     asks="$(jq -c --arg l "$lane" '[.[]? | select(.lane == $l) | .asks // [] | .[]]' "$dir/view.json" 2>/dev/null)" || asks='[]'
     [ -n "$asks" ] || asks='[]'
-    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" \
+    # an event that stayed unhandled after two reminders puts the lane under NEEDS YOU too (view.json manual)
+    manual="$(jq -c --arg l "$lane" 'any(.[]?; .lane == $l and .manual == true)' "$dir/view.json" 2>/dev/null)" || manual=false
+    read_json "$file" | jq -r --arg l "$lane" --arg id "$id" --arg node "$node" --arg agent "$agent" --arg gen "$gen" --argjson asks "$asks" --argjson manual "${manual:-false}" \
         --argjson closed "$([ "$file" = "$dir/closed/$lane.yaml" ] && echo true || echo false)" "$STATE_JQ"'
         (.state // "working") as $st
         | if $closed or $st == "closed" then "STALE: lane \($l) is CLOSED"
@@ -1049,6 +1056,7 @@ item)
               | if ($qs | length) > 0 then "OPEN: \($l) waits for the user (question\(if ($qs | length) > 1 then "s" else "" end) \($qs | join(", ")))"
                 elif ($bl | length) > 0 then "OPEN: \($l) waits for the user (blocked: \($bl | join(", ")))"
                 elif ($asks | length) > 0 then "OPEN: \($l) waits for the user (live ask\(if ($asks | length) > 1 then "s" else "" end): \([$asks[] | "\(.node) (\(.agent))"] | join(", ")))"
+                elif $manual then "OPEN: \($l) has an event that nobody handled"
                 else "STALE: \($l) has no open question, no blocked node and no live ask" end
           end' ;;
 list)
@@ -1367,6 +1375,14 @@ ask)
         qref="$ref"
         if [ -e "$ref" ] && [[ "$ref" != /* ]]; then qref="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"; fi
     fi
+    # --file: the files and folders the question is about (src/files.sh), each one there now
+    fj='[]'
+    [ "${#qfiles[@]}" -le "$FILES_MAX" ] || die "--file: at most $FILES_MAX files; give their folder" 2
+    for o in ${qfiles[@]+"${qfiles[@]}"}; do
+        ! looks_secret "$o" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+        one="$(file_ref "$o" 2>&1)" || die "--file: $(head -1 <<<"$one")" 2
+        fj="$(jq -c --argjson f "$one" '. + [$f]' <<<"$fj")"
+    done
     # --purpose plan-approval: the one approval question of a plan approval node (state.sh plan_approval_node)
     if [ -n "$purpose" ]; then
         [ "$purpose" = plan-approval ] || die "--purpose must be plan-approval" 2
@@ -1386,8 +1402,9 @@ ask)
         if [ -n "$had" ] && [ "$planwait" -eq 0 ] && read_json "$file" | jq -e --arg i "$had" '.questions[] | select((.id | tostring) == $i) | .plan == true' >/dev/null; then
             ! looks_secret "$text$title" || die "SECRET: that looks like a token, key or password; it is never stored" 2
             update '(.questions[] | select((.id | tostring) == $i)) |= (del(.plan) | .text = $q | .ref = $qr | .options = $op
+                | (if ($fj | length) > 0 then .files = $fj else . end)
                 | if $ti != "" then .title = $ti else del(.title) end)' "question $had taken over by the approval question of $node" \
-                --arg i "$had" --arg q "$text" --arg qr "$qref" --arg ti "$title" --argjson op "$options"
+                --arg i "$had" --arg q "$text" --arg qr "$qref" --arg ti "$title" --argjson op "$options" --argjson fj "$fj"
             printf 'QUESTION %s\n' "$had"; exit 0
         fi
         [ -z "$had" ] || die "--purpose plan-approval: $node already has the open approval question $had; answer or withdraw it first (question $had)" 2
@@ -1407,7 +1424,7 @@ ask)
         qpane="$(read_json "$file" | jq -r --arg n "$node" '. as $l | (($l.nodes // {})[$n].agent // "") as $a
             | [(.owned // [])[] | select(.kind == "agent" and .status == "owned" and ($a == "" or .name == $a)) | .pane // empty][0] // ""')"
         text="${node:-the lane} asks a question (protected: $qtags). Open ${qpane:+pane $qpane}${qpane:-its pane} to read and answer it, or read the protected file on an allowed profile."
-        title="" qref="$qf" options="[]" qprot=true ;;
+        title="" qref="$qf" options="[]" fj="[]" qprot=true ;;
     esac; fi
     # a human node's own question opens its goal; an agent's question or a retry limit opens none
     hgoal=null
@@ -1421,11 +1438,12 @@ ask)
         | (if $pu != "" then .questions[-1].purpose = $pu else . end)
         | (if $qr != "" then .questions[-1].ref = $qr else . end)
         | (if ($op | length) > 0 then .questions[-1].options = $op else . end)
+        | (if ($fj | length) > 0 then .questions[-1].files = $fj else . end)
         | (if $qp then .questions[-1].protected = true else . end)
         | (if $pw then .questions[-1].plan = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 plan)
     # a plan that waits for the user's decision: the plan approval question with its own options (header)

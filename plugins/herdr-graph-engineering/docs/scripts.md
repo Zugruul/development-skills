@@ -76,7 +76,7 @@ The tests are hermetic. They use throwaway repositories and a stub `herdr`. They
 - The first line of a run names its job count.
 - Each section has a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s). A section that passes the limit ends in one FAIL line.
 - To run only some sections, name them: `run-tests.sh gate e2e-code`.
-- Each section prints a `SECTION <name> <seconds>s` line. The run ends with the 10 slowest sections.
+- Each section prints a `SECTION <name> <seconds>s <ok|N FAIL>` line. `, N SKIP` at its end counts its `SKIP` lines: each one names checks that did not run, and why. The run ends with the 10 slowest sections.
 
 `HERDR_GRAPH_TEST_ENGINE=rust` runs the suite on the Rust engine binary: each ported script runs `herdr-graph` (`HERDR_GRAPH_BIN`, else the build of `engine-preflight.sh build`). The default, `bash`, runs every bash body. See [The Rust engine](engine-rust.md#tests-on-the-binary).
 
