@@ -18,7 +18,8 @@ export const ADDRESSED_TIMEOUT_MS = 10 * 60_000;
 export function addressedKey(e: Effect): string | null {
   switch (e.type) {
     case 'sendAnswer': return addressedRequestKey(e.lane, e.ref);
-    case 'dismiss': return e.target.kind === 'orch' ? `session-need:${e.target.session}:${e.target.id}` : e.target.kind === 'question' ? `lane-question:${e.target.key}:${e.target.id}` : null;
+    case 'dismiss': return e.target.kind === 'orch' ? `session-need:${e.target.session}:${e.target.id}` : e.target.kind === 'question' ? `lane-question:${e.target.key}:${e.target.id}`
+      : e.target.kind === 'live' ? `live-ask:${e.target.key}:${e.target.node}:${e.target.agent}:${e.target.gen}` : null;
     default: return null;
   }
 }
@@ -82,8 +83,10 @@ function laneShown(l: Lane, map: Addressed, live: (k: string) => {at: number; ho
   // the lane leaves NEEDS YOU only when nothing else needs the user: no open request, no agent
   // blocked on its screen, no node blocked except by a hidden request, no manual intervention
   const askedNodes = new Set(hidden.map((i) => i.node).filter((n) => n !== ''));
+  // a dismissed live ask: its agent may still wait on its screen; that is the ask the user hid
+  const dismissed = new Set((l.asks ?? []).filter((x) => live(liveAskKey(l, x))?.how === 'dismissed').map((x) => x.node));
   const otherReason = waiting.length > 0 || (asks?.length ?? 0) > 0 || oldLive || l.manual
-    || l.nodes.some((n) => n.live === 'blocked' || (n.status === 'blocked' && !askedNodes.has(n.node)));
+    || l.nodes.some((n) => (n.live === 'blocked' && !dismissed.has(n.node)) || (n.status === 'blocked' && !askedNodes.has(n.node)));
   const section = l.section === 'needs' && !otherReason ? l.base_section ?? 'working' : l.section;
   // the question line as the engine would write it now, never an answered request
   const question = waiting.length > 0 ? waiting.map((x) => (x.text ?? '').split('\n')[0] ?? '').join(' | ')

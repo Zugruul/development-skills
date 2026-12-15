@@ -123,9 +123,9 @@ test('PTY 80 columns: the reload-plugins row shows [send], no [start], and no gh
       if (lines.some((l) => /\[send\]/.test(l))) break;
       await sleep(100);
     }
-    // the next move card shows the same need with its own [send] [x]: the list is under its dashed rule
+    // the next move card shows the same need with its own [send] [dismiss]: the list is under its dashed rule
     const rule = lines.findIndex((l) => /^\s*╌+\s*$/.test(l));
-    assert.equal(lines.slice(0, rule).filter((l) => /\[send\] \[x\]/.test(l)).length, 1, `the card: one [send] [x]:\n${lines.join('\n')}`);
+    assert.equal(lines.slice(0, rule).filter((l) => /\[send\] \[dismiss\]/.test(l)).length, 1, `the card: one [send] [dismiss]:\n${lines.join('\n')}`);
     const list = lines.slice(rule + 1);
     const row = list.find((l) => /reload/i.test(l) && /\[x\]/.test(l)) ?? '';
     assert.match(row, /\[send\] \[x\]\s*$/, `the reload-plugins title ends with [send] [x]:\n${lines.join('\n')}`);

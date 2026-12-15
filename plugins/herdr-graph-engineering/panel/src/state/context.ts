@@ -24,7 +24,8 @@ import {notePopupLines} from '../model/popup-lines.js';
 import {colorLevel, lookLines, setDrawLook} from '../model/look-cells.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
 import {currentMove, moveButtons, moveKey, moves as movesOf, workingCount} from '../model/next-move.js';
-import {alsoOf, cardLines, cardRows, type CardLine} from '../model/next-move-cells.js';
+import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
+import type {ReasonLink} from '../model/reason.js';
 import {INK_MAP, type Context} from './hit.js';
 
 export interface Inputs {
@@ -38,6 +39,8 @@ export interface Inputs {
   readonly rowsFor: (key: {snap: ViewSnapshot; flipped: ReadonlySet<string>; allClosed: boolean; filter: string; width: number; needsOpen?: boolean}) => readonly Row[];
   /** Real paths for the approval banner (source/real-paths.ts), resolved once per snapshot. */
   readonly real?: ReadonlyMap<string, string>;
+  /** The references of the moves' reasons that exist, with their links (source/reason-links.ts). */
+  readonly links?: ReadonlyMap<string, ReasonLink>;
   /** The notification log as read (the observability tab's events sub-tab; source/report-reader.ts readTail). */
   readonly events?: ReportDoc | null;
   /** The files of a graph node (source/node-files.ts); none without it. */
@@ -93,15 +96,15 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const strip = stripRows(state, inp.paneRows);
   // the next move card under the strip (model/next-move.ts): its moves from the snapshot, never from the rows
   const moves = movesOf(inp.snap, state.filter);
-  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2);
+  const cursorRow = rows[cursorIndex(state, rows)];
+  const index = currentMove(moves, cursorRow, state.cardMove);
+  const shownMove = moves[index];
+  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, inp.columns - 2, inp.paneRows) : 1);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
-  const cursorRow = rows[cursorIndex(state, rows)];
-  const index = currentMove(moves, cursorRow, state.cardMove);
-  const shownMove = moves[index];
-  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap), also: alsoOf(moves, index),
+  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves, index, now: inp.snap.now, filter: state.filter, working: workingCount(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
     buttons: shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(),
       armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : []}, inp.columns - 2, cardH) : []};
   // the standup screen: its lines above its own last line (the legend and buttons)

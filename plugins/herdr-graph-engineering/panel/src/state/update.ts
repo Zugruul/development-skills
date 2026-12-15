@@ -136,8 +136,8 @@ export interface PanelState {
 
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
-  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
-  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
+  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. folder: `url` may be a folder. */
+  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string; readonly folder?: true}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
@@ -366,7 +366,7 @@ export function effectTarget(e: Effect): string {
 
 /** The target of a NEEDS YOU title row's [x] (the same key as its dismiss effect). */
 export function dismissTarget(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : `none:${d.key}`;
 }
 
 /** The state once an effect has exited: only now may a popup close or an item change (the outcome rule). */
@@ -514,7 +514,7 @@ function cardMoveOf(state: PanelState, ctx: Context, row: Row | undefined): Move
 /** The dismiss effect of a title row, or a message when its lane is gone. */
 export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
-  if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x]: answer it (a) or start it (s); it clears when the agent moves on'}, null];
+  if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x] here: [dismiss] on its card hides it, a answers it, s starts it'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
 }
@@ -534,6 +534,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     return go({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
+    if (row.dismiss.alert) return [{...state, message: 'nothing to start here; x dismisses it'}, null];
     const {session, id} = row.dismiss;
     // [send]: a prompt only the user can send is typed into the orchestrator's pane and submitted, as its prompt line's Enter
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
@@ -565,7 +566,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     byOwner.set(owner, [...(byOwner.get(owner) ?? []), item]);
   };
   for (const n of ctx.needs ?? []) {
-    if (n.prompts.length || n.group) continue;
+    // a panel alert is information for the user: no orchestrator addresses it
+    if (n.prompts.length || n.group || n.alert) continue;
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
       title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null}, n.orchestrator ?? n.session);
@@ -922,7 +924,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'tabTo':
       if (state.mode === 'detail') return [intent.tab === state.tab ? state : {...state, tab: intent.tab, detailScroll: 0, fileCursor: 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
-    case 'open': return [state, {type: 'openUrl', url: intent.url}];
+    case 'open': return [state, {type: 'openUrl', url: intent.url, ...(intent.folder ? {folder: true as const} : {})}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'choose': return choose(state, intent, ctx);
     case 'standupMark': {
