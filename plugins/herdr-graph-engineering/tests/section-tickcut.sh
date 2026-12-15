@@ -74,6 +74,24 @@ TK_JQ="$(grep -c . "$TK_TMP/jq.count" 2>/dev/null)"
 check_eq "a full tick of 5 lanes with agents: one agent list" "1" "$(lists)"
 check_eq "a line for every lane" "5" "$(awk '$2 ~ /^[a-e]$/ { print $2 }' <<<"$out1" | sort -u | grep -c .)"
 check "a full tick of 5 lanes: at most 275 jq starts (${TK_JQ:-0}; 288 before)" "few" "$([ "${TK_JQ:-0}" -le 275 ] && echo few || echo "${TK_JQ:-0} jq")"
+# the same tick from a copy of the plugin in a plain checkout and from one in a linked worktree (a
+# lane's checkout): the same number of jq starts, so the limit above holds in both
+git init -q -b main "$TK_TMP/plain" && git -C "$TK_TMP/plain" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$TK_TMP/plain" worktree add -q -b lane "$TK_TMP/linked" 2>/dev/null
+tkcopy() { # checkout: the jq starts of a full tick by the plugin copy in it, with no other copy known
+    local p="$TK_TMP/$1/plugins/herdr-graph-engineering"
+    mkdir -p "$p" && cp -R "$PLUGIN/scripts" "$PLUGIN/patterns" "$PLUGIN/roles" "$PLUGIN/references" "$PLUGIN/.claude-plugin" "$p/"
+    rm -f "$XDG_STATE_HOME/herdr-graph/copies" "$TK_DIR/live-scripts"
+    PLUGIN="$p" tk engine tick --repo "$TK_REPO" --no-gh >/dev/null 2>&1
+    rm -f "$TK_TMP/jq.count"
+    HERDR_GRAPH_TICK_SKIP_MAX=0 TK_SHIM=1 PLUGIN="$p" tk engine tick --repo "$TK_REPO" --no-gh >/dev/null 2>&1
+    grep -c . "$TK_TMP/jq.count" 2>/dev/null
+    rm -f "$XDG_STATE_HOME/herdr-graph/copies" "$TK_DIR/live-scripts"
+}
+check "the second copy is in a linked worktree" "/worktrees/" "$(cat "$TK_TMP/linked/.git")"
+n="$(tkcopy plain)"
+check "a full tick of the copy in a plain checkout counts its jq starts ($n)" "some" "$([ "${n:-0}" -gt 100 ] && echo some || echo "${n:-0} jq")"
+check_eq "a full tick from a linked worktree starts as many jq as from a plain checkout (4 more before)" "$n" "$(tkcopy linked)"
 check_eq "no agent list memo is left in the lane folder" "" "$(find "$TK_DIR" -maxdepth 1 -name '.tick-out*')"
 memo() { (cd "$TK_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$TK_TMP" HERDR_GRAPH_AGENT_LIST_MEMO="$TK_TMP/memo" bash -c '
     . "$1/scripts/src/common.sh"; shift; : >"$HERDR_GRAPH_AGENT_LIST_MEMO"
@@ -201,4 +219,4 @@ check "no process counter: unknown" "spawn rate: unknown" "$out"
 
 stop_loops
 rm -rf "${TK_TMP:?}"
-unset -f tk gits lists lr memo
+unset -f tk gits lists lr memo tkcopy
