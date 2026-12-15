@@ -100,6 +100,30 @@ check "no RESULT line: the question and its file" "Which one? $A/sun.png" "$(jq 
 check "no FILE line, no files" "false" "$(fclaim message_claim "Keep it?" | jq 'has("files")')"
 check "a template is no file" "false" "$(fclaim message_claim "Keep it?
 FILE: <label> | <path>" | jq 'has("files")')"
+# the words of the agent stay: a FILE line counts as absent, and only the rest of a wrapped path goes with it
+out="$(fclaim message_claim "NEED DECISION: Which one?
+FILE: option A | $A/rain.png
+Option B deletes the old data.
+NODE investigate RESULT: question $F_TMP/report.md")"
+check_eq "a message: a sentence under a FILE line stays in the ask" "NEED DECISION: Which one? Option B deletes the old data. $A/rain.png" "$(jq -r '"\(.ask) \(.files[0].path)"' <<<"$out")"
+out="$(fclaim screen_claim "⏺ NEED DECISION: Which one?
+  FILE: option A | $A/rain.png
+  Option B deletes the old data.
+  NODE investigate RESULT: question $F_TMP/report.md")"
+check_eq "a screen: the same" "NEED DECISION: Which one? Option B deletes the old data. $A/rain.png" "$(jq -r '"\(.ask) \(.files[0].path)"' <<<"$out")"
+out="$(fclaim screen_claim "⏺ NEED DECISION: Which one?
+  FILE: option A | $A/rai
+  n.png
+  Option B deletes the old data.")"
+check_eq "a screen: the rest of a wrapped path goes, the sentence under it stays" "NEED DECISION: Which one? Option B deletes the old data. $A/rain.png" "$(jq -r '"\(.ref) \(.files[0].path)"' <<<"$out")"
+out="$(fclaim screen_claim "⏺ NEED DECISION: Which one?
+  FILE: $A/no-such-fol
+  der/gone.png")"
+check_eq "a screen: the rest of a wrapped path that is gone is no word of the ask" "NEED DECISION: Which one? $A/no-such-folder/gone.png" "$(jq -r '"\(.ref) \(.files[0].path)"' <<<"$out")"
+out="$(fclaim message_claim "NEED DECISION: Which one?
+FILE: $A/gone.png
+Option B deletes the old data.")"
+check_eq "a message: a missing file is kept, and so is the sentence" "NEED DECISION: Which one? Option B deletes the old data. $A/gone.png" "$(jq -r '"\(.ref) \(.files[0].path)"' <<<"$out")"
 # the symptom: the agent prints its NEED line, reports its report path, and ends
 printf '# report\n' >"$F_TMP/report.md"
 fr lane node --repo "$F_REPO" --lane f --node investigate --status running --agent claude-f >/dev/null
@@ -121,9 +145,36 @@ check "the Stop hook after it keeps both in its claim" "stop-hook $F_NEED rain" 
 fr report --repo "$F_REPO" --lane f --node investigate --result question --run "$run" --ref "$F_TMP/report.md" --ask "NEED DECISION: Option A or option B?" --file "option A | $A/rain.png" --file "option B | $A/sun.png" >/dev/null
 check "report.sh --ask and --file say it themselves" "NEED DECISION: Option A or option B? option A, option B" "$(fv '.asks[0] | "\(.text) \(.files | map(.label) | join(", "))"')"
 check_eq "a live ask with files matches the contract" "" "$(fr status --json --repo "$F_REPO" | jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$PLUGIN/tests/view-schema.jq" 2>&1)"
+# the final message after report.sh --file: the same ask without FILE lines keeps the files, another ask does not
+fstop() { jq -cn --arg m "$1" '{last_assistant_message: $m}' | HERDR_PANE_ID=w1:p2 fr hook stop >/dev/null; jq -r '"\(.source) \(.ask) \((.files // []) | map(.path) | join(","))"' "$F_DIR/claims/f/investigate.json"; }
+fkeep() { fr report --repo "$F_REPO" --lane f --node investigate --result question --ref "$F_TMP/report.md" --ask "NEED DECISION: Keep it?" --file "draft | $A/notes.md" >/dev/null; }
+F_END="NODE investigate RESULT: question $F_TMP/report.md"
+fkeep
+check_eq "the Stop hook: a message that repeats the ask keeps the files of report.sh" "stop-hook NEED DECISION: Keep it? $A/notes.md" "$(fstop "NEED DECISION: Keep it?
+
+$F_END")"
+check_eq "a second Stop keeps them too" "stop-hook NEED DECISION: Keep it? $A/notes.md" "$(fstop "**NEED DECISION:**  Keep it?
+
+$F_END")"
+jq '.agents.a.agent_status = "idle"' "$F_TMP/state.json" >"$F_TMP/state2.json" && mv "$F_TMP/state2.json" "$F_TMP/state.json"
+check_eq "and the view of the settled agent has the ask and its file" "NEED DECISION: Keep it? draft $A/notes.md" "$(fv '.asks[0] | "\(.text) \(.files[0].label) \(.files[0].path)"')"
+fkeep
+check_eq "the same ask without a RESULT line keeps them" "stop-hook NEED DECISION: Keep it? $A/notes.md" "$(fstop "NEED DECISION: Keep it?")"
+fkeep
+check_eq "FILE lines of the message win" "stop-hook NEED DECISION: Keep it? $A/sun.png" "$(fstop "NEED DECISION: Keep it?
+FILE: $A/sun.png
+
+$F_END")"
+fkeep
+check_eq "another ask takes no files of the old one" "stop-hook NEED DECISION: Drop it? " "$(fstop "NEED DECISION: Drop it?
+
+$F_END")"
+jq '.agents.a.agent_status = "working"' "$F_TMP/state.json" >"$F_TMP/state2.json" && mv "$F_TMP/state2.json" "$F_TMP/state.json"
 out="$(fr report --repo "$F_REPO" --lane f --node investigate --result question --ref "$F_TMP/report.md" --ask "NEED DECISION: x?" --file "$A/gone.png")"
 check "a missing file never loses the agent's question" "NEED DECISION: x?" "$(fv '.asks[0].text')"
 check "but the agent is told" "NO SUCH FILE: $A/gone.png" "$out"
+check "and the reference is kept, as file-refs.md says" "$A/gone.png" "$(fv '.asks[0].files[0].path')"
+check "file-refs.md: kept, never dropped" "keep the reference and the question" "$(cat "$PLUGIN/references/file-refs.md")"
 fr report --repo "$F_REPO" --lane f --node investigate --result question --ref "$F_TMP/report.md" --ask "NEED DECISION: y?" --file "y | $A/b dir" >/dev/null
 check "drift.sh's lane.sh ask line carries the files" "--file 'y | $A/b dir'" "$(fr drift --repo "$F_REPO")"
 
@@ -153,9 +204,13 @@ check_eq "linux: xdg-open for each" "xdg-open [$A/rain.png]
 xdg-open [$A/notes.md]
 xdg-open [$A]" "$(cat "$F_LOG")"
 fo macos open "$A/page.html" "$A/notes.md" "$A" >/dev/null
-check_eq "macos: open, and its text editor for text" "open [$A/page.html]
+check_eq "macos: open, its text editor for text, and Finder for a folder" "open [$A/page.html]
 open [-t] [$A/notes.md]
-open [$A]" "$(cat "$F_LOG")"
+open [-a] [Finder] [$A]" "$(cat "$F_LOG")"
+mkdir -p "$A/demo.xcodeproj" "$A/plain/Contents"
+fo macos open "$A/demo.xcodeproj" "$A/plain" >/dev/null
+check_eq "macos: a folder that may be a package is shown in Finder, its application never starts" "open [-R] [$A/demo.xcodeproj]
+open [-R] [$A/plain]" "$(cat "$F_LOG")"
 F_ED=ed fo linux open "$A/notes.md" "$A/rain.png" >/dev/null
 check_eq "HERDR_GRAPH_EDITOR opens text, never an image" "ed [$A/notes.md]
 xdg-open [$A/rain.png]" "$(cat "$F_LOG")"
@@ -166,7 +221,8 @@ fo linux open --folder "$A/rain.png" >/dev/null
 check "--folder opens the folder of a file" "xdg-open [$A]" "$(cat "$F_LOG")"
 
 echo "== open-files: what it refuses =="
-for n in run.sh tool fake.png link.png a.desktop a.lnk a.bat A.BAT a.exe a.ps1 blob.bin pipe.png "My App.app"; do
+mkdir -p "$A/x.saver" "$A/x.kext" "$A/x.plugin"
+for n in x.saver x.kext x.plugin run.sh tool fake.png link.png a.desktop a.lnk a.bat A.BAT a.exe a.ps1 blob.bin pipe.png "My App.app"; do
     out="$(fo macos open "$A/$n")"; rc=$?
     check_rc "$n is refused" 1 "$rc"
     check "$n: the line says why" "NOT OPENED $A/$n: " "$out"
@@ -231,6 +287,9 @@ check "the brief format says it" "file-refs.md" "$(cat "$PLUGIN/references/brief
 for d in skills/orchestrate/SKILL.md references/auto-ask.md references/start-item.md; do
     check "$d: the files are shown before the dialog" "open-files.sh\" show" "$(cat "$PLUGIN/$d")"
     check "$d: never judge a file that was not shown" "Never ask the user to judge a file that was not shown" "$(cat "$PLUGIN/$d")"
+done
+for n in auto-ask auto-open-files close-on-merge prune; do
+    check "the list of settings that are on by default names $n" "\`$n\`" "$(grep -F 'off by default**, except' "$PLUGIN/skills/settings/SKILL.md")"
 done
 check "the settings table holds the setting" "| \`auto-open-files\` |" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
 check "the README lists it" "\`auto-open-files\`" "$(cat "$PLUGIN/README.md")"

@@ -78,6 +78,27 @@ test('files of the answer options: one button next to each option', () => {
   assert.deepEqual(texts([...ab, file('notes.md')], ['x', 'y']).at(-1), '[open notes.md]', 'another file keeps its name beside them');
 });
 
+test('long answer options: the label file_ref keeps (its first 24 characters) finds its option', () => {
+  const stored = (label: string, i: number): unknown => ({path: `/art/${i}.png`, kind: 'file', label: Array.from(label).slice(0, 24).join('').trimEnd()});
+  const of = (options: readonly string[]): string[] => texts(toFiles(options.map(stored)) ?? [], options);
+  const two = ['Rain over the mountains at dusk', 'Sun over the mountains at dawn'];
+  assert.deepEqual(of(two), ['A. Rain over the mountains at dusk|[open Rain over the mountains…]', 'B. Sun over the mountains at dawn|[open Sun over the mountains…]']);
+  const five = [...two, 'Twenty-five characters ok', 'Fog in the valley before the sun rises x', 'Wind'];
+  const b = fileButtons(toFiles(five.map(stored)) ?? [], five);
+  assert.deepEqual(b.options.map((o) => (o.button?.intent.type === 'openFiles' ? o.button.intent.paths[0] : null)), [0, 1, 2, 3, 4].map((i) => `/art/${i}.png`));
+  assert.deepEqual(b.others, []);
+  // a bracket or a wide character in the option: the shell takes it out, or counts it as one
+  assert.deepEqual(of(['Use [new] colours', '🌧 rain over the whole valley']).map((x) => x.split('|')[1]), ['[open Use new colours]', '[open □ rain over the whole v…]']);
+});
+
+test('two options with the same first 24 characters: their files in order, named by letter; never a guess', () => {
+  const options = ['Rain over the mountains at dusk', 'Rain over the mountains at dawn'];
+  const label = 'Rain over the mountains';
+  assert.deepEqual(texts([file('1.png', label), file('2.png', label)], options), ['A. Rain over the mountains at dusk|[open option A]', 'B. Rain over the mountains at dawn|[open option B]']);
+  assert.deepEqual(texts([file('1.png', label)], options), ['[open]'], 'one file for two such options: not tied to either');
+  assert.deepEqual(texts([file('1.png', 'option B')], options), ['A. Rain over the mountains at dusk|-', 'B. Rain over the mountains at dawn|[open option B]']);
+});
+
 test('many files: [open all] up to 12 and [open folder], never a row of buttons', () => {
   assert.equal(FILES_ALL, 12);
   assert.deepEqual(texts(many(5)), ['[open all]', '[open folder]']);
