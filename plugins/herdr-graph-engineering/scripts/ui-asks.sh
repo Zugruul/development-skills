@@ -6,6 +6,9 @@
 #   ui-asks.sh dismiss --repo DIR --lane L --id ID --created N
 #                                                the panel's [x]: the item leaves NEEDS YOU. The agent still waits and
 #                                                the hub keeps the card; a new ask of the card (a new round) shows again
+#   ui-asks.sh dismiss-live --repo DIR --lane L --node N --agent A --gen G
+#                                                the card's [dismiss] on an agent's live ask: that ask leaves NEEDS YOU.
+#                                                Nothing is sent, answered or recorded on the node; its next ask shows
 # Exit codes: 0, 2 usage.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,21 +19,34 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="ui-asks.sh list [--json] | dismiss --repo DIR --lane L --id ID --created N"
+USAGE="ui-asks.sh list [--json] | dismiss --repo DIR --lane L --id ID --created N | dismiss-live --repo DIR --lane L --node N --agent A --gen G"
 cmd="${1:-}"
 [ $# -eq 0 ] || shift
-repo="" lane="" id="" created="" as_json=0
+repo="" lane="" id="" created="" node="" agent="" gen="" as_json=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --id) need_value "$1" $#; id="$2"; shift 2 ;;
         --created) need_value "$1" $#; created="$2"; shift 2 ;;
+        --node) need_value "$1" $#; node="$2"; shift 2 ;;
+        --agent) need_value "$1" $#; agent="$2"; shift 2 ;;
+        --gen) need_value "$1" $#; gen="$2"; shift 2 ;;
         --json) as_json=1; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
 require_tools jq yq
+
+# keep_dismissed LINE -- adds one line to the dismissed file, once
+keep_dismissed() {
+    local f
+    f="$(ui_dismissed_file)"
+    mkdir -p "$(dirname "$f")" || die "could not create $(dirname "$f")"
+    lock_in "$(dirname "$f")"
+    grep -qxF -- "$1" "$f" 2>/dev/null || printf '%s\n' "$1" >>"$f" || { unlock; die "could not write $f"; }
+    unlock
+}
 
 case "$cmd" in
     list)
@@ -43,12 +59,12 @@ case "$cmd" in
         [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$id" ] || usage "$USAGE"
         case "$created" in '' | *[!0-9]*) die "--created must be the card's ask time (epoch seconds)" 2 ;; esac
         case "$repo$lane$id" in *[[:cntrl:]]*) die "--repo, --lane and --id are one line each" 2 ;; esac
-        f="$(ui_dismissed_file)"
-        mkdir -p "$(dirname "$f")" || die "could not create $(dirname "$f")"
-        line="$repo"$'\t'"$lane"$'\t'"$id"$'\t'"$created"
-        lock_in "$(dirname "$f")"
-        grep -qxF -- "$line" "$f" 2>/dev/null || printf '%s\n' "$line" >>"$f"
-        unlock
+        keep_dismissed "$repo"$'\t'"$lane"$'\t'"$id"$'\t'"$created"
         echo "DISMISSED $lane $id" ;;
+    dismiss-live)
+        [ -n "$repo" ] && [ -n "$lane" ] && [ -n "$node" ] && [ -n "$gen" ] || usage "$USAGE"
+        case "$repo$lane$node$agent$gen" in *[[:cntrl:]]*) die "--repo, --lane, --node, --agent and --gen are one line each" 2 ;; esac
+        keep_dismissed "$repo"$'\t'"$lane"$'\tlive\t'"$node"$'\t'"$agent"$'\t'"$gen"
+        echo "DISMISSED $lane $node live ask" ;;
     *) usage "$USAGE" ;;
 esac
