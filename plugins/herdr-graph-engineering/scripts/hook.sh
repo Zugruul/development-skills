@@ -101,7 +101,7 @@ link_prs() {
 }
 
 lane_hook() {
-    local ref repo lane node agent file run dir out claim bg
+    local ref repo lane node agent file run dir out claim bg said
     ref="$(cat "$panes/$key.lane" 2>/dev/null)"
     repo="$(jq -r .repo <<<"$ref")" lane="$(jq -r .lane <<<"$ref")" node="$(jq -r .node <<<"$ref")" agent="$(jq -r .agent <<<"$ref")"
     file="$(lane_file "$repo" "$lane")"
@@ -118,7 +118,14 @@ lane_hook() {
         stop)
             claim="$(message_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
             bg="$(field '((.background_tasks // []) | length) + ((.session_crons // []) | length)')"
-            claim="$(jq -c --argjson bg "${bg:-0}" '.background = $bg | if .kind == "none" and $bg > 0 then .kind = "busy" else . end | .source = "stop-hook"' <<<"$claim")" ;;
+            claim="$(jq -c --argjson bg "${bg:-0}" '.background = $bg | if .kind == "none" and $bg > 0 then .kind = "busy" else . end | .source = "stop-hook"' <<<"$claim")"
+            # a RESULT question whose message holds no ask (the agent wrote it before its last command): the
+            # ask and files report.sh kept for this run, else those on its screen
+            if jq -e '.kind == "result" and .result == "question" and (.ask // "") == ""' >/dev/null 2>&1 <<<"$claim"; then
+                said="$(jq -c --arg r "$run" 'select(.run == $r and .result == "question" and (.ask // "") != "") | {ask} + (if .files then {files} else {} end)' "$out" 2>/dev/null)"
+                [ -n "$said" ] || said="$(screen_ask "$(screen_of "$agent")")"
+                [ -z "$said" ] || claim="$(jq -c --argjson s "$said" '. + $s' <<<"$claim")"
+            fi ;;
         prompt) rm -f "$out"; signal; return 0 ;;
         ask)
             question_tool || return 0

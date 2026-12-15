@@ -117,8 +117,7 @@ check "report.sh without --ask reads the NEED line from the agent's screen" "$F_
 check "and its files" "rain $A/rain.png" "$(fv '.asks[0].files[0] | "\(.label) \(.path)"')"
 run="$(fl .nodes.investigate.run)"
 printf '%s' '{"last_assistant_message":"NODE investigate RESULT: question '"$F_TMP"'/report.md"}' | HERDR_PANE_ID=w1:p2 fr hook stop >/dev/null
-fr engine tick --repo "$F_REPO" --lane f --no-gh >/dev/null
-check "the Stop hook after it keeps both" "$F_NEED rain" "$(fv '.asks[0] | "\(.text) \(.files[0].label)"')"
+check "the Stop hook after it keeps both in its claim" "stop-hook $F_NEED rain" "$(jq -r '"\(.source) \(.ask) \(.files[0].label)"' "$F_DIR/claims/f/investigate.json")"
 fr report --repo "$F_REPO" --lane f --node investigate --result question --run "$run" --ref "$F_TMP/report.md" --ask "NEED DECISION: Option A or option B?" --file "option A | $A/rain.png" --file "option B | $A/sun.png" >/dev/null
 check "report.sh --ask and --file say it themselves" "NEED DECISION: Option A or option B? option A, option B" "$(fv '.asks[0] | "\(.text) \(.files | map(.label) | join(", "))"')"
 check_eq "a live ask with files matches the contract" "" "$(fr status --json --repo "$F_REPO" | jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def view -f "$PLUGIN/tests/view-schema.jq" 2>&1)"

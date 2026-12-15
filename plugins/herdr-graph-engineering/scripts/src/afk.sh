@@ -49,7 +49,7 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
-# A toggle with a lane scope (automerge, autodone, autoclose, autoopenplans):
+# A toggle with a lane scope (automerge, autodone, autoclose, autoopenplans, autoopenfiles):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
 toggle_state() { # key, session, repo root, lane
     local entry root="$3"
@@ -67,6 +67,7 @@ setting_state() {
     local v
     [ "$1" != closeonmerge ] || { closeonmerge_state "$2" "$3" "$4"; return 0; }
     [ "$1" != prune ] || { prune_state "$2" "$3" "$4"; return 0; }
+    [ "$1" != autoopenfiles ] || { autoopenfiles_state "$2" "$3" "$4"; return 0; }
     [ "$1" != gates ] || { gates_state "$2" "$3" "$4"; return 0; }
     v="$(toggle_state "$1" "$2" "$3" "$4")"
     if [ "$v" = off ] && [ -n "$3" ] && ! session_json "$2" | jq -e --arg k "$1" '(.[$k].session // "") == "off"' >/dev/null 2>&1; then
@@ -94,6 +95,18 @@ prune_state() { # session, repo root, lane
     case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
     if session_json "$1" | jq -e '(.prune.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
     elif [ "${HERDR_GRAPH_PRUNE:-}" = off ]; then echo "off (user)"
+    else echo "on (default)"; fi
+}
+
+# auto-open-files (open-files.sh show opens the files a question is about before its dialog): on by
+# default like prune, because a question about a file nobody saw cannot be answered;
+# HERDR_GRAPH_AUTO_OPEN_FILES=off turns the default off.
+autoopenfiles_state() { # session, repo root, lane
+    local v
+    v="$(toggle_state autoopenfiles "$1" "$2" "$3")"
+    case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
+    if session_json "$1" | jq -e '(.autoopenfiles.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
+    elif [ "${HERDR_GRAPH_AUTO_OPEN_FILES:-}" = off ]; then echo "off (user)"
     else echo "on (default)"; fi
 }
 

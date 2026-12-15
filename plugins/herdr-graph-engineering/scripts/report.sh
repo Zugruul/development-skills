@@ -3,6 +3,11 @@
 # report.sh -- an agent node reports its own completion, so the engine records it at once and the
 # orchestrator is woken: no wait for its screen to settle or for a client hook.
 # Usage: report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--closed PR-URL]...
+#                  [--ask "NEED DECISION: <the ask>"] [--file "LABEL | PATH"]...
+#   --ask     with a question: the ask itself, one line, as NEEDS YOU shows it. Without it, the NEED line of the
+#             agent's screen; with neither, the item can only name the ref
+#   --file    with a question: a file or folder the user must see to answer it (references/file-refs.md),
+#             repeatable: the panel shows an open button for each. One that does not exist is said and kept
 #   --closed  a pull request the agent closed or replaced (any repository), repeatable: attached to the lane
 #             (lane.sh pr --add), listed with its CLOSED state, never its own PR
 # Each role's brief ends with this command, run just before its RESULT line; the RESULT line on the
@@ -42,8 +47,8 @@ if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
 fi
 unset HERDR_GRAPH_NEWEST
 
-USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--closed PR-URL]..."
-repo="$(pwd)" lane="" node="" result="" ref="" run="" closed=""
+USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--ask TEXT] [--file 'LABEL | PATH']... [--closed PR-URL]..."
+repo="$(pwd)" lane="" node="" result="" ref="" run="" closed="" ask="" files='[]' noted=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -52,6 +57,13 @@ while [ $# -gt 0 ]; do
         --result) need_value "$1" $#; result="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
         --run) need_value "$1" $#; run="$2"; shift 2 ;;
+        --ask) need_value "$1" $#; ask="$(printf '%s' "$2" | jq -Rrs 'gsub("[\\p{Cc}\\p{Cf}\\s]+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:300]')"; shift 2 ;;
+        --file) need_value "$1" $#
+            ! looks_secret "$2" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+            one="$(file_ref "$2" 2>&1 >/dev/null)"; rc=$?
+            [ "$rc" -ne 2 ] || die "--file: $one" 2
+            [ -z "$one" ] || noted="$noted$one"$'\n'
+            files="$(jq -c --argjson f "$(file_ref "$2" 2>/dev/null)" --argjson m "$FILES_MAX" '. + [$f] | .[:$m]' <<<"$files")"; shift 2 ;;
         --closed) need_value "$1" $#; closed="$closed $2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
@@ -100,14 +112,30 @@ if [ "$st" != running ]; then
 fi
 # a retry runs as a new run: an older run id of the running node counts for the live one
 [ -z "$run" ] || [ "$run" = "$cur" ] || printf 'NOTE node %s runs as run %s, not %s: recorded for run %s\n' "$node" "$cur" "$run" "$cur"
+# a question: its ask and files as given, else as the agent's screen shows them (it wrote its NEED line
+# before this command), so the item never shows only the path of a report
+said='{}'
+if [ "$result" = question ]; then
+    ! looks_secret "$ask" || die "SECRET: the ask looks like it holds a token, key or password; it is never stored" 2
+    if [ -z "$ask" ] || [ "$files" = '[]' ]; then
+        ag="$(NODE="$node" yq -r '.nodes[strenv(NODE)].agent // ""' "$file")"
+        [ -z "$ag" ] || ! herdr_bin || said="$(screen_ask "$(screen_of "$ag")")"
+        jq -e 'type == "object"' >/dev/null 2>&1 <<<"$said" || said='{}'
+    fi
+    # the screen's files belong to the screen's ask: they never join another one
+    said="$(jq -c --arg a "$ask" --argjson f "$files" '(if $a != "" and (.ask // "") != $a then {} else . end)
+        | (if $a != "" then .ask = $a else . end) | (if ($f | length) > 0 then .files = $f else . end)' <<<"$said")"
+    if looks_secret "$(jq -r '.ask // ""' <<<"$said")"; then said='{}'; fi
+fi
 cf="$(claim_file "$(lane_dir "$repo")" "$lane" "$node")"
 mkdir -p "$(dirname "$cf")" || die "could not write the claim of $lane/$node" 1
-if ! jq -cn --arg res "$result" --arg ref "$ref" --arg run "$cur" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-    '{kind: "result", result: $res, ref: $ref, name: "", line: "", source: "report", run: $run, at: $at}' >"$cf.tmp" || ! mv "$cf.tmp" "$cf"; then
+if ! jq -cn --arg res "$result" --arg ref "$ref" --arg run "$cur" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson said "$said" \
+    '{kind: "result", result: $res, ref: $ref, name: "", line: "", source: "report", run: $run, at: $at} + $said' >"$cf.tmp" || ! mv "$cf.tmp" "$cf"; then
     rm -f "$cf.tmp"
     die "could not write the claim of $lane/$node" 1
 fi
 printf 'REPORTED %s %s %s\n' "$lane" "$node" "$result"
+[ -z "$noted" ] || printf '%s' "$noted"
 # the agent's own write: its tick is a request like any other (never HERDR_GRAPH_IN_TICK), and it
 # waits for a tick that runs already (HERDR_GRAPH_TICK_WAIT), so its record is done when it returns
 env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait 2>/dev/null |
