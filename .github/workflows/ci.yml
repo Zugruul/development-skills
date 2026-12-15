@@ -70,6 +70,29 @@ jobs:
           git config --global user.name ci
           bash plugins/herdr-graph-engineering/tests/run-tests.sh --shard ${{ matrix.shard }}/8
 
+  panel-tests:
+    # the Node tests of the herdr-graph-engineering panel (panel/test, node --test) and its type check;
+    # the plugin's own suite skips them when panel/node_modules is missing, as in the jobs above
+    name: panel tests (node)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: plugins/herdr-graph-engineering/panel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: install
+        run: npm ci
+      - name: type check
+        run: npm run typecheck
+      - name: node tests
+        # the time budgets of the tests x4 (test/budget.ts); CI machines are slower
+        env:
+          PANEL_TEST_TIME_SCALE: 4
+        run: npm test
+
   validate-manifests:
     runs-on: ubuntu-latest
     steps:
