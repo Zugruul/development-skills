@@ -144,7 +144,7 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   const s0 = run(INITIAL, SHIFT_L);
   assert.equal(cardAt(s0), 3);
   const buttons = cardText(s0)[2] ?? '';
-  assert.match(buttons, /\[a answer\] \[s start\] \[focus\] \[x\]/, 'the header counts as the item\'s title row for a and s (f acts on a lane row)');
+  assert.match(buttons, /\[a answer\] \[s start\] \[focus\] \[dismiss\]/, 'the header counts as the item\'s title row for a and s (f acts on a lane row)');
   const [answered] = act(s0, {type: 'answer'});
   assert.deepEqual(answered.popup?.kind === 'answer' ? [answered.popup.key, answered.popup.ref] : null, [key('checkout-retry'), {kind: 'question', id: 7}]);
   const [, started] = act(s0, {type: 'start'});
@@ -155,11 +155,11 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   const [, e2] = act(armed, {type: 'close'});
   assert.equal(e2?.type === 'dismiss' && e2.target.kind === 'question' ? e2.target.id : null, 7, 'x again dismisses it');
   // the card on the orchestrator need with a prompt: [s send]
-  assert.match(cardText(INITIAL.cursorId ? INITIAL : {...INITIAL, cursorId: 'Hneeds'})[2] ?? '', /\[s send\] \[x\]/);
+  assert.match(cardText(INITIAL.cursorId ? INITIAL : {...INITIAL, cursorId: 'Hneeds'})[2] ?? '', /\[s send\] \[dismiss\]/);
   // the cursor on a working lane: the card keeps its move, its buttons show words
   const onBusy: PanelState = {...s0, cursorId: `L${key('busy')}`};
   assert.equal(cardAt(onBusy), 3, 'the card keeps its own move');
-  assert.match(cardText(onBusy)[2] ?? '', /\[answer\] \[start\] \[focus\] \[x\]/);
+  assert.match(cardText(onBusy)[2] ?? '', /\[answer\] \[start\] \[focus\] \[dismiss\]/);
 });
 
 test('open: the cursor on a NEEDS YOU title row makes it the card\'s move', () => {
@@ -168,7 +168,7 @@ test('open: the cursor on a NEEDS YOU title row makes it the card\'s move', () =
   assert.equal(cardAt(s), 3);
   const t: PanelState = {...INITIAL, needsOpen: true, cursorId: 'Ograph:2'};
   assert.equal(cardAt(t), 2);
-  assert.match(cardText(t)[2] ?? '', /\[s start\] \[x\]/, 'on its own title row s starts it');
+  assert.match(cardText(t)[2] ?? '', /\[s start\] \[dismiss\]/, 'on its own title row s starts it');
 });
 
 test('heights: 5 rows while two or more need you, else 4; 1 in a short pane', () => {
