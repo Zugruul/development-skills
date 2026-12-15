@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.132.2 — 2026-12-15
+
+- fix(herdr-graph-engineering): shellcheck passes again, so CI on main is green (#969) (`68940398`)
+
 ### v0.132.1 — 2026-12-15
 
 - fix(herdr-graph-engineering): every NEEDS YOU and NEXT card has an action that moves the lane on (#967) (`bbd1aa7d`)
