@@ -243,6 +243,36 @@ check "the cache is marked stale" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)
 rm -f "$K_GH/gh-ratelimit" "$K_GH/etag" "$K_TMP/a/.git/herdr-graph/x9.yaml"
 klift
 
+echo "== gh facts: a repository with no GitHub remote is never stale =="
+krepo e "" 2
+: >"$K_GH/repo.json" # gh names no repository, as the real one without a GitHub remote
+git init -q --bare "$K_TMP/e-origin.git"
+kclear
+out="$(kx ghfacts fetch --repo "$K_TMP/e" 2>&1)"
+check "no remote: skipped" "SKIP $K_TMP/e not a GitHub repository" "$out"
+check "and no query" "[0]" "[$(kq)]"
+: >"$K_GH/gh-ratelimit"
+kold a b
+# a mark an earlier release left
+mkdir -p "$(dirname "$(kcache e)")"
+printf '{"schema":1,"stale_since":"2026-12-01T01:13:00Z","backoff_until":"2026-12-01T02:02:00Z","error":"x"}\n' >"$(kcache e)"
+kx ghfacts fetch >/dev/null 2>&1
+check "a failed cycle marks a GitHub repository stale" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)")"
+check "and clears the mark of the one with no remote" "[]" "[$(jq -r '.stale_since // ""' "$(kcache e)")]"
+kx ghfacts fetch >/dev/null 2>&1
+check "a cycle during the backoff does not mark it either" "[]" "[$(jq -r '.stale_since // ""' "$(kcache e)")]"
+git -C "$K_TMP/e" remote add origin "$K_TMP/e-origin.git"
+kx ghfacts fetch >/dev/null 2>&1
+check "a remote that is a local folder is no GitHub remote" "[]" "[$(jq -r '.stale_since // ""' "$(kcache e)")]"
+rm -f "$K_GH/gh-ratelimit"; klift; kclear
+check "the alert is there until a fetch works" "Z" "$(kst '.stale_since // ""')"
+out="$(kx ghfacts fetch --repo "$K_TMP/e" 2>&1)"
+check "its fetch sends no query" "[0]" "[$(kq)]"
+check "a fetch of one repository that wants nothing does not clear the alert" "Z" "$(kst '.stale_since // ""')"
+for r in a b c d; do rm -f "$K_TMP/$r/.git/herdr-graph/"*.yaml; done
+kx ghfacts fetch >/dev/null 2>&1
+check "no repository wants facts any more: the alert clears" "[]" "[$(kst '.stale_since // ""')]"
+
 unset -f kx kq kcalls kclear kcache kold kst krepo kpr
 rm -rf "$K_TMP"
 

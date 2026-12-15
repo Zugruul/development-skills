@@ -4,12 +4,13 @@
 import type {PrTone} from './derive.js';
 import {keepSeen} from './closed-message.js';
 import {refKey, type RequestRef} from './requests.js';
-import type {Lane, RepoFacts, Section} from './types.js';
+import type {AlertRef, Lane, RepoFacts, Section} from './types.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
  * 'none': a live ask (or an older view's question line) that no command removes, so it has no [x]. */
 export type Dismiss =
-  | {readonly kind: 'orch'; readonly session: string; readonly id: number}
+  // alert: a panel alert's item; [x] hides this occurrence (panel-ui.json), and it has no [start]
+  | {readonly kind: 'orch'; readonly session: string; readonly id: number; readonly alert?: AlertRef}
   | {readonly kind: 'question'; readonly key: string; readonly id: number}
   // a ui-design hub decision: [x] hides it (ui-asks.sh dismiss); the agent still waits and the hub keeps the card
   | {readonly kind: 'ui'; readonly key: string; readonly id: string; readonly created: number}

@@ -12,12 +12,29 @@ function hm(value: unknown): string {
   return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
 }
 
-/** "GitHub facts stale since HH:MM (why; next try HH:MM)" while stale, else "". */
-export function staleLine(status: unknown): string {
-  if (!isObject(status)) return '';
+/** The stale facts as the panel shows them: the footer line, the text of the NEEDS YOU item, and since when (ISO). */
+export interface GhStale {
+  readonly since: string;
+  readonly line: string;
+  readonly text: string;
+}
+
+/** The stale facts of status.json, or null while the facts are fresh. */
+export function ghStaleOf(status: unknown): GhStale | null {
+  if (!isObject(status)) return null;
   const since = status['stale_since'];
-  if (typeof since !== 'string' || since === '') return '';
+  if (typeof since !== 'string' || since === '') return null;
   const error = typeof status['error'] === 'string' && status['error'] !== '' ? status['error'] : 'error';
   const why = status['kind'] === 'ratelimit' ? 'rate limited' : error;
-  return `GitHub facts stale since ${hm(since)} (${why}; next try ${hm(status['backoff_until'])})`;
+  const next = hm(status['backoff_until']);
+  return {
+    since,
+    line: `GitHub facts stale since ${hm(since)} (${why}; next try ${next})`,
+    text: `GitHub could not be read since ${hm(since)}: ${why.trim().replace(/\.+$/, '')}. No lane merges on stale facts. ${next === '?' ? 'The engine tries again by itself.' : `The next try is at ${next}.`}`,
+  };
+}
+
+/** "GitHub facts stale since HH:MM (why; next try HH:MM)" while stale, else "". */
+export function staleLine(status: unknown): string {
+  return ghStaleOf(status)?.line ?? '';
 }

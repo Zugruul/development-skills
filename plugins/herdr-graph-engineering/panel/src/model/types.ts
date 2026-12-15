@@ -628,6 +628,14 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** A panel alert, not an orchestrator's entry (source/live-source.ts): information with only a dismiss. */
+  readonly alert?: AlertRef;
+}
+
+/** An alert and its occurrence: a dismissal hides this occurrence only (source/ui-state.ts). */
+export interface AlertRef {
+  readonly key: string;
+  readonly of: string;
 }
 
 /** A note of the user's (the note skill, session.sh idea): a name and its entries, oldest first. Not a lane. */
@@ -650,6 +658,8 @@ export interface ViewSnapshot {
   readonly now: string;
   /** Files that could not be read or parsed; their last good lanes stay. */
   readonly problems?: readonly string[];
+  /** The newest view_version this panel does not know, while a view.json has one (its line is in `problems`). */
+  readonly viewNewer?: number;
   /** "GitHub facts stale since ..." while the facts fetcher is stale, else empty or missing. */
   readonly ghStale?: string;
   /** The repository facts of every lane folder (view-repos.json); missing from an older engine: the lanes' copies. */

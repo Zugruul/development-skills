@@ -128,7 +128,7 @@ export function emptyText(view: Pick<CardView, 'filter' | 'working'>): string {
  * The card's lines at a width: `rows` 5 (the full card with the also: line), 4 (the full card), 1 (the short
  * line) or 0. The full card: NEEDS YOU (a tier 1 move) or NEXT, the lane, the kind, the age and at the right
  * the counter and [‹][›]; the question or reason; the buttons; with 5 rows, also: the next NEEDS YOU item; a rule.
- * The short line: "▶ next:", the lane, line 2 cut, one button (never a decision, never [x]) and [›].
+ * The short line: "▶ next:", the lane, line 2 cut, one button (never a decision; [x] only for a panel alert, its one button) and [›].
  */
 export function cardLines(view: CardView, width: number, rows: number): readonly CardLine[] {
   if (rows <= 0) return [];
@@ -145,7 +145,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const age = ageText(m.since, view.now);
   const head = `${m.name} · ${m.label}${age ? ` · ${age}` : ''}`;
   if (rows === 1) {
-    const one = m.kind === 'approval' ? view.buttons.find((b) => b.act === 'answer') : view.buttons.find((b) => b.act !== 'dismiss');
+    const one = m.kind === 'approval' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons[0] : view.buttons.find((b) => b.act !== 'dismiss');
     const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), mv('[›]', {intent: step(1)})];
     const rightLen = right.reduce((n, s) => n + s.text.length, 0);
     const lead = m.tier === 1 ? '▶ needs you: ' : '▶ next: ';
