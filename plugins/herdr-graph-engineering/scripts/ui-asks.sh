@@ -13,6 +13,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/uiasks.sh
 . "$HERE/src/uiasks.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="ui-asks.sh list [--json] | dismiss --repo DIR --lane L --id ID --created N"
 cmd="${1:-}"
