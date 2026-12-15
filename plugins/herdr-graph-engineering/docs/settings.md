@@ -107,7 +107,7 @@ Only `merge.sh` merges. It merges the lane's recorded pull request, never a revi
 - The checkout is clean and pushed.
 - No review requests changes, and no required review is missing.
 - There is no conflict.
-- Every CI check passed.
+- Every CI check passed. `ignore-ci`, a gate policy that does not wait for CI, a hotfix lane and a job not started for billing are the exceptions. The merge record names each check that did not pass.
 
 How `merge.sh` merges:
 

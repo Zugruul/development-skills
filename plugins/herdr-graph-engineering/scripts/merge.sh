@@ -48,7 +48,7 @@
 #   a {human:} done check is met
 #   (the lane is done); the pull request is open, from the lane's branch, at the checkout's head,
 #   the checkout clean; no changes requested or review required; no conflict; every CI check
-#   passed (but see billing, below).
+#   passed (but see billing, below, and ignore-ci and gate-policy, src/ci.sh).
 # A hotfix lane (stored pattern hotfix): no gate is needed and CI that still runs is not waited for
 # (its implementer reviewed its own diff once), but a CI check that failed blocks it; a node marked after_merge (its assert) is left out. Everything else
 # holds: the recorded pull request, a clean pushed checkout, the version above the base, no conflict,
@@ -72,7 +72,7 @@
 # conflict that is in the version lines only, so it runs bump-at-merge.sh in the lane's
 # checkout and pushes the lane's branch (never forced); a later sweep merges. A CI job GitHub
 # never started over billing (the check run's annotations say it) counts as skipped, not failed;
-# the MERGE READY and MERGED lines and the merge record name it. The merge is recorded for the
+# the MERGE READY and MERGED lines, the merge record and the lane note tell the real state of CI. The merge is recorded for the
 # user like any AFK decision (decide.sh), whether or not AFK is on.
 # A merge call that fails: a network error, DNS, a timeout, a rate limit or a 5xx (gh_unreachable) is a
 # wait, "GitHub could not be reached: ...", and the next sweep tries again (after a rate limit, past
@@ -382,7 +382,7 @@ if [ -n "$url" ] && [ "$(jq -r '.pattern' <<<"$l")" != review ] && [[ "$branch" 
     # the facts cache (ghfacts.sh: one batched query per repository per cycle), in gh pr view's
     # shape; no gh call here: run reads the one pull request again right before the merge
     pj="$(gh_cache_pr "$repo" "$url" | jq -c 'objects | {state, url, number, headRefOid, headRefName, baseRefName, isDraft,
-        reviewDecision, mergeable: (.mergeable // ""), statusCheckRollup: (.checks // [])}' 2>/dev/null)" || pj=""
+        reviewDecision, mergeable: (.mergeable // ""), statusCheckRollup: .checks, checksTotal}' 2>/dev/null)" || pj=""
     # merged is final: no node, setting or check changes what comes next
     if jq -e --arg b "$branch" '.state == "MERGED" and ($b == "" or .headRefName == $b)' >/dev/null 2>&1 <<<"$pj"; then
         merged_url="$url"
@@ -656,7 +656,7 @@ pj_merge() {
     [ "$(jq -r '.mergeable // ""' <<<"$pj")" != CONFLICTING ] || rebump
     case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE) ;; CONFLICTING) no "the pull request has a conflict" "merge $base into the branch, resolve, push" ;; *) no "GitHub has not said yet whether it can merge" "sweep again later" land ;; esac
     # whether each GitHub check counts: billing and ignore-ci (src/ci.sh, the one place)
-    ci_verdict "$pj" "$session" "$repo" "$lane"
+    ci_verdict "$pj" "$session" "$repo" "$lane" "$head"
     # a hotfix lane does not wait for CI that still runs (it has no gate); a check that failed blocks
     # it like any lane (a shellcheck finding is a failed CI job); GitHub's required checks still hold
     hotci=""
@@ -666,17 +666,10 @@ pj_merge() {
     [ "$CI_RUNNING" -eq 0 ] || land=land
     # checks that only still run can land; a failed one waits for a fix
     [ -z "$CI_FAILED" ] || no "CI checks not passed: $CI_FAILED" "wait for CI, or fix the failing check and push" "$land"
-    skipped="" passed="every CI check passed"
-    if [ -n "$CI_SKIPPED" ]; then
-        if [[ "$CI_SKIPPED" != *"(ignore-ci)"* && "$CI_SKIPPED" != *"(gate-policy)"* ]]; then
-            skipped=" (CI skipped, not started for billing: $CI_BILLED)"
-            passed="every CI check that ran passed; skipped, not started by GitHub for billing: $CI_BILLED"
-        else
-            skipped=" (CI skipped: $CI_SKIPPED)"
-            passed="every CI check that counts passed; skipped: $CI_SKIPPED"
-        fi
-    fi
-    [ -z "$hotci" ] || { skipped="$skipped (CI not waited for, hotfix: $hotci)"; passed="it is a hotfix lane, which does not wait for CI (still running: $hotci)"; }
+    # what the MERGE READY and MERGED lines, the record and the lane note say about CI
+    ci_text="$CI_TEXT" ci_note=""
+    [ -z "$hotci" ] || ci_text="$ci_text, not waited for: hotfix lane"
+    [ "$ci_text" = "every CI check passed" ] || ci_note=" ($ci_text)"
 }
 pj_merge
 
@@ -764,15 +757,15 @@ if [ "$cmd" = run ]; then
     done
     fresh=1
     gh_cache_patch "$repo" "$url" "$(jq -c --arg now "$(now)" '{state, headRefOid, headRefName, baseRefName, isDraft, reviewDecision: (.reviewDecision // ""),
-        mergeable: (.mergeable // ""), checks: (.statusCheckRollup // []), fresh_at: $now}' <<<"$pj")"
+        mergeable: (.mergeable // ""), checks: (.statusCheckRollup // []), checksTotal: ((.statusCheckRollup // []) | length), fresh_at: $now}' <<<"$pj")"
     pj_identity
     pj_review
     pj_merge
 fi
 can_land
-verdict true "ready to merge$skipped$gatesoff" "merge.sh sweep"
+verdict true "ready to merge$ci_note$gatesoff" "merge.sh sweep"
 if [ "$cmd" = check ]; then
-    printf 'MERGE READY %s %s %s%s%s\n' "$lane" "$url" "$head" "$skipped" "$gatesoff"
+    printf 'MERGE READY %s %s %s%s%s\n' "$lane" "$url" "$head" "$ci_note" "$gatesoff"
     exit 0
 fi
 if [ "$(jq -r .isDraft <<<"$pj")" = true ]; then
@@ -797,15 +790,15 @@ merged_url="$url" hold=false
 gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" '{state: "MERGED", mergedAt: $now}')"
 verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
-    --what "merged $url ($method) at ${head:0:7}$gatesoff" --why "$(if [ "$pattern" = hotfix ]; then echo "it is a hotfix lane (no gate; its implementer reviewed its own diff)"; elif [ -n "$gatesoff" ]; then echo "its reviews hold for that commit and its gates were skipped while the gates setting is off"; else echo "its gate and reviews hold for that commit"; fi), and $passed" \
+    --what "merged $url ($method) at ${head:0:7}$gatesoff" --why "$(if [ "$pattern" = hotfix ]; then echo "it is a hotfix lane (no gate; its implementer reviewed its own diff)"; elif [ -n "$gatesoff" ]; then echo "its reviews hold for that commit and its gates were skipped while the gates setting is off"; else echo "its gate and reviews hold for that commit"; fi); $ci_text" \
     --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
-bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}" >/dev/null 2>&1 || true
+bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}; $ci_text" >/dev/null 2>&1 || true
 # the lane moves to merged at once (engine.sh merged: no wait for a busy tick or the fetcher), and
 # the view is written; the tick then does the post-merge work (E.1, E.2)
 bash "$HERE/engine.sh" merged --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
 [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || bash "$HERE/engine.sh" tick --repo "$repo" --lane "$lane" >/dev/null 2>&1 || true
-printf 'MERGED %s %s%s%s\n' "$lane" "$url" "$skipped" "$gatesoff"
+printf 'MERGED %s %s%s%s\n' "$lane" "$url" "$ci_note" "$gatesoff"
 # the merge stands whatever the update does
 bash "$HERE/self-update.sh" merged --shown --repo "$repo" --session "$session" --pr "$url" ||
     echo "SELF-UPDATE FAILED: tell the user; self-update.sh run --repo $repo tries again" >&2

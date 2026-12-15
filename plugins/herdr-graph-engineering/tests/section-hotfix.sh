@@ -87,6 +87,7 @@ hpr on 7 false IN_PROGRESS
 out="$(hd engine tick --repo "$H_REPO" 2>&1)"
 check "merge.sh merges it" "pr merge https://github.com/o/r/pull/7" "$(cat "$H_TMP/gh.log")"
 check "the line says so" "DID on merged" "$out"
+check "the record names the check that still ran" "CI: 0 passed, 1 still running (ci), not waited for: hotfix lane" "$(hd session show --json | jq -r '[.decisions[] | select(.class == "merge" and .lane == "on") | .why] | last')"
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
 check "the lane is merged" "merged" "$(hl on .state)"
 check "the assert node is not skipped by the merge: the engine starts it" "running" "$(hl on .nodes.assert.status)"
