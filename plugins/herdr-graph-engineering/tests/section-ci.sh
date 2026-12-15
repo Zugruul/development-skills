@@ -227,11 +227,15 @@ check "a skipped check is no passed check" "CI: 1 passed, 1 skipped (docs)" "$wh
 qtext() { # pull request json, expected head: the text of ci_verdict (the facts merge.sh refuses, or cannot read in full)
     # shellcheck source=/dev/null
     (. "$PLUGIN/scripts/src/ci.sh"; ci_verdict "$1" "" "$Q_REPO" x "$2"; printf '%s' "$CI_TEXT"); }
-check "no check list: unknown" "CI: state unknown" "$(qtext '{"headRefOid": "aaaaaaaaaa", "statusCheckRollup": null}' aaaaaaaaaa)"
-check "facts of an older head: unknown" "CI: state unknown, the facts are of aaaaaaa, not of head bbbbbbb" "$(qtext "{\"headRefOid\": \"aaaaaaaaaa\", \"statusCheckRollup\": [$(qrun lint SUCCESS)]}" bbbbbbbbbb)"
-check "a list that was not read in full: the missing ones" "CI: 1 passed, 2 missing (not read)" "$(qtext "{\"headRefOid\": \"aaaaaaaaaa\", \"checksTotal\": 3, \"statusCheckRollup\": [$(qrun lint SUCCESS)]}" aaaaaaaaaa)"
+qfacts() { # check-list-json total: the facts of head aaaaaaaaaa
+    jq -cn --argjson c "$1" --argjson t "$2" '{headRefOid: "aaaaaaaaaa", statusCheckRollup: $c, checksTotal: $t}'; }
+Q_ONE="[$(qrun lint SUCCESS)]"
+Q_NULL="$(qfacts null null)" Q_FULL="$(qfacts "$Q_ONE" 1)" Q_CUT="$(qfacts "$Q_ONE" 3)"
+check "no check list: unknown" "CI: state unknown" "$(qtext "$Q_NULL" aaaaaaaaaa)"
+check "facts of an older head: unknown" "CI: state unknown, the facts are of aaaaaaa, not of head bbbbbbb" "$(qtext "$Q_FULL" bbbbbbbbbb)"
+check "a list that was not read in full: the missing ones" "CI: 1 passed, 2 missing (not read)" "$(qtext "$Q_CUT" aaaaaaaaaa)"
 
 for w in "$Q_TMP"/wt-*; do git -C "$Q_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "$Q_TMP"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-unset -f qc qgh qopen qmerges qlane qrun qmerge qtext
+unset -f qc qgh qopen qmerges qlane qrun qmerge qtext qfacts
