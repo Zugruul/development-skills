@@ -119,9 +119,12 @@ STATE_JQ='
         and (.facts.pr.error // null) == null and .facts.pr.number != .settled.pr and (.facts.pr.state // "") != "MERGED";
     def reworked: rework_open or pr_replaced;
     # the state of re-opened work while no new own PR exists: the running node, else the node of the
-    # follow-up round ($fu, from the view entry), else working (it waits for its new PR; a node only ready shows nothing)
+    # follow-up round ($fu, from the view entry), else working (it waits for its new PR; a node only ready shows nothing);
+    # a node the pattern places after the merge (after_merge) is never the new work
     def rework_state($fu): . as $l
-        | ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0] // ($fu // [])[0]) as $c
+        | ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true)
+            | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0]
+          // ([($fu // [])[] | select(($l.graph[.].after_merge // false) != true)][0])) as $c
         | if $c != null then stage_of($c) else "working" end;
     def node_state:
         current as $cur

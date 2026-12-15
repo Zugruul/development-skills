@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-15
+
+- fix(herdr-graph-engineering): the view contract test knows UiAsk, and a section's result counts its skips (#966) (`5964bfd6`)
+
+### v0.131.11 — 2026-12-15
+
+- fix(herdr-graph-engineering): a network error is not a refusal to merge (#965) (`c7e11527`)
+
 ### v0.131.10 — 2026-12-15
 
 - fix(herdr-graph-engineering): a panel alert also stands under NEEDS YOU, where the user can dismiss it (#963) (`ce4cb0d6`)

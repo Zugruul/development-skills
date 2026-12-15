@@ -10,7 +10,11 @@ New work is one of these, after the lane's own PR is MERGED (and the lane settle
 - a node runs again (`engine.sh start`, `lane.sh retry`, a step back, `lane.sh node --status running`), also on a MERGED lane;
 - a follow-up round is sent with `brief.sh` to the agent of a finished node, and is not acked yet.
 
-The engine records it once per old PR in `.facts.rework` (`{pr, at, node}`), and puts the nodes the merge skipped back to waiting, so the checks and reviews run for the new work.
+The engine records it once per old PR in `.facts.rework` (`{pr, at, node, via}`), and puts the nodes the merge skipped back to waiting, so the checks and reviews run for the new work.
+
+A node the pattern places after the merge (`after_merge: true`, such as the hotfix `assert`) is never new work, and neither is a round sent to its agent.
+
+A mark made by a follow-up round alone (`via: followup`) is withdrawn once that round is over with nothing new: no node ran or runs since, no new own PR, and the lane's branch holds no commit beyond the merged head. The nodes it put back to waiting are skipped by merge again, and the lane goes on to MERGED, then DONE.
 
 While the old PR is still the lane's own PR (`rework_open`, `src/state.sh`):
 

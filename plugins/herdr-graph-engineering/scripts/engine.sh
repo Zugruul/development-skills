@@ -1789,24 +1789,57 @@ followup_nodes() {
 
 # rework_mark REPO FILE FOLLOWUP-JSON: new work after the lane's own pull request merged (and the lane
 # settled it) or closed: a node runs again, or a follow-up round goes on. Records .facts.rework
-# {pr, at, node} once per old PR (references/rework.md): the old PR then drives no state.
+# {pr, at, node, via, reset, runs} once per old PR (references/rework.md): the old PR then drives no state.
+# A node the pattern places after the merge (after_merge, the hotfix assert) is never new work, nor is a
+# round sent to its agent. A mark made by a follow-up round alone (via followup) is withdrawn once that
+# round is over with nothing new: no node ran or runs, no new own PR, the branch holds no commit beyond
+# the merged head. The nodes it put back to waiting are skipped by merge again.
 rework_mark() {
-    local r="$1" f="$2" lj v
+    local r="$1" f="$2" lj v n b mh k ref_b
     lj="$(read_json "$f" 2>/dev/null)" || return 0
+    n="$(path_base "$f" .yaml)"
+    v="$(jq -c --argjson fu "${3:-[]}" "$STATE_JQ"'
+        . as $l | ($fu | map(select(($l.graph[.].after_merge // false) != true))) as $fu
+        | select(rework_open and (.facts.rework.via // "") == "followup" and ($fu | length) == 0)
+        | select(all(.graph | keys_unsorted[]; ($l.graph[.].after_merge // false) == true
+            or (($l.nodes[.].status // "") | IN("running", "starting", "blocked", "failed") | not)))
+        | select(([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true and (IN(($l.facts.rework.reset // [])[]) | not))
+            | $l.nodes[.].runs // 0] | add // 0) == (.facts.rework.runs // 0))
+        | [.facts.rework.reset // [] | .[] | select(($l.nodes[.].status // "") == "waiting")]' <<<"$lj" 2>/dev/null)"
+    if [ -n "$v" ]; then
+        b="$(jq -r '.branch // ""' <<<"$lj")" mh="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"
+        if [ -n "$b" ] && [ -n "$mh" ] && git -C "$r" cat-file -e "$mh^{commit}" 2>/dev/null; then
+            for ref_b in "refs/heads/$b" "refs/remotes/origin/$b"; do
+                git -C "$r" rev-parse --verify -q "$ref_b^{commit}" >/dev/null || continue
+                k="$(git -C "$r" rev-list --count "$ref_b" "^$mh" 2>/dev/null)"
+                [ "${k:-0}" -eq 0 ] || return 0
+            done
+        fi
+        facts_write "$r" "$n" rework "$(jq -c --arg now "$(now)" '{withdrawn: .facts.rework.pr, at: $now, node: .facts.rework.node}' <<<"$lj")" "$f"
+        jq -r '.[]' <<<"$v" | while IFS= read -r k; do
+            [ -z "$k" ] || lane_sh node --repo "$r" --lane "$n" --node "$k" --status skipped --by merge --text "the follow-up round after the merge brought no new work" >/dev/null 2>&1 || true
+        done
+        return 0
+    fi
     v="$(jq -c --argjson fu "${3:-[]}" --arg now "$(now)" "$STATE_JQ"'
         . as $l | (.facts.pr // {}) as $p
+        | ($fu | map(select(($l.graph[.].after_merge // false) != true))) as $fu
         | select((monitor_lane | not) and ((.state // "") | IN("planning", "working", "reviewing", "landable", "merged"))
             and ($p.error // null) == null and ($p.url // "") != "" and (rework_open | not)
             and (($p.state == "MERGED" and (.settled.pr // null) == $p.number) or $p.state == "CLOSED"))
-        | ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
-            | select(($l.graph[.].after_merge // false) != true)] + $fu)[0] // empty
-        | {pr: $p.url, at: $now, node: .}' <<<"$lj" 2>/dev/null)"
+        | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
+            | select(($l.graph[.].after_merge // false) != true)] as $run
+        | ($run + $fu)[0] // empty
+        | [$l.nodes // {} | to_entries[] | select(.value.status == "skipped" and (.value.by // "") == "merge") | .key] as $reset
+        | {pr: $p.url, at: $now, node: ., via: (if ($run | length) > 0 then "node" else "followup" end), reset: $reset,
+           runs: ([$l.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true and (IN($reset[]) | not))
+               | $l.nodes[.].runs // 0] | add // 0)}' <<<"$lj" 2>/dev/null)"
     [ -n "$v" ] || return 0
-    facts_write "$r" "$(path_base "$f" .yaml)" rework "$v" "$f"
+    facts_write "$r" "$n" rework "$v" "$f"
     # the nodes the merge skipped run again for the new work (its checks and reviews)
-    jq -r '.nodes // {} | to_entries[] | select(.value.status == "skipped" and (.value.by // "") == "merge") | .key' <<<"$lj" |
+    jq -r '.reset[]' <<<"$v" |
         while IFS= read -r k; do
-            [ -z "$k" ] || lane_sh node --repo "$r" --lane "$(path_base "$f" .yaml)" --node "$k" --status waiting >/dev/null 2>&1 || true
+            [ -z "$k" ] || lane_sh node --repo "$r" --lane "$n" --node "$k" --status waiting >/dev/null 2>&1 || true
         done
 }
 

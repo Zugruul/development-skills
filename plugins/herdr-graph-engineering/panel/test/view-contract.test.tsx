@@ -39,6 +39,7 @@ const MAPPED: Record<string, readonly string[]> = {
   Check: ['check'],
   PullRequest: ['pullRequest'],
   Question: ['question'],
+  UiAsk: ['uiAsk'],
   LiveAsk: ['ask'],
   Goal: ['goal'],
   LaneFinish: ['finish'],
