@@ -31,6 +31,7 @@ Leads to verify (claims, not facts): <the user's words, or leave out>
 
 Write your draft to <draft file path>. When it is complete, say so and stop.
 If you need a decision, stop and ask in your own pane, on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`) and holds the whole ask; the orchestrator relays it to the user.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 ```
 
 ## The three steps

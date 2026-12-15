@@ -15,13 +15,14 @@ import {closedTargets} from '../model/closed-target.js';
 import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
-import {laneNeedsStart, reportFiles} from '../model/targets.js';
+import {laneNeedsStart, reportFiles, type Button} from '../model/targets.js';
 import type {Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {currentMove, KIND_NONE, KIND_WORD, kindLine, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
+import {fileButtonList} from '../model/file-refs.js';
+import {currentMove, filesTarget, KIND_NONE, KIND_WORD, kindLine, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
@@ -57,7 +58,9 @@ export type Popup =
    * title archive: A, the standup archive as lane.sh standup archive printed it. */
   | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive'}
   /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
-  | {readonly kind: 'look'; readonly cursor: number};
+  | {readonly kind: 'look'; readonly cursor: number}
+  /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
+  | {readonly kind: 'files'; readonly buttons: readonly Button[]; readonly cursor: number};
 
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
@@ -138,6 +141,8 @@ export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
   /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
   | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
+  /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
+  | {readonly type: 'openFiles'; readonly paths: readonly string[]}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
   | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
@@ -339,6 +344,7 @@ export function effectTarget(e: Effect): string {
     case 'sendAnswer': return `answer:${laneKey(e.lane)}:${refKey(e.ref)}`;
     case 'focusAgent': return `focus:${laneKey(e.lane)}`;
     case 'openUrl': return `open:${e.url}`;
+    case 'openFiles': return filesTarget(e.paths);
     case 'typePrompt': return `prompt:${e.session}:${e.entry}:${e.index}`;
     case 'closeLane': return `close:${laneKey(e.lane)}`;
     case 'doneLane': return `done:${laneKey(e.lane)}`;
@@ -529,8 +535,8 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     const l = ctx.lanes.get(row.dismiss.key);
     const r = l ? findRequest(l, row.ref) : undefined;
     if (!l || !r) return [{...state, message: 'that request is gone'}, null];
-    if (r.ref.kind === 'question') return go({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
-    if (r.ref.kind === 'live') return go({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+    if (r.ref.kind === 'question') return go({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
+    if (r.ref.kind === 'live') return go({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
     return go({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
@@ -541,7 +547,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     if (!n) return [{...state, message: 'that item is gone'}, null];
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     return go({kind: 'session-need', id, session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
-      title: row.title, text: n.text, since: n.at ?? null}, n.orchestrator ?? session);
+      title: row.title, text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? session);
   }
   if (lane && laneNeedsStart(lane)) {
     // no open request: the lane's own reasons (a blocked node, manual, a note)
@@ -568,7 +574,7 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     if (n.prompts.length || n.group) continue;
     const l = n.lane ? [...ctx.lanes.values()].find((x) => x.lane === n.lane && (!n.repo || x.root === n.repo || x.repo === n.repo)) ?? null : null;
     add({kind: 'session-need', id: n.id, session: n.session, lane: l, ...(n.lane ? {laneName: n.lane} : {}), ...(n.repo ? {repo: n.repo} : {}),
-      title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null}, n.orchestrator ?? n.session);
+      title: shortTitle(n.title, n.text), text: n.text, since: n.at ?? null, files: n.files}, n.orchestrator ?? n.session);
   }
   for (const l of ctx.lanes.values()) {
     if (l.section !== 'needs') continue;
@@ -576,8 +582,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     for (const r of reqs) {
       // a ui-design hub decision is the user's own pick on the hub: no orchestrator addresses it
       if (r.ref.kind === 'ui') continue;
-      if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
-      else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since}, l.owner);
+      if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
+      else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
       else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
     }
     if (!reqs.length) add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: [l.question, ...l.attention].filter(Boolean).join('\n'), since: l.state_since}, l.owner);
@@ -787,10 +793,10 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   if (intent.type === 'cardStep') return cardStep(state, intent.delta, ctx);
   // the folded NEEDS YOU header holds the card's item: a, s and x act on it, as its buttons do
-  if (isFoldedNeeds(row) && state.mode === 'list' && (intent.type === 'answer' || intent.type === 'start' || intent.type === 'close')) {
+  if (isFoldedNeeds(row) && state.mode === 'list' && (intent.type === 'answer' || intent.type === 'start' || intent.type === 'close' || intent.type === 'itemFiles')) {
     const m = cardMoveOf(state, ctx, row);
     if (m && m.tier === 1) {
-      const act = intent.type === 'close' ? 'dismiss' : intent.type;
+      const act = intent.type === 'close' ? 'dismiss' : intent.type === 'itemFiles' ? 'files' : intent.type;
       return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
     }
   }
@@ -924,6 +930,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
+    case 'openFiles': return [state, {type: 'openFiles', paths: intent.paths}];
+    case 'itemFiles': {
+      // no row selected yet: the item of the next move card
+      const m = row ? undefined : cardMoveOf(state, ctx, row);
+      return openItemFiles(state, m ? moveFiles(m) : itemFileButtons(row, lane, ctx));
+    }
     case 'choose': return choose(state, intent, ctx);
     case 'standupMark': {
       const target = ctx.lanes.get(intent.key);
@@ -1065,6 +1077,25 @@ function arm(state: PanelState, k: string, act: CardAct, message: string): Panel
 }
 
 /** A button of the next move card: resolved against the card's move (ctx.moves), never against the cursor row. */
+/** The open buttons of the row's item: its request, its orchestrator entry, else the lane's first request with files. */
+function itemFileButtons(row: Row | undefined, lane: Lane | null, ctx: Context): Button[] {
+  if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
+    const {session, id} = row.dismiss;
+    return fileButtonList(ctx.needs?.find((n) => n.session === session && n.id === id)?.files, undefined);
+  }
+  if (!lane) return [];
+  const r = (row?.kind === 'title' || row?.kind === 'question') && row.ref ? findRequest(lane, row.ref) : openRequests(lane).find((x) => x.files?.length);
+  return fileButtonList(r?.files, r?.options);
+}
+
+/** One button opens at once; several open the list of them. */
+function openItemFiles(state: PanelState, buttons: readonly Button[]): [PanelState, Effect | null] {
+  const [first] = buttons;
+  if (!first) return [{...state, message: 'no files with this item'}, null];
+  if (buttons.length === 1 && first.intent.type === 'openFiles') return [state, {type: 'openFiles', paths: first.intent.paths}];
+  return [{...state, popup: {kind: 'files', buttons, cursor: 0}}, null];
+}
+
 function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx: Context): [PanelState, Effect | null] {
   const ms = ctx.moves ?? [];
   const k = moveKey(intent.move);
@@ -1106,6 +1137,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       const url = intent.url !== undefined ? lane?.prs.find((p) => p.url === intent.url)?.url : movePrUrl(lane);
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
+    case 'files': return openItemFiles(state, moveFiles(m));
     case 'show':
       return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];
     case 'step': {
@@ -1187,6 +1219,17 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       }
       case 'lookReset': return save(TODAY);
       case 'look': return [closed, null];
+      default: return [state, null];
+    }
+  }
+  if (popup.kind === 'files') {
+    const to = (cursor: number): [PanelState, Effect | null] => [{...state, popup: {...popup, cursor: Math.max(0, Math.min(popup.buttons.length - 1, cursor))}}, null];
+    const chosen = intent.type === 'submit' || intent.type === 'activate' ? popup.buttons[popup.cursor]?.intent : intent;
+    switch (chosen?.type) {
+      case 'openFiles': return [closed, {type: 'openFiles', paths: chosen.paths}];
+      case 'move': return to(popup.cursor + chosen.delta);
+      case 'edge': return to(chosen.to === 'first' ? 0 : popup.buttons.length - 1);
+      case 'itemFiles': return [closed, null];
       default: return [state, null];
     }
   }

@@ -13,6 +13,7 @@ import {graphHead} from '../src/model/detail-lines.js';
 import {FILES_ALL, FILES_FEW, fileButtons, toFiles, type FileRef} from '../src/model/file-refs.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {panelLayout} from '../src/model/layout.js';
+import {startMessage} from '../src/model/start-message.js';
 import {moveButtons, moves} from '../src/model/next-move.js';
 import {buildRows, type Row} from '../src/model/rows.js';
 import {targetAt} from '../src/model/targets-cells.js';
@@ -174,6 +175,14 @@ test('NEEDS YOU folded: the next move card has the button, and several files ope
   const few = card([file('a.png'), file('b.png')]);
   assert.equal(few.text, '[open files]');
   assert.equal(few.r[0].popup?.kind, 'files');
+  // O: on the folded header, and before any row is selected, the item of the card
+  const ctx = ctxOf(snapOf([laneOf([q([file('a.png')])])]), 78);
+  for (const cursorId of [null, 'Hneeds']) {
+    const s = {...INITIAL, needsOpen: false, cursorId};
+    const c = ctx(s);
+    const folded = {...c, rows: c.rows.filter((r) => r.kind === 'header').map((r) => ({...r, needs: 'folded' as const}))};
+    assert.deepEqual(update(s, {type: 'itemFiles'}, folded)[1], {type: 'openFiles', paths: ['/art/a.png']}, `cursor ${cursorId}`);
+  }
 });
 
 test('the detail view: the buttons and each path under the question; a click opens them', () => {
@@ -189,6 +198,15 @@ test('the detail view: the buttons and each path under the question; a click ope
   const col = d.left + (head[line] ?? []).slice(0, (head[line] ?? []).findIndex((s) => s.text === '[open rain]')).reduce((n, s) => n + s.text.length, 0);
   const t = targetAt({mode: 'detail', tab: 'graph', detailScroll: 0}, {layout, lane}, d.top + 3 + graphHead(lane, d.width).findIndex((l) => l.some((s) => s.text === '[open rain]')), col);
   assert.deepEqual(t?.intent, {type: 'openFiles', paths: ['/art/a.png']});
+});
+
+test('[start] names the files and the command that shows them; an item without files says nothing of them', () => {
+  const item = {kind: 'lane-question', id: 7, lane: laneOf([]), title: 't', text: 'x', since: null} as const;
+  const out = startMessage({...item, files: [file('a.png', 'rain'), ...many(7)]}, FIXTURE.now);
+  assert.match(out, /^file: rain \| \/art\/a\.png$/m);
+  assert.match(out, /^file: 2 more$/m);
+  assert.match(out, /^show files: open-files\.sh show --repo \/repo --lane scenes --id 7$/m);
+  assert.doesNotMatch(startMessage(item, FIXTURE.now), /file/);
 });
 
 test('the panel draws them, also in a narrow pane', async () => {

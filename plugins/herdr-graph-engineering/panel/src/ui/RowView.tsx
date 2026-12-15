@@ -2,7 +2,7 @@ import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
 import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, noteButton, noteText, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
-import type {PlacedButton} from '../model/approval-cells.js';
+import {CHOICES_LEFT, type PlacedButton} from '../model/approval-cells.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
@@ -53,6 +53,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} look={look} />;
     case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
+    case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;
     case 'note': return <NoteRow row={row} selected={selected} width={width} armed={noteArmed} />;
@@ -126,15 +127,16 @@ function NoteRow({row, selected, width, armed}: {readonly row: Extract<Row, {kin
   );
 }
 
-/** A plan approval question's option buttons under its title, at the columns a click is tested against. */
-function ChoicesRow({buttons, width}: {readonly buttons: readonly PlacedButton[]; readonly width: number}) {
+/** A plan approval question's option buttons, or the open buttons of an item's files (lead: the option a file belongs to), under its title, at the columns a click is tested against. */
+function ChoicesRow({buttons, lead = '', width}: {readonly buttons: readonly PlacedButton[]; readonly lead?: string; readonly width: number}) {
   const LEAD = '  │ ';
   return (
     <Box width={width}>
       <Text color={theme.dim}>{LEAD}</Text>
+      {lead && <Text color={theme.fg}>{' '.repeat(CHOICES_LEFT - LEAD.length)}{lead}</Text>}
       {buttons.map((b, i) => {
         // the gap before each button: from the lead, or from the end of the button before it
-        const gap = b.from - (i === 0 ? LEAD.length : (buttons[i - 1] as PlacedButton).to);
+        const gap = b.from - (i === 0 ? (lead ? CHOICES_LEFT + lead.length : LEAD.length) : (buttons[i - 1] as PlacedButton).to);
         return (
           <Text key={i}>
             {' '.repeat(Math.max(0, gap))}

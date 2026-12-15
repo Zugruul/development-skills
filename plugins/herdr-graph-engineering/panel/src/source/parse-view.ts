@@ -3,7 +3,8 @@
 // A bad entry is skipped and counted, never thrown.
 
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import {toFiles} from '../model/file-refs.js';
+import type {AnswerStats, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -94,8 +95,14 @@ function toOptions(raw: unknown): readonly string[] | undefined {
 }
 
 /** One open question: the engine's fields, with the approval fields checked (purpose, approval_ok, ref, options). */
+function toAsk(a: Raw): LiveAsk {
+  const files = toFiles(a['files']);
+  return {node: str(a['node']), agent: str(a['agent']), text: str(a['text']), ...(files ? {files} : {})};
+}
+
 function toQuestion(raw: Raw): Question {
-  const {purpose, approval_ok: ok, ref, options, ...rest} = raw;
+  const {purpose, approval_ok: ok, ref, options, files: rawFiles, ...rest} = raw;
+  const files = toFiles(rawFiles);
   const opts = toOptions(options);
   return {
     ...(rest as unknown as Question),
@@ -103,6 +110,7 @@ function toQuestion(raw: Raw): Question {
     ...(typeof ok === 'boolean' ? {approval_ok: ok} : {}),
     ...(typeof ref === 'string' ? {ref} : {}),
     ...(opts ? {options: opts} : {}),
+    ...(files ? {files} : {}),
   };
 }
 
@@ -372,7 +380,7 @@ function toLane(raw: unknown): Lane | null {
   const baseSection = ingestSection(str(raw['base_section']) as Section, str(raw['pattern_name']));
   return {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
-    ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map((a) => ({node: str(a['node']), agent: str(a['agent']), text: str(a['text'])}))} : {}),
+    ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map(toAsk)} : {}),
     ...(Array.isArray(raw['ui_asks']) ? {ui_asks: raw['ui_asks'].filter(isObject).filter((a) => typeof a['id'] === 'string' && /^https?:\/\//.test(str(a['url'])))
       .map((a) => ({id: str(a['id']), title: str(a['title']), url: str(a['url']), created: typeof a['created'] === 'number' ? a['created'] : 0}))} : {}),
     lane: raw['lane'],

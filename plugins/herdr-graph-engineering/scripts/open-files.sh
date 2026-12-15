@@ -154,9 +154,9 @@ open)
     [ "${#paths[@]}" -gt 0 ] || usage "$USAGE"
     rc=0
     if [ "$folder" -eq 1 ]; then
-        for p in "${paths[@]}"; do folder_of "$p"; done | open_list || rc=1
+        for p in ${paths[@]+"${paths[@]}"}; do folder_of "$p"; done | open_list || rc=1
     else
-        for p in "${paths[@]}"; do open_path "$p" || rc=1; done
+        for p in ${paths[@]+"${paths[@]}"}; do open_path "$p" || rc=1; done
     fi
     exit "$rc" ;;
 show)

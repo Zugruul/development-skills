@@ -62,6 +62,8 @@ Rules of a lane entry:
 - A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
 - While a lane has one, it is under NEEDS YOU. A front end shows one item per card, with `[open]` (the `url`) and `[x]` (`ui-asks.sh dismiss`).
 - An item clears when the pick is sent back, when the card goes back to a draft, when the lane closes, or after `[x]`. A new round of the card shows again.
+- `questions[].files` and `asks[].files` (`$defs/fileRef`) are the files that a question or a live ask is about: `path`, `kind` (`file`, `folder`, or `blocked` for a file that never opens) and an optional `label`. The field is absent when there are none. A front end shows open buttons for them and opens them with `open-files.sh open` (`file-refs.md` has the buttons and the limits). A session need has the same field in its session file.
+- `asks[].text` is the agent's own question (its `NEED` line) when it gave one, not only its report path.
 - `closed` is the close time. It is an empty text while the lane is open.
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.

@@ -49,6 +49,10 @@ export type Intent =
   | {readonly type: 'click'; readonly line: number; readonly col: number}
   /** Open a URL or a file with the system opener (a click on a link or a report file). */
   | {readonly type: 'open'; readonly url: string}
+  /** Open these files or folders, each in the right program (open-files.sh): an open button of a question's files. */
+  | {readonly type: 'openFiles'; readonly paths: readonly string[]}
+  /** O: the files of the selected NEEDS YOU item: its one button at once, several in a list. */
+  | {readonly type: 'itemFiles'}
   /** A narrow pane: the detail takes the whole list area, or gives it back. */
   | {readonly type: 'zoom'}
   /** [start] on the selected NEEDS YOU item: hand it to its orchestrator. */

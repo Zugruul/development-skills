@@ -44,6 +44,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'a': return {type: 'answer'};
     case 'f': return {type: 'goTo'};
     case 'o': return {type: 'openPr'};
+    case 'O': return {type: 'itemFiles'};
     case 'r': return {type: 'refresh'};
     case 'x': return {type: 'close'};
     case 'z': return {type: 'zoom'};
@@ -152,6 +153,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['a', 'answer the question'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
+  ['O', 'open the files a NEEDS YOU item is about: one at once; several in a list (↑↓, Enter opens, Esc closes); a click on its [open] buttons too'],
   ['r', 'refresh now'],
   ['N', '[N address all] (on the NEEDS YOU header, folded or open; left of [collapse] when open): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; an INGESTION row: start its proposal or next item now (ingest.sh start)'],

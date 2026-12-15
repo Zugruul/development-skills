@@ -7,7 +7,8 @@ import {checkVerdict} from './stats.js';
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
 import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
 import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, type Dismiss, type Row} from './row-model.js';
-import {markedLabel, sendTarget, startTarget} from './targets.js';
+import {markedLabel, sendTarget, startTarget, type Button} from './targets.js';
+import {fileButtonList} from './file-refs.js';
 import {waitingText} from './flow.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
@@ -276,7 +277,7 @@ function closesWithX(m: Move): boolean {
  * lane when o opens the same PR as that PR button (prUrl; without it, the bold one); x on a row of a done
  * lane's own, never a title or a note row (there x dismisses or deletes). Only then does the button show its key letter.
  */
-export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x', row: Row | undefined, m: Move, prUrl?: string): boolean {
+export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x' | 'O', row: Row | undefined, m: Move, prUrl?: string): boolean {
   if (!row) return false;
   const lk = moveLaneKey(m);
   const ofLane = lk !== null && rowLaneKey(row) === lk;
@@ -287,6 +288,7 @@ export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x', row: Row | undef
       if (m.ref.kind !== 'request') return false;
       return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
     case 's': return onTitle;
+    case 'O': return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
     case 'f': return ofLane;
     case 'x': return ofLane && row.kind !== 'title' && row.kind !== 'note' && closesWithX(m);
     case 'o': {
@@ -309,7 +311,7 @@ export function moveColour(m: Move): CardColour {
 }
 
 /** What a card button does (state/update.ts resolves it against the move, never against the cursor row). */
-export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step' | 'toDone' | 'toClosed';
+export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'files' | 'show' | 'step' | 'toDone' | 'toClosed';
 
 export interface CardButton {
   /** As drawn: "[a answer]", "[answer]", "[Approve]", "[x]", with its marks. A narrow card drops it whole, never shortens it. */
@@ -346,12 +348,17 @@ export interface ButtonInputs {
 /** An armed card button ([x], [move to DONE], [move to CLOSED]). */
 export const CARD_CONFIRM = '[confirm?]';
 
+/** The open buttons of the files a move is about (model/file-refs.ts). */
+export function moveFiles(m: Move): Button[] {
+  return m.need ? fileButtonList(m.need.files, undefined) : fileButtonList(m.request?.files, m.request?.options);
+}
+
 /** The card's buttons of a move, first (bold) first, in the order of the plan's table 1.3. */
 export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const lk = moveLaneKey(m);
   const title = moveTitleRow(m);
   const mark = (label: string, keys: readonly string[]): string => markedLabel(label, keys, inp.pending, inp.outcomes);
-  const keyed = (letter: 'a' | 's' | 'f' | 'o' | 'x', word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
+  const keyed = (letter: 'a' | 's' | 'f' | 'o' | 'x' | 'O', word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
     const on = keyActsOnMove(letter, inp.row, m, prUrl);
     return {text: mark(on ? `${letter} ${word}` : word, keys), act, bold};
   };
@@ -374,6 +381,11 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   };
   const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('x', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
   const show = plain('show', 'show');
+  // the files the item is about: one button opens them, several open the list of them ([open files])
+  const fileButtonsOf = moveFiles(m);
+  const one = fileButtonsOf.length === 1 ? fileButtonsOf[0] : undefined;
+  const files: CardButton[] = !fileButtonsOf.length ? []
+    : [keyed('O', one ? one.text.slice(1, -1) : 'open files', 'files', one?.intent.type === 'openFiles' ? [filesTarget(one.intent.paths)] : [])];
   // [move to DONE] (no key: no list key marks a merged lane done) and [move to CLOSED] (x, where x closes): bold; armed [confirm?]
   const toDone = (): CardButton => (inp.armed === 'toDone' ? {text: CARD_CONFIRM, act: 'toDone', bold: true} : plain('move to DONE', 'toDone', lk ? [`done:${lk}`] : [], true));
   const toClosed = (): CardButton => (inp.armed === 'toClosed' ? {text: CARD_CONFIRM, act: 'toClosed', bold: true} : keyed('x', 'move to CLOSED', 'toClosed', lk ? [`close:${lk}`] : [], true));
@@ -383,14 +395,14 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
       const lane = m.lane as Lane;
       const options = optionButtons(lane, id, inp.pending, inp.outcomes).map((b): CardButton => ({text: b.text, act: 'choose', option: b.intent.type === 'choose' ? b.intent.label : '', bold: true}));
       const html = approvalBanners(lane, inp.real).some((b) => b.id === id) ? [plain('open HTML', 'openHtml')] : [];
-      return [...options, ...html, answer(), start(), dismiss()];
+      return [...options, ...html, ...files, answer(), start(), dismiss()];
     }
-    case 'question': return [answer(true), start(), focus(), dismiss()];
-    case 'live': return [focus(true), answer(), start()];
+    case 'question': return [answer(true), ...files, start(), focus(), dismiss()];
+    case 'live': return [focus(true), ...files, answer(), start()];
     // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [x], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
-    case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
-    case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
+    case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), ...files, dismiss()];
+    case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), ...files, dismiss()];
     case 'needs-lane': return [start(true), focus(), show];
     case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
     case 'landable': return [...openPr(true), show];
@@ -398,6 +410,9 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'done': return [...openPr(), toClosed(), show];
   }
 }
+
+/** The pending/outcome key of an open of files (state/update.ts effectTarget, the same key). */
+export const filesTarget = (paths: readonly string[]): string => `files:${paths.join('\n')}`;
 
 /** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
 function dismissKey(d: Dismiss): string {

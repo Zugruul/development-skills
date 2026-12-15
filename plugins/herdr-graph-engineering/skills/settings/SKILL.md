@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, auto-open-plans, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, preferred-agents, closed-keep - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'only use claude', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, auto-open-plans, auto-open-files, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, preferred-agents, closed-keep - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'only use claude', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -23,6 +23,7 @@ Every setting is **off by default**, except `auto-ask`, `close-on-merge` and `pr
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents (not while paused), then DONE |
 | `auto-close` | on, off, status | off | session, repository, lane | no | closes a DONE lane and releases what it created (`engine.sh close`) |
 | `auto-open-plans` | on, off, status, clear | off | session, repository, lane | no | when a lane's finished plan is recorded in NEEDS YOU (`lane.sh plan`), opens its HTML in the browser once per plan revision; never while AFK is on; the item and its `[open plan]` button show either way |
+| `auto-open-files` | on, off, status, clear | **on** (`HERDR_GRAPH_AUTO_OPEN_FILES=off` turns the default off) | session, repository, lane | no | right before the orchestrator asks about files, opens them (`open-files.sh show`), at most 4 by themselves; more are offered; never while AFK is on; the item's `[open]` buttons show either way |
 | `close-on-merge` | on, off, status, clear | **on** (`HERDR_GRAPH_CLOSE_ON_MERGE=off` turns the default off) | session, repository, lane | no | a MERGED lane with no work planned after the merge: the PR read again, unmet criteria superseded by the merge (never met), its agents disposed of, DONE, then closed (`engine.sh`, `../../references/closing.md`) |
 | `prune` | on, off, status, clear | **on** (`HERDR_GRAPH_PRUNE=off` turns the default off) | session, repository, lane | no | a running lane keeps one finished agent, the one of the node that started last (the farthest node reached), plus any whose node still runs, is blocked or asks, and the agent a retry edge targets while that edge can still fire (an implementer stays while its review or gate can send work back; a written feedback note does not change this): every other finished agent of the lane is disposed of, its kind and session id recorded; `reopen.sh --lane L --agent NAME` brings one back (`prune.sh`). Never another orchestrator's lane, an adopted one, or a working or blocked agent |
 | `auto-update` | on, off, status | off | session, repository | no | updates the installed plugins when a pull request merges in their repository, then types `/reload-plugins` into each idle Claude Code orchestrator and wakes it |
@@ -203,6 +204,17 @@ While AFK is on, nothing opens: nobody is there to read it. The NEEDS YOU item s
 Off: only the NEEDS YOU item, with its `[open plan]` button.
 
 The opener is `HERDR_GRAPH_OPEN_CMD` when it is set, else the system opener.
+
+## `auto-open-files`: Auto-open files
+
+Auto-open-files is **on by default**. Set it with `bash "../../scripts/session.sh" setting auto-open-files on|off|status|clear [--repo DIR [--lane L]]`. The narrowest scope wins: lane, then repository, then session. `HERDR_GRAPH_AUTO_OPEN_FILES=off` turns the default off.
+
+- While it is on, `open-files.sh show` opens the files of a question right before the orchestrator asks it: at most 4. More are offered, and open on the user's yes.
+- While it is off, every file is offered, never opened by itself.
+- While AFK is on, nothing opens.
+- It is on by default because a question about a file that the user never saw cannot be answered, and it opens nothing at any other time.
+
+The format, the buttons, the programs and what never opens: `../../references/file-refs.md`.
 
 ## `auto-close`: Auto-close
 

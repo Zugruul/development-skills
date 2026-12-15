@@ -15,6 +15,7 @@
 import {readdirSync, statSync, watch, type FSWatcher} from 'node:fs';
 import {readBounded, readBoundedSync} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
+import {toFiles} from '../model/file-refs.js';
 import type {OrchestratorNeed, UserNote, ViewSnapshot} from '../model/types.js';
 import {FileSource} from './file-source.js';
 import {staleLine} from './gh-stale.js';
@@ -72,8 +73,9 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
     const prompts = Array.isArray(n['prompts']) ? n['prompts'].filter((p): p is string => typeof p === 'string') : [];
     const title = typeof n['title'] === 'string' && n['title'] !== '' ? {title: n['title']} : {};
     const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});
+    const files = toFiles(n['files']);
     needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts, ...(n['group'] === true ? {group: true} : {}),
-      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator'])});
+      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
   }
   return needs;
 }

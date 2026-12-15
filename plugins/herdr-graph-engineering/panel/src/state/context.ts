@@ -166,6 +166,8 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     const pl = inp.lanes.get(p.key);
     const lines = pl ? roundsPopup(pl, inp.snap.now, p.station, tw).lines : [];
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.rounds};
+  } else if (p?.kind === 'files') {
+    popup = {total: p.buttons.length, rows: inner - POPUP_FIXED_ROWS.files};
   } else if (p?.kind === 'look') {
     const lines = lookLines(state.look, p.cursor, tw);
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};

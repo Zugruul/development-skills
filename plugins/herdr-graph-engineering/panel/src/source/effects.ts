@@ -56,6 +56,7 @@ function mockLine(effect: Effect): string {
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
+      case 'openFiles': return `mock: open-files.sh open ${effect.paths.map(cleanText).join(' ')}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
@@ -169,6 +170,8 @@ function notAFile(target: string): string {
   }
 }
 
+/** A path on the message line: cleaned, one line. */
+const shownPath = (s: string): string => cleanText(s).replace(/\n/g, ' ');
 /** The last non-empty line of a command's output. */
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
 /** ": <last line>" of a failed command's output, or nothing. */
@@ -287,6 +290,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (code === 0) return ok(`opened ${shown}`);
           if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);
           return bad(`could not open ${shown}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
+        }
+        case 'openFiles': {
+          // open-files.sh checks each path again and picks the program; a path is one argument, after --
+          const {code, out} = await script('open-files.sh', ['open', '--', ...effect.paths]);
+          const [first] = effect.paths;
+          if (code === 0) return ok(`opened ${effect.paths.length === 1 ? shownPath(first ?? '') : `${effect.paths.length} files`}`);
+          const refused = out.split('\n').filter((l) => l.startsWith('NOT OPENED ')).map((l) => l.slice('NOT OPENED '.length));
+          if (!refused.length) return bad(`could not open the files (exit ${code})${tail(out)}`);
+          return bad(`could not open ${shownPath(refused[0] ?? '')}${refused.length > 1 ? ` (and ${refused.length - 1} more)` : ''}`);
         }
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
