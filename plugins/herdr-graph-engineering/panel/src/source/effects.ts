@@ -16,7 +16,7 @@ import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeDismissedAlert, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
 import {weekdayText} from '../model/standup-summary.js';
 
@@ -62,6 +62,7 @@ function mockLine(effect: Effect): string {
         if (effect.target.kind === 'none') return 'nothing to dismiss here';
         if (effect.target.kind === 'live') return `mock: ui-asks.sh dismiss-live --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
         if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
+        if (effect.target.kind === 'orch' && effect.target.alert) return `mock: alert ${effect.target.alert.key} dismissed (not saved in --mock)`;
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
@@ -361,6 +362,16 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         case 'dismiss': {
           const {target} = effect;
+          if (target.kind === 'orch' && target.alert) {
+            // a panel alert: this occurrence stays hidden, also after a restart
+            if (!epochOk(env)) return bad(`could not dismiss "${effect.title}": plugin too old for the state folder; update the plugin`);
+            try {
+              writeDismissedAlert(uiStatePath(env), target.alert);
+              return ok(`dismissed "${effect.title}"`);
+            } catch (err) {
+              return bad(`could not dismiss "${effect.title}" (${err instanceof Error ? err.message : String(err)})`);
+            }
+          }
           if (target.kind === 'orch') {
             // the entry leaves NEEDS YOU at once
             const {code, out} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);

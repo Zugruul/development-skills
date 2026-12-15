@@ -73,6 +73,7 @@ const NOT_MAPPED: Record<string, string> = {
   LaneCosts: 'parse-view.ts toCosts converts the costs cache (schema costs)',
   OrchestratorNeed: 'from the session files, not from a view file',
   UserNote: 'from the session files, not from a view file',
+  AlertRef: 'the panel names its own alerts (live-source.ts), from no view file',
   ViewSnapshot: 'the panel read of every view file and session file together',
 };
 
