@@ -109,7 +109,7 @@ test('the Reason of a stuck lane: what happened and who must act, in plain words
   assert.deepEqual(cardText(INITIAL, snap).slice(0, 4).map((l) => l.trimEnd()).slice(1), [
     '▌ Reason: The review-post step passed, but its result is not recorded yet. The orchestrator must',
     '▌ check it. You do not need to do anything.',
-    '▌ [start] [focus] [show]']);
+    '▌ [start] [focus] [show] [dismiss]']);
 });
 
 test('the Reason of a live ask that is only a report path: no path and no agent name', () => {

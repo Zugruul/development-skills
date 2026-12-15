@@ -9,7 +9,7 @@ import {laneSignature} from '../model/derive.js';
 import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import type {Intent} from './intent.js';
-import {ARM_MS, effectTarget, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {ARM_MS, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/row-model.js';
 import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
@@ -116,6 +116,8 @@ export function createStore(
     reconcile(snap) {
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
+      const handed = openHanded(state.handed, snap.lanes, Date.now());
+      if (handed !== state.handed) set({...state, handed});
       // the panel's own standup marker, until the view agrees
       const shared = reconcileStandupShared(state.standupShared, snap);
       if (shared !== state.standupShared) set({...state, standupShared: shared});

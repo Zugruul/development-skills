@@ -36,14 +36,21 @@ billing_not_started() { # owner/repo, check run id
     [ "$v" = true ]
 }
 
-ci_verdict() { # pr-json session repo-root lane
-    local pj="$1" slug checks id verdict_of name ignore=0 why=ignore-ci
-    CI_FAILED="" CI_RUNNING=1 CI_SKIPPED="" CI_BILLED=""
-    case "$(setting_state ignore-ci "$2" "$3" "$4" 2>/dev/null)" in
-        "on"*) ignore=1 ;;
+# ci_ignored SESSION REPO-ROOT LANE: why a check that did not pass does not count for the lane, "ignore-ci" or
+# "gate-policy"; nothing when it counts. The view carries it as ci_ignored (src/view.sh).
+ci_ignored() {
+    case "$(setting_state ignore-ci "$1" "$2" "$3" 2>/dev/null)" in
+        "on"*) echo ignore-ci ;;
         # no explicit ignore-ci value: a set gate-policy whose remote part does not wait for CI
-        off) ! gp_ci_ignored "$2" "$3" "$4" || { ignore=1 why=gate-policy; } ;;
+        off) ! gp_ci_ignored "$1" "$2" "$3" || echo gate-policy ;;
     esac
+}
+
+ci_verdict() { # pr-json session repo-root lane
+    local pj="$1" slug checks id verdict_of name ignore=0 why
+    CI_FAILED="" CI_RUNNING=1 CI_SKIPPED="" CI_BILLED=""
+    why="$(ci_ignored "$2" "$3" "$4")"
+    [ -z "$why" ] || ignore=1
     # one line per check that did not pass: its check run's id when it is a failed job whose
     # annotations may say it never started (an Actions job's id is its check run's id), else "-";
     # "bad" when it failed, "run" while it has no verdict yet; its name

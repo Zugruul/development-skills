@@ -51,6 +51,8 @@ A front end also reads files that are not in this contract: the session files (`
 | `ingest_from` | an ingest lane fed the lane |
 | `review` | the lane is open and a review summary exists (it can also be null) |
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
+| `ci_ignored` | the engine built the entry with this field (an older view has none: every check counts) |
+| `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event stayed unhandled after two reminders (then always `true`) |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue`, `gh` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
 
@@ -63,6 +65,8 @@ Rules of a lane entry:
 - A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
 - While a lane has one, it is under NEEDS YOU. A front end shows one item per card, with `[open]` (the `url`) and `[x]` (`ui-asks.sh dismiss`).
 - An item clears when the pick is sent back, when the card goes back to a draft, when the lane closes, or after `[x]`. A new round of the card shows again.
+- `ci_ignored` is true while a failed or running GitHub check does not block the lane's merge (`src/ci.sh` `ci_ignored`: ignore-ci is on, or the gate policy does not wait for CI). `next_step` then passes over the step `ci`. A front end shows no failure for these checks, and says that they are ignored.
+- `dismissed_cards` lists what the dismissed cards of the lane are about (`ui-asks.sh dismiss-card --repo --lane --card <id>`). The front end makes the id: the kind, and the failed step with its run, or the pull request with its head and its failed checks (`panel/src/model/lane-next.ts` `cardId`). It holds no time that passes. The front end hides the card while its id is in the list. The engine only keeps the id: the section, the merge and the events of the lane do not change.
 - `closed` is the close time. It is an empty text while the lane is open.
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.

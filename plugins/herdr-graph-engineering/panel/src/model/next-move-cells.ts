@@ -5,6 +5,7 @@
 // Cell module (panel/module-kinds.txt).
 
 import {fit, wrap} from './derive.js';
+import {WAITING_MARK} from './row-model.js';
 import {ageText, CARD_CONFIRM, moreButton, moveColour, type CardButton, type CardColour, type Move} from './next-move.js';
 import {reasonOf, type ReasonLink} from './reason.js';
 import type {Intent} from '../state/intent.js';
@@ -126,10 +127,11 @@ export const CARD_COLOR: Readonly<Record<CardColour, ColorName>> = {
   needs: SECTION_COLOR.needs, failed: STATUS_COLOR.failed, landable: SECTION_COLOR.landable, merged: SECTION_COLOR.merged, done: SECTION_COLOR.done,
 };
 
-/** A button's tone: [confirm?] filled red; [start] and [send] filled green; an option, [dismiss] and the bold first button the move colour; the rest grey. */
+/** A button's tone: [confirm?] filled red; [start], [send], [fix], [approve merge] and [mark ready] filled green; [waiting] grey; an option, [dismiss] and the bold first button the move colour; the rest grey. */
 function buttonTone(b: CardButton, text: string): CardTone {
   if (text === CARD_CONFIRM) return 'confirm';
-  if (b.act === 'start') return 'start';
+  if (text === WAITING_MARK) return 'grey';
+  if (b.act === 'start' || b.act === 'fix' || b.act === 'approve') return 'start';
   if (b.option !== undefined || b.act === 'dismiss' || b.bold) return 'move';
   return 'grey';
 }

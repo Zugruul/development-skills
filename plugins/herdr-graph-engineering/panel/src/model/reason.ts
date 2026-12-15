@@ -5,8 +5,8 @@
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
 import {cleanText} from './clean.js';
-import {failingTag} from './derive.js';
-import {prFailing, type Move} from './next-move.js';
+import {failedNext, landableNext} from './lane-next.js';
+import type {Move} from './next-move.js';
 import {reportFiles} from './targets.js';
 import type {Lane} from './types.js';
 import {platform} from '../platform/index.js';
@@ -142,30 +142,12 @@ function laneReasonOf(lane: Lane): Reason {
   return {text: 'This lane needs you, but no cause is recorded. Open the lane to see its state.', refs: [], label: 'open report'};
 }
 
-function failedReason(lane: Lane): Reason {
-  const nodes = lane.nodes.filter((n) => n.status === 'failed').map((n) => n.node);
-  if (failingTag(lane, 999)) {
-    const says = nodes.length === 1 ? `The ${nodes[0]} step failed.` : `${nodes.length} steps failed: ${nodes.join(', ')}.`;
-    return {text: `${says} It waits for a retry or your answer.`, refs: nodes.flatMap((n) => reportsOf(lane, n)), label: 'open report'};
-  }
-  const pr = lane.prs.find(prFailing);
-  return {text: `${pr ? `Pull request #${pr.number} has failed checks.` : 'The lane failed.'} It waits for a fix or a new run.`, refs: [], label: 'open report'};
-}
-
-/** What a landable lane waits for, from the engine's next step (src/state.sh next_step_of). */
-function landableText(lane: Lane): string {
-  const step = lane.next_step;
-  const waits = step?.waits_for || lane.waiting_merge || '';
-  const done = 'The work is finished.';
-  if (waits === 'you: auto-merge is off') return `${done} Auto-merge is off. You must approve the merge.`;
-  if (waits === 'you: mark it ready') return `${done} Its pull request is a draft. You must mark it ready.`;
-  if (waits === 'the engine marks it ready') return `${done} Its pull request is a draft. The engine marks it ready.`;
-  if (waits === 'changes requested') return `${done} A reviewer asked for changes on the pull request.`;
-  if (step?.station === 'ci') return `${done} The CI checks did not all pass: ${ended(ownWords(waits))}`;
-  if (step?.station === 'queue') return `${done} It waits in the merge queue, at ${ended(waits)}`;
-  if (step?.station === 'done') return `${done} The lane ends at its pull request or report.`;
-  return waits ? `${done} It waits for this: ${ended(sentences(ownWords(waits), 1)[0] ?? '')}` : `${done} It is ready to merge.`;
-}
+/** A stop of the engine (src/afk.sh finish_owner) in plain words; another one is not shown. */
+const STOPS: Readonly<Record<string, string>> = {
+  'agent entries not confirmed': 'The engine stopped, because it cannot confirm that every agent ended.',
+  'findings not forwarded': 'The engine stopped, because the review findings are not sent on yet.',
+  'close stopped': 'The engine stopped, because the last close did not finish.',
+};
 
 /** A merged or done lane: what is left, and why the engine does not finish it (src/afk.sh finish_owner). */
 function finishedReason(lane: Lane): string {
@@ -176,7 +158,7 @@ function finishedReason(lane: Lane): string {
   const why = lane.finish?.by === 'user' ? lane.finish.why : '';
   const stop = /, but (.*)$/.exec(why)?.[1] ?? '';
   const late = /^waits since (\S+):/.exec(stop)?.[1];
-  const because = late ? `The engine did not finish it in ${late}.` : stop ? `The engine stopped: ${ended(stop)}`
+  const because = late ? `The engine did not finish it in ${late}.` : stop ? STOPS[stop] ?? 'The engine stopped.'
     : why === 'paused' ? 'The lane is paused.' : /^auto-(done|close) off$/.test(why) ? `${why.replace('auto', 'Auto').replace(' off', ' is off')}.` : '';
   return [says, because, merged ? 'You can move it to DONE.' : 'You can move it to CLOSED.'].filter(Boolean).join(' ');
 }
@@ -206,8 +188,8 @@ export function reasonOf(m: Move): Reason {
     if (!text || /^[0-9a-f]{7,40}$/.test(text)) return {text: `${step} has a question for you, but its text is not recorded. Open the agent to read it.`, refs: reportsOf(lane, r.node), label: 'open report'};
     return {text: ownWords(text), refs: refsOf(lane.root, text), label: 'open file'};
   }
-  if (m.kind === 'failed') return failedReason(lane);
-  if (m.kind === 'landable') return {text: landableText(lane), refs: [], label: 'open report'};
+  if (m.kind === 'failed') return {text: failedNext(lane).text, refs: lane.nodes.filter((n) => n.status === 'failed').flatMap((n) => reportsOf(lane, n.node)), label: 'open report'};
+  if (m.kind === 'landable') return {text: landableNext(lane).text, refs: [], label: 'open report'};
   if (m.kind === 'merged' || m.kind === 'done') return {text: finishedReason(lane), refs: [], label: 'open report'};
   return laneReasonOf(lane);
 }

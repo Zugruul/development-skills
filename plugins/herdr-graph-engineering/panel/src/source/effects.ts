@@ -62,6 +62,7 @@ function mockLine(effect: Effect): string {
         if (effect.target.kind === 'none') return 'nothing to dismiss here';
         if (effect.target.kind === 'live') return `mock: ui-asks.sh dismiss-live --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
         if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
+        if (effect.target.kind === 'card') return `mock: ui-asks.sh dismiss-card --lane ${effect.lane?.lane ?? ''} --card "${effect.target.id}"`;
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
@@ -380,6 +381,13 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             if (!lane) return bad('that lane is gone');
             const {code, out} = await script('ui-asks.sh', ['dismiss', '--repo', lane.root, '--lane', lane.lane, '--id', target.id, '--created', String(target.created)]);
             return code === 0 ? ok(`dismissed "${effect.title}": the hub keeps the card`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
+          if (target.kind === 'card') {
+            // hides the lane's card while it is about the same thing (the engine's own record): nothing changes in the lane
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss-card', '--repo', lane.root, '--lane', lane.lane, '--card', target.id]);
+            return code === 0 ? ok(`dismissed the card of ${lane.lane}: the lane goes on as before`) : bad(`could not dismiss the card of ${lane.lane} (exit ${code})${tail(out)}`);
           }
           // awaited: the row shows [x …] until lane.sh (and its tick) exits; only exit 0 withdraws
           const lane = effect.lane;

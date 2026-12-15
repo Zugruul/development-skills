@@ -46,10 +46,10 @@ const KINDS: readonly (readonly [string, ViewSnapshot, string])[] = [
   ['need', snapOf([], [need()]), 'Reload the plugins. You can start it or dismiss it.'],
   ['need-group', snapOf([], [need({group: true, prompts: ['a', 'b']})]), 'Reload the plugins. 2 items wait for you.'],
   ['needs-lane', snapOf([mk('a', 'needs', {nodes: [node('impl', 'blocked')]})]), 'The impl step is blocked. It waits for you.'],
-  ['failed', snapOf([mk('a', 'working', {nodes: [node('tests', 'failed')]})]), 'The tests step failed. It waits for a retry or your answer.'],
-  ['failed', snapOf([mk('a', 'working', {prs: [pr({checks: 'fail'})]})]), 'Pull request #820 has failed checks. It waits for a fix or a new run.'],
+  ['failed', snapOf([mk('a', 'working', {nodes: [node('tests', 'failed')]})]), 'The tests step failed. Press fix to hand it to the orchestrator.'],
+  ['failed', snapOf([mk('a', 'working', {prs: [pr({checks: 'fail'})]})]), 'Pull request #820 has failed checks. Press fix to hand it to the orchestrator.'],
   ['landable', snapOf([mk('a', 'landable', {next_step: {station: 'merge', kind: 'post', waits_for: 'you: auto-merge is off'}})]), 'The work is finished. Auto-merge is off. You must approve the merge.'],
-  ['landable', snapOf([mk('a', 'landable', {next_step: null, waiting_merge: ''})]), 'The work is finished. It is ready to merge.'],
+  ['landable', snapOf([mk('a', 'landable', {next_step: null, waiting_merge: ''})]), 'The work is finished, but the next step is not recorded. Press fix to hand it to the orchestrator.'],
   ['merged', snapOf([mk('a', 'merged', {finish: {by: 'user', why: 'auto-done off'}})]), 'The pull request is merged, but the lane is not marked done. Auto-done is off. You can move it to DONE.'],
   ['done', snapOf([mk('a', 'done', {finish: {by: 'user', why: 'auto-close on (session), but waits since 3h: the engine did not finish it'}})]), 'The work is done, but the lane is not closed. The engine did not finish it in 3h. You can move it to CLOSED.'],
 ];

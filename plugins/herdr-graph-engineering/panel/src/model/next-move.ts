@@ -3,25 +3,18 @@
 // Data module (panel/module-kinds.txt): it imports only data modules.
 
 import {failingTag, laneKey, prTone, SECTION_ORDER, shortTitle, type PrTone} from './derive.js';
-import {checkVerdict} from './stats.js';
+import {cardDismissed, cardId, failingPrs, laneFailed, laneNext, prFailing, WANTED_LABEL} from './lane-next.js';
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
 import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
-import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, type Dismiss, type Row} from './row-model.js';
-import {markedLabel, sendTarget, startTarget} from './targets.js';
+import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, WAITING_MARK, type Dismiss, type Row} from './row-model.js';
+import {handTarget, markedLabel, sendTarget, startTarget} from './targets.js';
 import {waitingText} from './flow.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
-import type {Check, Lane, OrchestratorNeed, PullRequest, ViewSnapshot} from './types.js';
+import type {Lane, OrchestratorNeed, ViewSnapshot} from './types.js';
 
 /** The kinds of the next-by-kind keys: n waiting, b blocked, e failed, d done. */
 export type NextKind = 'needs' | 'blocked' | 'failed' | 'done';
-
-/** An open PR with a failed check (a check run, a status context, or the roll-up 'fail'). A merged or closed PR never counts. */
-export function prFailing(p: PullRequest): boolean {
-  if (p.state !== 'OPEN') return false;
-  if (p.checks === 'fail') return true;
-  return Array.isArray(p.checks) && (p.checks as readonly Check[]).some((c) => checkVerdict(c) === 'failed');
-}
 
 /** A lane that waits on the user (NEEDS YOU). */
 export function isWaiting(l: Lane): boolean {
@@ -35,10 +28,10 @@ export function isBlocked(l: Lane): boolean {
   return l.nodes.some((n) => n.status === 'blocked');
 }
 
-/** A lane, not CLOSED and not in NEEDS YOU, with a failed node or an open PR with a failed check. */
+/** A lane, not CLOSED and not in NEEDS YOU, with a failed node or an open PR with a failed check that blocks it (not an ignored one). */
 export function isFailed(l: Lane): boolean {
   if (l.section === 'closed' || l.section === 'needs') return false;
-  return failingTag(l, 999) !== '' || l.prs.some(prFailing);
+  return laneFailed(l);
 }
 
 /** A landable, merged or done lane. */
@@ -64,7 +57,7 @@ export function kindReason(l: Lane, kind: NextKind): string {
     case 'failed': {
       const tag = failingTag(l, 40);
       if (tag) return tag;
-      const p = l.prs.find(prFailing);
+      const p = failingPrs(l)[0];
       return p ? `#${p.number} checks failing` : 'failing';
     }
     case 'done': return l.section;
@@ -169,23 +162,25 @@ let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = nu
 /**
  * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
  * open request of each NEEDS YOU lane, lanes in list order; tier 2 failed lanes; tier 3 landable; tier 4
- * merged and done, but those the engine finishes by itself (view.json finish). Built from the snapshot, never from the drawn rows. The same snapshot and filter give
+ * merged and done, but those the engine finishes by itself (view.json finish). A lane card the user dismissed
+ * is left out while it is about the same thing (model/lane-next.ts cardId). Built from the snapshot, never from the drawn rows. The same snapshot and filter give
  * the same array.
  */
 export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   if (memo && memo.snap === snap && memo.filter === filter) return memo.out;
   const lanes = SECTION_ORDER.flatMap((s) => snap.lanes.filter((l) => l.section === s && laneMatches(l, filter)));
   const out: Move[] = [];
+  const card = (...args: Parameters<typeof laneMove>): void => { if (!cardDismissed(args[0])) out.push(laneMove(...args)); };
   if (!filter) for (const n of snap.needs) out.push(needMove(n));
   for (const l of lanes) {
     if (l.section !== 'needs') continue;
     const reqs = openRequests(l);
     if (reqs.length) for (const r of reqs) out.push(requestMove(l, r));
-    else out.push(laneMove(l, 'needs-lane', 1));
+    else card(l, 'needs-lane', 1);
   }
-  for (const l of lanes) if (isFailed(l)) out.push(laneMove(l, 'failed', 2));
-  for (const l of lanes) if (l.section === 'landable' && !isFailed(l)) out.push(laneMove(l, 'landable', 3));
-  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) out.push(laneMove(l, l.section, 4));
+  for (const l of lanes) if (isFailed(l)) card(l, 'failed', 2);
+  for (const l of lanes) if (l.section === 'landable' && !isFailed(l)) card(l, 'landable', 3);
+  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) card(l, l.section, 4);
   memo = {snap, filter, out};
   return out;
 }
@@ -273,7 +268,7 @@ function closesWithX(m: Move): boolean {
 /**
  * Whether a key pressed on the cursor row does the same act as the card's button on the card's move
  * (the handlers of update.ts): a answers the move's request on its title row, or on any row of its lane
- * when the lane has one open request; s on its title row; f on any row of its lane; o on any row of its
+ * when the lane has one open request; s on its title row, or on any row of a lane whose card hands it over; f on any row of its lane; o on any row of its
  * lane when o opens the same PR as that PR button (prUrl; without it, the bold one); x on a row of a done
  * lane's own, never a title or a note row (there x dismisses or deletes). Only then does the button show its key letter.
  */
@@ -287,7 +282,7 @@ export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x', row: Row | undef
     case 'a':
       if (m.ref.kind !== 'request') return false;
       return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
-    case 's': return onTitle;
+    case 's': return onTitle || (ofLane && handOver(m) !== null && m.lane?.section !== 'ingestion'); // there s starts the next item
     case 'f': return ofLane;
     case 'x': return ofLane && row.kind !== 'title' && row.kind !== 'note' && closesWithX(m);
     case 'o': {
@@ -296,6 +291,19 @@ export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x', row: Row | undef
       return url !== undefined && url === (prUrl ?? movePrUrl(m.lane));
     }
   }
+}
+
+/** What the card of a failed or landable lane hands to the orchestrator, or null: its button, the lane's key in the pending marks. */
+export function handOver(m: Move): {readonly act: 'fix' | 'approve'; readonly label: string; readonly target: string} | null {
+  const next = m.lane && (m.kind === 'failed' || m.kind === 'landable') ? laneNext(m.lane) : null;
+  if (!m.lane || !next?.wanted) return null;
+  return {act: next.wanted === 'fix' ? 'fix' : 'approve', label: WANTED_LABEL[next.wanted], target: handTarget(m.lane)};
+}
+
+/** The dismiss of a lane card, or null for another move. */
+export function cardDismiss(m: Move): Dismiss | null {
+  const id = m.ref.kind === 'lane' && m.lane ? cardId(m.lane) : null;
+  return m.lane && id !== null ? {kind: 'card', key: laneKey(m.lane), id} : null;
 }
 
 /** The colours a card takes: those of its move's section (ui/theme.ts sectionColor), failed in the failed red. */
@@ -310,7 +318,7 @@ export function moveColour(m: Move): CardColour {
 }
 
 /** What a card button does (state/update.ts resolves it against the move, never against the cursor row). */
-export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step' | 'toDone' | 'toClosed';
+export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'fix' | 'approve' | 'focus' | 'dismiss' | 'openPr' | 'show' | 'step' | 'toDone' | 'toClosed';
 
 export interface CardButton {
   /** As drawn: "[a answer]", "[answer]", "[Approve]", "[dismiss]", with its marks. A narrow card drops it whole, never shortens it. */
@@ -340,17 +348,20 @@ export interface ButtonInputs {
   readonly pending: Marks;
   readonly outcomes: Outcomes;
   readonly real: ReadonlyMap<string, string>;
-  /** The armed button of this move (state.cardArmed.act): [dismiss], [move to DONE] or [move to CLOSED] shows [confirm?]. */
+  /** The hand-overs sent and still open (state.handed): the button shows [waiting]. */
+  readonly handed?: Marks;
+  /** The armed button of this move (state.cardArmed.act): [dismiss], [approve merge], [mark ready], [move to DONE] or [move to CLOSED] shows [confirm?]. */
   readonly armed?: CardAct | undefined;
 }
 
-/** An armed card button ([dismiss], [move to DONE], [move to CLOSED]). */
+/** An armed card button ([dismiss], [approve merge], [mark ready], [move to DONE], [move to CLOSED]). */
 export const CARD_CONFIRM = '[confirm?]';
 
 /** The card's buttons of a move, first (bold) first, in the order of the plan's table 1.3. */
 export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const lk = moveLaneKey(m);
   const title = moveTitleRow(m);
+  const hides = title?.dismiss ?? cardDismiss(m);
   const mark = (label: string, keys: readonly string[]): string => markedLabel(label, keys, inp.pending, inp.outcomes);
   const keyed = (letter: 'a' | 's' | 'f' | 'o' | 'x', word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
     const on = keyActsOnMove(letter, inp.row, m, prUrl);
@@ -373,11 +384,15 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     });
     return prs.length > CARD_PRS ? [...out, moreButton(prs.length - CARD_PRS)] : out;
   };
-  const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('dismiss', 'dismiss', title ? [dismissKey(title.dismiss)] : []));
+  const dismiss = (): CardButton => (inp.armed === 'dismiss' ? {text: CARD_CONFIRM, act: 'dismiss', bold: false} : plain('dismiss', 'dismiss', hides ? [dismissKey(hides)] : []));
   const show = plain('show', 'show');
   // [move to DONE] (no key: no list key marks a merged lane done) and [move to CLOSED] (x, where x closes): bold; armed [confirm?]
   const toDone = (): CardButton => (inp.armed === 'toDone' ? {text: CARD_CONFIRM, act: 'toDone', bold: true} : plain('move to DONE', 'toDone', lk ? [`done:${lk}`] : [], true));
   const toClosed = (): CardButton => (inp.armed === 'toClosed' ? {text: CARD_CONFIRM, act: 'toClosed', bold: true} : keyed('x', 'move to CLOSED', 'toClosed', lk ? [`close:${lk}`] : [], true));
+  // [fix] (a hand-over to the orchestrator), [approve merge] or [mark ready] (the same, after a second press); none when the lane moves on by itself
+  const over = handOver(m);
+  const hand = (): CardButton[] => (!over ? [] : inp.handed?.has(over.target) ? [{text: WAITING_MARK, act: over.act, bold: true}]
+    : inp.armed === over.act ? [{text: CARD_CONFIRM, act: over.act, bold: true}] : [keyed('s', over.label, over.act, [over.target], true)]);
   switch (m.kind) {
     case 'approval': {
       const id = m.ref.kind === 'request' && m.ref.ref.kind === 'question' ? m.ref.ref.id : -1;
@@ -392,17 +407,17 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), dismiss()];
     case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), dismiss()];
-    case 'needs-lane': return [start(true), focus(), show];
-    case 'failed': return [focus(true), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show];
-    case 'landable': return [...openPr(true), show];
-    case 'merged': return [...openPr(), toDone(), show];
-    case 'done': return [...openPr(), toClosed(), show];
+    case 'needs-lane': return [start(true), focus(), show, dismiss()];
+    case 'failed': return [...hand(), focus(!over), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show, dismiss()];
+    case 'landable': return [...hand(), ...openPr(!over), show, dismiss()];
+    case 'merged': return [toDone(), ...openPr(), show, dismiss()];
+    case 'done': return [toClosed(), ...openPr(), show, dismiss()];
   }
 }
 
 /** The pending/outcome key of a dismiss (state/update.ts dismissTarget, the same key). */
 function dismissKey(d: Dismiss): string {
-  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : `none:${d.key}`;
+  return d.kind === 'orch' ? `need:${d.session}:${d.id}` : d.kind === 'question' ? `question:${d.key}:${d.id}` : d.kind === 'ui' ? `ui:${d.key}:${d.id}:${d.created}` : d.kind === 'live' ? `live:${d.key}:${d.node}:${d.agent}:${d.gen}` : d.kind === 'card' ? `card:${d.key}:${d.id}` : `none:${d.key}`;
 }
 
 /** "5m", "2h", "3d" since an ISO time, from the snapshot's now; '' without one. */

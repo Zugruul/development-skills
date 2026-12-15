@@ -126,9 +126,9 @@ test('buttons by kind: the table of the plan', () => {
   assert.deepEqual(texts(ms[0] as Move), ['[send]', '[dismiss]']);
   assert.deepEqual(texts(ms[1] as Move), ['[Approve]', '[Request changes]', '[answer]', '[start]', '[dismiss]'], 'no [open HTML] without a listed report file');
   assert.deepEqual(texts(ms[2] as Move), ['[answer]', '[start]', '[focus]', '[dismiss]']);
-  assert.deepEqual(texts(ms[4] as Move), ['[focus]', '[open PR #901]', '[show]']);
-  assert.deepEqual(texts(ms[5] as Move), ['[open PR #902]', '[show]']);
-  assert.deepEqual(texts(ms[6] as Move), ['[open PR #903]', '[move to DONE]', '[show]'], 'a merged lane: [move to DONE], no key');
+  assert.deepEqual(texts(ms[4] as Move), ['[fix]', '[focus]', '[open PR #901]', '[show]', '[dismiss]']);
+  assert.deepEqual(texts(ms[5] as Move), ['[fix]', '[open PR #902]', '[show]', '[dismiss]']);
+  assert.deepEqual(texts(ms[6] as Move), ['[move to DONE]', '[open PR #903]', '[show]', '[dismiss]'], 'a merged lane: [move to DONE], no key');
   assert.deepEqual(texts(ms[2] as Move, rowOf(onLane('checkout-retry'))), ['[answer]', '[start]', '[f focus]', '[dismiss]'], 'key letters only where the key does the same');
   const live = moves({...SNAP, needs: [], lanes: [mk('ask', 'needs', {asks: [{node: 'impl', agent: 'claude-a-impl', text: 'Which port?'}] as never})]}, '');
   assert.deepEqual(texts(live[0] as Move), ['[focus]', '[answer]', '[start]', '[dismiss]'], 'a live ask too');
@@ -139,9 +139,9 @@ test('buttons by kind: the table of the plan', () => {
 });
 
 const NO_MARKS = {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()};
-/** A landable lane with these PRs, its snapshot and its move. */
+/** A landable lane with these PRs that waits for CI (no button but the PRs is bold), its snapshot and its move. */
 function prLane(prs: PullRequest[]) {
-  const lane = mk('multi', 'landable', {prs});
+  const lane = mk('multi', 'landable', {prs, next_step: {station: 'ci', kind: 'post', waits_for: '2 running'}});
   const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [lane]};
   const m = moves(snap, '')[0] as Move;
   return {lane, snap, m, buttons: moveButtons(m, NO_MARKS)};
@@ -150,17 +150,17 @@ const line3Of = (x: ReturnType<typeof prLane>, width = COLS) => cardLines({moves
 const lineText = (l: readonly {readonly text: string}[]): string => l.map((s) => s.text).join('');
 
 test('PR buttons: one PR [open PR #n]; three: the first full, the rest only the number; five: [+2 more] opens the lane view', () => {
-  assert.deepEqual(prLane([pr(943)]).buttons.map((b) => b.text), ['[open PR #943]', '[show]']);
+  assert.deepEqual(prLane([pr(943)]).buttons.map((b) => b.text), ['[open PR #943]', '[show]', '[dismiss]']);
   const three = prLane([pr(943), pr(944), pr(945)]);
-  assert.deepEqual(three.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[show]']);
+  assert.deepEqual(three.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[show]', '[dismiss]']);
   const five = prLane([pr(943), pr(944), pr(945), pr(946), pr(947)]);
-  assert.deepEqual(five.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]']);
+  assert.deepEqual(five.buttons.map((b) => b.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]', '[dismiss]']);
   const more = five.buttons.find((b) => b.more !== undefined) as CardButton;
   const s: PanelState = {...INITIAL, cursorId: `L${laneKey(five.lane)}`};
   const [shown] = update(s, {type: 'card', move: five.m.ref, act: more.act}, ctxFor(s, five.snap));
   assert.equal(shown.mode, 'detail', '[+2 more] opens the lane view');
   const merged = prLane([pr(943, {state: 'MERGED'}), pr(944)]);
-  assert.deepEqual(merged.buttons.map((b) => b.text), ['[open PR #944]', '[#943]', '[show]'], 'the first is the PR the key opened before: the first open one');
+  assert.deepEqual(merged.buttons.map((b) => b.text), ['[open PR #944]', '[#943]', '[show]', '[dismiss]'], 'the first is the PR the key opened before: the first open one');
 });
 
 test('PR buttons: each number in the colour of its PR state; the brackets and "open PR" keep the button colour', () => {
@@ -170,7 +170,7 @@ test('PR buttons: each number in the colour of its PR state; the brackets and "o
   const rest = line.filter((s) => s.intent && s.tone !== 'move' && !s.text.startsWith('#'));
   assert.deepEqual(rest.map((s) => s.text), ['[', ']', '[', ']', '[show]']);
   assert.ok(rest.every((s) => s.tone === 'grey'), 'the brackets of the other buttons keep the grey button colour');
-  const first = line.filter((s) => s.intent && s.tone === 'move' && !s.text.startsWith('#'));
+  const first = line.filter((s) => s.intent && s.tone === 'move' && s.text !== '[dismiss]' && !s.text.startsWith('#'));
   assert.deepEqual(first.map((s) => s.text), ['[open PR ', ']'], 'the bold first button: the move colour (landable green)');
   assert.ok(first.every((s) => s.color === 'green' && s.bold));
   assert.deepEqual(line3Of(prLane([pr(950, {state: 'CLOSED'})])).filter((s) => s.text.startsWith('#')).map((s) => s.color), ['red']);
@@ -194,7 +194,7 @@ test('PR buttons: a click on the second button opens the second PR; the key stil
 
 test('PR buttons on a narrow card: [show] drops, then the PRs after the first go into [+N more]', () => {
   const x = prLane([pr(943), pr(944), pr(945), pr(946), pr(947)]);
-  assert.deepEqual(fitButtons(x.buttons, 200).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]']);
+  assert.deepEqual(fitButtons(x.buttons, 200).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]', '[show]', '[dismiss]']);
   assert.deepEqual(fitButtons(x.buttons, 40).map((y) => y.text), ['[open PR #943]', '[#944]', '[#945]', '[+2 more]']);
   assert.deepEqual(fitButtons(x.buttons, 33).map((y) => y.text), ['[open PR #943]', '[#944]', '[+3 more]']);
   assert.deepEqual(fitButtons(x.buttons, 26).map((y) => y.text), ['[open PR #943]', '[+4 more]']);
@@ -405,11 +405,13 @@ test('colours: the card takes the colours of the move\'s section, never blue', (
   assert.deepEqual([segOf(appr[2], '[Approve]').tone, segOf(appr[2], '[Approve]').color, segOf(appr[2], '[Approve]').bold], ['move', 'red', true]);
   assert.equal(segOf(appr[2], '[s start]').tone, 'start');
   assert.equal(segOf(appr[2], '[a answer]').tone, 'grey');
-  // tier 2 failed: red; line 2 in the plain text colour; the bold first button in the move colour, the others grey
+  // tier 2 failed: red; line 2 in the plain text colour; [fix] filled green, [dismiss] in the move colour, the others grey
   const failed = ctxFor(onLane('cache-bundle')).card.lines;
   assert.deepEqual([segOf(failed[0], '▌').color, segOf(failed[0], 'NEXT').color], ['red', 'red']);
   assert.deepEqual([segOf(failed[1], "The tests").tone, segOf(failed[1], "The tests").color], ['text', 'fg']);
-  assert.deepEqual([segOf(failed[2], '[f focus]').tone, segOf(failed[2], '[f focus]').color], ['move', 'red']);
+  assert.equal(segOf(failed[2], '[s fix]').tone, 'start');
+  assert.equal(segOf(failed[2], '[f focus]').tone, 'grey');
+  assert.deepEqual([segOf(failed[2], '[dismiss]').tone, segOf(failed[2], '[dismiss]').color], ['move', 'red']);
   assert.equal(segOf(failed[2], '[show]').tone, 'grey');
   // tier 3 landable: green; tier 4 merged: purple; done: green
   assert.equal(segOf(ctxFor(onLane('i18n-dates')).card.lines[0], '▌').color, 'green');
@@ -473,11 +475,11 @@ const finAct = (st: PanelState, intent: Intent) => update(st, intent, finCtx(st)
 test('[move to DONE] on a merged lane, [move to CLOSED] on a done lane; x is its key only where x closes', () => {
   assert.deepEqual([finMove('shipped').kind, finMove('finished').kind], ['merged', 'done']);
   const texts = (m: Move, row?: Row): string[] => moveButtons(m, {row, pending: new Map(), outcomes: new Map(), real: new Map()}).map((b) => b.text);
-  assert.deepEqual(texts(finMove('shipped')), ['[open PR #905]', '[move to DONE]', '[show]']);
+  assert.deepEqual(texts(finMove('shipped')), ['[move to DONE]', '[open PR #905]', '[show]', '[dismiss]']);
   const headRow = (name: string): Row => finCtx(finState(name)).rows.find((r) => r.id === finState(name).cursorId) as Row;
-  assert.deepEqual(texts(finMove('finished'), headRow('finished')), ['[o open PR #904]', '[x move to CLOSED]', '[show]'], 'the cursor on the done lane: x moves it to CLOSED');
+  assert.deepEqual(texts(finMove('finished'), headRow('finished')), ['[x move to CLOSED]', '[o open PR #904]', '[show]', '[dismiss]'], 'the cursor on the done lane: x moves it to CLOSED');
   const title = finCtx(INITIAL).rows.find((r) => r.kind === 'title' && r.key === key('checkout-retry')) as Row;
-  assert.deepEqual(texts(finMove('finished'), title), ['[open PR #904]', '[move to CLOSED]', '[show]'], 'on another lane\'s title row x dismisses that title');
+  assert.deepEqual(texts(finMove('finished'), title), ['[move to CLOSED]', '[open PR #904]', '[show]', '[dismiss]'], 'on another lane\'s title row x dismisses that title');
   assert.equal(keyActsOnMove('x', headRow('finished'), finMove('finished')), true);
   assert.equal(keyActsOnMove('x', headRow('shipped'), finMove('shipped')), false, 'x never moves a merged lane');
   assert.equal(keyActsOnMove('x', title, finMove('finished')), false);
@@ -495,7 +497,7 @@ test('[move to DONE]: the first press arms only that button, the second asks the
   assert.equal(e1, null);
   assert.deepEqual([armed.cardArmed?.act, armed.message], ['toDone', 'a second click on [confirm?] moves shipped to DONE; Esc cancels']);
   const line3 = (finCtx(armed).card.lines[2] ?? []).map((x) => x.text).join('');
-  assert.match(line3, /\[o open PR #905\] \[confirm\?\] \[show\]/, 'only the move button reads [confirm?]');
+  assert.match(line3, /\[confirm\?\] \[o open PR #905\] \[show\] \[dismiss\]/, 'only the move button reads [confirm?]');
   const [, e2] = press(armed);
   assert.equal(e2?.type === 'doneLane' ? e2.lane.lane : '', 'shipped');
   const [esc] = finAct(armed, {type: 'back'});
@@ -528,7 +530,7 @@ test('[move to CLOSED]: arm, then closeLane; the [x] arm of another move never a
   const mon = mk('watch', 'done', {pattern_name: 'monitor', monitor: {targets: 'ci', last_check: null, findings_open: 0, stopped: true, until: {text: 'merged-or-closed', ends_at: null, left_s: null}}} as Partial<Lane>);
   const monSnap: ViewSnapshot = {...SNAP, needs: [], lanes: [mon]};
   const mm = moves(monSnap, '')[0] as Move;
-  assert.deepEqual(moveButtons(mm, NO_MARKS).map((b) => b.text), ['[move to CLOSED]', '[show]']);
+  assert.deepEqual(moveButtons(mm, NO_MARKS).map((b) => b.text), ['[move to CLOSED]', '[show]', '[dismiss]']);
 });
 
 test('hit: a click on [confirm?] of [move to CLOSED] sends; a click elsewhere disarms', () => {
