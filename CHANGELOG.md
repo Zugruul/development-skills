@@ -65,8 +65,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-15
+### v0.131.12 — 2026-12-15
 
+- fix(herdr-graph-engineering): a merged lane leaves re-opened work once a follow-up round brings nothing new (#968) (`a366a85f`)
 - fix(herdr-graph-engineering): the view contract test knows UiAsk, and a section's result counts its skips (#966) (`5964bfd6`)
 
 ### v0.131.11 — 2026-12-15
