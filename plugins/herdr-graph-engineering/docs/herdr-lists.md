@@ -55,11 +55,11 @@ To have only one of the two lists, add only its table.
 
 ## Go back to the plain lists
 
-Remove the text, or put your own rows back. Then run `herdr server reload-config`. The plugin reads the configuration before each write: without its text it writes nothing, and it takes the order of the agents list back at the next change.
+Remove the text, or put your own rows back. Then run `herdr server reload-config`. The plugin reads the configuration before each write: without its text it writes nothing, and it takes the order of the agents list back at the next change. The spaces stay in their last order, also after a restart of Herdr. You can drag them.
 
 ## When the lists change
 
-The plugin writes them when Herdr starts, after a new, renamed or closed space, after each change of an agent, after a pass of the engine that changed a lane, and after a change of the epics. It writes only the texts that changed.
+The plugin writes them when Herdr starts, after a new, renamed or closed space, after each change of an agent, after a pass of the engine that changed a lane, and after a change of the epics. It writes only the texts that changed, and sets the order of the agents list each time.
 
 - An agent's question shows at once. A need that only the engine finds, for example a failed check, shows after the next pass of the engine.
 - Herdr sends no event when you drag the edge of the sidebar. The names get the new width at the next change.

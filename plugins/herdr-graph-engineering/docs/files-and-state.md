@@ -44,7 +44,7 @@ These two rules prepare the plugin for more than one Herdr server. Today they ch
 
 ## Herdr's own lists
 
-`herdr-lists.sh` ([Epics in Herdr's own lists](herdr-lists.md)) keeps no data of its own. It writes to Herdr: the tokens `epic_head` and `epic_row` of each space, the token `task_step` of each agent, the order of the spaces and the order of the agents list. Herdr forgets all of it when it stops, and the plugin writes it again at the start. One empty file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/lists/<server>.view`, says that the agents list of that Herdr server is set.
+`herdr-lists.sh` ([Epics in Herdr's own lists](herdr-lists.md)) keeps no data of its own. It writes to Herdr: the tokens `epic_head` and `epic_row` of each space, the token `task_step` of each agent, the order of the spaces and the order of the agents list. When Herdr stops, it forgets the tokens and the order of the agents list, and the plugin writes them again at the start. Herdr keeps the order of the spaces. One empty file for each Herdr server, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/lists/<server>.view`, says that the plugin must take the order of the agents list back when its text is gone. It is no proof that the order is set: the plugin sets it at each write.
 
 ## The cache of lane files as JSON
 
