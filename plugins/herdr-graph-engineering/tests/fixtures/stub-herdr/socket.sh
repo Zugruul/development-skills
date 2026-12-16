@@ -9,6 +9,13 @@ save() { printf '%s' "$1" >"$d/state.json.sock" && mv "$d/state.json.sock" "$d/s
 refuse() { printf '{"id":"s","error":{"code":"%s","message":"%s"}}\n' "$1" "$1"; exit 0; }
 case "$(jq -r '.method // ""' <<<"$1")" in
     workspace.move_block)
+        # state.move_max = N: only the first N moves of socket.log are taken; after a refused one,
+        # state.refused_then is the new state.workspace_list ("fail": Herdr gives no snapshot any more)
+        n="$(jq -r '.move_max // ""' "$d/state.json")"
+        if [ -n "$n" ] && [ "$(grep -c workspace.move_block "$d/socket.log")" -gt "$n" ]; then
+            save "$(jq -c 'if .refused_then then .workspace_list = .refused_then else . end' "$d/state.json")"
+            refuse workspace_move_block_failed
+        fi
         # as Herdr 0.9.5: the ids are unique and known, and the anchor is none of them
         jq -e --argjson q "$1" '($q.params.workspace_ids) as $ids | ($q.params.before_workspace_id) as $b | [.workspaces[].workspace_id] as $all
             | ($ids | length) > 0 and ($ids | unique | length) == ($ids | length) and all($ids[]; IN($all[])) and ($b == null or (($b | IN($all[])) and ($b | IN($ids[]) | not)))' \

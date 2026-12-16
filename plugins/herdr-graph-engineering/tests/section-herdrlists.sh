@@ -16,16 +16,21 @@ for r in shop art art-3d; do
     git init -q -b main "$HL_TMP/$r" && git -C "$HL_TMP/$r" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
     mkdir -p "$HL_TMP/$r/.git/herdr-graph"
 done
-# the server of the socket: one request per connection, as Herdr; stopped at the end of the section. It
-# binds in its own folder, so a long scratch path is no problem (a socket path has at most 103 bytes)
-HERDR_STUB_DIR="$HL_TMP" perl -MIO::Socket::UNIX -e 'chdir $ARGV[0] or die; my $l = IO::Socket::UNIX->new(Local => "s.sock", Listen => 20) or die "listen: $!";
-    while (my $c = $l->accept) { my $q = <$c>; next unless defined $q; chomp $q; open(my $p, "-|", "bash", $ARGV[1], $q) or next; { local $/; print $c scalar <$p>; } close $p; close $c; }' \
-    "$HL_TMP" "$FIX/stub-herdr/socket.sh" >/dev/null 2>&1 &
-HL_SRV=$!
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ ! -S "$HL_SOCK" ] || break; sleep 0.1; done
+# hl_serve DIR: the server of the socket DIR/s.sock: one request per connection, as Herdr; stopped at the end of
+# the section. It binds in its own folder, so a long scratch path is no problem (a socket path has at most 103 bytes)
+HL_SRV=""
+hl_serve() {
+    HERDR_STUB_DIR="$1" perl -MIO::Socket::UNIX -e 'chdir $ARGV[0] or die; my $l = IO::Socket::UNIX->new(Local => "s.sock", Listen => 20) or die "listen: $!";
+        while (my $c = $l->accept) { my $q = <$c>; next unless defined $q; chomp $q; open(my $p, "-|", "bash", $ARGV[1], $q) or next; { local $/; print $c scalar <$p>; } close $p; close $c; }' \
+        "$1" "$FIX/stub-herdr/socket.sh" >/dev/null 2>&1 &
+    HL_SRV="$HL_SRV $!"
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do [ ! -S "$1/s.sock" ] || break; sleep 0.1; done
+}
+hl_serve "$HL_TMP"
 
-# hl SCRIPT ARG...: one script as a plugin command of Herdr runs it: the stub herdr, its socket, its own state
-hl() { local s="$1"; shift; (cd "$HL_TMP/shop" && env -u HERDR_CONFIG_PATH PATH="${HL_PATH:-$FIX/stub-herdr:$FIX/stub-gh:$PATH}" HERDR_STUB_DIR="$HL_TMP" GH_STUB_DIR="$HL_TMP" HERDR_SOCKET_PATH="$HL_SOCK" \
+# hl SCRIPT ARG...: one script as a plugin command of Herdr runs it: the stub herdr, its socket, its own state.
+# HL_DIR: the folder of another Herdr server of the same user
+hl() { local s="$1"; shift; (cd "$HL_TMP/shop" && env -u HERDR_CONFIG_PATH PATH="${HL_PATH:-$FIX/stub-herdr:$FIX/stub-gh:$PATH}" HERDR_STUB_DIR="${HL_DIR:-$HL_TMP}" GH_STUB_DIR="$HL_TMP" HERDR_SOCKET_PATH="${HL_DIR:-$HL_TMP}/s.sock" \
     XDG_STATE_HOME="${HL_STATE%/herdr-graph}" XDG_CONFIG_HOME="$HL_TMP/config" HERDR_GRAPH_JSON_CACHE="$HL_TMP/jcache" HERDR_GRAPH_IN_TICK="${HL_TICK-1}" HERDR_GRAPH_NO_SIGNAL=1 \
     HERDR_GRAPH_NO_LOOP_ENSURE=1 NO_COLOR=1 bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
 lists() { hl herdr-lists "$@"; }
@@ -168,7 +173,7 @@ check_eq "26 columns: the names get shorter, the marks stay" " shop !1
    └─ ▾ Summer b… !1 ↔2
         ●! banner-mode…" "$(draw 26)"
 calls; lists write
-check_eq "nothing changed: it writes nothing" "0 0" "$(ncalls report-metadata) $(nsock .)"
+check_eq "nothing changed: no text, no move, only the view of the agents list again" "0 0 1" "$(ncalls report-metadata) $(nsock workspace.move_block) $(nsock .)"
 # the user drags the edge of the list: Herdr keeps that width in its own state, in a file named by the
 # socket of its clients (herdr.sock: herdr-client.sock), as seen in a real session of Herdr 0.9.5
 hl_pref() { mkdir -p "$HL_TMP/state/herdr/client-shell"; printf '%s\n' "$1" >"$HL_TMP/state/herdr/client-shell/local-$(printf '%s' "${HL_SOCK%.sock}-client.sock" | perl -Mbigint -0777 -ne 'my $h = 0xcbf29ce484222325; for (unpack "C*") { $h = (($h ^ $_) * 0x100000001b3) % (2 ** 64) } printf "%s", substr("0" x 16 . substr($h->as_hex, 2), -16)').json"; }
@@ -204,6 +209,8 @@ check_eq "a lane that moved stands in its new epic" "pay-button card-errors sear
 check_absent "every text fits its row" "OVERFLOW" "$(draw 36)"
 # with neither perl nor node the order cannot be set; the texts still can
 hl_world; mkdir -p "$HL_TMP/nobin"
+hset '.agents = {a: {name: "claude-cart-total-impl", pane_id: "wS2:p1", workspace_id: "wS2", agent: "claude", agent_status: "working"}}'
+printf '{"repo":"%s","lane":"cart-total","node":"impl","agent":"claude-cart-total-impl"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS2_p1.lane"
 for t in bash sh jq yq git env cat date mkdir rmdir rm mv mktemp sed awk grep tr cut sort head tail wc ps sleep cksum dirname basename od ls stat find cmp touch kill readlink uname id chmod; do
     p="$(command -v "$t" 2>/dev/null)" && [ -x "$p" ] && ln -sf "$p" "$HL_TMP/nobin/$t"
 done
@@ -212,11 +219,25 @@ check_rc "no perl and no node: exit 0" 0 "$rc"
 check_eq "no move is sent" "0" "$(nsock .)"
 check_absent "no row is empty" "EMPTY" "$(draw 36)"
 check_eq "the headings fit the order that stayed" "2" "$(draw 36 | grep -c 'Quick checkout')"
+check_eq "an agent shows its step" "impl" "$(hs '.agents.a.tokens.task_step')"
 if p="$(command -v node)"; then
     printf '#!/bin/sh\nexec "%s" "$@"\n' "$p" >"$HL_TMP/nobin/node"; chmod +x "$HL_TMP/nobin/node"
     HL_PATH="$FIX/stub-herdr:$HL_TMP/nobin" lists write
     check_eq "node in place of perl: the order is there" "pay-button cart-total card-errors search-index-impl lint-red" "$(hs '[.workspaces[] | select(.worktree.repo_name == "shop" and .worktree.is_linked_worktree) | .label] | join(" ")')"
 else echo "SKIP node in place of perl: no node here"; fi
+rm -f "$HL_STATE/panes/wS2_p1.lane"
+# Herdr takes the first move and refuses the second: the texts are for the order that is there now
+hl_world
+epicview art summer-banners banner-snowflakes working wA1 - logo-red quiet wA2 summer-banners banner-rain quiet wA3
+hset --argjson s "$(space wA3 banner-rain art true idle)" '.workspaces |= (map(select(.workspace_id | IN("wA1", "wA2") | not)) + [.[] | select(.workspace_id == "wA1")] + [.[] | select(.workspace_id == "wA2")] + [$s]) | .move_max = 1'
+cp "$HL_TMP/state.json" "$HL_TMP/state.moves"
+lists write
+check_eq "two moves are sent" "2" "$(nsock workspace.move_block)"
+check_eq "the first one is done" "banner-snowflakes banner-rain logo-red" "$(hs '[.workspaces[] | select(.worktree.repo_name == "art" and .worktree.is_linked_worktree) | .label] | join(" ")')"
+check_eq "the moved epic has its heading once" "1" "$(draw 36 | sed -n '/^ art$/,/^ art-3d/p' | grep -c 'Summer banners')"
+check_absent "and no row is empty" "EMPTY" "$(draw 36)"
+mv "$HL_TMP/state.moves" "$HL_TMP/state.json"; hset '.refused_then = "fail"'; calls; lists write
+check_eq "Herdr does not answer after a refused move: no text is written" "0" "$(ncalls report-metadata)"
 
 echo "== herdr lists: after each change, at most 2 seconds =="
 hl_world; lists write
@@ -256,6 +277,10 @@ printf '%s\n' '{"lane":"pay-button","question":"","question_live":true,"manual":
 hset '(.workspaces[] | select(.workspace_id == "wS1") | .agent_status) = "working"'; lists event
 check "a task whose agent got its answer and works: no longer waits" "│    ● pay-button" "$(draw 36)"
 check_eq "its repository has no mark" " shop" "$(draw 36 | sed -n 1p)"
+hset '(.workspaces[] | select(.workspace_id == "wS1") | .label) = "My own name"'; lists event
+check "the same when its space has another name" "│    ● My own name" "$(draw 36)"
+check_eq "then its repository has no mark too" " shop" "$(draw 36 | sed -n 1p)"
+hset '(.workspaces[] | select(.workspace_id == "wS1") | .label) = "pay-button"'
 printf '%s\n' '{"lane":"pay-button","question":"Which card?","question_live":false,"manual":null,"nodes":[{"node":"impl","status":"running"}]}' >"$HL_TMP/shop/.git/herdr-graph/view.d/pay-button.json"
 lists event
 check "a question for the user stays, also when the agent works" "●! pay-button" "$(draw 36)"
@@ -302,7 +327,9 @@ check_eq "it belongs to the plugin, so it goes away with the plugin" "plugin:$(s
 check_eq "an agent of a task shows its step" "impl" "$(hs '.agents.a.tokens.task_step')"
 check_eq "another agent has no step" "null" "$(hs '.agents.b.tokens.task_step')"
 calls; lists event
-check_eq "it is set once" "0 0" "$(nsock .) $(ncalls report-metadata)"
+check_eq "nothing changed: one request, which sets the same view" "1 1 0" "$(nsock .) $(nsock agent.view.set) $(ncalls report-metadata)"
+hset 'del(.agent_view)'; lists event # Herdr drops the view when the plugin is disabled, and runs no startup on enable
+check_eq "the plugin was disabled and enabled: the next event sets it again" "needs you first" "$(hs .agent_view.label)"
 hset 'del(.agent_view)'; lists startup
 check_eq "and again when Herdr starts" "needs you first" "$(hs .agent_view.label)"
 hset '.plugin_missing = true | del(.agent_view)'; lists startup; rc=$?
@@ -317,6 +344,41 @@ cp "$HL_TMP/cfg.on" "$HL_CFG"; lists event; printf '[ui]\n' >"$HL_CFG"; calls; l
 check_eq "both are gone: the view is cleared once" "null 1" "$(hs .agent_view) $(nsock agent.view.clear)"
 calls; lists event
 check_eq "then nothing runs any more" "0 0" "$(nsock .) $(ncalls .)"
+
+echo "== herdr lists: the text in single quotes, or on one line =="
+tr '"' "'" <"$HL_TMP/cfg.on" >"$HL_CFG"; hl_world
+hset '.agents = {a: {name: "claude-cart-total-impl", pane_id: "wS2:p1", workspace_id: "wS2", agent: "claude", agent_status: "working"}}'
+check "config finds it" "SET ALREADY: [ui.sidebar.spaces]" "$(lists config)"
+lists write
+check_eq "single quotes: the spaces have their texts" "$HL_36" "$(draw 36)"
+check_eq "single quotes: the agents list is the queue, with the step" "needs you first impl" "$(hs '"\(.agent_view.label) \(.agents.a.tokens.task_step)"')"
+printf '[ui]\nsidebar = { width = 36, spaces = { rows = [["$epic_head"], ["$epic_row"]] }, agents = { rows = [["$task_step"]] } }\n' >"$HL_CFG"; hl_world
+lists write
+check_absent "both tables on one line: the spaces have their texts" "EMPTY" "$(draw 36)"
+check_eq "both tables on one line: the agents list is the queue" "needs you first" "$(hs .agent_view.label)"
+
+echo "== herdr lists: two Herdr servers of one user =="
+hl_config 36; hl_world
+HL_TWO="$HL_TMP/two"; mkdir -p "$HL_TWO"; cp "$HL_TMP/state.json" "$HL_TWO/state.json"; : >"$HL_TWO/calls.log"; : >"$HL_TWO/socket.log"
+hl_serve "$HL_TWO"
+hl_bare() { jq '[.workspaces[] | select((.tokens.epic_head // .tokens.epic_row // "") == "")] | length' "$1/state.json"; } # the spaces with no text
+lists event & p=$!
+for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do [ "$(ncalls 'api snapshot')" = 0 ] || break; sleep 0.05; done
+HL_DIR="$HL_TWO" lists event
+wait "$p"
+check_eq "an event of each at the same time: both have all their texts" "0 0" "$(hl_bare "$HL_TMP") $(hl_bare "$HL_TWO")"
+check_eq "and both have the agents list as a queue" "needs you first needs you first" "$(hs .agent_view.label) $(jq -r .agent_view.label "$HL_TWO/state.json")"
+hl_marks() { find "$HL_STATE/lists" -name '*.view' | wc -l | tr -d ' '; }
+check_eq "each has its own marker" "2" "$(hl_marks)"
+jq -c '.plugin_missing = true' "$HL_TWO/state.json" >"$HL_TWO/state.new" && mv "$HL_TWO/state.new" "$HL_TWO/state.json"
+HL_DIR="$HL_TWO" lists startup
+check_eq "the start of one keeps the marker of the other" "1" "$(hl_marks)"
+printf '[ui]\n' >"$HL_CFG"; lists event
+check_eq "the text is gone: the view of the other is cleared" "null" "$(hs .agent_view)"
+# the marker of a server that runs no more
+: >"$HL_STATE/lists/0000000000000000.view"; rm -rf "$HL_STATE/coalesce"; lists event
+check_eq "the marker of another server starts no pass here" "no" "$([ -e "$HL_STATE/coalesce" ] && echo yes || echo no)"
+rm -rf "$HL_STATE/lists"
 
 echo "== herdr lists: the engine writes them too =="
 hl_config 36; hl_epics "$HL_EPICS"
@@ -379,5 +441,5 @@ done
 out="$(lists nonsense)"; rc=$?
 check_rc "an unknown command: exit 2" 2 "$rc"
 
-kill "$HL_SRV" 2>/dev/null; wait "$HL_SRV" 2>/dev/null
+for p in $HL_SRV; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
 rm -rf "${HL_TMP:?}"
