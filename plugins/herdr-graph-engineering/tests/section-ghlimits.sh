@@ -73,6 +73,17 @@ nreset
 printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 4000\r\n\r\n{"message":"Resource protected by organization SAML enforcement."}\n' >"$N_GH/gh-answer"; echo 1 >"$N_GH/gh-answer.rc"
 nx ghfacts fetch >/dev/null 2>&1
 check_eq "a 403 for another reason is an error, not a limit" "error" "$(nst .kind)"
+nreset
+printf 'HTTP/2.0 200 OK\r\n\r\n{"data":{"r":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository with the name '"'o/r'"'."}]}\n' >"$N_GH/gh-answer"
+echo 1 >"$N_GH/gh-answer.rc"; echo "gh: Could not resolve to a Repository with the name 'o/r'." >"$N_GH/gh-answer.err"
+nx ghfacts fetch >/dev/null 2>&1
+check_eq "a repository that GitHub cannot find is an error, not the network" "error" "$(nst .kind)"
+out="$(nx ghfacts stale-line)"
+check "the panel line shows GitHub's message" "(Could not resolve to a Repository with the name 'o/r'.; next try" "$out"
+check_absent "and no network error" "network error" "$out"
+for t in 'Could not resolve host: github.com' 'Could not resolve proxy: p' 'ssh: Could not resolve hostname github.com' 'dial tcp: lookup api.github.com: no such host' 'Temporary failure in name resolution'; do
+    check_eq "gh_network: $t" yes "$(nfn "gh_network '$t' && echo yes")"
+done
 
 echo "== gh limits: the real limits are found =="
 nreset
@@ -95,6 +106,13 @@ printf 'HTTP/2.0 403 Forbidden\r\nX-Ratelimit-Remaining: 4999\r\n\r\n{"message":
 nx ghfacts fetch >/dev/null 2>&1
 check_eq "secondary limit without it: the kind" "ratelimit" "$(nst .kind)"
 check_eq "secondary limit without it: 60 s" yes "$(between 50 61 "$(nwait)")"
+for t in 'gh: HTTP 403' 'gh: HTTP 403 (https://api.github.com/graphql)'; do
+    nreset
+    printf 'HTTP/2.0 403 Forbidden\r\n\r\n' >"$N_GH/gh-answer"; echo 1 >"$N_GH/gh-answer.rc"; echo "$t" >"$N_GH/gh-answer.err"
+    nx ghfacts fetch >/dev/null 2>&1
+    check_eq "a 403 with no message ($t): the kind" "ratelimit" "$(nst .kind)"
+    check "a 403 with no message ($t): gh's text is in the log" $'\t403\t-\t'"$t"$'\t' "$(cat "$N_ST/limits.log" 2>/dev/null)"
+done
 for rc in 0 1; do
     nreset
     printf 'HTTP/2.0 200 OK\r\n\r\n{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded for user ID 1."}]}\n' >"$N_GH/gh-answer"; echo "$rc" >"$N_GH/gh-answer.rc"
@@ -110,6 +128,10 @@ printf 'error connecting to api.github.com\ncheck your internet connection or ht
 nx ghfacts fetch >/dev/null 2>&1
 check_eq "the kind" "network" "$(nst .kind)"
 check "the panel line says it" "(network error; next try" "$(nx ghfacts stale-line)"
+out="$(nx ghfacts fetch 2>&1)"; rc=$?
+check_rc "a second fetch in the backoff: exit 4" 4 "$rc"
+check "its line keeps its start" "BACKOFF until 20" "$out"
+check "and names the network error" "(network: error connecting to api.github.com" "$out"
 out="$(ncall pr view 1)"
 check "another call waits with the true reason" "GitHub could not be reached (network error)" "$out"
 check_absent "and no word of a limit" "limited" "$out"
@@ -124,6 +146,12 @@ check_eq "a 5xx counts as one" "network" "$(nst .kind)"
 jq -n '{}' >"$N_ST/status.json"
 printf '5000 1 %s 0 network: x\n' "$(($(date +%s) + 60))" >"$N_ST/budget"
 check "the panel line from the budget alone" "GitHub could not be reached (network error)" "$(nx ghfacts stale-line)"
+# an older failure's reason in status.json does not name the wait that a direct call set
+jq -n '{kind: "error", error: "OLD", backoff_until: "2000-01-01T00:00:00Z"}' >"$N_ST/status.json"
+out="$(nx ghfacts fetch 2>&1)"
+check "a fetch in a direct call's backoff names its cause" "(GitHub could not be reached (network error): network: x)" "$out"
+check_absent "and not an older one" "OLD" "$out"
+check "the facts name it too" "GitHub could not be reached (network error)" "$(jq -r .error "$N_F")"
 # a limit stays the reason while its time runs, whatever an older call reports after it
 # shellcheck disable=SC2016  # nfn's shell expands it
 nfn 'now=$(date +%s); gh_backoff_set $((now + 500)) "ratelimit: L"; gh_backoff_set $((now + 60)) "network: N"'

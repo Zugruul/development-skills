@@ -19,6 +19,7 @@ pc() { (cd "$Q_REPO" && env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL XDG_STATE_
 qfacts() {
     jq -cn --argjson a "$1" --arg s "$2" --arg c "$3" --arg h "${4:-$Q_H1}" --arg p "${5:-OPEN}" '((now - $a) | floor | todate) as $t
         | {schema: 1, repo: "o/r", fetched_at: $t, ok_at: $t, stale_since: null, error: null, branches: {}, foreign: {},
+           wants: {urls: ["https://github.com/o/r/pull/7"], branches: []},
            prs: {"7": {number: 7, url: "https://github.com/o/r/pull/7", state: $p, headRefOid: $h, headRefName: "feat/x", checksTotal: 2, checkState: "",
                  checks: [{__typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "SUCCESS"},
                           {__typename: "CheckRun", name: "tests", status: $s, conclusion: (if $c == "" then null else $c end)}]}}}' >"$Q_F.n" && mv "$Q_F.n" "$Q_F"
@@ -55,7 +56,33 @@ check "it says so" "the facts are of ${Q_H1:0:7}, not of head ${Q_H2:0:7}" "$out
 qfacts 10 COMPLETED SUCCESS "$Q_H2"
 pc --pr "$Q_PR" >/dev/null; check_rc "the pushed head: passed" 0 $?
 pc --pr "$Q_PR" --head "$Q_H1" >/dev/null; check_rc "--head names another commit: still running" 3 $?
+qgit update-ref refs/remotes/origin/feat/x "$Q_H1"
+pc --pr "$Q_PR" >/dev/null; check_rc "origin's branch is behind the facts: passed" 0 $?
+# a rewritten branch (a rebase, an amend): the facts are of a sibling of the pushed commit
+Q_H3="$(qgit commit-tree -p "$Q_H1" -m amended "$Q_H1^{tree}")"
+qgit update-ref refs/remotes/origin/feat/x "$Q_H3"
+out="$(pc --pr "$Q_PR")"; rc=$?
+check_rc "a rewritten branch: still running" 3 "$rc"
+check "it says so" "the facts are of ${Q_H2:0:7}, not of head ${Q_H3:0:7}" "$out"
+jq '.prs["7"].isCrossRepository = true' "$Q_F" >"$Q_TMP/c" && cp "$Q_TMP/c" "$Q_F"
+pc --pr "$Q_PR" >/dev/null; check_rc "a fork's branch is not origin's branch of that name: passed" 0 $?
+qfacts 10 COMPLETED SUCCESS 1111111111111111111111111111111111111111
+pc --pr "$Q_PR" >/dev/null; check_rc "the facts are of a commit this checkout does not know: passed" 0 $?
 qgit update-ref -d refs/remotes/origin/feat/x
+
+echo "== pr-ci: the last fetch did not read this pull request =="
+qfacts 10 COMPLETED SUCCESS
+jq '.wants.urls = ["https://github.com/o/r/pull/9"]' "$Q_F" >"$Q_TMP/c" && cp "$Q_TMP/c" "$Q_F"
+out="$(pc --pr "$Q_PR")"; rc=$?
+check_rc "no lane names it any more: exit 4, not the old state" 4 "$rc"
+check "it says how to get the facts" "a lane must name it (lane.sh pr --add)" "$out"
+check_absent "it gives no age that is not true" " s old" "$out"
+jq '.wants.branches = ["feat/x"] | .branches = {"feat/x": [7]}' "$Q_TMP/c" >"$Q_F"
+pc --pr "$Q_PR" >/dev/null; check_rc "read through its lane's branch: passed" 0 $?
+jq '.prs["7"].state = "MERGED"' "$Q_TMP/c" >"$Q_F"
+out="$(pc --pr "$Q_PR")"
+check "a merged one keeps its own line" "the pull request is MERGED" "$out"
+check_absent "and gives no age that is not true" " s old" "$out"
 
 echo "== pr-ci: old facts, no facts, no loop =="
 qfacts 4000 COMPLETED SUCCESS; out="$(pc --pr "$Q_PR")"; rc=$?
