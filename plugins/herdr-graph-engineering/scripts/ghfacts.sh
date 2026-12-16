@@ -11,10 +11,10 @@
 #       pull requests are none OPEN (only branches waiting for one) waits HERDR_GRAPH_GH_IDLE_EVERY
 #       seconds instead (150, at least HERDR_GRAPH_GH_EVERY). Nothing runs before
 #       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> |
-#       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (exit 4) |
+#       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (<why>) (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
 #   ghfacts.sh refresh [--repo DIR]...   a forced fetch now (engine.sh facts --refresh): at most once
-#       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Inside the 15 s it
+#       per 15 s per repository, never before backoff_until (BACKOFF until T (<why>), exit 4). Inside the 15 s it
 #       still fetches a repository whose lanes want a pull request URL its last query did not hold
 #       (a PR just attached to a lane, in any repository: lane.sh pr --add). Waits up to
 #       30 s for a running fetcher.
@@ -368,18 +368,24 @@ unchanged() {
 
 # cycle FORCE: one fetch cycle over the repositories
 cycle() {
-    local force="$1" st now bu gbu r nwo w c last gap wanted=0 rc=0
+    local force="$1" st now bu gbu r nwo w c last gap why wanted=0 rc=0
     DONE_REPOS=()
     gh_installed || { echo "FAILED gh is not installed"; return 1; }
     now="$(epoch)" st="$(status_read)"
     bu="$(iso_epoch "$(jq -r '.backoff_until // ""' <<<"$st")")"
     # a backoff that a direct gh call set (src/gh.sh) stops the cycle too
     gbu="$(gh_backoff_until)"
-    [ "$gbu" -le "$bu" ] || bu="$gbu"
+    why="$(jq -r '[.kind, .error] | map(strings) | join(": ")' <<<"$st")"
+    if [ "$gbu" -gt "$bu" ]; then
+        bu="$gbu"
+        gh_budget_read
+        why="$(gh_wait_why "$B_WHY")${B_WHY:+: $B_WHY}"
+        st="$(jq -c --arg e "$why" '.error = $e' <<<"$st")"
+    fi
     if [ "$bu" -gt "$now" ]; then
         mark_stale "$(jq -r --arg now "$(epoch_iso "$now")" '.stale_since // $now' <<<"$st")" "$(epoch_iso "$bu")" \
             "$(jq -r '.error // "GitHub calls wait (backoff)"' <<<"$st")"
-        printf 'BACKOFF until %s\n' "$(epoch_iso "$bu")"; return 4
+        printf 'BACKOFF until %s%s\n' "$(epoch_iso "$bu")" "${why:+ ($why)}"; return 4
     fi
     gap="$EVERY"; [ "$force" -eq 0 ] || gap="$GAP"
     while IFS= read -r r; do
