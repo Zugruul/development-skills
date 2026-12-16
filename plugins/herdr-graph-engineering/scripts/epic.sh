@@ -338,7 +338,7 @@ undo)
               | select($p != .new) | "\(.kind) \(.id) is \(part($p)), not \(part(.new))" end' <<<"$EPICS_JSON")"
     [ -z "$diff" ] || die "NOT UNDONE: $text: $(head -n 1 <<<"$diff"). Nothing changed" 6
     unlock
-    lanes=()
+    moves=()
     while IFS=$'\x1f' read -r r l o n; do
         [ -n "$l" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || die "NOT UNDONE: $text: the repository $r is not there. Nothing changed" 6
@@ -347,13 +347,13 @@ undo)
         else die "NOT UNDONE: $text: lane $l is cleared or gone. Nothing changed" 6; fi
         p="$(read_json "$f" | jq -r '.inputs.epic // ""')"
         [ "$p" = "$n" ] || die "NOT UNDONE: $text: the epic of lane $l is ${p:-none}, not ${n:-none}. Nothing changed" 6
-        lanes+=("$r"$'\x1f'"$l"$'\x1f'"$o"$'\x1f'"$c")
+        moves+=("$r"$'\x1f'"$l"$'\x1f'"$o"$'\x1f'"$c")
     done < <(jq -r '.changes[] | select(.kind == "lane") | [.repo, .lane, .old, .new] | join("\u001f")' <<<"$last")
-    for x in ${lanes[@]+"${lanes[@]}"}; do
+    for x in ${moves[@]+"${moves[@]}"}; do
         IFS=$'\x1f' read -r r l o c <<<"$x"
         args=(--repo "$r" --lane "$l" --key epic --value "$o")
         [ "$c" -eq 0 ] || args+=(--closed)
-        out="$(HERDR_GRAPH_EPIC_UNDO=1 bash "$HERE/lane.sh" set "${args[@]}" 2>&1)" || die "NOT UNDONE: $text: lane $l: $out" 1
+        out="$(HERDR_GRAPH_EPIC_UNDO=1 bash "$HERE/lane.sh" set ${args[@]+"${args[@]}"} 2>&1)" || die "NOT UNDONE: $text: lane $l: $out" 1
     done
     was="$EPICS_JSON"
     take
@@ -371,7 +371,7 @@ undo)
     unlock
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(jq -r '.changes[] | if .kind == "epic" then .id elif .kind == "lane" then (.old, .new) else empty end' <<<"$last")
-    [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" "${ids[@]}"
+    [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" ${ids[@]+"${ids[@]}"}
     printf 'UNDONE %s\n' "$text" ;;
 restore)
     case "$at" in
@@ -384,7 +384,7 @@ restore)
     [ "$EPICS_STATE" != new ] || die "NOTHING TO RESTORE: no epic was ever made" 6
     new="$(replay "$at")" || die "could not read $D/history.jsonl"
     [ ! -f "$D/epics.yaml" ] || cp -f "$D/epics.yaml" "$D/epics.yaml.before-restore" || die "could not keep the present file"
-    lanes="$(epics_history | jq -r --arg t "$at" '.[] | select(.at > $t) | .at as $a | .changes[] | select(.kind == "lane")
+    moved="$(epics_history | jq -r --arg t "$at" '.[] | select(.at > $t) | .at as $a | .changes[] | select(.kind == "lane")
         | "  \(.lane) (\(.repo | split("/")[-1])): \(if .old == "" then "no epic" else .old end) -> \(if .new == "" then "no epic" else .new end), \($a)"')"
     # the history line compares with the file, or with the last known state when the file is gone or broken
     if [ "$EPICS_STATE" != ok ]; then EPICS_JSON="$(replay "")"; write_session "$D/epics.yaml" "$new"; fi
@@ -392,9 +392,9 @@ restore)
     unlock
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(jq -r '.epics[].id' <<<"$EPICS_JSON")
-    [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" "${ids[@]}"
+    [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" ${ids[@]+"${ids[@]}"}
     printf 'RESTORED the epics of %s\n' "$at"
-    [ -z "$lanes" ] || printf 'These tasks changed their epic after that time; they keep it. Move one with lane.sh set --key epic:\n%s\n' "$lanes" ;;
+    [ -z "$moved" ] || printf 'These tasks changed their epic after that time; they keep it. Move one with lane.sh set --key epic:\n%s\n' "$moved" ;;
 show)
     js="$(show_json | with_cost)" && [ -n "$js" ] || die "could not read the epics"
     if [ "$as_json" -eq 1 ]; then printf '%s\n' "$js"; exit 0; fi

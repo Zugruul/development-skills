@@ -135,3 +135,85 @@ push_url() { # remote -> its push URL, without a user name or token
 - **Labels.** Only a pattern shipped in the plugin's `patterns/` is labelled with its bare name (`check-pattern.sh` prints `(plugin)`). Label every other option (a hand-written graph, a pattern file, a user or repository pattern) `custom` or `custom: <name you suggest>`; the lane then shows as that everywhere. To keep a suggested name, start the lane with `--pattern <name> --pattern-file <file>`. When you propose a hand-written graph, it is one more option labelled `custom`, and its `preview` shows that graph. Never start a hand-written graph without that choice.
 - **With an option limit** (four in AskUserQuestion), page through the list. Write the full ranked list in the question text, numbered, one line per type with its reason. Offer the first 3 types as options and a fourth option `More lane types`. When the user picks `More lane types`, ask again with the next 3 types and `More lane types`; the last page offers up to 4 types. A typed answer ("Other") with a name from the list also selects it. Why this shape: one question per page keeps the ranked order, shows every type in the text from the first page, and keeps every type one pick away. Several questions in one call do not fit: each one needs its own answer.
 - **Without such a limit**, also without a question tool, show every lane type, in this order.
+
+## 7. Epics
+
+An epic is one result that two or more lanes make. An initiative is the reason for several epics. The commands: the `epic` skill (`../skills/epic/SKILL.md`). The model and the files: [Epics](../README.md#epics).
+
+### An epic or a lane
+
+Ask in this order and stop at the first yes:
+
+1. Can one lane finish it, also with a few pull requests in sequence? It is a **lane** ("One idea, one lane", above).
+2. Can you say in one sentence when it is finished, and does it need two or more lanes? It is an **epic**.
+3. Can you not say when it is finished, but it explains why several epics exist? It is an **initiative**.
+4. Else start the lane with no epic. It can get one later.
+
+Make an epic when the user asks for one (`epic: ...`). When a second lane for the same result appears, you may propose one in the line that reports the start. Never make one on your own, and never for one lane.
+
+### The epic of a new lane
+
+Every new lane gets its epic without a question, a `hotfix` and a `fast` lane too. The first rule that fits decides:
+
+1. The user named the epic.
+2. The lane comes from another lane (action items, a fix round): it takes the epic of that lane. The engine does this for the action items it queues.
+3. Another lane with the same ticket has an epic: `epic.sh find --ticket <id>`.
+4. The idea clearly fits one **open** epic (`epic.sh show`): it names the same thing as the epic's name or its "done when". Two possible epics are not clear.
+5. Else: no epic. Do not ask.
+
+- A **small repair** (a hotfix, a typo, a broken check, a small fix of something found on the way) goes under "No epic", unless it clearly belongs to an open epic by rules 1 to 4.
+- A monitor or ingest lane gets no epic unless the user names one.
+- Start the lane with `--input epic=<id>`. An unknown epic never stops a lane: `lane.sh new` warns and starts it. A new lane in a closed epic opens the epic again.
+- The line that tells the user about the start ends with the result: `STARTED cart-cache · epic Faster checkout`, or `STARTED cart-cache · no epic`. The user corrects it in one sentence (`move lane X to epic E`).
+
+### The list of an epic
+
+`plan the epic E`, or the user names the lanes of an epic: show **one list** and ask once.
+
+1. One line per lane, at most 8 lanes: number, lane name, lane type with the reason for the recommendation, repository, branch, gate, start condition. More lanes: plan the next ones when these are done.
+2. **One answer settles the lane types of every lane in the list**, and it approves the lanes as step 3 of the orchestrate skill's "An idea arrives" does. The user can change single lines: `yes, but lane 3 as fast`. With a standing approval the list asks for the lane types only. The options: "Yes, start these lanes" (first), "Change some lines", "Not now".
+3. A type needs its own question (the push remote of `atomic`, the inputs of `design-report`): ask it in the same dialog.
+4. Queue each lane: `lane.sh new ... --queued --after now|slot|done:<lane>|merged:<lane> --input epic=<id> --brief <file>`.
+
+**One lane type question per lane** stays the rule for every lane outside a list (section 6). AFK never adds a lane to an approved list, and it never answers a list. A lane that you start yourself under a rule of today (a follow-up, the user's order "on any problem, start a fix lane", AFK) never waits for a list.
+
+### What is next
+
+`what is next`: read `epic.sh show` and the lanes. Answer with at most 3 lines, in this order:
+
+1. The first item that needs the user, in the order of the epics.
+2. The first lane that is ready to land.
+3. The next queued lane of the first epic.
+
+Then one line names the epics that are "ready to close?", if there are any: `Ready to close? Faster checkout, Dark theme`.
+
+### The end of an epic
+
+An epic has no open and no queued lane: `epic.sh show` says `ready to close?`. Compare its "done when" sentence with the reports and the merges of its lanes.
+
+- **With proof**: `epic.sh close <id> --proof "<what shows it>"`. Tell the user one line: `EPIC DONE Faster checkout · 15 tasks · say "resume epic" to open it again`.
+- **Without proof**: it stays open. Send no message and ask nothing. Keep the look: `session.sh add --list notes --text "looked at epic <id> at <closed>/<total>: <what is missing>"`. Look again only when one more lane of it has closed.
+
+A close stops no agent and removes no file. Only the user closes an epic whose sentence is not proved, and only the user closes an initiative.
+
+### The week of use
+
+For 7 days after the first epic, count each of these when it happens, with `epic.sh count <kind>`. Say nothing about it.
+
+| Kind | When |
+| --- | --- |
+| `type` | the user answered a lane type question |
+| `list` | the user answered the list of an epic |
+| `epic` | the user typed the sentence of an epic or an initiative |
+| `correction` | the user moved a lane, or took one out, because its epic was wrong or missing |
+| `question` | the user answered any other question |
+
+At the start, propose at most 4 epics from the open work, in one question. On day 7 run `epic.sh week` and show it once, with the lanes that have no epic. The user names the ones that belong to an epic: `epic.sh count missed` for each, then set their epic. The model stays when corrections are 1 a day or fewer, missed lanes are 1 of 10 or fewer, and the user can name the next step from the list without the chat. Else tell the user that the stop test failed, and ask.
+
+### The word task
+
+For the user a task is a lane. Accept both words in the chat and in a command: `close task X`, `move task X to epic E`. Files, scripts and code keep the word lane.
+
+- `start task: X` (also `new task: X`) asks for a **new lane of any type**. Route X by the table in section 2, as you do for any idea, and ask the lane type question. The word "task" in it does not pick a pattern: `start task: add rate limiting` is `solo`.
+- The lane type `task` is one pattern, for work that is not a code change. It keeps its name. Pick or recommend it only when X itself fits its row in section 2 (`start task: renew the certificate of the test server`), or when the user names the type: `as a task lane`, `lane type task`.
+- In a question, write "lane type `task`" when you mean the pattern.

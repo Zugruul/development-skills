@@ -8,7 +8,7 @@
 # A lane names its epic in .inputs.epic. Grouping never stops a lane: a lost or broken file, or an
 # unknown id, is a warning. No code holds the lock of the epics folder and a lane lock together.
 # bash 3.2 (macOS), Linux and WSL. jq programs are single-quoted on purpose.
-# shellcheck disable=SC2016
+# shellcheck disable=SC2016,SC2034  # EPIC_KNOWN and EPIC_NAME are for the scripts that source this file
 
 epics_dir() { printf '%s/herdr-graph/epics\n' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
 
@@ -64,13 +64,11 @@ epics_history() {
 # epics_commit OP TEXT NEW [LANE-CHANGES [EXTRA]]: NEW ({initiatives, epics}) becomes the file, and one
 # history line gets the difference to EPICS_JSON (after the lane changes, {kind: "lane", ...}); EXTRA is
 # an object of more fields. The caller holds the lock and called epics_load. A NEW with no difference
-# and no lane change writes nothing (EPICS_CHANGED=0). With a lost or broken file only the lane changes
+# and no lane change writes nothing. With a lost or broken file only the lane changes
 # are recorded
-EPICS_CHANGED=0
 epics_commit() {
     local op="$1" text="$2" new="$3" lanes="${4:-[]}" extra="${5:-}" d line n=1
     d="$(epics_dir)"
-    EPICS_CHANGED=0
     [ -n "$extra" ] || extra="{}"
     [ ! -f "$d/history.jsonl" ] || n=$(($(wc -l <"$d/history.jsonl" | tr -d ' ') + 1))
     line="$(jq -cn --argjson o "$EPICS_JSON" --argjson w "$new" --argjson l "$lanes" --argjson x "$extra" --argjson n "$n" \
@@ -88,7 +86,7 @@ epics_commit() {
     mkdir -p "$d" || return 1
     if [ "$new" != "$EPICS_JSON" ]; then write_session "$d/epics.yaml" "$new"; fi
     printf '%s\n' "$line" >>"$d/history.jsonl" || return 1
-    EPICS_JSON="$new" EPICS_CHANGED=1
+    EPICS_JSON="$new"
 }
 
 # epic_id TEXT: sets EPIC_ID and EPIC_NAME for the epic a lane is put in: an id or a name, and the target
@@ -117,6 +115,7 @@ epic_lane_changed() {
     [ -n "$old$new" ] || return 0
     root="$(repo_entry "$r")" && root="${root#*$'\t'}" || root="$r"
     (
+        # shellcheck disable=SC2329  # common.sh calls it at the exit
         exit_hook() { :; }
         lock_in "$(epics_dir)"
         epics_load

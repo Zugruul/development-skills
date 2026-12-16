@@ -53,6 +53,22 @@ The scripts read each lane file and session file as JSON (`read_json` in `script
 - A file larger than 64 KiB (for example a session file with many decisions) is kept by its size, inode, change time and modification time, because bash's string work on its text costs more than yq. An unchanged file is parsed once. Any write changes the change time, so a changed file is read again. The entry is written only when the file did not change while yq read it.
 - You can delete the folder at any time. The next reads make it again.
 
+## The epics
+
+The folder `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics` holds the epics of every repository. `epic.sh` writes it, under the lock `.lock`. `lane.sh` adds the history line of a lane's epic, and opens a closed epic that gets an open lane.
+
+| File | Holds |
+| --- | --- |
+| `epics.yaml` | The initiatives and the epics, in your order. No count and no state of the work |
+| `epics.json` | The same data, for a reader with no YAML parser |
+| `history.jsonl` | One line per change, with every old and new value: `undo` and `restore` read it |
+| `epics.yaml.before-restore` | The file that the last `restore` replaced |
+| `week.jsonl` | The counts of the week of use (`epic.sh count`, `epic.sh week`) |
+
+- The epic of a lane is `inputs.epic` in its lane file. The counts of one repository are in its `view-epics.json` ([the view contract](../references/view-contract.md#view-epicsjson-and-the-epics)).
+- A lost or broken `epics.yaml` stops no lane and no tick. `epic.sh show` gives one warning and shows the epics by their ids. `epic.sh restore --at <time>` builds the file again from the history.
+- To remove the epics, delete this folder. The lane field then has no effect.
+
 ## Surviving a compaction
 
 The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:

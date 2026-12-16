@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# shellcheck disable=SC2030,SC2031  # each runner sets its environment for its own subshell only
+# shellcheck disable=SC2016,SC2030,SC2031  # jq programs and text in single quotes; each runner sets its own subshell
 # section-epics.sh -- sourced by run-tests.sh; do not run standalone.
 # Initiatives, epics and the epic of a lane: epic.sh (make, set, rename, merge, order, park, open, close,
 # undo, restore, show, find, count, week), lane.sh new --input epic= and set --key epic, the state file
@@ -26,7 +26,7 @@ newlane() { local r="$1" l="$2"; shift 2; lane "$r" new --lane "$l" --pattern so
 # put a lane in closed/ as the engine leaves it (its close path is tested elsewhere)
 shut() { mkdir -p "$1/.git/herdr-graph/closed"; yq -i '.state = "closed" | .close_id = "c-" + .lane | .history += ["2026-01-02T00:00:00Z lane closed"]' "$(lf "$1" "$2")"; mv "$(lf "$1" "$2")" "$1/.git/herdr-graph/closed/$2.yaml"; }
 ticks() { EP_TICK="" ep engine tick --repo "$1" --no-gh >/dev/null; }
-valid() { jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq"; }
+valid() { jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" 2>&1; }
 
 echo "== epics: make an initiative and an epic =="
 out="$(epic show)"; rc=$?
