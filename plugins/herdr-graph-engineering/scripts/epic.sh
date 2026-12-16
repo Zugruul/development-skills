@@ -53,6 +53,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/epics.sh
 . "$HERE/src/epics.sh"
+# shellcheck source=src/lists.sh
+. "$HERE/src/lists.sh"
 epoch_guard
 require_tools jq yq git
 
@@ -83,7 +85,9 @@ while [ $# -gt 0 ]; do
 done
 
 D="$(epics_dir)"
-trap 'unlock' EXIT
+# CHANGED: 1 once a change of the epics is saved; exit_hook then writes Herdr's lists (herdr-lists.sh)
+CHANGED=0
+trap 'unlock; exit_hook' EXIT
 
 # text_ok FLAG VALUE MAX: one line, not blank, at most MAX characters, no credential
 text_ok() {
@@ -110,6 +114,7 @@ put() {
     shift 3
     new="$(jq -c "$@" "$EPICS_JQ$prog" <<<"$EPICS_JSON")" || die "could not change the epics"
     epics_commit "$op" "$text" "$new" || die "could not write $D"
+    CHANGED=1
     unlock
 }
 # row E [epic|initiative]: sets ID, KIND (epic or initiative), NAME and STATE of the row E names; dies (6) for none
@@ -191,11 +196,14 @@ lane_to() {
 # MOVED: the lanes that undo moved and has no history line for yet, "repo lane old new" of the change that
 # it undoes; WAS: the epics at that time. exit_hook puts them back. It runs at each exit, so also when take()
 # ends the script on a busy lock, and after the trap of lock_in gave the epics lock back: no lane lock is
-# taken under it. A lane that another writer changed since then stays as it is
+# taken under it. A lane that another writer changed since then stays as it is.
+# Last it writes Herdr's lists, after a saved change only, or after lanes were put back: an event of Herdr
+# can have shown them where the undo had moved them (the ticks of the undo itself write no lists)
 MOVED=() WAS=""
 # shellcheck disable=SC2329  # common.sh calls it at the exit
 exit_hook() {
     local x r l o n why bad=0
+    [ "${#MOVED[@]}" -eq 0 ] || CHANGED=1
     for x in ${MOVED[@]+"${MOVED[@]}"}; do
         IFS=$'\x1f' read -r r l o n <<<"$x"
         if ! lane_now "$r" "$l"; then why="it is cleared or gone"
@@ -213,6 +221,7 @@ exit_hook() {
         bad=1
         printf 'NOT PUT BACK: lane %s was in %s: %s\n' "$l" "${n:+epic }${n:-no epic}" "$why" >&2
     done
+    [ "$CHANGED" -eq 0 ] || ! lists_on || bash "$HERE/herdr-lists.sh" write </dev/null >/dev/null 2>&1
     [ "$bad" -eq 0 ] || exit 1
 }
 
@@ -423,7 +432,7 @@ undo)
             else . end)' <<<"$EPICS_JSON")" || die "could not undo"
     back="$(jq -c '[.changes[] | select(.kind == "lane") | {kind, repo, lane, old: .new, new: .old}]' <<<"$last")"
     epics_commit undo "undid: $text" "$new" "$back" "$(jq -c '{of: .n}' <<<"$last")" || die "NOT UNDONE: $text: could not write $D"
-    MOVED=()
+    MOVED=() CHANGED=1
     unlock
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(jq -r '.changes[] | if .kind == "epic" then .id elif .kind == "lane" then (.old, .new) else empty end' <<<"$last")
@@ -448,12 +457,14 @@ restore)
     if [ "$EPICS_STATE" != ok ]; then
         EPICS_JSON="$(replay "")" && [ -n "$EPICS_JSON" ] || die "could not read $D/history.jsonl"
         epics_write "$EPICS_JSON" || die "could not write $D"
+        CHANGED=1
         stays=". The list of epics was $EPICS_STATE; the list is now as the history has it last, not as at $at"
     fi
     # the epics of before too: an epic that the restore removes has no park any more
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(printf '%s\n' "$EPICS_JSON" "$new" | jq -rs '[.[].epics[].id] | unique[]')
     epics_commit restore "restored the epics of $at" "$new" || die "could not write $D$stays"
+    CHANGED=1
     unlock
     [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" ${ids[@]+"${ids[@]}"}
     printf 'RESTORED the epics of %s\n' "$at"

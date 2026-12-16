@@ -150,7 +150,7 @@ In the orchestrator chat, "task" and "lane" mean the same. (The lane type `task`
 - **The state of the work and the counts are computed** from the lanes of every repository, the closed and cleared ones too. Nobody types them.
 - **Files.** `~/.local/state/herdr-graph/epics/` holds `epics.yaml`, `epics.json` (the same data) and `history.jsonl` (every change). The epic of a lane is `inputs.epic` in its lane file. `epic.sh restore --at <time>` builds the list of a past time again. A lost or broken list stops no lane: the epics then show by their ids.
 - **Clients.** Claude Code and Codex name the skill `herdr-graph-engineering:epic`; OpenCode names it `epic`. The scripts are the same for all three.
-- **Front ends.** The data is in `view-epics.json` and `epic.sh show --json` ([the contract](references/view-contract.md#view-epicsjson-and-the-epics)). The side panel and the GUI front end do not show epics yet.
+- **Front ends.** The data is in `view-epics.json` and `epic.sh show --json` ([the contract](references/view-contract.md#view-epicsjson-and-the-epics)). Herdr's own spaces list shows them when you add one text to your Herdr configuration: [Epics in Herdr's own lists](docs/herdr-lists.md). The side panel and the GUI front end do not show epics yet.
 
 ## What you see in the panel
 
