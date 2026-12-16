@@ -216,9 +216,10 @@ gh_refusal() {
     printf '%s' "$1" | grep -qiE 'not mergeable|base branch policy|protected branch|rule violations|required status check|approving review|review is required|merge conflict|(commits|merges|merging) (is|are) not allowed'
 }
 
-# gh_network TEXT: 0 when TEXT, a failed call's error, is the network, DNS, a timeout or a 5xx
+# gh_network TEXT: 0 when TEXT, a failed call's error, is the network, DNS, a timeout or a 5xx.
+# GitHub's "Could not resolve to a Repository ..." is its answer for a missing one, not the network.
 gh_network() {
-    printf '%s' "$1" | grep -qiE 'error connecting to|could not resolve|no such host|name resolution|dial tcp|network is unreachable|no route to host|connection (refused|reset|timed out)|broken pipe|(i/o|handshake|client|request|gateway) ?time-?out|Client\.Timeout|timeout (exceeded|awaiting)|(operation|request) timed out|deadline exceeded|unexpected EOF|: EOF|HTTP 5[0-9][0-9]|status code:? 5[0-9][0-9]|bad gateway|service unavailable|something went wrong while executing your query'
+    printf '%s' "$1" | grep -qiE 'error connecting to|could not resolve (host|proxy)|no such host|name resolution|dial tcp|network is unreachable|no route to host|connection (refused|reset|timed out)|broken pipe|(i/o|handshake|client|request|gateway) ?time-?out|Client\.Timeout|timeout (exceeded|awaiting)|(operation|request) timed out|deadline exceeded|unexpected EOF|: EOF|HTTP 5[0-9][0-9]|status code:? 5[0-9][0-9]|bad gateway|service unavailable|something went wrong while executing your query'
 }
 
 # gh_unreachable RC TEXT: 0 when the call failed on the way and not on its content: it did not run
