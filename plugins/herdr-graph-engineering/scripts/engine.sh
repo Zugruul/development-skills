@@ -3176,12 +3176,14 @@ brief_pr() {
         printf '1. Push this branch to update it: `git push -u origin HEAD%s`.\n' "${branch:+:refs/heads/$branch}"
         printf '2. Do not open a new pull request.\n'
         printf '3. End a `pass` with the pull request URL.\n'
+        printf '4. Read CI, or wait for it, only with `bash %s/pr-ci.sh --pr %s` (`--wait --timeout <seconds>` to wait): never a loop with `gh pr checks` or `gh run`.\n' "$HERE" "$url"
         return 0
     fi
     printf '\n## Pull request\nYou open the draft pull request; the node %s only checks and records it.\n' "$prn"
     printf '1. Push this branch: `git push -u origin HEAD%s`.\n' "${branch:+:refs/heads/$branch}"
     printf '2. Open its draft pull request with `gh pr create --draft`, title and body by the repository'"'"'s rules. When one is open already, the push updates it.\n'
     printf '3. End a `pass` with the pull request URL.\n'
+    printf '4. Read CI, or wait for it, only with `bash %s/pr-ci.sh --pr <url>` (`--wait --timeout <seconds>` to wait): never a loop with `gh pr checks` or `gh run`.\n' "$HERE"
 }
 
 # brief_findings NODE LANE-JSON: a node that runs again because a later node asked for changes or

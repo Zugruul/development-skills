@@ -125,6 +125,7 @@ jq -n '{}' >"$N_ST/status.json"
 printf '5000 1 %s 0 network: x\n' "$(($(date +%s) + 60))" >"$N_ST/budget"
 check "the panel line from the budget alone" "GitHub could not be reached (network error)" "$(nx ghfacts stale-line)"
 # a limit stays the reason while its time runs, whatever an older call reports after it
+# shellcheck disable=SC2016  # nfn's shell expands it
 nfn 'now=$(date +%s); gh_backoff_set $((now + 500)) "ratelimit: L"; gh_backoff_set $((now + 60)) "network: N"'
 check "a shorter network wait does not rename a running limit" "ratelimit: L" "$(cat "$N_ST/budget")"
 
@@ -156,6 +157,7 @@ out="$(nx session-monitor health)"
 check "the CI line" "main CI: success (CI, abcdef1)" "$out"
 check_eq "and no warning" "HEALTH ok" "$(head -1 <<<"$out")"
 check_eq "one gh call" "1" "$(ncalls)"
+# shellcheck disable=SC2016  # nfn's shell expands it
 nfn 'gh_backoff_set $(($(date +%s) + 300)) "ratelimit: L"'
 out="$(nx session-monitor health)"
 check_eq "in a backoff: no gh call" "1" "$(ncalls)"
