@@ -42,6 +42,10 @@ These two rules prepare the plugin for more than one Herdr server. Today they ch
 - **The storage epoch.** `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epoch` names the layout of the state folders. No file, or the value `1`, is today's layout. A later release writes another value before it moves the lanes. Then every script of this release that writes or acts stops with `PLUGIN TOO OLD` (exit 9) and changes nothing. A hook exits 0 with no output. The engine loop ends at its next round. Update the plugin and start a new chat.
 - **`plugin_version`** in the session file: the version of the plugin copy that wrote the file last. `session.sh` writes it on each write. The orchestrator's client hook writes it when it differs (`session.sh stamp`).
 
+## Herdr's own lists
+
+`herdr-lists.sh` ([Epics in Herdr's own lists](herdr-lists.md)) keeps no data of its own. It writes to Herdr: the tokens `epic_head` and `epic_row` of each space, the token `task_step` of each agent, the order of the spaces and the order of the agents list. Herdr forgets all of it when it stops, and the plugin writes it again at the start. One empty file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/lists/<server>.view`, says that the agents list of that Herdr server is set.
+
 ## The cache of lane files as JSON
 
 The scripts read each lane file and session file as JSON (`read_json` in `scripts/src/common.sh`). One tick reads the same file many times, and yq is the costly step. Thus `read_json` keeps the JSON of each file in a cache:

@@ -58,6 +58,7 @@ E is an id or a name.
 - Exit 6 is a refusal: nothing changed. Show its line.
 - `LOCKED`: another orchestrator writes. Run the command once more.
 - Show the output of the script as it is.
+- "Show the epics in Herdr's list", "epics in the sidebar": run `bash "../../scripts/herdr-lists.sh" config` and show its output as it is. The user adds the text; never edit the Herdr configuration yourself.
 
 Take a change back only when the user asks. Never run `undo` on your own: the last change can be one of another orchestrator.
 
