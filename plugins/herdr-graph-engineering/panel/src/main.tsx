@@ -135,6 +135,7 @@ const source: ViewSource = mock
       debounceMs: FILE_SOURCE_DEFAULTS.debounceMs,
       watch: !has('--poll-only'),
       clockMs: 30_000,
+      epics: {script: fileURLToPath(new URL('../../scripts/epic.sh', import.meta.url)), epicsFile: join(state, 'epics', 'epics.json')},
     });
 // --mock only reports the commands; the real panel runs them (scripts/, as the bash panel does)
 const effects = mock
