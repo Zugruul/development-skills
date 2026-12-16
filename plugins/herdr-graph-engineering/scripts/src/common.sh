@@ -310,8 +310,13 @@ write_yaml() { # path
 # lock of the session folder (session.sh, decide.sh). A mirror that cannot be written is left as it
 # was; the YAML stays the source.
 write_session() { # path, json
-    local m="${1%.yaml}.json" t
     printf '%s' "$2" | write_yaml "$1"
+    write_mirror "$1" "$2"
+}
+
+# write_mirror PATH JSON: only the mirror of write_session, for the YAML file PATH
+write_mirror() { # path, json
+    local m="${1%.yaml}.json" t
     t="$(mktemp "$m.XXXXXX")" || return 0
     if printf '%s\n' "$2" >"$t" && mv -f "$t" "$m"; then return 0; fi
     rm -f "$t"

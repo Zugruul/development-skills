@@ -29,6 +29,7 @@ This file is the contract between the engine and a front end. A front end is a p
 | `<lane dir>/view.d/<file>.json` | One lane's `view.json` entry, one line | `engine.sh write_view` (`src/view.sh` `view_d_write`), right after `view.json`, only when the entry changed | `view` (an item) |
 | `<lane dir>/view.d/index.json` | The file, hash, section and size of each lane, in `view.json` order | `engine.sh write_view`, after the lane files, only when it changed | `viewIndex` |
 | `<lane dir>/view.seq` | One number, raised after each write of `index.json` | `engine.sh write_view`, after `index.json` | none |
+| `<lane dir>/view-epics.json` | The counts per epic ([The epics](#view-epicsjson-and-the-epics)) | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when it changed | `viewEpics` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/meta.json` | The meta record of a data stream | `monitor.sh push` (`src/stream.sh`) | `streamMeta` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/state.json` | The latest state record of a data stream | `monitor.sh push` | `streamState` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/active.jsonl`, `old.jsonl` | The appended records, one per line | `monitor.sh push` | `streamRecord`, each line |
@@ -127,6 +128,35 @@ The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileF
 
 The lane's other pull requests, in any repository, are listed too (`prs` of the lane entry, from `facts.mentioned`): every pull request URL in the lane file outside `facts`. The lane file's `attached_prs` keeps the ones the lane made or works on: `lane.sh pr --lane L --add <URL>` (`--remove` drops it), each PR URL of a recorded node result (`lane.sh node --ref`, kept when a retry records another ref) and of a late follow-up result (`report.sh`). A recorded `pr` of another repository (a review lane's target) is read the same way. Each shows with its facts (state, draft, checks) from the same batched query as the repository's own pull requests: the attach's own tick lists it (UNKNOWN until read), its write leaves a refresh request, and a forced refresh (`engine.sh facts --refresh`) inside the 15 s gap still fetches a URL the last query did not hold. A merged or closed one stays listed with its state; none is an own pull request, so none makes the lane merged or done. The standup copy links them beside the own ones, never as a started or done entry. Write a pull request that the orchestrator learns of with `lane.sh pr --add`, never only in a note: a `repo #N` without the URL is not read.
 
+## view-epics.json and the epics
+
+An epic is one result that two or more lanes make; an initiative is the reason for several epics ([Epics](../README.md#epics)). Four kinds of data, each with its schema:
+
+| Data | Holds | Writer | Schema |
+| --- | --- | --- | --- |
+| `<lane dir>/view-epics.json` | The counts per epic id for the lanes of **one** repository | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when its content changes | `viewEpics` |
+| `epic.sh show --json`, on stdout | The epics and initiatives with their names, their order and the counts of **every** repository | none: made when asked | `epicsShow` |
+| `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics/epics.yaml`, and `epics.json` with the same data | The names, "done when", order and state that the user decided | `epic.sh` (`lane.sh` only opens a closed epic that gets an open lane, and the closed initiative of that epic) | `epicsFile` |
+| `.../epics/history.jsonl` | One line per change, with every old and new value | `epic.sh`, `lane.sh` | `epicsHistory`, each line |
+
+**A front end reads `view-epics.json` and `epic.sh`, nothing else.** It calls `epic.sh` for a change, and never writes a file of this section. `view-epics.key`, `view-epics.cleared`, `week.jsonl` and `epics.yaml.before-restore` are for the scripts only.
+
+How to read it:
+
+1. Watch the `view-epics.json` of each repository for a change of a count. For a change of a name, an order or a state, watch `epics.json`.
+2. Run `epic.sh show --json` after a change. It adds the repositories up. Do this rather than adding them up yourself.
+3. A front end that adds up itself: take `epics.json`; follow `into` from id to id to the last epic (a merged epic is no entry of its own); add `total`, `closed` and each count of `open` over the repositories; take the first `work` of the order below; take the oldest `since` and the newest `last_closed` that are not empty.
+
+Rules:
+
+- **`work` is computed**, for one lane from its `section`: `needs`, `landable` and `queued` are the same; `planning`, `working` and `reviewing` are `working`; every other section is `quiet`. A group takes the first that one of its open lanes has, in this order: `needs`, `working`, `landable`, `queued`, `quiet`. `close` is a group with lanes and no open or queued lane: a front end shows `ready to close?`, and only for an epic whose `state` is not `closed`. A group with no lane is `quiet`.
+- `total` counts open, closed and cleared lanes. `closed` counts the closed and the cleared ones. `3/5` is a count of lanes, not a percentage of the goal.
+- An `id` in `view-epics.json` is the text of the lane file. It can be an id that `epics.json` does not have (a lost file, a wrong id): show the id as the name. In `epicsShow` such an entry has `known: false`. Never hide or stop a lane for it.
+- The entry with the id `""` holds the lanes with no epic, and lists only its open lanes. A monitor or ingest lane with no epic is not counted.
+- The order of `epics` and `initiatives` in `epicsShow` and `epics.json` is the order of the user. Do not sort them by state of the work: the list must not jump.
+- `warning` in `epicsShow` is one sentence when the list is lost or broken: show it once. `missing` names the repositories whose engine did not write the file yet.
+- `epic` in a lane entry of `view.json`, `view-panel.json` and `view.d/` is the same id; `created` is when the lane was made. Both are absent in an older view.
+
 ## view.d and view.seq
 
 A reader that reads at most 1 MiB a file (a Herdr app mod) reads one lane at a time from `view.d/`, and only the lanes that changed.
@@ -184,12 +214,12 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 jq -r --slurpfile s references/view.schema.json --arg def view -f tests/view-schema.jq <lane dir>/view.json
 ```
 
-- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `viewIndex`, `streamMeta`, `streamState` or `streamRecord`.
+- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `viewIndex`, `viewEpics`, `epicsShow`, `epicsFile`, `epicsHistory`, `streamMeta`, `streamState` or `streamRecord`.
 - A JSONL file gives one value per line, and each line is checked.
 - Each problem is one line, `<path>: <what>`. No output means that the file matches.
 - The checker knows the keywords that the schema uses: `$ref`, `anyOf`, `type`, `const`, `enum`, `properties`, `required`, `additionalProperties` and `items`. It ignores other keywords.
 
-`tests/section-panel.sh` ("the view contract") makes lanes of each kind, a CLOSED lane and one stream for each record type of `tests/fixtures/view-contract/streams.jsonl`. It runs a tick and checks every file against the schema. It also fails when the engine writes a lane or node field that the schema does not name.
+`tests/section-panel.sh` ("the view contract") makes lanes of each kind, a CLOSED lane and one stream for each record type of `tests/fixtures/view-contract/streams.jsonl`. It runs a tick and checks every file against the schema. It also fails when the engine writes a lane or node field that the schema does not name. `tests/section-epics.sh` checks the four definitions of the epics.
 
 ## Change the contract
 

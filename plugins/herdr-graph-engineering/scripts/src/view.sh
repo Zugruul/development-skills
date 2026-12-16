@@ -1044,7 +1044,7 @@ view_build() {
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
-             section: $sec, base_section: $base_sec,
+             section: $sec, base_section: $base_sec, epic: (($l.inputs.epic // "") | tostring), created: ($l.created // ""),
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
              # the standup timeline (src/standup.sh): the entries, In progress, the shared marker and the
              # count after it (B), or of every entry when never shared (A)
@@ -1318,7 +1318,7 @@ VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
     {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
-     recent: ((.recent // [])[-1:]), closed, close_id, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
+     recent: ((.recent // [])[-1:]), closed, close_id, epic, created, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
      prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)
        + (if (.checks | type) == "string" then {checks}
           elif (.checks | type) == "array" then {checks: [.checks[] | select(type == "object" and (pass | not))

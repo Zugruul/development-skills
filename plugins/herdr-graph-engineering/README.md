@@ -128,6 +128,30 @@ A **lane** is one step of work toward a ticket. Several lanes can carry the same
 - A ticket made after the lane started (for example by its investigation) is attached with `lane.sh set --lane <lane> --key ticket --value <id>`. The same command changes it; `--value ""` clears it. The lane and its agents keep running.
 - A ticket is optional. Work with no ticket (personal or open-source work) runs the same; the standup then names it by its pull request, else by its idea.
 
+## Epics
+
+A **lane** is one idea. An **epic** is one result that two or more lanes make, with a "done when" sentence. An **initiative** is the reason for several epics. A lane has at most one epic, and an epic at most one initiative. All of it is optional: a lane with no epic works as before and shows under "No epic".
+
+In the orchestrator chat, "task" and "lane" mean the same. (The lane type `task` is one pattern, for work that is not a code change.)
+
+| You say | What happens |
+| --- | --- |
+| `epic: faster checkout, done when a checkout takes under 2 seconds` | Makes the epic. With no "done when", the orchestrator writes a draft and shows it |
+| `initiative: sell more` | Makes the initiative |
+| `plan the epic faster checkout` | One list of its lanes with their lane types; your one answer starts them |
+| `move task X to epic E`, `take task X out of its epic` | Changes the epic of a lane, also of a closed one |
+| `rename epic E to N`, `merge epic A into B`, `epic E first` | The id stays, so no lane file changes |
+| `park epic E`, `resume epic E` | A parked epic goes below the open ones, and its queued lanes wait. A lane that you paused yourself stays paused |
+| `close epic E` | Closes it, or names its open lanes. With proof of the "done when", the orchestrator closes it and tells you one line |
+| `undo` | Takes the last epic change back, and then the one before |
+| `show the epics`, `what is next` | The epics with their state and counts; at most 3 next steps, and the epics that are "ready to close?" |
+
+- **A new lane gets its epic without a question**, and the line about its start shows it. Small repairs go under "No epic". The rules: [the router](references/router.md#7-epics).
+- **The state of the work and the counts are computed** from the lanes of every repository, the closed and cleared ones too. Nobody types them.
+- **Files.** `~/.local/state/herdr-graph/epics/` holds `epics.yaml`, `epics.json` (the same data) and `history.jsonl` (every change). The epic of a lane is `inputs.epic` in its lane file. `epic.sh restore --at <time>` builds the list of a past time again. A lost or broken list stops no lane: the epics then show by their ids.
+- **Clients.** Claude Code and Codex name the skill `herdr-graph-engineering:epic`; OpenCode names it `epic`. The scripts are the same for all three.
+- **Front ends.** The data is in `view-epics.json` and `epic.sh show --json` ([the contract](references/view-contract.md#view-epicsjson-and-the-epics)). The side panel and the GUI front end do not show epics yet.
+
 ## What you see in the panel
 
 Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Without the Herdr plugin, `display` prints the same picture as text.
@@ -193,6 +217,8 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
+| Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
+| Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 
 ## Stop the engine timer
