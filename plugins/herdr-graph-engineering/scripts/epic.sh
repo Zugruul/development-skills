@@ -390,10 +390,11 @@ restore)
         | "  \(.lane) (\(.repo | split("/")[-1])): \(if .old == "" then "no epic" else .old end) -> \(if .new == "" then "no epic" else .new end), \($a)"')"
     # the history line compares with the file, or with the last known state when the file is gone or broken
     if [ "$EPICS_STATE" != ok ]; then EPICS_JSON="$(replay "")"; write_session "$D/epics.yaml" "$new"; fi
+    # the epics of before too: an epic that the restore removes has no park any more
+    ids=()
+    while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(printf '%s\n' "$EPICS_JSON" "$new" | jq -rs '[.[].epics[].id] | unique[]')
     epics_commit restore "restored the epics of $at" "$new" || die "could not write $D"
     unlock
-    ids=()
-    while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(jq -r '.epics[].id' <<<"$EPICS_JSON")
     [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" ${ids[@]+"${ids[@]}"}
     printf 'RESTORED the epics of %s\n' "$at"
     [ -z "$moved" ] || printf 'These tasks changed their epic after that time; they keep it. Move one with lane.sh set --key epic:\n%s\n' "$moved" ;;
