@@ -96,10 +96,10 @@ It holds no token and no query text.
 
 `scripts/pr-ci.sh --pr URL` tells the CI state from the facts cache. `--wait --timeout S` waits for it. It sends nothing to GitHub.
 
-- Each answer gives the age of the facts. Facts older than `HERDR_GRAPH_CI_FACTS_MAX` seconds (300) give `unknown`.
-- Right after a push, the facts are of the commit before it. The state is then `running`.
+- An answer gives the age of the facts. Facts older than `HERDR_GRAPH_CI_FACTS_MAX` seconds (300) give `unknown`.
+- Right after a push, the facts are of the commit before it, or of the commit that a rebase or an amend replaced. The state is then `running`.
 - Without the engine loop, the facts do not change. The command says so, and a wait ends immediately.
-- A lane of the repository must name the pull request.
+- A lane of the repository must name the pull request. When the last fetch did not read it, or when it is merged or closed, the state is `unknown`. The line then gives the last known state with no age, because its age is not known.
 
 Agents use this command. They do not poll `gh pr checks`: one such call is 4 GraphQL requests, and a poll every 30 s is 480 requests an hour.
 
