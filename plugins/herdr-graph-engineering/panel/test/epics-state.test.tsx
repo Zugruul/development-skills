@@ -481,3 +481,25 @@ test('the App with no epics data and epics as the saved screen: the control scre
   assert.equal(read(GARDEN).data?.epics.length, 7);
   assert.equal(closedRefs(1, 'x').length, 1);
 });
+
+// ---- an open task and a closed one with the same name ----
+
+const TWIN_CLOSED = lane('pick', 'closed', {closed: '2026-03-01T00:00:00Z'});
+const TWINS = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'done')])]}, [lane('pick', 'done'), TWIN_CLOSED]);
+
+test('a closed task with the same name: the epics screen shows and opens the open one', () => {
+  const item = itemsOf(ON, TWINS).find((i) => i.id === task('pick'));
+  assert.equal(item?.kind === 'task' ? item.lane?.section : '', 'done');
+  const [asked] = act(on(task('pick'), ON, TWINS), {type: 'close'}, TWINS);
+  assert.deepEqual(asked.popup, {kind: 'confirm', key: `${ROOT}#pick`, verb: 'close'});
+});
+
+test('a yes never acts on the other task of that name: "to closed" clears no closed task, "clear" closes no open one', () => {
+  const asked = act(on(task('pick'), ON, TWINS), {type: 'close'}, TWINS)[0];
+  const [next, effect] = act(asked, {type: 'submit'}, TWINS);
+  assert.deepEqual([effect, next.popup], [null, null]);
+  assert.match(next.message, /pick.*same name/);
+  const open = snapOf({epics: []}, [TWIN_CLOSED, lane('pick', 'done')]);
+  const [kept, none] = act({...INITIAL, popup: {kind: 'confirm', key: `${ROOT}#pick`, verb: 'clear'}}, {type: 'submit'}, open);
+  assert.deepEqual([none, kept.popup], [null, null]);
+});
