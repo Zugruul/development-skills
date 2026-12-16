@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.132.6 — 2026-12-15
+
+- fix(herdr-graph-engineering): gh's hint block on stderr stays out of the data and the error text (#973) (`e41c541a`)
+
 ### v0.132.5 — 2026-12-15
 
 - fix(herdr-graph-engineering): the merge record states the real result of CI (#972) (`37178f3e`)
