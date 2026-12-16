@@ -1342,6 +1342,8 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'confirm': {
       if (intent.type !== 'submit' && intent.type !== 'close') return [state, null];
       const lane = ctx.lanes.get(popup.key);
+      // the lane closed since the question, or a closed and an open lane have this name: never act on the other kind
+      if (lane && (lane.section === 'closed') !== (popup.verb === 'clear')) return [{...closed, message: `${lane.lane}: ${lane.section === 'closed' ? 'a closed' : 'an open'} lane has the same name; nothing changed, ask for it in the chat`}, null];
       return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
     }
     case 'answer': {

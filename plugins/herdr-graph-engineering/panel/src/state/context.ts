@@ -26,7 +26,7 @@ import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type Pane
 import {currentMove, currentMoveAt, handKey, keyActsOnEpics, moveButtons, moveKey, moves as movesOf, workingLanes, type Move} from '../model/next-move.js';
 import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
 import type {ReasonLink} from '../model/reason.js';
-import {epicCursorIndex, drawnState, epicsScreen, epicsTab, type EpicFolds, type EpicsRead} from '../model/epics.js';
+import {epicCursorIndex, drawnState, epicsScreen, epicsTab, openFirst, type EpicFolds, type EpicsRead} from '../model/epics.js';
 import {epicsLines} from '../model/epics-cells.js';
 import {INK_MAP, type Context} from './hit.js';
 
@@ -91,8 +91,9 @@ export const TOP_TAB_ROWS = 1;
 
 /** The epics screen of a state: its rows, and the lines they take, for its folds and for other ones. */
 function epicsLayout(state: PanelState, inp: Inputs, read: EpicsRead) {
+  const lanes = openFirst(inp.snap.lanes);
   const lay = (folds: EpicFolds, cursor: PanelState['epicsCursor'] | 'none') => {
-    const view = epicsScreen(read, inp.lanes, folds, state.filter, inp.snap.now);
+    const view = epicsScreen(read, lanes, folds, state.filter, inp.snap.now);
     const drawn = epicsLines(view, inp.columns - 2, cursor === 'none' ? -1 : epicCursorIndex(view.items, cursor), inp.snap.now);
     return {items: view.items, tasks: view.tasks, ...drawn, total: drawn.lines.length};
   };

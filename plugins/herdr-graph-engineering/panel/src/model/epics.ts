@@ -3,6 +3,7 @@
 // come from the output: the panel has no rule of its own for them, and never sorts epics by state.
 // Data module (panel/module-kinds.txt): no terminal cells. model/epics-cells.ts draws it.
 
+import {laneKey} from './derive.js';
 import {cleanText} from './clean.js';
 import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, Screen} from './types.js';
 
@@ -142,6 +143,13 @@ export const NONE_ID = 'none';
 export const DONE_ID = 'done';
 export const READING = 'reading the epics …';
 const refKey = (l: EpicLane): string => `${l.root}#${l.lane}`;
+
+/** The lanes by key for the open tasks of the screen: an open lane wins over a closed one with the same name. */
+export function openFirst(lanes: readonly Lane[]): ReadonlyMap<string, Lane> {
+  const out = new Map<string, Lane>();
+  for (const l of lanes) if (l.section !== 'closed' || !out.has(laneKey(l))) out.set(laneKey(l), l);
+  return out;
+}
 
 /** "ready to close?": every task is closed, and the user did not close or park the epic. */
 const isReady = (e: Epic): boolean => e.work === 'close' && e.state === 'open';

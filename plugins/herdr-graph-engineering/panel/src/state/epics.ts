@@ -95,7 +95,7 @@ function fold(state: PanelState, ctx: Context, item: EpicItem, open: boolean | n
 function onTask(state: PanelState, intent: Intent, ctx: Context, lane: Lane): Result {
   const key = laneKey(lane);
   const row: Row = {kind: 'lane', id: `L${key}`, key, lane, folded: true};
-  const [next, effect] = update({...state, screen: 'control', mode: 'list', cursorId: row.id}, intent, {...ctx, rows: [row]});
+  const [next, effect] = update({...state, screen: 'control', mode: 'list', cursorId: row.id}, intent, {...ctx, rows: [row], lanes: new Map(ctx.lanes).set(key, lane)});
   return [{...next, screen: state.screen, mode: state.mode, cursorId: state.cursorId, scroll: state.scroll}, effect];
 }
 
