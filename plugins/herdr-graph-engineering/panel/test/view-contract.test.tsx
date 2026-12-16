@@ -59,6 +59,14 @@ const MAPPED: Record<string, readonly string[]> = {
   Decision: ['decision'],
   ReviewFinding: ['reviewFinding'],
   ReviewSummary: ['review'],
+  // the output of epic.sh show --json, which model/epics.ts reads
+  EpicOpen: ['epicOpen'],
+  EpicRepo: ['epicRepo'],
+  EpicLane: ['epicLane'],
+  EpicGroup: ['showGroup'],
+  Epic: ['showEpic'],
+  Initiative: ['showInitiative'],
+  EpicsShow: ['epicsShow'],
 };
 
 /** The interfaces that are no copy of a view file part, and why (references/view-contract.md, "The panel's types"). */
@@ -74,6 +82,7 @@ const NOT_MAPPED: Record<string, string> = {
   OrchestratorNeed: 'from the session files, not from a view file',
   UserNote: 'from the session files, not from a view file',
   AlertRef: 'the panel names its own alerts (live-source.ts), from no view file',
+  EpicsRead: 'the last read of epic.sh show --json and why it failed (source/epics-source.ts), from no view file',
   ViewSnapshot: 'the panel read of every view file and session file together',
 };
 

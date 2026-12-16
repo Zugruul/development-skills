@@ -26,7 +26,7 @@ const name = (e: EpicEntry): string => {
   }
 };
 const names = (v: EpicsView): string[] => v.groups.flatMap((g) => g.map(name));
-const text = (s: Show | EpicsRead, width = 108, opt: Parameters<typeof view>[1] = {}): string[] => epicsLines(view(s, opt), width, -1, NOW).lines.map(lineText);
+const text = (s: Show | EpicsRead, width = 108, opt: Parameters<typeof view>[1] = {}): string[] => epicsLines(view(s, opt), width, -1, NOW).lines.map((l) => lineText(l).trimEnd());
 const lineOf = (lines: readonly string[], part: string): string => lines.find((l) => l.includes(part)) ?? assert.fail(`no line with ${part} in\n${lines.join('\n')}`);
 
 test('parse: the output of epic.sh; another version or no object is refused, unknown fields are left out', () => {

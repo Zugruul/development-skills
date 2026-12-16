@@ -675,6 +675,79 @@ export interface UserNote {
 }
 
 /** One read of every repository's view.json, plus the session needs. */
+/** The top tabs of the panel: the lanes, the epics, the standup. */
+export type Screen = 'control' | 'epics' | 'standup';
+
+/** The state of an epic's work, from its open lanes (view.schema.json epicWork); close: every lane is closed. */
+export type EpicWork = 'needs' | 'working' | 'landable' | 'queued' | 'quiet' | 'close';
+
+/** The open and queued lanes of a group, by what their work is. */
+export interface EpicOpen {
+  readonly needs: number;
+  readonly working: number;
+  readonly landable: number;
+  readonly queued: number;
+  readonly quiet: number;
+}
+
+export interface EpicRepo {
+  readonly root: string;
+  readonly repo: string;
+}
+
+/** A lane as epic.sh show --json names it in its epic. */
+export interface EpicLane {
+  readonly lane: string;
+  readonly place: string;
+  readonly work: string;
+  readonly section: string;
+  readonly root: string;
+  readonly repo: string;
+}
+
+/** The counts of an epic, or of the lanes with no epic, over every repository (epic.sh show --json). */
+export interface EpicGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly work: EpicWork;
+  readonly work_text: string;
+  readonly total: number;
+  readonly closed: number;
+  readonly open: EpicOpen;
+  readonly repos: readonly EpicRepo[];
+  readonly lanes: readonly EpicLane[];
+}
+
+/** One epic: its counts and what the user decided. done: the "done when" sentence; initiative: an id, empty when none. */
+export interface Epic extends EpicGroup {
+  readonly done: string;
+  readonly initiative: string;
+  readonly state: 'open' | 'parked' | 'closed';
+  readonly closed_at: string;
+  /** False: an id of a lane that the list of epics does not have. */
+  readonly known: boolean;
+}
+
+export interface Initiative {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** The output of epic.sh show --json, as far as the panel reads it. The lists are in the order of the user. */
+export interface EpicsShow {
+  readonly warning: string;
+  readonly missing: readonly string[];
+  readonly initiatives: readonly Initiative[];
+  readonly epics: readonly Epic[];
+  readonly none: EpicGroup;
+}
+
+/** The panel's last read of the epics (source/epics-source.ts): data null until the first good one; error: why the last read failed, else empty. */
+export interface EpicsRead {
+  readonly data: EpicsShow | null;
+  readonly error: string;
+}
+
 export interface ViewSnapshot {
   readonly lanes: readonly Lane[];
   readonly needs: readonly OrchestratorNeed[];
@@ -696,4 +769,6 @@ export interface ViewSnapshot {
   readonly standup?: StandupSummary;
   /** Why the engine could not build the standup summary (view-standup.error), else missing. */
   readonly standupError?: string;
+  /** The epics; missing when nothing gives them (an older engine, no file of the epics yet). */
+  readonly epics?: EpicsRead;
 }
