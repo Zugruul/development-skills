@@ -8,7 +8,7 @@
 #   --pr URL      the pull request; a lane of the repository must name it, or no facts are read for it
 #   --repo DIR    the repository whose facts to read (default: the current folder; a worktree is fine)
 #   --head SHA    the commit the checks must be of. Default: the pushed commit this checkout knows
-#                 (origin/<branch>), when the facts are of a commit before it
+#                 (origin/<branch>), when the facts are of a commit before it or of one it replaced
 #   --wait        look again every --every seconds (10) until CI passed or failed
 #   --timeout S   required with --wait: stop after S whole seconds
 # Prints one line: CI <state> <url> @<head>: <the checks in words>; facts <n> s old
@@ -83,10 +83,13 @@ look() {
     fi
     pj="$(jq -c '. + {statusCheckRollup: .checks}' <<<"$pj")"
     h="$(jq -r '.headRefOid // ""' <<<"$pj")"
-    # right after a push the facts are of the commit before it: those checks say nothing about this one
+    # right after a push the facts are of the commit before it, or of the one a rebase or an amend
+    # replaced: those checks say nothing about this one. The facts are the newer ones when this
+    # checkout does not know their commit, or when it comes after origin's. A fork's branch is not origin's.
     if [ -z "$want" ]; then
-        pushed="$(git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$(jq -r '.headRefName // ""' <<<"$pj")" 2>/dev/null)"
-        [ -z "$pushed" ] || [ "$pushed" = "$h" ] || ! git -C "$repo" merge-base --is-ancestor "$h" "$pushed" 2>/dev/null || want="$pushed"
+        pushed="$(git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$(jq -r 'if .isCrossRepository == true then "" else .headRefName // "" end' <<<"$pj")" 2>/dev/null)"
+        if [ -n "$pushed" ] && [ "$pushed" != "$h" ] && git -C "$repo" cat-file -e "$h^{commit}" 2>/dev/null &&
+            ! git -C "$repo" merge-base --is-ancestor "$pushed" "$h" 2>/dev/null; then want="$pushed"; fi
     elif [ "${h#"$want"}" != "$h" ]; then want="$h"; fi
     ci_verdict "$pj" "" "$repo" "" "$want"
     st="$(jq -r '.state // ""' <<<"$pj")"
