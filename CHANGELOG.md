@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.134.0 — 2026-12-16
+
+- feat(herdr-graph-engineering): Herdr's own lists show repository, epic and task (#976) (`a0748d85`)
+
 ### v0.133.1 — 2026-12-16
 
 - fix(herdr-graph-engineering): an epic change or undo that fails halfway leaves the lane and the list as they were (#975) (`3f1c7f07`)

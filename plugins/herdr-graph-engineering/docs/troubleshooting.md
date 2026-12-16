@@ -32,6 +32,16 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 | The panel shows `GitHub facts stale ... (network error ...)`. | GitHub could not be reached: no connection, DNS, a timeout or a 5xx answer. It is no limit. | Check the network. The next try comes after 2 minutes at most. |
 | A repository's lanes do not show. | The panel and the orchestrator see a different `XDG_STATE_HOME`. | Start both with the same `XDG_STATE_HOME`. See [Files and state](files-and-state.md#which-repositories-are-shown). |
 
+## Herdr's own lists
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| The spaces list shows no epics. | The text is not in your Herdr configuration. | Run `bash scripts/herdr-lists.sh config` and follow it. See [Epics in Herdr's own lists](herdr-lists.md). |
+| The spaces list is empty or shows empty rows. | The text is there, but the Herdr plugin is missing or disabled, so nothing fills the rows. | Enable the plugin, then run `bash scripts/herdr-lists.sh write`. Or remove the text. |
+| The epics show, but in a wrong order, with a heading twice. | Neither `perl` nor Node.js is on `PATH`. Herdr takes the order only on its socket. | Install one of them. |
+| The tasks of a repository have an icon, but no epic. | The space of the repository itself is closed. Herdr then draws no group. | Open a space in the main checkout of the repository. |
+| The names are cut too early or too late after you dragged the edge of the sidebar. | Herdr sends no event for that. | Wait for the next change, or run `bash scripts/herdr-lists.sh write`. |
+
 ## Lanes and gates
 
 | Symptom | Cause | Fix |

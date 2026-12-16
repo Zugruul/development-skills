@@ -316,6 +316,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/standup.sh"
 # shellcheck source=src/epics.sh
 . "$HERE/src/epics.sh"
+# shellcheck source=src/lists.sh
+. "$HERE/src/lists.sh"
 # the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
 # shellcheck source=src/copies.sh
 . "$HERE/src/copies.sh"
@@ -2004,6 +2006,10 @@ write_view() {
     # the counts per epic (src/epics.sh), only when the view changed. SKIP_G is the checksum of the view of
     # this tick; a view built again after it (MOVED) has none
     epics_view_write "$d" "$r" "$([ "${MOVED:-1}" != 0 ] || printf '%s' "${SKIP_G:-}")"
+    # the epics in Herdr's own lists, only when the view changed and the user has the text in the configuration.
+    # Not for a lane that epic.sh undo moves: the undo can still fail, and it writes the lists at its end
+    [ "$EPICS_VIEW_SAME" = 1 ] || [ -n "${HERDR_GRAPH_EPIC_UNDO:-}" ] || ! lists_on || bash "$HERE/herdr-lists.sh" write </dev/null >/dev/null 2>&1
+    return 0
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
@@ -2122,7 +2128,7 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
     for x in "$@"; do hand+=(--repo "$x"); done
     [ -z "$lane" ] || hand+=(--lane "$lane")
     [ "$no_gh" -eq 0 ] || hand+=(--no-gh)
-    (HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
+    (env -u HERDR_GRAPH_EPIC_UNDO HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
 }
 
 tick() {
@@ -2643,7 +2649,7 @@ loop_log() {
 
 # loop_start SCRIPTS-DIR WHO: start a loop of that copy in the background; WHO goes to its start line
 loop_start() {
-    (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL HERDR_GRAPH_LOOP_STARTER="$2" bash "$1/engine.sh" loop </dev/null >/dev/null 2>&1 &)
+    (env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EPIC_UNDO HERDR_GRAPH_LOOP_STARTER="$2" bash "$1/engine.sh" loop </dev/null >/dev/null 2>&1 &)
 }
 
 # loop_exit_log RC: the EXIT trap's line in loop.log: why the loop ends (LOOP_WHY, set where it
