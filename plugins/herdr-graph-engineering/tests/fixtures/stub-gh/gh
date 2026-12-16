@@ -25,8 +25,10 @@
 #   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
 #                      equals it, else 200 with that ETag
 #   $GH_STUB_DIR/gh-hint  printed on stdout after every answer, as gh adds its "hint: ... gh event listen" block
+#   $GH_STUB_DIR/gh-hint-err  printed on stderr before every answer, a failing one too (gh 2.106.1 prints the block there)
 set -u
 d="${GH_STUB_DIR:?GH_STUB_DIR is not set}"
+[ ! -f "$d/gh-hint-err" ] || [ -n "${GH_STUB_HINTED:-}" ] || cat "$d/gh-hint-err" >&2
 if [ -f "$d/gh-hint" ] && [ -z "${GH_STUB_HINTED:-}" ]; then
     GH_STUB_HINTED=1 "$0" "$@"; rc=$?
     cat "$d/gh-hint"

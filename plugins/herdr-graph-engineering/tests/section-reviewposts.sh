@@ -389,6 +389,19 @@ check "another account's reply or another text is no copy: it posts" "REPLY POST
 out="$(rpreply --pr "$RP_PR" --comment 9 --body-file "$RP_GD/reply.md")"; rc=$?
 check_rc "a comment that is not on the pull request is refused" 6 "$rc"
 check "and named" "NO COMMENT: 9" "$out"
+# gh prints its hint block on stderr, also when the call succeeds
+gh_hint >"$RP_GD/gh-hint-err"
+printf 'With a hint.\n' >"$RP_GD/reply2.md"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply2.md")"; rc=$?
+check_rc "gh's hint on stderr: the reply is posted" 0 "$rc"
+check_eq "the hint on stderr: only the post is printed" "REPLY POSTED 7 https://github.com/o/r/pull/x#discussion_r7" "$out"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply2.md")"
+check_eq "the hint on stderr: the account is read right, so a second run posts nothing" "REPLY EXISTS 7 https://github.com/o/r/pull/x#discussion_r7" "$out"
+echo "gh: Not Found (HTTP 404)" >"$RP_GD/gh-fail"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply2.md")"; rc=$?
+check_rc "the hint and a failing gh: exit 1" 1 "$rc"
+check "the message is gh's error, not the hint" "gh: could not read the account: gh: Not Found (HTTP 404)" "$out"
+rm -f "$RP_GD/gh-fail" "$RP_GD/gh-hint-err"
 
 echo "== reviewposts: a review lane keeps its approve and poster =="
 rp lane new --repo "$RP_REPO" --lane rv --pattern review --idea x --input pr="$RP_PR" >/dev/null
@@ -459,6 +472,13 @@ check "with the reviews" "looks off" "$(jq -r '.reviews[0].body' "$RP_TMP/t5.jso
 check "and the review comments" "a.sh:4" "$(jq -r '.comments[0] | "\(.path):\(.line)"' "$RP_TMP/t5.json")"
 check "two reads" "2" "$(grep -c . "$RP_TMP/gh.log")"
 check "and no write" "0" "$(grep -cE -- '-X |--method|-f |--field' "$RP_TMP/gh.log")"
+gh_hint >"$RP_TMP/gh-hint-err"
+check "pr-threads.sh: gh's hint on stderr stays out of the JSON" "THREADS $RP_PR $RP_TMP/t5h.json (1 reviews, 1 comments)" "$(rp pr-threads --pr "$RP_PR" --out "$RP_TMP/t5h.json")"
+echo "gh: Not Found (HTTP 404)" >"$RP_TMP/gh-fail"
+out="$(rp pr-threads --pr "$RP_PR" --out "$RP_TMP/t5h.json")"; rc=$?
+check_rc "pr-threads.sh: the hint and a failing gh: exit 1" 1 "$rc"
+check "pr-threads.sh: the message is gh's error, not the hint" "gh: could not read the reviews of $RP_PR: gh: Not Found (HTTP 404)" "$out"
+rm -f "$RP_TMP/gh-fail" "$RP_TMP/gh-hint-err"
 rp make-review-stack --pr "$RP_PR" --pr "$RP_PR6" --out "$RP_TMP/stack.yaml" >/dev/null
 rp lane new --repo "$RP_REPO" --lane st --pattern-file "$RP_TMP/stack.yaml" --idea x --branch feat/rp >/dev/null
 yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/st.yaml"
