@@ -50,6 +50,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/epics.sh
 . "$HERE/src/epics.sh"
+# shellcheck source=src/lists.sh
+. "$HERE/src/lists.sh"
 epoch_guard
 require_tools jq yq git
 
@@ -80,7 +82,12 @@ while [ $# -gt 0 ]; do
 done
 
 D="$(epics_dir)"
-trap 'unlock' EXIT
+# after a change (CHANGED) the spaces list of Herdr gets its new names and its new order (herdr-lists.sh)
+CHANGED=0
+exit_hook() { # common.sh calls it at the exit, after the unlock
+    [ "$CHANGED" -eq 0 ] || ! lists_on || bash "$HERE/herdr-lists.sh" write </dev/null >/dev/null 2>&1
+}
+trap 'unlock; exit_hook' EXIT
 
 # text_ok FLAG VALUE MAX: one line, not blank, at most MAX characters, no credential
 text_ok() {
@@ -107,6 +114,7 @@ put() {
     shift 3
     new="$(jq -c "$@" "$EPICS_JQ$prog" <<<"$EPICS_JSON")" || die "could not change the epics"
     epics_commit "$op" "$text" "$new" || die "could not write $D"
+    CHANGED=1
     unlock
 }
 # row E [epic|initiative]: sets ID, KIND (epic or initiative), NAME and STATE of the row E names; dies (6) for none
@@ -375,6 +383,7 @@ undo)
             else . end)' <<<"$EPICS_JSON")" || die "could not undo"
     back="$(jq -c '[.changes[] | select(.kind == "lane") | {kind, repo, lane, old: .new, new: .old}]' <<<"$last")"
     epics_commit undo "undid: $text" "$new" "$back" "$(jq -c '{of: .n}' <<<"$last")" || die "could not write $D"
+    CHANGED=1
     unlock
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(jq -r '.changes[] | if .kind == "epic" then .id elif .kind == "lane" then (.old, .new) else empty end' <<<"$last")
@@ -399,6 +408,7 @@ restore)
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(printf '%s\n' "$EPICS_JSON" "$new" | jq -rs '[.[].epics[].id] | unique[]')
     epics_commit restore "restored the epics of $at" "$new" || die "could not write $D"
+    CHANGED=1
     unlock
     [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" ${ids[@]+"${ids[@]}"}
     printf 'RESTORED the epics of %s\n' "$at"

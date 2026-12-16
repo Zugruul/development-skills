@@ -34,7 +34,7 @@ hset() { jq -c "$@" "$HL_TMP/state.json" >"$HL_TMP/state.new" && mv "$HL_TMP/sta
 calls() { : >"$HL_TMP/calls.log"; : >"$HL_TMP/socket.log"; }
 ncalls() { grep -c -- "$1" "$HL_TMP/calls.log" || :; }
 nsock() { grep -c -- "$1" "$HL_TMP/socket.log" || :; }
-ms_now() { perl -MTime::HiRes=time -e 'printf "%d\n", time * 1000'; }
+ms_now() { perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e 'printf "%d\n", clock_gettime(CLOCK_MONOTONIC) * 1000'; } # never the wall clock: it can jump (WSL)
 
 # space ID LABEL REPO LINKED STATUS: one workspace of Herdr; REPO "" for a space of no repository
 space() {
@@ -61,7 +61,7 @@ draw() {
           def grouped($k): $k != "" and any($ws[]; key == $k and .worktree.is_linked_worktree) and any($ws[]; key == $k and (.worktree.is_linked_worktree | not));
         reduce range($ws | length) as $i ({out: [], seen: []}; $ws[$i] as $x | ($x | key) as $k
             | if grouped($k) | not then .out += [$x | rows | to_entries[] | put(if .key == 0 then " " else "   " end; .value)]
-              elif $k | IN(.seen[]) then .
+              elif .seen | index($k) then .
               else .seen += [$k] | [$ws[] | select(key == $k and .worktree.is_linked_worktree)] as $c
                   | .out += [$ws[] | select(key == $k and (.worktree.is_linked_worktree | not)) | rows | to_entries[] | put(if .key == 0 then " " else "   " end; .value)]
                   | .out += [range($c | length) as $n | ($n + 1 == ($c | length)) as $last | $c[$n] | rows | to_entries[]
@@ -169,8 +169,9 @@ check_eq "26 columns: the names get shorter, the marks stay" " shop !1
         ●! banner-mode…" "$(draw 26)"
 calls; lists write
 check_eq "nothing changed: it writes nothing" "0 0" "$(ncalls report-metadata) $(nsock .)"
-# the user drags the edge of the list: Herdr keeps that width in its own state
-hl_pref() { mkdir -p "$HL_TMP/state/herdr/client-shell"; printf '%s\n' "$1" >"$HL_TMP/state/herdr/client-shell/local-$(printf '%s' "$HL_SOCK" | perl -Mbigint -0777 -ne 'my $h = 0xcbf29ce484222325; for (unpack "C*") { $h = (($h ^ $_) * 0x100000001b3) % (2 ** 64) } printf "%s", substr("0" x 16 . substr($h->as_hex, 2), -16)').json"; }
+# the user drags the edge of the list: Herdr keeps that width in its own state, in a file named by the
+# socket of its clients (herdr.sock: herdr-client.sock), as seen in a real session of Herdr 0.9.5
+hl_pref() { mkdir -p "$HL_TMP/state/herdr/client-shell"; printf '%s\n' "$1" >"$HL_TMP/state/herdr/client-shell/local-$(printf '%s' "${HL_SOCK%.sock}-client.sock" | perl -Mbigint -0777 -ne 'my $h = 0xcbf29ce484222325; for (unpack "C*") { $h = (($h ^ $_) * 0x100000001b3) % (2 ** 64) } printf "%s", substr("0" x 16 . substr($h->as_hex, 2), -16)').json"; }
 hl_pref '{"sidebar_width":36}'
 lists write
 check_eq "the width that the user dragged wins" "$HL_36" "$(draw 36)"
@@ -186,7 +187,8 @@ echo "== herdr lists: the order =="
 hl_config 36; hl_world; lists write
 check_eq "one move for the repository in the wrong order, one for the other" "2" "$(nsock workspace.move_block)"
 check_eq "the spaces keep their repositories in order" "shop art art-3d" "$(hs '[.workspaces[] | select(.worktree.is_linked_worktree | not) | .label] | join(" ")')"
-hl epic order new-search --first >/dev/null
+out="$(hl epic order new-search --first)"
+check "the order is changed" "FIRST new-search" "$out"
 check_eq "a new epic order is there at once" "search-index-impl pay-button cart-total card-errors lint-red" "$(hs '[.workspaces[] | select(.worktree.repo_name == "shop" and .worktree.is_linked_worktree) | .label] | join(" ")')"
 check "the heading goes with it" "   ├─ ▾ New search" "$(draw 36 | sed -n 2p)"
 hl epic park new-search >/dev/null
@@ -209,6 +211,12 @@ HL_PATH="$FIX/stub-herdr:$HL_TMP/nobin" lists write; rc=$?
 check_rc "no perl and no node: exit 0" 0 "$rc"
 check_eq "no move is sent" "0" "$(nsock .)"
 check_absent "no row is empty" "EMPTY" "$(draw 36)"
+check_eq "the headings fit the order that stayed" "2" "$(draw 36 | grep -c 'Quick checkout')"
+if p="$(command -v node)"; then
+    printf '#!/bin/sh\nexec "%s" "$@"\n' "$p" >"$HL_TMP/nobin/node"; chmod +x "$HL_TMP/nobin/node"
+    HL_PATH="$FIX/stub-herdr:$HL_TMP/nobin" lists write
+    check_eq "node in place of perl: the order is there" "pay-button cart-total card-errors search-index-impl lint-red" "$(hs '[.workspaces[] | select(.worktree.repo_name == "shop" and .worktree.is_linked_worktree) | .label] | join(" ")')"
+else echo "SKIP node in place of perl: no node here"; fi
 
 echo "== herdr lists: after each change, at most 2 seconds =="
 hl_world; lists write
@@ -234,8 +242,9 @@ check_eq "the next task of the epic has the heading" "   ├─ ▾ Quick checko
 check_eq "under it the task" "   │    ●! cart-total" "$(draw 36 | sed -n 3p)"
 # a burst of events: one pass runs and one waits
 calls
-for _ in 1 2 3 4 5 6 7 8; do lists event & done
-wait $(jobs -p | grep -v "^$HL_SRV\$")
+pids=""
+for _ in 1 2 3 4 5 6 7 8; do lists event & pids="$pids $!"; done
+for p in $pids; do wait "$p"; done
 check "8 events at once: at most 4 passes ($(ncalls 'api snapshot'))" "yes" "$([ "$(ncalls 'api snapshot')" -le 4 ] && echo yes || echo no)"
 # Herdr lost the texts in a restart
 hset '.workspaces |= map(del(.tokens)) | del(.agent_view)'; lists startup
@@ -259,7 +268,7 @@ lists event
 out="$(draw 36)"
 check_eq "a space that is no task, with an agent that waits" " ●! chat" "$(head -1 <<<"$out")"
 check "one with no agent" " · notes" "$out"
-check "a checkout that is no task stands under No epic" "        ○ try-out" "$out"
+check "a checkout that is no task stands under No epic, after the tasks" "   └─   ○ try-out" "$out"
 check_absent "no row is empty" "EMPTY" "$out"
 hl_epics '{"initiatives":[],"epics":[]}'; rm -f "$HL_STATE/epics/"*
 epicview shop - pay-button needs wS1 - cart-total working wS2

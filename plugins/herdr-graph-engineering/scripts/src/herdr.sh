@@ -177,6 +177,33 @@ hx() {
     fi
 }
 
+# hx_sock -> HX_SOCK: the socket of hx's endpoint as a path; "" when only a session name is known
+HX_SOCK=""
+hx_sock() {
+    HX_SOCK="${HERDR_GRAPH_SOCKET:-${HERDR_SOCKET_PATH:-}}"
+    [ -n "$HX_SOCK" ] || [ -n "${HERDR_SESSION:-}" ] || HX_SOCK="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/herdr.sock"
+}
+
+# hx_socket REQUEST: one request (one JSON line) to the socket of hx's endpoint, for the methods that the
+# herdr CLI does not have; prints the answer. 1: no socket, no perl and no node, no answer in 5 s, or an
+# error of Herdr. The client runs in the folder of the socket: a socket path has at most 103 bytes
+hx_socket() {
+    local out="" d n
+    hx_sock
+    [ -n "$HX_SOCK" ] && [ -S "$HX_SOCK" ] || return 1
+    d="${HX_SOCK%/*}" n="${HX_SOCK##*/}"
+    # shellcheck disable=SC2016  # perl and JavaScript
+    if command -v perl >/dev/null 2>&1; then
+        out="$(cd "$d" 2>/dev/null && perl -MIO::Socket::UNIX -e 'alarm 5; my $s = IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 1;
+            print $s "$ARGV[1]\n"; $s->flush; my $a = <$s>; print $a if defined $a' "$n" "$1" 2>/dev/null)"
+    elif command -v node >/dev/null 2>&1; then
+        out="$(cd "$d" 2>/dev/null && node -e 'const [n, q] = process.argv.slice(1); let a = ""; const s = require("net").connect("./" + n, () => s.write(q + "\n"));
+            s.on("data", (b) => { a += b; if (a.includes("\n")) { process.stdout.write(a); s.destroy(); } }); s.on("error", () => process.exit(1)); setTimeout(() => process.exit(1), 5000).unref()' "$n" "$1" 2>/dev/null)"
+    fi
+    case "$out" in '' | *'"error":{'*) return 1 ;; esac
+    printf '%s\n' "$out"
+}
+
 herdr_call() {
     local errfile err
     herdr_bin || { HC_RC=127; HC_OUT="$HERDR_BIN_ERROR"; HC_JSON=0; return 0; }
@@ -208,7 +235,7 @@ err_code() {
 # herdr_read_verb VERB SUB: 0 for a call that only reads (it changes no agent, pane or workspace)
 herdr_read_verb() {
     case "$1 $2" in
-        "agent list" | "agent get" | "agent read" | "pane list" | "pane get" | "pane read" | "workspace list" | "workspace get" | "tab list" | "tab get" | "plugin list" | "--version "* | "--help "*) return 0 ;;
+        "agent list" | "agent get" | "agent read" | "api snapshot" | "pane list" | "pane get" | "pane read" | "workspace list" | "workspace get" | "tab list" | "tab get" | "plugin list" | "--version "* | "--help "*) return 0 ;;
     esac
     return 1
 }

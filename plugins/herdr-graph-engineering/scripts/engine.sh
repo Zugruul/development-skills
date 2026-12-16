@@ -316,6 +316,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/standup.sh"
 # shellcheck source=src/epics.sh
 . "$HERE/src/epics.sh"
+# shellcheck source=src/lists.sh
+. "$HERE/src/lists.sh"
 # the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
 # shellcheck source=src/copies.sh
 . "$HERE/src/copies.sh"
@@ -2004,6 +2006,9 @@ write_view() {
     # the counts per epic (src/epics.sh), only when the view changed. SKIP_G is the checksum of the view of
     # this tick; a view built again after it (MOVED) has none
     epics_view_write "$d" "$r" "$([ "${MOVED:-1}" != 0 ] || printf '%s' "${SKIP_G:-}")"
+    # the epics in Herdr's own lists, only when the view changed and the user has the text in the configuration
+    [ "$EPICS_VIEW_SAME" = 1 ] || ! lists_on || bash "$HERE/herdr-lists.sh" write </dev/null >/dev/null 2>&1
+    return 0
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
