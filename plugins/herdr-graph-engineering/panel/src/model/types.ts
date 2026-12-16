@@ -481,6 +481,12 @@ export interface Lane {
   readonly closed: string | null;
   /** The id of the lane's last close (view.json close_id; lane.sh close writes it): the CLOSED snapshot hash. */
   readonly close_id?: string;
+  /** The id of the lane's epic (view.json epic); missing when it has none, or in an older view. */
+  readonly epic?: string;
+  /** When the lane was made (view.json created); missing in an older view. */
+  readonly created?: string;
+  /** The lane's priority: emergency, high, normal or low (view.json priority); missing when none is set, or in an older view. */
+  readonly priority?: string;
   /** The live orchestrators (view.json orchestrators, the same list on every entry); missing in an older view. */
   readonly orchestrators?: readonly Orchestrator[];
   /** The repository's closed-keep, {value: all or N, from}; missing in an older view: all. */
