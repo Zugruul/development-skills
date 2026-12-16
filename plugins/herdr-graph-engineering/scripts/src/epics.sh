@@ -77,9 +77,9 @@ epics_write() {
 # history line gets the difference to EPICS_JSON (after the lane changes, {kind: "lane", ...}); EXTRA is
 # an object of more fields. The caller holds the lock and called epics_load. A NEW with no difference
 # and no lane change writes nothing. With a lost or broken file only the lane changes
-# are recorded. 1: the file was not written, and the history has no line
+# are recorded. 1: epics.yaml and its mirror are as before, and the history has no line
 epics_commit() {
-    local op="$1" text="$2" new="$3" lanes="${4:-[]}" extra="${5:-}" d line n=1
+    local op="$1" text="$2" new="$3" lanes="${4:-[]}" extra="${5:-}" d line n=1 x wrote=0
     d="$(epics_dir)"
     [ -n "$extra" ] || extra="{}"
     [ ! -f "$d/history.jsonl" ] || n=$(($(wc -l <"$d/history.jsonl" | tr -d ' ') + 1))
@@ -99,8 +99,23 @@ epics_commit() {
         | if ($c | length) == 0 then empty else {n: $n, at: $at, op: $op, text: $text, changes: $c} + $x end')" || return 1
     [ -n "$line" ] || return 0
     mkdir -p "$d" || return 1
-    if [ "$new" != "$EPICS_JSON" ]; then epics_write "$new" || return 1; fi
-    printf '%s\n' "$line" >>"$d/history.jsonl" || return 1
+    if [ "$new" != "$EPICS_JSON" ]; then
+        # copies made before the write: a full disk does not stop the way back
+        for x in yaml json; do
+            rm -f "$d/epics.$x.old"
+            [ ! -f "$d/epics.$x" ] || cp -p "$d/epics.$x" "$d/epics.$x.old" || { rm -f "$d/epics.yaml.old" "$d/epics.json.old"; return 1; }
+        done
+        epics_write "$new" || { rm -f "$d/epics.yaml.old" "$d/epics.json.old"; return 1; }
+        wrote=1
+    fi
+    if ! printf '%s\n' "$line" >>"$d/history.jsonl"; then
+        [ "$wrote" -eq 1 ] || return 1
+        for x in yaml json; do
+            if [ -f "$d/epics.$x.old" ]; then mv -f "$d/epics.$x.old" "$d/epics.$x"; else rm -f "$d/epics.$x"; fi
+        done
+        return 1
+    fi
+    [ "$wrote" -eq 0 ] || rm -f "$d/epics.yaml.old" "$d/epics.json.old"
     EPICS_JSON="$new"
 }
 

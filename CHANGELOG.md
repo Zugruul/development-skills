@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.133.1 — 2026-12-16
+
+- fix(herdr-graph-engineering): an epic change or undo that fails halfway leaves the lane and the list as they were (#975) (`3f1c7f07`)
+
 ### v0.133.0 — 2026-12-16
 
 - feat(herdr-graph-engineering): initiatives and epics, the epic of a lane, and the counts per epic (#974) (`0d8b1f3e`)
