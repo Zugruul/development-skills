@@ -363,7 +363,8 @@ undo)
     new="$(jq -c --argjson c "$last" '
         def back($k; $x): if $x.old == null then .[$k] |= map(select(.id != $x.id))
             elif any(.[$k][]; .id == $x.id) then .[$k] |= map(if .id == $x.id then $x.old else . end) else .[$k] += [$x.old] end;
-        reduce ($c.changes | reverse[]) as $x (.;
+        # the rows first: an order can name a row that the change removed
+        reduce ($c.changes | (map(select(.kind != "order")) | reverse[]), (.[] | select(.kind == "order"))) as $x (.;
             if $x.kind == "epic" then back("epics"; $x) elif $x.kind == "initiative" then back("initiatives"; $x)
             elif $x.kind == "order" then (if $x.of == "epic" then "epics" else "initiatives" end) as $k
                 | .[$k] |= (. as $r | [$x.old[] as $i | $r[] | select(.id == $i)] + map(select(.id | IN($x.old[]) | not)))

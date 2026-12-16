@@ -79,9 +79,12 @@ epics_commit() {
             | (($a + $b) | map(.id) | unique[]) as $id
             | ([$a[] | select(.id == $id)][0]) as $old | ([$b[] | select(.id == $id)][0]) as $new
             | select($old != $new) | {kind: $k, id: $id, old: $old, new: $new};
-        def order($k; $list): [$o[$list][].id] as $a | [$w[$list][].id] as $b
-            | [$a[] | select(IN($b[]))] as $x | [$b[] | select(IN($a[]))] as $y
-            | select($x != $y) | {kind: "order", of: $k, old: $x, new: $y};
+        # the rows alone give an order: each row that comes goes to the end, in the sequence of rows() (an
+        # undo: the reverse). When that is not the real order, both complete lists are recorded
+        def order($k; $list): [$o[$list][].id] as $a | [$w[$list][].id] as $b | ($a + $b | unique) as $ids
+            | ([$a[] | select(IN($b[]))] + [$ids[] | select(IN($a[]) | not)]) as $redo
+            | ([$b[] | select(IN($a[]))] + [$ids | reverse[] | select(IN($b[]) | not)]) as $undo
+            | select($redo != $b or $undo != $a) | {kind: "order", of: $k, old: $a, new: $b};
         ($l + [rows("initiative"; "initiatives"), rows("epic"; "epics"), order("initiative"; "initiatives"), order("epic"; "epics")]) as $c
         | if ($c | length) == 0 then empty else {n: $n, at: $at, op: $op, text: $text, changes: $c} + $x end')" || return 1
     [ -n "$line" ] || return 0

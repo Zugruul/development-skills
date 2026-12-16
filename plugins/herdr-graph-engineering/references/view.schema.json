@@ -629,7 +629,7 @@
         "changes": {"type": "array", "items": {"anyOf": [
           {"type": "object", "required": ["kind", "id", "old", "new"], "properties": {"kind": {"const": "epic"}, "id": {"type": "string"}, "old": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/epicRow"}]}, "new": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/epicRow"}]}}},
           {"type": "object", "required": ["kind", "id", "old", "new"], "properties": {"kind": {"const": "initiative"}, "id": {"type": "string"}, "old": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/initiativeRow"}]}, "new": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/initiativeRow"}]}}},
-          {"type": "object", "required": ["kind", "of", "old", "new"], "properties": {"kind": {"const": "order"}, "of": {"enum": ["epic", "initiative"]}, "old": {"$ref": "#/$defs/texts"}, "new": {"$ref": "#/$defs/texts"}}},
+          {"description": "The ids in their order, every row of the old and of the new list. Only when the row changes alone do not give it. A line of the first format holds only the ids that are in both lists.", "type": "object", "required": ["kind", "of", "old", "new"], "properties": {"kind": {"const": "order"}, "of": {"enum": ["epic", "initiative"]}, "old": {"$ref": "#/$defs/texts"}, "new": {"$ref": "#/$defs/texts"}}},
           {"type": "object", "required": ["kind", "repo", "lane", "old", "new"], "properties": {"kind": {"const": "lane"}, "repo": {"type": "string"}, "lane": {"type": "string"}, "old": {"description": "The epic id; empty when none.", "type": "string"}, "new": {"type": "string"}}}
         ]}}
       }
