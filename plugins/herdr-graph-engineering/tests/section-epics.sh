@@ -235,7 +235,7 @@ check "find --ticket: none" "NO EPIC" "$(epic find --ticket SHOP-70)"
 
 echo "== epics: rule 2, the lane of the action items takes the epic of its parent =="
 rep="$EP_TMP/report.md"
-printf '# Report\n\n## Action items\n\n1. [agent:investigate] Read the tax rules: the total is wrong\n' >"$rep"
+printf '# Report\n\n## Action items\n\n- [agent] other | Read the tax rules | the total is wrong | -\n' >"$rep"
 lane "$EP_A" new --lane study --pattern investigate --idea "why is the total wrong" --input epic=fast-checkout >/dev/null
 R="$rep" yq -i '.nodes.investigate.ref = strenv(R)' "$(lf "$EP_A" study)"
 lane_done "$(lf "$EP_A" study)"

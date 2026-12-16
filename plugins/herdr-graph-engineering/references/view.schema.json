@@ -145,6 +145,8 @@
         "start": {"description": "A queued lane's start condition; null for any other lane.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/start"}]},
         "section": {"$ref": "#/$defs/section"},
         "base_section": {"description": "The section without needs: where the lane goes once nothing waits for the user.", "$ref": "#/$defs/section"},
+        "epic": {"description": "The id of the lane's epic, as the lane file has it (.inputs.epic); empty when none. The name and the counts: view-epics.json and epic.sh show --json. Not in older views.", "$ref": "#/$defs/text"},
+        "created": {"description": "When the lane was made. Not in older views.", "$ref": "#/$defs/text"},
         "lane_file": {"description": "The lane file's absolute path.", "$ref": "#/$defs/text"},
         "flow": {"$ref": "#/$defs/flow"},
         "why": {"description": "The line engine.sh why prints, at most 400 characters.", "$ref": "#/$defs/text"},
@@ -194,6 +196,8 @@
         "recent": {"description": "The last history line only.", "$ref": "#/$defs/texts"},
         "closed": {"$ref": "#/$defs/text"},
         "close_id": {"$ref": "#/$defs/text"},
+        "epic": {"$ref": "#/$defs/text"},
+        "created": {"$ref": "#/$defs/text"},
         "orchestrators": {"type": "array", "items": {"$ref": "#/$defs/orchestrator"}},
         "closed_keep": {"$ref": "#/$defs/closedKeep"},
         "state_since": {"$ref": "#/$defs/text"},
@@ -456,6 +460,178 @@
         "state": {"type": "string"},
         "createdAt": {"anyOf": [{"type": "null"}, {"type": "string"}]},
         "mergedAt": {"anyOf": [{"type": "null"}, {"type": "string"}]}
+      }
+    },
+    "viewEpics": {
+      "description": "<lane dir>/view-epics.json: the counts per epic for the open, closed and cleared lanes of one repository. Writer: engine.sh write_view (src/epics.sh epics_view_write), after view-panel.json and only when it changes. A front end adds the repositories up, or reads epic.sh show --json, which does it.",
+      "type": "object",
+      "required": ["view_version", "root", "repo", "epics"],
+      "properties": {
+        "view_version": {"const": 1},
+        "root": {"description": "The repository root, as in view.json.", "type": "string"},
+        "repo": {"description": "The folder name of root.", "type": "string"},
+        "epics": {"description": "One entry per epic id that a lane names, by id; the last entry has the id \"\": the lanes with no epic.", "type": "array", "items": {"$ref": "#/$defs/viewEpic"}}
+      }
+    },
+    "viewEpic": {
+      "type": "object",
+      "required": ["id", "work", "total", "closed", "open", "since", "last_closed", "lanes"],
+      "properties": {
+        "id": {"description": "The id as the lane file has it: a merged epic keeps its own entry (epics.yaml into names its target), an unknown id too. \"\": no epic; a monitor or ingest lane with no epic is not counted.", "type": "string"},
+        "work": {"$ref": "#/$defs/epicWork"},
+        "total": {"description": "Every lane, also the cleared ones.", "$ref": "#/$defs/count"},
+        "closed": {"description": "The closed and the cleared lanes.", "$ref": "#/$defs/count"},
+        "open": {"$ref": "#/$defs/epicOpen"},
+        "since": {"description": "When the oldest lane was made; empty when not known.", "$ref": "#/$defs/text"},
+        "last_closed": {"description": "When the last closed lane closed; empty when none.", "$ref": "#/$defs/text"},
+        "lanes": {"description": "The lanes: open, then closed, then cleared. The entry \"\" lists its open lanes only.", "type": "array", "items": {"$ref": "#/$defs/epicLane"}}
+      }
+    },
+    "epicWork": {
+      "description": "The state of the work, computed, never typed. A group takes the first that one of its open lanes has: needs (it needs the user), working (planning, working or reviewing), landable (ready to land), queued, quiet (paused, monitoring, merged or done, not closed yet; also a group with no lane). close: an epic with lanes, none of them open or queued: \"ready to close?\".",
+      "enum": ["needs", "working", "landable", "queued", "quiet", "close"]
+    },
+    "epicOpen": {
+      "description": "The count of the open lanes by their work.",
+      "type": "object",
+      "required": ["needs", "working", "landable", "queued", "quiet"],
+      "properties": {"needs": {"$ref": "#/$defs/count"}, "working": {"$ref": "#/$defs/count"}, "landable": {"$ref": "#/$defs/count"}, "queued": {"$ref": "#/$defs/count"}, "quiet": {"$ref": "#/$defs/count"}},
+      "additionalProperties": false
+    },
+    "epicLane": {
+      "type": "object",
+      "required": ["lane", "place", "work", "section", "created", "closed"],
+      "properties": {
+        "lane": {"type": "string"},
+        "place": {"description": "Where its file is: the lane folder, closed/ or closed/cleared/.", "enum": ["open", "closed", "cleared"]},
+        "work": {"enum": ["needs", "working", "landable", "queued", "quiet", "closed"]},
+        "section": {"description": "The section of its view.json entry (also \"not migrated\").", "type": "string"},
+        "workspace": {"description": "The Herdr workspace id; only on an open lane, empty when it has none.", "type": "string"},
+        "created": {"$ref": "#/$defs/text"},
+        "closed": {"description": "The close time; empty when open or not known.", "$ref": "#/$defs/text"},
+        "root": {"description": "Only in epic.sh show --json.", "type": "string"},
+        "repo": {"description": "Only in epic.sh show --json.", "type": "string"}
+      }
+    },
+    "epicsShow": {
+      "description": "epic.sh show --json: the epics of every repository, added up. Not a view file: a front end asks epic.sh for it.",
+      "type": "object",
+      "required": ["view_version", "warning", "missing", "initiatives", "epics", "none"],
+      "properties": {
+        "view_version": {"const": 1},
+        "warning": {"description": "One sentence for the user when the list of epics is lost or broken; else empty. The epics are then shown by their ids.", "type": "string"},
+        "missing": {"description": "The repositories with lanes and no view-epics.json yet: they are not in the counts.", "$ref": "#/$defs/texts"},
+        "initiatives": {"description": "In the order of the user.", "type": "array", "items": {"$ref": "#/$defs/showInitiative"}},
+        "epics": {"description": "In the order of the user: open, then parked, then closed. A merged epic is no entry; its lanes count for its target. An id that no epic has is an entry with known false.", "type": "array", "items": {"$ref": "#/$defs/showEpic"}},
+        "none": {"description": "The lanes with no epic.", "$ref": "#/$defs/showGroup"}
+      }
+    },
+    "showGroup": {
+      "type": "object",
+      "required": ["id", "name", "work", "work_text", "total", "closed", "open", "since", "last_closed", "repos", "lanes"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "work": {"$ref": "#/$defs/epicWork"},
+        "work_text": {"$ref": "#/$defs/epicWorkText"},
+        "total": {"$ref": "#/$defs/count"},
+        "closed": {"$ref": "#/$defs/count"},
+        "open": {"$ref": "#/$defs/epicOpen"},
+        "since": {"$ref": "#/$defs/text"},
+        "last_closed": {"$ref": "#/$defs/text"},
+        "repos": {"type": "array", "items": {"$ref": "#/$defs/epicRepo"}},
+        "lanes": {"type": "array", "items": {"$ref": "#/$defs/epicLane"}}
+      }
+    },
+    "epicWorkText": {"description": "The words of work for the user.", "enum": ["needs you", "working", "ready to land", "queued", "quiet", "ready to close?"]},
+    "epicRepo": {"type": "object", "required": ["root", "repo"], "properties": {"root": {"type": "string"}, "repo": {"type": "string"}}},
+    "showEpic": {
+      "description": "One epic: the fields of showGroup and what the user decided.",
+      "type": "object",
+      "required": ["id", "name", "done", "initiative", "state", "link", "closed_at", "known", "merged", "cost", "work", "work_text", "total", "closed", "open", "since", "last_closed", "repos", "lanes"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"description": "The id, when known is false.", "type": "string"},
+        "done": {"description": "The sentence that says when the epic is finished.", "type": "string"},
+        "initiative": {"description": "The id of its initiative; empty when none.", "type": "string"},
+        "state": {"$ref": "#/$defs/epicState"},
+        "link": {"description": "The item in another tool (github:owner/repo#905), never a URL; empty when none.", "type": "string"},
+        "closed_at": {"$ref": "#/$defs/text"},
+        "known": {"description": "false: a lane names this id, and no epic has it.", "type": "boolean"},
+        "merged": {"description": "The ids of the epics merged into this one.", "$ref": "#/$defs/texts"},
+        "cost": {"description": "The estimated cost of its lanes in US dollars (costs.sh); null when not known. unknown true: at least this much.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["usd", "unknown"], "properties": {"usd": {"type": "number"}, "unknown": {"type": "boolean"}}}]},
+        "work": {"$ref": "#/$defs/epicWork"},
+        "work_text": {"$ref": "#/$defs/epicWorkText"},
+        "total": {"$ref": "#/$defs/count"},
+        "closed": {"$ref": "#/$defs/count"},
+        "open": {"$ref": "#/$defs/epicOpen"},
+        "since": {"$ref": "#/$defs/text"},
+        "last_closed": {"$ref": "#/$defs/text"},
+        "repos": {"type": "array", "items": {"$ref": "#/$defs/epicRepo"}},
+        "lanes": {"type": "array", "items": {"$ref": "#/$defs/epicLane"}}
+      }
+    },
+    "showInitiative": {
+      "type": "object",
+      "required": ["id", "name", "state", "closed_at", "work", "work_text", "total", "closed", "open", "epics"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "state": {"$ref": "#/$defs/epicState"},
+        "closed_at": {"$ref": "#/$defs/text"},
+        "work": {"$ref": "#/$defs/epicWork"},
+        "work_text": {"$ref": "#/$defs/epicWorkText"},
+        "total": {"description": "The lanes of its epics.", "$ref": "#/$defs/count"},
+        "closed": {"$ref": "#/$defs/count"},
+        "open": {"$ref": "#/$defs/epicOpen"},
+        "epics": {"description": "The ids of its epics.", "$ref": "#/$defs/texts"}
+      }
+    },
+    "epicState": {"description": "What the user decided. An initiative is open or closed.", "enum": ["open", "parked", "closed"]},
+    "epicsFile": {
+      "description": "<state>/herdr-graph/epics/epics.yaml and its mirror epics.json: the initiatives and the epics, in the order of the user. Writer: epic.sh (lane.sh only opens a closed epic that gets an open lane). No count and no state of the work is in it.",
+      "type": "object",
+      "required": ["initiatives", "epics"],
+      "properties": {
+        "initiatives": {"type": "array", "items": {"$ref": "#/$defs/initiativeRow"}},
+        "epics": {"type": "array", "items": {"$ref": "#/$defs/epicRow"}}
+      }
+    },
+    "initiativeRow": {
+      "type": "object",
+      "required": ["id", "name", "state"],
+      "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "state": {"enum": ["open", "closed"]}, "closed_at": {"type": "string"}}
+    },
+    "epicRow": {
+      "type": "object",
+      "required": ["id", "name", "done", "state"],
+      "properties": {
+        "id": {"description": "Made from the first name; it never changes. No initiative has it.", "type": "string"},
+        "name": {"type": "string"},
+        "done": {"type": "string"},
+        "initiative": {"type": "string"},
+        "state": {"$ref": "#/$defs/epicState"},
+        "link": {"type": "string"},
+        "closed_at": {"type": "string"},
+        "into": {"description": "The id of the epic that this one is merged into.", "type": "string"}
+      }
+    },
+    "epicsHistory": {
+      "description": "One line of <state>/herdr-graph/epics/history.jsonl: one change, with every old and new value.",
+      "type": "object",
+      "required": ["n", "at", "op", "text", "changes"],
+      "properties": {
+        "n": {"description": "The number of the line, from 1.", "type": "integer"},
+        "at": {"type": "string"},
+        "op": {"enum": ["make", "set", "rename", "merge", "order", "park", "open", "close", "lane", "undo", "restore"]},
+        "text": {"type": "string"},
+        "of": {"description": "op undo: the n of the line that it took back.", "type": "integer"},
+        "changes": {"type": "array", "items": {"anyOf": [
+          {"type": "object", "required": ["kind", "id", "old", "new"], "properties": {"kind": {"const": "epic"}, "id": {"type": "string"}, "old": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/epicRow"}]}, "new": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/epicRow"}]}}},
+          {"type": "object", "required": ["kind", "id", "old", "new"], "properties": {"kind": {"const": "initiative"}, "id": {"type": "string"}, "old": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/initiativeRow"}]}, "new": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/initiativeRow"}]}}},
+          {"type": "object", "required": ["kind", "of", "old", "new"], "properties": {"kind": {"const": "order"}, "of": {"enum": ["epic", "initiative"]}, "old": {"$ref": "#/$defs/texts"}, "new": {"$ref": "#/$defs/texts"}}},
+          {"type": "object", "required": ["kind", "repo", "lane", "old", "new"], "properties": {"kind": {"const": "lane"}, "repo": {"type": "string"}, "lane": {"type": "string"}, "old": {"description": "The epic id; empty when none.", "type": "string"}, "new": {"type": "string"}}}
+        ]}}
       }
     },
     "standupSummary": {

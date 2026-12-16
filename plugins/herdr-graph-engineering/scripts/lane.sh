@@ -9,13 +9,15 @@
 # new and restore also add the repository to the user's registry (src/common.sh lane_repos), so
 # its lanes stay visible when no Herdr workspace or pane points to it.
 #
-# Usage (every command takes --repo DIR, default: the current directory):
+# Usage (every command takes --repo DIR, default: the current directory; --task L is --lane L):
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
 #               browser-forbid (.herdr-graph/settings.yaml, a list of globs) is refused always (6)
 #               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
+#               --input epic=E: the epic of the lane, by id or name (src/epics.sh), any pattern. A closed epic
+#               opens again; an unknown one is a warning, never a stop. Prints a second line EPIC <lane> <id> · <name>
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
 #               the first level found (repo, team, user) or the pattern's done; a broken level refuses (6)
 #               pattern hotfix: priority emergency, no review node, and the definition ends with the merge
@@ -126,11 +128,15 @@
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
-#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|stop --value V [--gate-unchecked]
+#   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|epic|stop --value V [--gate-unchecked]
 #                                                 ticket: the lane's ticket (.inputs.ticket, as --input ticket=ID; the
 #                                                 standup reads it first), attached after the lane started, changed, or
 #                                                 cleared with --value ""; one line, at most 200 characters (2 else)
 #                                                 (what a ticket is: README.md, "Tickets" #tickets)
+#                                                 epic: the epic of the lane (.inputs.epic, as --input epic=E), by its
+#                                                 id or name; --value "" takes it out; a closed lane: with --closed.
+#                                                 An unknown epic is refused (6). Prints EPIC <lane> <id> · <name>
+#                                                 (README.md, "Epics"; epic.sh undo takes it back)
 #                                                 targets (a monitor lane): its watched set, .inputs.targets; each
 #                                                 node brief that holds the old set changes with it
 #                                                 until (a monitor lane): its end condition, .inputs.until, the same way
@@ -367,6 +373,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
+# shellcheck source=src/epics.sh
+. "$HERE/src/epics.sh"
 # shellcheck source=src/stream.sh
 . "$HERE/src/stream.sh"
 # shellcheck source=src/standup.sh
@@ -409,7 +417,8 @@ while [ $# -gt 0 ]; do
         --expect-snapshot) need_value "$1" $#; expect="$2"; shift 2 ;;
         --list) ccl=1; shift ;;
         --dry-run) dry=1; shift ;;
-        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+        # task is the word of the user for a lane
+        --lane | --task) need_value "$1" $#; lane="$2"; shift 2 ;;
         --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
         --pattern-file) need_value "$1" $#; pattern_file="$2"; shift 2 ;;
         --idea) need_value "$1" $#; idea="$2"; shift 2 ;;
@@ -969,6 +978,16 @@ new)
                 | .base = (if $pr == "merged" then (if (.base // "") == "" then $base else .base end) else "" end))
             | .from = "\(.from) (hotfix: pr \($pr), no review node)"' <<<"$dres")" || die "could not set the hotfix definition"
     fi
+    # the epic of the lane (src/epics.sh): an id or a name. An unknown one never stops the lane: it keeps the id
+    epic_in="$(jq -r '(.epic // "") | if . == "none" then "" else . end' <<<"$inputs")"
+    if [ -n "$epic_in" ]; then
+        epic_id "$epic_in"; epic_in="$EPIC_ID"
+        if [ "$EPIC_KNOWN" -eq 0 ]; then
+            why_epic="$(epics_warning)"
+            printf 'WARNING: NO EPIC %s: the lane starts and keeps this id%s\n' "$epic_in" "${why_epic:+ ($why_epic)}" >&2
+        fi
+    fi
+    inputs="$(jq -c --arg e "$epic_in" 'if has("epic") then (if $e == "" then del(.epic) else .epic = $e end) else . end' <<<"$inputs")"
     lock "$repo"
     [ ! -e "$dir/$lane.yaml" ] || { unlock; die "LANE EXISTS: $lane ($dir/$lane.yaml); pick another name" 6; }
     # a lane that starts now keeps a copy of its prepared brief: a removed or changed file cannot
@@ -1012,7 +1031,11 @@ new)
         | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml"
     unlock
     register_repo "$repo"
-    printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml" ;;
+    printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
+    if [ -n "$epic_in" ]; then
+        epic_lane_changed "$repo" "$lane" "" "$epic_in"
+        printf 'EPIC %s %s · %s\n' "$lane" "$epic_in" "$EPIC_NAME"
+    fi ;;
 show)
     need_lane
     if [ "$as_json" -eq 1 ]; then read_json "$file"; else cat "$file"; fi ;;
@@ -1605,9 +1628,41 @@ supersede)
     update '.done_extra = [(.done_extra // [])[] | if .met != true and .superseded == null and .after_merge != true and ((.dropped // false) | not)
         then .superseded = {by: $t, at: $now} else . end]' "criteria not met superseded by the $text" --arg t "$text" ;;
 set)
+    if [ "$key" = epic ] && [ "$closed" -eq 0 ] && [ -n "$lane" ] && [ ! -f "$dir/$lane.yaml" ] && [ -f "$dir/closed/$lane.yaml" ]; then
+        die "CLOSED: lane $lane is closed; add --closed to change its epic" 6
+    fi
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until | ticket) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until | ticket | epic) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic or after" 2 ;; esac
+    # epic: the one epic of the lane, .inputs.epic (src/epics.sh), the field lane.sh new --input epic=E writes:
+    # an id or a name; "" takes the lane out. The history line of the epics is written after the lane lock
+    # is free. epic.sh undo (HERDR_GRAPH_EPIC_UNDO) puts the old value back as it was, known or not
+    if [ "$key" = epic ]; then
+        [ "$value_set" = 1 ] || die "--key epic needs --value E; --value \"\" takes the lane out of its epic" 2
+        [ "$value" != none ] || value=""
+        EPIC_NAME="$value"
+        if [ -n "$value" ] && [ -z "${HERDR_GRAPH_EPIC_UNDO:-}" ]; then
+            case "$value" in *$'\n'* | *$'\r'*) die "epic must be one line" 2 ;; esac
+            epic_id "$value"
+            if [ "$EPIC_KNOWN" -eq 0 ]; then
+                case "$EPICS_STATE" in
+                    lost | broken) printf 'WARNING: %s\n' "$(epics_warning)" >&2 ;;
+                    *) die "NO EPIC: $value (epic.sh show --all lists them)" 6 ;;
+                esac
+            fi
+            value="$EPIC_ID"
+        fi
+        lock "$repo"
+        old_epic="$(read_json "$file" | jq -r '.inputs.epic // ""')"
+        if [ "$old_epic" != "$value" ]; then
+            if [ -z "$value" ]; then update_locked 'del(.inputs.epic)' "epic cleared (was $old_epic)"
+            else update_locked '.inputs.epic = $v' "epic = $value" --arg v "$value"; fi
+        fi
+        unlock
+        epic_lane_changed "$repo" "$lane" "$old_epic" "$value"
+        if [ -z "$value" ]; then printf 'EPIC %s cleared\n' "$lane"; else printf 'EPIC %s %s · %s\n' "$lane" "$value" "$EPIC_NAME"; fi
+        exit 0
+    fi
     # ticket: the lane's ticket, attached after the lane started (made later), changed or cleared ("").
     # It is .inputs.ticket, the field lane.sh new --input ticket=ID writes and the standup reads first
     if [ "$key" = ticket ]; then
@@ -1864,6 +1919,9 @@ restore)
     # its data streams are open again, while fewer than 64 lanes hold data (else one line says so)
     stream_reopen "$dir" "$lane"
     register_repo "$repo"
+    # an open lane opens its closed epic again
+    old_epic="$(jq -r '.inputs.epic // ""' <<<"$out")"
+    [ -z "$old_epic" ] || epic_lane_changed "$repo" "$lane" "$old_epic" "$old_epic"
     printf 'RESTORED %s %s %s\n' "$lane" "$(jq -r .restored <<<"$out")" "$file" ;;
 restart)
     # monitor.sh restart, targets --set, until --set, report-now on a DONE monitor lane: DONE ->

@@ -314,6 +314,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/ticktime.sh"
 # shellcheck source=src/standup.sh
 . "$HERE/src/standup.sh"
+# shellcheck source=src/epics.sh
+. "$HERE/src/epics.sh"
 # the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
 # shellcheck source=src/copies.sh
 . "$HERE/src/copies.sh"
@@ -337,7 +339,8 @@ shift
 last=100 as_json=0 lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 force=0 fopt="" kept="" qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
+        # task is the word of the user for a lane
+        --lane | --task) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repos="$repos
 $(repo_or_home "$2")"; shift 2 ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
@@ -1462,17 +1465,18 @@ action_covered() {
     return 1
 }
 
-# queue_action REPO LANE SESSION PATTERN REPORT OWNER ITEM...: the agent items of one report become
+# queue_action REPO LANE SESSION PATTERN REPORT OWNER EPIC ITEM...: the agent items of one report become
 # ONE queued lane "<lane>-work", never one lane per item (one task, one lane). ITEM is
 # "KIND TAB TITLE TAB WHY". Its brief (<lane dir>/briefs/<new lane>-items.md) names the report and
 # lists the items in order: the lane does them all and finishes the task, with one pull request by
 # default (several in sequence when the work is too big for one). It is queued --after user; under
 # AFK with queued ideas in its scope and a standing worktree approval (a standing answer that names
 # worktrees) the start is recorded first (decide.sh add --tier 1 --class start-queued), then the
-# lane may start (after now). Prints the new lane; 1 when no lane could be queued.
+# lane may start (after now). EPIC: the epic of the lane LANE ("" for none): the new lane belongs to it
+# too. Prints the new lane; 1 when no lane could be queued.
 queue_action() {
-    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" nl br bf it k j=0 title why
-    shift 6
+    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" nl br bf it k j=0 title why
+    shift 7
     k=$#
     nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-work"
     br="chore/$nl"; [ "$pat" != fast ] || br="fix/$nl"
@@ -1489,7 +1493,7 @@ queue_action() {
         done
     } >"$bf" || return 1
     lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
-        --brief "$bf" ${own:+--owner "$own"} >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
+        --brief "$bf" ${own:+--owner "$own"} ${epic:+--input "epic=$epic"} >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
     if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
         bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
             --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \
@@ -1513,12 +1517,13 @@ queue_action() {
 # (recommended) or the split; the engine never makes split lanes, also under AFK: only the user
 # decides. lane.sh set --key actions records how many were handled, so a later tick adds none again.
 action_items() {
-    local r="$1" f="$2" sess="$3" lj n rep own k=0 q=0 who pat kind title why tl out it c=0 parts="" whys="" part pwhy
+    local r="$1" f="$2" sess="$3" lj n rep own epic k=0 q=0 who pat kind title why tl out it c=0 parts="" whys="" part pwhy
     local pargs=() inv=() fast=()
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     [ "$(jq -r '.actions // ""' <<<"$lj")" = "" ] || return 0
     lane_fields "$lj"; n="$LF_LANE"
     own="$(lane_fields "$lj"; printf '%s' "$LF_OWNER")"
+    epic="$(jq -r '.inputs.epic // ""' <<<"$lj")"
     rep="$(jq -r '. as $l | [.graph | to_entries[] | select(.value.agent == "investigator" or .value.agent == "task-reporter") | ($l.nodes[.key].ref // "") | select(. != "")] | last // ""' <<<"$lj")"
     [ -n "$rep" ] && [ -f "$rep" ] || return 0
     # a marked lane (data rules, phase 6): each item's text goes through the placeholders first
@@ -1540,14 +1545,14 @@ action_items() {
         pargs+=(--prompt "$kind: $title (action item of lane $n${tl:+, target lane $tl})")
     done < <(report_actions "$rep")
     # one lane for all agent items: fast when it can be queued, else the fast items go to the user
-    if [ "${#fast[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" fast "$rep" "$own" ${fast[@]+"${fast[@]}"} ${inv[@]+"${inv[@]}"})"; then
+    if [ "${#fast[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" fast "$rep" "$own" "$epic" ${fast[@]+"${fast[@]}"} ${inv[@]+"${inv[@]}"})"; then
         q=$((${#fast[@]} + ${#inv[@]})); pat=fast
     else
         for it in ${fast[@]+"${fast[@]}"}; do
             IFS=$'\t' read -r kind title _ <<<"$it"
             pargs+=(--prompt "$kind: $title (action item of lane $n)")
         done
-        if [ "${#inv[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" investigate "$rep" "$own" ${inv[@]+"${inv[@]}"})"; then
+        if [ "${#inv[@]}" -gt 0 ] && out="$(queue_action "$r" "$n" "$sess" investigate "$rep" "$own" "$epic" ${inv[@]+"${inv[@]}"})"; then
             q=${#inv[@]}; pat=investigate
         else
             for it in ${inv[@]+"${inv[@]}"}; do
@@ -1996,6 +2001,9 @@ write_view() {
     if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
     # the standup summary of every lane (src/standup.sh), only when it changes
     standup_view_write "$d"
+    # the counts per epic (src/epics.sh), only when the view changed. SKIP_G is the checksum of the view of
+    # this tick; a view built again after it (MOVED) has none
+    epics_view_write "$d" "$r" "$([ "${MOVED:-1}" != 0 ] || printf '%s' "${SKIP_G:-}")"
 }
 
 # the open lanes of a folder in queue order: priority, then queued_at (else created), then name
