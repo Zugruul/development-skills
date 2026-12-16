@@ -7,7 +7,7 @@
 #   herdr-lists.sh config    prints the text that the user adds to Herdr's configuration, says when a rows
 #                            setting is there already, and how to go back to the plain lists. It writes nothing
 #   herdr-lists.sh write     writes what changed: the texts and the order of the spaces, the agents list
-#   herdr-lists.sh startup   the same after a start of Herdr, which forgets all of it (herdr-plugin.toml)
+#   herdr-lists.sh startup   the same after a start of Herdr, which forgets the texts and the agents list
 #   herdr-lists.sh event     the same after an event of Herdr; a burst of events gives one pass and one more
 #
 # Without the text in the configuration, write, startup and event end at once and change nothing. The
@@ -83,7 +83,9 @@ exit_hook() { :; } # no tick of the engine: this only shows
 SOCK_KEY=""
 sock_key() {
     local LC_ALL=C s i c h=$((0xcbf29ce484222325))
-    hx_sock; s="${HX_SOCK##*/}"
+    hx_sock
+    [ -n "$HX_SOCK" ] || HX_SOCK="/session/${HERDR_SESSION:-}" # only the name of a session is known
+    s="${HX_SOCK##*/}"
     case "$s" in ?*.*) s="${s%.*}" ;; esac
     s="${HX_SOCK%/*}/$s-client.sock"
     for ((i = 0; i < ${#s}; i++)); do
@@ -182,7 +184,7 @@ PLAN_JQ="$EPICS_JQ"'
     | def draw: if . == null then "" else . as $r | $r.t | text($r.pre; $r.post; $w - $r.w) end;
       (if $spaces == 1 then ($moves[] | "M\u001f\(tojson)"),
           ($rows[] | (.head | draw) as $h | (.row | draw) as $r | select($h != (.tokens.epic_head // "") or $r != (.tokens.epic_row // "")) | "T\u001f\(.id)\u001f\($h)\u001f\($r)") else empty end),
-      (if $agents == 1 and $order == "new" then ([$files[] | select(.f | endswith(".lane")) | {key: (.f | split("/")[-1] | rtrimstr(".lane")), value: .v}] | from_entries) as $p
+      (if $agents == 1 then ([$files[] | select(.f | endswith(".lane")) | {key: (.f | split("/")[-1] | rtrimstr(".lane")), value: .v}] | from_entries) as $p
           | ($snap.agents // [])[] | select((.pane_id // "") != "") | . as $a | ($p[.pane_id | gsub("[^A-Za-z0-9]"; "_")] // null) as $l
           | (if $l == null or ((.name // "") != "" and ($l.agent // "") != "" and $l.agent != .name) then "" else ($l.node // "") end) as $step
           | select($step != (.tokens.task_step // "")) | "S\u001f\(.pane_id)\u001f\($step)" else empty end)'
@@ -229,24 +231,24 @@ texts() {
     return 0
 }
 
-# agents_view: the agents list as a queue, once per start of Herdr (the marker); taken back when the text is gone
+# agents_view: the agents list as a queue. Each pass sets it: Herdr drops the view when the plugin is disabled,
+# and starts nothing when it is enabled again. The marker only says that there is a view to take back when the
+# text is gone; it stays until Herdr took the view back
 agents_view() {
     local m="$STATE/lists/$SOCK_KEY.view"
     if [ "$LISTS_AGENTS" = 1 ]; then
-        [ ! -f "$m" ] || return 0
         hx_socket '{"id":"lists","method":"agent.view.set","params":{"source":"'"$SOURCE"'","label":"needs you first","filter":{"op":"in","field":"status","values":["blocked","working"]},"sort":[{"field":"attention","order":"desc"},{"field":"state_change_seq","order":"desc"}]}}' >/dev/null || return 0
-        mkdir -p "$STATE/lists" && : >"$m"
+        [ -f "$m" ] || { mkdir -p "$STATE/lists" && : >"$m"; }
     elif [ -f "$m" ]; then
-        hx_socket '{"id":"lists","method":"agent.view.clear","params":{"source":"'"$SOURCE"'"}}' >/dev/null
+        hx_socket '{"id":"lists","method":"agent.view.clear","params":{"source":"'"$SOURCE"'"}}' >/dev/null || return 0
         rm -f "$m"
     fi
 }
 
 # pass: one write of both lists from the present state
 pass() {
-    local snap key label d line keys=$'\n' us=$'\x1f'
+    local snap key lane d line keys=$'\n' us=$'\x1f'
     lists_config # the user may have changed it since the last pass of this process
-    sock_key
     agents_view
     [ "$LISTS_SPACES$LISTS_AGENTS" != 00 ] || return 0
     herdr_bin || return 0
@@ -255,13 +257,16 @@ pass() {
         width_load
         FILES=()
         if [ "$LISTS_SPACES" = 1 ]; then
-            # the view of each repository in Herdr, and the view of each task that has a space
-            while IFS="$us" read -r key label; do
+            # the view of each repository in Herdr
+            while IFS= read -r key; do
                 [ -n "$key" ] || continue
                 if [ "$key" = "$(home_repo)/.git" ]; then d="$(state_root)"; else d="$key/herdr-graph"; fi
                 case "$keys" in *$'\n'"$d"$'\n'*) ;; *) keys="$keys$d"$'\n'; file_add "$d/view-epics.json" ;; esac
-                case "$label" in '' | */*) ;; *) file_add "$d/view.d/$label.json" ;; esac
-            done < <(jq -r '(.result.snapshot // .result).workspaces[]? | select(.worktree) | "\(.worktree.repo_key)\u001f\(if .worktree.is_linked_worktree then .label else "" end)"' "$snap" 2>/dev/null)
+            done < <(jq -r '(.result.snapshot // .result).workspaces[]?.worktree.repo_key // empty' "$snap" 2>/dev/null)
+            # the view of each task there that needs the user. By its lane: the user can give its space another name
+            while IFS="$us" read -r d lane; do
+                case "$lane" in '' | */*) ;; *) file_add "${d%/*}/view.d/$lane.json" ;; esac
+            done < <([ "${#FILES[@]}" -eq 0 ] || jq -r '.epics[]?.lanes[]? | select(.place == "open" and .work == "needs") | "\(input_filename)\u001f\(.lane)"' ${FILES[@]+"${FILES[@]}"} 2>/dev/null)
             # the other known repositories: an epic can have a task there
             while IFS= read -r line; do
                 d="$line/.git/herdr-graph"
@@ -270,7 +275,8 @@ pass() {
         fi
         [ "$LISTS_AGENTS" = 0 ] || for d in "$STATE"/panes/*.lane; do file_add "$d"; done
         epics_load
-        texts new "$snap" || texts now "$snap"
+        # a move failed: some moves can be done already, so the texts are for the order that is there now
+        texts new "$snap" || { hx api snapshot >"$snap" 2>/dev/null && texts now "$snap"; }
     fi
     rm -f "$snap"
 }
@@ -278,9 +284,12 @@ pass() {
 # event_pass: a pass, then half a second in which more events fold into one next pass
 event_pass() { pass; sleep 0.5; }
 
+# one queue and one marker for each server: a pass writes only the lists of its own server
+sock_key
+[ "$LISTS_SPACES$LISTS_AGENTS" != 00 ] || [ -f "$STATE/lists/$SOCK_KEY.view" ] || exit 0
 case "$cmd" in
-    startup) rm -f "$STATE"/lists/*.view; coalesce herdr-lists pass ;;
-    event) coalesce herdr-lists event_pass ;;
-    write) coalesce herdr-lists pass ;;
+    startup) rm -f "$STATE/lists/$SOCK_KEY.view"; coalesce "herdr-lists-$SOCK_KEY" pass ;;
+    event) coalesce "herdr-lists-$SOCK_KEY" event_pass ;;
+    write) coalesce "herdr-lists-$SOCK_KEY" pass ;;
 esac
 exit 0

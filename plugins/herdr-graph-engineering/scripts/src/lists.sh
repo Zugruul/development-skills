@@ -16,13 +16,15 @@ lists_config() {
     [ -r "$LISTS_CFG" ] && [ -f "$LISTS_CFG" ] || return 0
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line#"${line%%[![:space:]]*}"}"
-        # shellcheck disable=SC2016  # the names of Herdr tokens
         case "$line" in
             '' | '#'*) continue ;;
             '['[a-z]*']'*) table="${line#[}"; table="${table%%]*}."; continue ;;
-            *'"$epic_head"'* | *'"$epic_row"'*) LISTS_SPACES=1 ;;
-            *'"$task_step"'*) LISTS_AGENTS=1 ;;
         esac
+        # both kinds of quotes of TOML; one line can hold both lists
+        # shellcheck disable=SC2016  # the names of Herdr tokens
+        case "$line" in *'"$epic_head"'* | *'"$epic_row"'* | *"'\$epic_head'"* | *"'\$epic_row'"*) LISTS_SPACES=1 ;; esac
+        # shellcheck disable=SC2016
+        case "$line" in *'"$task_step"'* | *"'\$task_step'"*) LISTS_AGENTS=1 ;; esac
         case "$line" in *=*) ;; *) continue ;; esac
         key="$table${line%%=*}" val="${line#*=}"
         key="${key//[[:space:]]/}" val="${val%%#*}"
