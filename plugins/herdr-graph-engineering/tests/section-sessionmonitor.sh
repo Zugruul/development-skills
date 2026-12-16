@@ -15,7 +15,7 @@ for r in "$M_REPO" "$M_REPO2"; do
 done
 mkdir -p "$M_TMP/bin"
 M_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$M_TMP/state"
-ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_SM_PROC_STAT="$M_TMP/no-proc-stat" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph GRAPH_GH="$M_TMP/bin/gh" HERDR_GRAPH_GH_PER_MIN=0 PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_SM_PROC_STAT="$M_TMP/no-proc-stat" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 mdir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir; }
 mlane() { printf '%s/herdr-graph/%s.yaml' "$(mdir "$1")" "$2"; }
 mcount() { find "$(mdir "$M_REPO")/herdr-graph" "$(mdir "$M_REPO2")/herdr-graph" -maxdepth 1 \( -name 'monitor-session-*.yaml' -o -name 'session-monitor-*.yaml' \) 2>/dev/null | wc -l | tr -d ' '; }
@@ -184,6 +184,7 @@ check "main's CI failed: a warning" "main CI: failure (CI, 0123456) WARN" "$out"
 out="$(M_GH_OUT='[{"status":"completed","conclusion":"success","headSha":"1111111aaaa","workflowName":"changelog"},{"status":"completed","conclusion":"failure","headSha":"2222222bbbb","workflowName":"ci"},{"status":"completed","conclusion":"success","headSha":"3333333cccc","workflowName":"ci"}]' ms session-monitor health --repo "$M_REPO")"
 check "the newest run is a changelog success, the newest ci run failed: a warning" "main CI: failure (ci, 2222222) WARN" "$out"
 rm -f "$M_TMP/bin/gh"
+rm -rf "${XDG_STATE_HOME:?}/herdr-graph/gh/main-ci"
 out="$(PATH="$M_TMP/bin:$FIX/stub-herdr:/usr/bin:/bin" ms session-monitor health --repo "$M_REPO")"
 check "no gh: main's CI is unknown, never a failure" "main CI: unknown" "$out"
 # two plugin copies: the loop runs one (loop.code), the hooks another (hook.code, copy_handover)
