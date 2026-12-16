@@ -330,6 +330,30 @@ HL_TICK="" hl lane ask --repo "$HL_TMP/shop" --lane pay-button --text "Which car
 check "a question for the user, with a quiet agent: the icon comes with the engine, not a minute later" "●! pay-button" "$(draw 36)"
 HL_TICK="" hl lane set --repo "$HL_TMP/shop" --lane pay-button --key epic --value new-search >/dev/null
 check "a move of a lane: at once" "▾ New search !1" "$(draw 36)"
+echo "== herdr lists: only a change that was saved =="
+hl_epic() { HL_TICK="" hl epic "$@"; } # its lane changes ask for a tick of the engine, as outside the tests
+hl_saved() { hs '[.workspaces[] | {workspace_id, tokens}] | tojson'; }
+before="$(hl_saved)"; calls
+chmod 444 "$HL_STATE/epics/history.jsonl"
+if [ ! -w "$HL_STATE/epics/history.jsonl" ]; then
+    out="$(hl_epic rename new-search --name Broken)"; rc=$?
+    check_rc "a rename that is not saved: exit 1" 1 "$rc"
+    check_eq "it reads and writes nothing in Herdr for the lists" "0 0" "$(ncalls 'api snapshot') $(ncalls report-metadata)"
+    out="$(hl_epic undo)"; rc=$?
+    check_rc "an undo that fails after it moved the lane: exit 1" 1 "$rc"
+    check "the lane is put back" "lane pay-button is back in epic new-search" "$out"
+    check_eq "the lists show the state from before" "$before" "$(hl_saved)"
+    check_eq "the moved lane was never written to Herdr" "0" "$(ncalls 'report-metadata.*Quick checkout')"
+    # an event of Herdr during the undo showed the moved lane: the end of the undo corrects it
+    hset '(.workspaces[] | select(.workspace_id == "wS1") | .tokens.epic_head) = "▾ Quick checkout !1"'
+    hl_epic undo >/dev/null
+    check_eq "what an event showed meanwhile is corrected" "$before" "$(hl_saved)"
+else echo "SKIP a change that is not saved: root writes a read-only file"; fi
+chmod 644 "$HL_STATE/epics/history.jsonl"
+out="$(hl_epic undo)"; rc=$?
+check_rc "the same undo, saved: exit 0" 0 "$rc"
+check "the same undo, saved: the list shows it at once" "▾ Quick checkout !1" "$(draw 36)"
+
 mkdir -p "$HL_TMP/shim"
 for t in jq yq mv awk grep find mktemp stat sort perl; do
     printf '#!/usr/bin/env bash\necho %s >>"%s/proc.count"\nexec "%s" "$@"\n' "$t" "$HL_TMP" "$(command -v "$t")" >"$HL_TMP/shim/$t"
