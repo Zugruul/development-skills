@@ -8,7 +8,7 @@
 # A lane names its epic in .inputs.epic. Grouping never stops a lane: a lost or broken file, or an
 # unknown id, is a warning. No code holds the lock of the epics folder and a lane lock together.
 # bash 3.2 (macOS), Linux and WSL. jq programs are single-quoted on purpose.
-# shellcheck disable=SC2016,SC2034  # EPIC_KNOWN and EPIC_NAME are for the scripts that source this file
+# shellcheck disable=SC2016,SC2034  # EPIC_KNOWN, EPIC_NAME and EPIC_TWO are for the scripts that source this file
 
 epics_dir() { printf '%s/herdr-graph/epics\n' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
 
@@ -106,16 +106,19 @@ epics_commit() {
 
 # epic_id TEXT: sets EPIC_ID and EPIC_NAME for the epic a lane is put in: an id or a name, and the target
 # of a merged epic. EPIC_KNOWN: 1 known; 0 not in the list (EPIC_ID is then TEXT as a slug, EPIC_NAME the
-# same); two epics of that name count as not known. Calls epics_load
-EPIC_ID="" EPIC_NAME="" EPIC_KNOWN=0
+# same). Two epics of that name: not known, EPIC_ID and EPIC_NAME empty, and EPIC_TWO is the text for the
+# user (epics_two). Calls epics_load
+EPIC_ID="" EPIC_NAME="" EPIC_KNOWN=0 EPIC_TWO=""
+epics_two() { printf 'TWO OF THAT NAME: %s; use the id (epic.sh show --all)' "$1"; }
 epic_id() {
     local out
     epics_load
-    EPIC_KNOWN=0 EPIC_ID="$(slug "$1")"
+    EPIC_KNOWN=0 EPIC_TWO="" EPIC_ID="$(slug "$1")"
     EPIC_NAME="$EPIC_ID"
-    out="$(jq -r --arg q "$1" "$EPICS_JQ"' . as $s | find_id($s.epics; $q) as $i | select($i != "" and $i != "?")
-        | final($s.epics; $i) as $f | $s.epics[] | select(.id == $f) | "\(.id)\t\(.name)"' <<<"$EPICS_JSON" 2>/dev/null)"
+    out="$(jq -r --arg q "$1" "$EPICS_JQ"' . as $s | find_id($s.epics; $q) as $i | select($i != "")
+        | if $i == "?" then $i else final($s.epics; $i) as $f | $s.epics[] | select(.id == $f) | "\(.id)\t\(.name)" end' <<<"$EPICS_JSON" 2>/dev/null)"
     [ -n "$out" ] || return 0
+    if [ "$out" = "?" ]; then EPIC_ID="" EPIC_NAME="" EPIC_TWO="$(epics_two "$1")"; return 0; fi
     EPIC_KNOWN=1 EPIC_ID="${out%%$'\t'*}" EPIC_NAME="${out#*$'\t'}"
 }
 

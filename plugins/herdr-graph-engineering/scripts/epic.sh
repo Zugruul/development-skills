@@ -21,7 +21,8 @@
 #   epic.sh park E                 (or pause) below the open epics; its queued lanes are paused with the text
 #                                  "epic E is parked", its running lanes finish
 #   epic.sh open E                 (or resume) open again, also after a close; lifts only the pauses of the park.
-#                                  An epic in a closed initiative opens it
+#                                  An epic in a closed initiative opens it. Refused (6) while another open
+#                                  row has the name
 #   epic.sh close E [--proof TEXT] with open lanes it changes nothing, names them and exits 6. --proof: what
 #                                  shows that "done when" is true (kept in the history)
 #   epic.sh undo                   the last change goes back (an epic, or the epic of a lane); again: the one
@@ -111,14 +112,11 @@ put() {
 # row E [epic|initiative]: sets ID, KIND (epic or initiative), NAME and STATE of the row E names; dies (6) for none
 row() {
     local out
-    out="$(jq -r --arg q "$1" --arg k "${2:-}" "$EPICS_JQ"' . as $s
-        | (if $k == "initiative" then "" else find_id($s.epics; $q) end) as $e
-        | (if $k == "epic" then "" else find_id($s.initiatives; $q) end) as $i
-        | if $e == "?" or $i == "?" or ($e != "" and $i != "") then "?"
-          elif $e != "" then ($s.epics[] | select(.id == $e) | ["epic", .id, .name, .state, (.into // "")] | join("\u001f"))
-          elif $i != "" then ($s.initiatives[] | select(.id == $i) | ["initiative", .id, .name, .state, ""] | join("\u001f"))
-          else "" end' <<<"$EPICS_JSON")"
-    [ "$out" != "?" ] || die "TWO OF THAT NAME: $1; use the id (epic.sh show --all)" 6
+    # one list for both kinds: an id is the id of one row, also when a row of the other kind has that name
+    out="$(jq -r --arg q "$1" --arg k "${2:-}" "$EPICS_JQ"' [(.epics[] | . + {kind: "epic"}), (.initiatives[] | . + {kind: "initiative"}) | select($k == "" or .kind == $k)] as $rows
+        | find_id($rows; $q) as $i
+        | if $i == "?" then $i else ($rows[] | select(.id == $i) | [.kind, .id, .name, .state, (.into // "")] | join("\u001f")) end' <<<"$EPICS_JSON")"
+    [ "$out" != "?" ] || die "$(epics_two "$1")" 6
     if [ -z "$out" ]; then
         case "${2:-}" in initiative) die "NO INITIATIVE: $1 (epic.sh show --all lists them)" 6 ;; *) die "NO EPIC: $1 (epic.sh show --all lists them)" 6 ;; esac
     fi
@@ -150,6 +148,8 @@ free_name() {
     x="$(jq -r --arg n "$1" --arg id "${2:-}" '[(.epics[], .initiatives[]) | select(.id != $id and .state != "closed" and (.into // "") == "" and (.name | ascii_downcase) == ($n | ascii_downcase)) | .id][0] // ""' <<<"$EPICS_JSON")"
     [ -z "$x" ] || die "EPIC EXISTS: $x has the name $1" 6
 }
+# reopen_ok: the row of the last row() may open again: when it is closed, no open row has its name
+reopen_ok() { [ "$STATE" != closed ] || free_name "$NAME" "$ID"; }
 
 # epic_open_lanes ID: "lane" per line, every open lane (a queued one too) that counts for the epic ID
 epic_open_lanes() {
@@ -236,7 +236,7 @@ make)
         take
         free_name "$name"
         ini=""
-        if [ -n "$initiative" ]; then row "$initiative" initiative; ini="$ID"; fi
+        if [ -n "$initiative" ]; then row "$initiative" initiative; reopen_ok; ini="$ID"; fi
         ID="$(new_id "$name")" || exit 2
         put make "made the epic $name" ' .epics += [{id: $id, name: $n, done: $d} + (if $i != "" then {initiative: $i} else {} end) + {state: "open"} + (if $l != "" then {link: $l} else {} end)]
             | open_init($i)' --arg id "$ID" --arg n "$name" --arg d "$done_" --arg i "$ini" --arg l "$link" ;;
@@ -256,7 +256,7 @@ set | rename)
     [ -z "$link" ] || link_ok "$link"
     take
     ini=""
-    if [ -n "$initiative" ]; then row "$initiative" initiative; ini="$ID"; fi
+    if [ -n "$initiative" ]; then row "$initiative" initiative; reopen_ok; ini="$ID"; fi
     row "$what"; not_merged
     if [ "$KIND" = initiative ] && [ "$done_set$init_set$link_set" != 000 ]; then die "an initiative has only a name" 2; fi
     [ "$name_set" -eq 0 ] || free_name "$name" "$ID"
@@ -299,6 +299,10 @@ park | open)
         epics_sync_parks "" "$ID"
         printf 'PARKED %s · %s · its queued tasks wait, its running tasks finish\n' "$ID" "$NAME"
     else
+        reopen_ok
+        # the initiative that opens with it
+        ini="$(jq -r --arg id "$ID" '[.epics[] | select(.id == $id) | .initiative // ""][0] as $i | .initiatives[] | select(.id == $i) | .id' <<<"$EPICS_JSON")"
+        if [ -n "$ini" ]; then e="$ID"; row "$ini" initiative; reopen_ok; row "$e"; fi
         put open "opened $NAME" ' def o: if .id == $id then .state = "open" | del(.closed_at) else . end;
             .epics |= map(o) | .initiatives |= map(o) | open_init([.epics[] | select(.id == $id) | .initiative // ""][0] // "")' --arg id "$ID"
         [ "$KIND" = initiative ] || epics_sync_parks "" "$ID"
@@ -404,9 +408,10 @@ show)
     if [ "$as_json" -eq 1 ]; then printf '%s\n' "$js"; exit 0; fi
     if [ -n "$what" ]; then
         if [ "$EPICS_STATE" = "" ]; then epics_load; fi
-        ID="$(jq -r --arg q "$what" "$EPICS_JQ"' . as $s | [(find_id($s.epics; $q) | if . == "" or . == "?" then . else final($s.epics; .) end), find_id($s.initiatives; $q)] | map(select(. != ""))[0] // ""' <<<"$EPICS_JSON")"
+        ID="$(jq -r --arg q "$what" "$EPICS_JQ"' . as $s | find_id(.epics + .initiatives; $q) | final($s.epics; .)' <<<"$EPICS_JSON")"
+        [ "$ID" != "?" ] || die "$(epics_two "$what")" 6
         [ -n "$ID" ] || ID="$(jq -r --arg q "$what" '[.epics[] | select(.id == $q) | .id][0] // ""' <<<"$js")"
-        [ -n "$ID" ] && [ "$ID" != "?" ] || die "NO EPIC: $what (epic.sh show --all lists them)" 6
+        [ -n "$ID" ] || die "NO EPIC: $what (epic.sh show --all lists them)" 6
     fi
     jq -r --arg id "$ID" --argjson all "$all" --arg cut "$(jq -rn 'now - 14 * 86400 | todate')" '. as $s
         | def count_: "\(.closed)/\(.total) done";

@@ -978,11 +978,13 @@ new)
                 | .base = (if $pr == "merged" then (if (.base // "") == "" then $base else .base end) else "" end))
             | .from = "\(.from) (hotfix: pr \($pr), no review node)"' <<<"$dres")" || die "could not set the hotfix definition"
     fi
-    # the epic of the lane (src/epics.sh): an id or a name. An unknown one never stops the lane: it keeps the id
+    # the epic of the lane (src/epics.sh): an id or a name. An unknown one never stops the lane: it keeps
+    # the id. A name of two epics gives no epic
     epic_in="$(jq -r '(.epic // "") | if . == "none" then "" else . end' <<<"$inputs")"
     if [ -n "$epic_in" ]; then
         epic_id "$epic_in"; epic_in="$EPIC_ID"
-        if [ "$EPIC_KNOWN" -eq 0 ]; then
+        if [ -n "$EPIC_TWO" ]; then printf 'WARNING: %s: the lane starts with no epic\n' "$EPIC_TWO" >&2
+        elif [ "$EPIC_KNOWN" -eq 0 ]; then
             why_epic="$(epics_warning)"
             printf 'WARNING: NO EPIC %s: the lane starts and keeps this id%s\n' "$epic_in" "${why_epic:+ ($why_epic)}" >&2
         fi
@@ -1644,6 +1646,7 @@ set)
         if [ -n "$value" ] && [ -z "${HERDR_GRAPH_EPIC_UNDO:-}" ]; then
             case "$value" in *$'\n'* | *$'\r'*) die "epic must be one line" 2 ;; esac
             epic_id "$value"
+            [ -z "$EPIC_TWO" ] || die "$EPIC_TWO" 6
             if [ "$EPIC_KNOWN" -eq 0 ]; then
                 case "$EPICS_STATE" in
                     lost | broken) printf 'WARNING: %s\n' "$(epics_warning)" >&2 ;;
