@@ -20,7 +20,8 @@
 #   epic.sh order E --first        E is first in every list
 #   epic.sh park E                 (or pause) below the open epics; its queued lanes are paused with the text
 #                                  "epic E is parked", its running lanes finish
-#   epic.sh open E                 (or resume) open again, also after a close; lifts only the pauses of the park
+#   epic.sh open E                 (or resume) open again, also after a close; lifts only the pauses of the park.
+#                                  An epic in a closed initiative opens it
 #   epic.sh close E [--proof TEXT] with open lanes it changes nothing, names them and exits 6. --proof: what
 #                                  shows that "done when" is true (kept in the history)
 #   epic.sh undo                   the last change goes back (an epic, or the epic of a lane); again: the one
@@ -30,7 +31,8 @@
 #                                  from the history. It moves no lane: it prints the lanes whose epic changed
 #                                  after TIME. The file it replaces is kept as epics.yaml.before-restore
 #   epic.sh show [E] [--all] [--json]   the epics with their lanes of every repository, added up from each
-#                                  view-epics.json. Closed epics of the last 14 days, --all: every one.
+#                                  view-epics.json. Closed epics of the last 14 days and those with an open lane;
+#                                  --all: every one.
 #                                  --json: the object $defs/epicsShow (references/view-contract.md), always whole
 #   epic.sh find --ticket T        the epic of the newest lane with that ticket; NO EPIC when none
 #   epic.sh count KIND             the week of use: one more type (a lane type question), list (an answer to the
@@ -148,7 +150,6 @@ free_name() {
     x="$(jq -r --arg n "$1" --arg id "${2:-}" '[(.epics[], .initiatives[]) | select(.id != $id and .state != "closed" and (.into // "") == "" and (.name | ascii_downcase) == ($n | ascii_downcase)) | .id][0] // ""' <<<"$EPICS_JSON")"
     [ -z "$x" ] || die "EPIC EXISTS: $x has the name $1" 6
 }
-OPEN_INIT='def open_init($i): .initiatives |= map(if .id == $i and .state == "closed" then .state = "open" | del(.closed_at) else . end);'
 
 # epic_open_lanes ID: "lane" per line, every open lane (a queued one too) that counts for the epic ID
 epic_open_lanes() {
@@ -237,7 +238,7 @@ make)
         ini=""
         if [ -n "$initiative" ]; then row "$initiative" initiative; ini="$ID"; fi
         ID="$(new_id "$name")" || exit 2
-        put make "made the epic $name" "$OPEN_INIT"' .epics += [{id: $id, name: $n, done: $d} + (if $i != "" then {initiative: $i} else {} end) + {state: "open"} + (if $l != "" then {link: $l} else {} end)]
+        put make "made the epic $name" ' .epics += [{id: $id, name: $n, done: $d} + (if $i != "" then {initiative: $i} else {} end) + {state: "open"} + (if $l != "" then {link: $l} else {} end)]
             | open_init($i)' --arg id "$ID" --arg n "$name" --arg d "$done_" --arg i "$ini" --arg l "$link" ;;
     initiative)
         [ "$done_set$init_set$link_set" = 000 ] || die "an initiative has only a name" 2
@@ -260,7 +261,7 @@ set | rename)
     if [ "$KIND" = initiative ] && [ "$done_set$init_set$link_set" != 000 ]; then die "an initiative has only a name" 2; fi
     [ "$name_set" -eq 0 ] || free_name "$name" "$ID"
     old="$NAME"
-    put "$cmd" "$(if [ "$name_set" -eq 1 ]; then echo "renamed $old to $name"; else echo "changed $old"; fi)" "$OPEN_INIT"'
+    put "$cmd" "$(if [ "$name_set" -eq 1 ]; then echo "renamed $old to $name"; else echo "changed $old"; fi)" '
         def ch: if .id != $id then . else
             (if $ns == "1" then .name = $n else . end) | (if $ds == "1" then .done = $d else . end)
             | (if $is == "1" then (if $i == "" then del(.initiative) else .initiative = $i end) else . end)
@@ -298,7 +299,8 @@ park | open)
         epics_sync_parks "" "$ID"
         printf 'PARKED %s · %s · its queued tasks wait, its running tasks finish\n' "$ID" "$NAME"
     else
-        put open "opened $NAME" ' def o: if .id == $id then .state = "open" | del(.closed_at) else . end; .epics |= map(o) | .initiatives |= map(o)' --arg id "$ID"
+        put open "opened $NAME" ' def o: if .id == $id then .state = "open" | del(.closed_at) else . end;
+            .epics |= map(o) | .initiatives |= map(o) | open_init([.epics[] | select(.id == $id) | .initiative // ""][0] // "")' --arg id "$ID"
         [ "$KIND" = initiative ] || epics_sync_parks "" "$ID"
         printf 'OPEN %s · %s\n' "$ID" "$NAME"
     fi ;;
@@ -406,6 +408,8 @@ show)
     fi
     jq -r --arg id "$ID" --argjson all "$all" --arg cut "$(jq -rn 'now - 14 * 86400 | todate')" '. as $s
         | def count_: "\(.closed)/\(.total) done";
+        # a closed row of any age is there while it has open work
+        def shown: $all == 1 or .state != "closed" or .closed_at >= $cut or ([.open[]] | add) > 0;
         def lanes_($in): (.lanes[] | select(.place == "open" or $id != "") | "\($in)\(.work | . + "        "[:(8 - length)]) \(.lane) (\(.repo))");
         def epic_($in): "\($in)EPIC \(.id) · \(.name) · \(if .state == "open" then .work_text else .state end) · \(count_)"
                 + (if (.repos | length) > 1 then " · \(.repos | length) repositories" else "" end)
@@ -415,14 +419,14 @@ show)
                 (if .since != "" then "\($in)  since \(.since[:10])" + (if .cost != null then " · cost \(if .cost.unknown then "at least " else "" end)$\(.cost.usd)" else "" end) + (if .link != "" then " · \(.link)" else "" end) else empty end)
              else empty end), lanes_($in + "  ");
         def init_: . as $i | "INITIATIVE \(.id) · \(.name) · \(if .state == "open" then .work_text else .state end) · \(count_)",
-            ($s.epics[] | select(.initiative == $i.id) | select($all == 1 or $id != "" or .state != "closed" or .closed_at >= $cut) | epic_("  "));
+            ($s.epics[] | select(.initiative == $i.id) | select($id != "" or shown) | epic_("  "));
         (if .warning != "" then "WARNING: \(.warning)" else empty end),
         (if (.missing | length) > 0 then "NO COUNTS YET: \(.missing | map(split("/")[-1]) | join(", ")); the next pass of the engine writes them" else empty end),
         if $id != "" then (.initiatives[] | select(.id == $id) | init_), (.epics[] | select(.id == $id) | epic_(""))
         else
             (if (.epics | length) == 0 and (.initiatives | length) == 0 then "No epics. Make one: epic.sh make epic --name N --done TEXT" else empty end),
-            (.initiatives[] | select($all == 1 or .state != "closed" or .closed_at >= $cut) | init_),
-            ([.initiatives[].id] as $ids | .epics[] | select(.initiative | IN($ids[]) | not) | select($all == 1 or .state != "closed" or .closed_at >= $cut) | epic_("")),
+            (.initiatives[] | . as $i | select(shown or any($s.epics[]; .initiative == $i.id and shown)) | init_),
+            ([.initiatives[].id] as $ids | .epics[] | select(.initiative | IN($ids[]) | not) | select(shown) | epic_("")),
             (.none | select(.total > 0) | "No epic · \(count_)", lanes_("  ")) end' <<<"$js" ;;
 find)
     [ -n "$ticket" ] || usage "epic.sh find --ticket T"

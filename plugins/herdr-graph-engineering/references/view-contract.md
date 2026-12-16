@@ -136,7 +136,7 @@ An epic is one result that two or more lanes make; an initiative is the reason f
 | --- | --- | --- | --- |
 | `<lane dir>/view-epics.json` | The counts per epic id for the lanes of **one** repository | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when its content changes | `viewEpics` |
 | `epic.sh show --json`, on stdout | The epics and initiatives with their names, their order and the counts of **every** repository | none: made when asked | `epicsShow` |
-| `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics/epics.yaml`, and `epics.json` with the same data | The names, "done when", order and state that the user decided | `epic.sh` (`lane.sh` only opens a closed epic that gets an open lane) | `epicsFile` |
+| `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics/epics.yaml`, and `epics.json` with the same data | The names, "done when", order and state that the user decided | `epic.sh` (`lane.sh` only opens a closed epic that gets an open lane, and the closed initiative of that epic) | `epicsFile` |
 | `.../epics/history.jsonl` | One line per change, with every old and new value | `epic.sh`, `lane.sh` | `epicsHistory`, each line |
 
 **A front end reads `view-epics.json` and `epic.sh`, nothing else.** It calls `epic.sh` for a change, and never writes a file of this section. `view-epics.key`, `view-epics.cleared`, `week.jsonl` and `epics.yaml.before-restore` are for the scripts only.

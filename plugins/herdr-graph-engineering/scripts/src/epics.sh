@@ -21,6 +21,8 @@ EPICS_JQ='
         | if $n == 0 or $e == null or ($e.into // "") == "" then $id else final_($all; $e.into; $n - 1) end;
     # final($all; $id): the id that the epic $id counts for, after every merge
     def final($all; $id): final_($all; $id; 20);
+    # open_init($i): the closed initiative $i is open again
+    def open_init($i): .initiatives |= map(if .id == $i and .state == "closed" then .state = "open" | del(.closed_at) else . end);
     # find_id($rows; $q): the id of the row that $q names: its id, else its name (case ignored; a
     # closed or merged row only when no open one has the name); "" for none, "?" for two
     def find_id($rows; $q): ($q | ascii_downcase) as $l
@@ -106,8 +108,8 @@ epic_id() {
 
 # epic_lane_changed REPO LANE OLD NEW: after lane.sh wrote the epic of a lane and gave its lane lock back
 # (also for a new or restored lane; OLD and NEW may be the same): one history line, a closed epic that
-# got an open lane opens again (in the same line, so one undo takes both back), and a queued lane
-# follows the park of its epic. Nothing here fails the lane. Not under HERDR_GRAPH_EPIC_UNDO
+# got an open lane opens again with its closed initiative (in the same line, so one undo takes all of it
+# back), and a queued lane follows the park of its epic. Nothing here fails the lane. Not under HERDR_GRAPH_EPIC_UNDO
 # (epic.sh undo records it)
 epic_lane_changed() {
     local r="$1" l="$2" old="$3" new="$4" root
@@ -123,7 +125,8 @@ epic_lane_changed() {
         [ "$old" = "$new" ] || lanes="$(jq -cn --arg r "$root" --arg l "$l" --arg o "$old" --arg w "$new" '[{kind: "lane", repo: $r, lane: $l, old: $o, new: $w}]')"
         if [ -n "$new" ] && [ -f "$(lane_file "$r" "$l")" ]; then
             after="$(jq -c --arg id "$new" "$EPICS_JQ"' final(.epics; $id) as $f
-                | .epics |= map(if .id == $f and .state == "closed" then .state = "open" | del(.closed_at) else . end)' <<<"$after")" || after="$EPICS_JSON"
+                | ([.epics[] | select(.id == $f and .state == "closed") | .initiative // ""][0] // "") as $i
+                | .epics |= map(if .id == $f and .state == "closed" then .state = "open" | del(.closed_at) else . end) | open_init($i)' <<<"$after")" || after="$EPICS_JSON"
         fi
         epics_commit lane "$(if [ -z "$new" ]; then echo "lane $l out of epic $old"; else echo "lane $l in epic $new"; fi)" "$after" "$lanes"
         unlock
