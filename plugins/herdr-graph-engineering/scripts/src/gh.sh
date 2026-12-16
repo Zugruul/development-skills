@@ -162,7 +162,7 @@ gh_limited() {
 # HTTP 403 with retry-after, with x-ratelimit-remaining 0 or with no message; gh_limited of the message.
 GH_L_CODE="" GH_L_HDR="" GH_L_MSG=""
 gh_limit_read() {
-    local rc="$1" out="$2" err="$3" body types=""
+    local rc="$1" out="$2" err="$3" body types="" own=""
     GH_L_CODE="" GH_L_HDR="" GH_L_MSG=""
     # a success: only the error type can still say it (the words may be data: jq decides)
     if [ "$rc" -eq 0 ]; then case "$out" in *RATE_LIMITED*) ;; *) return 1 ;; esac; fi
@@ -175,12 +175,16 @@ gh_limit_read() {
     [ -n "$GH_L_CODE" ] || GH_L_CODE="$(gh_untitled "$err" | sed -nE 's/(^|.*[( ])HTTP ([0-9]{3})([^0-9].*)?$/\2/p' | head -1)"
     types="$(jq -r 'objects | (.errors // [])[]? | objects | .type // empty' <<<"$body" 2>/dev/null)"
     GH_L_MSG="$(jq -r 'objects | [((.errors // [])[]? | objects | .message), .message] | map(strings | select(. != "")) | .[0] // empty' <<<"$body" 2>/dev/null)"
-    [ -n "$GH_L_MSG" ] || GH_L_MSG="$(grep -m1 '[^[:space:]]' <<<"$err")"
+    if [ -z "$GH_L_MSG" ]; then
+        GH_L_MSG="$(grep -m1 '[^[:space:]]' <<<"$err")"
+        # gh's own text for an answer with no message: kept for the log, but GitHub said nothing
+        ! grep -qE '^(gh: )?HTTP 403( \(https?://[^ ]*\))?[[:space:]]*$' <<<"$GH_L_MSG" || own=1
+    fi
     case $'\n'"$types"$'\n' in *$'\n'RATE_LIMITED$'\n'*) return 0 ;; esac
     [ "$rc" -ne 0 ] || return 1
     case "$GH_L_CODE" in
         429) return 0 ;;
-        403) [ -n "$GH_L_MSG" ] && [ -z "$(gh_header retry-after "$GH_L_HDR")" ] && [ "$(gh_header x-ratelimit-remaining "$GH_L_HDR")" != 0 ] || return 0 ;;
+        403) [ -n "$GH_L_MSG" ] && [ -z "$own" ] && [ -z "$(gh_header retry-after "$GH_L_HDR")" ] && [ "$(gh_header x-ratelimit-remaining "$GH_L_HDR")" != 0 ] || return 0 ;;
     esac
     gh_limited "$GH_L_MSG" || gh_limited "$err"
 }
