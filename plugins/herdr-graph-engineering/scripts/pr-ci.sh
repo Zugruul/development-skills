@@ -13,8 +13,8 @@
 #   --timeout S   required with --wait: stop after S whole seconds
 # Prints one line: CI <state> <url> @<head>: <the checks in words>; facts <n> s old
 # States and exit codes: passed 0, failed 1 (also while other checks still run), running 3, unknown 4
-# (no facts, facts older than HERDR_GRAPH_CI_FACTS_MAX seconds (300), a merged or closed pull
-# request), none 5 (no check reported). 2 usage, 124 TIMEOUT with the last state.
+# (no facts, facts older than HERDR_GRAPH_CI_FACTS_MAX seconds (300), a pull request that the last
+# fetch did not read, a merged or closed one; the last two with no age: it is not known), none 5 (no check reported). 2 usage, 124 TIMEOUT with the last state.
 # The engine loop fills the cache about once a minute. When it does not run, the line says so, and a
 # wait ends at once (exit 4) unless the facts already give the answer.
 # The state is the real one: ignore-ci and the gate policy do not change it (merge.sh applies those).
@@ -65,6 +65,16 @@ loop_runs() {
     [ -n "$p" ] && kill -0 "$p" 2>/dev/null
 }
 
+# was_read FACTS: 0 when the last fetch read this pull request: a lane named its URL, or its branch.
+# The fetcher keeps the entry of a pull request it reads no more, and fetched_at is the repository's.
+was_read() {
+    jq -e --arg u "$pr" 'def key: ascii_downcase | capture("github\\.com/(?<r>[^/]+/[^/]+)/pull/(?<k>[0-9]+)");
+        ($u | key) as $m | . as $c
+        | any((.wants.urls // [])[]; key == $m)
+          or ($m.r == ((.repo // "") | ascii_downcase)
+              and any((.wants.branches // [])[]; ($c.branches[.] // []) | index($m.k | tonumber) != null))' >/dev/null 2>&1 <<<"$1"
+}
+
 # look: one read of the cache; sets STATE, LINE, and END=1 when more waiting cannot change the answer
 look() {
     local c pj h want="$head" age stale loop="" pushed st
@@ -94,7 +104,10 @@ look() {
     ci_verdict "$pj" "" "$repo" "" "$want"
     st="$(jq -r '.state // ""' <<<"$pj")"
     if [ "$st" != OPEN ]; then
-        END=1 LINE="CI unknown $pr @${h:0:7}: the pull request is $st, its facts are read no more; last known: $CI_TEXT; facts $age s old"; return
+        END=1 LINE="CI unknown $pr @${h:0:7}: the pull request is $st, its facts are read no more; last known: $CI_TEXT"; return
+    fi
+    if ! was_read "$c"; then
+        LINE="CI unknown $pr @${h:0:7}: the last fetch did not read this pull request; a lane must name it (lane.sh pr --add); last known: $CI_TEXT$stale$loop"; return
     fi
     if [ "$age" -gt "$max" ]; then
         LINE="CI unknown $pr @${h:0:7}: the facts are too old; last known: $CI_TEXT; facts $age s old$stale$loop"; return
