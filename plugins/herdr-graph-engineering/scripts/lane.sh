@@ -1030,7 +1030,7 @@ new)
                   + (if $qpath != "" then {path: $qpath} else {} end))
               | .history += ["\($now) lane queued: starts when \($after)"]
           else . end
-        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml"
+        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || exit 1 # write_yaml said why; no epic gets this lane
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
@@ -1659,7 +1659,7 @@ set)
         old_epic="$(read_json "$file" | jq -r '.inputs.epic // ""')"
         if [ "$old_epic" != "$value" ]; then
             if [ -z "$value" ]; then update_locked 'del(.inputs.epic)' "epic cleared (was $old_epic)"
-            else update_locked '.inputs.epic = $v' "epic = $value" --arg v "$value"; fi
+            else update_locked '.inputs.epic = $v' "epic = $value" --arg v "$value"; fi || exit 1 # write_yaml said why
         fi
         unlock
         epic_lane_changed "$repo" "$lane" "$old_epic" "$value"
@@ -1916,7 +1916,7 @@ restore)
         | (if .goals == null then . else .goals |= map(if .closed_with_lane == true then
               (.ended = null | .result = "" | .ref = "" | .ref_sum = "" | .output_sum = "" | .exit = null | del(.closed_with_lane)) else . end) end)
         | .history += ["\($now) lane restored (\($s))"]')" || { unlock; die "could not read $src"; }
-    printf '%s' "$out" | write_yaml "$file"
+    printf '%s' "$out" | write_yaml "$file" || exit 1 # write_yaml said why; the closed lane stays
     rm -f "$src"
     unlock
     # its data streams are open again, while fewer than 64 lanes hold data (else one line says so)

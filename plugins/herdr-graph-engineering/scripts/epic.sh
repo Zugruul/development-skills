@@ -27,10 +27,13 @@
 #                                  shows that "done when" is true (kept in the history)
 #   epic.sh undo                   the last change goes back (an epic, or the epic of a lane); again: the one
 #                                  before. When a value is no longer what that change wrote, it changes
-#                                  nothing, names the difference and exits 6
+#                                  nothing, names the difference and exits 6. When it stops after it moved a
+#                                  lane, it puts the lane back; NOT PUT BACK names one that it cannot (exit 1)
 #   epic.sh restore --at TIME      epics.yaml as it was at TIME (2026-01-31T12:00:00Z, or a day: its start),
 #                                  from the history. It moves no lane: it prints the lanes whose epic changed
-#                                  after TIME. The file it replaces is kept as epics.yaml.before-restore
+#                                  after TIME. The file it replaces is kept as epics.yaml.before-restore. A lost
+#                                  or broken file first gets the last list of the history; that list stays when
+#                                  the restore then fails
 #   epic.sh show [E] [--all] [--json]   the epics with their lanes of every repository, added up from each
 #                                  view-epics.json. Closed epics of the last 14 days and those with an open lane;
 #                                  --all: every one.
@@ -166,6 +169,51 @@ replay() {
             elif $c.kind == "order" then (if $c.of == "epic" then "epics" else "initiatives" end) as $k
                 | .[$k] |= (. as $r | [$c.new[] as $i | $r[] | select(.id == $i)] + map(select(.id | IN($c.new[]) | not)))
             else . end)'
+}
+
+# lane_now REPO LANE: sets NOW_EPIC ("?" when the file cannot be read) and NOW_CLOSED (1: in closed/) of a
+# lane; 1 when the repository is not there, 2 when the lane is cleared or gone
+NOW_EPIC="" NOW_CLOSED=0
+lane_now() {
+    local d f
+    d="$(lane_dir "$1" 2>/dev/null)" || return 1
+    if [ -f "$d/$2.yaml" ]; then f="$d/$2.yaml" NOW_CLOSED=0
+    elif [ -f "$d/closed/$2.yaml" ]; then f="$d/closed/$2.yaml" NOW_CLOSED=1
+    else return 2; fi
+    NOW_EPIC="$(read_json "$f" | jq -r '.inputs.epic // ""')" || NOW_EPIC="?"
+}
+# lane_to REPO LANE EPIC: undo writes the epic of the lane of the last lane_now; prints the error of lane.sh
+lane_to() {
+    local args=(--repo "$1" --lane "$2" --key epic --value "$3")
+    [ "$NOW_CLOSED" -eq 0 ] || args+=(--closed)
+    HERDR_GRAPH_EPIC_UNDO=1 bash "$HERE/lane.sh" set ${args[@]+"${args[@]}"} 2>&1
+}
+# MOVED: the lanes that undo moved and has no history line for yet, "repo lane old new" of the change that
+# it undoes; WAS: the epics at that time. exit_hook puts them back. It runs at each exit, so also when take()
+# ends the script on a busy lock, and after the trap of lock_in gave the epics lock back: no lane lock is
+# taken under it. A lane that another writer changed since then stays as it is
+MOVED=() WAS=""
+# shellcheck disable=SC2329  # common.sh calls it at the exit
+exit_hook() {
+    local x r l o n why bad=0
+    for x in ${MOVED[@]+"${MOVED[@]}"}; do
+        IFS=$'\x1f' read -r r l o n <<<"$x"
+        if ! lane_now "$r" "$l"; then why="it is cleared or gone"
+        elif [ "$NOW_EPIC" = "$n" ]; then continue
+        elif [ "$NOW_EPIC" != "$o" ]; then why="its epic is ${NOW_EPIC:-none} now"
+        elif why="$(lane_to "$r" "$l" "$n")"; then
+            printf 'lane %s is back in %s\n' "$l" "${n:+epic }${n:-no epic}" >&2
+            # what another writer did to the epics meanwhile did not see this lane: a close, a park
+            epics_load
+            if [ "$EPICS_JSON" = "$WAS" ]; then :
+            elif [ -n "$n" ]; then epic_lane_changed "$r" "$l" "$n" "$n"
+            else epics_sync_parks "$r" "$o"; fi
+            continue
+        fi
+        bad=1
+        printf 'NOT PUT BACK: lane %s was in %s: %s\n' "$l" "${n:+epic }${n:-no epic}" "$why" >&2
+    done
+    [ "$bad" -eq 0 ] || exit 1
 }
 
 # show_json: the object of epic.sh show --json ($defs/epicsShow), from the epics file and the view-epics.json of
@@ -347,23 +395,23 @@ undo)
     moves=()
     while IFS=$'\x1f' read -r r l o n; do
         [ -n "$l" ] || continue
-        d="$(lane_dir "$r" 2>/dev/null)" || die "NOT UNDONE: $text: the repository $r is not there. Nothing changed" 6
-        if [ -f "$d/$l.yaml" ]; then f="$d/$l.yaml" c=0
-        elif [ -f "$d/closed/$l.yaml" ]; then f="$d/closed/$l.yaml" c=1
-        else die "NOT UNDONE: $text: lane $l is cleared or gone. Nothing changed" 6; fi
-        p="$(read_json "$f" | jq -r '.inputs.epic // ""')"
-        [ "$p" = "$n" ] || die "NOT UNDONE: $text: the epic of lane $l is ${p:-none}, not ${n:-none}. Nothing changed" 6
-        moves+=("$r"$'\x1f'"$l"$'\x1f'"$o"$'\x1f'"$c")
+        lane_now "$r" "$l"
+        case $? in
+            1) die "NOT UNDONE: $text: the repository $r is not there. Nothing changed" 6 ;;
+            2) die "NOT UNDONE: $text: lane $l is cleared or gone. Nothing changed" 6 ;;
+        esac
+        [ "$NOW_EPIC" = "$n" ] || die "NOT UNDONE: $text: the epic of lane $l is ${NOW_EPIC:-none}, not ${n:-none}. Nothing changed" 6
+        moves+=("$r"$'\x1f'"$l"$'\x1f'"$o"$'\x1f'"$n")
     done < <(jq -r '.changes[] | select(.kind == "lane") | [.repo, .lane, .old, .new] | join("\u001f")' <<<"$last")
+    WAS="$EPICS_JSON"
     for x in ${moves[@]+"${moves[@]}"}; do
-        IFS=$'\x1f' read -r r l o c <<<"$x"
-        args=(--repo "$r" --lane "$l" --key epic --value "$o")
-        [ "$c" -eq 0 ] || args+=(--closed)
-        out="$(HERDR_GRAPH_EPIC_UNDO=1 bash "$HERE/lane.sh" set ${args[@]+"${args[@]}"} 2>&1)" || die "NOT UNDONE: $text: lane $l: $out" 1
+        IFS=$'\x1f' read -r r l o n <<<"$x"
+        lane_now "$r" "$l" || die "NOT UNDONE: $text: lane $l is cleared or gone" 6
+        MOVED+=("$x")
+        out="$(lane_to "$r" "$l" "$o")" || die "NOT UNDONE: $text: lane $l: $out" 1
     done
-    was="$EPICS_JSON"
     take
-    [ "$EPICS_JSON" = "$was" ] || die "NOT UNDONE: $text: the epics changed at this moment; say undo again" 6
+    [ "$EPICS_JSON" = "$WAS" ] || die "NOT UNDONE: $text: another writer changed the epics at this moment; that change is the last one now" 6
     new="$(jq -c --argjson c "$last" '
         def back($k; $x): if $x.old == null then .[$k] |= map(select(.id != $x.id))
             elif any(.[$k][]; .id == $x.id) then .[$k] |= map(if .id == $x.id then $x.old else . end) else .[$k] += [$x.old] end;
@@ -374,7 +422,8 @@ undo)
                 | .[$k] |= (. as $r | [$x.old[] as $i | $r[] | select(.id == $i)] + map(select(.id | IN($x.old[]) | not)))
             else . end)' <<<"$EPICS_JSON")" || die "could not undo"
     back="$(jq -c '[.changes[] | select(.kind == "lane") | {kind, repo, lane, old: .new, new: .old}]' <<<"$last")"
-    epics_commit undo "undid: $text" "$new" "$back" "$(jq -c '{of: .n}' <<<"$last")" || die "could not write $D"
+    epics_commit undo "undid: $text" "$new" "$back" "$(jq -c '{of: .n}' <<<"$last")" || die "NOT UNDONE: $text: could not write $D"
+    MOVED=()
     unlock
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(jq -r '.changes[] | if .kind == "epic" then .id elif .kind == "lane" then (.old, .new) else empty end' <<<"$last")
@@ -393,12 +442,18 @@ restore)
     [ ! -f "$D/epics.yaml" ] || cp -f "$D/epics.yaml" "$D/epics.yaml.before-restore" || die "could not keep the present file"
     moved="$(epics_history | jq -r --arg t "$at" '.[] | select(.at > $t) | .at as $a | .changes[] | select(.kind == "lane")
         | "  \(.lane) (\(.repo | split("/")[-1])): \(if .old == "" then "no epic" else .old end) -> \(if .new == "" then "no epic" else .new end), \($a)"')"
-    # the history line compares with the file, or with the last known state when the file is gone or broken
-    if [ "$EPICS_STATE" != ok ]; then EPICS_JSON="$(replay "")"; epics_write "$new" || die "could not write $D"; fi
+    # a file that is gone or broken first gets the last state that the history knows. When the history line
+    # of the restore then fails, that state stays: the list is good again, and it agrees with the history
+    stays=""
+    if [ "$EPICS_STATE" != ok ]; then
+        EPICS_JSON="$(replay "")" && [ -n "$EPICS_JSON" ] || die "could not read $D/history.jsonl"
+        epics_write "$EPICS_JSON" || die "could not write $D"
+        stays=". The list of epics was $EPICS_STATE; the list is now as the history has it last, not as at $at"
+    fi
     # the epics of before too: an epic that the restore removes has no park any more
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(printf '%s\n' "$EPICS_JSON" "$new" | jq -rs '[.[].epics[].id] | unique[]')
-    epics_commit restore "restored the epics of $at" "$new" || die "could not write $D"
+    epics_commit restore "restored the epics of $at" "$new" || die "could not write $D$stays"
     unlock
     [ "${#ids[@]}" -eq 0 ] || epics_sync_parks "" ${ids[@]+"${ids[@]}"}
     printf 'RESTORED the epics of %s\n' "$at"

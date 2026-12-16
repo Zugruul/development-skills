@@ -468,6 +468,135 @@ out="$(bad epic restore --at "$t")"; rc=$?
 check_rc "restore of a lost file with a failed write: exit 1" 1 "$rc"
 check_eq "restore of a lost file with a failed write: nothing is written" "$before" "$(three)"
 
+echo "== epics: a history line that cannot be added =="
+fresh append
+# a folder in the place of the history: no append works, also not for root
+noappend() { mv "$EP_STATE/history.jsonl" "$EP_TMP/history.keep"; mkdir "$EP_STATE/history.jsonl"; "$@"; local rc=$?; rmdir "$EP_STATE/history.jsonl"; mv "$EP_TMP/history.keep" "$EP_STATE/history.jsonl"; return "$rc"; }
+mkdir -p "$EP_STATE/history.jsonl"
+out="$(epic make epic --name First --done x)"; rc=$?
+check_rc "the first epic with no history line: exit 1" 1 "$rc"
+check_eq "the first epic with no history line: no file is left" "history.jsonl" "$(ls "$EP_STATE")"
+rmdir "$EP_STATE/history.jsonl"
+epic make epic --name Alpha --done x >/dev/null
+t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+sleep 1
+epic make epic --name Bravo --done x >/dev/null
+before="$(three)"
+out="$(noappend epic rename alpha --name Broken)"; rc=$?
+check_rc "rename with no history line: exit 1" 1 "$rc"
+check "rename with no history line: says so" "could not write" "$out"
+check_eq "rename with no history line: the three files are as before" "$before" "$(three)"
+check_eq "rename with no history line: no other file is left" "" "$(find "$EP_STATE" -name "*.old" -o -name "*.yaml.*" -o -name "*.json.*")"
+out="$(noappend epic restore --at 2020-01-01)"; rc=$?
+check_rc "restore with no history line: exit 1" 1 "$rc"
+check_eq "restore with no history line: the three files are as before" "$before" "$(three)"
+newlane "$EP_D" h1 --input epic=alpha >/dev/null
+before="$(three)"
+# the undo must read the history, so the file is only read-only (root can still write it: no check then)
+chmod 444 "$EP_STATE/history.jsonl"
+if [ ! -w "$EP_STATE/history.jsonl" ]; then
+    out="$(epic undo)"; rc=$?
+    check_rc "undo with no history line: exit 1" 1 "$rc"
+    check_eq "undo with no history line: the lane has its epic" '"alpha"' "$(ljq "$EP_D" h1 '.inputs.epic')"
+    check_eq "undo with no history line: the three files are as before" "$before" "$(three)"
+    for how in lost broken; do
+        if [ "$how" = lost ]; then rm -f "$EP_STATE/epics.yaml"; else printf 'epics: [oops\n' >"$EP_STATE/epics.yaml"; fi
+        out="$(epic restore --at "$t")"; rc=$?
+        check_rc "$how: restore with no history line: exit 1" 1 "$rc"
+        check "$how: restore with no history line: says what stays" "the list is now as the history has it last, not as at $t" "$out"
+        check_eq "$how: restore with no history line: the last known list" '["alpha","bravo"]' "$(ejq '[.epics[].id]')"
+    done
+fi
+chmod 644 "$EP_STATE/history.jsonl"
+out="$(epic undo)"; rc=$?
+check_rc "after it, undo works: exit 0" 0 "$rc"
+check_eq "after it, undo works: the lane is out" "null" "$(ljq "$EP_D" h1 '.inputs.epic')"
+
+echo "== epics: an undo that stops after it moved the lane =="
+fresh half
+mkdir -p "$EP_TMP/midyq"
+# $EP_TMP/during runs once, while a lane file is written; with $EP_TMP/nowrite no YAML is written
+cat >"$EP_TMP/midyq/yq" <<SH
+#!/usr/bin/env bash
+case " \$* " in *" -o=yaml "*)
+    [ ! -f "$EP_TMP/nowrite" ] || exit 1
+    in="\$(cat)"
+    if [ -f "$EP_TMP/during" ]; then mv "$EP_TMP/during" "$EP_TMP/during.run"; bash "$EP_TMP/during.run" >/dev/null 2>&1 </dev/null; fi
+    printf '%s' "\$in" | "$(command -v yq)" "\$@"; exit ;;
+esac
+exec "$(command -v yq)" "\$@"
+SH
+chmod +x "$EP_TMP/midyq/yq"
+# mid COMMAND: epic.sh undo while COMMAND runs; a run that did not start COMMAND fails its check
+mid() { printf '%s\n' "$1" >"$EP_TMP/during"; (PATH="$EP_TMP/midyq:$PATH"; epic undo); }
+undos() { grep -c '"op":"undo"' "$EP_STATE/history.jsonl"; }
+epic make epic --name C1 --done x >/dev/null
+newlane "$EP_D" z --input epic=c1 >/dev/null
+out="$(mid "bash '$PLUGIN/scripts/epic.sh' make epic --name Other --done x")"; rc=$?
+check_rc "another writer during the undo: refused (6)" 6 "$rc"
+check "another writer during the undo: says so" "NOT UNDONE: lane z in epic c1" "$out"
+check "another writer during the undo: the lane is back" "lane z is back in epic c1" "$out"
+check_absent "another writer during the undo: no advice to undo again" "undo again" "$out"
+check_eq "another writer during the undo: the lane has its epic" '"c1"' "$(ljq "$EP_D" z '.inputs.epic')"
+check_eq "another writer during the undo: its epic is there" '["c1","other"]' "$(ejq '[.epics[].id]')"
+check_eq "another writer during the undo: no history line of the undo" "0" "$(undos)"
+epic undo >/dev/null
+check_eq "the next undos work: first the other epic" '["c1"] "c1"' "$(ejq '[.epics[].id]') $(ljq "$EP_D" z '.inputs.epic')"
+out="$(mid "yq -i '.epics[0].state = \"closed\"' '$EP_STATE/epics.yaml'")"; rc=$?
+check_rc "another writer closes the epic during the undo: refused (6)" 6 "$rc"
+check_eq "another writer closes the epic: the lane is back and opens it" '"c1" "open"' "$(ljq "$EP_D" z '.inputs.epic') $(ejq '.epics[0].state')"
+fresh half2
+epic make epic --name K1 --done x >/dev/null
+newlane "$EP_D" y >/dev/null; newlane "$EP_D" x >/dev/null; shut "$EP_D" x
+epic close k1 >/dev/null
+# the lane opens the epic, so the undo writes the lane and the list
+lane "$EP_D" set --lane y --key epic --value k1 >/dev/null
+before="$(three)"
+out="$(bad epic undo)"; rc=$?
+check_rc "the epics are not written after the lane: exit 1" 1 "$rc"
+check_eq "the epics are not written after the lane: the lane has its epic" '"k1"' "$(ljq "$EP_D" y '.inputs.epic')"
+check_eq "the epics are not written after the lane: the three files are as before" "$before" "$(three)"
+sleep 60 & EP_PID=$!
+out="$(mid "mkdir -p '$EP_STATE/.lock'; echo $EP_PID >'$EP_STATE/.lock/pid'")"; rc=$?
+kill "$EP_PID" 2>/dev/null; wait "$EP_PID" 2>/dev/null
+rm -rf "${EP_STATE:?}/.lock"
+check_rc "a busy lock after the lane: exit 1" 1 "$rc"
+check "a busy lock after the lane: says who holds it" "LOCKED" "$out"
+check_eq "a busy lock after the lane: the lane has its epic" '"k1"' "$(ljq "$EP_D" y '.inputs.epic')"
+check_eq "a busy lock after the lane: the three files are as before" "$before" "$(three)"
+out="$(mid "touch '$EP_TMP/nowrite'")"; rc=$?
+rm -f "$EP_TMP/nowrite"
+check_rc "a lane that cannot be put back: exit 1" 1 "$rc"
+check "a lane that cannot be put back: named with its epic" "NOT PUT BACK: lane y was in epic k1" "$out"
+check_absent "a lane that cannot be put back: no advice to undo again" "undo again" "$out"
+lane "$EP_D" set --lane y --key epic --value k1 >/dev/null
+# nowrite COMMAND...: no YAML file is written meanwhile
+nowrite() { touch "$EP_TMP/nowrite"; (PATH="$EP_TMP/midyq:$PATH"; "$@"); local rc=$?; rm -f "$EP_TMP/nowrite"; return "$rc"; }
+before="$(three)"
+out="$(nowrite lane "$EP_D" set --lane y --key epic --value "")"; rc=$?
+check_rc "set --key epic with a failed lane write: exit 1" 1 "$rc"
+out="$(nowrite newlane "$EP_D" w2 --input epic=k1)"; rc=$?
+check_rc "new with a failed lane write: exit 1" 1 "$rc"
+lane "$EP_D" set --lane x --closed --key epic --value k1 >/dev/null
+before2="$(three)"
+out="$(nowrite lane "$EP_D" restore --lane x)"; rc=$?
+check_rc "restore of a lane with a failed write: exit 1" 1 "$rc"
+check_eq "restore of a lane with a failed write: the closed lane stays" '"k1"' "$(ljq "$EP_D" closed/x '.inputs.epic')"
+check_eq "a failed lane write: the history of the epics has no line of it" "$before2" "$(three)"
+epic undo >/dev/null
+check_eq "a failed lane write of set and new: no line either" "$(grep -c . <<<"$before")" "$(($(grep -c . <<<"$before2") - 1))"
+lane "$EP_D" set --lane x --closed --key epic --value k1 >/dev/null
+before="$(three)"
+out="$(mid "bash '$PLUGIN/scripts/epic.sh' rename k1 --name C2")"; rc=$?
+check_rc "another writer during the undo of a closed lane: refused (6)" 6 "$rc"
+check_eq "another writer during the undo of a closed lane: it has its epic" '"k1"' "$(ljq "$EP_D" closed/x '.inputs.epic')"
+epic undo >/dev/null
+lane "$EP_D" set --lane x --closed --key epic --value "" >/dev/null
+out="$(mid "bash '$PLUGIN/scripts/epic.sh' rename k1 --name C3")"; rc=$?
+check_rc "a lane that had no epic: refused (6)" 6 "$rc"
+check "a lane that had no epic: says so" "lane x is back in no epic" "$out"
+check_eq "a lane that had no epic: it has none" "null" "$(ljq "$EP_D" closed/x '.inputs.epic')"
+
 echo "== epics: two epics of one name =="
 fresh names
 epic make epic --name Foxtrot --done x >/dev/null
@@ -530,4 +659,4 @@ check "README: the Epics section" "## Epics" "$(cat "$PLUGIN/README.md")"
 check "orchestrate: reads the epic rules" "Epics" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 rm -rf "${EP_TMP:?}"
-unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost fresh states age ids bad three
+unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost fresh states age ids bad three noappend mid undos nowrite
