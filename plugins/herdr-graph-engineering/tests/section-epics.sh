@@ -14,7 +14,7 @@ for r in "$EP_A" "$EP_B"; do
 done
 printf '{}' >"$EP_TMP/state.json"
 # ep SCRIPT ARG...: one script with the stub herdr, its own state folder and no tick of its own
-ep() { local s="$1"; shift; (cd "$EP_A" && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$EP_TMP" GH_STUB_DIR="$EP_TMP" XDG_STATE_HOME="$EP_TMP/state" XDG_CONFIG_HOME="$EP_TMP/config" \
+ep() { local s="$1"; shift; (cd "$EP_A" && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$EP_TMP" GH_STUB_DIR="$EP_TMP" XDG_STATE_HOME="${EP_STATE%/herdr-graph/epics}" XDG_CONFIG_HOME="$EP_TMP/config" \
     HERDR_GRAPH_JSON_CACHE="$EP_TMP/jcache" HERDR_GRAPH_IN_TICK="${EP_TICK-1}" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 NO_COLOR=1 && bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1); }
 epic() { ep epic "$@"; }
 lane() { local r="$1"; shift; ep lane "$@" --repo "$r"; }
@@ -325,6 +325,192 @@ echo x >"$EP_STATE/note"
 with="$( : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; ticks "$EP_C"); wc -l <"$EP_TMP/proc.count" | tr -d ' ')"
 check "a change in the epics folder makes no full tick ($with)" "skipped" "$([ "$with" -le $((without + 5)) ] && echo skipped || echo "full: $with, $without before")"
 
+# the sections below have their own state folder (ep takes it from EP_STATE) and repository
+EP_D="$EP_TMP/lab"
+git init -q -b main "$EP_D" && git -C "$EP_D" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+fresh() { EP_STATE="$EP_TMP/state-$1/herdr-graph/epics"; }
+states() { ejq '[.initiatives[0].state, .epics[0].state]'; }
+age() { yq -i "$1.closed_at = \"2020-01-01T00:00:00Z\"" "$EP_STATE/epics.yaml"; }   # yq path of a row
+
+echo "== epics: an epic that opens again opens its closed initiative =="
+fresh reopen
+epic make initiative --name Grow >/dev/null
+epic make epic --name Echo --done x --initiative grow >/dev/null
+epic close echo >/dev/null; epic close grow >/dev/null
+n="$(hist)"
+newlane "$EP_D" e1 --input epic=echo >/dev/null
+check_eq "a new lane opens the epic and its initiative" '["open","open"]' "$(states)"
+check_eq "a new lane opens both: no closed_at is left" '[false,false]' "$(ejq '[.initiatives[0], .epics[0] | has("closed_at")]')"
+check_eq "a new lane opens both: one history line" "$((n + 1))" "$(hist)"
+epic undo >/dev/null
+check_eq "one undo closes both again" '["closed","closed"]' "$(states)"
+check_eq "one undo: the lane is out" "null" "$(ljq "$EP_D" e1 '.inputs.epic')"
+n="$(hist)"
+epic open echo >/dev/null
+check_eq "open E opens the epic and its initiative" '["open","open"]' "$(states)"
+check_eq "open E: one history line" "$((n + 1))" "$(hist)"
+epic undo >/dev/null
+check_eq "one undo of open E closes both again" '["closed","closed"]' "$(states)"
+lane "$EP_D" set --lane e1 --key epic --value echo >/dev/null
+check_eq "a lane that moves in opens both" '["open","open"]' "$(states)"
+
+echo "== epics: show hides no open work =="
+ticks "$EP_D"
+yq -i '.initiatives[0].state = "closed"' "$EP_STATE/epics.yaml"; age '.initiatives[0]'
+out="$(epic show)"
+check "show: an initiative closed long ago with an open epic" "INITIATIVE grow · Grow · closed" "$out"
+check "show: the open epic in it" "EPIC echo · Echo · working" "$out"
+check "show: the lane of that epic" "working  e1" "$out"
+yq -i '.epics[0].state = "closed"' "$EP_STATE/epics.yaml"; age '.epics[0]'
+out="$(epic show)"
+check "show: an epic closed long ago with an open lane, in its initiative" "EPIC echo · Echo · closed" "$out"
+check "show: the open lane of the closed epic" "working  e1" "$out"
+yq -i 'del(.epics[0].initiative)' "$EP_STATE/epics.yaml"
+out="$(epic show)"
+check "show: the same epic with no initiative" "EPIC echo · Echo · closed" "$out"
+check_absent "show: an initiative closed long ago with no open work stays hidden" "INITIATIVE grow" "$out"
+
+echo "== epics: a restore lifts the pauses of the parks that it removes =="
+for how in present lost broken; do
+    fresh "park-$how"
+    epic make epic --name First --done x >/dev/null
+    t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    sleep 1
+    epic make epic --name Golf --done x >/dev/null
+    newlane "$EP_D" "p-$how" --input epic=golf --queued --after user --branch "feat/p-$how" >/dev/null
+    newlane "$EP_D" "u-$how" --input epic=golf --queued --after user --branch "feat/u-$how" >/dev/null
+    lane "$EP_D" pause --lane "u-$how" --value pause --text "wait for me" >/dev/null
+    epic park golf >/dev/null
+    check_eq "$how: the park pauses the lane" '"epic golf is parked"' "$(ljq "$EP_D" "p-$how" '.paused.text')"
+    case "$how" in lost) rm -f "$EP_STATE/epics.yaml" ;; broken) printf 'epics: [oops\n' >"$EP_STATE/epics.yaml" ;; esac
+    epic restore --at "$t" >/dev/null
+    check_eq "$how: the restore removed the epic" '["first"]' "$(ejq '[.epics[].id]')"
+    check_eq "$how: the pause of its park is lifted" "null" "$(ljq "$EP_D" "p-$how" '.paused')"
+    check_eq "$how: the pause of the user stays" '"wait for me"' "$(ljq "$EP_D" "u-$how" '.paused.text')"
+done
+
+echo "== epics: undo of a restore gives the same order =="
+fresh order
+ids() { ejq '[[.initiatives[].id], [.epics[].id]]'; }
+epic make initiative --name Alto >/dev/null
+epic make epic --name Alpha --done x >/dev/null
+t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+sleep 1
+for x in Kilo Juliet Iota; do epic make initiative --name "$x" >/dev/null; done
+for x in Delta Bravo Charlie; do epic make epic --name "$x" --done x >/dev/null; done
+epic order charlie --first >/dev/null
+was="$(ejq .)"
+check_eq "the order before the restore" '[["alto","kilo","juliet","iota"],["charlie","alpha","delta","bravo"]]' "$(ids)"
+epic restore --at "$t" >/dev/null
+check_eq "the restore removes three of each" '[["alto"],["alpha"]]' "$(ids)"
+out="$(epic undo)"; rc=$?
+check_rc "undo of the restore: exit 0" 0 "$rc"
+check_eq "undo of the restore: the same rows in the same order" "$was" "$(ejq .)"
+n="$(hist)"
+epic restore --at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >/dev/null
+check_eq "a restore to the present time changes nothing" "$was" "$(ejq .)"
+check_eq "a restore to the present time: no history line" "$n" "$(hist)"
+epic restore --at 2020-01-01 >/dev/null
+check_eq "a restore to a time before every epic: empty" '[[],[]]' "$(ids)"
+epic undo >/dev/null
+check_eq "undo of it: the same order" "$was" "$(ejq .)"
+epic undo >/dev/null
+check_eq "undo again: the order before --first" '["alpha","delta","bravo","charlie"]' "$(ejq '[.epics[].id]')"
+check_eq "the history still validates" "" "$(valid epicsHistory <"$EP_STATE/history.jsonl")"
+# a line of the first format: the order holds only the ids that are in both lists
+yq -i '.epics = [.epics[1], .epics[0]]' "$EP_STATE/epics.yaml"
+printf '%s\n' '{"n":99,"at":"2026-01-01T00:00:00Z","op":"restore","text":"an old line","changes":[{"kind":"epic","id":"gone","old":{"id":"gone","name":"Gone","state":"open"},"new":null},{"kind":"order","of":"epic","old":["alpha","delta"],"new":["delta","alpha"]}]}' >>"$EP_STATE/history.jsonl"
+epic undo >/dev/null
+check_eq "an old history line is still undone" '["alpha","delta","gone"]' "$(ejq '[.epics[].id]')"
+
+echo "== epics: a failed write is an error =="
+fresh write
+mkdir -p "$EP_TMP/badyq"
+# fails only for the epics file: lane files are written
+cat >"$EP_TMP/badyq/yq" <<SH
+#!/usr/bin/env bash
+case " \$* " in *" -o=yaml "*)
+    in="\$(cat)"
+    case "\$in" in *'"initiatives"'*) exit 1 ;; esac
+    printf '%s' "\$in" | "$(command -v yq)" "\$@"; exit ;;
+esac
+exec "$(command -v yq)" "\$@"
+SH
+chmod +x "$EP_TMP/badyq/yq"
+bad() { (PATH="$EP_TMP/badyq:$PATH"; "$@"); }
+three() { cat "$EP_STATE/epics.yaml" "$EP_STATE/epics.json" "$EP_STATE/history.jsonl" 2>&1; }
+epic make epic --name Alpha --done x >/dev/null
+t="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+sleep 1
+epic make epic --name Bravo --done x >/dev/null
+before="$(three)"
+out="$(bad epic rename alpha --name Broken)"; rc=$?
+check_rc "rename with a failed write: exit 1" 1 "$rc"
+check "rename with a failed write: says so" "could not write" "$out"
+check_absent "rename with a failed write: no EPIC line" "EPIC alpha" "$out"
+check_eq "rename with a failed write: the three files are as before" "$before" "$(three)"
+out="$(bad epic restore --at "$t")"; rc=$?
+check_rc "restore with a failed write: exit 1" 1 "$rc"
+check_absent "restore with a failed write: not RESTORED" "RESTORED" "$out"
+check_eq "restore with a failed write: the three files are as before" "$before" "$(three)"
+out="$(bad epic undo)"; rc=$?
+check_rc "undo with a failed write: exit 1" 1 "$rc"
+check_eq "undo with a failed write: the three files are as before" "$before" "$(three)"
+epic close alpha >/dev/null
+before="$(three)"
+out="$(bad newlane "$EP_D" w1 --input epic=alpha)"; rc=$?
+check_rc "a lane with a failed write of the epics: it starts" 0 "$rc"
+check "a lane with a failed write of the epics: a warning" "WARNING: the epic of lane w1 is not in the history" "$out"
+check_eq "a lane with a failed write of the epics: the three files are as before" "$before" "$(three)"
+rm -f "$EP_STATE/epics.yaml"
+before="$(three)"
+out="$(bad epic restore --at "$t")"; rc=$?
+check_rc "restore of a lost file with a failed write: exit 1" 1 "$rc"
+check_eq "restore of a lost file with a failed write: nothing is written" "$before" "$(three)"
+
+echo "== epics: two epics of one name =="
+fresh names
+epic make epic --name Foxtrot --done x >/dev/null
+epic close foxtrot >/dev/null
+epic make epic --name Foxtrot --done x >/dev/null
+out="$(epic open foxtrot)"; rc=$?
+check_rc "open a closed epic whose name is used again: refused (6)" 6 "$rc"
+check "open a closed epic whose name is used again: names the other" "EPIC EXISTS: foxtrot-2" "$out"
+check_eq "open a closed epic whose name is used again: still closed" '["closed","open"]' "$(ejq '[.epics[].state]')"
+newlane "$EP_D" f1 --input epic=foxtrot >/dev/null
+check_eq "a lane is never stopped: it opens the epic by its id" '["open","open"]' "$(ejq '[.epics[].state]')"
+out="$(epic show Foxtrot)"; rc=$?
+check_rc "show a name of two epics: refused (6)" 6 "$rc"
+check "show a name of two epics: says so" "TWO OF THAT NAME: Foxtrot; use the id" "$out"
+check "show by the id still works" "EPIC foxtrot · Foxtrot" "$(epic show foxtrot)"
+newlane "$EP_D" f2 >/dev/null
+out="$(lane "$EP_D" set --lane f2 --key epic --value Foxtrot)"; rc=$?
+check_rc "set --key epic with a name of two epics: refused (6)" 6 "$rc"
+check "set --key epic with a name of two epics: says so" "TWO OF THAT NAME: Foxtrot; use the id" "$out"
+check_eq "set --key epic with a name of two epics: the lane stays" "null" "$(ljq "$EP_D" f2 '.inputs.epic')"
+out="$(newlane "$EP_D" f3 --input epic=Foxtrot)"; rc=$?
+check_rc "new with a name of two epics: the lane starts" 0 "$rc"
+check "new with a name of two epics: says so" "WARNING: TWO OF THAT NAME: Foxtrot; use the id" "$out"
+check_eq "new with a name of two epics: in none of them" "null" "$(ljq "$EP_D" f3 '.inputs.epic')"
+epic make initiative --name Tango >/dev/null; epic close tango >/dev/null
+epic make initiative --name Tango >/dev/null
+out="$(epic open tango)"; rc=$?
+check_rc "open a closed initiative whose name is used again: refused (6)" 6 "$rc"
+out="$(epic make epic --name Uniform --done x --initiative tango)"; rc=$?
+check_rc "make in a closed initiative whose name is used again: refused (6)" 6 "$rc"
+out="$(epic set foxtrot-2 --initiative tango)"; rc=$?
+check_rc "set to a closed initiative whose name is used again: refused (6)" 6 "$rc"
+epic rename tango-2 --name Samba >/dev/null
+epic make epic --name Victor --done x --initiative tango >/dev/null
+epic close victor >/dev/null; epic close tango >/dev/null
+epic rename tango-2 --name Tango >/dev/null
+out="$(epic open victor)"; rc=$?
+check_rc "open an epic whose closed initiative has a used name: refused (6)" 6 "$rc"
+epic make epic --name Whisky --done x >/dev/null; epic close whisky >/dev/null
+epic make initiative --name Whisky >/dev/null
+check "an id finds its row, also when another kind has that name" "EPIC whisky · done when y" "$(epic set whisky --done y)"
+check "a name finds the open row, not the closed one of another kind" "INITIATIVE whisky-2 · Scotch" "$(epic rename Whisky --name Scotch)"
+
 echo "== epics: the skill, the router and the contract =="
 sk="$(cat "$PLUGIN/skills/epic/SKILL.md" 2>/dev/null)"
 rt="$(cat "$PLUGIN/references/router.md")"
@@ -344,4 +530,4 @@ check "README: the Epics section" "## Epics" "$(cat "$PLUGIN/README.md")"
 check "orchestrate: reads the epic rules" "Epics" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 rm -rf "${EP_TMP:?}"
-unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost
+unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost fresh states age ids bad three
