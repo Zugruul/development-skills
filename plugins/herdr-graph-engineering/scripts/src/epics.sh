@@ -2,7 +2,7 @@
 # src/epics.sh -- sourced by epic.sh, lane.sh and engine.sh, after src/common.sh; not run by itself.
 # Initiatives and epics (README.md, "Epics"; the files: references/view-contract.md, "Epics").
 #   <state>/herdr-graph/epics/epics.yaml     the initiatives and epics, in the user's order (epics.json
-#                                            beside it is its mirror, write_session)
+#                                            beside it is its mirror, write_mirror)
 #   <state>/herdr-graph/epics/history.jsonl  one line per change, with the old and the new value
 #   <lane dir>/view-epics.json               the counts per epic of one repository (the engine writes it)
 # A lane names its epic in .inputs.epic. Grouping never stops a lane: a lost or broken file, or an
@@ -63,11 +63,21 @@ epics_history() {
     jq -cRn '[inputs | fromjson? | objects]' "$(epics_dir)/history.jsonl" 2>/dev/null || echo '[]'
 }
 
+# epics_write JSON: epics.yaml, then its mirror; 1 when the YAML was not written (both are then as before)
+epics_write() {
+    local f
+    f="$(epics_dir)/epics.yaml"
+    # write_yaml ends only its side of the pipe; its result is the result of the pipe
+    printf '%s' "$1" | write_yaml "$f" || return 1
+    write_mirror "$f" "$1"
+    return 0
+}
+
 # epics_commit OP TEXT NEW [LANE-CHANGES [EXTRA]]: NEW ({initiatives, epics}) becomes the file, and one
 # history line gets the difference to EPICS_JSON (after the lane changes, {kind: "lane", ...}); EXTRA is
 # an object of more fields. The caller holds the lock and called epics_load. A NEW with no difference
 # and no lane change writes nothing. With a lost or broken file only the lane changes
-# are recorded
+# are recorded. 1: the file was not written, and the history has no line
 epics_commit() {
     local op="$1" text="$2" new="$3" lanes="${4:-[]}" extra="${5:-}" d line n=1
     d="$(epics_dir)"
@@ -89,7 +99,7 @@ epics_commit() {
         | if ($c | length) == 0 then empty else {n: $n, at: $at, op: $op, text: $text, changes: $c} + $x end')" || return 1
     [ -n "$line" ] || return 0
     mkdir -p "$d" || return 1
-    if [ "$new" != "$EPICS_JSON" ]; then write_session "$d/epics.yaml" "$new"; fi
+    if [ "$new" != "$EPICS_JSON" ]; then epics_write "$new" || return 1; fi
     printf '%s\n' "$line" >>"$d/history.jsonl" || return 1
     EPICS_JSON="$new"
 }
@@ -131,7 +141,7 @@ epic_lane_changed() {
                 | ([.epics[] | select(.id == $f and .state == "closed") | .initiative // ""][0] // "") as $i
                 | .epics |= map(if .id == $f and .state == "closed" then .state = "open" | del(.closed_at) else . end) | open_init($i)' <<<"$after")" || after="$EPICS_JSON"
         fi
-        epics_commit lane "$(if [ -z "$new" ]; then echo "lane $l out of epic $old"; else echo "lane $l in epic $new"; fi)" "$after" "$lanes"
+        epics_commit lane "$(if [ -z "$new" ]; then echo "lane $l out of epic $old"; else echo "lane $l in epic $new"; fi)" "$after" "$lanes" || exit 1
         unlock
     ) || printf 'WARNING: the epic of lane %s is not in the history (undo does not know this change)\n' "$l" >&2
     epics_sync_parks "$root" "$old" "$new"

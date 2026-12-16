@@ -390,7 +390,7 @@ restore)
     moved="$(epics_history | jq -r --arg t "$at" '.[] | select(.at > $t) | .at as $a | .changes[] | select(.kind == "lane")
         | "  \(.lane) (\(.repo | split("/")[-1])): \(if .old == "" then "no epic" else .old end) -> \(if .new == "" then "no epic" else .new end), \($a)"')"
     # the history line compares with the file, or with the last known state when the file is gone or broken
-    if [ "$EPICS_STATE" != ok ]; then EPICS_JSON="$(replay "")"; write_session "$D/epics.yaml" "$new"; fi
+    if [ "$EPICS_STATE" != ok ]; then EPICS_JSON="$(replay "")"; epics_write "$new" || die "could not write $D"; fi
     # the epics of before too: an epic that the restore removes has no park any more
     ids=()
     while IFS= read -r x; do [ -z "$x" ] || ids+=("$x"); done < <(printf '%s\n' "$EPICS_JSON" "$new" | jq -rs '[.[].epics[].id] | unique[]')
