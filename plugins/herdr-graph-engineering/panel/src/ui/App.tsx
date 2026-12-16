@@ -43,7 +43,9 @@ import {linkHint} from '../model/lines.js';
 import {Footer} from './Footer.js';
 import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
+import {EpicsView} from './EpicsView.js';
 import {StandupView, TopTabs} from './StandupView.js';
+import {drawnState} from '../model/epics.js';
 import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
@@ -143,9 +145,11 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     return {...inp, snap: c.shown, lanes: c.lanes};
   }, []);
 
-  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, shownFor(st, live.current)), effects, onEffect, {update}),
+  const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, shownFor(st, live.current)), effects, (effect) => { if (effect.type === 'refresh') source.refresh?.(); onEffect?.(effect); }, {update}),
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
-  const state = useSyncExternalStore(store.subscribe, store.getState);
+  const stored = useSyncExternalStore(store.subscribe, store.getState);
+  // with no epics, the control screen in place of the epics screen
+  const state = useMemo(() => drawnState(stored, snap.epics), [stored, snap.epics]);
   useEffect(() => store.reconcile(snap), [snap, store]);
   // the Look the renderers draw with (model/look-cells.ts), before any line of this render is drawn
   const [frame, setFrame] = useState(0);
@@ -276,11 +280,12 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   return (
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
-      <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
+      <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} epics={ctx.epicsTab === true} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {state.screen === 'standup'
         ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} shareable={shareable} />
+        : ctx.epicsDrawn ? <EpicsView lines={ctx.epicsDrawn} width={size.columns - 2} height={listHeight} scroll={state.epicsScroll} />
         : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
       <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length}

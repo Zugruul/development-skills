@@ -2,7 +2,7 @@
 // Keys (input/keys.ts) and the mouse (input/mouse.ts) both produce intents;
 // state/update.ts turns an intent into the next state.
 
-import type {Section} from '../model/types.js';
+import type {Screen, Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
 import type {LookKind} from '../model/look.js';
@@ -109,8 +109,12 @@ export type Intent =
   | {readonly type: 'standupShare'; readonly keys: readonly string[]}
   /** [share] of the standup screen at stop `index`: every update of that change, or of every change under that heading, shared. */
   | {readonly type: 'standupShareItem'; readonly index: number}
-  /** ` or a click on a top tab: the control screen or the standup screen; toggle: the other one. */
-  | {readonly type: 'screen'; readonly screen: 'control' | 'standup' | 'toggle'}
+  /** ` or a click on a top tab: that screen; toggle: the next one (control, epics, standup). */
+  | {readonly type: 'screen'; readonly screen: Screen | 'toggle'}
+  /** A click on row `index` of the epics screen: it selects it; a click on the selected one acts as Enter. */
+  | {readonly type: 'epicsItem'; readonly index: number}
+  /** A click on the marker ▾ ▸ of group `index` of the epics screen: it selects it and folds or opens it. */
+  | {readonly type: 'epicsFold'; readonly index: number}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'; readonly all?: true}
   /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */

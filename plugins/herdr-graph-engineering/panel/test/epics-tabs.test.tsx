@@ -151,7 +151,7 @@ test('the card names the epic after the task; a narrow card cuts the epic, never
   assert.match(head(108, SNAP), /NEEDS YOU {2}paint-fence · New fence · question · 1h/);
   assert.match(head(108, NO_EPICS), /NEEDS YOU {2}paint-fence · question · 1h/);
   const long = snapOf({epics: [epic('a', 'An epic with a very long name of many words', [ref('paint-fence', 'needs')])]});
-  assert.match(head(60, long), /paint-fence · An epi.*… · question · 1h/);
+  assert.match(head(76, long), /paint-fence · An epi.*… · question · 1h/);
   assert.match(head(40, long), /paint-fence/);
 });
 

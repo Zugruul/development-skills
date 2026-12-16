@@ -24,8 +24,10 @@ import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {fileButtonList} from '../model/file-refs.js';
 import {cardDismiss, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
-import {clampScroll as clampWindow, windowFor} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed, RepoFacts, Section, StandupSummary} from '../model/types.js';
+import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
+import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
+import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
+import {epicsMove, epicsUpdate, focusEpic, openOnControl, type EpicsContext} from './epics.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
@@ -119,8 +121,12 @@ export interface PanelState {
   readonly noteArmed: string | null;
   /** The panel's own standup marker writes, shown until view.json agrees (model/standup.ts StandupShared). In memory only. */
   readonly standupShared: StandupShared;
-  /** The top tab: the control screen (the list and the detail) or the standup screen; kept in panel-ui.json. */
-  readonly screen: 'control' | 'standup';
+  /** The top tab: the control screen (the list and the detail), the epics screen or the standup screen; kept in panel-ui.json. */
+  readonly screen: Screen;
+  /** The epics screen's selected row (null: the first one), its first line on screen, and its folds (model/epics.ts EpicFolds; kept in panel-ui.json). */
+  readonly epicsCursor: EpicCursor | null;
+  readonly epicsScroll: number;
+  readonly epicsFolds: EpicFolds;
   /** The standup screen's selected item (model/standup-summary.ts standupItems) and its first line on screen. */
   readonly standupCursor: number;
   readonly standupScroll: number;
@@ -174,12 +180,14 @@ export type Effect =
   /** A change in the Look popup: keep the Look across restarts (source/ui-state.ts, atomically); the data pane reads it. */
   | {readonly type: 'saveLook'; readonly look: Look}
   /** ` or a top tab: keep the screen across restarts (source/ui-state.ts). */
-  | {readonly type: 'saveScreen'; readonly screen: 'control' | 'standup'}
+  | {readonly type: 'saveScreen'; readonly screen: Screen}
   /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it.
    * day: [copy] of a day heading (or c on it): lane.sh standup copy --day of each repository, that day only; items: its change count, for the footer. */
   | {readonly type: 'standupNote'; readonly roots: readonly string[]; readonly day?: string; readonly items?: number}
   /** A fold on the standup screen: keep the collapsed blocks and repositories across restarts (source/ui-state.ts). */
   | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
+  /** A fold on the epics screen: keep the folds across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveEpicsFold'; readonly folds: readonly string[]}
   /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
   | {readonly type: 'saveNeedsFold'; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
@@ -237,6 +245,10 @@ export interface Context {
   readonly nodeFiles?: readonly NodeFile[];
   /** The standup screen: its summary's items in order, the first line of each, the lines and the rows it shows. */
   readonly standup?: StandupContext;
+  /** The panel has an epics tab (model/epics.ts epicsTab). */
+  readonly epicsTab?: boolean;
+  /** The epics screen while it is open: its rows and the lines they take. */
+  readonly epics?: EpicsContext;
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
    * cursor moves with ↑ ↓, and the detail does not scroll to it). */
   readonly map?: MapDrawing;
@@ -295,6 +307,9 @@ export const INITIAL: PanelState = {
   noteArmed: null,
   standupShared: new Map(),
   screen: 'control',
+  epicsCursor: null,
+  epicsScroll: 0,
+  epicsFolds: new Set(),
   standupCursor: 0,
   standupScroll: 0,
   standupCollapsed: new Set(),
@@ -376,6 +391,7 @@ export function effectTarget(e: Effect): string {
     case 'saveLook': return 'save-look';
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
+    case 'saveEpicsFold': return 'save-epics-fold';
     case 'saveNeedsFold': return 'save-needs-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
@@ -417,7 +433,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   const handed = effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs') && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   return {...state, pending, outcomes, popup, addressed, standupShared, handed, message};
 }
@@ -530,8 +546,12 @@ export function needsFold(state: PanelState, open: boolean): [PanelState, Effect
 
 /** The card's move (ctx.moves) as the card shows it: by the cursor row, else the card's own move. */
 function cardMoveOf(state: PanelState, ctx: Context, row: Row | undefined): Move | undefined {
-  const ms = ctx.moves ?? [];
-  return ms[currentMove(ms, row, state.cardMove)];
+  return ctx.moves?.[cardIndex(state, ctx, row)];
+}
+
+/** The index of the card's move: by the row of control, or by the cursor of the epics screen. */
+function cardIndex(state: PanelState, ctx: Context, row: Row | undefined): number {
+  return state.screen === 'epics' ? epicsMove(state, ctx) : currentMove(ctx.moves ?? [], row, state.cardMove);
 }
 
 /** The dismiss effect of a title row, or a message when its lane is gone. */
@@ -761,8 +781,13 @@ function observeKey(state: PanelState, intent: Intent): PanelState | null {
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   // a click or a hover at a terminal line and column: state/hit.ts maps it (the Ink panel); here it does nothing
   if (intent.type === 'click' || intent.type === 'hover') return [state, null];
+  // the epics went away: the control screen, as drawn (the saved screen stays)
+  if (state.screen === 'epics' && !ctx.epicsTab) return update({...state, screen: 'control'}, intent, ctx);
+  // no row of the epics screen shows: when rows come back, the cursor starts at the first one
+  if (state.screen === 'epics' && state.epicsCursor && ctx.epics && !ctx.epics.items.length) return update({...state, epicsCursor: null, epicsScroll: 0}, intent, ctx);
   // i: the card's [dismiss]; s on a row of a lane whose card hands it over: that button. The same as a click on it
-  if ((intent.type === 'cardDismiss' || intent.type === 'start') && !state.popup && !state.filterEditing && state.screen === 'control') {
+  // (on the epics screen only i: s there is state/epics.ts)
+  if ((intent.type === 'cardDismiss' || (intent.type === 'start' && state.screen === 'control')) && !state.popup && !state.filterEditing && state.screen !== 'standup') {
     const at = ctx.rows[cursorIndex(state, ctx.rows)];
     const m = cardMoveOf(state, ctx, at);
     const over = m && intent.type === 'start' && keyActsOnMove('s', at, m) ? handOver(m) : null;
@@ -779,7 +804,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   }
   // the card's armed [x]: its own second press and the mouse moving keep it; Esc only disarms; any other key or click disarms it and then acts
   if (state.cardArmed) {
-    const onHeader = isFoldedNeeds(ctx.rows[cursorIndex(state, ctx.rows)]);
+    const onHeader = state.screen === 'control' && isFoldedNeeds(ctx.rows[cursorIndex(state, ctx.rows)]);
     const keeps = intent.type === 'wheel'
       || (intent.type === 'card' && intent.act === state.cardArmed.act && moveKey(intent.move) === state.cardArmed.move)
       || (intent.type === 'close' && onHeader && state.cardArmed.act === 'dismiss');
@@ -807,7 +832,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
     }
   }
-  if (intent.type === 'closedButton') return closedButton(state, intent.button, ctx);
+  if (intent.type === 'closedButton' && state.screen !== 'epics') return closedButton(state, intent.button, ctx);
   const lane = selectedLane(state, ctx);
   const row = ctx.rows[cursorIndex(state, ctx.rows)];
 
@@ -815,10 +840,15 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
   if (state.filterEditing) return [updateFilter(state, intent), null];
   // the top tabs: the standup screen takes its own keys; the control screen is the panel as before
-  if (intent.type === 'screen') return switchScreen(state, intent.screen === 'toggle' ? (state.screen === 'control' ? 'standup' : 'control') : intent.screen);
+  if (intent.type === 'screen') return switchScreen(state, intent.screen === 'toggle' ? nextScreen(state.screen, ctx.epicsTab === true) : intent.screen);
   if (state.screen === 'standup') {
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
+  }
+  if (state.screen === 'epics') {
+    const ep = epicsUpdate(state, intent, ctx);
+    if (ep) return ep;
+    if (intent.type === 'nextKind') return [nextNeeds(state, ctx, undefined, intent.delta), null];
   }
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   if (intent.type === 'cardStep') return cardStep(state, intent.delta, ctx);
@@ -830,6 +860,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
     }
   }
+  if (intent.type === 'epicsItem' || intent.type === 'epicsFold') return [state, null];
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll' || intent.type === 'standupShareItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -1049,7 +1080,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const scroll = clampScroll(listScroll(state, ctx) + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight);
       return [scroll === state.scroll ? state : {...state, scroll}, null];
     }
-    case 'text': case 'erase': case 'submit': case 'cardDismiss':
+    case 'text': case 'erase': case 'submit': case 'cardDismiss': case 'closedButton':
       return [state, null];
   }
 }
@@ -1060,6 +1091,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
  * not drawn: the cursor goes to the section's header, which holds the card's item. Never an id not in the rows.
  */
 export function focusMove(state: PanelState, ctx: Context, m: Move): PanelState {
+  if (state.screen === 'epics') return focusEpic(state, ctx, m);
   const card = {...state, cardMove: moveKey(m.ref)};
   if (m.tier === 1 && ctx.rows.some(isFoldedNeeds)) {
     const at = ctx.rows.findIndex((r) => r.id === NEEDS_HEADER_ID);
@@ -1077,10 +1109,10 @@ export function focusMove(state: PanelState, ctx: Context, m: Move): PanelState 
 /** Shift+← →: the card's [‹][›] from the keys, while the card is drawn. */
 function cardStep(state: PanelState, delta: 1 | -1, ctx: Context): [PanelState, Effect | null] {
   const ms = ctx.moves ?? [];
-  const drawn = ctx.cardHeight !== undefined ? ctx.cardHeight > 0 : state.strip && state.screen === 'control';
+  const drawn = ctx.cardHeight !== undefined ? ctx.cardHeight > 0 : state.strip && state.screen !== 'standup';
   if (!drawn) return [{...state, message: 'Shift+← →: the next move card is hidden (m shows it)'}, null];
   if (!ms.length) return [{...state, message: 'nothing to step: nothing needs you'}, null];
-  const at = Math.max(0, currentMove(ms, ctx.rows[cursorIndex(state, ctx.rows)], state.cardMove));
+  const at = Math.max(0, cardIndex(state, ctx, ctx.rows[cursorIndex(state, ctx.rows)]));
   return [focusMove(state, ctx, ms[(at + delta + ms.length) % ms.length] as Move), null];
 }
 
@@ -1183,6 +1215,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
     }
     case 'files': return openItemFiles(state, moveFiles(m));
     case 'show':
+      if (state.screen === 'epics' && lane) return openOnControl({...state, cardMove: k}, lane);
       return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];
     case 'step': {
       const n = ms.length;
@@ -1218,10 +1251,10 @@ export function scrolled(scroll: number, intent: Intent, ext: Extent): number | 
 
 function updateFilter(state: PanelState, intent: Intent): PanelState {
   switch (intent.type) {
-    case 'text': return {...state, filter: state.filter + intent.text, scroll: 0};
-    case 'erase': return {...state, filter: state.filter.slice(0, -1), scroll: 0};
+    case 'text': return {...state, filter: state.filter + intent.text, scroll: 0, epicsScroll: 0};
+    case 'erase': return {...state, filter: state.filter.slice(0, -1), scroll: 0, epicsScroll: 0};
     case 'submit': return {...state, filterEditing: false};
-    case 'back': return {...state, filterEditing: false, filter: '', scroll: 0};
+    case 'back': return {...state, filterEditing: false, filter: '', scroll: 0, epicsScroll: 0};
     default: return state;
   }
 }
@@ -1354,29 +1387,17 @@ export interface StandupContext {
   readonly relayout?: (collapsed: ReadonlySet<string>) => {readonly itemLines: readonly number[]; readonly itemLast: readonly number[]; readonly total: number};
 }
 
-/** The top tab: the other screen, kept across restarts. */
-export function switchScreen(state: PanelState, screen: 'control' | 'standup'): [PanelState, Effect | null] {
+/** The top tab: another screen, kept across restarts. */
+export function switchScreen(state: PanelState, screen: Screen): [PanelState, Effect | null] {
   if (state.screen === screen) return [state, null];
   return [{...state, screen, message: ''}, {type: 'saveScreen', screen}];
 }
 
 /** The standup screen's scroll that shows item `cursor` (both its lines for a Still going item). */
 function standupKeep(state: PanelState, s: StandupContext, cursor: number): number {
-  const first = s.itemLines[cursor] ?? 0;
-  const lastOf = (c: number): number => s.itemLast?.[c] ?? (s.itemLines[c] ?? 0) + (s.items[c]?.kind === 'going' ? 1 : 0);
-  const last = lastOf(cursor);
-  const win = windowFor(s.total, s.rows);
-  let scroll = state.standupScroll;
-  // up: from the line after the item before it, so the headings above the item (its group, Still
-  // going, its day) show too, when they fit with the item
-  if (first < scroll) {
-    const prev = cursor > 0 ? lastOf(cursor - 1) + 1 : 0;
-    scroll = last - prev < win.rows ? Math.min(prev, first) : first;
-  }
-  if (last >= scroll + win.rows) scroll = last - win.rows + 1;
-  // the first item: the screen's own header shows too
-  if (cursor === 0) scroll = 0;
-  return Math.max(0, Math.min(win.max, scroll));
+  // a context with no last lines: a Still going item has two lines, the others one
+  const last = s.itemLast ?? s.itemLines.map((l, i) => l + (s.items[i]?.kind === 'going' ? 1 : 0));
+  return keepStop(state.standupScroll, cursor, s.itemLines, last, s.total, s.rows);
 }
 
 /** The collapsed set after a change, and its save: the set kept in panel-ui.json, the cursor on the stop with `id` (or the first one). */

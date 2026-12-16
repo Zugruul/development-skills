@@ -49,7 +49,7 @@ function place(lines: readonly Line[], top: number, text: string, part = text): 
 }
 const onScreen = (state: PanelState, text: string, part = text, snap = SNAP): {line: number; col: number} => {
   const ctx = ctxOf(state, snap);
-  return place(ctx.epics?.lines ?? [], ctx.layout.listTop - state.epicsScroll, text, part);
+  return place(ctx.epicsDrawn ?? [], ctx.layout.listTop - state.epicsScroll, text, part);
 };
 const click = (state: PanelState, text: string, part = text, snap = SNAP): [PanelState, Effect | null] => act(state, {type: 'click', ...onScreen(state, text, part, snap)}, snap);
 const clickCard = (state: PanelState, text: string, snap = SNAP): [PanelState, Effect | null] => {
@@ -157,7 +157,7 @@ test('a saved fold says nothing in the footer', () => {
 
 // ---- a f o O s i x ----
 
-const FILES = [{path: '/r/garden/plan.md', label: 'plan'}];
+const FILES = [{path: '/r/garden/plan.md', label: 'plan', kind: 'file'}];
 const PR = {number: 7, url: 'https://example.com/pull/7', state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: null} as Lane['prs'][number];
 const FULL = LANES.map((l) => (l.lane === 'paint-fence' ? {...l, prs: [PR], questions: [question(3, {files: FILES as never})]} : l.lane === 'sweep-yard' ? {...l, prs: [{...PR, number: 8, url: 'https://example.com/pull/8'}]} : l));
 const RICH = snapOf(GARDEN, FULL);
@@ -283,7 +283,7 @@ test('b e d go to the next blocked, failed or done task; in a folded epic to tha
   const go = (kind: 'blocked' | 'failed' | 'done', state = ON): string | undefined => at(act(state, {type: 'nextKind', kind, delta: 1}, snap)[0], snap);
   assert.deepEqual([go('blocked'), go('failed'), go('done')], [task('held'), task('broke'), task('ready')]);
   assert.equal(go('done', {...ON, epicsFolds: new Set(['-e:b'])}), 'e:b');
-  assert.match(act(ON, {type: 'nextKind', kind: 'failed', delta: 1}, SNAP)[0].message, /no failed/i);
+  assert.match(act(ON, {type: 'nextKind', kind: 'failed', delta: 1}, SNAP)[0].message, /nothing failed/);
 });
 
 test('Shift+← → and the [‹][›] of the card step its items: to the task, its folded epic, or the first row with no lane', () => {
@@ -374,7 +374,7 @@ test('each button of the card acts on its item and the screen stays; [show] open
   assert.equal(clickCard(ON, '[dismiss]', RICH)[0].cardArmed?.act, 'dismiss');
   const files = ctxOf(ON, RICH).card.lines.flat().find((s) => s.intent?.type === 'card' && s.intent.act === 'files')?.text ?? '';
   assert.equal(clickCard(ON, files, RICH)[1]?.type, 'openFiles');
-  const ready = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'landable')])]}, [lane('pick', 'landable', {prs: [PR], next: 'merge'} as Partial<Lane>)]);
+  const ready = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'landable')])]}, [lane('pick', 'landable', {prs: [PR], next_step: {station: 'merge', kind: 'post', waits_for: 'you: auto-merge is off'}})]);
   const card = cardText(ON, ready);
   assert.match(card, /pick · Apples · landable/);
   assert.deepEqual(clickCard(ON, '#7', ready)[1], {type: 'openUrl', url: PR.url});
@@ -437,7 +437,10 @@ test('a selected task that goes away: the cursor is on its epic, then on the nea
   const state = on(task('paint-fence'));
   const without = (keep: readonly string[]): ViewSnapshot => snapOf({...GARDEN, epics: (GARDEN.epics ?? []).filter((e) => keep.includes(e['id'] as string)).map((e) => (e['id'] === 'fence' ? epic('fence', 'New fence', [ref('post-holes', 'working', {root: SHED, repo: 'shed'})]) : e))});
   assert.equal(at(state, without(['beds', 'fence'])), FENCE);
-  assert.equal(at(state, without(['beds'])), 'none', 'row 4 of the rows that are left');
+  const left = itemsOf(ON, without(['beds']));
+  const was = state.epicsCursor?.at ?? -1;
+  assert.ok(was > 0 && !left.some((i) => i.id === FENCE));
+  assert.equal(at(state, without(['beds'])), left[Math.min(was, left.length - 1)]?.id, 'the row at the same place');
 });
 
 // ---- drawn by the App ----

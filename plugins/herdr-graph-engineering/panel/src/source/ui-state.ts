@@ -2,7 +2,8 @@
 // (auto, tall or wide), kept across panel restarts in
 // ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json as
 // {"graph_view": "map", "map_layout": "auto"}, with the top tab (screen) and the collapsed standup
-// days and repositories (standup_collapsed, at most 100 fold ids), and the Look (look: a drawing style per
+// days and repositories (standup_collapsed, at most 100 fold ids), the folds of the epics screen
+// (epics_folds, at most 100 ids), and the Look (look: a drawing style per
 // chart kind, model/look.ts). Read once at start with the bounded reader;
 // the dismissed panel alerts (dismissed_alerts: alert key -> the occurrence dismissed) are also read when the
 // file changes (source/live-source.ts). It is written only when the user changes one (t or a click), atomically (a temporary file in the
@@ -14,7 +15,7 @@ import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {readBoundedSync} from './bounded-read.js';
 import {parseLook, type Look} from '../model/look.js';
-import type {AlertRef} from '../model/types.js';
+import type {AlertRef, Screen} from '../model/types.js';
 
 export type SavedView = 'map' | 'time';
 /** The map's layout: auto picks tall or wide by the detail's width; tall and wide force one. */
@@ -65,9 +66,10 @@ export function readMapLayout(path: string): MapLayout {
   return v === 'tall' || v === 'wide' ? v : 'auto';
 }
 
-/** The saved top tab (the control screen or the standup screen), or "control" when the file is missing, too big, broken or names anything else. */
-export function readScreen(path: string): 'control' | 'standup' {
-  return readState(path)['screen'] === 'standup' ? 'standup' : 'control';
+/** The saved top tab, or "control" when the file is missing, too big, broken or names anything else. */
+export function readScreen(path: string): Screen {
+  const v = readState(path)['screen'];
+  return v === 'standup' || v === 'epics' ? v : 'control';
 }
 
 /** At most this many fold ids are kept: the file stays far under the 16 KiB the reader takes. */
@@ -79,6 +81,15 @@ const MAX_ALERTS = 20;
 export function readStandupFolds(path: string): Set<string> {
   const v = readState(path)['standup_collapsed'];
   return new Set(Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS) : []);
+}
+
+/** The fold ids that are kept: the newest ones, each at most 120 characters. */
+const epicFolds = (v: readonly unknown[]): string[] => v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 120).slice(-MAX_FOLDS);
+
+/** The saved folds of the epics screen (model/epics.ts EpicFolds); none when the file is missing, too big, broken or holds anything else. */
+export function readEpicsFolds(path: string): Set<string> {
+  const v = readState(path)['epics_folds'];
+  return new Set(Array.isArray(v) ? epicFolds(v) : []);
 }
 
 /** The saved NEEDS YOU fold: true when the user opened the section; false (folded under the next move card) when the file is missing, broken or holds anything else. */
@@ -99,19 +110,21 @@ export function readLook(path: string): Look {
 }
 
 /** Writes the keys atomically, with the saved screen, standup folds, look, NEEDS YOU fold and dismissed alerts kept; throws on a failure (the caller says so once in the footer). */
-function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: 'control' | 'standup'; standup_collapsed?: readonly string[]; look?: Look; needs_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>}): void {
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: Screen; standup_collapsed?: readonly string[]; epics_folds?: readonly string[]; look?: Look; needs_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
   // the screen key only once it was chosen (the file of an older panel stays as it was)
-  const screen = state.screen ?? (readState(path)['screen'] === 'standup' || readState(path)['screen'] === 'control' ? readScreen(path) : undefined);
+  const screen = state.screen ?? (['control', 'epics', 'standup'].includes(String(readState(path)['screen'])) ? readScreen(path) : undefined);
   // the standup folds only once one was made; every other write keeps them
   const folds = state.standup_collapsed ?? (Array.isArray(readState(path)['standup_collapsed']) ? [...readStandupFolds(path)] : undefined);
+  const epics = state.epics_folds ?? (Array.isArray(readState(path)['epics_folds']) ? [...readEpicsFolds(path)] : undefined);
   // the look and the NEEDS YOU fold only once each was set; every other write keeps them
   const look = state.look ?? (readState(path)['look'] !== undefined ? readLook(path) : undefined);
   const needsOpen = state.needs_open ?? (typeof readState(path)['needs_open'] === 'boolean' ? readNeedsOpen(path) : undefined);
   const alerts = state.dismissed_alerts ?? readDismissedAlerts(path);
   const full = {graph_view: state.graph_view, map_layout: state.map_layout, ...(screen ? {screen} : {}), ...(needsOpen !== undefined ? {needs_open: needsOpen} : {}),
     ...(folds ? {standup_collapsed: folds.filter((x) => x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS)} : {}),
+    ...(epics ? {epics_folds: epicFolds(epics)} : {}),
     ...(look ? {look} : {}), ...(Object.keys(alerts).length ? {dismissed_alerts: alerts} : {})};
   try {
     writeFileSync(tmp, `${JSON.stringify(full)}\n`, {mode: 0o600});
@@ -133,7 +146,7 @@ export function writeMapLayout(path: string, layout: MapLayout): void {
 }
 
 /** Writes the top tab and keeps the saved view and map layout. */
-export function writeScreen(path: string, screen: 'control' | 'standup'): void {
+export function writeScreen(path: string, screen: Screen): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), screen});
 }
 
@@ -150,6 +163,11 @@ export function writeDismissedAlert(path: string, alert: AlertRef): void {
 /** Writes the collapsed standup days and repositories and keeps the view, the map layout and the screen. */
 export function writeStandupFolds(path: string, collapsed: readonly string[]): void {
   writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), standup_collapsed: collapsed});
+}
+
+/** Writes the folds of the epics screen and keeps every other key. */
+export function writeEpicsFolds(path: string, folds: readonly string[]): void {
+  writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), epics_folds: folds});
 }
 
 /** Writes the Look (the Look popup, on each change) and keeps the view, the map layout, the screen and the standup folds. */
