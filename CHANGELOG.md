@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.133.0 — 2026-12-16
+
+- feat(herdr-graph-engineering): initiatives and epics, the epic of a lane, and the counts per epic (#974) (`0d8b1f3e`)
+
 ### v0.132.6 — 2026-12-15
 
 - fix(herdr-graph-engineering): gh's hint block on stderr stays out of the data and the error text (#973) (`e41c541a`)
