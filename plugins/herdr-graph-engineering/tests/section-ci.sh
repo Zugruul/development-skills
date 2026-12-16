@@ -160,7 +160,10 @@ check "the user's word: a wait too" "NOT MERGEABLE: n: GitHub could not be reach
 
 echo "== ci: an error nobody knows names no cause =="
 echo "something odd happened" >"$Q_TMP/merge-fail"
+# with gh's hint block on stderr before the error: the message is still the error
+gh_hint >"$Q_TMP/gh-hint-err"
 out="$(qc merge run --repo "$Q_REPO" --lane n 2>&1)"
+rm -f "$Q_TMP/gh-hint-err"
 check "it says what was printed" "the merge failed: something odd happened" "$out"
 check_absent "not that GitHub refused" "refused" "$out$(qopen n)"
 check "the question too" "The merge of https://github.com/o/r/pull/9 failed: something odd happened" "$(qopen n)"

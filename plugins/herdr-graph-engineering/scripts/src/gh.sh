@@ -25,7 +25,7 @@
 # 60 s doubled per limited answer in a row, at most 15 min. Nothing retries: the caller gets the
 # error, and the next call before that time does not run. A call that succeeds clears the count.
 # A call that does not run (budget or backoff) exits 76 and prints "GitHub calls wait: <why>" on stderr.
-# gh's stdout and stderr pass through, stdout without gh's "hint:" block (gh_out_clean); callers keep stderr in their stored error
+# gh's stdout and stderr pass through, both without gh's "hint:" block (gh_out_clean, gh_err_clean); callers keep stderr in their stored error
 # (gh_read below), never in /dev/null.
 # bash 3.2 (macOS), Linux and WSL.
 
@@ -251,6 +251,28 @@ gh_out_clean() {
     [ -z "$j" ] || printf '%s\n' "$j" >"$1"
 }
 
+# gh_err_clean FILE: gh's stderr without the same block, which gh 2.106.1 prints there, also when the
+# call succeeds and before or after an error. The block is a "hint:" line, the indented lines right
+# after it, one of them with "gh event listen", and the blank lines around it: every other line is
+# gh's own text and stays. An empty stderr (most calls) starts no process.
+gh_err_clean() {
+    [ -s "$1" ] && grep -q 'gh event listen' "$1" 2>/dev/null || return 0
+    awk '{ l[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (l[i] ~ /^[Hh]int:/) {
+                    hit = 0
+                    for (k = i + 1; k <= NR && l[k] ~ /^[ \t]+[^ \t\r]/; k++) if (index(l[k], "gh event listen")) hit = 1
+                    if (hit) { blank = ""; if (!n) top = 1; i = k - 1; continue }
+                }
+                if (l[i] ~ /^[ \t\r]*$/) { blank = blank l[i] "\n"; continue }
+                if (top && !n) blank = ""
+                printf "%s%s\n", blank, l[i]; n++
+                blank = ""
+            }
+        }' "$1" >"$1.c" 2>/dev/null && mv "$1.c" "$1"
+}
+
 # gh_call ARGS...: gh ARGS through the guard, the budget and the backoff (see above)
 gh_call() {
     local why of ef rc
@@ -276,6 +298,7 @@ gh_call() {
     "${GRAPH_GH:-gh}" "$@" >"$of" 2>"$ef"
     rc=$?
     gh_out_clean "$of"
+    gh_err_clean "$ef"
     cat "$of"
     cat "$ef" >&2
     gh_after "$rc" "$of" "$ef"
