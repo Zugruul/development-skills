@@ -2,7 +2,7 @@
  ● 1 needs  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
  ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
  ▌ Reason: Question 3 text
- ▌ [a answer] [s start] [f focus] [dismiss]
+ ▌ [a answer] [s start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  EPIC                                STATE           DONE              NEXT STEP
  A GREEN GARDEN

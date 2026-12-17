@@ -144,7 +144,7 @@ export function onMonitors(state: PanelState, ctx: Context, run: (state: PanelSt
 /** The keys that act on a monitor as on the control screen; the others move on this screen. */
 const ON_MONITOR: ReadonlySet<Intent['type']> = new Set<Intent['type']>(['activate', 'submit', 'fold', 'foldGroup', 'answer', 'goTo', 'openPr', 'itemFiles', 'start', 'close', 'stopMonitor', 'dataPane', 'tabTo']);
 
-const ACT_OF: Partial<Record<Intent['type'], CardAct>> = {answer: 'answer', goTo: 'focus', openPr: 'openPr', itemFiles: 'files', start: 'start'};
+const ACT_OF: Partial<Record<Intent['type'], CardAct>> = {answer: 'answer', openPr: 'openPr', itemFiles: 'files', start: 'start'};
 
 /** s on an item that the card hands to the orchestrator ([fix], [approve merge], [mark ready]): that button, so a second s confirms it as a second click does; null when s does something else. */
 export function epicsHandOver(state: PanelState, ctx: Context): Intent | null {
@@ -173,10 +173,11 @@ function openPr(state: PanelState, item: Extract<EpicItem, {kind: 'pr'}>): Resul
 /** The state after a click on a marker or on a number: that click is never the first click of a second click, and changes no open details. */
 const held = (next: PanelState, state: PanelState, id: string): PanelState => ({...sameInPlace(next, state), epicsHeld: id});
 
-/** a f o O s: on a task, that task; on another row, the item of the card. */
+/** a f o O s: on a task, that task; on another row, the item of the card, but f acts on the selected row only. */
 function actOn(state: PanelState, intent: Intent, ctx: Context, item: EpicItem | undefined): Result {
   const m = ctx.moves?.[epicsMove(state, ctx)];
   const task = taskOf(item);
+  if (!task && intent.type === 'goTo') return [{...state, message: 'select a lane first'}, null];
   if (!task) return onCard(state, intent, ctx, m);
   // o on a pull request line opens that one
   if (item?.kind === 'pr' && intent.type === 'openPr') return openPr(state, item);

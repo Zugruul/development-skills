@@ -127,7 +127,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | S | a MONITORING lane: stop → done (`monitor.sh stop`; its detail button reads `[S stop → done]`): its agent writes its final report, then the lane is DONE; open questions stay under NEEDS YOU. A click on the `[stop]` of its row does the same |
 | / | filter by name, repository, branch or pattern |
 | Esc | back, close a popup, clear the filter |
-| ? | key help (the footer chips `[? keys] [/ filter] [n next] [b] [e] [d]` (the last three drop first in a narrow pane) and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
+| ? | key help (the footer chips `[? keys] [/ filter] [n next] [b] [e] [d]` (the last three drop first in a narrow pane; the epics screen has `[f focus]` after `[/ filter]`: it keeps its word when those three drop, then it is `[f]`, and in the narrowest pane the facts age and the view stamp go before it) and the popup buttons `[Enter yes] [Esc no]`, `[Enter send] [Esc cancel]` are clickable; a click outside help or the problems list closes it) |
 | ! | every problem and the last message, in full |
 | in the detail view and popups | ↑↓ j k PgUp PgDn g G and the wheel scroll |
 | wheel, click | scroll; click selects, a second click acts; a click on the [x] of a NEEDS YOU title dismisses it, also while a detail is open beside or below the list (a Ctrl+click is Herdr's link click, not a panel click); the detail's last row holds the buttons that apply (`[a answer] [f focus] [o open PR #943] [x move to closed] [z zoom]`), each showing `…` while its command runs, then `✓` or `✗`; each keeps its key and word, as on the next move card, and never shortens to its letter; when they do not all fit, whole buttons drop from the right, the first one last, and their keys still work |
@@ -314,7 +314,8 @@ An epic is one result that two or more lanes make ("Epics" in the plugin's READM
 | Space, ← →, a click on `▾` `▸` | fold, open | fold, open its pull requests; `←` on a folded task folds its epic and selects it; `←` on a pull request line folds its task |
 | a click on `#712` | | open the pull request in the browser |
 | - + | fold, open every group (not one that the filter holds open) | the same |
-| a f o | act on the item of the card | act on this lane; `o` on a pull request line opens that one |
+| f, `[f focus]` in the footer | the button is grey, and the footer says to select a lane | go to the agent of this lane, also from a pull request line; grey with no live agent, and a press says why |
+| a o | act on the item of the card | act on this lane; `o` on a pull request line opens that one |
 | s O | act on the item of the card | act on the card's item of this lane; with none, the footer says so. On an ingest lane `s` starts its next item, as on control |
 | x | the footer says how to ask in the chat | moves a DONE lane to CLOSED, after a yes |
 | n, b e d | the next item that needs you, the next blocked, failed or done lane; in a folded epic, that epic | the same |

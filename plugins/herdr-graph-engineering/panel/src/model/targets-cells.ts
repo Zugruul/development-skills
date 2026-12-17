@@ -470,12 +470,17 @@ export interface StatusFacts {
   readonly facts: string;
   /** The chips that do nothing now (state/context.ts chipsOff): words of their ids. */
   readonly off?: string;
+  /** The label of [f focus] with its mark (state/context.ts focusChip): the epics screen has it; '' elsewhere. */
+  readonly focus?: string;
+  /** The columns of the line: [f focus] shows in it at each width, as [f] when its word has no room. */
+  readonly width?: number;
 }
 
 /** The chips of the status line; id: how state/context.ts chipsOff names it. */
-const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly id?: 'filter' | 'needs' | 'blocked' | 'failed' | 'done'}[] = [
+const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly id?: 'filter' | 'focus' | 'needs' | 'blocked' | 'failed' | 'done'}[] = [
   {text: '[? keys]', intent: {type: 'help'}},
   {text: '[/ filter]', intent: {type: 'filterStart'}, id: 'filter'},
+  {text: '[f focus]', intent: {type: 'goTo'}, id: 'focus'},
   {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}, id: 'needs'},
   {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}, id: 'blocked'},
   {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}, id: 'failed'},
@@ -484,21 +489,39 @@ const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly 
 
 /** The status line, left to right: needs, alerts, filter, the view stamp (local time, as every time the panel draws: clockText) and facts age, then the chips. */
 export function statusParts(f: StatusFacts): StatusPart[] {
-  const parts: StatusPart[] = [];
-  if (f.needs > 0) parts.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
-  if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
-  if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
-  parts.push({text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
+  const own: StatusPart[] = [];
+  if (f.needs > 0) own.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
+  if (f.alertsOrMore) own.push({text: '! all  ', tone: 'red', bold: true});
+  if (f.filter && !f.filterEditing) own.push({text: `filter: ${f.filter}  `, tone: 'amber'});
+  const stamp: StatusPart = {text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'};
+  const facts: StatusPart = {text: ` · ${f.facts}`, tone: 'grey'};
+  const gap: StatusPart = {text: '  ', tone: 'dim'};
   const off = new Set((f.off ?? '').split(' '));
-  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}));
-  return parts;
+  const focus = f.focus ?? '';
+  const chips = (list: typeof CHIPS, label: string): StatusPart[] => list.filter((c) => c.id !== 'focus' || label).map((c, i) =>
+    ({text: `${i ? ' ' : ''}${c.id === 'focus' ? label : c.text}`, tone: 'chip', intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}));
+  const full = [...own, stamp, facts, gap, ...chips(CHIPS, focus)];
+  if (!focus) return full;
+  // a line too long for [f focus]: first b e d drop, then its word, then the facts age, then the view stamp
+  const width = f.width ?? Infinity;
+  const fitsTo = (parts: readonly StatusPart[], type: Intent['type']): boolean =>
+    parts.slice(0, parts.findIndex((p) => p.intent?.type === type) + 1).reduce((n, p) => n + p.text.length, 0) <= width;
+  if (fitsTo(full, 'nextKind')) return full;
+  const short = focus.replace('f focus', 'f');
+  for (const head of [[...own, stamp, facts, gap], [...own, stamp, gap], own]) {
+    const line = [...head, ...chips(CHIPS, short)];
+    if (fitsTo(line, 'goTo')) return line;
+  }
+  // the narrowest: [? keys] [f], then what is left of the line
+  return [...chips(CHIPS.filter((c) => c.intent.type === 'help' || c.id === 'focus'), short), gap, ...own];
 }
 
 /** The chips of the status line (the pane's last line) with their columns, cut at the width as the view cuts them. */
 export function footerChips(state: {readonly message: string; readonly filter: string; readonly filterEditing: boolean},
   ctx: {readonly alerts: readonly string[]; readonly alertsAll: readonly string[]; readonly statusLine?: number},
-  snap: ViewSnapshot, width: number): Target[] {
+  snap: ViewSnapshot, width: number, focus = ''): Target[] {
   const parts = statusParts({
+    focus, width,
     needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0,
     filter: state.filter, filterEditing: state.filterEditing, writtenAt: snap.writtenAt, facts: factsStatus(snap.lanes, snap.now),
   });
