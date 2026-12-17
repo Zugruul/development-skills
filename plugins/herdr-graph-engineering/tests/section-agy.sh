@@ -330,6 +330,61 @@ yy drift --repo "$Y_REPO" >/dev/null 2>&1
 out="$(yy engine tick --repo "$Y_REPO" 2>&1)"
 check "stopped, with no input box: the orchestrator hears it" "DO q stopped: impl (agy-q-impl)" "$out"
 check_absent "and no nudge goes out" "agent prompt agy-q-impl" "$(cat "$Y_TMP/calls.log")"
+# its transcript shows each earlier prompt as a ">" under a rule too: that is no input box
+yearlier="$yrule
+> Add a line to note.txt
+● Edited 1 file (note.txt)
+  Done."
+ymenu="$yearlier
+
+  Select a model
+  1. x
+  2. y"
+yscreen "$ymenu"
+out="$(HERDR_GRAPH_AGY_READY=1 ysend)"; rc=$?
+check_rc "an earlier prompt above a menu is no input box" 1 "$rc"
+check "so the text is not sent" "NOT SENT: agy shows no input box" "$out"
+check_absent "and no Enter goes to the menu" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+yscreen "$ymenu"
+rm -f "$Y_REPO/.git/herdr-graph/busy.json"
+yy drift --repo "$Y_REPO" >/dev/null 2>&1
+out="$(yy engine tick --repo "$Y_REPO" 2>&1)"
+check "a tick says that it stopped" "DO q stopped: impl (agy-q-impl)" "$out"
+check_absent "and does not nudge the menu" "agent prompt agy-q-impl" "$(cat "$Y_TMP/calls.log")"
+yscreen "$yearlier
+
+$yfoot"
+check "an earlier prompt with the real input box below it" "SENT" "$(ysend)"
+yscreen "$yearlier
+
+$yrule
+> a draft of
+  two lines
+$yrule
+? for shortcuts                                        auto · Gemini 4 Hydrogen · low"
+check "an input box that holds a draft" "SENT" "$(ysend)"
+ybox() { bash -c '. "$1/scripts/src/result.sh"; agy_box "$2" && echo box || echo none' _ "$PLUGIN" "$1"; }
+check_eq "an empty screen keeps its answer" "box" "$(ybox "
+ ")"
+check_eq "a menu right under the box takes the Enter: no input box" "none" "$(ybox "$yrule
+> /mod
+$yrule
+  1. x
+  2. y")"
+check_eq "a menu in rules below an earlier prompt: none" "none" "$(ybox "$yearlier
+$yrule
+  Select a model
+  1. x
+$yrule
+  enter to select")"
+check_eq "a prompt right above a rule and a long dialog: none" "none" "$(ybox "$yrule
+> /model
+$yrule
+  Select a model
+  x
+  y")"
+check_eq "a box that a shell prompt follows: agy ended" "none" "$(ybox "$yfoot
+❯ ")"
 yscreen "  I think I am done.
 
 $yfoot"
@@ -374,6 +429,28 @@ yscreen "  All done.
 $yfoot · 1 task"
 check "a retry while only a task runs starts" "STARTED q impl" "$(yy engine start --repo "$Y_REPO" --lane q --node impl --kind agy 2>&1)"
 check "and its brief arrives" "agent prompt agy-q-impl" "$(cat "$Y_TMP/calls.log")"
+
+echo "== agy: no disposal while its subagent works, though Herdr says idle =="
+yentry() { yy lane show --repo "$Y_REPO" --lane q --json | jq -r '[.owned[] | select(.kind == "agent" and .status == "owned" and .name == "agy-q-impl") | .n] | last // "none"'; }
+ydispose() { yy dispose --repo "$Y_REPO" --lane q --entry "$(yentry)" "$@" 2>&1; }
+yscreen "$ysub"
+out="$(ydispose --superseded)"; rc=$?
+check_rc "a subagent of it works: refused" 6 "$rc"
+check "and it says why" "NOT DISPOSED: agy-q-impl is working" "$out"
+check_absent "its pane stays" "pane close" "$(cat "$Y_TMP/calls.log")"
+check "the user's yes has the same check" "NOT DISPOSED: agy-q-impl is working" "$(ydispose --yes)"
+ykeep="$(cat "$Y_TMP/state.json")" yfile="$(cat "$Y_REPO/.git/herdr-graph/q.yaml")"
+yback() { yst "$ykeep"; printf '%s\n' "$yfile" >"$Y_REPO/.git/herdr-graph/q.yaml"; }
+check "a force close stops it" "DISPOSED q entry" "$(ydispose --yes --force)"
+check "and closes its pane" "pane close" "$(cat "$Y_TMP/calls.log")"
+yback
+check "the data rules stop it too" "DISPOSED q entry" "$(ydispose --data-rules)"
+yback
+yscreen "  All done.
+
+$yfoot · 1 task"
+check "only a task of it runs, such as a server: disposed of" "DISPOSED q entry" "$(ydispose --superseded)"
+check "and its pane is closed" "pane close" "$(cat "$Y_TMP/calls.log")"
 
 echo "== agy: tokens from its own transcript =="
 ystep() { printf '{"step_index":%s,"created_at":"%s","type":"PLANNER_RESPONSE","source":"m","status":"DONE","content":"x","model":"%s","input_tokens":%s,"cache_read_tokens":%s,"output_tokens":%s}\n' "$@"; }
