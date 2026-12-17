@@ -41,7 +41,7 @@ Remove the file when you sign out.
 | Model and effort of a role | Yes | `model:` gives `--model`. Options behind the model are kept. `effort:` gives `--effort`. Most names of `agy models` already hold the effort, such as `gemini-4-hydrogen-low` |
 | Write role | Yes, with no question for each edit | Your saved `agentMode` when it is `auto` or `accept-edits`; `auto` when none is saved; else `accept-edits`. In `accept-edits` agy asks before commands. `--dangerously-skip-permissions` is never used |
 | Read role | Held by agy in part | See "Read roles" |
-| Brief and follow-up | Yes | As for each kind, with `brief.sh`. It waits until agy shows its input box: Herdr says `idle` earlier, and a text sent then goes to the shell. An agent that stopped and shows no input box, such as a menu, gets no nudge; the orchestrator hears `stopped` |
+| Brief and follow-up | Yes | As for each kind, with `brief.sh`. It waits until agy shows its input box at the bottom of the screen: Herdr says `idle` earlier, and a text sent then goes to the shell. An earlier prompt in the transcript does not count. An agent that stopped and shows no input box, such as a menu, gets no nudge; the orchestrator hears `stopped` |
 | More folders | Yes | The lane input `add_dirs` gives `--add-dir` |
 | Result | From the result file and the screen | No hook of this plugin runs in agy |
 | Blocked on a question or a permission | Yes | Herdr shows `blocked` |
@@ -51,7 +51,7 @@ Remove the file when you sign out.
 | Folder trust dialog | Yes | Enter takes "Yes, I trust this folder". A standing answer holds only for its own repository |
 | Session id | Yes | From Herdr when its agy integration is installed, else from agy's own folder. With two agy agents in one folder the plugin does not guess |
 | `reopen.sh`, `restore.sh` | Yes | `--conversation <id>`, with the model and the rights of the role, for the folder that the agent starts in. A `WARNING` says which rule could not be set |
-| Prune and close | Yes | As for each kind |
+| Prune and close | Yes | As for each kind. An agent whose subagent works, or that has a text in its queue, counts as working: it is not closed (`NOT DISPOSED: <agent> is working`). A running task alone does not stop it. A force close and the data rules close it also while it works |
 | Tokens | Yes | From the transcript of the conversation and of its subagents |
 | Cost | **Not known** | agy records none and `references/prices.json` has no Gemini price. The panel shows `?`, never 0 |
 | Data rules (PHI, PII, BAA) | **Refused** | No guard of this plugin runs in agy, so agy never gets marked work |

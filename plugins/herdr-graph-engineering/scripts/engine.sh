@@ -1746,16 +1746,6 @@ agent_watch() {
     done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // "" | if . == "" then "-" else . end), (.seq // "-" | tostring), (.ended_at // "" | fromdateiso8601? // 0)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
-# agent_turn AGENT STATUS AGENT-LIST-JSON: the Herdr status, but working for an agy that goes on by
-# itself while Herdr says idle (agy_busy). The client is the one Herdr names: an agent can have any name
-agent_turn() {
-    case "$2" in idle | done)
-        if [ "$(jq -r --arg a "$1" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent // ""' <<<"$3" 2>/dev/null)" = agy ] &&
-            agy_busy "$(screen_of "$1" visible 40)"; then echo working; return 0; fi ;;
-    esac
-    printf '%s\n' "$2"
-}
-
 # followup_results REPO LANE FILE VIEW-ENTRY: a round sent to the agent of a node that is not running
 # (brief.sh send records it in <state>/herdr-graph/followups/<agent>.json) is a DO followup-result
 # line at every tick once that agent settled after the send (idle, done, blocked or gone; its
