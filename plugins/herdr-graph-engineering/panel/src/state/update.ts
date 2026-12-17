@@ -160,6 +160,8 @@ export interface PanelState {
   readonly cardArmed: {readonly move: string; readonly act: CardAct; readonly seq: number} | null;
   /** The NEEDS YOU section drawn open; false: folded to its header under the next move card. Kept in panel-ui.json. */
   readonly needsOpen: boolean;
+  /** The next move card drawn open (its Reason and buttons); false, the default: one header line. In memory only. */
+  readonly cardOpen: boolean;
   /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
    * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
   readonly cardMove: string | null;
@@ -342,6 +344,7 @@ export const INITIAL: PanelState = {
   look: TODAY,
   cardArmed: null,
   needsOpen: false,
+  cardOpen: false,
   cardMove: null,
   handed: new Map(),
 };
@@ -591,10 +594,10 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
   return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
 }
 
-/** The NEEDS YOU section open or folded, the cursor on its header, and the fold saved. */
+/** The NEEDS YOU section open or folded, the next move card with it, the cursor on its header, and the section fold saved. */
 export function needsFold(state: PanelState, open: boolean): [PanelState, Effect | null] {
-  if (state.needsOpen === open) return [state, null];
-  return [{...state, needsOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
+  if (state.needsOpen === open) return state.cardOpen === open ? [state, null] : [{...state, cardOpen: open}, null];
+  return [{...state, needsOpen: open, cardOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
 }
 
 /** The card's move (ctx.moves) as the card shows it: by the cursor row, else the card's own move. */
@@ -949,6 +952,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   }
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   if (intent.type === 'cardStep') return cardStep(state, intent.delta, ctx);
+  if (intent.type === 'cardFold') return [state.cardOpen === intent.open ? state : {...state, cardOpen: intent.open}, null];
   // the folded NEEDS YOU header holds the card's item: a, s and x act on it, as its buttons do
   if (isFoldedNeeds(row) && state.mode === 'list' && (intent.type === 'answer' || intent.type === 'start' || intent.type === 'close' || intent.type === 'itemFiles')) {
     const m = cardMoveOf(state, ctx, row);

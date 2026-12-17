@@ -1,9 +1,6 @@
  ▌control│epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
- ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
- ▌ Reason: Question 3 text
- ▌ [answer] [start] [focus] [dismiss]
- ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ ▸ NEEDS YOU (1) · paint-fence
  NEEDS YOU (1) ▸ on the card a… [N address all]
 
  MONITORING (2)                        [expand]
@@ -11,11 +8,11 @@
  ▸ ◉ watch-so… 11:50  2    the rain …  [stop] x
  ▸ ◉ watch-ra… 11:50  0    the rain …  [stop] x
 
- PAUSED (1)                          [collapse]
- ▾ draw-maze  pair · garden
-   │ paused: reason not given
+ PAUSED (1)                            [expand]
+ ▸ draw-maze  pair · garden
 
- WORKING (2)                         [collapse]
+ WORKING (2)                           [expand]
+ ▸ sweep-yard  pair · garden
  ──────────────────────────────────────────────
  watch-soil  monitoring · monitor  (Esc: back)
  ‹ gra  rep  act  inf  obs  sta  7 data ›
@@ -42,7 +39,10 @@
    4xx ▏ 31
    5xx ▏ 4
 
-  ↓ lines 1–22 of 32 · PgUp PgDn ↑↓ · w window
+   Events  log · 12 lines
+   11:59:15 info  api request batch 4 served
+   11:59:20 warn  api request batch 5 served
+  ↓ lines 1–25 of 32 · PgUp PgDn ↑↓ · w window
  [f focus] [S stop → done] [x move to closed]
  ──────────────────────────────────────────────
 

@@ -11,7 +11,9 @@ import type {ViewSnapshot} from '../src/model/types.js';
 import {mockEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {INITIAL, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as START, update, type Effect, type PanelState} from '../src/state/hit.js';
+// the card starts folded (collapsed-default.test.tsx); these tests read it open
+const INITIAL = {...START, cardOpen: true};
 import type {Intent} from '../src/state/intent.js';
 import {openInPlace} from '../src/state/in-place.js';
 import {App} from '../src/ui/App.js';
