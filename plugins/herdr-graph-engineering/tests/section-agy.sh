@@ -38,7 +38,7 @@ out="$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy 2>&1)"; r
 check_rc "a chosen agy that is not signed in is refused" 6 "$rc"
 check "it says that the user signs in" "NOT SIGNED IN: agy" "$out"
 out="$(yy engine start --repo "$Y_REPO" --lane a --node impl --kind agy 2>&1)"
-check_absent "the engine starts no agy" "agent start" "$(cat "$Y_TMP/calls.log")"
+check_absent "the engine starts no agy" "agent start agy" "$(cat "$Y_TMP/calls.log")"
 check "the user is asked once (NEEDS YOU)" "1" "$(yy session show --json | jq '[.needs[] | select(.title | test("agy is not signed in"))] | length')"
 mkdir -p "$Y_TMP/config/herdr-graph" && : >"$Y_TMP/config/herdr-graph/agy-signed-in"
 check "a login in the system keyring: the user's own mark counts" "KIND agy" "$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy)"
@@ -81,14 +81,14 @@ check "the role's model and effort reach agy" "--model gemini-4-carbon-high --ef
 yrole ymode 'model: gemini-4-carbon-high --mode accept-edits'
 out="$(yargs "$(yy kind --role ymode --repo "$Y_REPO" --lane a)")"
 check "options behind the model reach agy too" "--model gemini-4-carbon-high --mode accept-edits" "$out"
-check_eq "and no second mode" "1" "$(tr ' ' '\n' <<<"$out" | grep -c -- '^--mode')"
+check_eq "and no second mode" "1" "$(tr ' ' '\n' <<<"$out" | grep -cx -- '--mode')"
 
 echo "== agy: more folders for the agents of a lane =="
 mkdir -p "$Y_TMP/more" "$Y_TMP/with space"
 ylane d --input "add_dirs=$Y_TMP/more,$Y_TMP/with space,relative,$Y_TMP/gone"
 out="$(yy kind --role implementer --repo "$Y_REPO" --lane d --kind agy)"
 check "agy gets the folder" "--add-dir $Y_TMP/more" "$(yargs "$out")"
-check_eq "only the folder that is usable" "1" "$(yargs "$out" | tr ' ' '\n' | grep -c -- '^--add-dir')"
+check_eq "only the folder that is usable" "1" "$(yargs "$out" | tr ' ' '\n' | grep -cx -- '--add-dir')"
 check "a folder that cannot be passed is named" "WARNING add_dirs: $Y_TMP/with space" "$out"
 check "also one that does not exist" "WARNING add_dirs: $Y_TMP/gone" "$out"
 check "a read role may not write there" "write_file($Y_TMP/more)" "$(jq -c .permissions.deny "$(ysettings "$(yy kind --role reviewer --repo "$Y_REPO" --lane d --kind agy)")")"
@@ -133,7 +133,23 @@ yst '{}'
 check "reopen without a login: refused" "NOT SIGNED IN: agy" "$(yy reopen --repo "$Y_REPO" --lane a --agent agy-a-impl 2>&1)"
 check_absent "and nothing was made" "tab create" "$(cat "$Y_TMP/calls.log")"
 mv "$Y_TMP/tok" "$Y_APP/antigravity-oauth-token-unified"
-check "restore.sh resumes agy the same way" 'agy) agy_resume_args' "$(cat "$PLUGIN/scripts/restore.sh")"
+ylane r; ylane s
+for l in r s; do
+    yst '{}'
+    yy engine start --repo "$Y_REPO" --lane "$l" --node impl --kind agy >/dev/null 2>&1
+    yset --arg n "agy-$l-impl" '.agents[$n] |= (.agent = "agy" | .agent_session = {value: "talk-9"} | .agent_status = "idle")'
+    yy lane agents --repo "$Y_REPO" --lane "$l" >/dev/null 2>&1
+    lane_close_fixture yy "$Y_REPO" "$l" >/dev/null 2>&1
+done
+yst '{}'
+out="$(yy restore --repo "$Y_REPO" --lane r 2>&1)"
+check "restore brings the conversation back" "AGENT agy-r-impl (agy, session talk-9)" "$out"
+check "with the same arguments" "--conversation talk-9 --mode auto" "$(grep 'agent start agy-r-impl' "$Y_TMP/calls.log")"
+mv "$Y_APP/antigravity-oauth-token-unified" "$Y_TMP/tok"
+yst '{}'
+check "restore without a login: no agent, and it says why" "AGENT NOT RESTORED: NOT SIGNED IN: agy" "$(yy restore --repo "$Y_REPO" --lane s 2>&1)"
+check_absent "and no agy started" "agent start agy" "$(cat "$Y_TMP/calls.log")"
+mv "$Y_TMP/tok" "$Y_APP/antigravity-oauth-token-unified"
 
 echo "== agy: the folder trust answer holds only for its own repository =="
 ylane t1
@@ -165,7 +181,7 @@ $yrule$yrule
 yclaim() { bash -c '. "$1/scripts/src/result.sh"; screen_claim impl "$2" | jq -r "[.kind, .result, .ref] | join(\"|\")"' _ "$PLUGIN" "$1"; }
 check_eq "a RESULT line only in the echoed prompt is no result" "none||" "$(yclaim "$yrule
 > Add a line. End with exactly this last line:
-  NODE impl RESULT: pass echoed
+  NODE impl RESULT: pass <sha>
 
 ● Edited 1 file (note.txt)
   Still at it.
@@ -173,7 +189,7 @@ check_eq "a RESULT line only in the echoed prompt is no result" "none||" "$(ycla
 $yfoot")"
 check_eq "the agent's own line is" "result|pass|done" "$(yclaim "$yrule
 > Add a line. End with exactly this last line:
-  NODE impl RESULT: pass echoed
+  NODE impl RESULT: pass <sha>
 
 ● Edited 1 file (note.txt)
 
@@ -201,8 +217,58 @@ check_eq "a quote in another client's answer is no prompt" "result|pass|abc" "$(
 ❯ ")"
 ybusy() { bash -c '. "$1/scripts/src/result.sh"; background_work agy "$2" && echo busy || echo clear' _ "$PLUGIN" "$1"; }
 check_eq "a task in its footer is background work" "busy" "$(ybusy "$yfoot · 1 task")"
+check_eq "a running subagent in its last line too" "busy" "$(ybusy "● Agent(image-generator: a hero) Generating image
+$yfoot · 1 subagent(s)")"
+check_eq "no subagent left: not" "clear" "$(ybusy "$yfoot · 0 subagent(s)")"
+check_eq "a text that waits in its queue: it works" "busy" "$(ybusy "Press up to edit queued messages
+$yfoot")"
 check_eq "a footer without one is not" "clear" "$(ybusy "  I closed 2 tasks.
 $yfoot")"
+
+echo "== agy: Herdr says idle while its subagent works: no nudge, no stopped event, no second text =="
+ylane q
+yst '{}'
+yy engine start --repo "$Y_REPO" --lane q --node impl --kind agy >/dev/null 2>&1
+yscreen() { yset --arg s "$1" --arg c "$Y_WT" '.agents["agy-q-impl"] |= (.agent = "agy" | .agent_status = "idle" | .cwd = $c | .state_change_seq = ((.state_change_seq // 0) + 1) | .screen = $s)'; : >"$Y_TMP/calls.log"; }
+ysub="● Agent(image-generator: a hero) Generating image
+
+$yfoot · 1 subagent(s)"
+yscreen "$ysub"
+yy drift --repo "$Y_REPO" >/dev/null 2>&1
+out="$(yy engine tick --repo "$Y_REPO" 2>&1; yy engine tick --repo "$Y_REPO" 2>&1)"
+check_absent "a running subagent: no nudge" "Your turn ended" "$(cat "$Y_TMP/calls.log")"
+check_absent "and it is not stopped" "stopped" "$out"
+check_absent "no stopped event" "stopped" "$(jq -r '[.open[]? | select(.lane == "q") | .reason] | join(" ")' "$Y_TMP/state/herdr-graph/sessions/graph.events.json" 2>/dev/null)"
+printf 'Use port 80.\n' >"$Y_TMP/msg.txt"
+ysend() { yy brief send --agent agy-q-impl --file "$Y_TMP/msg.txt" "$@" 2>&1; }
+out="$(ysend)"; rc=$?
+check_rc "a text to it is refused as to a working agent" 4 "$rc"
+check "and it says why" "is working" "$out"
+check_absent "nothing was sent" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+yscreen "Press up to edit queued messages
+$ysub"
+check "a steer that its queue holds is QUEUED" "QUEUED" "$(ysend --steer)"
+yscreen "Press up to edit queued messages
+$ysub"
+check "the same text again while one waits there: not sent again" "already waits" "$(ysend --steer)"
+check_absent "really not" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+printf 'Use port 81.\n' >"$Y_TMP/msg.txt"
+check "another text goes out" "QUEUED" "$(ysend --steer)"
+yscreen "  I think I am done.
+
+$yfoot"
+yset '.prompt = "stalled"'
+rm -f "$Y_REPO/.git/herdr-graph/busy.json"
+yy drift --repo "$Y_REPO" >/dev/null 2>&1
+yy engine tick --repo "$Y_REPO" >/dev/null 2>&1
+check "nothing left: it is nudged" "Your turn ended" "$(cat "$Y_TMP/calls.log")"
+yscreen "  I think I am done still.
+
+$yfoot"
+yy drift --repo "$Y_REPO" >/dev/null 2>&1
+out="$(yy engine tick --repo "$Y_REPO" 2>&1)"
+check_absent "a nudge that Herdr did not confirm is not sent again" "Your turn ended" "$(cat "$Y_TMP/calls.log")"
+yset 'del(.prompt)'
 
 echo "== agy: tokens from its own transcript =="
 ystep() { printf '{"step_index":%s,"created_at":"%s","type":"PLANNER_RESPONSE","source":"m","status":"DONE","content":"x","model":"%s","input_tokens":%s,"cache_read_tokens":%s,"output_tokens":%s}\n' "$@"; }
