@@ -37,6 +37,6 @@
 
 
 
- [a answer] [o open PR #712] [z zoom]
+ [a answer] [f focus] [o open PR #712] [z zoom]
  ──────────────────────────────────────────────
 

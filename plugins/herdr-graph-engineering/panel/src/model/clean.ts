@@ -18,6 +18,8 @@ const WIDE = new RegExp(`[${range([[4352, 4447], [8986, 8987], [9001, 9002], [91
   [65072, 65135], [65280, 65376], [65504, 65510], [94176, 101631], [110576, 111359], [126980, 126980],
   [127183, 127183], [127374, 127374], [127377, 127386], [127488, 127743], [127744, 128591], [128640, 128767],
   [128992, 129003], [129292, 129535], [129648, 129791], [131072, 196605], [196608, 262141]])}]`, 'gu');
+/** A character or a grapheme that a terminal draws in two cells. */
+export const isWide = (s: string): boolean => s.search(WIDE) >= 0;
 // any other character outside the first plane is two UTF-16 units: one □ keeps one unit a column
 const ASTRAL = /[\u{10000}-\u{10FFFF}]/gu;
 

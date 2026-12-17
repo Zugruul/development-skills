@@ -23,12 +23,14 @@ import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {fileButtonList} from '../model/file-refs.js';
-import {cardDismiss, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
+import {buttonOff} from '../model/button-state.js';
+import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, handKey, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
 import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
+import {applyEdit} from '../model/editor.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
@@ -42,8 +44,8 @@ export type PointerShape = 'pointer' | 'default';
 
 export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
-  /** ref: the open request answered (model/requests.ts). */
-  | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  /** ref: the open request answered (model/requests.ts); cursor: the place in the draft (model/editor.ts), absent: its end. */
+  | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
@@ -71,6 +73,10 @@ export interface PanelState {
   readonly allClosed: boolean;
   readonly filter: string;
   readonly filterEditing: boolean;
+  /** The cursor in the filter while it is typed; null: its end. */
+  readonly filterCursor: number | null;
+  /** The text of each answer box that Esc closed, by its question (draftKey): the box opens with it again. In memory only. */
+  readonly drafts: ReadonlyMap<string, string>;
   readonly cursorId: string | null;
   readonly scroll: number;
   readonly mode: 'list' | 'detail';
@@ -282,6 +288,8 @@ export const INITIAL: PanelState = {
   allClosed: false,
   filter: '',
   filterEditing: false,
+  filterCursor: null,
+  drafts: new Map(),
   cursorId: null,
   scroll: 0,
   mode: 'list',
@@ -442,7 +450,8 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   // a kept fold says nothing: the footer keeps what the fold said
   const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   const handed = effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs') && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
-  return {...state, pending, outcomes, popup, addressed, standupShared, handed, message};
+  const drafts = effect.type === 'sendAnswer' && outcome.ok ? keepDraft(state.drafts, laneKey(effect.lane), effect.ref, '') : state.drafts;
+  return {...state, pending, outcomes, popup, drafts, addressed, standupShared, handed, message};
 }
 
 const WHEEL_STEP = 3;
@@ -635,16 +644,41 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     }
     if (!reqs.length) add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: [l.question, ...l.attention].filter(Boolean).join('\n'), since: l.state_since}, l.owner);
   }
-  if (!byOwner.size) return [{...state, message: ownerless ? 'no orchestrator owns the NEEDS YOU items; address them in its chat' : 'no NEEDS YOU item for an orchestrator to address'}, null];
+  if (!byOwner.size) return [{...state, message: ownerless ? 'no orchestrator owns the NEEDS YOU items; address them in its chat' : buttonOff({act: 'address', count: 0})}, null];
   const sends = [...byOwner].map(([owner, items]) => ({owner, count: items.length, message: addressAllMessage(items, now)}));
   return [state, {type: 'addressAll', sends}];
+}
+
+/** The question an answer box is about. */
+const draftKey = (key: string, ref: RequestRef): string => `${key}:${refKey(ref)}`;
+
+/** The drafts with the text of this question kept, or forgotten when it is empty or sent. */
+function keepDraft(drafts: PanelState['drafts'], key: string, ref: RequestRef, text: string): PanelState['drafts'] {
+  const k = draftKey(key, ref);
+  if (text.trim() ? drafts.get(k) === text : !drafts.has(k)) return drafts;
+  const next = new Map(drafts);
+  if (text.trim()) next.set(k, text); else next.delete(k);
+  return next;
+}
+
+/** The text of "Request changes" before what the user typed already. */
+const changesText = (label: string, typed: string): string => (typed.startsWith(`${label}: `) ? typed : `${label}: ${typed}`);
+
+/** A key or a click in the text of the answer box: only its text changes. Null: not such an intent, or the box takes none. */
+export function editDraft(state: PanelState, intent: Intent): PanelState | null {
+  const p = state.popup;
+  if (p?.kind !== 'answer' || p.sending) return null;
+  const was = {text: p.draft, cursor: p.cursor ?? p.draft.length};
+  const now = applyEdit(was, intent);
+  if (!now) return null;
+  return now.text === was.text && now.cursor === was.cursor ? state : {...state, popup: {...p, draft: now.text, cursor: now.cursor}};
 }
 
 /** The answer popup for one open request of a lane. */
 function answerPopup(state: PanelState, lane: Lane, ref: RequestRef): [PanelState, Effect | null] {
   // a ui-design hub decision is answered on its hub page, never in the panel: Enter and a open it
   if (ref.kind === 'ui') return [state, {type: 'openUrl', url: ref.url}];
-  return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: '', scroll: 0}}, null];
+  return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: state.drafts.get(draftKey(laneKey(lane), ref)) ?? '', scroll: 0}}, null];
 }
 
 /**
@@ -660,7 +694,7 @@ function choose(state: PanelState, intent: Extract<Intent, {type: 'choose'}>, ct
     || (lane !== undefined && approvalBanners(lane, ctx.real ?? new Map<string, string>()).some((b) => b.id === intent.id && b.ref === intent.file));
   if (!lane || !a || !a.options.includes(intent.label) || !fileOk) return [{...state, message: 'that approval question is gone or changed; nothing sent'}, null];
   const ref: RequestRef = {kind: 'question', id: intent.id};
-  if (isRequestChanges(intent.label)) return [{...state, popup: {kind: 'answer', key: intent.key, ref, draft: `${intent.label}: `, scroll: 0}}, null];
+  if (isRequestChanges(intent.label)) return [{...state, popup: {kind: 'answer', key: intent.key, ref, draft: changesText(intent.label, state.drafts.get(draftKey(intent.key, ref)) ?? ''), scroll: 0}}, null];
   return [state, {type: 'sendAnswer', lane, ref, title: questionTitle(lane, ref), text: intent.label, option: intent.label}];
 }
 
@@ -1065,15 +1099,19 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'answer': {
       if (!lane) return [{...state, message: 'select a lane first'}, null];
+      const off = buttonOff({act: 'answer', lane});
+      if (off) return [{...state, message: off}, null];
       // a title or question row answers its own request; else the only one, or a picker of all of them
       if ((row?.kind === 'title' || row?.kind === 'question') && row.ref && rowLaneKey(row) === laneKey(lane)) return answerPopup(state, lane, row.ref);
       const refs = openRequests(lane).map((r) => r.ref);
       if (refs.length > 1) return [{...state, popup: {kind: 'pick', key: laneKey(lane), refs, cursor: 0}}, null];
-      if (refs[0]) return answerPopup(state, lane, refs[0]);
-      return [{...state, message: `${lane.lane} asks nothing`}, null];
+      return refs[0] ? answerPopup(state, lane, refs[0]) : [state, null];
     }
-    case 'goTo':
-      return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'select a lane first'}, null];
+    case 'goTo': {
+      if (!lane) return [{...state, message: 'select a lane first'}, null];
+      const off = buttonOff({act: 'focus', lane});
+      return off ? [{...state, message: off}, null] : [state, {type: 'focusAgent', lane}];
+    }
     case 'openPr': {
       const url = row?.kind === 'pr' ? row.url : lane?.prs[0]?.url;
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
@@ -1107,7 +1145,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       const scroll = clampScroll(listScroll(state, ctx) + intent.lines * WHEEL_STEP, ctx.rows.length, ctx.listHeight);
       return [scroll === state.scroll ? state : {...state, scroll}, null];
     }
-    case 'text': case 'erase': case 'submit': case 'cardDismiss': case 'closedButton':
+    case 'text': case 'edit': case 'caret': case 'submit': case 'cardDismiss': case 'closedButton':
       return [state, null];
   }
 }
@@ -1193,6 +1231,10 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
   if (!m) return [{...state, message: 'that item is gone'}, null];
   const lane = m.lane;
   const qid = m.ref.kind === 'request' && m.ref.ref.kind === 'question' ? m.ref.ref.id : null;
+  // a grey button: the same rule that made it grey says why, and nothing is sent
+  const hk = handKey(m);
+  const off = intent.act === 'step' ? buttonOff({act: 'step', count: ms.length}) : cardOff(m, intent.act, hk !== null && state.handed.has(hk));
+  if (off) return [{...state, cardArmed: null, message: off}, null];
   switch (intent.act) {
     case 'choose':
       if (m.ref.kind !== 'request' || qid === null || !intent.label) return [{...state, message: 'that approval question is gone or changed; nothing sent'}, null];
@@ -1209,7 +1251,6 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       const next = lane ? laneNext(lane) : null;
       const over = handOver(m);
       if (!lane || !next?.wanted || over?.act !== intent.act) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
-      if (state.handed.has(over.target)) return [{...state, cardArmed: null, message: `${lane.owner} has it already: nothing sent again`}, null];
       if (intent.act === 'approve' && !armedOn(state, k, 'approve')) return [arm(state, k, 'approve', `a second press on [confirm?] asks the orchestrator to ${next.wanted === 'merge' ? `merge ${lane.lane}` : `mark the pull request of ${lane.lane} ready`}; Esc cancels`), null];
       const item: StartItem = {kind: 'lane-next', id: null, about: next.about, wanted: next.wanted, lane, title: lane.lane, text: next.text, since: lane.state_since};
       return [{...state, cardArmed: null, message: ''}, {type: 'startItem', item, owner: lane.owner, message: startMessage(item, ctx.now ?? new Date().toISOString())}];
@@ -1278,17 +1319,20 @@ export function scrolled(scroll: number, intent: Intent, ext: Extent): number | 
 
 function updateFilter(state: PanelState, intent: Intent): PanelState {
   switch (intent.type) {
-    case 'text': return {...state, filter: state.filter + intent.text, scroll: 0, epicsScroll: 0};
-    case 'erase': return {...state, filter: state.filter.slice(0, -1), scroll: 0, epicsScroll: 0};
-    case 'submit': return {...state, filterEditing: false};
-    case 'back': return {...state, filterEditing: false, filter: '', scroll: 0, epicsScroll: 0};
-    default: return state;
+    case 'submit': return {...state, filterEditing: false, filterCursor: null};
+    case 'back': return {...state, filterEditing: false, filterCursor: null, filter: '', scroll: 0, epicsScroll: 0};
+    default: {
+      // one line: the line ends of a paste are spaces
+      const now = applyEdit({text: state.filter, cursor: state.filterCursor ?? state.filter.length}, intent.type === 'text' ? {...intent, text: intent.text.replace(/[\r\n]+/g, ' ')} : intent);
+      if (!now) return state;
+      return now.text === state.filter ? {...state, filterCursor: now.cursor} : {...state, filter: now.text, filterCursor: now.cursor, scroll: 0, epicsScroll: 0};
+    }
   }
 }
 
 export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const closed = {...state, popup: null};
-  if (intent.type === 'back') return [closed, null];
+  if (intent.type === 'back') return [popup.kind === 'answer' ? {...closed, drafts: keepDraft(state.drafts, popup.key, popup.ref, popup.draft)} : closed, null];
   // while its send runs, the answer popup takes no key but Esc
   if (popup.kind === 'answer' && popup.sending) return [state, null];
   if (popup.kind === 'outline') {
@@ -1377,15 +1421,15 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       if (intent.type === 'choose') {
         // an option button of the popup: only for the popup's own question
         if (popup.ref.kind !== 'question' || popup.ref.id !== intent.id || popup.key !== intent.key) return [state, null];
-        if (isRequestChanges(intent.label)) return [{...state, popup: {...popup, draft: `${intent.label}: `}}, null];
+        if (isRequestChanges(intent.label)) return [{...state, popup: {...popup, draft: changesText(intent.label, popup.draft), cursor: undefined}}, null];
         const [next, effect] = choose(state, intent, ctx);
-        return effect ? [{...next, popup: {...popup, draft: intent.label, sending: true, error: ''}}, effect] : [next, null];
+        return effect ? [{...next, popup: {...popup, draft: intent.label, cursor: undefined, sending: true, error: ''}}, effect] : [next, null];
       }
-      if (intent.type === 'text') return [{...state, popup: {...popup, draft: popup.draft + intent.text}}, null];
-      if (intent.type === 'erase') return [{...state, popup: {...popup, draft: popup.draft.slice(0, -1)}}, null];
+      const edited = editDraft(state, intent);
+      if (edited) return [edited, null];
       if (intent.type !== 'submit') return [state, null];
       const lane = ctx.lanes.get(popup.key);
-      if (!lane || !popup.draft.trim()) return [{...state, message: 'type an answer first'}, null];
+      if (!lane || !popup.draft.trim()) return [{...state, message: buttonOff({act: 'send', draft: ''})}, null];
       // the popup stays open, locked, until the send exits: closed on exit 0, kept with its draft on a failure
       return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'sendAnswer', lane, ref: popup.ref, title: questionTitle(lane, popup.ref), text: popup.draft.trim()}];
     }

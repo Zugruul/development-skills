@@ -47,7 +47,7 @@ function entryLine(lane: Lane, e: StandupEntry, long: boolean, width: number, pe
   const s = standupOf(lane);
   const out = isExcluded(e);
   const checked = isShared(s, e);
-  const t: Seg = {text: toggle(out, standupToggleTarget(lane, e.id), pending, outcomes), color: out ? 'grey' : 'dim', exclude: e.id};
+  const t: Seg = {text: toggle(out, standupToggleTarget(lane, e.id), pending, outcomes), color: 'blue', exclude: e.id};
   const type = `${e.type}${e.type === 'review' && e.reviewer ? ` (${e.reviewer})` : ''}`;
   const time = seg(` ${e.at ? clockText(e.at, long) : '?'} `, 'grey');
   // an excluded entry: its toggle only, dimmed, so a mistake can be undone with one click

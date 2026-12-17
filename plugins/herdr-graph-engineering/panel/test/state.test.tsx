@@ -1,4 +1,5 @@
 // update.ts, keys.ts and mouse.ts: intents in, state and effects out.
+import {typed} from './typed.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Key} from 'ink';
@@ -77,7 +78,7 @@ test('the wheel scrolls three lines a notch and stops at the last row', () => {
 
 test('keys: letters act in the list, but are text in a field', () => {
   assert.deepEqual(keyToIntent('n', NO_KEY, 'list'), {type: 'nextKind', kind: 'needs', delta: 1});
-  assert.deepEqual(keyToIntent('n', NO_KEY, 'text'), {type: 'text', text: 'n'});
+  assert.deepEqual(typed('n'), [{type: 'text', text: 'n'}]);
   assert.equal(keyToIntent('[<64;10;5M', NO_KEY, 'list'), null, 'a mouse report is not a key');
 });
 
@@ -85,7 +86,7 @@ test('keys: Enter acts on a row in the list, and confirms in a popup or a field'
   const enter = {return: true} as Key;
   assert.deepEqual(keyToIntent('\r', enter, 'list'), {type: 'activate'});
   assert.deepEqual(keyToIntent('\r', enter, 'popup'), {type: 'submit'}, 'the confirm popup says Enter confirms');
-  assert.deepEqual(keyToIntent('\r', enter, 'text'), {type: 'submit'});
+  assert.deepEqual(typed('\r'), [{type: 'submit'}]);
 });
 
 test('mouse: a burst of notches is one wheel intent; a press is a click on its line', () => {
@@ -114,7 +115,7 @@ test('store: a failed effect reports its error in the message', async () => {
 
 test('keys: a burst "jjj" in one chunk is three moves in the list, and text in a field', () => {
   assert.deepEqual(keysToIntents('jjj', NO_KEY, 'list'), [1, 1, 1].map((delta) => ({type: 'move', delta})));
-  assert.deepEqual(keysToIntents('jjj', NO_KEY, 'text'), [{type: 'text', text: 'jjj'}], 'a paste stays one text');
+  assert.deepEqual(typed('jjj'), [{type: 'text', text: 'jjj'}], 'a paste stays one text');
 });
 
 test('scrolled: lines, pages, wheel and edges stay inside the window (the indicator takes a row)', () => {
@@ -201,20 +202,20 @@ test('wide pane, list mode: clicks in the preview body, on the divider and below
 });
 
 test('keys: an unknown CSI sequence (the old ESC [99~ wake key) gives no intent in any mode', () => {
-  for (const mode of ['list', 'popup', 'text'] as const) {
+  for (const mode of ['list', 'popup'] as const) {
     for (const s of ['\x1b[99~', '[99~', '[1;5Z']) assert.deepEqual(keysToIntents(s, NO_KEY, mode), [], `${JSON.stringify(s)} in ${mode}`);
-    assert.deepEqual(keysToIntents('j[99~', NO_KEY, mode), mode === 'text' ? [{type: 'text', text: 'j'}] : [{type: 'move', delta: 1}], `inside a burst in ${mode}`);
+    assert.deepEqual(keysToIntents('j[99~', NO_KEY, mode), [{type: 'move', delta: 1}], `inside a burst in ${mode}`);
   }
   assert.deepEqual(keysToIntents('[', NO_KEY, 'list'), [{type: 'tab', delta: -1}], '[ alone still switches the tab');
-  assert.deepEqual(keysToIntents('[', NO_KEY, 'text'), [{type: 'text', text: '['}], '[ alone is still text');
-  assert.deepEqual(keysToIntents('[a', NO_KEY, 'text'), [{type: 'text', text: '[a'}], 'a [ and a letter typed fast stay text');
+  assert.deepEqual(typed('['), [{type: 'text', text: '['}], '[ alone is still text');
+  assert.deepEqual(typed('[a'), [{type: 'text', text: '[a'}], 'a [ and a letter typed fast stay text');
   // the keys the panel uses still work (Ink reports them as flags with no input)
   assert.deepEqual(keysToIntents('', {pageDown: true} as Key, 'list'), [{type: 'page', direction: 1}]);
-  assert.deepEqual(keysToIntents('', {upArrow: true} as Key, 'text'), [{type: 'move', delta: -1}]);
+  assert.deepEqual(typed('\x1b[A'), [{type: 'move', delta: -1}]);
 });
 
 test('answer popup: the stray key leaves the draft empty', () => {
   let s = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'});
-  for (const i of keysToIntents('[99~', NO_KEY, 'text')) s = run(s, i);
+  for (const i of typed('\x1b[99~')) s = run(s, i);
   assert.equal(s.popup?.kind === 'answer' ? s.popup.draft : null, '');
 });

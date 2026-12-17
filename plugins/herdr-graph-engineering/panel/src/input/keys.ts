@@ -1,8 +1,8 @@
 // Keys → intents. Pure: Ink's (input, key) pair in, one intent or null out.
-// The mode says who takes the keys: the list, a text field (filter, answer
-// draft), a popup without a field (confirm, help), or the Look popup (its rows and styles).
+// The mode says who takes the keys: the list, a popup without a field (confirm, help), or the Look
+// popup (its rows and styles). A text box (the filter, the answer) reads its own: input/text-keys.ts.
 
-export type KeyMode = 'list' | 'text' | 'popup' | 'look';
+export type KeyMode = 'list' | 'popup' | 'look';
 
 import type {Key} from 'ink';
 import type {Intent} from '../state/intent.js';
@@ -10,19 +10,17 @@ import type {Intent} from '../state/intent.js';
 const MOUSE = /^\[<\d+;\d+;\d+[mM]/; // an SGR mouse report: input/mouse.ts reads it
 
 export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | null {
-  const typing = mode === 'text';
   if (MOUSE.test(input)) return null;
   if (key.escape) return {type: 'back'};
   if (mode === 'look') return lookKey(input, key);
-  // Enter confirms in a field or a popup; in the list it acts on the row.
+  // Enter confirms in a popup; in the list it acts on the row.
   if (key.return) return mode === 'list' ? {type: 'activate'} : {type: 'submit'};
-  if (key.backspace || key.delete) return typing ? {type: 'erase'} : null;
+  if (key.backspace || key.delete) return null;
   if (key.upArrow) return {type: 'move', delta: -1};
   if (key.downArrow) return {type: 'move', delta: 1};
   if (key.pageUp) return {type: 'page', direction: -1};
   if (key.pageDown) return {type: 'page', direction: 1};
   if (key.tab) return {type: 'tab', delta: key.shift ? -1 : 1};
-  if (typing) return input && !key.ctrl && !key.meta ? {type: 'text', text: input} : null;
   // Shift+← → step the next move card (Ink reads the shift of ESC [1;2D and of the rxvt codes); a terminal
   // that sends a plain arrow for them folds, as ← → do
   if (key.shift && key.leftArrow) return {type: 'cardStep', delta: -1};
@@ -118,21 +116,22 @@ const BURST_KEY: Readonly<Record<string, Key>> = {
 };
 
 /**
- * Every intent in one input event. Ink hands a burst of plain keys that arrive
- * in one stdin chunk ("jjj", a fast typist, a paste) as one string; outside a
- * text field each character is its own key. In a field the string is text.
+ * The keys in one input event. Ink hands a burst of plain keys that arrive in one stdin chunk ("jjj",
+ * a fast typist, a paste) as one string: each character is its own key.
  */
-export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
+export function splitKeys(raw: string, key: Key): readonly (readonly [string, Key])[] {
   // an escape sequence Ink does not map (an old plugin's ESC [99~ wake key) reaches here as
-  // text, with or without its ESC: it is dropped in every mode, before the burst split
+  // text, with or without its ESC: it is dropped, before the burst split
   const input = raw.replace(UNKNOWN_CSI, '');
   if (!input && raw) return [];
   const plain = !key.ctrl && !key.meta && !key.escape && !key.return && !key.tab;
-  if (mode !== 'text' && plain && input.length > 1 && !MOUSE.test(input)) {
-    return [...input].map((ch) => keyToIntent(ch, BURST_KEY[ch] ?? ({} as Key), mode)).filter((i): i is Intent => i !== null);
-  }
-  const one = keyToIntent(input, key, mode);
-  return one ? [one] : [];
+  if (plain && input.length > 1 && !MOUSE.test(input)) return [...input].map((ch) => [ch, BURST_KEY[ch] ?? ({} as Key)]);
+  return [[input, key]];
+}
+
+/** Every intent in one input event (splitKeys), in one mode. */
+export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
+  return splitKeys(raw, key).map(([input, k]) => keyToIntent(input, k, mode)).filter((i): i is Intent => i !== null);
 }
 
 /** The key help, one source for the footer and the help popup. */
@@ -152,7 +151,8 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back; [share all] shares every entry'],
   ['← → , .', 'observability tab: previous, next sub-tab (metrics, timeline, audit, events, charts, costs); a click on its name too'],
   [', . { }', 'report tab: previous, next file; previous, next heading'],
-  ['a', 'answer the question'],
+  ['a', 'answer the question; a grey button does nothing now, and a press says why'],
+  ['in a text box', '← → a character · Ctrl or Alt ← → a word · Home End the line · Backspace, Delete · Ctrl+Backspace, Ctrl+W the word before · Alt+D the word after · Ctrl+U K to the start, end of the line · Ctrl+J a new line · a click sets the cursor · Esc closes and keeps the answer text'],
   ['f', 'focus the lane agent'],
   ['o', 'open the pull request'],
   ['O', 'open the files a NEEDS YOU item is about: one at once; several in a list (↑↓, Enter opens, Esc closes); a click on its [open] buttons too'],

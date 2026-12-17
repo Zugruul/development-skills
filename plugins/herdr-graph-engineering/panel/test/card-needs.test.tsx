@@ -2,6 +2,7 @@
 // the card holds one item at a time; n, [‹][›] and Shift+← → step it while the section is folded, the
 // cursor on the folded header; Space, Enter, ← → - + and a click fold and unfold the section; a, s and x
 // act on the card's item from the header. The fold is kept in panel-ui.json.
+import {typed} from './typed.js';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -61,7 +62,7 @@ test('keys: Shift+← → step the card; plain ← → keep their fold', () => {
   assert.deepEqual(keyToIntent('', {...NO_KEY, rightArrow: true, shift: true}, 'list'), {type: 'cardStep', delta: 1});
   assert.deepEqual(keyToIntent('', {...NO_KEY, leftArrow: true}, 'list'), {type: 'fold', open: false});
   assert.deepEqual(keyToIntent('', {...NO_KEY, rightArrow: true}, 'list'), {type: 'fold', open: true});
-  assert.equal(keyToIntent('', {...NO_KEY, rightArrow: true, shift: true}, 'text'), null, 'a text field takes no card step');
+  assert.deepEqual(typed('\x1b[1;2C'), [{type: 'edit', op: 'right', count: 1}], 'a text field takes no card step');
   const help = new Map(KEY_HELP);
   assert.match(help.get('Shift+← →') ?? '', /step the NEXT card to the previous, next move \(as its \[‹\]\[›\]\); each wraps/);
   assert.match(help.get('n') ?? '', /while the section is folded, it puts the next waiting item on the card/);

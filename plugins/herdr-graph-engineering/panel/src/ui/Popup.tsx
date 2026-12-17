@@ -5,11 +5,14 @@ import {statsLines} from '../model/stats-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {popupButtons} from '../model/targets.js';
-import {confirmLines, fileScroll, popupChoiceRows} from '../model/targets-cells.js';
+import {answerRows, confirmLines, fileScroll, popupChoiceRows} from '../model/targets-cells.js';
 import {filePopupLines} from '../model/file-cells.js';
 import {questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';
+import type {ScreenState} from '../state/screen-state.js';
+import {ButtonText} from './ButtonText.js';
+import {DraftView} from './DraftView.js';
 import {LinesView} from './LinesView.js';
 import {fit} from '../model/derive.js';
 import {seg, type Line} from '../model/lines.js';
@@ -36,6 +39,8 @@ interface Props {
   readonly hoverLink?: string | null;
   /** The Look, for the Look popup. */
   readonly look?: Look;
+  /** The text typed in the answer box since this was drawn. */
+  readonly typing?: ScreenState;
 }
 
 /** One line a heading, indented by level; the cursor's line has › and is inverse. */
@@ -52,19 +57,20 @@ const SCROLL_KEYS = 'PgUp PgDn ↑↓ wheel';
 function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?: string}) {
   return (
     <Text wrap="truncate-end">
-      {popupButtons(popup).map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}
+      {popupButtons(popup).map((b, i) => <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} off={b.off !== undefined} /></Text>)}
       {note ? <Text color={theme.dim}>  {note}</Text> : null}
     </Text>
   );
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null, look}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null, look, typing}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
   // (model/targets-cells.ts popupBox tests clicks against the same lines)
   const choiceRows = lane ? popupChoiceRows(popup, new Map([[laneKey(lane), lane]]), real, columns) : [];
+  const space = popup.kind === 'answer' ? answerRows(popup, inner, choiceRows.length, tw) : null;
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"
       borderStyle="round" borderColor={theme.blue} backgroundColor={theme.popupBg} paddingX={1}>
@@ -158,14 +164,14 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold wrap="truncate-end">Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - choiceRows.length} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
+          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={space?.question ?? 1} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
             : <Text color={theme.grey} wrap="truncate-end">Goes to {lane.owner}, which relays it.</Text>}
           {choiceRows.map((row, r) => (
-            <Text key={`c${r}`} wrap="truncate-end">{row.map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}</Text>
+            <Text key={`c${r}`} wrap="truncate-end">{row.map((b, i) => <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} /></Text>)}</Text>
           ))}
-          <Text wrap="truncate-start">› {popup.draft}<Text inverse> </Text></Text>
+          <DraftView popup={popup} width={tw} max={space?.draftMax ?? 1} {...(typing ? {typing} : {})} />
           <Buttons popup={popup} note={popup.sending ? 'sending … a failure brings it back' : ''} />
         </>
       )}

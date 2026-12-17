@@ -699,3 +699,15 @@ test('Esc closes the pane, the same as D; it first leaves the filter input, a zo
   assert.equal(closed, 1, 'Esc on the grid closes the pane');
   r.unmount();
 });
+
+test('the filter edits as each text box: the cursor moves, a word goes, two Backspaces in one read both count', async () => {
+  const r = app({columns: 90, rows: 40});
+  await sleep(50);
+  r.stdin.write('6');
+  r.stdin.write('\r');
+  await sleep(50);
+  for (const keys of ['/', 'upstream lost', '\x17', 'timeoutxx', '\x7f\x7f', '\x1b[H', '\x1b[3~']) { r.stdin.write(keys); await sleep(30); }
+  assert.match(frame(r).at(-1) ?? '', /^\/ ▏?p\S* ?/, frame(r).at(-1));
+  assert.match((frame(r).at(-1) ?? '').replace('▏', ''), /^\/ pstream timeout(?!x)/);
+  r.unmount();
+});

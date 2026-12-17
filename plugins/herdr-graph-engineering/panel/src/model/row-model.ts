@@ -41,6 +41,7 @@ export type Row =
   /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null). */
   /** needs (NEEDS YOU only): the section is open (its rows drawn) or folded to this one line under the next move card. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
+     /** NEEDS YOU: [N address all] has no item to send. */ readonly addressOff?: boolean;
      readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded'}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */

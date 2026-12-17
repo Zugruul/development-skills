@@ -2,6 +2,7 @@
 // Keys (input/keys.ts) and the mouse (input/mouse.ts) both produce intents;
 // state/update.ts turns an intent into the next state.
 
+import type {EditOp} from '../model/editor.js';
 import type {Screen, Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
@@ -42,8 +43,12 @@ export type Intent =
   | {readonly type: 'help'}
   | {readonly type: 'alerts'}
   | {readonly type: 'filterStart'}
+  /** Typed or pasted text of a text box, at its cursor; a paste has its line ends. */
   | {readonly type: 'text'; readonly text: string}
-  | {readonly type: 'erase'}
+  /** An edit of a text box (model/editor.ts), `count` times. */
+  | {readonly type: 'edit'; readonly op: EditOp; readonly count: number}
+  /** A click in the text of the answer box: the cursor there (an offset in the text). */
+  | {readonly type: 'caret'; readonly at: number}
   | {readonly type: 'submit'}
   | {readonly type: 'wheel'; readonly lines: number}
   | {readonly type: 'click'; readonly line: number; readonly col: number}

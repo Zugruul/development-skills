@@ -165,6 +165,10 @@ export class LiveSource implements ViewSource {
     this.files.want(keys);
   }
 
+  hold(ms: number): void {
+    this.files.hold(ms);
+  }
+
   /** r: the epics are read again, also with no change of their files. */
   refresh(): void {
     this.epics?.refresh();

@@ -14,7 +14,7 @@ export const lane = (name: string, section: Lane['section'], extra: Partial<Lane
   prs: [], nodes: [], goal: null, state_since: '2026-03-20T10:30:00Z', closed: null, ...extra,
 });
 export const question = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'pick', kind: 'decision', asked_at: '2026-03-20T11:00:00Z', title: `Question ${id}`, text: `Question ${id} text`, ...extra});
-const node = (name: string): Lane['nodes'][number] => ({...(base.nodes[0] as Lane['nodes'][number]), node: name, status: 'running'});
+const node = (name: string): Lane['nodes'][number] => ({...(base.nodes[0] as Lane['nodes'][number]), node: name, status: 'running', agent: `claude-${name}`, live: 'working'});
 
 const WORK_TEXT: Record<string, string> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'closeable'};
 const WORK_OF: Record<string, string> = {needs: 'needs', landable: 'landable', queued: 'queued', planning: 'working', working: 'working', reviewing: 'working'};

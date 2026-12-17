@@ -77,6 +77,7 @@ export class FileSource implements ViewSource {
   private snap: ViewSnapshot;
   private poll: NodeJS.Timeout | null = null;
   private debounce: NodeJS.Timeout | null = null;
+  private heldUntil = 0;
   private wanted: ReadonlySet<string> = new Set();
 
   constructor(dirs: readonly string[], private readonly opt: FileSourceOptions = FILE_SOURCE_DEFAULTS) {
@@ -160,7 +161,18 @@ export class FileSource implements ViewSource {
     this.check();
   }
 
+  /** The user types: the changed files are read after `ms`, not under the keys. */
+  hold(ms: number): void {
+    this.heldUntil = Date.now() + ms;
+  }
+
   private check(): void {
+    const left = this.heldUntil - Date.now();
+    if (left > 0) {
+      if (this.debounce) clearTimeout(this.debounce);
+      this.debounce = setTimeout(() => this.check(), left);
+      return;
+    }
     if (this.reload()) {
       this.loadWanted();
       this.emit();
