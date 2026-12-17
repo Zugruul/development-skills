@@ -158,6 +158,7 @@ check "connector: the prompt names the list" "ClickUp list 901" "$(sed -n 2p <<<
 check "connector: the prompt passes the query" "Only tasks that match: tagged agent." "$(sed -n 2p <<<"$args")"
 check "connector: the prompt asks for de-identified text" "title and body must be de-identified" "$args"
 check "connector: only the connector's read tools" "mcp__claude_ai_ClickUp__clickup_filter_tasks,mcp__claude_ai_ClickUp__clickup_get_task," "$args"
+check "connector: it may resolve the current user, for a filter such as assigned to me" "mcp__claude_ai_ClickUp__clickup_resolve_assignees,mcp__claude_ai_ClickUp__clickup_get_user" "$args"
 check_absent "connector: no write tool" "create_task_comment" "$args"
 check "connector: no shell, edit or web tool" "Bash,Edit,Write" "$args"
 run_adapter "$jn" CLICKUP_MCP_SERVER=claude_ai_ClickUp_2 >/dev/null 2>&1
