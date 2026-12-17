@@ -193,6 +193,79 @@ else
     check_rc "herdr-graph alone: exit 2" 2 "$rc"
     check "herdr-graph alone: usage" "usage: herdr-graph" "$out"
 
+    echo "== parity: epics, lanes, ticks and Herdr's lists write the same bytes =="
+    # the same story once per engine, in the same folder: epics, lanes with an epic and a priority, a
+    # queued lane of a parked epic, an undo, and ticks that write the view, view-epics.json and the
+    # lists. Every file and every request to the stub Herdr is compared. Only the clock is masked
+    # (times, and the ids made of a time and a pid)
+    P_W="$P_TMP/w"
+    # w SCRIPT ARGS...: one script in the world, with the engine P_ENGINE
+    w() {
+        local s="$1"
+        shift
+        (cd "$P_W/shop" && env -u HERDR_CONFIG_PATH -u HERDR_GRAPH_ENGINE_BASH PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$P_W" GH_STUB_DIR="$P_W" \
+            HERDR_SOCKET_PATH="$P_W/s.sock" XDG_STATE_HOME="$P_W/state" XDG_CONFIG_HOME="$P_W/config" HERDR_GRAPH_JSON_CACHE="$P_W/jcache" \
+            HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 NO_COLOR=1 HERDR_GRAPH_ENGINE="$P_ENGINE" HERDR_GRAPH_BIN="$P_BIN" \
+            bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1)
+    }
+    # story ENGINE: plays the story and keeps its files, masked, in $P_TMP/story.ENGINE
+    story() {
+        local P_ENGINE="$1" keep="$P_TMP/story.$1" srv="" f l
+        rm -rf "${P_W:?}" "${keep:?}"
+        mkdir -p "$P_W/shop" "$P_W/config/herdr" "$keep"
+        git init -q -b main "$P_W/shop"
+        GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z git -C "$P_W/shop" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+        jq -cn --arg t "$P_W" '{agents: {}, workspaces: [["wS", "shop", false], ["wS2", "two", true], ["wS1", "one", true]
+            | {workspace_id: .[0], label: .[1], agent_status: "idle", worktree: {repo_key: "\($t)/shop/.git", repo_name: "shop", repo_root: "\($t)/shop", checkout_path: "\($t)/wt/\(.[1])", is_linked_worktree: .[2]}}]}' >"$P_W/state.json"
+        : >"$P_W/calls.log"
+        : >"$P_W/socket.log"
+        if command -v perl >/dev/null 2>&1; then
+            HERDR_STUB_DIR="$P_W" perl -MIO::Socket::UNIX -e 'chdir $ARGV[0] or die; my $l = IO::Socket::UNIX->new(Local => "s.sock", Listen => 20) or die "listen: $!";
+                while (my $c = $l->accept) { my $q = <$c>; next unless defined $q; chomp $q; open(my $p, "-|", "bash", $ARGV[1], $q) or next; { local $/; print $c scalar <$p>; } close $p; close $c; }' \
+                "$P_W" "$FIX/stub-herdr/socket.sh" >/dev/null 2>&1 &
+            srv=$!
+            bash "$PLUGIN/scripts/wait.sh" --timeout 5 --every 1 --file "$P_W/s.sock" >/dev/null 2>&1
+        fi
+        {
+            w herdr-lists config | sed -n '/^\[ui\.sidebar\.spaces\]/,/^# end/p' >"$P_W/cfg"
+            mv "$P_W/cfg" "$P_W/config/herdr/config.toml"
+            w epic make initiative --name "Sell more"
+            w epic make epic --name "Fast checkout" --done "A buyer pays in one step" --initiative sell-more
+            w epic make epic --name "New look" --done "Each page has the new style"
+            w lane new --lane one --pattern solo --idea "work on one" --gate true --input epic=fast-checkout
+            w lane new --lane two --pattern solo --idea "work on two" --gate true
+            w lane new --lane later --pattern solo --idea "work later" --gate true --queued --after user --branch feat/later --brief "$P_TMP/log" --input "epic=New look"
+            for l in one two; do w lane set --lane "$l" --key workspace --value "wS$([ "$l" = one ] && echo 1 || echo 2)"; done
+            w lane set --lane two --key epic --value "New look"
+            w lane set --lane two --key priority --value high
+            w engine tick --repo "$P_W/shop" --no-gh
+            w epic park new-look
+            w engine tick --repo "$P_W/shop" --no-gh
+            w epic undo
+            w epic rename fast-checkout --name "One-step checkout"
+            w lane set --lane one --key epic --value nope
+            w engine tick --repo "$P_W/shop" --no-gh
+            w herdr-lists startup
+            w epic show --all
+        } >"$P_W/said" 2>&1
+        [ -z "$srv" ] || { kill "$srv"; wait "$srv"; } 2>/dev/null
+        for f in said state.json calls.log socket.log state/herdr-graph/epics/epics.yaml state/herdr-graph/epics/epics.json state/herdr-graph/epics/history.jsonl \
+            shop/.git/herdr-graph/{one,two,later}.yaml shop/.git/herdr-graph/{view,view-panel,view-epics}.json; do
+            sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z/TIME/g' -e 's/(^|[^0-9])1[0-9]{9}(-[0-9]+)?/\11111111111/g' "$P_W/$f" >"$keep/${f##*/}" 2>/dev/null
+        done
+    }
+    story bash
+    story rust
+    for f in said state.json calls.log socket.log epics.yaml epics.json history.jsonl one.yaml two.yaml later.yaml view.json view-panel.json view-epics.json; do
+        [ "$f" != socket.log ] || command -v perl >/dev/null 2>&1 || continue
+        check "the story wrote $f" "some" "$([ -s "$P_TMP/story.bash/$f" ] && echo some || echo nothing)"
+        check_eq "$f: the same bytes in both modes" "" "$(diff "$P_TMP/story.bash/$f" "$P_TMP/story.rust/$f" 2>&1 | head -5)"
+    done
+    check "the lane file holds its epic" "epic: new-look" "$(cat "$P_TMP/story.rust/two.yaml")"
+    check_eq "the view holds the epic and the priority" "new-look high" "$(jq -r '[.. | objects | select(.lane? == "two" and has("priority"))][0] | "\(.epic) \(.priority)"' "$P_TMP/story.rust/view.json")"
+    check "the lists pass wrote to Herdr" "report-metadata" "$(cat "$P_TMP/story.rust/calls.log")"
+    unset -f w story
+
     kill "$P_PID" 2>/dev/null
     wait "$P_PID" 2>/dev/null
     rm -rf "${P_TMP:?}"

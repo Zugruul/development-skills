@@ -74,7 +74,7 @@ HERDR_GRAPH_TEST_ENGINE=rust bash plugins/herdr-graph-engineering/tests/run-test
 
 - `HERDR_GRAPH_TEST_ENGINE=rust` runs the whole suite with `HERDR_GRAPH_ENGINE=rust`. The suite never builds the binary: without one, it stops at once.
 - `HERDR_GRAPH_TEST_ENGINE=bash` (the default) runs every bash body, whatever your own `HERDR_GRAPH_ENGINE` says.
-- `section-engineparity.sh` runs each ported command through its bash body and through the binary on the same input. Stdout, stderr and the exit code must be byte-equal. Without a binary, it prints `SKIP`.
+- `section-engineparity.sh` runs each ported command through its bash body and through the binary on the same input. Stdout, stderr and the exit code must be byte-equal. It also plays one story of epics, lanes, ticks and list passes in each mode, and compares the files and the calls to the stub Herdr. Only clock values are masked. Without a binary, it prints `SKIP`.
 - `section-bin.sh` tests the switch with a fake binary. `section-enginepreflight.sh` tests the preflight with stub tools.
 
 In CI, the `engine` job runs `cargo fmt --check`, `cargo clippy -D warnings`, `cargo doc`, `cargo test` and the release build on Linux. The `herdr-graph-tests-rust` jobs then run the whole suite on that binary. The `engine-macos` job runs clippy, the tests and the release build on macOS, and the engine sections on that binary with bash 3.2. No Linux job waits for it.
