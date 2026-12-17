@@ -13,6 +13,7 @@
 //   session.created                   SessionStart (startup)          resume.sh --hook session-start
 //   session.compacted                 SessionStart (compact)          resume.sh --hook session-start
 //   tool.execute.before               PreToolUse (data rules guard)   data-rules.sh guard --client opencode
+//                                     PreToolUse (shell tools)        hook.sh send
 //   (plugin load, with a profile)     SessionStart (data rules)       data-rules.sh verify --self
 //
 // The data rules guard runs in every session, also outside Herdr: it denies a call to a marked vendor
@@ -171,7 +172,8 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
         return
       case "question.replied":
       case "question.rejected":
-        await hook("ask-done", { session_id: id, tool_name: "question" })
+        // a rejected question has no answers: hook.sh takes it for no answer
+        await hook("ask-done", { session_id: id, tool_name: "question", tool_response: { answers: p.answers ?? [] } })
         return
       case "permission.asked": {
         const command = p.metadata?.command || (p.patterns ?? []).join(" ")
@@ -198,6 +200,11 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
 
   return {
     ...guard,
+    "tool.execute.before": async (input, output) => {
+      await guard["tool.execute.before"](input, output)
+      // what this agent types into another one is no message of the user's
+      if (String(output?.args?.command ?? "").includes("herdr")) await hook("send", { tool_name: input?.tool, tool_input: output.args })
+    },
     event: ({ event }) => inOrder(() => onEvent(event)),
     "chat.message": (input, output) => {
       const text = output.parts
