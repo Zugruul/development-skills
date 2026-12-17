@@ -4553,7 +4553,8 @@ trust_standing() {
     return 0
 }
 # names_repo REPO: the first line of stdin that names this repository: its path or a path in it, or its
-# folder name as a whole word (also as the end of owner/name). An absolute path that only ends in that name is another repository
+# folder name as a whole word (also as the end of owner/name). An absolute path that only ends in that
+# name is another repository.
 names_repo() {
     awk -v r="$1" -v h="$HOME" 'BEGIN { b = r; sub(/.*\//, "", b); if (b == "") exit }
         { n = split($0, w, /[ \t"`,;()\047]+/)

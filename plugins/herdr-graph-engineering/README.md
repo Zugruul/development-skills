@@ -20,7 +20,7 @@ On WSL, keep your repositories on the Linux file system (for example `~/src`), n
 
 ## Clients
 
-The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. Install the plugin for each client you use.
+The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. A lane agent can also be `agy` (the Antigravity CLI of Google): [what works there](docs/agy.md). Install the plugin for each client you use.
 
 ### Claude Code
 
@@ -44,7 +44,7 @@ Use `--global`. A lane agent works in a new worktree, and a project install does
 
 ### A lane agent that you close and resume
 
-When you close a lane agent and resume it (Ctrl+C, then `claude --resume ID`), Herdr shows it without its name. The next tick gives the name back. It finds the agent by the session id that Herdr shows. A Codex or OpenCode agent without a session id, or an agent whose lane recorded none, is found by its pane, client and folder.
+When you close a lane agent and resume it (Ctrl+C, then `claude --resume ID`), Herdr shows it without its name. The next tick gives the name back. It finds the agent by the session id that Herdr shows. A Codex, OpenCode or agy agent without a session id, or an agent whose lane recorded none, is found by its pane, client and folder.
 
 ### The standup skill's name
 
@@ -66,6 +66,7 @@ Data rules (PHI, PII, BAA): an agent node of a marked lane starts only on an all
 
 - Claude Code: a `PreToolUse` hook in `hooks/hooks.json`.
 - Codex: the same `PreToolUse` hook, after you trust the hooks (`/hooks`). Until then the guard does not run in Codex. Where Codex sends no MCP or web tool call to the hook, the guard sees only its shell calls: run protected work in Claude Code or OpenCode there.
+- agy: no guard. An agent node of a marked lane never starts on agy.
 - OpenCode: `tool.execute.before` in `opencode/herdr-graph.js`, the same script. OpenCode names an MCP tool `<server>_<tool>`, so the guard treats every tool that is not one of OpenCode's own as an MCP tool.
 
 The guard is a hook, not a wall of the operating system: a script an agent writes and runs can still reach a vendor.

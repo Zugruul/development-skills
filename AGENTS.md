@@ -44,6 +44,8 @@ A `herdr-graph-engineering` lane may carry a **ticket**: the deliverable it work
 | Skill argument | `$ARGUMENTS` | left as written: the skill says to read the user's message | the same as Codex |
 | Question to the user | `AskUserQuestion` | `request_user_input` only where offered: plain text fallback | `question` |
 
+`agy` (Antigravity CLI) is not a client of the marketplace. `herdr-graph-engineering` can run it as a lane agent: `plugins/herdr-graph-engineering/docs/agy.md`. Never start a real `agy` with an empty or other `HOME` in a check or a test: without a login it opens the browser. Tests use a fake `agy`.
+
 In a skill: say what to do without a client's tool, take `../../` paths from the real folder of a linked skill, and give OpenCode's name for another plugin's skill. `tests/section-clients.sh` in each plugin and `check-marketplaces.sh` check what can be checked cheaply.
 
 ## Rules for every plugin

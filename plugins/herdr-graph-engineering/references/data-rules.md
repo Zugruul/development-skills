@@ -66,7 +66,7 @@ declared:                    # each entry holds the hash of what the user confir
 
 Rules of the format:
 
-- A profile name is lower-case letters, digits and `-`. `kind` is `claude`, `codex` or `opencode`. `env` is a map of text values. `args` is a list of text. `verify.check` is required.
+- A profile name is lower-case letters, digits and `-`. `kind` is `claude`, `codex` or `opencode`. There is no `agy` profile: no guard of this plugin runs in agy, so `pick --kind agy` refuses each mark. `env` is a map of text values. `args` is a list of text. `verify.check` is required.
 - The verify checks are `claude-auth`, `claude-bedrock`, `claude-vertex`, `codex-login` and `opencode-provider`. A profile with another check is never allowed for a mark.
 - `opencode-provider` needs `verify.provider`: an opencode provider id (`amazon-bedrock`), or `any`: any provider opencode can use. A profile with no provider is never picked. `any` is chosen only in the setup dialog, in a terminal: the line the user types names the profile, `..., opencode-any on any provider.`, and a change of a picked profile to `any` is weakening. An agent, a chat or `--words` cannot set it: a hand edit leaves the rules unconfirmed. With a specific provider, a model in `args` (`-m provider/model`) must be of that provider; with `any`, the model may be of any provider.
 - A tag other than `phi`, `pii` or `baa`, a wrong type or an unknown `version` makes the file invalid. An invalid file counts as `missing`.
@@ -404,7 +404,7 @@ data-rules.sh declare --release M/F --vendor V --labels a,b --read TEXT [--words
 data-rules.sh weakening --new JSON
 data-rules.sh guard [--client claude|codex|opencode]
 data-rules.sh needs --session S
-data-rules.sh pick --kind claude|codex|opencode --tags T
+data-rules.sh pick --kind claude|codex|opencode|agy --tags T
 data-rules.sh verify --self
 data-rules.sh keep --source NAME (--fields a,b | --reset) [--words W]
 data-rules.sh sanitize --source NAME [--reads NAME]

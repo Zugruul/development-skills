@@ -7,6 +7,7 @@ Back to the [quick start](../README.md).
 | Page | Read it when you want to know |
 | --- | --- |
 | [Clients and requirements](clients.md) | How Claude Code, Codex and OpenCode run the plugin, what was tested, what to install |
+| [agy as a lane agent](agy.md) | What works when a lane agent runs on the Antigravity CLI, what does not, and the sign-in |
 | [Settings](settings.md) | Every skill and setting; AFK, auto-merge, auto-update |
 | [Lanes, patterns and lane types](lane-types.md) | What a lane, pattern, role and lane file are; every shipped pattern; queued, atomic and browser-check lanes |
 | [Agents](agents.md) | Agent kinds, startup dialogs, adopting an agent, what the orchestrator may do alone |
