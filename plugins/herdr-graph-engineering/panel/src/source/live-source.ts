@@ -16,7 +16,7 @@
 //   now     a clock for the durations; it reads no file and spawns nothing.
 // While nothing changes it spawns nothing: one stat per watched file per poll. Only the first reads
 // block; a poll waits for its files outside the main thread, which takes the keys, and one poll runs
-// at a time.
+// at a time. A file that could not be read keeps its last content, and the next poll reads it again.
 
 import {statSync, watch, type FSWatcher} from 'node:fs';
 import {readdir} from 'node:fs/promises';
@@ -283,6 +283,7 @@ export class LiveSource implements ViewSource {
         if (!current()) return undefined;
         const problem = !read.ok ? `session file ${read.reason} (last needs kept): ${path}` : read.cut ? `session file over 1 MiB (last needs kept): ${path}` : '';
         if (problem || !read.ok || read.cut) {
+          if (!read.ok) st.stamp = '';
           if (problem !== st.problem) { st.problem = problem; this.emit(); }
           return undefined;
         }
@@ -307,7 +308,9 @@ export class LiveSource implements ViewSource {
     const stamp = await stampAt(this.opt.ghStatusPath);
     if (stamp === this.ghStamp) return false;
     this.ghStamp = stamp;
-    return this.takeGh(stamp === 'missing' ? null : await readBounded(this.opt.ghStatusPath, STATUS_MAX));
+    const read = stamp === 'missing' ? null : await readBounded(this.opt.ghStatusPath, STATUS_MAX);
+    if (read && !read.ok) this.ghStamp = '';
+    return this.takeGh(read);
   }
 
   /** Takes status.json as read (null: there is none); true when the stale line changed. */
@@ -331,8 +334,10 @@ export class LiveSource implements ViewSource {
     if (!this.opt.uiStatePath) return false;
     const stamp = await stampAt(this.opt.uiStatePath);
     if (stamp === this.uiStamp) return false;
+    const dismissed = await pollDismissedAlerts(this.opt.uiStatePath);
+    if (!dismissed) return false;
     this.uiStamp = stamp;
-    this.dismissed = await pollDismissedAlerts(this.opt.uiStatePath);
+    this.dismissed = dismissed;
     return true;
   }
 

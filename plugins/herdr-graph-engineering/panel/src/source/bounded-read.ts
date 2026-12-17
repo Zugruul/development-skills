@@ -22,6 +22,8 @@ export type Bounded =
   | {readonly ok: false; readonly reason: string};
 
 const FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+/** The reason of a file that is not there: the one failed read that says what the file holds (nothing). */
+export const NO_FILE = 'no such file';
 const NOT_REGULAR: Bounded = {ok: false, reason: 'not a regular file'};
 
 /** A file's change stamp, as the sources compare it. */
@@ -52,7 +54,7 @@ export function cutUtf8(buf: Buffer, max: number): string {
 
 const reasonOf = (err: unknown): string => {
   const code = (err as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT') return 'no such file';
+  if (code === 'ENOENT') return NO_FILE;
   if (code === 'ELOOP') return 'not a regular file';
   return err instanceof Error ? err.message : String(err);
 };

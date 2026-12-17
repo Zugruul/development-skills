@@ -175,7 +175,7 @@ test('an opened CLOSED lane reads its own file of view.d, found by the index; wi
 
 test('an old file of view.d beside a newer summary is not used: view.json is, and a corrected file is found again', async () => {
   const changes: readonly object[] = [{state: 'merged'}, {closed: '2026-10-01T10:00:00Z'}, {idea: 'another idea'}, {epic: 'beds'}, {recent: ['from view.d', 'another last line']},
-    {prs: []}, {prs: [{...OLD.prs[0], state: 'OPEN', mergedAt: null}]}, {nodes: [{node: 'impl', status: 'failed', runs_total: 1}]}, {costs: {total: {cost: 1}}}];
+    {prs: []}, {prs: [{...OLD.prs[0], state: 'OPEN', mergedAt: null}]}, {nodes: [{node: 'impl', status: 'failed', runs_total: 1}]}, {costs: {schema: 1, total: {cost: 1}}}];
   for (const old of changes) {
     const dir = closedFolder(JSON.stringify([open('one'), record('from view.json')]));
     try {

@@ -57,12 +57,11 @@ export class ReportReader {
 
   private read(path: string): void {
     const token = ++this.token;
-    // the stamp before the read: a file that changes between them is read again on the next check
-    this.running = stampAt(path).then(async (stamp) => {
+    this.running = (this.opt.read ?? readBounded)(path, this.opt.max ?? REPORT_MAX, {timeoutMs: this.opt.timeoutMs ?? 2000}).then((r) => {
       if (token !== this.token) return;
-      const r = await (this.opt.read ?? readBounded)(path, this.opt.max ?? REPORT_MAX, {timeoutMs: this.opt.timeoutMs ?? 2000});
-      if (token !== this.token) return;
-      this.stamp = r.ok ? r.stamp : stamp;
+      // a file that could not be read has no stamp: the next check reads it again, and draws only another reason
+      this.stamp = r.ok ? r.stamp : '';
+      if (!r.ok && this.doc?.state === 'error' && this.doc.reason === r.reason) return;
       this.doc = r.ok ? {path, state: 'ok', text: r.text, cut: r.cut, size: r.size} : {path, state: 'error', reason: r.reason};
       this.emit();
     });

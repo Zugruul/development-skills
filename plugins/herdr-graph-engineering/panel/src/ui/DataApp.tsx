@@ -11,7 +11,7 @@ import {
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
-import {createMouseQueue} from '../input/mouse-queue.js';
+import {createMouseQueue, type MouseQueue} from '../input/mouse-queue.js';
 import {applyEdit} from '../model/editor.js';
 import {caretLine} from '../model/editor-cells.js';
 import type {Intent} from '../state/intent.js';
@@ -100,6 +100,8 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   // the mouse handler of the last render: it reads that render's layout (tab rows, grid, body height)
   const onMouse = useRef<(i: Intent) => void>(() => {});
+  // the mouse reports of one turn (input/mouse-queue.ts); a key first runs the scroll that came before it
+  const queue = useRef<MouseQueue | null>(null);
 
   // the mouse (as the graph panel, ui/App.tsx): SGR reports straight from stdin, one batch per chunk.
   // Herdr passes them only to a pane app that asks for them, so the pane asks while it runs.
@@ -109,14 +111,16 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     if (!mouse || isRawModeSupported !== true) return undefined;
     const tty = stdout.isTTY === true;
     if (tty) stdout.write(MOUSE_ON);
-    const queue = createMouseQueue((i) => onMouse.current(i));
+    const q = createMouseQueue((i) => onMouse.current(i));
+    queue.current = q;
     const onInput = (chunk: string): void => {
-      for (const i of mouseIntents(String(chunk), 1, 1)) queue.push(i);
+      for (const i of mouseIntents(String(chunk), 1, 1)) q.push(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
-      queue.stop();
+      q.stop();
+      queue.current = null;
       if (tty) stdout.write(MOUSE_OFF);
     };
   }, [mouse, isRawModeSupported, events, stdout]);
@@ -175,6 +179,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const typingNow = useRef(typing);
   typingNow.current = typing;
   const text = useTextKeys(() => typingNow.current, typing, (i) => {
+    queue.current?.flushWheel();
     if (i.type === 'submit') { setTyping(false); return; }
     if (i.type === 'back') { setTyping(false); setView((s) => ({...s, filter: ''})); return; }
     setView((s) => {
@@ -187,6 +192,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   useInput((input, key) => {
     if (isMouseReport(input)) return; // the mouse handler reads it; never a key, never filter text
     if (text.took.current) return;
+    queue.current?.flushWheel();
     if (key.ctrl && input === 'c') { exit(); return; }
     if (help) { if (input === '?' || key.escape) setHelp(false); return; }
     if (key.tab) { stepTab(key.shift ? -1 : 1); return; }

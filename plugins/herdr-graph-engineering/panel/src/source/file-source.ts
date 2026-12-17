@@ -4,22 +4,24 @@
 // MB, only when it is missing, or stays over SLIM_LAG older than view.json for
 // SLIM_WAIT (an engine that stopped writing it: a tick writes it some seconds
 // after view.json). A closed lane the user opens (want) gets its full record
-// from its own small file of view.d, else from view.json, read once and kept
-// while it is open and its summary is the same.
+// from its own small file of view.d when that agrees with its summary (a tick
+// can leave it old), else from view.json, read once and kept while it is open
+// and its summary is the same.
 // Two ways to learn of a change, both cheap:
 //   watch  fs.watch on the folder (the engine writes view.json with mv, so the
 //          folder sees a rename); a short debounce joins a burst of events.
 //   poll   one stat per file every pollMs, for file systems where watch is
 //          silent (WSL /mnt/*, network folders). It only reads on a change.
 // A file is read and parsed once per change; a bad or missing file keeps its
-// last good lanes, and the footer shows why until a valid file returns.
+// last good lanes, and the footer shows why until a valid file returns. A file
+// that is there and could not be read is tried again on the next check.
 // Only the first read (and that of a new folder) blocks. Each later stat and
 // read waits outside the main thread, which takes the keys: one check at a
 // time, its results shown together.
 // The folders can change while it runs (setDirs): LiveSource finds them.
 
 import {statSync, watch, type FSWatcher, type Stats} from 'node:fs';
-import {readBounded, readBoundedSync, stampOf, statOf, type Bounded} from './bounded-read.js';
+import {NO_FILE, readBounded, readBoundedSync, stampOf, statOf, type Bounded} from './bounded-read.js';
 import {basename, join} from 'node:path';
 import {laneKey} from '../model/derive.js';
 import type {Lane, Orchestrator, RepoFacts, StandupSummary, ViewSnapshot} from '../model/types.js';
@@ -74,6 +76,10 @@ interface FileState {
   full: Map<string, {sig: string; lane: Lane}>;
   /** Why the full record of an open closed lane is not shown; empty when it is, or when none is open. */
   fullProblem: string;
+  /** The last read of the view or of its repository facts failed: the next check tries again. */
+  retry: boolean;
+  /** The same for the full record of an open closed lane. */
+  retryFull: boolean;
   /** Since when view-panel.json lags behind view.json (performance.now); null while it does not. */
   lagSince: number | null;
   /** view-repos.json as last read with the view; null when it is missing or bad (an older engine). */
@@ -228,9 +234,9 @@ export class FileSource implements ViewSource {
     const dirs = [...this.files];
     const looks = await Promise.all(dirs.map(([dir]) => lookLater(dir)));
     const changed = await Promise.all(dirs.map(([dir, st], i) => readLater(this.reload(dir, st, looks[i] as Look))));
-    if (!changed.some(Boolean)) return;
-    await this.loadWanted();
-    this.emit();
+    const any = changed.some(Boolean);
+    if (!any && !dirs.some(([, st]) => st.retryFull)) return;
+    if (await this.loadWanted() || any) this.emit();
   }
 
   /** A new lane folder, read at once: nothing of it is on the screen yet. */
@@ -254,7 +260,8 @@ export class FileSource implements ViewSource {
         changed = true;
       }
       const missing = [...open.values()].filter((l) => !st.full.has(laneKey(l)));
-      const {lanes, problem} = missing.length ? await fullRecords(dir, missing) : {lanes: [], problem: ''};
+      const {lanes, problem, failed} = missing.length ? await fullRecords(dir, missing) : {lanes: [], problem: '', failed: false};
+      st.retryFull = failed;
       for (const lane of lanes) {
         st.full.set(laneKey(lane), {sig: sig(open.get(laneKey(lane)) as Lane), lane});
         changed = true;
@@ -278,21 +285,27 @@ export class FileSource implements ViewSource {
     // the standup summary: its own stamp; read only when it changed
     const ss = stampOr(look.standup);
     if (ss !== st.standupStamp) {
-      any = true;
-      st.standupStamp = ss;
       const r = look.standup ? yield {path: join(dir, STANDUP_FILE), max: STANDUP_MAX} : null;
-      st.standup = r && r.ok && !r.cut ? parseStandupSummary(r.text, rootOf(st.lanes, '')) : null;
+      if (!notRead(r)) {
+        any = true;
+        st.standupStamp = ss;
+        st.standup = r && r.ok && !r.cut ? parseStandupSummary(r.text, rootOf(st.lanes, '')) : null;
+      }
     }
     const es = stampOr(look.error);
     if (es !== st.standupErrorStamp) {
-      any = true;
-      st.standupErrorStamp = es;
       const r = look.error ? yield {path: join(dir, STANDUP_ERROR_FILE), max: 4096} : null;
-      st.standupError = r && r.ok ? (r.text.split('\n')[0] ?? '').trim() : '';
+      if (!notRead(r)) {
+        any = true;
+        st.standupErrorStamp = es;
+        st.standupError = r && r.ok ? (r.text.split('\n')[0] ?? '').trim() : '';
+      }
     }
     const {path, stamp, mtimeMs} = this.pick(dir, st, look);
-    if (stamp === st.stamp) return any;
+    if (stamp === st.stamp && !st.retry) return any;
+    const again = stamp === st.stamp;
     st.stamp = stamp;
+    st.retry = false;
     st.mtimeMs = mtimeMs;
     if (stamp === 'missing') {
       // A file that went away (a mount drops, a rename races) keeps its last
@@ -303,11 +316,16 @@ export class FileSource implements ViewSource {
     }
     // the repository facts, written just before the view: read with each new view
     const facts = yield {path: join(dir, REPOS_FILE), max: REPOS_MAX};
-    st.repos = facts.ok && !facts.cut ? parseRepos(facts.text) : null;
+    if (notRead(facts)) st.retry = true;
+    else st.repos = facts.ok && !facts.cut ? parseRepos(facts.text) : null;
     const read = yield {path, max: VIEW_MAX};
     if (!read.ok || read.cut) {
       // a FIFO, a folder or a file over the limit is never parsed: the last good lanes stay
-      st.problem = `${read.ok ? `${basename(path)} over 8 MiB` : `${basename(path)} ${read.reason}`} (last good view kept): ${path}`;
+      const problem = `${read.ok ? `${basename(path)} over 8 MiB` : `${basename(path)} ${read.reason}`} (last good view kept): ${path}`;
+      st.retry ||= !read.ok;
+      // a try that fails as the one before shows nothing new
+      if (again && problem === st.problem) return any;
+      st.problem = problem;
       return true;
     }
     try {
@@ -372,7 +390,7 @@ function mergeRepos(all: readonly (RepoFacts | null)[]): {repos?: RepoFacts} {
 }
 
 function newState(): FileState {
-  return {stamp: '', lanes: [], problem: '', newer: null, mtimeMs: 0, watcher: null, full: new Map(), fullProblem: '', lagSince: null, repos: null, standupStamp: '', standup: null, standupErrorStamp: '', standupError: ''};
+  return {stamp: '', lanes: [], problem: '', newer: null, mtimeMs: 0, watcher: null, full: new Map(), fullProblem: '', retry: false, retryFull: false, lagSince: null, repos: null, standupStamp: '', standup: null, standupErrorStamp: '', standupError: ''};
 }
 
 /** The files a check looks at, in the order of Look. */
@@ -392,6 +410,9 @@ function lookNow(dir: string): Look {
 /** A file's change stamp, or "missing". */
 const stampOr = (s: Stats | null): string => (s ? stampOf(s) : 'missing');
 
+/** Whether a file is there and could not be read (a disk too slow, an I/O error): its last content stays, and its stamp is not taken. */
+const notRead = (r: Bounded | null): boolean => r !== null && !r.ok && r.reason !== NO_FILE;
+
 /** Runs a reload with reads that block: the first read of a folder. */
 function readNow(run: Reload): boolean {
   let at = run.next();
@@ -406,14 +427,33 @@ async function readLater(run: Reload): Promise<boolean> {
   return at.value;
 }
 
-/** The full records of closed lanes: each from its own file of view.d; all of view.json only for a lane that has none. */
-async function fullRecords(dir: string, missing: readonly Lane[]): Promise<{lanes: Lane[]; problem: string}> {
+/** The fields that the engine's summary of a closed lane (src/view.sh VIEW_SLIM_JQ) copies as they are and that tell one state of the lane from another. */
+const SAME = ['section', 'base_section', 'state', 'branch', 'owner', 'question_live', 'asks', 'attention', 'closed', 'close_id', 'epic', 'created', 'priority', 'state_since', 'finished', 'manual', 'queue', 'next_step', 'waiting_merge'] as const satisfies readonly (keyof Lane)[];
+/** The fields that it cuts to 200 characters. */
+const CUT = ['idea', 'why', 'question'] as const satisfies readonly (keyof Lane)[];
+
+/** What a lane and its summary have in common, from either of them. Not the facts times (gh), nor what is the same for every lane (orchestrators, the stats window). */
+const common = (l: Lane): string => JSON.stringify([
+  SAME.map((k) => l[k] ?? null), CUT.map((k) => [...(l[k] ?? '')].slice(0, 200).join('')), l.recent.at(-1) ?? null,
+  l.questions.map((q) => [q.id, q.text]),
+  l.prs.map((p) => [p.number, p.url, p.state, p.isDraft, p.reviewDecision, p.mergedAt].map((v) => v ?? null)),
+  l.nodes.map((n) => [n.node, n.status, n.runs_total ?? null]), l.costs?.total ?? null]);
+
+/**
+ * The full records of closed lanes: each from its own file of view.d; all of view.json only for a lane that
+ * has none, or whose file does not agree with its summary. The engine can leave that file old: a tick that
+ * does not get the lock of view.d writes none, and HERDR_GRAPH_VIEW_D=0 stops the writes and keeps the files.
+ */
+async function fullRecords(dir: string, missing: readonly Lane[]): Promise<{lanes: Lane[]; problem: string; failed: boolean}> {
   const lanes: Lane[] = [];
-  const take = (text: string, want: readonly Lane[]): void => {
-    const keys = new Set(want.map(laneKey));
+  const take = (text: string, want: readonly Lane[], ok: (full: Lane, summary: Lane) => boolean = () => true): void => {
+    const summaries = new Map(want.map((l) => [laneKey(l), l]));
     try {
       const byKey = new Map(parseView(text).lanes.map((l) => [laneKey(l), l]));
-      for (const [key, l] of byKey) if (keys.has(key)) lanes.push(l);
+      for (const [key, l] of byKey) {
+        const summary = summaries.get(key);
+        if (summary && ok(l, summary)) lanes.push(l);
+      }
     } catch {
       // not JSON: the next file, else the summary stays
     }
@@ -423,17 +463,17 @@ async function fullRecords(dir: string, missing: readonly Lane[]): Promise<{lane
     const file = files.find((f) => f.lane === l.lane && f.root === l.root && f.section === l.section && (!l.lane_file || f.lane_file === l.lane_file));
     if (!file) return;
     const read = await readBounded(join(dir, LANE_DIR, file.file), LANE_MAX, {timeoutMs: READ_MS});
-    if (read.ok && !read.cut) take(`[${read.text}]`, [l]);
+    if (read.ok && !read.cut) take(`[${read.text}]`, [l], (full, summary) => common(full) === common(summary));
   }));
   const found = new Set(lanes.map(laneKey));
   const rest = missing.filter((l) => !found.has(laneKey(l)));
-  if (!rest.length) return {lanes, problem: ''};
+  if (!rest.length) return {lanes, problem: '', failed: false};
   const path = join(dir, VIEW_FILE);
   const read = await readBounded(path, VIEW_MAX, {timeoutMs: READ_MS});
-  if (!read.ok) return {lanes, problem: ''};
-  if (read.cut) return {lanes, problem: `the full record of ${rest.map((l) => l.lane).join(', ')} is too large to show (view.json over 8 MiB): its summary is shown: ${path}`};
+  if (!read.ok) return {lanes, problem: '', failed: true};
+  if (read.cut) return {lanes, problem: `the full record of ${rest.map((l) => l.lane).join(', ')} is too large to show (view.json over 8 MiB): its summary is shown: ${path}`, failed: false};
   take(read.text, rest);
-  return {lanes, problem: ''};
+  return {lanes, problem: '', failed: false};
 }
 
 /** One entry of view.d/index.json. */

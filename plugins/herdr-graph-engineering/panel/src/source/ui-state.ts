@@ -13,7 +13,7 @@
 import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {readBounded, readBoundedSync, type Bounded} from './bounded-read.js';
+import {NO_FILE, readBounded, readBoundedSync, type Bounded} from './bounded-read.js';
 import {parseLook, type Look} from '../model/look.js';
 import type {AlertRef, Screen} from '../model/types.js';
 
@@ -104,9 +104,10 @@ export function readDismissedAlerts(path: string): Readonly<Record<string, strin
   return dismissedOf(readState(path));
 }
 
-/** The same without waiting on the main thread (the poll of source/live-source.ts). */
-export async function pollDismissedAlerts(path: string): Promise<Readonly<Record<string, string>>> {
-  return dismissedOf(stateOf(await readBounded(path, STATE_MAX)));
+/** The same without waiting on the main thread (the poll of source/live-source.ts); null when the file is there and could not be read. */
+export async function pollDismissedAlerts(path: string): Promise<Readonly<Record<string, string>> | null> {
+  const r = await readBounded(path, STATE_MAX);
+  return r.ok || r.reason === NO_FILE ? dismissedOf(stateOf(r)) : null;
 }
 
 function dismissedOf(state: Record<string, unknown>): Readonly<Record<string, string>> {
