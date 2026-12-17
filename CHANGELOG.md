@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.137.0 — 2026-12-17
+
+- feat(herdr-graph-engineering): the epics screen shows the monitors, and the details of a monitor show its graphs (#997) (`6aba3485`)
+
 ### v0.136.15 — 2026-12-17
 
 - fix(herdr-graph-engineering): a step that waits for the user always shows under NEEDS YOU (#992) (`4cd492d8`)
