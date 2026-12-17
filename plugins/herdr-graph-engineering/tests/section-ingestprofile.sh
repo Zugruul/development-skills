@@ -139,5 +139,26 @@ out="$(iptick --lane ing-tk)"
 check "tick: it fetches the item on the profile" "DID ing-tk fetched 1 new" "$out"
 check "tick: the adapter ran on the enterprise profile" "HERDR_GRAPH_PROFILE=claude-enterprise" "$(cat "$IP_FIX/env-tk" 2>/dev/null)"
 
-for l in off ent mis nov cdx um tk; do ipx ingest stop --repo "$IP_REPO" --lane "ing-$l" >/dev/null 2>&1; done
+echo "-- the ClickUp connector preset of monitors-extended is a built-in clickup source"
+IP_CONN="$(yq -r '.command // ""' "$PLUGIN/../monitors-extended/ingest-presets/plugin-ingest-clickup-connector.yaml" 2>/dev/null)"
+out="$(ipx ingest new --repo "$IP_REPO" --source github --instance cg --preset plugin-ingest-clickup-connector --command "x" --gate true --lane ing-cg)"
+check "connector: another source may not take it" "BAD PRESET plugin-ingest-clickup-connector: it belongs to source clickup" "$out"
+out="$(ipx ingest new --repo "$IP_REPO" --source clickup --instance cn --scope "list 920" --preset plugin-ingest-clickup-connector --command "$IP_CONN" \
+    --gate true --lane ing-cn --set profile=claude)"
+check "connector: a clickup lane takes it" "INGEST ing-cn clickup/cn" "$out"
+# a stub claude for this case: like the plugin's hook it verifies the profile, then answers with one task
+cat >"$IP_BIN/claude" <<'EOF'
+#!/bin/sh
+[ -z "${HERDR_GRAPH_VERIFY_FILE-}" ] || printf '{"result": "VERIFIED", "profile": "%s"}\n' "${HERDR_GRAPH_PROFILE-}" >"$HERDR_GRAPH_VERIFY_FILE"
+echo '{"id":"86cn1","title":"Fix the export button","body":"The export returns 500.","priority":2,"labels":["bug"],"state":"open"}'
+EOF
+out="$(ipx ingest fetch --repo "$IP_REPO" --lane ing-cn)"
+check_absent "connector: its own command needs no declaration" "UNDECLARED" "$out"
+check "connector: it fetches through the stub client" "FETCHED ing-cn 1 new" "$out"
+check "connector: the item is sanitized as a clickup item" '"sanitized": true' "$(cat "$IP_ING"/clickup/cn/buffer/*.json 2>/dev/null)"
+ipx ingest set --repo "$IP_REPO" --lane ing-cn --key command --value "$IP_CONN # edited" >/dev/null
+out="$(ipx ingest fetch --repo "$IP_REPO" --lane ing-cn)"
+check "connector: an edited command is a command source again" "UNDECLARED SOURCE ing-cn" "$out"
+
+for l in off ent mis nov cdx um tk cn; do ipx ingest stop --repo "$IP_REPO" --lane "ing-$l" >/dev/null 2>&1; done
 rm -rf "${IP_TMP:?}"
