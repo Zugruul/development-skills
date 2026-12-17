@@ -71,16 +71,16 @@ check "and the user's own choice gets a warning" "WARNING agy cannot read the Gi
 ypref() { yy session setting preferred-agents "$1" --session graph >/dev/null 2>&1; }
 ypick() { yy kind --role "$1" --repo "$Y_REPO" --lane a "${@:2}" 2>&1; }
 ypref "agy, claude"
-check "a read role that can read the Git folder may go to agy" "KIND agy" "$(ypick reviewer)"
+check "a read role that can read the Git folder may go to agy" "KIND agy" "$(ypick investigator)"
 printf '{broken' >"$Y_APP/settings.json"
-out="$(ypick reviewer)"
+out="$(ypick investigator)"
 check "it cannot: another allowed kind is picked" "KIND claude" "$out"
 check "and it says why" "WARNING agy is not picked by itself for this read role: " "$out"
-check "the list recommends the other kind too" "CANDIDATE claude recommended" "$(ypick reviewer --list | head -1)"
-check "agy stays in the list for the user" "CANDIDATE agy" "$(ypick reviewer --list)"
+check "the list recommends the other kind too" "CANDIDATE claude recommended" "$(ypick investigator --list | head -1)"
+check "agy stays in the list for the user" "CANDIDATE agy" "$(ypick investigator --list)"
 check "a write role is not concerned" "KIND agy" "$(ypick implementer)"
 ypref "agy only"
-out="$(ypick reviewer)"
+out="$(ypick investigator)"
 check "agy is the only allowed kind: it is picked" "KIND agy" "$out"
 check "with a warning" "WARNING agy cannot read the Git folder" "$out"
 ypref clear
@@ -333,10 +333,32 @@ check "work with no mark: no profile, no refusal" "NO PROFILE agy" "$(yy data-ru
 out="$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy --data phi 2>&1)"
 check "kind.sh refuses it too" "NO ALLOWED PROFILE" "$out"
 
-echo "== agy: every role may run on it, and the real agy never ran =="
-for f in "$PLUGIN"/roles/*.md; do
-    check "role ${f##*/} lists agy" "agy" "$(sed -n 's/^kind: //p' "$f")"
-done
+echo "== agy: used only when the user names it, and never by itself for a review =="
+check_eq "no shipped role names agy" "" "$(grep -l '^kind:.*agy' "$PLUGIN"/roles/*.md)"
+ypref clear
+check "an implementer: claude" "KIND claude" "$(ypick implementer)"
+out="$(ypick implementer --list)"
+check "the list recommends claude" "CANDIDATE claude recommended" "$(head -1 <<<"$out")"
+check "agy is there for the user, not recommended" "CANDIDATE agy on-request" "$out"
+check "the user's own choice runs" "KIND agy" "$(ypick implementer --kind agy)"
+check "a review of claude's work: claude again, never agy" "KIND claude" "$(ypick reviewer --not claude)"
+check "the list says so" "CANDIDATE agy on-request" "$(ypick reviewer --not claude --list)"
+check "claude for it is not refused because of agy" "KIND claude" "$(ypick reviewer --not claude --kind claude)"
+check "a failed claude: no kind, and not agy" "NO KIND" "$(ypick reviewer --without claude)"
+check "also for an implementer" "NO KIND" "$(ypick implementer --without claude)"
+ypref "claude; review: any other"
+check "any other kind for a review does not name agy" "KIND claude" "$(ypick reviewer --not claude)"
+ypref "agy, claude"
+check "preferred-agents names agy: an implementer runs on it" "KIND agy" "$(ypick implementer)"
+check "a review does not, while claude is allowed" "KIND claude" "$(ypick reviewer)"
+check "also when claude wrote the change" "KIND claude" "$(ypick reviewer --not claude)"
+check "nor the review of a pull request" "KIND claude" "$(ypick pr-reviewer --not claude)"
+check_absent "and it is not recommended for one" "agy recommended" "$(ypick reviewer --not claude --list)"
+ypref "claude; review: agy"
+check "the user names agy alone for reviews: their own words" "KIND agy" "$(ypick reviewer --not claude)"
+ypref clear
+check "a role file of the user that names agy" "KIND agy" "$(ypick ymodel)"
+
 check_eq "no test started agy" "no" "$([ -e "$Y_TMP/agy-ran" ] && echo yes || echo no)"
 
 git -C "$Y_REPO" worktree remove --force "$Y_WT" 2>/dev/null
