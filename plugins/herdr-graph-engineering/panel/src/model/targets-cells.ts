@@ -10,7 +10,8 @@ import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
 import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
-import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
+import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} from './editor-cells.js';
+import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import type {Line} from './lines.js';
@@ -32,6 +33,8 @@ export {CHOICES_LEFT};
 /** A scrollable view's rows with its lines (a popup's LinesView), so a click and the hover find the links in them. */
 export interface LinesExtent extends Extent {
   readonly lines?: readonly Line[];
+  /** The answer popup: the most rows its text takes (answerRows). */
+  readonly draftMax?: number;
 }
 
 type Marks = ReadonlyMap<string, unknown>;
@@ -293,6 +296,8 @@ export interface PopupBox {
   readonly choiceLine: number;
   readonly choices: readonly Button[];
   readonly choiceRows: readonly (readonly PlacedButton[])[];
+  /** The answer popup: its text, right above the buttons. */
+  readonly draft: EditorView | null;
 }
 
 /** Rows a LinesView takes for `total` lines in `rows` rows (model/scroll.ts): the shown lines, and the indicator. */
@@ -318,6 +323,18 @@ export function popupChoiceRows(popup: Popup, lanes: ReadonlyMap<string, Lane> |
   return placeButtons(popupChoices(popup, lanes, real), popupTextWidth(columns));
 }
 
+/** The rows of the answer popup inside its border: for the question, and the most for the text typed (it grows, the question gives). */
+export function answerRows(p: {readonly draft: string; readonly cursor?: number}, inner: number, choiceRows: number, textWidth: number): {readonly question: number; readonly draftMax: number} {
+  const free = Math.max(1, inner - POPUP_FIXED_ROWS.answer - choiceRows);
+  const draftMax = Math.min(EDITOR_MAX_ROWS, free);
+  return {question: free - (draftView(p, draftMax, textWidth).rows.length - 1), draftMax};
+}
+
+/** The text of an answer popup as its rows on screen. */
+export function draftView(p: {readonly draft: string; readonly cursor?: number}, max: number, textWidth: number): EditorView {
+  return editorRows({text: p.draft, cursor: p.cursor ?? p.draft.length}, editorWidth(textWidth), max);
+}
+
 /** The popup's box: 2 lines down, 2 columns in (ui/Popup.tsx draws it there), a border, one column of padding. */
 export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly popup: LinesExtent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number): PopupBox | null {
   const p = state.popup;
@@ -327,18 +344,20 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   const tw = popupTextWidth(columns);
   const choices = popupChoices(p, ctx.lanes, ctx.real);
   const choiceRows = placeButtons(choices, tw);
+  const draft = p.kind === 'answer' ? draftView(p, ctx.popup.draftMax ?? EDITOR_MAX_ROWS, tw) : null;
+  const draftRows = draft?.rows.length ?? 1;
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': case 'note': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
-    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
+    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
   }
   const buttonLine = top + content;
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
-    choiceLine: choiceRows.length ? buttonLine - 1 - choiceRows.length : -1, choices, choiceRows};
+    choiceLine: choiceRows.length ? buttonLine - draftRows - choiceRows.length : -1, choices, choiceRows, draft};
 }
 
 /** The files popup's first line on screen: the window that keeps the cursor's line in view. */
@@ -404,6 +423,8 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   }
   const link = popupLinkAt(state, ctx, columns, line, col);
   if (link) return {type: 'open', url: link};
+  // a click in the text: the cursor goes there (after the › mark and its space)
+  if (box.draft && line < box.buttonLine && line >= box.buttonLine - box.draft.rows.length) return {type: 'caret', at: caretAtCell(box.draft, line - box.buttonLine + box.draft.rows.length, col - box.textLeft - 2)};
   if (line !== box.buttonLine) return null;
   let x = box.textLeft;
   for (const b of box.buttons) {
@@ -421,6 +442,8 @@ export interface StatusPart {
   readonly tone: 'red' | 'amber' | 'grey' | 'dim' | 'chip';
   readonly bold?: boolean;
   readonly intent?: Intent;
+  /** The chip does nothing now: it is grey. */
+  readonly off?: boolean;
 }
 
 /** What the status line shows besides its chips. */
@@ -431,15 +454,18 @@ export interface StatusFacts {
   readonly filterEditing: boolean;
   readonly writtenAt: string;
   readonly facts: string;
+  /** The chips that do nothing now (state/context.ts chipsOff): words of their ids. */
+  readonly off?: string;
 }
 
-const CHIPS: readonly {readonly text: string; readonly intent: Intent}[] = [
+/** The chips of the status line; id: how state/context.ts chipsOff names it. */
+const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly id?: 'filter' | 'needs' | 'blocked' | 'failed' | 'done'}[] = [
   {text: '[? keys]', intent: {type: 'help'}},
-  {text: '[/ filter]', intent: {type: 'filterStart'}},
-  {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}},
-  {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}},
-  {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}},
-  {text: '[d]', intent: {type: 'nextKind', kind: 'done', delta: 1}},
+  {text: '[/ filter]', intent: {type: 'filterStart'}, id: 'filter'},
+  {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}, id: 'needs'},
+  {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}, id: 'blocked'},
+  {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}, id: 'failed'},
+  {text: '[d]', intent: {type: 'nextKind', kind: 'done', delta: 1}, id: 'done'},
 ];
 
 /** The status line, left to right: needs, alerts, filter, the view stamp (local time, as every time the panel draws: clockText) and facts age, then the chips. */
@@ -449,7 +475,8 @@ export function statusParts(f: StatusFacts): StatusPart[] {
   if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
   if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
   parts.push({text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
-  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent}));
+  const off = new Set((f.off ?? '').split(' '));
+  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}));
   return parts;
 }
 
