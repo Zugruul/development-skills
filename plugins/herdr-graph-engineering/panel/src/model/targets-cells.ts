@@ -470,12 +470,17 @@ export interface StatusFacts {
   readonly facts: string;
   /** The chips that do nothing now (state/context.ts chipsOff): words of their ids. */
   readonly off?: string;
+  /** The label of [f focus] with its mark (state/context.ts focusChip): the epics screen has it; '' elsewhere. */
+  readonly focus?: string;
+  /** The columns of the line: when it is longer, [f focus] is [f]. */
+  readonly width?: number;
 }
 
 /** The chips of the status line; id: how state/context.ts chipsOff names it. */
-const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly id?: 'filter' | 'needs' | 'blocked' | 'failed' | 'done'}[] = [
+const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly id?: 'filter' | 'focus' | 'needs' | 'blocked' | 'failed' | 'done'}[] = [
   {text: '[? keys]', intent: {type: 'help'}},
   {text: '[/ filter]', intent: {type: 'filterStart'}, id: 'filter'},
+  {text: '[f focus]', intent: {type: 'goTo'}, id: 'focus'},
   {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}, id: 'needs'},
   {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}, id: 'blocked'},
   {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}, id: 'failed'},
@@ -490,15 +495,22 @@ export function statusParts(f: StatusFacts): StatusPart[] {
   if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
   parts.push({text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
   const off = new Set((f.off ?? '').split(' '));
-  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}));
-  return parts;
+  const chips = (focus: string): StatusPart[] => CHIPS.flatMap((c, i) => {
+    const text = c.id === 'focus' ? focus : c.text;
+    return text ? [{text: i ? ` ${text}` : text, tone: 'chip' as const, intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}] : [];
+  });
+  const focus = f.focus ?? '';
+  const full = [...parts, ...chips(focus)];
+  const fits = full.reduce((n, p) => n + p.text.length, 0) <= (f.width ?? Infinity);
+  return fits ? full : [...parts, ...chips(focus.replace('f focus', 'f'))];
 }
 
 /** The chips of the status line (the pane's last line) with their columns, cut at the width as the view cuts them. */
 export function footerChips(state: {readonly message: string; readonly filter: string; readonly filterEditing: boolean},
   ctx: {readonly alerts: readonly string[]; readonly alertsAll: readonly string[]; readonly statusLine?: number},
-  snap: ViewSnapshot, width: number): Target[] {
+  snap: ViewSnapshot, width: number, focus = ''): Target[] {
   const parts = statusParts({
+    focus, width,
     needs: needCount(snap), alertsOrMore: ctx.alertsAll.length > ctx.alerts.length || ctx.alerts.length > 0,
     filter: state.filter, filterEditing: state.filterEditing, writtenAt: snap.writtenAt, facts: factsStatus(snap.lanes, snap.now),
   });

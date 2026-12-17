@@ -162,7 +162,7 @@ const PR = {number: 7, url: 'https://example.com/pull/7', state: 'OPEN', isDraft
 const FULL = LANES.map((l) => (l.lane === 'paint-fence' ? {...l, prs: [PR], questions: [question(3, {files: FILES as never})]} : l.lane === 'sweep-yard' ? {...l, prs: [{...PR, number: 8, url: 'https://example.com/pull/8'}]} : l));
 const RICH = snapOf(GARDEN, FULL);
 
-test('a f s O on an epic, No epic, Done and a closed epic act on the item of the card; s and O on its task too', () => {
+test('a s o O on an epic, No epic, Done and a closed epic act on the item of the card, f does not; s and O on its task too', () => {
   const done = act(on('done', ON, RICH), {type: 'activate'}, RICH)[0];
   for (const state of [on(FENCE, ON, RICH), on(BEDS, ON, RICH), on('none', ON, RICH), on('done', ON, RICH), on('c:path', done, RICH), on(task('paint-fence'), ON, RICH)]) {
     const [answered, e1] = act(state, {type: 'answer'}, RICH);
@@ -170,7 +170,7 @@ test('a f s O on an epic, No epic, Done and a closed epic act on the item of the
     assert.equal(answered.popup?.kind === 'answer' ? answered.popup.key : '', `${ROOT}#paint-fence`);
     assert.equal(answered.screen, 'epics');
     const [, focus] = act(state, {type: 'goTo'}, RICH);
-    assert.equal(focus?.type === 'focusAgent' ? focus.lane.lane : '', 'paint-fence');
+    assert.equal(focus?.type === 'focusAgent' ? focus.lane.lane : '', at(state, RICH) === task('paint-fence') ? 'paint-fence' : '');
     const [, start] = act(state, {type: 'start'}, RICH);
     assert.equal(start?.type === 'startItem' ? start.item.kind : '', 'lane-question');
     const [, files] = act(state, {type: 'itemFiles'}, RICH);
@@ -201,7 +201,7 @@ test('the cursor of control and its mode are the same after a key that acts on a
 
 test('a and s with no item on the card, or with the card hidden, act on nothing', () => {
   const calm = snapOf({epics: [epic('a', 'Apples', [ref('sweep-yard', 'working')])]}, LANES.filter((l) => l.section === 'working'));
-  for (const type of ['answer', 'start', 'goTo', 'openPr', 'itemFiles'] as const) {
+  for (const type of ['answer', 'start', 'openPr', 'itemFiles'] as const) {
     const [next, effect] = act(ON, {type}, calm);
     assert.deepEqual([effect, next.popup], [null, null]);
     assert.match(next.message, /no item/);
@@ -273,12 +273,14 @@ test('s on an ingest task starts its next item, as on control: the card shows no
   assert.equal(act(on('e:a', ON, broken), {type: 'start'}, broken)[1]?.type, 'startItem');
 });
 
-test('on a task with no lane data yet the card shows no key letters: the keys stop there; on the epic row they stay', () => {
+test('on a task with no lane data yet the card shows no key letters: the keys stop there; on the epic row a and s stay', () => {
   const snap = snapOf({epics: [epic('a', 'Apples', [ref('ghost', 'working'), ref('pick', 'needs')])]}, [lane('pick', 'needs', {questions: [question(4)], nodes: LANES[0]?.nodes ?? []})]);
   const ghost = on(task('ghost'), ON, snap);
   for (const label of ['answer', 'start', 'focus']) {
     assert.ok(cardText(ghost, snap).includes(`[${label}]`), cardText(ghost, snap));
-    assert.ok(cardText(on('e:a', ON, snap), snap).includes(`[${label.charAt(0)} ${label}]`), cardText(on('e:a', ON, snap), snap));
+    // f acts on the selected row only
+    const onEpic = label === 'focus' ? '[focus]' : `[${label.charAt(0)} ${label}]`;
+    assert.ok(cardText(on('e:a', ON, snap), snap).includes(onEpic), cardText(on('e:a', ON, snap), snap));
   }
   for (const intent of [{type: 'answer'}, {type: 'start'}, {type: 'goTo'}] as const) {
     const [next, effect] = act(ghost, intent, snap);
@@ -455,7 +457,7 @@ test('each button of the card acts on its item and the screen stays; [show] open
   const [answer] = clickCard(ON, '[a answer]', RICH);
   assert.deepEqual([answer.popup?.kind, answer.screen], ['answer', 'epics']);
   assert.equal(clickCard(ON, '[s start]', RICH)[1]?.type, 'startItem');
-  assert.equal(clickCard(ON, '[f focus]', RICH)[1]?.type, 'focusAgent');
+  assert.equal(clickCard(ON, '[focus]', RICH)[1]?.type, 'focusAgent');
   assert.equal(clickCard(ON, '[dismiss]', RICH)[0].cardArmed?.act, 'dismiss');
   const files = ctxOf(ON, RICH).card.lines.flat().find((s) => s.intent?.type === 'card' && s.intent.act === 'files')?.text ?? '';
   assert.equal(clickCard(ON, files, RICH)[1]?.type, 'openFiles');

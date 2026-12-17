@@ -33,6 +33,7 @@ import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/n
 import type {ReasonLink} from '../model/reason.js';
 import {epicCursorIndex, epicsScreen, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicTask} from '../model/epics.js';
 import {markedLabel} from '../model/targets.js';
+import {buttonOff} from '../model/button-state.js';
 import {epicsLines, type SetupButton} from '../model/epics-cells.js';
 import type {Line} from '../model/lines.js';
 import type {TabData} from '../model/data-tab.js';
@@ -72,6 +73,8 @@ export interface FullContext extends Context {
   readonly statusLine: number;
   /** The status line's chips that do nothing now (chipsOff). */
   readonly chipsOff: string;
+  /** [f focus] of the status line with the mark of its last press, on the epics screen; else ''. */
+  readonly focusChip: string;
   /** Every alert (the footer folds them; the "!" popup shows all). */
   readonly alertsAll: readonly string[];
   /** The footer's alert lines. */
@@ -281,10 +284,12 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};
   }
   const statusLine = inp.paneRows - 1;
-  const off = chipsOff(state, rows, moves, epics);
-  const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
+  const focusOff = epics !== null && buttonOff({act: 'focus', lane: focus?.lane ?? null}) !== '';
+  const off = `${chipsOff(state, rows, moves, epics)}${focusOff ? ' focus' : ''}`;
+  const focusChip = epics ? markedLabel('f focus', focus ? [`focus:${focus.key}`] : [], state.pending, state.outcomes) : '';
+  const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2, focusChip);
   return withStandup({...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, epicsMonitor: item?.kind === 'monitor' ? item.row.id : null, cursorLane: !placed && item?.kind === 'monitor' ? item.lane : lane,
-    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
+    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, focusChip, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
 }
 
 /** An extent whose total is counted on the first read, and kept. */

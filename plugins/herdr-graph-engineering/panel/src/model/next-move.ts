@@ -302,11 +302,11 @@ export type CardKey = 'a' | 's' | 'f' | 'o' | 'x' | 'O';
 /**
  * Whether a key on the epics screen does the act of the card's button (state/epics.ts): on a selected task
  * (`row`: its lane row) as on control, and s and O on the item that the card shows for it (not s on an ingest lane: there it starts the next item); on another row
- * a f o O s act on the card, x does not.
+ * a o O s act on the card, f and x do not.
  */
 export function keyActsOnEpics(key: CardKey, row: Row | undefined, m: Move, prUrl?: string): boolean {
   if (row) return rowLaneKey(row) === moveLaneKey(m) && (key === 's' ? m.lane?.section !== 'ingestion' : key === 'O' || keyActsOnMove(key, row, m, prUrl));
-  return key === 'a' ? m.ref.kind === 'request' : key === 'o' ? prUrl === movePrUrl(m.lane) : key !== 'x';
+  return key === 'a' ? m.ref.kind === 'request' : key === 'o' ? prUrl === movePrUrl(m.lane) : key !== 'x' && key !== 'f';
 }
 
 /**
