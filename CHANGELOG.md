@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.135.0 — 2026-12-16
+
+- fix(herdr-graph-engineering): real GitHub limits only, CI from the facts cache, and a log of limit answers (#977) (`d74ebeb8`)
+
 ### v0.134.0 — 2026-12-16
 
 - feat(herdr-graph-engineering): Herdr's own lists show repository, epic and task (#976) (`a0748d85`)
