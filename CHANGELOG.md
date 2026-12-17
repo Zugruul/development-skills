@@ -1571,6 +1571,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.4.2 — 2026-12-16
+
+- fix(ui-design): the gate tells a browser that does not exit from a slow page (#981) (`58d6e3db`)
+
 ### v0.4.1 — 2026-12-14
 
 - fix(herdr-graph-engineering): waiting ui-design hub decisions show under NEEDS YOU with [open] (#955) (`1d59fe2c`)
