@@ -11,7 +11,7 @@ UO="$PLUGIN/scripts/ui-options.sh"
 _sctmp="$(mktemp -d)"
 r="$_sctmp/repo"; git_repo "$r"; mkdir -p "$r/sub/dir"
 tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
-check "template: declares a numeric version" "3" "$tplv"
+check "template: declares a numeric version (4: axe runs one at a time)" "4" "$tplv"
 uo() { (cd "$1" && shift && env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID bash "$UO" "$@" 2>&1); }
 meta() { awk 'BEGIN { RS = "\001" } { if (match($0, /id="design-meta">[^<]*</)) print substr($0, RSTART + 17, RLENGTH - 18) }' "$1"; }
 
