@@ -181,7 +181,7 @@ check "the hint and a rate limit: the kind and the message stay" "(ratelimit: AP
 rm -f "$K_GH/gh-ratelimit"; klift
 echo "error connecting to api.github.com" >"$K_GH/gh-fail"
 kold a b
-check "the hint and a network error: the error is gh's" "(error: error connecting to api.github.com)" "$(kx ghfacts fetch 2>&1)"
+check "the hint and a network error: the error is gh's" "(network: error connecting to api.github.com)" "$(kx ghfacts fetch 2>&1)"
 rm -f "$K_GH/gh-fail" "$K_GH/gh-hint-err"; klift
 kx ghfacts fetch >/dev/null 2>&1
 
