@@ -20,6 +20,7 @@ dastate() { # status seq [agent kind]
         a: {name: "agent-d", pane_id: "w1:p2", agent: $k, agent_status: $s, state_change_seq: $q},
         o: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "idle", state_change_seq: 1}}}' >"$DA_TMP/state.json"
 }
+daevents() { jq -s --arg n "$1" '[.[].open[]? | select(.lane == "d" and .node == $n and (.reason | IN("question", "ask-user")))] | length' "$XDG_STATE_HOME"/herdr-graph/sessions/*.events.json; }
 daview() { jq -r ".[] | select(.lane == \"d\") | $1" "$DA_DIR/view.json"; }
 dastop() { dahook w1:p2 stop "$(jq -cn --arg m "$1" '{last_assistant_message: $m, background_tasks: []}')"; }
 dastate idle 1
@@ -41,8 +42,8 @@ check "by the user" "user" "$(daq "$q" .answered_by)"
 check "the item is stale" "STALE" "$(da lane item --repo "$DA_REPO" --lane d --id "$q")"
 check "the node runs again" "running" "$(yq -r .nodes.impl.status "$DA_DIR/d.yaml")"
 check_absent "the view shows it no more" "Which port?" "$(daview '.question')"
-da notify reconcile --session "$(basename "$(ls "$DA_TMP"/state/herdr-graph/sessions/*.yaml | head -1)" .yaml)" >/dev/null 2>&1
-check_absent "and no event asks it again" "d/impl question" "$(da notify list --session default 2>/dev/null)"
+da notify reconcile >/dev/null 2>&1
+check_eq "and no open event asks it again" "0" "$(daevents impl)"
 
 echo "== direct answer: the other open questions of the lane stay =="
 check "another node's question" "null" "$(daq "$other" .answer)"
@@ -92,8 +93,12 @@ jq -cn --arg r "$DA_RUN" '{node: "impl", run: $r, result: "question", ref: "Whic
 dastop "Which color?"
 da drift --repo "$DA_REPO" >/dev/null 2>&1
 check "the live ask shows" "Which color?" "$(daview '.asks[].text')"
+da notify reconcile >/dev/null 2>&1
+check_eq "and is an open event" "1" "$(daevents impl)"
 daprompt "blue"
 check "answered: it is gone from the view at once" "[]" "$(daview '.asks | tojson')"
+da notify reconcile >/dev/null 2>&1
+check_eq "and no open event asks it again" "0" "$(daevents impl)"
 check "the lane file keeps the answer" "answered in the agent's tab: blue" "$(yq -r '.history[]' "$DA_DIR/d.yaml")"
 dastate idle 7
 dastop "Painted it."
@@ -122,4 +127,4 @@ check "working on a text of the orchestrator: open" "null" "$(daq "$q" .answer)"
 stop_loops
 rm -rf "${DA_TMP:?}"
 export XDG_STATE_HOME="$DA_STATE_OLD"
-unset -f da dahook daprompt daq daask dastate daview dastop
+unset -f da dahook daprompt daq daask dastate daview daevents dastop
