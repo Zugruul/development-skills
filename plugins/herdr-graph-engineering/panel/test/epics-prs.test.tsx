@@ -262,6 +262,41 @@ test('the pointer is a hand on the marker, the number and the tabs of the detail
   for (const p of [place(open, '▾ ! paint-fence', '▾'), place(open, '#712'), {line: (ctx.layout.detail?.top ?? 0) + 1, col: (ctx.layout.detail?.left ?? 0) + 14}]) assert.equal(interactiveAt(open, p.line, p.col, ctx), true);
 });
 
+// ---- the empty line between two epics ----
+
+test('each line under the mouse is the line on screen, scrolled and with the details open; an empty line takes no click', () => {
+  for (const [columns, rows] of [[110, 24], [48, 30]] as const) {
+    const top = ctxOf(UNFOLDED, RICH, columns, rows).epics;
+    assert.ok(top && top.total > top.rows, 'the list scrolls');
+    const scrolled = [0, 1, 5, top.total - top.rows].map((epicsScroll): PanelState => ({...on(YARD, UNFOLDED), epicsScroll}));
+    const open = [FENCE, YARD, `t:${ROOT}#dig-pond`].map((id) => act(on(id, UNFOLDED), {type: 'activate'}, RICH, columns, rows)[0]);
+    let gaps = 0;
+    for (const state of [...scrolled, ...open]) {
+      const ctx = ctxOf(state, RICH, columns, rows);
+      const e = ctx.epics;
+      assert.ok(e);
+      // a list that scrolls keeps its last line for its position
+      for (let r = 0; r < e.rows - 1; r += 1) {
+        const drawn = lineText(ctx.epicsDrawn?.[e.top + r] ?? []);
+        const i = e.itemLines.findIndex((l, n) => l <= e.top + r && e.top + r <= (e.itemLast[n] ?? -1));
+        const [next, effect] = act(state, {type: 'click', line: ctx.layout.listTop + r, col: 12}, RICH, columns, rows);
+        if (drawn.trim() === '') {
+          gaps += 1;
+          assert.equal(i, -1);
+          assert.deepEqual([next, effect], [state, null], 'nothing changes');
+        } else if (i >= 0 && e.items[i]?.id !== at(state) && e.items[i]?.kind !== 'pr') assert.equal(at(next), e.items[i]?.id, drawn);
+      }
+    }
+    assert.ok(gaps > 0);
+  }
+});
+
+test('↑ ↓ go from the last row of an epic to the next epic, over the empty line', () => {
+  const [down] = act(on(`t:${ROOT}#fill-beds`), {type: 'move', delta: 1});
+  assert.equal(at(down), 'e:fence');
+  assert.equal(at(act(down, {type: 'move', delta: -1})[0]), `t:${ROOT}#fill-beds`);
+});
+
 // ---- the golden files: the App at 48 and 110 columns ----
 
 const GOLDEN_DIR = fileURLToPath(new URL('../test/goldens/epics/', import.meta.url));

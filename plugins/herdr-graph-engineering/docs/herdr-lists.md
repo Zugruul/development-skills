@@ -29,9 +29,9 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
  ○ shop · orchestrator
  ● pay-button · impl
  ● banner-models-3d · impl
+ ○ search-index-impl · impl
  ● cart-total · review
  ○ shop · browser-trial
- ○ search-index-impl · impl
 ```
 
 | Sign | Meaning |
@@ -49,10 +49,11 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
 - The agents list shows every agent, also a quiet one and one that you closed and resumed. A pane with no agent is not in it. The order:
   1. The orchestrator, whatever it does. Several orchestrators are in the order of their session names.
   2. The agents that need you: those of a task with `!` in the spaces list (only when you use that list too), then those that wait for an answer.
-  3. The agents that are done and that you did not look at yet.
+  3. The agents of open tasks that stopped, also when you did not look at them yet.
   4. The agents that work.
-  5. The quiet agents, then those whose status Herdr does not know.
-- Agents with the same status are in the order of their spaces, so a new event does not move them.
+  5. The quiet agents of no open task, also when you did not look at them yet. Then those whose status Herdr does not know.
+- In one group the agents are in the order of their spaces.
+- A look at an agent (a click, a key, the focus) never moves its row. Herdr's sign and colour still show which one is new. A row moves only when the agent starts, stops or asks, or when its task or its tab ends.
 - A repository with no epics shows its tasks without headings. A space that is not a task shows its own name.
 
 ## Turn it on
