@@ -365,7 +365,8 @@
 #                                                 title. Prints ARCHIVED N entries, M days or ARCHIVE NOTHING;
 #                                                 a second run changes nothing
 # After every write, lane.sh runs `engine.sh tick --lane L --no-gh` (not while HERDR_GRAPH_IN_TICK=1:
-# the engine's own writes, which its running tick already reads).
+# the engine's own writes, which its running tick already reads). While the engine's loop lives, that tick
+# runs detached: the command ends after its write, and the view follows.
 # Exit codes: 0 ok, 1 error, 2 usage, 6 invalid pattern or lane, 7 retry limit reached.
 # jq programs are single-quoted on purpose: $names in them are jq variables.
 # shellcheck disable=SC2016
@@ -563,6 +564,12 @@ lane_data_tags() { yq -r '(.data.tags // []) | join(",")' "$file" 2>/dev/null; }
 # The engine reconciles the lane after a write (engine.sh tick), unless this write is its own.
 request_tick() {
     [ -n "$lane" ] && [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || return 0
+    # a tick reads every lane of the repository: with the timer's loop alive it runs detached, so the
+    # write ends at once (a held tick lock gave the same: the caller never waited for that tick)
+    if loop_pid_live; then
+        (nohup bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh </dev/null >/dev/null 2>&1 &)
+        return 0
+    fi
     bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh >/dev/null 2>&1 || true
 }
 # runs at the exit of a write command, whatever its exit code (src/common.sh calls it too)
