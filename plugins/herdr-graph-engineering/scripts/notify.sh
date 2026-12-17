@@ -90,6 +90,9 @@
 # Times (seconds): HERDR_GRAPH_STOP_HOLD 30, HERDR_GRAPH_REARM 60, HERDR_GRAPH_REMIND_1 300,
 # HERDR_GRAPH_REMIND_2 900, HERDR_GRAPH_SWEEP 300, HERDR_GRAPH_PUSH_GAP 60, HERDR_GRAPH_SIGNAL_GAP 5 (the
 # least time between two passes of the Herdr event chain: notify.sh signal and the orchestrator's look).
+# After a slower pass the gap is as long as that pass, at most 10 s (SIGNAL_GAP_MAX, src/coalesce.sh):
+# an event then still reaches the orchestrator within 60 s while a pass takes up to 10 s.
+# The passes (reconcile, signal, tick, sweep) run at low priority (low_priority, src/lockid.sh).
 # Exit codes: 0 ok, 1 nothing, 2 usage.
 # shellcheck disable=SC2016
 set -uo pipefail
@@ -142,6 +145,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 require_tools jq yq git
+case "$cmd" in reconcile | signal | tick | sweep) low_priority ;; esac
 
 case "$cmd" in
 reconcile)
@@ -155,9 +159,9 @@ signal)
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once
     signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; reload_push "$s"; done; }
-    # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5), not back
-    # to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
-    coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" notify-signal signal_pass ;;
+    # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5) or more,
+    # not back to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
+    coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" notify-signal signal_pass ;;
 tick)
     export HERDR_GRAPH_EVENT=1
     # the panel calls this on every refresh: a screen read is reused for 10 s, never repeated sooner

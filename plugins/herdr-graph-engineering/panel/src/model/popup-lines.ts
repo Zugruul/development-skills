@@ -6,6 +6,15 @@ import {fitSegs, seg, type Line} from './lines.js';
 import type {Lane} from './types.js';
 import {findRequest, type RequestRef} from './requests.js';
 
+/** The text box of [set up epics]: what to type, with an example. */
+export function setupLines(width: number): Line[] {
+  return [
+    ...fitSegs([seg('Say in your own words what you want to reach.')], width),
+    ...fitSegs([seg('Example: Sell more. First a faster checkout, then a new search.', 'grey')], width),
+    ...fitSegs([seg('Empty: the orchestrator proposes from the open lanes.', 'grey')], width),
+  ];
+}
+
 /** The request being answered, in full (every line), with its identity on top. */
 export function answerLines(lane: Lane, ref: RequestRef, width: number): Line[] {
   const r = findRequest(lane, ref);

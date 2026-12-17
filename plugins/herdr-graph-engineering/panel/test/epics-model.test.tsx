@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {epicCursorIndex, epicsScreen, epicsTab, isFolded, nextStep, parseEpics, setFold, type EpicEntry, type EpicsRead, type EpicsView} from '../src/model/epics.js';
+import {epicCursorIndex, epicsScreen, isFolded, nextStep, noEpics, parseEpics, setFold, type EpicEntry, type EpicsRead, type EpicsView} from '../src/model/epics.js';
 import {epicsLines} from '../src/model/epics-cells.js';
 import {lineText} from '../src/model/lines.js';
 import type {Lane} from '../src/model/types.js';
@@ -20,6 +20,7 @@ const name = (e: EpicEntry): string => {
     case 'note': return `"${e.text}`;
     case 'epic': return `${e.folded ? '>' : 'v'} ${e.epic.name}`;
     case 'task': return `- ${e.name}`;
+    case 'pr': return `  ${e.label}`;
     case 'none': return `${e.folded ? '>' : 'v'} No epic`;
     case 'done': return `${e.folded ? '>' : 'v'} Done ${e.count}`;
     case 'closed': return `x ${e.epic.name}`;
@@ -193,16 +194,15 @@ test('a failed read with old data: the reason once on top, the old list under it
   assert.ok(lines.some((l) => l.includes('Raised beds')));
 });
 
-test('the tab: only with an epic, an initiative, a warning or a read error', () => {
-  assert.equal(epicsTab(undefined), false);
-  assert.equal(epicsTab(undefined, true), false, 'an older engine: also when epics is the saved screen');
-  assert.equal(epicsTab(read({none: [ref('x', 'working')]})), false);
-  assert.equal(epicsTab({data: null, error: ''}), false);
-  assert.equal(epicsTab({data: null, error: ''}, true), true, 'not read yet, and epics is the saved screen');
-  assert.equal(epicsTab({data: null, error: 'exit 1'}), true);
-  assert.equal(epicsTab(read({warning: 'gone'})), true);
-  assert.equal(epicsTab(read({initiatives: [initiative('a', 'A')]})), true);
-  assert.equal(epicsTab(read(GARDEN)), true);
+test('no epics: only with no epic and no initiative at all; a closed or a parked one counts, a lost list is not known', () => {
+  assert.equal(noEpics(undefined), true, 'no file of the epics yet');
+  assert.equal(noEpics(read({none: [ref('x', 'working')]})), true);
+  assert.equal(noEpics({data: null, error: ''}), false, 'not read yet');
+  assert.equal(noEpics({data: null, error: 'exit 1'}), false);
+  assert.equal(noEpics(read({warning: 'gone'})), false);
+  assert.equal(noEpics(read({initiatives: [initiative('a', 'A')]})), false);
+  for (const state of ['closed', 'parked']) assert.equal(noEpics(read({epics: [epic('a', 'A', [], {state})]})), false, state);
+  assert.equal(noEpics(read(GARDEN)), false);
 });
 
 test('the cursor: its item, else the epic of its task, else the nearest row; the first row at the start', () => {
@@ -214,6 +214,32 @@ test('the cursor: its item, else the epic of its task, else the nearest row; the
   assert.equal(epicCursorIndex(items.filter((i) => i.id !== c.id), c), items.findIndex((i) => i.id === 'e:fence'));
   assert.equal(epicCursorIndex(items.slice(0, 2), c), 1);
   assert.equal(epicCursorIndex([], c), -1);
+});
+
+test('one empty line between two epics, open or folded; none after a heading, none at the end, never two', () => {
+  const s: Show = {
+    initiatives: [initiative('green', 'A green garden')],
+    epics: [epic('a', 'Apples', [ref('pick', 'working')], {initiative: 'green'}), epic('b', 'Berries', closedRefs(1, 'wash'), {initiative: 'green'}), epic('c', 'Cherries', closedRefs(1, 'dry'), {initiative: 'green'}), epic('d', 'Dates', [ref('sort', 'queued')])],
+  };
+  for (const [what, show] of [['epics', s], ['garden', GARDEN]] as const) {
+    for (const folds of [NONE, setFold(setFold(NONE, 'e:a', true, false), 'e:b', false, true)]) {
+      for (const width of [46, 108]) {
+        const v = view(show, {folds});
+        const out = epicsLines(v, width, -1, NOW);
+        const lines = out.lines.map((l) => lineText(l).trim());
+        const note = `${what} at ${width}:\n${lines.join('\n')}`;
+        assert.notEqual(lines.at(-1), '', note);
+        lines.forEach((l, i) => { if (l === '') { assert.notEqual(lines[i - 1], '', note); assert.deepEqual(out.lines[i], [], 'an empty line has no row'); } });
+        v.items.forEach((item, i) => {
+          if (item.kind !== 'epic') return;
+          const above = lines[(out.itemLines[i] ?? 0) - 1] ?? '';
+          const first = v.groups.some((g) => g[0]?.kind === 'head' && g[1] === item);
+          if (first) assert.notEqual(above, '', note);
+          else assert.equal(above, '', note);
+        });
+      }
+    }
+  }
 });
 
 // ---- the golden files: what the screen draws at 48 and 110 columns (the pane has 2 columns of padding) ----

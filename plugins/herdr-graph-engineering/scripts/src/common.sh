@@ -52,12 +52,57 @@ EVENT_MESSAGE_RE="^${EVENT_PREFIX}(${EVENT_ITEM_RE})(, (${EVENT_ITEM_RE}))*\$"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# open_in_browser TARGET: open a file or URL in the user's browser. HERDR_GRAPH_OPEN_CMD, when set, is
-# the opener (run in the foreground, the target its one argument). Under the tests (HERDR_GRAPH_TEST_RUN)
-# the system opener is never reached: the call is refused, logged for run-tests.sh, and returns 3.
-# Else the first of wslview, xdg-open, open, detached. 0 started, 1 no opener.
+# open_guard TARGET: the one guard before anything opens on the user's screen (open_in_browser,
+# open-files.sh, step.sh open, popup.sh); the panel has its own (panel/src/source/open-guard.ts).
+# 0: it may open. 1: it may not, and OPEN_WHY says why. One call is one action of the user.
+# 1. It runs for the user: the state folder is no temporary one (a trial works on a copy there), and
+#    the Herdr server answers: for this script's own pane, or at all when it has none (a popup, the
+#    engine loop, whose first pane may be closed).
+# 2. The limit, over all scripts: the same target not twice in 2 s, at most 3 in 10 s. Each call adds
+#    its line to opens.log, then replays the lines up to its own, so it needs no lock. Whole seconds:
+#    "2 s" is a difference of 3 or more, so it is never less than 2 s.
+# Under the tests it checks nothing, because each opener there is a stub or is refused;
+# HERDR_GRAPH_OPEN_GUARD=1 turns it on.
+OPEN_WHY=""
+open_guard() {
+    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph" log t me key said
+    OPEN_WHY=""
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ "${HERDR_GRAPH_OPEN_GUARD:-}" != 1 ]; then return 0; fi
+    OPEN_WHY="this script does not run in Herdr"
+    ! in_temp "$dir" || return 1
+    if [ -n "${HERDR_PANE_ID:-}" ] && [ -z "${HERDR_GRAPH_IN_TICK:-}" ]; then hx pane get "$HERDR_PANE_ID" >/dev/null 2>&1 || return 1
+    else hx pane list >/dev/null 2>&1 || return 1; fi
+    log="$dir/opens.log" t="${HERDR_GRAPH_CLOCK:-$(date +%s)}" me="$$-$RANDOM$RANDOM"
+    key="$(printf '%s' "$1" | cksum | tr ' ' '-')"
+    OPEN_WHY="the open limit could not be checked ($log)"
+    mkdir -p "$dir" 2>/dev/null && printf '%s %s %s\n' "$t" "$me" "$key" 2>/dev/null >>"$log" || return 1
+    said="$(awk -v me="$me" '
+        function near(a, b, s) { return a - b <= s && b - a <= s }
+        { why = "ok"; n = 0
+          for (i in at) if (near($1, at[i], 10)) n++
+          if (($3 in last) && near($1, last[$3], 2)) why = "same"; else if (n >= 3) why = "many"
+          if (why == "ok") { at[NR] = $1; last[$3] = $1 }
+          if ($2 == me) { print why; exit } }' "$log" 2>/dev/null)"
+    [ "$(wc -l <"$log")" -le 500 ] || { tail -n 50 "$log" >"$log.$$" && mv -f "$log.$$" "$log"; } 2>/dev/null
+    case "$said" in
+        ok) OPEN_WHY=""; return 0 ;;
+        same) OPEN_WHY="it was opened less than 2 s ago" ;;
+        many) OPEN_WHY="3 were opened in the last 10 s; wait and try again" ;;
+    esac
+    return 1
+}
+
+# open_in_browser TARGET [PROGRAM]: open a file or URL in the user's browser, after open_guard.
+# PROGRAM, when it is on PATH, is the opener; else HERDR_GRAPH_OPEN_CMD, when set (run in the
+# foreground, the target its one argument). Under the tests (HERDR_GRAPH_TEST_RUN) the system opener
+# is never reached: the call is refused, logged for run-tests.sh, and returns 3.
+# Else the first of wslview, xdg-open, open, detached. 0 started, 1 no opener, 4 refused by the guard;
+# OPEN_WHY says why nothing opened.
 open_in_browser() {
     local o
+    open_guard "$1" || return 4
+    if [ -n "${2:-}" ] && command -v "$2" >/dev/null 2>&1; then ("$2" "$1" </dev/null >/dev/null 2>&1 &); return 0; fi
+    OPEN_WHY="no browser opener"
     if [ -n "${HERDR_GRAPH_OPEN_CMD:-}" ]; then $HERDR_GRAPH_OPEN_CMD "$1" </dev/null >/dev/null 2>&1; return 0; fi
     if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
         printf 'REAL OPENER refused under the tests: %s\n' "$1" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}" 2>/dev/null
@@ -114,6 +159,15 @@ plugin_version() {
 # version_gt A B: A is a newer dotted version than B (each part compared as a number; a missing part
 # counts as 0). No version sort flag: the sort of an old macOS lacks it.
 version_gt() {
+    local a="$1." b="$2." p q
+    # plain numbers with builtins: a search through the copies compares every one
+    case "$1$2" in *[!0-9.]*) ;; *)
+        while [ -n "$a$b" ]; do
+            p="${a%%.*}" q="${b%%.*}" a="${a#*.}" b="${b#*.}"
+            [ "$((10#${p:-0}))" -eq "$((10#${q:-0}))" ] || { [ "$((10#${p:-0}))" -gt "$((10#${q:-0}))" ]; return; }
+        done
+        return 1 ;;
+    esac
     awk -v a="$1" -v b="$2" 'BEGIN {
         na = split(a, x, "."); nb = split(b, y, "."); n = (na > nb) ? na : nb
         for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 }
@@ -555,6 +609,22 @@ in_temp() { # path
     return 1
 }
 
+# trial_repos: the repositories on stdin (one per line) that this process may act on. A test run or a trial
+# (HERDR_GRAPH_TEST_RUN, HERDR_STUB_DIR: a stub Herdr, or none) sees none of the user's agents, tabs and
+# workspaces, so a tick of it on a real repository takes each of them as gone and closes lanes: it
+# keeps only a repository in the temp folder or in the trial's folder, and names each other one. The
+# current folder is a source of lane_repos, so a trial started in a checkout reached that repository
+trial_repos() {
+    local r
+    [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ] || { cat; return 0; }
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        case "$r/" in "${HERDR_GRAPH_TEST_RUN:-/dev/null}"/* | "${HERDR_STUB_DIR:-/dev/null}"/*) printf '%s\n' "$r"; continue ;; esac
+        if in_temp "$r"; then printf '%s\n' "$r"
+        else printf 'TRIAL: not touched, a test run acts only on a repository in the temp folder: %s\n' "$r" >&2; fi
+    done
+}
+
 # Add a repository to the registry, once. A registry that cannot be written never fails the
 # caller: the lane is already recorded. A test fixture never reaches the user's registry: a
 # repository in the temp folder goes only into a registry in the temp folder, and a test run
@@ -589,6 +659,7 @@ register_repo() { # repo dir
 #   3. the registry: a repository stays known after its workspaces close (a temp-folder line
 #      in a registry outside the temp folder is a leaked test fixture, and is skipped);
 #   4. the current folder.
+# In a test run or a trial only the ones trial_repos keeps.
 # A path that is gone or is no repository is skipped; the registry keeps it, since a drive may
 # only be away for a while.
 # Each folder's answer from git (its repository, or none) is kept across processes in the map
@@ -632,7 +703,7 @@ lane_repos() {
         [ "$common" != - ] || continue
         case "$seen" in *"|$common|"*) continue ;; esac
         seen="$seen|$common|"
-        printf '%s\n' "$root"
+        trial_repos <<<"$root"
     done < <(printf '%s\n' "$dirs" | awk 'NF && !seen[$0]++')
     # the map holds the folders read now; it keeps its start, so each answer is asked again in time.
     # A test run (HERDR_GRAPH_TEST_RUN) writes no map outside the temp folder
@@ -705,6 +776,29 @@ view_read() {
     done | jq -cs 'map(arrays) | add // []' 2>/dev/null
 }
 
+# view_read_open: view_read without the closed lanes, for the event pass (status.sh --open): it reads the
+# small index of the per-lane view files (view.d/index.json, src/view.sh view_d_write) and then only the
+# files of the open lanes, so its cost does not grow with the closed ones. A lane that closed since the
+# index was written is left out by its own entry. A folder without the index, or with the per-lane files
+# turned off (HERDR_GRAPH_VIEW_D=0), gives its view.json, filtered.
+view_read_open() {
+    local r d f seen="" names open_files
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        d="$(lane_dir "$r" 2>/dev/null)" || continue
+        case "$seen" in *"|$d|"*) continue ;; esac
+        seen="$seen|$d|"
+        if [ "${HERDR_GRAPH_VIEW_D:-1}" != 0 ] && [ -s "$d/view.d/index.json" ] &&
+            names="$(jq -r '.lanes | arrays | (.[] | select(.section != "closed") | .file), "."' "$d/view.d/index.json" 2>/dev/null)" && [ -n "$names" ]; then
+            open_files=()
+            while IFS= read -r f; do [ "$f" = . ] || open_files+=("$d/view.d/$f"); done <<<"$names"
+            [ ${#open_files[@]} -eq 0 ] || cat ${open_files[@]+"${open_files[@]}"} 2>/dev/null || true
+        else
+            cat "$d/view.json" 2>/dev/null || true
+        fi
+    done | jq -cs 'map(if type == "array" then .[] else . end | objects | select(.section != "closed"))' 2>/dev/null
+}
+
 # A lane's open, done or closed, from the engine's stored state (src/state.sh). A file not yet
 # migrated has no state: it reads as open.
 # shellcheck disable=SC2016,SC2034
@@ -753,37 +847,69 @@ lane_status() { # lane file -> open, done or closed
     esac
 }
 
-# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
-# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
+# copies_beside SCRIPTS-DIR: COPIES_BESIDE is the scripts folders of the copies beside that one, from
+# file names only (no file is read): a client's plugin cache keeps one folder per version, and herdr
+# checks out each GitHub update into a new <base>/<n>-0 folder and can keep the old ones, so a copy in
+# <root>/<base>/<copy>/<rest> also has the same <rest> in every other copy of <base> (old-copy-ticks).
+# A folder in COPIES_DONE is not listed again: a caller with many copies clears it one time, before the first.
+copies_beside() {
+    local c="$1" d s root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" rel rest
+    COPIES_BESIDE=()
+    case "$COPIES_DONE" in *$'\n'"${c%/*/*}"$'\n'*) ;; *)
+        # a copy with no readable name lists its folder for itself only
+        [ ! -f "$c/../.claude-plugin/plugin.json" ] || COPIES_DONE="$COPIES_DONE${c%/*/*}"$'\n'
+        for d in "$c"/../../*/; do
+            d="${d%/}"
+            [ -f "$d/scripts/engine.sh" ] || continue
+            s="${c%/*/*}/${d##*/}/scripts"
+            # reached through a link: the real folder
+            [ "$s" -ef "$d/scripts" ] || s="$(cd "$d/scripts" && pwd)"
+            [ "$s" = "$c" ] || COPIES_BESIDE+=("$s")
+        done ;;
+    esac
+    case "$c" in "$root"/*/*/*) ;; *) return 0 ;; esac
+    rel="${c#"$root"/}" rest="${rel#*/*/}"
+    case "$COPIES_DONE" in *$'\n'"${rel%%/*}:$rest"$'\n'*) return 0 ;; esac
+    COPIES_DONE="$COPIES_DONE${rel%%/*}:$rest"$'\n'
+    for d in "$root/${rel%%/*}"/*/"$rest"; do
+        [ "$d" = "$c" ] || [ ! -f "$d/engine.sh" ] || COPIES_BESIDE+=("$d")
+    done
+}
+
+# copies_read SCRIPTS-DIR...: a line SCRIPTS-DIR, NAME, VERSION for each copy, in that order, with the
+# separator \037 (no white space: read would join two of them around an empty field).
+# One jq for them all, and each plugin.json is read one time; only when jq stops at a file it cannot
+# parse is each one read by itself
+copies_read() {
+    local s copy_files=() out
+    for s in "$@"; do [ ! -f "$s/../.claude-plugin/plugin.json" ] || copy_files+=("$s/../.claude-plugin/plugin.json"); done
+    [ ${#copy_files[@]} -gt 0 ] || return 0
+    set -- '"\(input_filename | rtrimstr("/../.claude-plugin/plugin.json"))\u001f\(.name // "")\u001f\(.version // "")"'
+    out="$(jq -r "$1" ${copy_files[@]+"${copy_files[@]}"} 2>/dev/null)" || out="$(for s in ${copy_files[@]+"${copy_files[@]}"}; do jq -r "$1" "$s" 2>/dev/null; done)"
+    [ -z "$out" ] || printf '%s\n' "$out"
+}
+
+# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one
+# (copies_beside), else this one (a checkout updated in place)
 newest_scripts() {
-    local name best="$HERE" bestv v d
-    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
-    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
-    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
-    for d in "$HERE"/../../*/; do
-        d="${d%/}"
-        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
-        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
-        [ -n "$v" ] || continue
-        if copy_newer "$d/scripts" "$v" "$best" "$bestv"; then
-            best="$(cd "$d/scripts" && pwd)" bestv="$v"
-        fi
-    done
-    # herdr checks out each GitHub update into a new <base>/<n>-0 folder and can keep the old ones:
-    # a copy in <root>/<base>/<copy>/<rest> also compares the same <rest> in every other copy of
-    # <base>, so an engine command by an old copy's path runs from the newest one (old-copy-ticks).
-    # A copy outside that folder (a worktree, a dev checkout, a test) skips this: no fork.
-    local root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" rel base rest
-    case "$HERE" in "$root"/*/*/*) ;; *) printf '%s\n' "$best"; return ;; esac
-    rel="${HERE#"$root"/}" base="${rel%%/*}"
-    rel="${rel#*/}" rest="${rel#*/}"
-    for d in "$root/$base"/*/"$rest"; do
-        [ "$d" != "$HERE" ] && [ -f "$d/engine.sh" ] || continue
-        v="$(jq -r '.version // ""' "$d/../.claude-plugin/plugin.json" 2>/dev/null)"
-        [ -n "$v" ] || continue
-        if copy_newer "$d" "$v" "$best" "$bestv"; then best="$d" bestv="$v"; fi
-    done
+    local name="" best="$HERE" bestv="" s n v
+    COPIES_DONE=$'\n'
+    copies_beside "$HERE"
+    if [ ${#COPIES_BESIDE[@]} -gt 0 ]; then
+        while IFS=$'\037' read -r s n v; do
+            if [ "$s" = "$HERE" ]; then name="$n" bestv="$v"; continue; fi
+            [ -n "$name" ] && [ "$n" = "$name" ] && [ -n "$v" ] || continue
+            if copy_newer "$s" "$v" "$best" "$bestv"; then best="$s" bestv="$v"; fi
+        done < <(copies_read "$HERE" ${COPIES_BESIDE[@]+"${COPIES_BESIDE[@]}"})
+    fi
     printf '%s\n' "$best"
+}
+
+# loop_pid_live: 0 when the engine loop's pid file names a live process (builtins only)
+loop_pid_live() {
+    local p=""
+    { read -r p <"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"; } 2>/dev/null
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null
 }
 
 # copy_old: 0 when this copy sits in herdr's GitHub install folder and a newer copy of it is there

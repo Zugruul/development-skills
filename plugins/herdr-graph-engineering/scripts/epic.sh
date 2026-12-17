@@ -268,14 +268,22 @@ show_json() {
 # with_cost: the object of show_json on stdin, each epic with .cost {usd, unknown}: the estimated cost of its
 # lanes (costs.sh), null when none of them has one
 with_cost() {
-    local j f list="" root lane d last="" dir=""
+    local j f list="" root lane last="" dir="" map="" one
+    local -a files=()
     j="$(cat)"
     while IFS=$'\x1f' read -r root lane; do
         [ -n "$lane" ] || continue
         if [ "$root" != "$last" ]; then dir="$(lane_dir "$root" 2>/dev/null)" || dir=""; last="$root"; fi
         f="$dir/costs/$lane.json"
-        [ -z "$dir" ] || [ ! -f "$f" ] || list="$list$(jq -c --arg r "$root" --arg l "$lane" '{r: $r, l: $l, usd: (.total.cost // 0), unknown: (.total.unknown // false)}' "$f" 2>/dev/null)"$'\n'
+        if [ -n "$dir" ] && [ -f "$f" ]; then files+=("$f"); map="$map$f"$'\x1f'"$root"$'\x1f'"$lane"$'\n'; fi
     done < <(jq -r '.epics[].lanes[] | [.root, .lane] | join("\u001f")' <<<"$j" | LC_ALL=C sort -u)
+    # one jq reads every file: one jq per lane took seconds with some hundred lanes
+    one='{usd: (.total.cost // 0), unknown: (.total.unknown // false)}'
+    if [ "${#files[@]}" -gt 0 ] && ! list="$(jq -cn --rawfile m <(printf '%s' "$map") "(reduce inputs as \$x ({}; .[input_filename] = (\$x | $one))) as \$c
+            | \$m | split(\"\\n\")[] | select(. != \"\") | split(\"\\u001f\") as [\$f, \$r, \$l] | \$c[\$f] | select(. != null) | {r: \$r, l: \$l} + ." ${files[@]+"${files[@]}"} 2>/dev/null)"; then
+        # a file that cannot be read stops that jq: then each file alone, and only the bad one counts for nothing
+        list="$(while IFS=$'\x1f' read -r f root lane; do jq -c --arg r "$root" --arg l "$lane" "{r: \$r, l: \$l} + $one" "$f" 2>/dev/null; done <<<"$map")"
+    fi
     jq -c --slurpfile c <(printf '%s' "$list") '.epics |= map(. as $e
         | [$c[] | . as $x | select(any($e.lanes[]; .root == $x.r and .lane == $x.l))] as $m
         | .cost = (if ($m | length) == 0 then null else {usd: (($m | map(.usd) | add) * 100 | round / 100), unknown: any($m[]; .unknown)} end))' <<<"$j"

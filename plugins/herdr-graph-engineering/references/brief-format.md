@@ -20,6 +20,13 @@ Every brief carries the role's rule on file references: a question that asks the
 
 Every brief also carries the role's rule on temporary files: scratch files, test output and captures go to a temporary folder (the system temporary directory or the agent's scratchpad), never into the worktree. An ignored leftover in the worktree is not build output, so the lane's close keeps the worktree.
 
+Every brief also carries the role's rule on trials: a trial of the graph panel, or of any program that can open a browser, runs with stub openers and without real links. A program outside Herdr that inherits the user's `PATH` opens real tabs. These two lines do it (`trial.sh`; a brief whose role body lacks the rule gets them, with `<scripts>` filled):
+
+```bash
+T="$(mktemp -d)"
+bash <scripts>/trial.sh "$T" <command>
+```
+
 Optional sections, added only when they have content, under `## Brief` or as their own `##` heading after it:
 
 - **Inputs**: what earlier nodes produced (report or draft paths, commit ids), never pasted transcripts.

@@ -44,7 +44,10 @@ done
 # Every script that writes or acts calls the guard. These only read, wait or check, and are left
 # out on purpose: a later epoch does not make them act on lanes or on Herdr. panel-ink only starts the
 # panel: each panel action runs hx.sh or a script below, and those check the epoch at that moment.
-P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check data-rules design-system docs-only engine-preflight findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table ui-report-check video-preflight wait "
+# trial only starts the command of a trial, with DIR/state as its state folder and no Herdr of the user:
+# the epoch of the user's state says nothing about it, and each script in the trial checks the trial's
+# own epoch (both are checked below).
+P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check data-rules design-system docs-only engine-preflight findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table trial ui-report-check video-preflight wait "
 for f in "$PLUGIN"/scripts/*.sh; do
     s="$(basename "$f" .sh)"
     case "$P_READONLY" in *" $s "*) continue ;; esac
@@ -82,6 +85,15 @@ out="$(env XDG_STATE_HOME="$P_STATE" HERDR_PLUGIN_EVENT_JSON='{"event":"pane_age
 check_rc "epoch 2: the Herdr event hook exits 0" 0 "$rc"
 check_eq "epoch 2: the Herdr event hook is quiet" "" "$out"
 check_eq "epoch 2: Herdr got no call" "" "$(cat "$P_TMP/calls.log")"
+# trial.sh, the exception: it runs outside the user's state, and the fence holds inside the trial.
+before="$(cd "$P_STATE" && find . -type f -exec cksum {} + | LC_ALL=C sort)"
+out="$(ps_ trial "$P_TMP/trial" bash "$PLUGIN/scripts/session.sh" set --session tr --key scratch --value /tmp/x)"; rc=$?
+check_rc "epoch 2: trial.sh runs its command, which sees the trial's own epoch" 0 "$rc"
+check_rc "epoch 2: the command of a trial writes in the trial's state" 0 "$([ -f "$P_TMP/trial/state/herdr-graph/sessions/tr.yaml" ] && echo 0 || echo 1)"
+check_eq "epoch 2: a trial changes nothing in the user's state" "$before" "$(cd "$P_STATE" && find . -type f -exec cksum {} + | LC_ALL=C sort)"
+printf '2\n' >"$P_TMP/trial/state/herdr-graph/epoch"
+out="$(ps_ trial "$P_TMP/trial" bash "$PLUGIN/scripts/session.sh" set --session tr2 --key scratch --value /tmp/x)"; rc=$?
+check_rc "epoch 2 in a trial: a script of the trial refuses" 9 "$rc"
 check "engine.sh loop: each round checks the epoch, so a running loop ends" "epoch_ok || { LOOP_WHY=" "$(sed -n '/^loop() {/,/^}/p' "$PLUGIN/scripts/engine.sh")"
 rm -f "$P_EPOCH"
 

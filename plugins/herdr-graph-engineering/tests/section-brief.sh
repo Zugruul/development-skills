@@ -97,5 +97,11 @@ check "the brief format tells agents to guard every rm path" 'rm -rf "${DIR:?}/'
 for rf in "$PLUGIN"/roles/*.md; do
     check "role ${rf##*/}: scratch files and test output go to a temporary folder, never into the worktree" "Write scratch files, test output and captures to a temporary folder" "$(cat "$rf")"
 done
+# shellcheck disable=SC2016  # the rule as the files write it
+for rf in "$PLUGIN"/roles/*.md; do
+    check "role ${rf##*/}: a trial that can open a browser runs with stub openers" 'bash {scripts}/trial.sh "$T" <command>' "$(cat "$rf")"
+done
+# shellcheck disable=SC2016
+check "the brief format gives the two lines of a trial" 'bash <scripts>/trial.sh "$T" <command>' "$(cat "$PLUGIN/references/brief-format.md")"
 check "the brief format tells agents to keep temporary files out of the worktree" "never into the worktree" "$(cat "$PLUGIN/references/brief-format.md")"
 rm -rf "$B_TMP"

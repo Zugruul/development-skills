@@ -2,12 +2,15 @@
 // more an epic is one line: its name with !n (tasks that need the user) and ↔n (repositories), its
 // state, the bar with closed/total, the next step. In a narrower pane it takes two lines. A name is
 // cut before its marks. Every piece of a row carries the index of its item (a click selects it), and
-// the marker ▾ ▸ the id of its group (a click folds it). Cell module (panel/module-kinds.txt).
+// the marker ▾ ▸ of a group or a task the id of its fold (a click folds it). The lines of a task's pull
+// requests have the pieces of ui/PrLink.tsx (Seg pr). Cell module (panel/module-kinds.txt).
 
-import {duration, fit, wrap} from './derive.js';
-import {DONE_DAYS, nextStep, type EpicEntry, type EpicItem, type EpicsView} from './epics.js';
+import {buttonTone, type ButtonTone} from './button-state.js';
+import {duration, fit, prParts, wrap, type PrTone} from './derive.js';
+import {DONE_DAYS, nextStep, type EpicEntry, type EpicTableItem, type EpicsView} from './epics.js';
 import {selectedNode} from './flow.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {pauseLine} from './pause.js';
 import {openRequests} from './requests.js';
 import {SECTION_COLOR} from './tones.js';
 import type {Epic, EpicWork, Section} from './types.js';
@@ -53,16 +56,34 @@ function nameAndMarks(e: Epic, room: number): Seg[] {
 const sectionColor = (s: string): ColorName => SECTION_COLOR[s as Section] ?? 'grey';
 
 /** A task's mark, state, age and step: from its lane, else from the section that epic.sh names. */
-function taskCells(i: Extract<EpicItem, {kind: 'task'}>, now: string): {mark: string; state: string; color: ColorName; age: string; step: string} {
+function taskCells(i: Extract<EpicTableItem, {kind: 'task'}>, now: string): {mark: string; state: string; color: ColorName; age: string; step: string} {
   const section = i.lane?.section ?? i.ref.section;
   const mark = section === 'needs' ? '!' : ['landable', 'merged', 'done', 'closed'].includes(section) ? '✓' : section === 'queued' || section === 'paused' ? '○' : '●';
   const runs = ['needs', 'planning', 'working', 'reviewing', 'monitoring'].includes(section);
-  const step = i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
+  const step = i.lane && section === 'paused' ? pauseLine(i.lane) : i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
   return {mark, state: section === 'needs' ? 'needs you' : section, color: sectionColor(section), age: duration(i.lane?.state_since, now), step};
 }
 
+/** A pull request on one line after `indent` spaces, as ui/PrLink.tsx draws it: the sign, the number (the link), the state words, cut to the width. */
+export function prLine(p: {readonly label: string; readonly tone: PrTone; readonly url: string}, indent: number, width: number): Seg[] {
+  const {num, rest} = prParts(p.label);
+  const used = indent + 2;
+  const number = fit(num, Math.max(1, width - used));
+  return [seg(' '.repeat(indent)), {text: '● ', pr: p.tone}, {text: number, pr: p.tone, ...(p.url ? {open: p.url} : {})}, {text: fit(rest, width - used - number.length), pr: p.tone}];
+}
+
+/** [set up epics] as drawn now: off when a press does nothing, and the note under it that says why. */
+export interface SetupButton {
+  readonly text: string;
+  readonly off: boolean;
+  readonly note: string;
+}
+const SETUP: SetupButton = {text: '[set up epics]', off: false, note: ''};
+const WHAT_THEY_ARE = ['An initiative is the reason for several epics.', 'An epic is one result that two or more lanes make.'];
+const TONE_COLOR: Readonly<Record<ButtonTone, ColorName>> = {start: 'blue', confirm: 'red', on: 'blue', off: 'grey', ok: 'green', bad: 'red'};
+
 /** The lines of one item, without its cursor column. */
-function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
+function itemLines(i: EpicTableItem, width: number, now: string): Seg[][] {
   const wide = width >= WIDE_EPICS;
   const caret = (folded: boolean, id: string, color: ColorName): Seg[] => [{text: folded ? '▸' : '▾', color, fold: id}, seg(' ')];
   switch (i.kind) {
@@ -81,7 +102,8 @@ function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
     }
     case 'task': {
       const t = taskCells(i, now);
-      const mark = [seg('    '), seg(t.mark, t.color), seg(' ')];
+      // the marker stands in the indent: the name has the same column with and without it
+      const mark = [...(i.prs ? [seg('  '), ...caret(i.folded, i.fold, 'grey')] : [seg('    ')]), seg(t.mark, t.color), seg(' ')];
       if (wide) {
         const row = padTo([...padTo([...padTo([...mark, seg(fit(i.name, STATE_AT - 7))], STATE_AT), seg(t.state, t.color)], DONE_AT), seg(t.age, 'grey')], NEXT_AT);
         return [[...row, seg(fit(t.step, width - widthOf(row)), 'grey')]];
@@ -93,6 +115,7 @@ function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
       const room = width - widthOf(left) - widthOf(right) - 3;
       return [ends(room >= 4 && t.step ? [...left, seg(`  ${fit(t.step, room)}`, 'grey')] : left, right, width)];
     }
+    case 'pr': return [prLine(i, 6, width)];
     case 'none': return [[seg(' '), ...caret(i.folded, i.id, 'grey'), seg('No epic', 'fg', true), seg(`  ${i.open} open`, 'grey')]];
     case 'done': return [ends([seg(' '), ...caret(i.folded, i.id, 'grey'), seg('Done', 'grey', true)], [seg(fit(`${i.count} epic${i.count === 1 ? '' : 's'} · ${DONE_DAYS} days`, Math.max(0, width - 9)), 'grey')], width)];
     case 'closed': {
@@ -107,12 +130,20 @@ function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
 }
 
 /** The screen at `width`, with › on the item at `cursor`. */
-export function epicsLines(view: EpicsView, width: number, cursor: number, now: string): EpicsLines {
+export function epicsLines(view: EpicsView, width: number, cursor: number, now: string, setup: SetupButton = SETUP): EpicsLines {
   const lines: Line[] = view.notes.flatMap((n) => wrap(n, width).map((l): Line => [seg(l, 'amber')]));
-  if (view.empty.length) return {lines: [...lines, ...view.empty.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')]))], itemLines: [], itemLast: []};
-  if (width >= WIDE_EPICS) lines.push([seg(`${'EPIC'.padEnd(STATE_AT)}${'STATE'.padEnd(DONE_AT - STATE_AT)}${'DONE'.padEnd(NEXT_AT - DONE_AT)}NEXT STEP`, 'grey')]);
   const first: number[] = [];
   const last: number[] = [];
+  if (view.setup) {
+    lines.push(...WHAT_THEY_ARE.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')])), []);
+    first.push(lines.length);
+    last.push(lines.length);
+    lines.push([cursor === 0 ? seg('›', 'cyan', true) : seg(' '), {...seg(setup.text, TONE_COLOR[buttonTone(setup.text, setup.off)]), item: 0}]);
+    if (setup.note) lines.push(...wrap(setup.note, Math.max(8, width - 1)).map((l): Line => [seg(` ${l}`, 'grey')]));
+    if (view.groups.length || view.empty.length) lines.push([]);
+  }
+  if (!view.groups.length) return {lines: [...lines, ...view.empty.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')]))], itemLines: first, itemLast: last};
+  if (width >= WIDE_EPICS) lines.push([seg(`${'EPIC'.padEnd(STATE_AT)}${'STATE'.padEnd(DONE_AT - STATE_AT)}${'DONE'.padEnd(NEXT_AT - DONE_AT)}NEXT STEP`, 'grey')]);
   const add = (e: EpicEntry): void => {
     if (e.kind === 'head') { lines.push([seg(fit(e.text.toUpperCase(), width), e.initiative ? 'cyan' : 'grey', true)]); return; }
     if (e.kind === 'note') {
@@ -133,7 +164,11 @@ export function epicsLines(view: EpicsView, width: number, cursor: number, now: 
   };
   view.groups.forEach((g, i) => {
     if (i) lines.push([]);
-    g.forEach(add);
+    g.forEach((e, n) => {
+      // an empty line between two epics; it has no item, so the cursor and a click pass it
+      if (e.kind === 'epic' && n && g[n - 1]?.kind !== 'head') lines.push([]);
+      add(e);
+    });
   });
   return {lines, itemLines: first, itemLast: last};
 }

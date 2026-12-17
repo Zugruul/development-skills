@@ -536,7 +536,7 @@ export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOM
 # The agent CLIs a lane may start (kind.sh): the real ones are hidden like herdr, and fakes of
 # claude, codex and opencode stand in, so every machine (a CI runner has none) sees the same kinds.
 # A section that needs other kinds builds its own PATH.
-AGENT_CLIS=" claude codex opencode gemini pi "
+AGENT_CLIS=" claude codex opencode gemini pi agy "
 SUITE_PATH="" n=0
 while IFS= read -r dir; do
     [ -n "$dir" ] || continue
@@ -594,7 +594,7 @@ mt="$(mktemp -d)" && {
     rmdir "$mt"
 }
 export PATH="$FIX/stub-open:$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
-# no test opens anything for real: open, xdg-open and wslview are stubs that record the call here (a
+# no test opens anything for real: every opener of fixtures/stub-open is a stub that records the call here (a
 # FAIL at the section's end), and the scripts' opener (open_in_browser, src/common.sh) refuses the real
 # one while HERDR_GRAPH_TEST_RUN is set; a test that opens sets HERDR_GRAPH_OPEN_CMD to
 # fixtures/stub-open/record-open and reads HERDR_GRAPH_OPEN_LOG

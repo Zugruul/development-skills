@@ -258,7 +258,7 @@ builtin_preset() {
 }
 # preset_source PRESET: the source a built-in preset belongs to
 preset_source() {
-    case "$1" in plugin-ingest-github-issues) echo github ;; plugin-ingest-jira) echo jira ;; plugin-ingest-clickup) echo clickup ;; *) echo "any" ;; esac
+    case "$1" in plugin-ingest-github-issues) echo github ;; plugin-ingest-jira) echo jira ;; plugin-ingest-clickup | plugin-ingest-clickup-connector) echo clickup ;; *) echo "any" ;; esac
 }
 
 do_new() {
@@ -272,7 +272,7 @@ do_new() {
     [ -n "$preset" ] || preset="$(builtin_preset "$source")"
     case " $INGEST_PRESETS " in *" $preset "*) ;; *) die "BAD PRESET $preset: one of $INGEST_PRESETS" 2 ;; esac
     # a built-in preset belongs to its own source; a command of your own takes plugin-ingest-command
-    [ "$preset" = plugin-ingest-command ] || [ "$(builtin_preset "$source")" = "$preset" ] ||
+    [ "$preset" = plugin-ingest-command ] || [ "$(preset_source "$preset")" = "$source" ] ||
         die "BAD PRESET $preset: it belongs to source $(preset_source "$preset"), not $source; a command of your own takes plugin-ingest-command" 2
     for v in "$command" "$scope" "$query" "$gate"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; credentials come from the environment or a connector, never from ingest files" 2; done
     s='{}'
@@ -344,13 +344,22 @@ do_set() {
 # "The intake sanitizer"; with the rules none both pass the text as it is). rc is the adapter's exit
 # code, else the sanitizer's.
 fetch_start() {
-    local cmdline tmo fd
+    local cmdline tmo fd penv=() kv
     cmdline="$(yq -r '.command // ""' "$LY")"
     tmo="$(ingest_secs "$(setting fetch-timeout)")"
     fd="$IDIR/.fetch-$(ingest_ts "$NOW")-$$"
     mkdir -p "$fd"
+    if ! fetch_profile; then
+        # no profile may run it: a failed fetch at once, and the adapter never runs
+        printf '%s\n' "$FETCH_ERR" >"$fd/err"; : >"$fd/out"; echo 1 >"$fd/rc"
+        jq --arg d "$fd" --argjson t "$(date +%s)" --arg now "$(ingest_iso "$NOW")" \
+            '.fetching = {dir: $d, pid: 0, since: $t} | .last_try = $now' "$IDIR/status.json" | write_json "$IDIR/status.json"
+        return 0
+    fi
+    while IFS= read -r kv; do [ -z "$kv" ] || penv+=("$kv"); done <<<"$PROF_ENV"
+    [ -z "$PROF" ] || penv+=("HERDR_GRAPH_PROFILE=$PROF" "HERDR_GRAPH_VERIFY_FILE=$PROF_VF")
     ( INGEST_SOURCE="$ISRC" INGEST_INSTANCE="$IINST" INGEST_SCOPE="$(yq -r '.scope // ""' "$LY")" INGEST_QUERY="$(yq -r '.query // ""' "$LY")" \
-        INGEST_LANE="$lane" INGEST_LIMIT=200 nohup bash -c '
+        INGEST_LANE="$lane" INGEST_LIMIT=200 env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_LANE_AGENT ${penv[@]+"${penv[@]}"} nohup bash -c '
             set -o pipefail
             run() { if command -v timeout >/dev/null 2>&1; then timeout "$1" bash -c "$2"; else bash -c "$2"; fi; }
             { { run "$1" "$2" </dev/null; echo "$?" >"$3/arc"; } 2>&1 1>&4 4>&- |
@@ -367,13 +376,68 @@ fetch_start() {
         </dev/null >/dev/null 2>&1 &
       echo "$!" >"$fd/pid" )
     jq --arg d "$fd" --argjson p "$(cat "$fd/pid" 2>/dev/null || echo 0)" --argjson t "$(date +%s)" --arg now "$(ingest_iso "$NOW")" \
-        '.fetching = {dir: $d, pid: $p, since: $t} | .last_try = $now' "$IDIR/status.json" | write_json "$IDIR/status.json"
+        --arg pr "$PROF" --arg vf "$PROF_VF" \
+        '.fetching = ({dir: $d, pid: $p, since: $t} + (if $pr != "" then {profile: $pr, verify: $vf} else {} end)) | .last_try = $now' \
+        "$IDIR/status.json" | write_json "$IDIR/status.json"
+}
+
+# fetch_profile: with the setting profile (an agent kind), the allowed profile of that kind that may
+# handle the source's marks runs the adapter (references/ingest.md, "An adapter on a profile"): for a
+# source that only one account reaches, such as a connector of an enterprise account. Sets PROF (its
+# name), PROF_ENV (KEY=VALUE lines of its env) and PROF_VF (a fresh verify file, which the client the
+# adapter starts writes in its own check). Status 1 with FETCH_ERR when no profile may run it.
+fetch_profile() {
+    local kind tags out t
+    PROF="" PROF_ENV="" PROF_VF=""
+    kind="$(setting profile)"
+    case "$kind" in claude | codex | opencode) ;; *) return 0 ;; esac
+    tags="$( { bash "$HERE/data-rules.sh" check --source "$ISRC/$IINST" 2>/dev/null
+        if [ -n "${SAN_READS:-}" ]; then
+            bash "$HERE/data-rules.sh" check --source "$SAN_READS" 2>/dev/null
+            bash "$HERE/data-rules.sh" check --vendor "$SAN_READS" 2>/dev/null
+        fi; } | sed -n 's/^MARK [a-z]* [^ ]* //p' | tr ',' '\n' | grep -E '^(phi|pii|baa)$' | sort -u | paste -sd, -)"
+    if [ -z "$tags" ]; then
+        FETCH_ERR="profile $kind needs a marked source: $ISRC/$IINST has no mark, so no profile is picked for it (mark the source with data-rules.sh mark, or set profile off)"
+        return 1
+    fi
+    if ! out="$(bash "$HERE/data-rules.sh" pick --kind "$kind" --tags "$tags" 2>&1)"; then
+        FETCH_ERR="$(head -1 <<<"$out" | cut -c1-200)"
+        [ -n "$FETCH_ERR" ] || FETCH_ERR="NO ALLOWED PROFILE $kind for $tags"
+        return 1
+    fi
+    PROF="$(sed -n 's/^PROFILE //p' <<<"$out" | head -1)"
+    PROF_ENV="$(sed -n 's/^ENV //p' <<<"$out")"
+    [ -n "$PROF" ] || { FETCH_ERR="NO ALLOWED PROFILE $kind for $tags"; return 1; }
+    t="$(lane_dir "$repo")/protected/verify"
+    mkdir -p "$t" && chmod 700 "$(lane_dir "$repo")/protected" "$t" 2>/dev/null
+    PROF_VF="$t/ingest-$lane.json"
+    rm -f "$PROF_VF"
+    return 0
+}
+
+# fetch_verified: after a fetch on a profile, 0 when the client the adapter started wrote VERIFIED for
+# that profile in its verify file; else FETCH_ERR. The verify file goes either way.
+fetch_verified() {
+    local pr vf res
+    pr="$(st_get '.fetching.profile // ""')" vf="$(st_get '.fetching.verify // ""')"
+    [ -n "$pr" ] || return 0
+    if [ -n "$vf" ] && [ -f "$vf" ]; then
+        res="$(jq -r --arg p "$pr" 'if .profile == $p then (.result // "UNKNOWN") else "another profile" end' "$vf" 2>/dev/null)"
+        rm -f "$vf"
+    else
+        res="no verify file"
+    fi
+    [ "$res" != VERIFIED ] || return 0
+    FETCH_ERR="profile $pr not verified (${res:-UNKNOWN}): nothing of this fetch is kept"
+    return 1
 }
 
 # fetch_clear: the fetch folder (and any one left by an older run) and the fetching mark go
 fetch_clear() {
-    local d
+    local d vf
     for d in "$IDIR"/.fetch-*; do [ -d "$d" ] && rm -rf "${d:?}"; done
+    vf="$(st_get '.fetching.verify // ""')"
+    [ -z "$vf" ] || rm -f "$vf"
     jq 'del(.fetching)' "$IDIR/status.json" | write_json "$IDIR/status.json"
 }
 
@@ -430,7 +494,9 @@ fetch_collect() {
             rc=1; FETCH_ERR="the fetch stopped without a result"
         fi
     fi
-    if [ "$rc" -ne 0 ] && [ -z "$FETCH_ERR" ]; then
+    if [ "$rc" -eq 0 ] && [ -z "$FETCH_ERR" ] && ! fetch_verified; then
+        : # FETCH_ERR says why: the items of a fetch on an unverified profile are never kept
+    elif [ "$rc" -ne 0 ] && [ -z "$FETCH_ERR" ]; then
         FETCH_ERR="$(grep -v "^[[:space:]]*\$" "$err" 2>/dev/null | head -1 | cut -c1-200 | bash "$HERE/monitor.sh" mask 2>/dev/null)"
         [ "$rc" -ne 124 ] || FETCH_ERR="timed out after ${tmo}s"
         [ -n "$FETCH_ERR" ] || FETCH_ERR="the adapter exited $rc"
@@ -818,7 +884,7 @@ source_gate() {
     local st out pr bc
     SAN_READS="" SOURCE_WHY=""
     pr="$(yq -r '.preset // ""' "$LY")"
-    if [ "$pr" != plugin-ingest-command ] && [ "$(builtin_preset "$ISRC")" = "$pr" ]; then
+    if [ "$pr" != plugin-ingest-command ] && [ "$(preset_source "$pr")" = "$ISRC" ]; then
         bc="$(builtin_command "$pr")"
         [ -z "$bc" ] || [ "$bc" != "$(yq -r '.command // ""' "$LY")" ] || return 0
     fi

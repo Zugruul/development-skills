@@ -1,0 +1,48 @@
+ ▌control│epics│standup  ` switches
+ ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
+ ▸ NEEDS YOU (1) · paint-fence
+ NEEDS YOU (1) ▸ on the card above… [N address all] │ watch-soil  monitoring · monitor  (Esc: back)
+                                                    │ ‹ gra  rep  act  inf  obs  sta  7 data ›
+ MONITORING (2)                            [expand] │
+     name          check  find until                │ watch-soil · 3 streams · updated 12:00
+ ▸ ◉ watch-soil    11:50  2    the rain …  [stop] x │ window all · w changes it
+ ▸ ◉ watch-rain    11:50  0    the rain …  [stop] x │
+                                                    │   API latency (ms)  line · all · raw
+ PAUSED (1)                                [expand] │   ━ p95  ━ p50
+ ▸ draw-maze  pair · garden                         │   640.0┤                              ╭╮
+                                                    │   568.8┤                              ││
+ WORKING (2)                               [expand] │   497.5┤                              ││
+ ▸ sweep-yard  pair · garden                        │   426.3┤ ╭──╮           ╭──╮          │╰──╮          ╭
+ ▸ post-holes  pair · shed                          │   355.0┤╭╯  ╰─╮       ╭─╯  ╰─╮       ╭╯   ╰╮        ╭╯
+                                                    │   283.8┼╯     ╰╮    ╭─╯      ╰╮    ╭─╯     ╰─╮    ╭─╯
+ REVIEWING (1)                             [expand] │   212.5┤       ╰────╯         ╰────╯         ╰────╯
+ ▸ fill-beds  pair · garden                         │   141.3┼──────────╮         ╭──────────╮         ╭────
+                                                    │    70.0┤          ╰─────────╯          ╰─────────╯
+ QUEUED (1)                                [expand] │         11:45       11:48       11:52       11:56 11:59
+ ▸ dig-pond  pair · garden                          │
+                                                    │   Status codes  bar · as of 12:00
+                                                    │   2xx ███████████████████████████████████████████ 9,120
+                                                    │   3xx ██ 410
+                                                    │   4xx ▏ 31
+                                                    │   5xx ▏ 4
+                                                    │
+                                                    │   Events  log · 12 lines
+                                                    │   11:59:15 info  api request batch 4 served
+                                                    │   11:59:20 warn  api request batch 5 served
+                                                    │   11:59:25 info  api request batch 6 served
+                                                    │   11:59:30 info  api request batch 7 served
+                                                    │   11:59:35 info  api request batch 8 served
+                                                    │   11:59:40 info  api request batch 9 served
+                                                    │   11:59:45 warn  api request batch 10 served
+                                                    │   11:59:50 info  api request batch 11 served
+                                                    │   11:59:55 info  api request batch 12 served
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │ [f focus] [S stop → done] [x move to closed]
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+

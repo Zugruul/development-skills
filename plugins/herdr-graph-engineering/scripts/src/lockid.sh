@@ -151,6 +151,10 @@ reap_guard_stale() { # guard folder
     rm -rf "${g:?}.stale.$$"
 }
 
+# low_priority: this process and everything it starts from now on give way to the user's programs (nice
+# 10): the event passes, the waiter and the timer's ticks. A nicer process stays as it is
+low_priority() { renice 10 -p "$$" >/dev/null 2>&1 || true; }
+
 # self_pid: SELF_PID, the pid of the current shell or subshell: BASHPID (bash 4+); in bash 3.2,
 # where a subshell's $$ is still the top shell's pid, the parent pid of a sh that this shell execs
 # into from a command substitution. Set as a variable, never read from $(self_pid) (a subshell).

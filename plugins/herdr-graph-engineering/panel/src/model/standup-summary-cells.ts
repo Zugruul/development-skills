@@ -1,5 +1,5 @@
 // The top tabs and the standup screen as terminal lines (the layout the user picked: "Day by day").
-// Line 1 of the panel: control │ standup (with epics: control │ epics │ standup), the active one bold with ▌. The standup screen, day first:
+// Line 1 of the panel: control │ epics │ standup, the active one bold with ▌. The standup screen, day first:
 // one bold block heading for Still going, then one per day, newest first (a day heading has [copy] at
 // the right: that day only); under each, one cyan heading per repository (standupBlocks; no project
 // heading), and indented under it its items, by project: a Still going item in
@@ -9,6 +9,7 @@
 // never cut: it wraps onto the next lines, indented under the text, and the PR or age stays at the
 // right of its first line; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
 
+import {keepLast} from './keep.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, NO_SHARE, shareDayId, shareIdOf, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
 import type {Screen, StandupSummary} from './types.js';
@@ -19,11 +20,11 @@ export const SCREEN_KEY = '`';
 /** From this width the three names fit, the active one with its ▌. */
 const THREE_TABS = 22;
 
-/** The panel's first line: the top tabs (epics: with the epics between control and standup), the active one bold with ▌; then, faint, since when and the key. Three tabs in a line that is too narrow: the name of the active one, the first letter of the others. */
-export function topTabLine(screen: Screen, summary: StandupSummary | undefined, width: number, epics = false): Line {
-  const short = epics && width < THREE_TABS;
+/** The panel's first line: the top tabs, the active one bold with ▌; then, faint, since when and the key. In a line that is too narrow: the name of the active one, the first letter of the others. */
+export function topTabLine(screen: Screen, summary: StandupSummary | undefined, width: number): Line {
+  const short = width < THREE_TABS;
   const tab = (name: Screen): Seg => (screen === name ? {text: `▌${name}`, bold: true, screen: name} : {text: short ? name.slice(0, 1) : name, color: 'grey', screen: name});
-  const out: Seg[] = [tab('control'), seg('│', 'dim'), ...(epics ? [tab('epics'), seg('│', 'dim')] : []), tab('standup')];
+  const out: Seg[] = [tab('control'), seg('│', 'dim'), tab('epics'), seg('│', 'dim'), tab('standup')];
   const used = out.reduce((n, s) => n + s.text.length, 0);
   const since = screen === 'standup' && summary ? `  since ${weekdayText(summary.since)} · ` : '  ';
   const rest = `${since}${SCREEN_KEY} switches`;
@@ -53,7 +54,7 @@ export interface StandupScreen {
 
 /** The standup screen's body at `width`, the stop at `cursor` shown selected, the fold ids in `collapsed` folded; with no summary, `error` (view-standup.error) when the engine says why.
  * `shareable`: the share ids (standupShareable) of the changes and days with updates not shared yet: each gets [share] at the right (40 columns and wider). */
-export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error = '', shareable: ReadonlySet<string> = NO_SHARE): StandupScreen {
+export const standupScreen = keepLast(3, (summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error: string = '', shareable: ReadonlySet<string> = NO_SHARE): StandupScreen => {
   if (!summary) return {lines: [[seg(error ? standupFailedText(error) : NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: [], itemLast: []};
   const wide = width >= 40;
   const lines: Line[] = [];
@@ -124,7 +125,7 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
     lines.push(...fitSegs([{text: line, color: 'dim', archive: true}], width));
   }
   return {lines, itemLines, itemLast};
-}
+});
 
 /** The button at the right of a day heading: copies that day's standup (lane.sh standup copy --day). */
 export const COPY_DAY = '[copy]';

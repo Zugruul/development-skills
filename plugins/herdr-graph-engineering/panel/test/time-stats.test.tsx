@@ -21,6 +21,7 @@ import {contextFor} from '../src/state/context.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {INITIAL, update, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
+import {typed} from './typed.js';
 import {OK} from './ok.js';
 
 process.env.TZ = 'UTC';
@@ -92,7 +93,7 @@ test('t switches the graph tab between its map (PR 6) and the time view; detailL
   assert.deepEqual(keyToIntent('t', {} as Key, 'list'), {type: 'timeView'});
   assert.deepEqual(keyToIntent('m', {} as Key, 'list'), {type: 'strip'});
   assert.deepEqual(keyToIntent('M', {} as Key, 'list'), {type: 'stats'});
-  assert.deepEqual(keyToIntent('t', {} as Key, 'text'), {type: 'text', text: 't'}, 'a text field keeps t as text');
+  assert.deepEqual(typed('t'), [{type: 'text', text: 't'}], 'a text field keeps t as text');
   const lane = one(entry('sw'));
   assert.doesNotMatch(text(detailLines(lane, 'graph', NOW, 80)), /span/, 'the map by default');
   assert.match(text(detailLines(lane, 'graph', NOW, 80, -1, {graphView: 'time'})), /span/);

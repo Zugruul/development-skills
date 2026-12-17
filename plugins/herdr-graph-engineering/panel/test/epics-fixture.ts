@@ -14,7 +14,7 @@ export const lane = (name: string, section: Lane['section'], extra: Partial<Lane
   prs: [], nodes: [], goal: null, state_since: '2026-03-20T10:30:00Z', closed: null, ...extra,
 });
 export const question = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'pick', kind: 'decision', asked_at: '2026-03-20T11:00:00Z', title: `Question ${id}`, text: `Question ${id} text`, ...extra});
-const node = (name: string): Lane['nodes'][number] => ({...(base.nodes[0] as Lane['nodes'][number]), node: name, status: 'running'});
+const node = (name: string): Lane['nodes'][number] => ({...(base.nodes[0] as Lane['nodes'][number]), node: name, status: 'running', agent: `claude-${name}`, live: 'working'});
 
 const WORK_TEXT: Record<string, string> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'closeable'};
 const WORK_OF: Record<string, string> = {needs: 'needs', landable: 'landable', queued: 'queued', planning: 'working', working: 'working', reviewing: 'working'};
@@ -78,3 +78,10 @@ export const LANES: readonly Lane[] = [
 export const lanesOf = openFirst;
 export const SNAP: ViewSnapshot = {...FIXTURE, lanes: LANES, needs: [], notes: [], now: NOW, writtenAt: NOW, epics: read(GARDEN)};
 export const snapOf = (s: Show, lanes: readonly Lane[] = LANES, extra: Partial<ViewSnapshot> = {}): ViewSnapshot => ({...SNAP, lanes, epics: read(s), ...extra});
+
+/** A monitor of the garden, in the MONITORING group. */
+export const monitor = (name: string, findings = 0, extra: Partial<Lane> = {}): Lane => lane(name, 'monitoring', {
+  state: 'monitoring', pattern_name: 'monitor', nodes: [node('monitor')], recent: ['2026-03-20T11:50:00Z the soil is dry'],
+  monitor: {targets: 'soil, rain', last_check: '2026-03-20T11:50:00Z', findings_open: findings, stopped: false, until: {text: 'the rain ends', ends_at: null, left_s: null}} as unknown as NonNullable<Lane['monitor']>, ...extra,
+});
+export const MONITORS: readonly Lane[] = [monitor('watch-soil', 2), monitor('watch-rain')];

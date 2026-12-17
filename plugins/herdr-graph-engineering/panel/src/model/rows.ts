@@ -14,6 +14,7 @@ import {ingestHead} from './ingest-cells.js';
 import {keepSeen} from './closed-message.js';
 import {clockText, laneOverDay} from './stats.js';
 import {waitingText} from './flow.js';
+import {pauseLine, shownLane, worksText} from './pause.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 import {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
 
@@ -138,6 +139,12 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
     at += label(b).length;
     return {id: b, text: label(b), from, to: at};
   });
+}
+
+/** Whether [N address all] has an item to send (state/update.ts addressAllOf): not a prompt only the user sends, a panel alert or a decision of the ui-design hub. */
+function addressable(snap: ViewSnapshot): boolean {
+  return snap.needs.some((n) => !n.prompts.length && !n.group && !n.alert)
+    || snap.lanes.some((l) => { const reqs = l.section === 'needs' ? openRequests(l) : null; return reqs !== null && l.owner !== '' && (!reqs.length || reqs.some((r) => r.ref.kind !== 'ui')); });
 }
 
 /** The button of the NEEDS YOU header, left of its [collapse][expand]: every open item to its orchestrator. */
@@ -265,13 +272,16 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     wrap(text, w - 2).forEach((piece, i) => rows.push({kind, id: i ? `${id}:${i}` : id, key, text: piece, first: i === 0} as Row));
   };
   if (l.goal && l.section !== 'closed') wrapped('goal', `L${key}${ID_SEP}goal`, `◎ ${l.goal.node}: ${l.goal.text}`);
-  if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(l, now));
+  if (l.nodes.length) wrapped('chain', `L${key}${ID_SEP}chain`, chainText(shownLane(l), now));
   // a monitor outside its group (NEEDS YOU, DONE): its row facts on one line
   if (l.monitor) wrapped('last', `L${key}${ID_SEP}monitor`, monitorSummary(l));
   // an ingest lane outside its group (NEEDS YOU, DONE), and a lane an ingest lane fed
   if (l.ingest) wrapped('last', `L${key}${ID_SEP}ingest`, ingestSummary(l));
   if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
-  const worker = nowText(l);
+  // a paused lane: why, one line cut to the width; then an agent that still works
+  if (l.section === 'paused') rows.push({kind: 'last', id: `L${key}${ID_SEP}paused`, key, text: fit(pauseLine(l), w), first: true});
+  const works = worksText(shownLane(l));
+  const worker = works ? `now: ${works}` : nowText(shownLane(l));
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
   // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
   const waiting = waitingText(l);
@@ -300,7 +310,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   const reason = laneReason(l);
   if (reason) wrapped('question', `L${key}${ID_SEP}q`, `? ${reason}`);
   for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
-  const fn = focusNode(l);
+  const fn = focusNode(shownLane(l));
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);
   for (const p of l.prs) {
     rows.push({kind: 'pr', id: `L${key}${ID_SEP}pr${p.number}`, key, label: prLabel(p), tone: prTone(p), url: p.url});
@@ -339,7 +349,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     const foldedNeeds = section === 'needs' && opt.needsOpen === false;
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
       collapse: !foldedNeeds && folds.some((f) => !f), expand: !foldedNeeds && folds.some((f) => f),
-      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const} : {})});
+      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const, ...(addressable(snap) ? {} : {addressOff: true})} : {})});
     if (foldedNeeds) continue;
     if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
     if (section === 'ingestion') rows.push({kind: 'cols', id: 'Hingestion-cols', text: ingestHead(opt.width)});
@@ -392,6 +402,12 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
   }
   rows.push(...noteRows(snap, opt, rows.length > 0));
   return rows;
+}
+
+/** The MONITORING group alone, as the list draws it (the epics screen shows it above its table); no monitor: no rows. */
+export function monitorRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
+  const {notes: _notes, repos: _repos, ...rest} = snap;
+  return buildRows({...rest, needs: [], lanes: snap.lanes.filter((l) => l.section === 'monitoring')}, opt);
 }
 
 /** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */

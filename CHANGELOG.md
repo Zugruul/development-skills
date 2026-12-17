@@ -65,6 +65,92 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.139.1 — 2026-12-17
+
+- fix(herdr-graph-engineering): the graph panel opens with every lane row and the NEEDS YOU card collapsed (#1012) (`61187bd8`)
+
+### v0.139.0 — 2026-12-17
+
+- feat: ingest lanes fetch on an allowed agent profile, and a ClickUp preset through the enterprise connector (#1009) (`4b2321bb`)
+
+### v0.138.9 — 2026-12-17
+
+- fix(herdr-graph-engineering): the epics screen has [f focus], and f goes to the agent of the selected lane (#1008) (`2eab7f07`)
+- fix(herdr-graph-engineering): the data rules match pup, the Datadog CLI, as a Datadog command (#1007) (`1aea3e23`)
+
+### v0.138.8 — 2026-12-17
+
+- perf(herdr-graph-engineering): the event pass reads the open lanes only, and a trial never ticks real lanes (#1005) (`fea1c2a0`)
+
+### v0.138.7 — 2026-12-17
+
+- fix(herdr-graph-engineering): closed lanes are not built and written again without need (#1002) (`eccb6a16`)
+
+### v0.138.6 — 2026-12-17
+
+- fix(herdr-graph-engineering): an answer typed in the agent's own tab clears its question (#1004) (`64d451fe`)
+
+### v0.138.5 — 2026-12-17
+
+- fix(herdr-graph-engineering): the graph panel always has its epics screen, and starts the first epics with a button (#1003) (`9369b284`)
+
+### v0.138.4 — 2026-12-17
+
+- fix(herdr-graph-engineering): the graph panel keeps its lanes when view.json is over 8 MiB and the small file is late (#1001) (`8c09c882`)
+
+### v0.138.3 — 2026-12-17
+
+- fix(herdr-graph-engineering): a changed report shows in the panel also when the disk is slow (#1000) (`aed1b884`)
+
+### v0.138.2 — 2026-12-17
+
+- perf(herdr-graph-engineering): clicks and keys in the graph panel no longer wait for mouse movement, file reads or hidden screens (#996) (`32997418`)
+
+### v0.138.1 — 2026-12-17
+
+- fix(herdr-graph-engineering): agy gets a text only in its real input box, and stays open while its subagent works (#999) (`d5ecb4ff`)
+
+### v0.138.0 — 2026-12-17
+
+- feat(herdr-graph-engineering): a lane can run a role on agy (Antigravity CLI) when the user names it (#987) (`81e72d1d`)
+- fix(herdr-graph-engineering): the epoch test knows trial.sh as an exception with its reason (#998) (`50ecfe67`)
+
+### v0.137.0 — 2026-12-17
+
+- feat(herdr-graph-engineering): the epics screen shows the monitors, and the details of a monitor show its graphs (#997) (`6aba3485`)
+
+### v0.136.15 — 2026-12-17
+
+- fix(herdr-graph-engineering): a step that waits for the user always shows under NEEDS YOU (#992) (`4cd492d8`)
+
+### v0.136.14 — 2026-12-17
+
+- fix(herdr-graph-engineering): the details of a lane list its open pull requests above the graph (#995) (`2c671408`)
+
+### v0.136.13 — 2026-12-17
+
+- fix(herdr-graph-engineering): the answer box is quick and edits text as other programs do, and a button shows its true state (#994) (`d1fa2ead`)
+
+### v0.136.12 — 2026-12-17
+
+- fix(herdr-graph-engineering): only the user's own click opens a browser tab (#993) (`fbbc1a0b`)
+
+### v0.136.11 — 2026-12-17
+
+- fix(herdr-graph-engineering): the details of a paused lane start with the reason, and no view says that it runs (#990) (`3eb245cb`)
+
+### v0.136.10 — 2026-12-17
+
+- fix(herdr-graph-engineering): a look at an agent in Herdr's agents list never moves its row (#991) (`2690dc7a`)
+
+### v0.136.9 — 2026-12-17
+
+- fix(herdr-graph-engineering): the epics screen has an empty line between two epics (#989) (`3adb1b30`)
+
+### v0.136.8 — 2026-12-17
+
+- fix(herdr-graph-engineering): the epics screen shows the pull requests of a task, and details open on the screen where you are (#988) (`7712d8f1`)
+
 ### v0.136.7 — 2026-12-17
 
 - fix(herdr-graph-engineering): an agent that the plugin did not start shows the label of its tab in Herdr's agents list (#986) (`4bd25c82`)
@@ -1501,6 +1587,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.14.1 — 2026-12-17
+
+- fix(monitors-extended): the ClickUp connector preset may resolve the current user, for a filter such as assigned to me (#1010) (`5db2e6a2`)
+
+### v0.14.0 — 2026-12-17
+
+- feat: ingest lanes fetch on an allowed agent profile, and a ClickUp preset through the enterprise connector (#1009) (`4b2321bb`)
 
 ### v0.13.0 — 2026-12-11
 

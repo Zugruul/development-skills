@@ -17,6 +17,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions. R
 - **Follow the design system** of the findings (or the `design_system` input of the brief): its tokens and components in every mock. An option that breaks it says so in its summary, as an explicit deviation: what it breaks and why.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line, and never a loop without a time limit.
 
 ## Tools and sources
@@ -26,7 +27,7 @@ The `ui-design:ui-options` skill (OpenCode names it `ui-options`). Load it and f
 2. Design id per screen: `{lane}-<screen>`, round ids `-r<N>` as the skill says. In each page's `design-meta` block, add the keys `"screen": "<screen>"` and `"origin": "<origin>"` per option (`adapted from <link>`, `new idea`, or `derived from <design-id> <option>`).
 3. **The hub answer channel.** After every `$HUB ask`, wait for the answer with `ui-hub.sh wait --id <round id>`, as the ui-options skill says:
    - Claude Code: run it with `run_in_background` true. Its end wakes you.
-   - Codex and OpenCode: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
+   - Codex, OpenCode and agy: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
    Always scope `answers --consume` to your own round id.
 4. **Derive.** A favorite or liked aspects without `Use:`: build the next round from the picks and liked aspects, as the skill says. Each derived option's origin is `derived from <design-id> <option>`.
 5. **Approve.** A `Use: Option X` is the approval of the primary UI for that screen. Record it at once: `design-registry.sh pick <design-id> "Option X"`. Then ask for the alternatives: a round with the other liked options (and variants of them) under the design id `{lane}-<screen>-alt<N>`, one approval each. Each alternative is approved only by its own `Use:`, recorded with `design-registry.sh pick`. Never mark an option approved by any other way.

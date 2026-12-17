@@ -19,7 +19,7 @@ Specs and history in `docs/` and `SPEC*.md` also name plugins that were removed:
 | --- | --- | --- |
 | [`herdr`](plugins/herdr/README.md) | Teaches an agent to use [Herdr](https://herdr.dev): worktrees, agents, prompts, listening, status. Only Herdr, no workflow of its own, no knowledge of other plugins. | `herdr`, `bash`, `jq`, `git` |
 | [`herdr-graph-engineering`](plugins/herdr-graph-engineering/README.md) | Graph engineering on `herdr`: one orchestrator chat, each idea a lane running a small graph from a pattern until its definition of done. | `herdr` plugin, `jq`, `yq`, `git`; `gh` for pull requests |
-| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes (presets) for the `monitor` pattern of herdr-graph-engineering: `plugin-health`, `plugin-panel-truth`, `plugin-perf`, `monitor-system-metrics`, `monitor-system-logs`, `monitor-networking`. Renders a preset for this machine; the orchestrator starts the lane. Also the ingest presets for ingest lanes: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup`, `plugin-ingest-command`. | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
+| [`monitors-extended`](plugins/monitors-extended/README.md) | Ready-made monitor lanes (presets) for the `monitor` pattern of herdr-graph-engineering: `plugin-health`, `plugin-panel-truth`, `plugin-perf`, `monitor-system-metrics`, `monitor-system-logs`, `monitor-networking`. Renders a preset for this machine; the orchestrator starts the lane. Also the ingest presets for ingest lanes: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup`, `plugin-ingest-clickup-connector`, `plugin-ingest-command`. | `herdr-graph-engineering` plugin, `jq`, `yq`, `git` |
 | [`monitors-datadog`](plugins/monitors-datadog/README.md) | Ready-made Datadog monitor lane (preset) for the `monitor` pattern of herdr-graph-engineering: `datadog-slo`, a pup/install/login preflight, then SLO state, error budget left, burn and links through the user's own `pup` login, with generic filters and thresholds and no organization or personal data. Renders the preset; the orchestrator starts the lane. | `herdr-graph-engineering` plugin, `pup`, `jq`, `yq`, `git` |
 | [`ui-design`](plugins/ui-design/README.md) | Mocks UI options before implementation and lets the human decide on a local hub; accessibility in both themes, test ids, i18n. No workflow, no knowledge of other plugins. | `bash`, `jq`, `git`, `socat` (else `node` or `python3`) |
 
@@ -44,6 +44,8 @@ A `herdr-graph-engineering` lane may carry a **ticket**: the deliverable it work
 | Skill argument | `$ARGUMENTS` | left as written: the skill says to read the user's message | the same as Codex |
 | Question to the user | `AskUserQuestion` | `request_user_input` only where offered: plain text fallback | `question` |
 
+`agy` (Antigravity CLI) is not a client of the marketplace. `herdr-graph-engineering` can run it as a lane agent: `plugins/herdr-graph-engineering/docs/agy.md`. Never start a real `agy` with an empty or other `HOME` in a check or a test: without a login it opens the browser. Tests use a fake `agy`.
+
 In a skill: say what to do without a client's tool, take `../../` paths from the real folder of a linked skill, and give OpenCode's name for another plugin's skill. `tests/section-clients.sh` in each plugin and `check-marketplaces.sh` check what can be checked cheaply.
 
 ## Rules for every plugin
@@ -67,7 +69,8 @@ In a skill: say what to do without a client's tool, take `../../` paths from the
   7. `run_limit` (`scripts/src/proc.sh`) stops its command and its watchdog when the shell that started it is gone. The engine loop's exit trap stops them at once (`run_limit_stop`).
   8. `run-tests.sh --one SECTION-FILE` accepts a relative path. A missing file is `FAIL` with exit 2.
   9. `run-tests.sh` fails a section with a syntax error, a section that ends before its last line (`return`, `exit`), and a section that runs no check. It names the file. A section never uses `return` or `exit` at its top level.
- 10. The suite never builds or downloads the Rust binary. `HERDR_GRAPH_TEST_ENGINE=rust` runs it on a binary that exists (`HERDR_GRAPH_BIN`, else `engine/target/release/herdr-graph`); the default runs every bash body.
+ 10. A trial by hand follows the same rule: run the panel, or any program that can open a browser, with `bash plugins/herdr-graph-engineering/scripts/trial.sh DIR COMMAND...` and without real links. Never use the user's browser.
+ 11. The suite never builds or downloads the Rust binary. `HERDR_GRAPH_TEST_ENGINE=rust` runs it on a binary that exists (`HERDR_GRAPH_BIN`, else `engine/target/release/herdr-graph`); the default runs every bash body.
 - **Two manifests, same version.** `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, with the same version, and an entry in both `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`. Bump the version when behaviour changes, once, at merge time: never in a lane or feature branch; right before the merge, run `bash plugins/herdr-graph-engineering/scripts/bump-at-merge.sh` in the branch's checkout (it sets both manifests, the marketplace entry and `herdr-plugin.toml`), then push.
 - **Skill descriptions** have no angle brackets (Codex rejects them) and name the triggers a user would type.
 - No AI attribution or `Co-Authored-By` lines in commits, pull requests or files.

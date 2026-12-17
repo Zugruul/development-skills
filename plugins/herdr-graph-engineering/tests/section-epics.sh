@@ -160,6 +160,7 @@ lane "$EP_A" pause --lane q3 --value pause --text "wait for the shop" >/dev/null
 epic park fast-checkout >/dev/null
 check_eq "park: the state" '"parked"' "$(ejq '.epics[0].state')"
 check_eq "park: a queued lane is paused" '"epic fast-checkout is parked"' "$(ljq "$EP_A" q1 '.paused.text')"
+check_eq "park: the pause is the one of the epic" '"epic"' "$(ljq "$EP_A" q1 '.paused.by')"
 check_eq "park: also in another repository" '"epic fast-checkout is parked"' "$(ljq "$EP_B" q2 '.paused.text')"
 check_eq "park: the user's pause stays" '"wait for the shop"' "$(ljq "$EP_A" q3 '.paused.text')"
 check_eq "park: a running lane runs on" "null" "$(ljq "$EP_A" cart '.paused')"
@@ -325,6 +326,23 @@ check "a tick that writes view-epics.json starts at most 5 more ($with)" "few" "
 echo x >"$EP_STATE/note"
 with="$( : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; ticks "$EP_C"); wc -l <"$EP_TMP/proc.count" | tr -d ' ')"
 check "a change in the epics folder makes no full tick ($with)" "skipped" "$([ "$with" -le $((without + 5)) ] && echo skipped || echo "full: $with, $without before")"
+
+echo "== epics: show reads the costs of all lanes with one jq =="
+EP_K="$EP_C/.git/herdr-graph/costs"
+mkdir -p "$EP_K"
+# show_jq: the jq processes of one show --json
+show_jq() { : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; epic show --json >/dev/null); grep -c '^jq$' "$EP_TMP/proc.count"; }
+costs_of() { epic show --json | jq -c '[.epics[] | select(.id == "race-1" or .id == "race-2") | [.id, .cost.usd, .cost.unknown]] | sort'; }
+printf '{"total":{"cost":1.234,"unknown":false}}\n' >"$EP_K/c1.json"
+one="$(show_jq)"
+check_eq "one lane with a cost" '[["race-1",1.23,false],["race-2",null,null]]' "$(costs_of)"
+for i in 2 3 5 6; do printf '{\n  "total": {"cost": %s.25}\n}' "$i" >"$EP_K/c$i.json"; done
+printf '{"total":{"unknown":true}}' >"$EP_K/c4.json"
+six="$(show_jq)"
+check_eq "six lanes with a cost start no more jq than one ($one and $six)" "$one" "$six"
+check_eq "the sums of six lanes" '[["race-1",6.73,false],["race-2",11.5,true]]' "$(costs_of)"
+printf '{ cut' >"$EP_K/c2.json"; : >"$EP_K/c5.json"; printf '[1]' >"$EP_K/c6.json"
+check_eq "a cost file that cannot be read counts for nothing, the others still do" '[["race-1",4.48,false],["race-2",0,true]]' "$(costs_of)"
 
 # the sections below have their own state folder (ep takes it from EP_STATE) and repository
 EP_D="$EP_TMP/lab"
@@ -647,6 +665,8 @@ rt="$(cat "$PLUGIN/references/router.md")"
 vc="$(cat "$PLUGIN/references/view-contract.md")"
 for c in make rename merge order park open close undo restore show; do check "skill: epic.sh $c" "epic.sh\" $c" "$sk"; done
 check "skill: 'task' is the user's word for lane" "a task is a lane" "$sk"
+check "skill: the request of [set up epics] in the panel" "Epics setup request v1" "$sk"
+check "skill: the panel sends that name" "Epics setup request v1" "$(cat "$PLUGIN/panel/src/model/epics-message.ts")"
 check "router: one answer for the list of an epic" "One answer settles the lane types of every lane in the list" "$rt"
 check "router: the rule outside a list stays" "One lane type question per lane" "$rt"
 check "router: small repairs get no epic" "small repair" "$rt"
@@ -660,4 +680,4 @@ check "README: the Epics section" "## Epics" "$(cat "$PLUGIN/README.md")"
 check "orchestrate: reads the epic rules" "Epics" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 rm -rf "${EP_TMP:?}"
-unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost fresh states age ids bad three noappend mid undos nowrite
+unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost show_jq costs_of fresh states age ids bad three noappend mid undos nowrite

@@ -86,14 +86,14 @@ test('without view-panel.json, view.json is read as before', () => {
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('want: an open closed lane gets its full record from view.json; dropped, it is a summary again', () => {
+test('want: an open closed lane gets its full record from view.json; dropped, it is a summary again', async () => {
   const dir = folder();
   try {
     const source = new FileSource([dir], NO_WATCH);
     const seen: number[] = [];
     const stop = source.subscribe((s) => seen.push(s.lanes.length));
     try {
-    source.want(['/r#old-7']);
+    await source.want(['/r#old-7']);
     const lanes = source.current().lanes;
     const open = lanes.find((l) => l.lane === 'old-7');
     assert.equal(open?.slim, undefined, 'the opened lane is whole');
@@ -103,21 +103,21 @@ test('want: an open closed lane gets its full record from view.json; dropped, it
     assert.equal(lanes.find((l) => l.lane === 'old-8')?.slim, true, 'the others stay summaries');
     assert.equal(lanes.length, 201, 'no lane is added or lost');
     assert.ok(seen.length >= 1, 'the change is sent to the listeners');
-    source.want([]);
+    await source.want([]);
     assert.equal(source.current().lanes.find((l) => l.lane === 'old-7')?.slim, true, 'closed again: a summary');
     } finally { stop(); }
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('want: an open lane, a key that is not slim or a missing view.json change nothing', () => {
+test('want: an open lane, a key that is not slim or a missing view.json change nothing', async () => {
   const dir = folder(3);
   try {
     const source = new FileSource([dir], NO_WATCH);
     const before = source.current();
-    source.want(['/r#live-one', '/r#nope']);
+    await source.want(['/r#live-one', '/r#nope']);
     assert.equal(source.current(), before, 'no new snapshot');
     rmSync(join(dir, 'view.json'));
-    source.want(['/r#old-1']);
+    await source.want(['/r#old-1']);
     assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.slim, true, 'the summary stays');
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
@@ -143,7 +143,9 @@ test('the panel draws the CLOSED rows from the summaries and opens one in full',
     open.stdin.write('\r');
     await wait(20);
     open.stdin.write('4');
-    await wait(WANT_REST_MS + 60); // the source reads the full record once the cursor rests
+    // the source reads the full record once the cursor rests; the read is asynchronous: at most 5 s
+    await wait(WANT_REST_MS);
+    for (let i = 0; i < 500 && !strip(open.lastFrame()).includes('ENDMARK'); i++) await wait(10);
     frame = strip(open.lastFrame());
     assert.match(frame, /ENDMARK/, `the info tab shows the full idea, from view.json:\n${frame}`);
     assert.equal(second.current().lanes.find((l) => l.lane === 'old-199')?.slim, undefined, 'the open lane is whole in the source');
@@ -187,7 +189,7 @@ const slowOf = (s: FileSource) => {
   return live && node ? slowNode(live, node, lanes, NOW) : 'no node';
 };
 
-test('the stats popup reads the same from the summaries as from view.json, before and after want', () => {
+test('the stats popup reads the same from the summaries as from view.json, before and after want', async () => {
   const dir = statsFolder();
   try {
     const slim = new FileSource([dir], NO_WATCH);
@@ -198,13 +200,13 @@ test('the stats popup reads the same from the summaries as from view.json, befor
     rmSync(d, {recursive: true, force: true});
     assert.match(full, /failed checks\s+3/, `view.json counts 3 failed checks:\n${full}`);
     assert.equal(statsText(slim), full, 'nothing open: the same stats');
-    slim.want(['/r#old-1']);
+    await slim.want(['/r#old-1']);
     assert.equal(slim.current().lanes.find((l) => l.lane === 'old-1')?.slim, undefined, 'old-1 is open');
     assert.equal(statsText(slim), full, 'a lane open: the same stats');
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('the slow mark of a running node is the same from the summaries as from view.json, before and after want', () => {
+test('the slow mark of a running node is the same from the summaries as from view.json, before and after want', async () => {
   const dir = statsFolder();
   try {
     const slim = new FileSource([dir], NO_WATCH);
@@ -214,7 +216,7 @@ test('the slow mark of a running node is the same from the summaries as from vie
     rmSync(d, {recursive: true, force: true});
     assert.equal(full, null, 'from view.json: 40 min is not over twice the median of 10 runs');
     assert.deepEqual(slowOf(slim), full, 'nothing open: the same mark');
-    slim.want(['/r#old-2']);
+    await slim.want(['/r#old-2']);
     assert.deepEqual(slowOf(slim), full, 'a lane open: the same mark');
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
@@ -233,17 +235,18 @@ test('5 quick cursor moves over CLOSED rows ask the source for one open set, not
     calls.length = 0;
     for (const k of ['j', 'j', 'j', 'j', 'k']) { app.stdin.write(k); await wait(10); }
     await wait(300);
+    for (let i = 0; i < 500 && inner.current().lanes.find((l) => l.lane === 'old-196')?.slim; i++) await wait(10);
     assert.ok(calls.length <= 1, `at most one want after the moves, got ${calls.length}: ${JSON.stringify(calls)}`);
     assert.deepEqual(calls.at(-1), ['/r#old-196'], 'the last lane under the cursor is the one open');
     assert.equal(inner.current().lanes.find((l) => l.lane === 'old-196')?.slim, undefined, 'it is whole');
   } finally { for (const f of after) f(); rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('a new facts fetch alone (the summary\'s gh) does not read the open lane\'s full record again', () => {
+test('a new facts fetch alone (the summary\'s gh) does not read the open lane\'s full record again', async () => {
   const dir = folder(3);
   try {
     const source = new FileSource([dir], NO_WATCH);
-    source.want(['/r#old-1']);
+    await source.want(['/r#old-1']);
     assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.idea, IDEA, 'open: the full idea');
     // view.json changes, but the summary only in its gh: the full record already read stays
     const lanes = JSON.parse(readFileSync(join(dir, 'view.json'), 'utf8')) as Array<Record<string, unknown>>;
@@ -253,7 +256,7 @@ test('a new facts fetch alone (the summary\'s gh) does not read the open lane\'s
     writeFileSync(join(dir, 'view-panel.json'), JSON.stringify(slim.map((l) => ({...l, gh}))));
     const later = (Date.now() + 5_000) / 1000;
     utimesSync(join(dir, 'view-panel.json'), later, later);
-    source.refresh();
+    await source.refresh();
     assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.gh?.fetched_at, undefined, 'the open lane shows its full record');
     assert.equal(source.current().lanes.find((l) => l.lane === 'old-1')?.idea, IDEA, 'view.json is not read again');
   } finally { rmSync(dir, {recursive: true, force: true}); }

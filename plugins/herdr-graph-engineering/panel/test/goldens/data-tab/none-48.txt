@@ -1,0 +1,48 @@
+ ▌control│epics│standup  ` switches
+ ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
+ ▸ NEEDS YOU (1) · paint-fence
+ NEEDS YOU (1) ▸ on the card a… [N address all]
+
+ MONITORING (2)                        [expand]
+     name      check  find until
+ ▸ ◉ watch-so… 11:50  2    the rain …  [stop] x
+ ▸ ◉ watch-ra… 11:50  0    the rain …  [stop] x
+
+ PAUSED (1)                            [expand]
+ ▸ draw-maze  pair · garden
+
+ WORKING (2)                           [expand]
+ ▸ sweep-yard  pair · garden
+ ──────────────────────────────────────────────
+ watch-soil  monitoring · monitor  (Esc: back)
+ ‹ gra  rep  act  inf  obs  sta  7 data ›
+
+ no data yet: this monitor has no data streams
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ [f focus] [S stop → done] [x move to closed]
+ ──────────────────────────────────────────────
+

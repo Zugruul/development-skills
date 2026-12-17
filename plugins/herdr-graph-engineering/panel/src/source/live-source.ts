@@ -14,17 +14,20 @@
 //           dismissal of an occurrence (panel-ui.json dismissed_alerts) hides the item and the line.
 //   epics   what `epic.sh show --json` gives (source/epics-source.ts), run when a file of the epics changes.
 //   now     a clock for the durations; it reads no file and spawns nothing.
-// While nothing changes it spawns nothing: one stat per watched file per poll.
+// While nothing changes it spawns nothing: one stat per watched file per poll. Only the first reads
+// block; a poll waits for its files outside the main thread, which takes the keys, and one poll runs
+// at a time. A file that could not be read keeps its last content, and the next poll reads it again.
 
-import {readdirSync, statSync, watch, type FSWatcher} from 'node:fs';
-import {readBounded, readBoundedSync} from './bounded-read.js';
+import {statSync, watch, type FSWatcher} from 'node:fs';
+import {readdir} from 'node:fs/promises';
+import {readBounded, readBoundedSync, stampAt, stampOf, type Bounded} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
 import {toFiles} from '../model/file-refs.js';
 import type {OrchestratorNeed, UserNote, ViewSnapshot} from '../model/types.js';
 import {EpicsSource, type EpicsSourceOptions} from './epics-source.js';
 import {FileSource, newerLine} from './file-source.js';
 import {ghStaleOf, type GhStale} from './gh-stale.js';
-import {readDismissedAlerts} from './ui-state.js';
+import {pollDismissedAlerts, readDismissedAlerts} from './ui-state.js';
 import type {ViewSource} from './view-source.js';
 
 export interface LiveSourceOptions {
@@ -66,11 +69,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 const ALERT_SESSION = '(panel)';
 const NO_FOLDER = 'no lane folder found (scripts/panel-sources.sh): start a lane, or pass --view-dir';
 
-/** A file's change stamp, or "missing". */
-function stampOf(path: string): string {
+/** A file's change stamp, or "missing"; it blocks (the first reads). */
+function stampNow(path: string): string {
   try {
-    const s = statSync(path);
-    return `${s.mtimeMs}:${s.size}:${s.ino}`;
+    return stampOf(statSync(path));
   } catch {
     return 'missing';
   }
@@ -129,26 +131,32 @@ export class LiveSource implements ViewSource {
   private discoverAgain = false;
   private discoverProblem = '';
   private debounce: NodeJS.Timeout | null = null;
+  private checking = false;
+  private checkAgain = false;
   private closed = false;
 
   constructor(private readonly opt: LiveSourceOptions) {
     this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch});
     this.epics = opt.epics ? new EpicsSource(opt.epics, () => this.emit()) : null;
-    this.checkGh();
-    this.checkDismissed();
+    this.ghStamp = stampNow(opt.ghStatusPath);
+    if (this.ghStamp !== 'missing') this.takeGh(readBoundedSync(opt.ghStatusPath, STATUS_MAX));
+    if (opt.uiStatePath) {
+      this.uiStamp = stampNow(opt.uiStatePath);
+      this.dismissed = readDismissedAlerts(opt.uiStatePath);
+    }
     this.snap = this.build();
     this.stopFiles = this.files.subscribe(() => this.emit());
-    if (opt.laneDirs) this.epics?.setDirs(opt.laneDirs);
+    if (opt.laneDirs) void this.epics?.setDirs(opt.laneDirs);
     if (!opt.laneDirs) {
-      if (opt.registryPath) this.registryStamp = stampOf(opt.registryPath);
+      if (opt.registryPath) this.registryStamp = stampNow(opt.registryPath);
       this.runDiscover();
     }
-    this.checkSessions();
+    void this.checkSessions();
     if (opt.watch) {
       const dirs = new Set([opt.sessionDir, dirname(opt.ghStatusPath), ...(opt.registryPath && !opt.laneDirs ? [dirname(opt.registryPath)] : [])]);
       for (const dir of dirs) this.watchDir(dir);
     }
-    this.timers.push(setInterval(() => this.checkAll(), opt.pollMs));
+    this.timers.push(setInterval(() => { if (!this.checking) void this.checkAll(); }, opt.pollMs));
     this.timers.push(setInterval(() => this.emit(), opt.clockMs));
   }
 
@@ -162,12 +170,16 @@ export class LiveSource implements ViewSource {
   }
 
   want(keys: readonly string[]): void {
-    this.files.want(keys);
+    void this.files.want(keys);
+  }
+
+  hold(ms: number): void {
+    this.files.hold(ms);
   }
 
   /** r: the epics are read again, also with no change of their files. */
   refresh(): void {
-    this.epics?.refresh();
+    void this.epics?.refresh();
   }
 
   onPoll(onPoll: () => void): () => void {
@@ -190,7 +202,7 @@ export class LiveSource implements ViewSource {
     try {
       const w = watch(dir, () => {
         if (this.debounce) clearTimeout(this.debounce);
-        this.debounce = setTimeout(() => this.checkAll(), this.opt.debounceMs);
+        this.debounce = setTimeout(() => void this.checkAll(), this.opt.debounceMs);
       });
       w.on('error', () => w.close());
       this.watchers.push(w);
@@ -199,20 +211,28 @@ export class LiveSource implements ViewSource {
     }
   }
 
-  private checkAll(): void {
+  /** One look at every file; one asked for while it runs (a folder event) follows it. */
+  private async checkAll(): Promise<void> {
     if (this.closed) return;
-    if (!this.opt.laneDirs && this.opt.registryPath) {
-      const stamp = stampOf(this.opt.registryPath);
-      if (stamp !== this.registryStamp) {
-        this.registryStamp = stamp;
-        this.runDiscover();
-      }
+    if (this.checking) { this.checkAgain = true; return; }
+    this.checking = true;
+    try {
+      const [, , , gh, dismissed] = await Promise.all([this.checkRegistry(), this.checkSessions(), this.epics?.check(), this.checkGh(), this.checkDismissed()]);
+      if (this.closed) return;
+      if (gh || dismissed) this.emit();
+      for (const p of this.pollers) p();
+    } finally {
+      this.checking = false;
     }
-    this.checkSessions();
-    this.epics?.check();
-    const gh = this.checkGh();
-    if (this.checkDismissed() || gh) this.emit();
-    for (const p of this.pollers) p();
+    if (this.checkAgain) { this.checkAgain = false; void this.checkAll(); }
+  }
+
+  private async checkRegistry(): Promise<void> {
+    if (this.opt.laneDirs || !this.opt.registryPath) return;
+    const stamp = await stampAt(this.opt.registryPath);
+    if (this.closed || stamp === this.registryStamp) return;
+    this.registryStamp = stamp;
+    this.runDiscover();
   }
 
   /** Finds the lane folders; a run asked for while one runs follows it. */
@@ -232,27 +252,25 @@ export class LiveSource implements ViewSource {
     ).finally(() => {
       this.discovering = false;
       if (this.closed) return;
-      this.epics?.setDirs(this.files.dirs());
+      void this.epics?.setDirs(this.files.dirs());
       this.emit();
       if (this.discoverAgain) { this.discoverAgain = false; this.runDiscover(); }
     });
   }
 
   /** Reads the session files whose stamp changed; a removed file takes its needs away. */
-  private checkSessions(): void {
-    let names: string[] = [];
-    try {
-      names = readdirSync(this.opt.sessionDir).filter((n) => n.endsWith('.yaml'));
-    } catch {
-      names = [];
-    }
-    const present = new Set(names.map((n) => join(this.opt.sessionDir, n)));
+  private async checkSessions(): Promise<void> {
+    const names = (await readdir(this.opt.sessionDir).catch((): string[] => [])).filter((n) => n.endsWith('.yaml'));
+    const present = new Map(await Promise.all(names.map(async (n) => {
+      const path = join(this.opt.sessionDir, n);
+      return [path, await stampAt(path)] as const;
+    })));
+    if (this.closed) return;
     let removed = false;
     for (const path of this.sessions.keys()) {
       if (!present.has(path)) { this.sessions.delete(path); removed = true; }
     }
-    for (const path of present) {
-      const stamp = stampOf(path);
+    for (const [path, stamp] of present) {
       const st = this.sessions.get(path) ?? {stamp: '', needs: [], notes: [], problem: ''};
       if (stamp === st.stamp) continue;
       st.stamp = stamp;
@@ -265,6 +283,7 @@ export class LiveSource implements ViewSource {
         if (!current()) return undefined;
         const problem = !read.ok ? `session file ${read.reason} (last needs kept): ${path}` : read.cut ? `session file over 1 MiB (last needs kept): ${path}` : '';
         if (problem || !read.ok || read.cut) {
+          if (!read.ok) st.stamp = '';
           if (problem !== st.problem) { st.problem = problem; this.emit(); }
           return undefined;
         }
@@ -285,13 +304,19 @@ export class LiveSource implements ViewSource {
   }
 
   /** Re-reads status.json when it changed; true when the stale line changed. */
-  private checkGh(): boolean {
-    const stamp = stampOf(this.opt.ghStatusPath);
+  private async checkGh(): Promise<boolean> {
+    const stamp = await stampAt(this.opt.ghStatusPath);
     if (stamp === this.ghStamp) return false;
     this.ghStamp = stamp;
+    const read = stamp === 'missing' ? null : await readBounded(this.opt.ghStatusPath, STATUS_MAX);
+    if (read && !read.ok) this.ghStamp = '';
+    return this.takeGh(read);
+  }
+
+  /** Takes status.json as read (null: there is none); true when the stale line changed. */
+  private takeGh(read: Bounded | null): boolean {
     let stale: GhStale | null = null;
-    if (stamp !== 'missing') {
-      const read = readBoundedSync(this.opt.ghStatusPath, STATUS_MAX);
+    if (read) {
       try {
         if (!read.ok || read.cut) throw new Error('not read');
         stale = ghStaleOf(JSON.parse(read.text));
@@ -305,12 +330,14 @@ export class LiveSource implements ViewSource {
   }
 
   /** Re-reads the dismissed alerts when panel-ui.json changed (this panel or another wrote it); true when it was read. */
-  private checkDismissed(): boolean {
+  private async checkDismissed(): Promise<boolean> {
     if (!this.opt.uiStatePath) return false;
-    const stamp = stampOf(this.opt.uiStatePath);
+    const stamp = await stampAt(this.opt.uiStatePath);
     if (stamp === this.uiStamp) return false;
+    const dismissed = await pollDismissedAlerts(this.opt.uiStatePath);
+    if (!dismissed) return false;
     this.uiStamp = stamp;
-    this.dismissed = readDismissedAlerts(this.opt.uiStatePath);
+    this.dismissed = dismissed;
     return true;
   }
 

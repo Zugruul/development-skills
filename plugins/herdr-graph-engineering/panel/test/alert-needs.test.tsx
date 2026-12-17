@@ -35,7 +35,7 @@ function setup(view: object = {}) {
   const root = mkdtempSync(join(tmpdir(), 'panel-alert-needs-'));
   const dirs = ['a', 'b'].map((n) => join(root, n));
   for (const d of [...dirs, join(root, 'gh'), join(root, 'sessions')]) mkdirSync(d);
-  for (const d of dirs) put(join(d, 'view.json'), JSON.stringify([{...(FIXTURE.lanes[0] as object), ...view, section: 'working', lane: `l-${d.slice(-1)}`}]));
+  for (const d of dirs) put(join(d, 'view.json'), JSON.stringify([{...(FIXTURE.lanes[0] as object), questions: [], asks: [], question: '', ...view, section: 'working', lane: `l-${d.slice(-1)}`}]));
   const ui = uiStatePath({XDG_STATE_HOME: root});
   const status = (s: object): void => put(join(root, 'gh', 'status.json'), JSON.stringify(s));
   const sources: LiveSource[] = [];

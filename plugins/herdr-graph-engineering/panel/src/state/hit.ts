@@ -15,11 +15,14 @@ import {graphHead, mapHeight} from '../model/detail-lines.js';
 import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
-import type {Line} from '../model/lines.js';
-import type {Intent} from './intent.js';
+import type {Line, Seg} from '../model/lines.js';
+import {asDetail} from './in-place.js';
+import {onMonitors} from './epics.js';
+import type {TabData} from '../model/data-tab.js';
+import {shownTab, type Intent} from './intent.js';
 import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
-import type {StandupSummary} from '../model/types.js';
+import type {Lane, StandupSummary} from '../model/types.js';
 import {
   chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
@@ -40,6 +43,10 @@ export interface Context extends DataContext {
   readonly standupSummary?: StandupSummary;
   /** The lines of the epics screen as drawn, while it is open. */
   readonly epicsDrawn?: readonly Line[];
+  /** The lane whose details are open on the epics or the standup screen (state/in-place.ts). */
+  readonly placed?: Lane;
+  /** The data tab: the streams of the monitor as read (source/lane-streams.ts). */
+  readonly streams?: TabData | null | undefined;
   /** The next move card as drawn (state/context.ts): a click on its buttons acts on its move. */
   readonly card?: {readonly top: number; readonly rows: number; readonly lines: readonly CardLine[]};
 }
@@ -48,7 +55,7 @@ export interface Context extends DataContext {
 export const INK_MAP: MapDrawing = {
   wide: wideFits,
   stationLine: (lane, now, width, rows, station, layout) => {
-    const head = graphHead(lane, width).length;
+    const head = graphHead(lane, width, now).length;
     return head + stationLine(lane, now, width, mapHeight(head, rows), station, layout);
   },
 };
@@ -60,8 +67,6 @@ export const INK_MAP: MapDrawing = {
  */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const c: Context = ctx.map ? ctx : {...ctx, map: INK_MAP};
-  // the epics went away: the control screen, as drawn (the saved screen stays)
-  if (state.screen === 'epics' && !ctx.epicsTab) return update({...state, screen: 'control'}, intent, c);
   if (intent.type !== 'click' && intent.type !== 'hover') return transition(state, intent, c);
   // an armed CLOSED button: its own click (on [confirm?]) and the mouse moving keep it; a click on
   // another CLOSED button, found where it is drawn now (beside [confirm?]), arms that one; any other
@@ -153,9 +158,11 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (chip) return () => update(state, chip.intent, ctx);
   // the top tabs, the panel's first line
   if (ctx.topTabs && line === 0) {
-    const tab = segAt(topTabLine(state.screen, ctx.standupSummary, (ctx.columns ?? 80) - 2, ctx.epicsTab === true), col)?.screen;
+    const tab = segAt(topTabLine(state.screen, ctx.standupSummary, (ctx.columns ?? 80) - 2), col)?.screen;
     return tab && tab !== state.screen ? () => update(state, {type: 'screen', screen: tab}, ctx) : null;
   }
+  const onDetail = d !== null && line >= d.top && col >= d.left;
+  if (ctx.placed && onDetail) return detailHit(state, line, col, ctx);
   if (state.screen === 'standup') return standupHit(state, line, col, ctx);
   // the next move card, under the strip: its buttons act on its move
   const card = ctx.card;
@@ -164,14 +171,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
     return intent ? () => update(state, intent, ctx) : null;
   }
   if (state.screen === 'epics') return epicsHit(state, line, col, ctx);
-  if (d && line >= d.top && col >= d.left) {
-    // the detail (or the wide preview): only its targets act (model/targets-cells.ts)
-    const lane = selectedLane(state, ctx);
-    const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
-    if (!target || !lane) return null;
-    if (target.intent.type === 'tabTo' && state.mode === 'detail' && target.intent.tab === state.tab) return null;
-    return () => update(state, target.intent, ctx);
-  }
+  if (onDetail) return detailHit(state, line, col, ctx);
   const row = line - listTop;
   if (row < 0 || row >= listRows || col >= listWidth) return null;
   const idx = listScroll(state, ctx) + row;
@@ -202,17 +202,56 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   return () => rowClick(state, target, idx, line, col, ctx);
 }
 
-/** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it. */
-function epicsHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+/** The target of the detail at a pane line and column: control's, or the one open on the epics or the standup screen. */
+function detailTarget(given: PanelState, line: number, col: number, ctx: Context): Target | null {
+  const state = ctx.placed ? asDetail(given, ctx.placed).state : given;
+  const lane = ctx.placed ?? selectedLane(state, ctx);
+  if (!lane) return null;
+  return targetAt({...state, tab: shownTab(state.tab, lane), boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {}), ...(ctx.streams !== undefined ? {streams: ctx.streams} : {})}, line, col);
+}
+
+/** A click in the detail (or the wide preview): only its targets act (model/targets-cells.ts). */
+function detailHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+  const target = detailTarget(state, line, col, ctx);
+  if (!target) return null;
+  if (target.intent.type === 'tabTo' && (ctx.placed || state.mode === 'detail') && target.intent.tab === state.tab) return null;
+  return () => update(state, target.intent, ctx);
+}
+
+/** The line of the epics screen at a pane line, or -1. */
+function epicsLineAt(line: number, ctx: Context): number {
   const e = ctx.epics;
-  if (!e || !ctx.epicsDrawn) return null;
+  if (!e) return -1;
   const win = windowFor(e.total, e.rows);
   const r = line - ctx.layout.listTop;
-  if (r < 0 || r >= win.rows) return null;
-  const at = segAt(ctx.epicsDrawn[Math.max(0, Math.min(state.epicsScroll, win.max)) + r], col);
+  return r < 0 || r >= win.rows ? -1 : Math.max(0, Math.min(e.top, win.max)) + r;
+}
+
+/** The piece of the epics screen at a pane line and column, or null. */
+function epicsSeg(line: number, col: number, ctx: Context): Seg | null {
+  return segAt(ctx.epicsDrawn?.[epicsLineAt(line, ctx)], col);
+}
+
+/** A click on the monitors above the table: what it does on the control screen. */
+function monitorHit(state: PanelState, row: Row, idx: number, line: number, col: number, ctx: Context): Hit | null {
+  const width = ctx.placed ? ctx.layout.listWidth : (ctx.columns ?? 80) - 2;
+  if (col < 0 || col >= width) return null;
+  if (row.kind === 'header') {
+    const b = groupButtons(row, width).find((g) => col >= g.from && col < g.to);
+    return b ? () => onMonitors(state, ctx, (s, c) => foldGroup(s, row.section, b.open, c)) : null;
+  }
+  return isSelectable(row) ? () => onMonitors(state, ctx, (s, c) => rowClick(s, row, idx, line, col, {...ctx, ...c, popup: ctx.popup, layout: {...ctx.layout, listWidth: width}})) : null;
+}
+
+/** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it, the number of a pull request opens it in the browser. */
+function epicsHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+  const idx = epicsLineAt(line, ctx);
+  const monitor = ctx.epics?.monitors[idx];
+  if (monitor) return monitorHit(state, monitor, idx, line, col, ctx);
+  const at = epicsSeg(line, col, ctx);
   if (at?.item === undefined) return null;
   const index = at.item;
-  return () => update(state, {type: at.fold !== undefined ? 'epicsFold' : 'epicsItem', index}, ctx);
+  return () => update(state, {type: at.fold !== undefined ? 'epicsFold' : at.open ? 'epicsPr' : 'epicsItem', index}, ctx);
 }
 
 /** A click on the standup screen: a change selects it (a second click opens its lane), a heading or its marker folds or unfolds it, [copy] copies its day, #N opens the PR, the last line's buttons act. */
@@ -220,8 +259,9 @@ function standupHit(state: PanelState, line: number, col: number, ctx: Context):
   const s = ctx.standup;
   if (!s) return null;
   const {listTop} = ctx.layout;
-  const width = (ctx.columns ?? 80) - 2;
-  if (line === listTop + ctx.listHeight - 1) {
+  const width = ctx.placed ? ctx.layout.listWidth : (ctx.columns ?? 80) - 2;
+  const height = ctx.placed ? ctx.layout.listRows : ctx.listHeight;
+  if (height > 1 && line === listTop + height - 1) {
     const b = segAt(standupFooterLine(width), col);
     if (b?.slack) return () => update(state, {type: 'standupNote', all: true}, ctx);
     if (b?.foldAll !== undefined) { const open = b.foldAll; return () => update(state, {type: 'standupFoldAll', open}, ctx); }
@@ -231,8 +271,8 @@ function standupHit(state: PanelState, line: number, col: number, ctx: Context):
   const r = line - listTop;
   const win = windowFor(s.total, s.rows);
   if (r < 0 || r >= win.rows) return null;
-  const first = Math.max(0, Math.min(state.standupScroll, win.max));
-  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor, state.standupCollapsed, '', standupShareable(ctx.standupSummary, ctx.lanes)).lines[first + r], col);
+  const first = Math.max(0, Math.min(s.top ?? state.standupScroll, win.max));
+  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor, state.standupCollapsed, s.error ?? '', standupShareable(ctx.standupSummary, ctx.lanes)).lines[first + r], col);
   if (at?.share !== undefined) { const index = at.share; return () => update(state, {type: 'standupShareItem', index}, ctx); }
   if (at?.copyDay) { const day = at.copyDay; return () => update(state, {type: 'standupCopyDay', day}, ctx); }
   if (at?.fold !== undefined && at.item !== undefined) { const index = at.item; return () => update(state, {type: 'standupFold', index}, ctx); }
@@ -310,13 +350,14 @@ function hovered(state: PanelState, line: number, col: number, ctx: Context): Pa
   return hoverId === state.hoverId && hoverLink === state.hoverLink && pointer === state.pointer ? state : {...state, hoverId, hoverLink, pointer};
 }
 
-/** The target of the detail link (a segment with `open`) at a pane line and column, or null. */
+/** The target of the detail link, or of the pull request of the epics screen (a segment with `open`), at a pane line and column, or null. */
 function linkAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
   const d = ctx.layout.detail;
-  if (state.screen === 'epics' || !d || line < d.top || col < d.left) return null;
-  const lane = selectedLane(state, ctx);
-  if (!lane) return null;
-  const target = targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
+  const onDetail = d !== null && line >= d.top && col >= d.left;
+  // the number of a pull request on the epics screen
+  if (state.screen === 'epics' && !(ctx.placed && onDetail)) return epicsSeg(line, col, ctx)?.open ?? null;
+  if (!onDetail) return null;
+  const target = detailTarget(state, line, col, ctx);
   return target?.intent.type === 'open' ? target.intent.url : null;
 }
 

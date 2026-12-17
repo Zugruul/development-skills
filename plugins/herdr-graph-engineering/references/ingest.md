@@ -19,7 +19,7 @@ bash scripts/ingest.sh new --repo DIR --source github --instance devskills-bugs 
 ```
 
 - `--source`: the source slug (`github`, `jira`, `clickup`, or a custom name such as `sentry-errors`).
-- `--preset`: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup` or `plugin-ingest-command`. The default follows the source slug; a custom slug takes `plugin-ingest-command`. A built-in preset belongs to its own source (`github`, `jira`, `clickup`): another source with it is refused (`BAD PRESET`, exit 2).
+- `--preset`: `plugin-ingest-github-issues`, `plugin-ingest-jira`, `plugin-ingest-clickup`, `plugin-ingest-clickup-connector` or `plugin-ingest-command`. The default follows the source slug (`clickup` takes `plugin-ingest-clickup`); a custom slug takes `plugin-ingest-command`. A built-in preset belongs to its own source (`github`, `jira`, `clickup`): another source with it is refused (`BAD PRESET`, exit 2).
 - `--instance`: free choice. The default is a slug of `--scope`.
 - `--lane`: the lane name. The default is `ingest-<instance>`, trimmed to 24 characters. A clash asks for `--lane` (`NAME CLASH`, exit 6).
 - `--command`: the adapter (see "Adapters").
@@ -118,6 +118,20 @@ The fetch pipes the adapter's stdout through `data-rules.sh sanitize --source <s
 
 Every item file holds `id`, `title`, `url`, `body`, `priority`, `labels`, `source`, `updated_at`, then what the lane adds: `stage`, `fetched_at`, and later `parent`, `refreshed_at`, `consumed_at`, `lane`, `pr`, `outcome`, `done_at`, `archived_at`, `reason`. A sanitized item also has `sanitized: true`, and a refused one `refused: true`.
 
+### An adapter on a profile
+
+Some sources are reached only by one account: for example ClickUp through the connector of an enterprise Claude account covered by a BAA, while the engineering account may not read it. The setting `profile` (an agent kind: `claude`, `codex` or `opencode`; default `off`) runs the adapter on the allowed profile of that kind, the way the engine starts an agent on it ([Data rules](data-rules.md#agent-profiles-at-start)):
+
+1. The tags are the marks of the source (`<source>/<instance>` and the names it is under) and, for a declared command source, of the system it reads. A source with no mark has no profile to pick: the fetch fails (`profile K needs a marked source ...`).
+2. `data-rules.sh pick --kind K --tags T` picks the profile. `NO ALLOWED PROFILE`: the fetch fails at once, and the adapter never runs.
+3. The adapter runs with the profile's env (`CLAUDE_CONFIG_DIR=...`), `HERDR_GRAPH_PROFILE` and a fresh verify file under the protected folder (`protected/verify/ingest-<lane>.json`), with no lane-agent mark. The client it starts (`claude -p`) verifies the profile in its own session start, as a lane agent does, so the tool guard of that session lets it reach the marked source.
+4. The items are kept only when the verify file says `VERIFIED` for that profile. Any other result, or no file: the fetch fails (`profile P not verified (RESULT): nothing of this fetch is kept`), and the buffer stays as it was. The verify file is removed after each fetch.
+5. Each item still goes through the sanitizer before any file. The profile changes who reads the source, never what is stored.
+
+So `profile` is for an adapter that starts the client of that kind. A curl adapter on a profile never verifies, and each fetch fails.
+
+The `monitors-extended` preset `plugin-ingest-clickup-connector` is such an adapter: `claude -p` with only the ClickUp connector's read tools, which prints one JSON line per task. Its title and body are a de-identified summary that the model writes (the engineering work only: no person, contact, record number or health detail), and jq keeps only the item fields. It sets `profile=claude`, `poll-every=1h` and `fetch-timeout=600s`. It is a built-in `clickup` preset: its own command needs no declaration. Each fetch is one model call on the allowed account.
+
 ## Settings
 
 Each lane keeps its settings in `lane.yaml`. `ingest.sh set --lane L --key KEY --value V` changes one; `query`, `scope`, `command` and `gate` change the same way.
@@ -140,6 +154,7 @@ Each lane keeps its settings in `lane.yaml`. `ingest.sh set --lane L --key KEY -
 | `lane-pattern` | pair | The pattern of each lane it feeds. |
 | `fetch-timeout` | 120s | How long one fetch may run. The tick that sees a fetch past it stops it (also without a `timeout` command, as on macOS); it is a failure, "timed out after Ns". |
 | `error-ask-after` | 3 | Failed fetches in a row before the user is asked once. |
+| `profile` | off | `off`, or an agent kind (`claude`, `codex`, `opencode`): the adapter runs on the allowed profile of that kind for the source's marks (section "An adapter on a profile"). |
 
 ## Lifecycle
 
@@ -187,3 +202,5 @@ The panel shows each MONITORING ingest lane in its own INGESTION section, right 
 ## Clients
 
 `ingest.sh` is bash and jq, and the engine tick runs it, so it works the same under Claude Code, Codex and OpenCode. The proposal is a lane question, so each client shows it the way it shows any NEEDS YOU item.
+
+The setting `profile` takes any of the three kinds. The client the adapter starts must verify itself as a lane agent does ([The agent's own check](data-rules.md#the-agents-own-check)); a headless `claude -p` does, in its `SessionStart` hook (seen with a real enterprise login). A headless Codex or OpenCode run was not tried: when it writes no verify file, each fetch fails and keeps nothing. The connector preset `plugin-ingest-clickup-connector` is Claude Code only, because the connectors of a claude.ai account are Claude Code's. With Codex or OpenCode as the only allowed kind, use `plugin-ingest-clickup` (a ClickUp token in the environment) or a command source of your own.

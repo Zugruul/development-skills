@@ -13,6 +13,9 @@ import type {Intent} from '../state/intent.js';
 import type {Popup} from '../state/update.js';
 import {DISMISS_MARK, OPEN_MARK, SEND_MARK, START_MARK, WAITING_MARK, type Row} from './row-model.js';
 import {approvalBanners, optionButtons} from './approval.js';
+import {buttonOff, focusTarget} from './button-state.js';
+
+export {focusTarget};
 
 /** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
 export function asksUser(lane: Lane | null): boolean {
@@ -45,7 +48,12 @@ export function reportFiles(lane: Lane): ReportFile[] {
 export interface Button {
   readonly text: string;
   readonly intent: Intent;
+  /** Why it does nothing now (model/button-state.ts buttonOff): it is grey, and a press says this. */
+  readonly off?: string;
 }
+
+/** A button with the reason it does nothing now, when there is one. */
+const withOff = (b: Button, off: string): Button => (off ? {...b, off} : b);
 
 type Marks = ReadonlyMap<string, unknown>;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
@@ -64,7 +72,7 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
   const out: Button[] = [];
   if (asksUser(lane)) {
     const answering = [...pending.keys(), ...outcomes.keys()].filter((k) => k.startsWith(`answer:${key}:`));
-    out.push({text: marked('a answer', answering, pending, outcomes), intent: {type: 'answer'}});
+    out.push(withOff({text: marked('a answer', answering, pending, outcomes), intent: {type: 'answer'}}, buttonOff({act: 'answer', lane})));
   }
   if (focusTarget(lane)) out.push({text: marked('f focus', [`focus:${key}`], pending, outcomes), intent: {type: 'goTo'}});
   const pr = lane.prs[0];
@@ -78,15 +86,9 @@ export function actionList(lane: Lane, narrow: boolean, pending: Marks, outcomes
     out.push({text: marked('s start next', [`start:ingest:${key}`], pending, outcomes), intent: {type: 'start'}});
     out.push({text: marked('S stop → done', [`stop:${key}`], pending, outcomes), intent: {type: 'stopMonitor'}});
   }
-  if (monitor || ingest || lane.section === 'done' || lane.section === 'closed') out.push({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}});
+  if (monitor || ingest || lane.section === 'done' || lane.section === 'closed') out.push(withOff({text: marked('x move to closed', [`close:${key}`], pending, outcomes), intent: {type: 'close'}}, buttonOff({act: 'close', lane})));
   if (narrow) out.push({text: '[z zoom]', intent: {type: 'zoom'}});
   return out;
-}
-
-/** The agent f focuses, as the bash panel picks it: the blocked one, else a running one, else any live one. */
-export function focusTarget(lane: Lane): string | undefined {
-  const live = lane.nodes.filter((n) => n.agent && n.live);
-  return (live.find((n) => n.live === 'blocked') ?? live.find((n) => n.status === 'running') ?? live[0])?.agent;
 }
 
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
@@ -103,7 +105,9 @@ export function choiceButtons(lane: Lane, id: number, pending: Marks, outcomes: 
 export function popupButtons(popup: Popup): Button[] {
   switch (popup.kind) {
     case 'confirm': return [{text: '[Enter yes]', intent: {type: 'submit'}}, {text: '[Esc no]', intent: {type: 'back'}}];
-    case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
+    case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [withOff({text: '[Enter send]', intent: {type: 'submit'}}, buttonOff({act: 'send', draft: popup.draft})), {text: '[Esc cancel]', intent: {type: 'back'}}];
+    // an empty text is a request too: the orchestrator proposes
+    case 'setup': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'files': return [{text: '[Enter open]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'outline': return [{text: '[Enter jump]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
@@ -161,7 +165,7 @@ export function sendTarget(row: Extract<Row, {kind: 'title'}>): string | null {
 }
 
 /** A [send] outcome that queued its prompt for the busy orchestrator (notify.sh prompt: "waiting: ..."). */
-const waits = (o: {readonly ok: boolean; readonly message?: string} | undefined): boolean => o?.ok === false && (o.message ?? '').startsWith('waiting:');
+export const waits = (o: {readonly ok: boolean; readonly message?: string} | undefined): boolean => o?.ok === false && (o.message ?? '').startsWith('waiting:');
 
 /** The outcomes without the queued [send] of this session (its waiting prompt was typed, dropped or is gone). */
 export function endWaiting<O extends {readonly ok: boolean; readonly message?: string}>(outcomes: ReadonlyMap<string, O>, session: string): ReadonlyMap<string, O> {

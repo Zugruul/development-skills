@@ -23,6 +23,7 @@ import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
 import {readEpicsFolds, readGraphView, readLook, readMapLayout, readNeedsOpen, readScreen, readStandupFolds, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
+import {LaneStreams} from './source/lane-streams.js';
 import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
 import {crashLogPath, installCrashLog} from './source/crash-log.js';
 import {JumpReader, jumpPath} from './source/jump.js';
@@ -100,10 +101,12 @@ async function runData(): Promise<void> {
   const w = Number(flag('--width') ?? 0);
   const h = Number(flag('--height') ?? 0);
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
+  // one for the life of the pane: it holds the limit on opened links (source/open-guard.ts)
+  const dataEffects = mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(stateDir, 'herdr-graph', 'sessions')});
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
       size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal} look={look}
-      onOpen={(url) => (mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph', 'sessions')})).run({type: 'openUrl', url}).then((o) => o.message)} />,
+      onOpen={(url) => dataEffects.run({type: 'openUrl', url}).then((o) => o.message)} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
   const exitAfter = Number(flag('--exit-after') ?? 0);
@@ -156,6 +159,7 @@ const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) 
 const app = render(
   <App source={source} effects={effects} jump={mock ? null : new JumpReader(jumpPath(), process.env['HERDR_TAB_ID'] ?? '')} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout, screen: readScreen(uiStatePath()), standupCollapsed: readStandupFolds(uiStatePath()), epicsFolds: readEpicsFolds(uiStatePath()), look: readLook(uiStatePath()), needsOpen: readNeedsOpen(uiStatePath())}} eventsPath={mock ? null : join(state, 'events.jsonl')}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')}
+    streams={mock ? null : new LaneStreams({watch: !has('--poll-only'), pollMs: 1000})}
     selection={mock ? null : new SelectionWriter(selectDir(), selectionKey(process.env))} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one

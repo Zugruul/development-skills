@@ -12,6 +12,7 @@ data model/types.ts
 data model/clean.ts
 data model/report-doc.ts
 data model/derive.ts
+data model/pause.ts
 data model/closed-message.ts
 data model/closed-target.ts
 data model/node-file.ts
@@ -44,10 +45,16 @@ data model/next-move.ts
 data model/reason.ts
 data model/lane-next.ts
 data model/epics.ts
+data model/epics-message.ts
+data model/keep.ts
+data model/editor.ts
+data model/button-state.ts
 data state/update.ts
 data state/store.ts
 data state/intent.ts
 data state/epics.ts
+data state/in-place.ts
+data state/screen-state.ts
 
 cell model/rows.ts
 cell model/rows-cache.ts
@@ -59,6 +66,7 @@ cell model/flow-tall.ts
 cell model/flow-wide.ts
 cell model/time-lines.ts
 cell model/data-view.ts
+cell model/data-tab.ts
 cell model/chart-style.ts
 cell model/tones.ts
 cell model/targets-cells.ts
@@ -78,5 +86,6 @@ cell model/standup-summary-cells.ts
 cell model/look-cells.ts
 cell model/next-move-cells.ts
 cell model/epics-cells.ts
+cell model/editor-cells.ts
 cell state/context.ts
 cell state/hit.ts

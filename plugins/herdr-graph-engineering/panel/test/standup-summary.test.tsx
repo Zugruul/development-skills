@@ -79,11 +79,11 @@ test('parse: the engine file, checked; a bad or newer file is none; two reposito
   assert.equal(dayLabel('2026-12-07', '2026-12-09'), 'Mon Dec 7');
 });
 
-test('top tabs: control │ standup, the active one bold with ▌, since when on the standup screen', () => {
-  assert.equal(lineText(topTabLine('control', SUMMARY, 60)), '▌control│standup  ` switches');
-  assert.equal(lineText(topTabLine('standup', SUMMARY, 60)), 'control│▌standup  since Mon Dec 7 · ` switches');
+test('top tabs: control │ epics │ standup, the active one bold with ▌, since when on the standup screen', () => {
+  assert.equal(lineText(topTabLine('control', SUMMARY, 60)), '▌control│epics│standup  ` switches');
+  assert.equal(lineText(topTabLine('standup', SUMMARY, 60)), 'control│epics│▌standup  since Mon Dec 7 · ` switches');
   assert.equal(topTabLine('standup', SUMMARY, 60).find((s) => s.text === '▌standup')?.bold, true);
-  assert.equal(lineText(topTabLine('standup', SUMMARY, 18)), 'control│▌standup', 'both names at every width');
+  assert.equal(lineText(topTabLine('standup', SUMMARY, 18)), 'c│e│▌standup', 'a narrow line: the active name');
 });
 
 // a line with `right` at the right edge of 60 columns
@@ -129,14 +129,16 @@ test('layout A at 40 and 30 columns: names wrap, never cut; under 40 the age and
 test('the ` key and a click on a tab name switch the screen and keep it; Esc goes back to control', () => {
   assert.deepEqual(keyToIntent('`', {} as Key, 'list'), {type: 'screen', screen: 'toggle'});
   assert.deepEqual(keyToIntent('c', {} as Key, 'list'), {type: 'standupNote'});
-  const [on, save] = update(INITIAL, {type: 'screen', screen: 'toggle'}, ctxOf(INITIAL));
+  const [epics] = update(INITIAL, {type: 'screen', screen: 'toggle'}, ctxOf(INITIAL));
+  assert.equal(epics.screen, 'epics');
+  const [on, save] = update(epics, {type: 'screen', screen: 'toggle'}, ctxOf(epics));
   assert.equal(on.screen, 'standup');
   assert.deepEqual(save, {type: 'saveScreen', screen: 'standup'});
   const [back, save2] = update(on, {type: 'back'}, ctxOf(on));
   assert.equal(back.screen, 'control');
   assert.deepEqual(save2, {type: 'saveScreen', screen: 'control'});
-  // a click on "standup" in the first line (col 9..15 of "▌control│standup")
-  const [clicked] = update(INITIAL, {type: 'click', line: 0, col: 11}, ctxOf(INITIAL));
+  // a click on "standup" in the first line (col 15..21 of "▌control│epics│standup")
+  const [clicked] = update(INITIAL, {type: 'click', line: 0, col: 16}, ctxOf(INITIAL));
   assert.equal(clicked.screen, 'standup');
   const [again] = update(clicked, {type: 'click', line: 0, col: 2}, ctxOf(clicked));
   assert.equal(again.screen, 'control');
@@ -157,7 +159,7 @@ test('the mounted panel: the standup screen from the start (initial), the first 
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => ({ok: true, message: ''})}} size={{columns: 70, rows: 30}} mouse={false} initial={{screen: 'standup'}} />);
   await tick();
   let lines = strip(app.lastFrame()).split('\n');
-  assert.match(lines[0] ?? '', /control│▌standup {2}since Mon Dec 7/);
+  assert.match(lines[0] ?? '', /control│epics│▌standup {2}since Mon Dec 7/);
   assert.match(lines[1] ?? '', /▾ Still going/, 'Still going first');
   assert.match(lines[2] ?? '', /▾ example-app/, 'its repository under it');
   assert.ok(lines.some((l) => /Today · Wed Dec 9/.test(l)));
@@ -165,7 +167,7 @@ test('the mounted panel: the standup screen from the start (initial), the first 
   app.stdin.write('\x1b');
   await tick();
   lines = strip(app.lastFrame()).split('\n');
-  assert.match(lines[0] ?? '', /▌control│standup/);
+  assert.match(lines[0] ?? '', /▌control│epics│standup/);
   assert.match(lines.join('\n'), /NEEDS YOU/, 'the control screen as before');
   app.unmount();
 });
@@ -180,17 +182,25 @@ test('the missing file: the screen says the summary needs a newer engine; the ta
   assert.equal(update(ON, {type: 'back'}, s)[0].screen, 'control');
 });
 
-test('Enter opens the first listed lane on the control screen at its standup tab; a cleared one says so', () => {
+test('Enter opens the first listed lane on this screen at its standup tab; Esc closes it; a cleared one says so', () => {
   const ctx = ctxOf(ON);
   assert.deepEqual(standupItems(SUMMARY).map((i) => i.kind), ['block', 'group', 'going', 'going', 'going', 'block', 'group', 'done', 'block', 'group', 'done'],
     'the stops: each heading, then its changes');
   const first = {...ON, standupCursor: 2};
   const [opened, e] = update(first, {type: 'activate'}, ctx);
-  assert.equal(opened.screen, 'control');
-  assert.equal(opened.mode, 'detail');
-  assert.equal(opened.tab, 'standup');
-  assert.equal(opened.cursorId, `L${laneKey(open)}`);
-  assert.deepEqual(e, {type: 'saveScreen', screen: 'control'});
+  assert.deepEqual([opened.screen, opened.mode, opened.tab, opened.cursorId, e], ['standup', 'list', 'standup', null, null]);
+  assert.equal(ctxOf(opened).detailLane?.lane, open.lane);
+  const [shut, e1] = update(opened, {type: 'back'}, ctxOf(opened));
+  assert.deepEqual([shut, e1], [first, null], 'Esc: the same screen, the same item, the tab of control as before');
+  for (const columns of [60, 130]) {
+    const c = ctxOf(opened, SNAP, columns);
+    const title = c.standup?.itemLines[2] ?? -1;
+    assert.ok(title >= (c.standup?.top ?? 0) && title < (c.standup?.top ?? 0) + c.layout.listRows, 'the list is beside or above the details');
+    assert.equal(update(opened, {type: 'click', line: (c.layout.detail?.top ?? 0) + 1, col: (c.layout.detail?.left ?? 0) + 2}, c)[0].screen, 'standup');
+    // a click on a heading of the list folds it; the details stay
+    const [folded] = update(opened, {type: 'click', line: c.layout.listTop - (c.standup?.top ?? 0) + (c.standup?.itemLines[1] ?? 0), col: 3}, c);
+    assert.deepEqual([folded.inPlace?.key, folded.standupCollapsed.size], [laneKey(open), 1]);
+  }
   const [moved] = update(first, {type: 'move', delta: 1}, ctx);
   assert.equal(moved.standupCursor, 3);
   const [cleared, e2] = update(moved, {type: 'activate'}, ctxOf(moved));
@@ -206,8 +216,8 @@ test('a click on an item selects it, a second click opens it; a click on #N open
   // line 0: the top tabs; the screen starts on line 1: Still going, the project heading, then item 2 on line 3, its now line 4, item 3 on line 5
   const [sel] = update(ON, {type: 'click', line: 5, col: 7}, ctx);
   assert.equal(sel.standupCursor, 3);
-  const [, open2] = update({...ON, standupCursor: 2}, {type: 'click', line: 3, col: 7}, ctx);
-  assert.deepEqual(open2, {type: 'saveScreen', screen: 'control'}, 'a click on the selected item opens its lane');
+  const [open2, none2] = update({...ON, standupCursor: 2}, {type: 'click', line: 3, col: 7}, ctx);
+  assert.deepEqual([open2.screen, open2.inPlace?.key, none2], ['standup', laneKey(open), null], 'a click on the selected item opens its lane here');
   const prLine = standupScreen(SUMMARY, 58, 0).lines.findIndex((l) => lineText(l).endsWith('#900'));
   const col = lineText(standupScreen(SUMMARY, 58, 0).lines[prLine] ?? []).indexOf('#900');
   const [, pr] = update(ON, {type: 'click', line: 1 + prLine, col: col + 1}, ctx);
@@ -240,19 +250,19 @@ test('c and [c copy for Slack]: the note of what the screen shows, lane.sh stand
   assert.equal(closed.popup, null, 'c again closes it');
 });
 
-test('the source reads view-standup.json beside view.json, on its own stamp', () => {
+test('the source reads view-standup.json beside view.json, on its own stamp', async () => {
   const dir = join(root, 'lanes');
   mkdirSync(dir, {recursive: true});
   writeFileSync(join(dir, 'view.json'), JSON.stringify([]));
   const src = new FileSource([dir], {debounceMs: 5, pollMs: 50, watch: false});
   assert.equal(src.current().standup, undefined, 'no file: no summary (an older engine)');
   writeFileSync(join(dir, 'view-standup.json'), JSON.stringify(FILE));
-  src.refresh();
+  await src.refresh();
   assert.equal(src.current().standup?.still_going.length, 3);
   assert.equal(src.current().standup?.days[0]?.day, '2026-12-09');
 });
 
-test('a failed build: the screen and the keys say why, never that the engine is too old', () => {
+test('a failed build: the screen and the keys say why, never that the engine is too old', async () => {
   const dir = join(root, 'failed');
   mkdirSync(dir, {recursive: true});
   writeFileSync(join(dir, 'view.json'), JSON.stringify([]));
@@ -266,7 +276,7 @@ test('a failed build: the screen and the keys say why, never that the engine is 
   assert.equal(s.standup?.error, why, 'the context carries the reason');
   assert.equal(update(ON, {type: 'standupNote'}, s)[0].message, standupFailedText(why));
   rmSync(join(dir, 'view-standup.error'));
-  src.refresh();
+  await src.refresh();
   assert.equal(src.current().standupError, undefined, 'a good build removes it');
 });
 

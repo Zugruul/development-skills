@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR disable=SC2329  # coalesce calls pass, and pass the others
 # herdr-lists.sh -- the epics in Herdr's own lists (docs/herdr-lists.md): under "spaces" each repository
-# with its epics and their tasks, under "agents" every agent: the orchestrator, then by status.
+# with its epics and their tasks, under "agents" every agent: the orchestrator, then by what it does.
 #
 # Usage:
 #   herdr-lists.sh config    prints the text that the user adds to Herdr's configuration, says when a rows
@@ -117,8 +117,9 @@ width_load() {
 #   M <request>          workspace.move_block: a repository whose tasks are not in the order of the epics
 #   T <space> <h> <r>    the texts of a space that differ from what it has: epic_head and epic_row
 #   S <pane> <step> <r>  the step (an orchestrator: "orchestrator", an agent of no task: the label of its tab) and
-#                        the rank of an agent: task_step and graph_rank
+#                        the rank of an agent: task_step and graph_rank (agents_view)
 # $ranks: 1 when the view of the agents list is set: only then an agent gets a rank
+# $open: the pane files of the agents of open tasks, one path on each line
 # $order: "new" (the texts as after the moves) or "now" (the order stays as it is)
 # shellcheck disable=SC2016
 PLAN_JQ="$EPICS_JQ"'
@@ -153,9 +154,11 @@ PLAN_JQ="$EPICS_JQ"'
              ([$lanes[] | select(.key == $k and .lane == $x.label)][0] // [$lanes[] | select(.key == $k and .workspace != "" and .workspace == $x.workspace_id)][0]) end) as $l
         | ($l.work == "needs" and $asked[(if $k == $home_key then $home_view | rtrimstr("/view-epics.json") else $k + "/herdr-graph" end) + "/view.d/" + $l.lane + ".json"] == true) as $ask
         | ($st == "blocked" or ($l.work == "needs" and (($st == "working" and $ask) | not))) as $needs
+        # the status of a space is that of its done agent until the user looks, so ask the agents too
+        | ($st | IN("working", "blocked")) as $busy | ($busy or any(($snap.agents // [])[]; .workspace_id == $x.workspace_id and (.agent_status | IN("working", "blocked")))) as $busy
         | {id: .workspace_id, label: (.label // ""), key: $k, linked: linked, tokens: (.tokens // {}), task: ($l != null), epic: ($l.epic // ""), needs: $needs,
            # a need of the task itself: not only an agent that waits, whose own status says it
-           own: ($l.work == "needs" and (($ask and ($st | IN("working", "blocked"))) | not)),
+           own: ($l.work == "needs" and (($ask and $busy) | not)),
            icon: (if $needs then "●!" elif $st == "working" or ($st == "unknown" and $l.work == "working") then "●" elif $st == "unknown" and $l == null and (linked | not) then "·" else "○" end)};
       [$ws[] | info] as $s
     # the place of an epic: the open ones in the order of the user, the parked ones, the closed ones, those not in the list, No epic
@@ -197,25 +200,32 @@ PLAN_JQ="$EPICS_JQ"'
               | (if ($v.orchestrator // "") != "" then $v.orchestrator else $n end) as $name | [$ag[] | select(.name == $name)] as $c
               | (if ($c | length) == 1 then $c[0] else [($c[], ($ag[] | select((.name // "") == ""))) | select(.pane_id == $v.pane)][0] end)
               | select(. != null) | {key: .pane_id, value: (("0-" + $n)[:60])}] | from_entries) as $orch
-          | ([$s[] | select($ranks == 1 and .own) | {key: .id, value: true}] | from_entries) as $own
+          | ($open | split("\n") | map(select(. != "") | {key: (split("/")[-1] | rtrimstr(".lane")), value: true}) | from_entries) as $opens
+          | ([$s[] | select(.own) | {key: .id, value: true}] | from_entries) as $own
           # the tabs with a label of their own: the default label of Herdr is only a number, not always that of the tab.
           # The columns around it: the edge, the icon, the space, " · " and a scroll bar
           | ([$s[] | {key: .id, value: (.label | clean)}] | from_entries) as $names
           | ([($snap.tabs // [])[] | ($names[.workspace_id // ""] // "") as $n | ((.label // "") | clean) as $t
               | select($t != $n and ($t | test("^[0-9]*$") | not)) | {key: .tab_id, value: ($t | text(""; ""; $width - 8 - ($n | width)))}] | from_entries) as $tabs
-          | $ag[] | . as $a | ($p[.pane_id | gsub("[^A-Za-z0-9]"; "_")] // null) as $l
+          | $ag[] | . as $a | (.pane_id | gsub("[^A-Za-z0-9]"; "_")) as $f | ($p[$f] // null) as $l
           | (if $orch[.pane_id] != null then "orchestrator" elif $l == null or ((.name // "") != "" and ($l.agent // "") != "" and $l.agent != .name) then "" else ($l.node // "") end) as $step
-          | (if $ranks == 0 then "" else $orch[.pane_id] end // (if $step != "" and $own[.workspace_id // ""] then "1" else "" end)) as $rank
+          # done and idle are one rank: a look of the user turns the one into the other
+          | (if $ranks == 0 then "" elif $orch[.pane_id] != null then $orch[.pane_id]
+             elif $step != "" and $own[.workspace_id // ""] then "1"
+             elif .agent_status == "blocked" then "2"
+             elif .agent_status == "working" then "4"
+             elif (.agent_status | IN("done", "idle")) then (if $step != "" and $opens[$f] then "3" else "5" end)
+             else "6" end) as $rank
           | (if $step != "" then $step else $tabs[.tab_id // ""] // "" end) as $step
           | select($step != (.tokens.task_step // "") or $rank != (.tokens.graph_rank // "")) | "S\u001f\(.pane_id)\u001f\($step)\u001f\($rank)" else empty end)'
 
-# plan ORDER SNAPSHOT-FILE: the lines of PLAN_JQ. FILES is set by pass
-FILES=()
+# plan ORDER SNAPSHOT-FILE: the lines of PLAN_JQ. FILES and OPEN are set by pass
+FILES=() OPEN=""
 plan() {
     local hr ranks=0
     hr="$(home_repo)"
     [ ! -f "$STATE/lists/$SOCK_KEY.view" ] || ranks=1
-    jq -r --arg order "$1" --argjson ranks "$ranks" --argjson width "$WIDTH" --argjson gap "$LISTS_GAP" --argjson split "$SPLIT" --argjson spaces "$LISTS_SPACES" --argjson agents "$LISTS_AGENTS" \
+    jq -r --arg order "$1" --arg open "$OPEN" --argjson ranks "$ranks" --argjson width "$WIDTH" --argjson gap "$LISTS_GAP" --argjson split "$SPLIT" --argjson spaces "$LISTS_SPACES" --argjson agents "$LISTS_AGENTS" \
         --arg home_key "$hr/.git" --arg home_view "$(state_root)/view-epics.json" --slurpfile epics <(printf '%s' "$EPICS_JSON") \
         --slurpfile files <([ "${#FILES[@]}" -eq 0 ] || jq -c '{f: input_filename, v: .}' ${FILES[@]+"${FILES[@]}"} 2>/dev/null) "$PLAN_JQ" "$2" 2>/dev/null
 }
@@ -253,9 +263,14 @@ texts() {
     return 0
 }
 
-# agents_view: every agent, in this order. First those with the token graph_rank (Herdr puts an agent without it
-# after them): 0-<session> an orchestrator, 1 an agent of a task that needs the user. Then by attention: blocked,
-# done and not seen, working, idle, unknown. In one status the place of the pane decides, so an event moves nobody.
+# agents_view: every agent, by the token graph_rank, then by the place of the pane. The ranks:
+#   0-<session> an orchestrator
+#   1 an agent of a task that needs the user, 2 one that waits for an answer
+#   3 an agent of an open task that stopped
+#   4 one that works
+#   5 a quiet one of no open task, 6 one of unknown status
+# Never by a status of Herdr (attention, status, seen): a look of the user turns done into idle, and the row
+# would jump before a pass could hold it. A look changes no rank, so it writes nothing.
 # No filter: an agent that the user resumed is idle, and Herdr itself leaves out a pane with no agent.
 # Each pass sets it: Herdr drops the view when the plugin is disabled, and starts nothing when it is enabled
 # again. The marker only says that there are a view and ranks to take back when the text is gone; it stays until
@@ -263,7 +278,7 @@ texts() {
 agents_view() {
     local m="$STATE/lists/$SOCK_KEY.view" snap p
     if [ "$LISTS_AGENTS" = 1 ]; then
-        hx_socket '{"id":"lists","method":"agent.view.set","params":{"source":"'"$SOURCE"'","label":"by priority","sort":[{"field":{"token":"graph_rank"},"order":"asc"},{"field":"attention","order":"desc"},{"field":"workspace_order","order":"asc"},{"field":"tab_order","order":"asc"},{"field":"pane_order","order":"asc"}]}}' >/dev/null || return 0
+        hx_socket '{"id":"lists","method":"agent.view.set","params":{"source":"'"$SOURCE"'","label":"by priority","sort":[{"field":{"token":"graph_rank"},"order":"asc"},{"field":"workspace_order","order":"asc"},{"field":"tab_order","order":"asc"},{"field":"pane_order","order":"asc"}]}}' >/dev/null || return 0
         [ -f "$m" ] || { mkdir -p "$STATE/lists" && : >"$m"; }
     elif [ -f "$m" ]; then
         hx_socket '{"id":"lists","method":"agent.view.clear","params":{"source":"'"$SOURCE"'"}}' >/dev/null || return 0
@@ -277,7 +292,7 @@ agents_view() {
 
 # pass: one write of both lists from the present state
 pass() {
-    local snap key lane d line keys=$'\n' us=$'\x1f'
+    local snap key lane d line n keys=$'\n' us=$'\x1f'
     lists_config # the user may have changed it since the last pass of this process
     agents_view
     [ "$LISTS_SPACES$LISTS_AGENTS" != 00 ] || return 0
@@ -285,7 +300,7 @@ pass() {
     snap="$(mktemp "${TMPDIR:-/tmp}/herdr-lists.XXXXXX")" || return 0
     if hx api snapshot >"$snap" 2>/dev/null; then
         width_load
-        FILES=()
+        FILES=() OPEN=""
         if [ "$LISTS_SPACES" = 1 ]; then
             # the view of each repository in Herdr
             while IFS= read -r key; do
@@ -305,7 +320,15 @@ pass() {
         fi
         # the agents of the tasks, and the orchestrators by the mirrors of their session files (write_session)
         if [ "$LISTS_AGENTS" = 1 ]; then
-            for d in "$STATE"/panes/*.lane; do file_add "$d"; done
+            n="${#FILES[@]}"
+            while IFS= read -r key; do
+                [ -z "$key" ] || file_add "$STATE/panes/$key.lane"
+            done < <(jq -r '(.result.snapshot // .result).agents[]?.pane_id // empty | gsub("[^A-Za-z0-9]"; "_")' "$snap" 2>/dev/null)
+            # the file of a pane stays when its task is closed: the task is open while its own file is there
+            while IFS="$us" read -r d line lane; do
+                if [ "$line" = "$(home_repo)" ]; then line="$(state_root)"; elif [ -d "$line/.git" ]; then line="$line/.git/herdr-graph"; else line="$(lane_dir "$line" 2>/dev/null)"; fi
+                [ -z "$lane" ] || [ ! -f "$line/$lane.yaml" ] || OPEN="$OPEN$d"$'\n'
+            done < <([ "${#FILES[@]}" -eq "$n" ] || jq -r '"\(input_filename)\u001f\(.repo // "")\u001f\(.lane // "")"' "${FILES[@]:$n}" 2>/dev/null)
             for d in "$STATE"/sessions/*.yaml; do file_add "${d%.yaml}.json"; done
         fi
         epics_load

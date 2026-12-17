@@ -13,7 +13,7 @@
 import {existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {homedir} from 'node:os';
 import {dirname, join} from 'node:path';
-import {readBoundedSync} from './bounded-read.js';
+import {NO_FILE, readBounded, readBoundedSync, type Bounded} from './bounded-read.js';
 import {parseLook, type Look} from '../model/look.js';
 import type {AlertRef, Screen} from '../model/types.js';
 
@@ -44,8 +44,10 @@ export function epochOk(env: Readonly<Record<string, string | undefined>> = proc
 }
 
 /** The file as an object, or {} when it is missing, too big, broken or not an object. */
-function readState(path: string): Record<string, unknown> {
-  const r = readBoundedSync(path, 16384);
+const readState = (path: string): Record<string, unknown> => stateOf(readBoundedSync(path, STATE_MAX));
+const STATE_MAX = 16384;
+
+function stateOf(r: Bounded): Record<string, unknown> {
   if (!r.ok || r.cut) return {};
   try {
     const v: unknown = JSON.parse(r.text);
@@ -99,7 +101,17 @@ export function readNeedsOpen(path: string): boolean {
 
 /** The dismissed panel alerts, alert key -> its occurrence; none when the file is missing, broken or holds anything else. */
 export function readDismissedAlerts(path: string): Readonly<Record<string, string>> {
-  const v = readState(path)['dismissed_alerts'];
+  return dismissedOf(readState(path));
+}
+
+/** The same without waiting on the main thread (the poll of source/live-source.ts); null when the file is there and could not be read. */
+export async function pollDismissedAlerts(path: string): Promise<Readonly<Record<string, string>> | null> {
+  const r = await readBounded(path, STATE_MAX);
+  return r.ok || r.reason === NO_FILE ? dismissedOf(stateOf(r)) : null;
+}
+
+function dismissedOf(state: Record<string, unknown>): Readonly<Record<string, string>> {
+  const v = state['dismissed_alerts'];
   if (typeof v !== 'object' || v === null || Array.isArray(v)) return {};
   return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string').slice(0, MAX_ALERTS));
 }

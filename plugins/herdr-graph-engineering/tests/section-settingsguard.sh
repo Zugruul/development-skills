@@ -74,6 +74,7 @@ for pane in w1:p1 w2:p1 w9:p9; do
     printf '{"last_assistant_message":"NODE impl RESULT: pass abc","background_tasks":[]}' | G_PANE=$pane gs hook stop >/dev/null 2>&1
     printf '{"error":"rate_limit"}' | G_PANE=$pane gs hook stop-failure >/dev/null 2>&1
     printf '{"tool_name":"Bash","tool_input":{"command":"gh pr close 9 -R o/r"}}' | G_PANE=$pane gs hook tool >/dev/null 2>&1
+    printf '{"tool_name":"Bash","tool_input":{"command":"herdr agent prompt x hi"}}' | G_PANE=$pane gs hook send >/dev/null 2>&1
     printf "{}" | G_PANE=$pane G_WRAP="timeout 10" gs await --hook >/dev/null 2>&1
     printf '{"tool_name":"mcp__datadog__query","tool_input":{}}' | G_PANE=$pane gs data-rules guard >/dev/null 2>&1
     printf "{}" | G_PANE=$pane HERDR_GRAPH_PROFILE=claude-default HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-$pane.json" gs data-rules verify --self >/dev/null 2>&1
@@ -81,7 +82,7 @@ for pane in w1:p1 w2:p1 w9:p9; do
 done
 # every command of hooks.json is one of the above: a new hook needs a line here
 cmds="$(jq -r '.hooks[][].hooks[].command' "$PLUGIN/hooks/hooks.json" | sed 's|.*/scripts/||' | LC_ALL=C sort -u | tr '\n' '|')"
-check "the hooks run above are every hook of hooks.json" "await.sh\" --hook|data-rules.sh\" guard|data-rules.sh\" verify --self|hook.sh\" ask|hook.sh\" ask-done|hook.sh\" permission|hook.sh\" prompt|hook.sh\" stop|hook.sh\" stop-failure|hook.sh\" tool|resume.sh\" --hook pre-compact|resume.sh\" --hook session-start|" "$cmds"
+check "the hooks run above are every hook of hooks.json" "await.sh\" --hook|data-rules.sh\" guard|data-rules.sh\" verify --self|hook.sh\" ask|hook.sh\" ask-done|hook.sh\" permission|hook.sh\" prompt|hook.sh\" send|hook.sh\" stop|hook.sh\" stop-failure|hook.sh\" tool|resume.sh\" --hook pre-compact|resume.sh\" --hook session-start|" "$cmds"
 
 echo "== settings guard: from a folder with no settings, the orchestrator's start writes none =="
 before="$(snap)"
@@ -110,13 +111,14 @@ done
 
 echo "== settings guard: nothing outside autocompact.sh writes the variable or the settings files =="
 # every script that names a settings file or the variable, outside autocompact.sh, only reads it or
-# passes it on a lane agent's command line (--settings) or clears it (hx -u)
+# passes it on a lane agent's command line (--settings) or clears it (hx -u); src/agy.sh only reads
+# agy's own settings.json
 sg_re='(^|[^A-Za-z0-9_-])settings(\.local)?\.json|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|model_auto_compact_token_limit|"compaction"'
 # a name that only ends with settings.json (standup-settings.json, the standup's own file) is no Claude settings file
 check "standup-settings.json alone does not count" "0" "$(printf '%s\n' "f=lanes/standup-settings.json" | grep -cE "$sg_re")"
 check "settings.local.json counts" "1" "$(printf '%s\n' "f=.claude/settings.local.json" | grep -cE "$sg_re")"
 w="$(grep -lE "$sg_re" "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/opencode/*.js 2>/dev/null | sed "s|$PLUGIN/||" | LC_ALL=C sort | tr '\n' ' ')"
-check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/fetch.sh scripts/merge-permission.sh scripts/reopen.sh scripts/restore.sh scripts/src/common.sh " "$w"
+check "only these name them" "scripts/autocompact.sh scripts/engine.sh scripts/fetch.sh scripts/merge-permission.sh scripts/reopen.sh scripts/restore.sh scripts/src/agy.sh scripts/src/common.sh " "$w"
 check_absent "the OpenCode adapter writes no file" "writeFile" "$(cat "$PLUGIN/opencode/herdr-graph.js")"
 for f in engine fetch reopen restore; do
     check "scripts/$f.sh clears the override for the agent it starts" "hx -u" "$(grep -n CLAUDE_AUTOCOMPACT_PCT_OVERRIDE "$PLUGIN/scripts/$f.sh")"

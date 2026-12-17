@@ -18,8 +18,11 @@ import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnaps
 import {realEffects} from '../src/source/effects.js';
 import {fileUrl, resolveReasonLinks} from '../src/source/reason-links.js';
 import {contextFor} from '../src/state/context.js';
-import {INITIAL, update} from '../src/state/hit.js';
+import {INITIAL as START, update} from '../src/state/hit.js';
+// the card starts folded (collapsed-default.test.tsx); these tests read it open
+const INITIAL = {...START, cardOpen: true};
 import {NextMove} from '../src/ui/NextMove.js';
+import {livePane} from './live-pane.js';
 
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const ROOT = '/work/example-app';
@@ -164,7 +167,7 @@ test('a click on the link goes through open-files.sh, also for a folder; the ter
     assert.deepEqual(effect, {type: 'openFiles', paths: [dir]});
     // the panel's browser opener is never reached: open-files.sh gets the path, and its refusal is the message
     writeFileSync(join(dir, 'open-files.sh'), 'echo "NOT OPENED $3: $1 $2 refused"; exit 1\n');
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: 'true'}});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir), GRAPH_BROWSER: 'true'}});
     assert.equal((await fx.run({type: 'openFiles', paths: [dir]})).message, `could not open ${dir}: open -- refused`);
     assert.match((await fx.run({type: 'openUrl', url: dir})).message, /not a regular file/);
     const app = render(<NextMove lines={ctx.card.lines} />);
@@ -236,7 +239,7 @@ test('narrow: one drop order for [dismiss], an armed [confirm?] and the [open] b
     // [kind, snapshot, the order in which its buttons leave]
     ['question', snapOf([mk('a', 'needs', {questions: [q({files})]})]), ['[dismiss]', '[focus]', '[start]', '[open]', '[answer]']],
     ['approval', snapOf([mk('a', 'needs', {questions: [q({files, purpose: 'plan-approval', approval_ok: true, options: ['Yes', 'No']})]})]), ['[dismiss]', '[start]', '[answer]', '[open]']],
-    ['live', snapOf([mk('a', 'needs', {asks: [{node: 'impl', agent: 'x', text: 'Which?', gen: 'g', files}]})]), ['[dismiss]', '[start]', '[answer]', '[open]', '[focus]']],
+    ['live', snapOf([mk('a', 'needs', {asks: [{node: 'impl', agent: 'x', text: 'Which?', gen: 'g', files}]})]), ['[dismiss]', '[start]', '[focus]', '[open]', '[answer]']],
     ['need', snapOf([], [need({files})]), ['[dismiss]', '[open]', '[start]']],
     ['need-prompt', snapOf([], [need({files, prompts: ['/x']})]), ['[dismiss]', '[open]', '[send]']],
   ];
