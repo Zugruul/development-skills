@@ -48,6 +48,7 @@ data state/update.ts
 data state/store.ts
 data state/intent.ts
 data state/epics.ts
+data state/in-place.ts
 
 cell model/rows.ts
 cell model/rows-cache.ts

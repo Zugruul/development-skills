@@ -35,6 +35,8 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 
 - The orchestrator's own entry shows at the top of NEEDS YOU. It holds what only you can do for the orchestrator: a slash command such as `/reload-plugins` or `/compact`, a restart, or a decision about the session. The orchestrator records it with `session.sh add --list needs --title ... --text ... [--prompt ...]`.
 - Each NEEDS YOU entry has a title line of a few words. An entry written without `--title` shows the first 5 words of its text.
+- The details of a lane open on the screen where you are. On the epics and the standup screen, Enter or a second click opens them beside the list, or below it in a narrow pane. Esc closes them.
+- On the epics screen, a task with pull requests has `▸`. A click on it, Space or `→` shows them, one a line, with their state. A click on a number opens the pull request in the browser.
 - Dismissing an entry removes an orchestrator entry (`session.sh del`) or withdraws a lane question (`lane.sh withdraw --id N --reason`). A dismissed entry never counts as a yes.
 - A prompt line types its prompt into the orchestrator's input box through `notify.sh prompt`, **without Enter**. You press Enter.
 - `/herdr-graph-engineering:display` opens or closes the panel. Without the Herdr plugin, `display` prints the same picture as text.

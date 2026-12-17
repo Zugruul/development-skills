@@ -39,7 +39,7 @@ export const StandupView = memo(function StandupView({summary, width, height, cu
       <Box flexDirection="column" height={rows}>
         <LinesView lines={lines} scroll={scroll} rows={rows} keys="↑↓ PgUp PgDn" hoverOpen={hoverOpen} />
       </Box>
-      <Text wrap="truncate-end">{footer.map((s, i) => <SegText key={i} s={s} />)}</Text>
+      {height > 1 && <Text wrap="truncate-end">{footer.map((s, i) => <SegText key={i} s={s} />)}</Text>}
     </Box>
   );
 });

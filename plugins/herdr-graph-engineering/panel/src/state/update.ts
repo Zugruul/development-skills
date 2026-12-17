@@ -27,7 +27,8 @@ import {cardDismiss, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NON
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
-import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, openOnControl, type EpicsContext} from './epics.js';
+import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
+import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
@@ -127,6 +128,10 @@ export interface PanelState {
   readonly epicsCursor: EpicCursor | null;
   readonly epicsScroll: number;
   readonly epicsFolds: EpicFolds;
+  /** The row of the epics screen whose marker or number had the last click: the next click on it only selects it. In memory only. */
+  readonly epicsHeld: string | null;
+  /** The details open on the epics or the standup screen (state/in-place.ts); null: none. In memory only. */
+  readonly inPlace: InPlace | null;
   /** The standup screen's selected item (model/standup-summary.ts standupItems) and its first line on screen. */
   readonly standupCursor: number;
   readonly standupScroll: number;
@@ -310,6 +315,8 @@ export const INITIAL: PanelState = {
   epicsCursor: null,
   epicsScroll: 0,
   epicsFolds: new Set(),
+  epicsHeld: null,
+  inPlace: null,
   standupCursor: 0,
   standupScroll: 0,
   standupCollapsed: new Set(),
@@ -777,12 +784,28 @@ function observeKey(state: PanelState, intent: Intent): PanelState | null {
   return null;
 }
 
+/** An intent on the details open on the epics or the standup screen: the control screen runs it on that one lane; the screen, its list and the cursor of control stay. */
+function inDetail(state: PanelState, intent: Intent, ctx: Context, lane: Lane): [PanelState, Effect | null] {
+  const as = asDetail(state, lane);
+  const [next, effect] = update(as.state, intent, {...ctx, rows: [as.row]});
+  const kept = {...next, screen: state.screen, mode: state.mode, cursorId: state.cursorId, scroll: state.scroll, inPlace: state.inPlace};
+  if (next.mode === 'detail') return [kept, effect];
+  return [state.screen === 'epics' ? leaveEpicsDetail(kept, ctx) : leaveStandupDetail(kept, ctx), effect];
+}
+
 /** One intent → the next state and, at most, one effect to run. */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   // a click or a hover at a terminal line and column: state/hit.ts maps it (the Ink panel); here it does nothing
   if (intent.type === 'click' || intent.type === 'hover') return [state, null];
   // the epics went away: the control screen, as drawn (the saved screen stays)
-  if (state.screen === 'epics' && !ctx.epicsTab) return update({...state, screen: 'control'}, intent, ctx);
+  if (state.screen === 'epics' && !ctx.epicsTab) return update({...closeInPlace(state), screen: 'control'}, intent, ctx);
+  // the details open on the epics or the standup screen take their keys and clicks, as on the control screen
+  if (state.inPlace) {
+    const open = inPlaceLane(state, ctx.lanes);
+    if (!open) return update(closeInPlace(state), intent, ctx);
+    const wide = ctx.map?.wide(open, ctx.layout.detail?.width ?? 80, state.mapLayout) ?? false;
+    if (!state.popup && !state.filterEditing && detailTakes(state, intent, wide)) return inDetail(state, intent, ctx, open);
+  }
   // no row of the epics screen shows: when rows come back, the cursor starts at the first one
   if (state.screen === 'epics' && state.epicsCursor && ctx.epics && !ctx.epics.items.length) return update({...state, epicsCursor: null, epicsScroll: 0}, intent, ctx);
   // i: the card's [dismiss]; s on a row of a lane whose card hands it over: that button. The same as a click on it
@@ -864,7 +887,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
     }
   }
-  if (intent.type === 'epicsItem' || intent.type === 'epicsFold') return [state, null];
+  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr') return [state, null];
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll' || intent.type === 'standupShareItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -1219,7 +1242,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
     }
     case 'files': return openItemFiles(state, moveFiles(m));
     case 'show':
-      if (state.screen === 'epics' && lane) return openOnControl({...state, cardMove: k}, lane);
+      if (state.screen === 'epics' && lane) return [openInPlace(focusMove(state, ctx, m), lane, 'graph'), null];
       return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];
     case 'step': {
       const n = ms.length;
@@ -1379,6 +1402,10 @@ export interface StandupContext {
   /** The screen's lines and the rows that show them. */
   readonly total: number;
   readonly rows: number;
+  /** The first line on screen: state.standupScroll, but the short list beside open details keeps the selected item in view. */
+  readonly top?: number;
+  /** The rows of the whole screen, with no details open. */
+  readonly fullRows?: number;
   /** The repositories of the summary: the note is asked of each. */
   readonly roots: readonly string[];
   /** False while no lane folder has view-standup.json (an older engine). */
@@ -1396,14 +1423,24 @@ export interface StandupContext {
 /** The top tab: another screen, kept across restarts. */
 export function switchScreen(state: PanelState, screen: Screen): [PanelState, Effect | null] {
   if (state.screen === screen) return [state, null];
-  return [{...state, screen, message: ''}, {type: 'saveScreen', screen}];
+  return [{...closeInPlace(state), screen, message: ''}, {type: 'saveScreen', screen}];
 }
 
 /** The standup screen's scroll that shows item `cursor` (both its lines for a Still going item). */
 function standupKeep(state: PanelState, s: StandupContext, cursor: number): number {
+  // with details open the list keeps the scroll of the whole screen for when they close
+  if (state.inPlace) return state.standupScroll;
   // a context with no last lines: a Still going item has two lines, the others one
   const last = s.itemLast ?? s.itemLines.map((l, i) => l + (s.items[i]?.kind === 'going' ? 1 : 0));
   return keepStop(state.standupScroll, cursor, s.itemLines, last, s.total, s.rows);
+}
+
+/** The details closed: the whole list again, where it was, with the selected item in view. */
+function leaveStandupDetail(state: PanelState, ctx: Context): PanelState {
+  const s = ctx.standup;
+  const next = closeInPlace(state);
+  const lay = s?.relayout?.(state.standupCollapsed);
+  return s && lay ? {...next, standupScroll: standupKeep(next, {...s, ...lay, rows: s.fullRows ?? s.rows}, next.standupCursor)} : next;
 }
 
 /** The collapsed set after a change, and its save: the set kept in panel-ui.json, the cursor on the stop with `id` (or the first one). */
@@ -1455,7 +1492,7 @@ function copyDay(state: PanelState, ctx: Context, day: string): [PanelState, Eff
 
 /**
  * The standup screen's keys: ↑ ↓ j k PgUp PgDn g G and the wheel move and scroll; Enter (or a second
- * click) on a change opens its lane on the control screen at its standup tab, on a heading folds or
+ * click) on a change opens the details of its lane on this screen at its standup tab, on a heading folds or
  * unfolds it; Space toggles the selected heading, ← folds (on a change: its repository), → unfolds; - and
  * + collapse and expand every block; o opens the PR; c shows the note (on a day heading: that day
  * only); Esc goes back to control. null: the intent is not the screen's (help, alerts, stats,
@@ -1467,7 +1504,11 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
   const move = (to: number): [PanelState, Effect | null] => {
     if (!s || !n) return [state, null];
     const cursor = Math.max(0, Math.min(n - 1, to));
-    return [{...state, standupCursor: cursor, standupScroll: standupKeep(state, s, cursor), message: ''}, null];
+    const next = {...state, standupCursor: cursor, standupScroll: standupKeep(state, s, cursor), message: ''};
+    // open details follow to the change's lane
+    const on = state.inPlace ? s.items[cursor] : undefined;
+    const key = on?.kind === 'going' || on?.kind === 'done' ? itemLaneKey(on.item, ctx.lanes) : null;
+    return [key ? followInPlace(next, key) : next, null];
   };
   const item = s?.items[Math.max(0, Math.min(n - 1, state.standupCursor))];
   const change = item && (item.kind === 'going' || item.kind === 'done') ? item : undefined;
@@ -1512,10 +1553,9 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
       if (item.kind === 'block' || item.kind === 'group') return foldStandup(state, ctx, item.id, null);
       if (!change) return [state, null];
       const key = itemLaneKey(change.item, ctx.lanes);
-      if (!key) return [{...state, message: LANE_CLEARED}, null];
-      const lane = ctx.lanes.get(key);
-      return [{...state, screen: 'control', mode: 'detail', tab: 'standup', detailScroll: 0, cursorId: `L${key}`, filter: '',
-        allClosed: lane?.section === 'closed' ? true : state.allClosed, message: ''}, {type: 'saveScreen', screen: 'control'}];
+      const lane = key ? ctx.lanes.get(key) : undefined;
+      if (!lane) return [{...state, message: LANE_CLEARED}, null];
+      return [state.inPlace?.key === key ? state : openInPlace(state, lane, 'standup'), null];
     }
     case 'openPr': {
       const pr = change?.item.pr;
