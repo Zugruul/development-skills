@@ -39,8 +39,8 @@
 # one): an agy without a login opens the browser. The user signs in.
 # agy runs only when the user names it: in preferred-agents, in a role file of their own, as a standing
 # choice or with --kind. The list shows it as on-request, and no pick falls back to it. For a review (the
-# role group review, or a second opinion) it stays behind every other allowed kind, the implementer's
-# too: there it runs by --kind, a standing choice, or a preference that allows only agy.
+# role group review, a role whose name holds "review", a pick with --not, or a second opinion) it stays behind every other allowed kind, the implementer's
+# too: there it runs by --kind, a standing choice, or a preference or a role file that names only agy.
 # A lane's input add_dirs gives its agents more folders (--add-dir: claude, codex, agy).
 # Read access: agy itself refuses a write in the lane's checkout (GUARD agy: a deny rule in its
 # session settings). No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
@@ -169,9 +169,14 @@ not_preferred() { # kind -> the refusal for a present kind the preference leaves
 
 # Candidates, recommended first: role kinds that differ from --not, then other installed kinds
 # that differ from --not, then --not itself. Each line: kind<TAB>tag<TAB>why.
-agy_named=0 agy_last=1
+# agy_last: agy is behind every other kind (a review, also by a role of the user's own whose name says
+# so, as engine.sh reads it; an implementer is named; nobody named agy). agy_only: the user's own words
+# allow only agy here. Other kinds that they listed and that are missing or failed do not make it so.
+agy_named=0 agy_last=1 agy_only=0
 if jq -e '.val | type == "array" and index("agy") != null' <<<"$ppick" >/dev/null || grep -qx agy <<<"$kinds"; then agy_named=1; fi
-[ "$agy_named" = 0 ] || [ -n "$scenario" ] || [ "$(jq -rn --arg r "$role" "$PREFS_GROUPS_JQ"' $r | pgroup')" = review ] || agy_last=0
+[ "$agy_named" = 0 ] || [ -n "$not" ] || [ -n "$scenario" ] || [[ "$role" == *review* ]] || [ "$(jq -rn --arg r "$role" "$PREFS_GROUPS_JQ"' $r | pgroup')" = review ] || agy_last=0
+if [ "$pval" = list ]; then ! jq -e '.val == ["agy"]' <<<"$ppick" >/dev/null || agy_only=1
+elif [ "$kinds" = agy ] && [ -z "$allowed" ]; then agy_only=1; fi
 candidates() {
     local k seen=" " rec=""
     add() { # kind tag why
@@ -179,9 +184,10 @@ candidates() {
         if [ "$1" = agy ] && [ "$agy_last" = 1 ] && [ "$2" != on-request ] && [ "$2" != same-kind ]; then return; fi
         seen="$seen$1 "
         local tag="$2"
-        if [ -z "$rec" ] && [ "$tag" != same-kind ] && { [ "$tag" != on-request ] || { [ "$agy_named" = 1 ] && [ "$seen" = " agy " ]; }; }; then rec="$1"; tag="recommended"; fi
+        if [ -z "$rec" ] && [ "$tag" != same-kind ] && { [ "$tag" != on-request ] || [ "$agy_only" = 1 ]; }; then rec="$1"; tag="recommended"; fi
         printf '%s\t%s\t%s\n' "$1" "$tag" "$3"
     }
+    if [ "$agy_only" = 1 ] && [ "$not" != agy ] && installed agy; then add agy on-request "the only kind that the user names here"; fi
     for k in $(jq -r '.val | if type == "array" then .[] else empty end' <<<"$ppick"); do
         [ "$k" != "$not" ] && installed "$k" && add "$k" "" "first in preferred-agents ($pscope)${not:+, differs from the implementer ($not)}"
     done
@@ -330,8 +336,7 @@ case "$pick" in
     agy)
         agy_for_role
         args="$AGY_ARGS" held="$AGY_HELD"
-        [ "$access" != read ] || [ -z "$AGY_GIT" ] ||
-            echo "WARNING agy cannot read the Git folder of the lane in its sandbox ($AGY_GIT): git asks the user there" ;;
+        agy_warnings "$access" ;;
     claude | codex) for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do args="${args:+$args }--add-dir $d"; done ;;
     *) [ "${#EXTRA_DIRS[@]}" -eq 0 ] || EXTRA_WARN="$EXTRA_WARN${EXTRA_WARN:+$'\n'}WARNING add_dirs: $pick has no option for more folders; left out" ;;
 esac

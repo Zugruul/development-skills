@@ -84,7 +84,7 @@ if [ "$kind" = agy ]; then
         printf 'QUEUED %s: the same text already waits in the queue of %s; not sent again\n' "$file" "$agent"
         exit 0
     fi
-    ! background_work agy "$SCREEN_TEXT" || status=working
+    ! agy_busy "$SCREEN_TEXT" || status=working
 fi
 [ "$status" != working ] || [ "$steer" -eq 1 ] || die "NOT SENT: $agent is working; wait for it, or add --steer if the user wants to steer it now" 4
 

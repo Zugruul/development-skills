@@ -1282,11 +1282,14 @@ nudge_stopped() {
         mkdir -p "$(lane_dir "$r")/reports"
         tf="$(lane_dir "$r")/reports/$n-$node-nudge-$run.txt"
         printf 'Your turn ended without the RESULT line of node %s (run %s). If a command of yours ran in the background, it has ended: read its output and go on. Never end a turn waiting for a shell. When the node is done, end as your brief says: report.sh, then the RESULT line.\n' "$node" "$run" >"$tf"
-        out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+        # an agy that started long ago: no long wait for its input box in a tick
+        out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
         # 5, not confirmed: the agent may have it, so it is never sent again (the DO line above follows)
         if [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]; then
             lane_sh note --repo "$r" --lane "$n" --node "$node" --text "nudged $node run $run" >/dev/null 2>&1
             printf 'DID %s nudged %s (%s): its turn ended with no RESULT line and no work left\n' "$n" "$node" "$agent"
+        elif [[ "$out" == *"NOT SENT: agy shows no input box"* ]]; then
+            printf 'DO %s stopped: %s (%s) ended its turn with no RESULT line and shows no input box, so it was not nudged; read its screen (herdr agent read %s --source visible --lines 40), answer what it shows, then prompt it\n' "$n" "$node" "$agent" "$agent"
         else
             printf 'WAIT %s %s stopped with no RESULT line; the nudge failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"
         fi
@@ -1741,6 +1744,16 @@ agent_watch() {
     done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // "" | if . == "" then "-" else . end), (.seq // "-" | tostring), (.ended_at // "" | fromdateiso8601? // 0)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
+# agent_turn AGENT STATUS AGENT-LIST-JSON: the Herdr status, but working for an agy that goes on by
+# itself while Herdr says idle (agy_busy). The client is the one Herdr names: an agent can have any name
+agent_turn() {
+    case "$2" in idle | done)
+        if [ "$(jq -r --arg a "$1" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent // ""' <<<"$3" 2>/dev/null)" = agy ] &&
+            agy_busy "$(screen_of "$1" visible 40)"; then echo working; return 0; fi ;;
+    esac
+    printf '%s\n' "$2"
+}
+
 # followup_results REPO LANE FILE VIEW-ENTRY: a round sent to the agent of a node that is not running
 # (brief.sh send records it in <state>/herdr-graph/followups/<agent>.json) is a DO followup-result
 # line at every tick once that agent settled after the send (idle, done, blocked or gone; its
@@ -1770,7 +1783,7 @@ followup_results() {
         fi
         [ "$live" != working ] || continue
         # agy waits for its own subagent: Herdr says idle, the round goes on
-        [ "${agent%%-*}" != agy ] || [ -z "$live" ] || ! background_work agy "$(screen_of "$agent" visible 40)" || continue
+        [ -z "$live" ] || [ "$(agent_turn "$agent" "$live" "$(agent_list_memo 2>/dev/null)")" != working ] || continue
         [ -z "$live" ] || [ "$seq" != "$(jq -r '.seq // "" | tostring' "$rf" 2>/dev/null)" ] || continue
         [ ! -f "$(lane_dir "$r")/late/$n/$node.json" ] || continue
         at="$(jq -r '.at // 0 | todate' "$rf" 2>/dev/null)"
@@ -3490,6 +3503,7 @@ start_node() {
         # a working or blocked one keeps its turn: the retry waits
         local ost
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
+        ost="$(agent_turn "$name" "$ost" "$agents")"
         case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
                 release_claim "its agent $name waits on the folder trust dialog in pane $mine"
                 # a standing answer covers the dialog: answered here, the brief goes on the next start
@@ -4128,7 +4142,7 @@ stuck() {
             case "$st" in planning | working | reviewing)
                 agent="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // "" | . as $n | $l.nodes[$n].agent // ""' <<<"$lj" 2>/dev/null)"
                 ast=""
-                [ -z "$agent" ] || ast="$(agent_status_of "$agent")"
+                [ -z "$agent" ] || ast="$(agent_turn "$agent" "$(agent_status_of "$agent")" "$(agent_list_memo 2>/dev/null)")"
                 [ "$ast" != working ] || continue
                 if [ "$kind" = ask ] && [ "$c" = answered ]; then
                     case "$ast" in idle | done | blocked) ;; *) continue ;; esac

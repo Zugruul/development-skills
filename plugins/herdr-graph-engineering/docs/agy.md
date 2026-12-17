@@ -12,7 +12,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 No shipped role names agy. `any` and `any other` do not name it. The list of kinds shows it as `on-request`, never as recommended. When the other kinds fail, `kind.sh` says `NO KIND` and does not fall back to agy.
 
-**Reviews.** For a review or a second opinion agy stays behind each other allowed kind, also behind the kind of the implementer. `agy, claude` gives a review to claude. Agy reviews only with `--kind agy`, a standing choice, or a preference that allows only agy, such as `claude; review: agy`.
+**Reviews.** For a review or a second opinion agy stays behind each other allowed kind, also behind the kind of the implementer. `agy, claude` gives a review to claude. Agy reviews only with `--kind agy`, a standing choice, or a preference or a role file that names only agy, such as `claude; review: agy`. With `agy, claude` and a claude that is missing or failed, a review gets `NO KIND`. A role of your own whose name holds `review` is a review too, and so is each pick that must differ from the implementer.
 
 **The orchestrator does not run in agy.** Only lane agents do.
 
@@ -41,21 +41,26 @@ Remove the file when you sign out.
 | Model and effort of a role | Yes | `model:` gives `--model`. Options behind the model are kept. `effort:` gives `--effort`. Most names of `agy models` already hold the effort, such as `gemini-4-hydrogen-low` |
 | Write role | Yes, with no question for each edit | Your saved `agentMode` when it is `auto` or `accept-edits`; `auto` when none is saved; else `accept-edits`. In `accept-edits` agy asks before commands. `--dangerously-skip-permissions` is never used |
 | Read role | Held by agy in part | See "Read roles" |
-| Brief and follow-up | Yes | As for each kind, with `brief.sh`. It waits until agy shows its input box: Herdr says `idle` earlier, and a text sent then is lost |
+| Brief and follow-up | Yes | As for each kind, with `brief.sh`. It waits until agy shows its input box: Herdr says `idle` earlier, and a text sent then goes to the shell. An agent that stopped and shows no input box, such as a menu, gets no nudge; the orchestrator hears `stopped` |
 | More folders | Yes | The lane input `add_dirs` gives `--add-dir` |
 | Result | From the result file and the screen | No hook of this plugin runs in agy |
 | Blocked on a question or a permission | Yes | Herdr shows `blocked` |
-| A running subagent or task | Counts as work | Herdr says `idle` then. The last line of the screen (`1 subagent(s)`, `1 task`) decides. There is no nudge and no `stopped` event |
-| A text sent while agy works | Waits in its queue | `brief.sh` says `QUEUED`. It does not send the same text again while one waits |
+| A running subagent | Counts as work | Herdr says `idle` then. The last line of the screen (`1 subagent(s)`) decides. There is no nudge and no `stopped` event. A retry waits and records no run. A follow-up without `--steer` is refused |
+| A running task, such as a server | Counts as work only for the nudge | The last line says `1 task`. There is no nudge, but a retry or a follow-up is sent |
+| A text sent while agy works | Waits in its queue | `brief.sh` says `QUEUED`. It does not send the same text again while one waits, and a retry waits too |
 | Folder trust dialog | Yes | Enter takes "Yes, I trust this folder". A standing answer holds only for its own repository |
 | Session id | Yes | From Herdr when its agy integration is installed, else from agy's own folder. With two agy agents in one folder the plugin does not guess |
-| `reopen.sh`, `restore.sh` | Yes | `--conversation <id>`, with the model and the rights of the role |
+| `reopen.sh`, `restore.sh` | Yes | `--conversation <id>`, with the model and the rights of the role, for the folder that the agent starts in. A `WARNING` says which rule could not be set |
 | Prune and close | Yes | As for each kind |
 | Tokens | Yes | From the transcript of the conversation and of its subagents |
 | Cost | **Not known** | agy records none and `references/prices.json` has no Gemini price. The panel shows `?`, never 0 |
 | Data rules (PHI, PII, BAA) | **Refused** | No guard of this plugin runs in agy, so agy never gets marked work |
 | Skills and hooks of this plugin | **No** | See "Plugins" |
 | Orchestrator, waiter, resume block, auto-compact | **No** | Not built |
+
+## Protected data of other lanes
+
+No guard of this plugin runs in agy. So each session, of a read role and of a write role, has the rule deny `read_file(<lane folder>/protected)`. The rule cannot be set when the path of the lane folder holds a space or a pattern sign, when your agy settings do not parse, or when the session settings cannot be written. Then a `WARNING` says that agy can read this data. A command that runs outside the sandbox is not held by the rule.
 
 ## Read roles
 
@@ -64,7 +69,7 @@ Remove the file when you sign out.
 - allow `write_file(<lane folder>/reports)`, so the report needs no question;
 - deny `write_file(<checkout>)`, and the same for each folder of `add_dirs`;
 - allow `read_file(<Git folder>)` and `read_file(<repository>)`. The sandbox shows a command only the work folder, and the Git folder of a worktree is outside it. Without this rule `git rev-parse` fails, agy asks to run it outside the sandbox, and the node stops on that question. The rule mounts both read-only. `--add-dir` is not used for this: it makes a folder writable;
-- deny `read_file(<lane folder>/protected)`: protected data of other lanes can be there.
+- deny `read_file(<lane folder>/protected)`, as for each role.
 
 A deny rule of agy wins over each other rule and mode. Its sandbox enforces it for commands too. A trial with the real agy showed both: the file tool was refused, and a shell write in the checkout failed as read-only. `kind.sh` prints `GUARD agy` when this rule is set. A command that runs outside the sandbox is not held. So the orchestrator still checks that the checkout did not change.
 
@@ -102,6 +107,8 @@ Not known:
 
 - whether the rules of `--settings` replace your saved rules or add to them, so the plugin copies yours;
 - the name of agy's login in the keyring of each system;
+- git in a write role in a worktree. No rule opens the Git folder for a write role, so a commit can need to leave the sandbox. By the documentation, `auto` then checks the command and lets a safe one pass, and `accept-edits` asks you. No trial checked this outside the temp folder;
+- the rule on the protected data in a write role and in the main checkout: the tests check the settings file, and the trial checked only a read role in a worktree;
 - what `auto` does for an account that does not have it;
 - whether a review in `auto` lets each `git push` and `gh` call of an implementer pass.
 

@@ -162,3 +162,4 @@ until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$
 done
 made agent --id "$name" --pane "$pane"
 printf 'AGENT %s (%s, session %s)\n' "$name" "$kind" "$sid"
+[ "$kind" != agy ] || [ -z "$AGY_WARN" ] || printf '%s\n' "$AGY_WARN"

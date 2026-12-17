@@ -76,7 +76,7 @@ agy_args() {
     local access="$1" co="$2" ld="$3" model="$4" effort="$5" app mode own='{}' d f json dir common=""
     local deny=() allow=()
     shift 5
-    AGY_ARGS="" AGY_HELD=0 AGY_GIT=""
+    AGY_ARGS="" AGY_HELD=0 AGY_GIT="" AGY_OPEN=""
     app="$(agy_app)"
     [ -z "$model" ] || AGY_ARGS="--model $model"
     [ -z "$effort" ] || AGY_ARGS="${AGY_ARGS:+$AGY_ARGS }--effort $effort"
@@ -92,14 +92,16 @@ agy_args() {
             AGY_ARGS="${AGY_ARGS:+$AGY_ARGS }--mode $mode" ;;
     esac
     for d in "$@"; do AGY_ARGS="$AGY_ARGS --add-dir $d"; done
-    if [ -z "$own" ]; then AGY_GIT="the settings of agy do not parse"; return 0; fi
-    if agy_rule_path "$ld"; then allow=("write_file($ld/reports)"); fi
+    if [ -z "$own" ]; then AGY_GIT="the settings of agy do not parse" AGY_OPEN="$AGY_GIT"; return 0; fi
+    # the protected data of the lanes: no guard of this plugin runs in agy, so each session has the rule
+    if agy_rule_path "$ld"; then allow=("write_file($ld/reports)") deny=("read_file($ld/protected)")
+    elif [ -n "$ld" ]; then AGY_OPEN="the path of the lane folder holds a space or a pattern sign"; fi
     # a checkout that holds the lane folder (the main checkout) is not denied: the report goes there
     if [ "$access" = read ] && agy_rule_path "$co"; then
         case "$ld/" in
             "$co"/*) ;;
             *)
-                AGY_HELD=1 deny=("write_file($co)")
+                AGY_HELD=1 deny+=("write_file($co)")
                 for d in "$@"; do if agy_rule_path "$d"; then deny+=("write_file($d)"); fi; done ;;
         esac
     fi
@@ -112,7 +114,6 @@ agy_args() {
                     if agy_rule_path "$common" && agy_rule_path "$ld"; then
                         allow+=("read_file($common)")
                         [ "${common##*/}" != .git ] || allow+=("read_file(${common%/.git})")
-                        deny+=("read_file($ld/protected)")
                     else AGY_GIT="the path of the Git folder holds a space or a pattern sign"; fi ;;
             esac
         fi
@@ -124,16 +125,24 @@ agy_args() {
         --args ${allow[@]+"${allow[@]}"} ${deny[@]+"${deny[@]}"} <<<"$own" 2>/dev/null)"
     dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/agy"
     f="$dir/$access-$(printf '%s' "$json" | cksum | awk '{print $1 "-" $2}').json"
-    case "$f" in *[[:space:]]*) AGY_HELD=0 AGY_GIT="the path of the state folder holds a space"; return 0 ;; esac
+    case "$f" in *[[:space:]]*) AGY_HELD=0 AGY_GIT="the path of the state folder holds a space" AGY_OPEN="the path of the state folder holds a space"; return 0 ;; esac
     if [ -n "$json" ] && mkdir -p "$dir" 2>/dev/null && (umask 077; printf '%s\n' "$json" >"$f.$$") 2>/dev/null && mv "$f.$$" "$f"; then
         AGY_ARGS="$AGY_ARGS --settings $f"
     else
         # shellcheck disable=SC2034  # AGY_GIT: for kind.sh
-        AGY_HELD=0 AGY_GIT="the session settings could not be written"
+        AGY_HELD=0 AGY_GIT="the session settings could not be written" AGY_OPEN="the session settings could not be written"
     fi
 }
 
-# agy_resume_args REPO LANE-JSON AGENT SESSION [CHECKOUT]: sets AGY_ARGS to what opens the agent's
+# agy_warnings ACCESS: after agy_args, one WARNING line for each thing that the session settings do not do
+agy_warnings() {
+    [ -z "$AGY_OPEN" ] || printf 'WARNING agy can read the protected data of the lanes: no rule against it could be set (%s)\n' "$AGY_OPEN"
+    [ "$1" = read ] || return 0
+    [ -z "$AGY_GIT" ] || printf 'WARNING agy cannot read the Git folder of the lane in its sandbox (%s): git asks the user there\n' "$AGY_GIT"
+}
+
+# agy_resume_args REPO LANE-JSON AGENT SESSION [CHECKOUT]: sets AGY_ARGS (and AGY_WARN, the WARNING
+# lines for the caller to print) to what opens the agent's
 # conversation again with the rights of its role (the role of its node; no role known: read access).
 # CHECKOUT: else the one the lane records
 agy_resume_args() {
@@ -148,6 +157,9 @@ agy_resume_args() {
     agy_args "$access" "${5:-$(lane_checkout "$lj")}" "$ld" "$(jq -r '.model // ""' <<<"$front")" \
         "$(jq -r '.effort // ""' <<<"$front")" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
     AGY_ARGS="--conversation $4 $AGY_ARGS"
+    # shellcheck disable=SC2034  # for reopen.sh and restore.sh
+    AGY_WARN="$(agy_warnings "$access"
+        [ "$access" != read ] || [ "$AGY_HELD" = 1 ] || echo "WARNING agy itself does not refuse a write of $3 in its folder; only its brief does")"
 }
 
 # agy_sessions AGENT-LIST-JSON LANE-JSON: the list, with the conversation id of each live agy agent of

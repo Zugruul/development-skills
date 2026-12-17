@@ -232,8 +232,16 @@ background_work() { # client kind, screen text -> 0 when it does
           else false end' >/dev/null 2>&1
 }
 
-# agy_box SCREEN: 0 when agy shows its input box, or when nothing could be read of the screen
-agy_box() { [ -z "${1//[[:space:]]/}" ] || agy_prompts "$1" | grep '^❯' >/dev/null; }
+# agy_box SCREEN: 0 when agy shows its input box (a ">" right under a rule; a "❯" is the prompt of a
+# shell), or when nothing could be read of the screen
+agy_box() {
+    [ -z "${1//[[:space:]]/}" ] || awk '{ if (rule && /^>( |$)/) hit = 1; rule = ($0 ~ /^──────────/) } END { exit !hit }' <<<"$1"
+}
+# agy_busy SCREEN: 0 when agy goes on by itself though Herdr says idle: a subagent of it runs (the last
+# line), or a text waits in its queue. A task alone, such as a server, does not count: agy takes a text
+agy_busy() {
+    agy_queue "$1" || awk 'NF { l = $0 } END { exit !(l ~ /(^|[ \t])[1-9][0-9]* subagent/) }' <<<"$1"
+}
 # agy_queue SCREEN: 0 when a text waits in agy's queue; agy reads it only after its present work
 agy_queue() { grep -q '^[[:space:]]*Press up to edit queued messages' <<<"$1"; }
 

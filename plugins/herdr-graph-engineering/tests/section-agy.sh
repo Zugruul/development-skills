@@ -293,7 +293,7 @@ ysend() { yy brief send --agent agy-q-impl --file "$Y_TMP/msg.txt" "$@" 2>&1; }
 out="$(ysend)"; rc=$?
 check_rc "a text to it is refused as to a working agent" 4 "$rc"
 check "and it says why" "is working" "$out"
-check_absent "nothing was sent" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+check_absent "nothing was sent" "agent prompt agy-q-impl" "$(cat "$Y_TMP/calls.log")"
 yscreen "Press up to edit queued messages
 $ysub"
 check "a steer that its queue holds is QUEUED" "QUEUED" "$(ysend --steer)"
@@ -308,7 +308,7 @@ out="$(HERDR_GRAPH_AGY_READY=1 ysend)"; rc=$?
 check_rc "agy has not drawn its input box yet: the text would go to the shell" 1 "$rc"
 check "so it is not sent" "NOT SENT: agy shows no input box" "$out"
 check_absent "really not sent" "agent prompt" "$(cat "$Y_TMP/calls.log")"
-yscreen "~/wt on feat/y
+yscreen "wt on feat/y
 ❯ agy --mode auto"
 out="$(HERDR_GRAPH_AGY_READY=1 ysend)"; rc=$?
 check_rc "a shell whose prompt is ❯ is no input box of agy" 1 "$rc"
@@ -329,7 +329,7 @@ rm -f "$Y_REPO/.git/herdr-graph/busy.json"
 yy drift --repo "$Y_REPO" >/dev/null 2>&1
 out="$(yy engine tick --repo "$Y_REPO" 2>&1)"
 check "stopped, with no input box: the orchestrator hears it" "DO q stopped: impl (agy-q-impl)" "$out"
-check_absent "and no nudge goes out" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+check_absent "and no nudge goes out" "agent prompt agy-q-impl" "$(cat "$Y_TMP/calls.log")"
 yscreen "  I think I am done.
 
 $yfoot"
@@ -362,6 +362,8 @@ yscreen "  All done.
 $yfoot"
 check "and ends when nothing is left" "DO q followup-result - impl (agy-q-impl)" "$(yy engine tick --repo "$Y_REPO" --lane q --wait 2>&1)"
 yrun() { yy lane show --repo "$Y_REPO" --lane q --json | jq -r '.nodes.impl | "\(.status) \(.run)"'; }
+# in the file: lane.sh node would ask for a tick, which starts the node first
+yq -i '.nodes.impl.status = "waiting"' "$Y_REPO/.git/herdr-graph/q.yaml"
 yscreen "$ysub"
 was="$(yrun)"
 out="$(yy engine start --repo "$Y_REPO" --lane q --node impl --kind agy 2>&1)"
