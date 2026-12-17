@@ -79,7 +79,7 @@ check "github: passes the query to --search" "is:open label:bug" "$args"
 check "github: at most INGEST_LIMIT" "200" "$args"
 
 # --- Jira: the REST search ---
-printf '%s' '{"issues":[{"key":"PAY-131","fields":{"summary":"Retry declined cards once","priority":{"id":"2"},"labels":["agent"],"updated":"2026-12-04T09:00:00.000+0000","status":{"statusCategory":{"key":"indeterminate"}},"description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Retry once."}]}]}}},
+printf '%s' '{"issues":[{"key":"PAY-131","fields":{"summary":"Retry declined cards once","priority":{"id":"2"},"labels":["agent"],"updated":"2026-12-04T09:00:00.000+0000","status":{"name":"In Progress","statusCategory":{"key":"indeterminate"}},"description":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Retry once."}]}]}}},
 {"key":"PAY-132","fields":{"summary":"Done one","priority":null,"labels":[],"updated":"2026-12-04T09:00:00.000+0000","status":{"statusCategory":{"key":"done"}},"description":null}}]}' >"$IP_TMP/curl.out"
 jj="$(ip ingest-render plugin-ingest-jira --scope "project PAY" 2>&1)"
 out="$(run_adapter "$jj" JIRA_SITE=acme.atlassian.net JIRA_EMAIL=me@example.com JIRA_API_TOKEN=stub-not-real 2>&1)"
@@ -88,6 +88,7 @@ check "jira: the priority id as a number" '"priority":2' "$(head -1 <<<"$out")"
 check "jira: no priority is null" '"priority":null' "$(sed -n 2p <<<"$out")"
 check "jira: the description as plain text" '"body":"Retry once."' "$out"
 check "jira: a done status is closed" '"state":"closed"' "$(sed -n 2p <<<"$out")"
+check "jira: the status name of each issue" '"status":"In Progress"' "$(head -1 <<<"$out")"
 check "jira: the browse link" '"url":"https://acme.atlassian.net/browse/PAY-131"' "$out"
 args="$(cat "$IP_TMP/curl.args")"
 check "jira: the search endpoint of the site" "https://acme.atlassian.net/rest/api/3/search/jql" "$args"
@@ -107,7 +108,7 @@ check "jira: reads the epic itself" "https://acme.atlassian.net/rest/api/3/issue
 check "jira: the children query" 'jql=parent = "PAY-120" AND statusCategory != Done' "$(cat "$IP_TMP/curl.args")"
 
 # --- ClickUp: the list tasks ---
-printf '%s' '{"tasks":[{"id":"86abc","name":"Hero banner","url":"https://app.clickup.com/t/86abc","text_content":"Design it","priority":{"id":"1","priority":"urgent"},"tags":[{"name":"design"}],"date_updated":"1796374800000","status":{"type":"open"}},
+printf '%s' '{"tasks":[{"id":"86abc","name":"Hero banner","url":"https://app.clickup.com/t/86abc","text_content":"Design it","priority":{"id":"1","priority":"urgent"},"tags":[{"name":"design"}],"date_updated":"1796374800000","status":{"status":"in progress","type":"open"}},
 {"id":"86abd","name":"Closed one","url":"u","priority":null,"tags":[],"date_updated":null,"status":{"type":"closed"}}]}' >"$IP_TMP/curl.out"
 jk="$(ip ingest-render plugin-ingest-clickup --scope "list 901" --query "tags[]=agent" 2>&1)"
 out="$(run_adapter "$jk" CLICKUP_TOKEN=pk_stub 2>&1)"
@@ -116,6 +117,7 @@ check "clickup: urgent is priority 1" '"priority":1' "$(head -1 <<<"$out")"
 check "clickup: the update time as ISO-8601" '"updated_at":"2026-12-04T' "$(head -1 <<<"$out")"
 check "clickup: a closed status is closed" '"state":"closed"' "$(sed -n 2p <<<"$out")"
 check "clickup: no priority is null" '"priority":null' "$(sed -n 2p <<<"$out")"
+check "clickup: the status name of each task" '"status":"in progress"' "$(head -1 <<<"$out")"
 args="$(cat "$IP_TMP/curl.args")"
 check "clickup: the list's task endpoint, with the query" "https://api.clickup.com/api/v2/list/901/task?include_closed=false&subtasks=true&page=0&tags[]=agent" "$args"
 check "clickup: the token from the environment" "Authorization: pk_stub" "$args"
@@ -143,14 +145,16 @@ printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done >"%s/claude.args
     "$IP_TMP" "$IP_TMP" "$IP_TMP" >"$IP_BIN/claude"
 chmod +x "$IP_BIN/claude"
 printf '%s\n' 'Here are the tasks:' \
-    '{"id":"86c1","title":"Export fails on the reports page","url":"https://app.clickup.com/t/86c1","body":"The export returns 500.","priority":"2","labels":["bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open","assignee_email":"x@example.org"}' \
+    '{"id":"86c1","title":"Export fails on the reports page","url":"https://app.clickup.com/t/86c1","body":"The export returns 500.","priority":"2","labels":["bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open","status":"IN PROGRESS","assignee_email":"x@example.org"}' \
     '```' '{"id":86,"title":"Old one","state":"closed"}' '{"title":"no id"}' >"$IP_TMP/claude.out"
 out="$(run_adapter "$jn" 2>&1)"
 check_eq "connector: one line per task with an id and a title" "2" "$(grep -c '^{' <<<"$out")"
 check "connector: the qualified id holds the list" '"qualified_id":"clickup:901:86c1"' "$(head -1 <<<"$out")"
 check "connector: a priority as text becomes a number" '"priority":2' "$(head -1 <<<"$out")"
-check_eq "connector: only the item fields" "body,id,labels,priority,qualified_id,state,title,updated_at,url" "$(head -1 <<<"$out" | jq -r 'keys | join(",")')"
+check_eq "connector: only the item fields" "body,id,labels,priority,qualified_id,state,status,title,updated_at,url" "$(head -1 <<<"$out" | jq -r 'keys | join(",")')"
 check "connector: a closed task is closed" '"state":"closed"' "$(sed -n 2p <<<"$out")"
+check "connector: the status name passes" '"status":"IN PROGRESS"' "$(head -1 <<<"$out")"
+check "connector: the prompt asks for the status name" "status (the task's status name, as written)" "$args"
 check "connector: a number id becomes text" '"id":"86"' "$(sed -n 2p <<<"$out")"
 args="$(cat "$IP_TMP/claude.args")"
 check_eq "connector: claude runs headless, the prompt first" "-p" "$(head -1 <<<"$args")"
