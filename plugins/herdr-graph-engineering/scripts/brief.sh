@@ -152,6 +152,7 @@ partial() {
     hx pane send-text "$pane" $'\033[201~' >/dev/null 2>&1
     die "PARTIAL: herdr failed while sending: $(err_text). Nothing was submitted, but the input box of $agent may hold part of the text: read the screen and clear it before sending again." 5
 }
+send_mark "$agent" "$text"
 herdr_call pane send-text "$pane" $'\033[200~'
 [ "$HC_RC" -eq 0 ] || partial
 at=0 chunks=0

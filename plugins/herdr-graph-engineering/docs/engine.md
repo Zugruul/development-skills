@@ -158,6 +158,12 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
    - the client's own error.
 
    With a hook claim, the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.
+
+   **An answer in the agent's own tab.** When the user sends a message there, or answers the dialog there, the recorded questions of that agent are answered (`lane.sh tab-answer`), with the user's words and "answered in the agent's tab". An answer to a live ask is a note in the lane file. Rules:
+   - Only the questions of that node that were asked before the message close. Plan approvals, data requests, failures and the engine's own questions stay.
+   - A message that the orchestrator or the engine sent does not count. `brief.sh` and the engine mark the text they send. The `hook.sh send` hook marks a direct `herdr agent prompt` or `send-keys` of a graph agent; that mark holds 120 seconds. Notifications of the client do not count.
+   - Text in the input box that is not sent does not count.
+   - A client with no hooks (agy, for example): the question closes when the agent works again after it asked and nothing was sent to it. The text is not known then.
 3. **Its result file**, `<output file>.result.json`: `{node, run, result, ref, final}`. Each start of a node has a run id (`lane.sh node` prints `RUN <id>`). A file of another run or another node is ignored.
 4. **Its screen**, strictly. Only a line that *is* `NODE <node> RESULT: pass|fail|question <ref>` counts. Spaces or a known bullet may come before it. A question counts only while no newer prompt follows it. Quotes, examples, the template of the brief and text after two spaces do not count.
 
