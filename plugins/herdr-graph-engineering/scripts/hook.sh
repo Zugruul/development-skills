@@ -156,7 +156,19 @@ lane_hook() {
 
 # The open questions of this session's lanes that were never put to the user.
 unasked() { # session
-    local name root lane id d list=""
+    local name root lane id d f list="" asks=()
+    # the lane files first: only a repository with such a question needs its view, which holds every
+    # closed lane too
+    while IFS= read -r root; do
+        d="$(lane_dir "$root" 2>/dev/null)" || continue
+        for f in "$d"/*.yaml; do
+            [ -f "$f" ] || continue
+            read_json "$f" 2>/dev/null | jq -e 'any(.questions[]?; .asked_at == null and .answer == null)' >/dev/null 2>&1 || continue
+            asks+=(--repo "$root")
+            break
+        done
+    done < <(lane_repos)
+    [ ${#asks[@]} -gt 0 ] || return 0
     name="$(session_json "$1" | jq -r --arg s "$1" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
     # the view may still lag a lane.sh asked that just ran (its tick waits behind another tick's
     # lock): each question it gives is checked in the lane file, which lane.sh writes at once
@@ -165,7 +177,7 @@ unasked() { # session
         d="$(lane_dir "$root" 2>/dev/null)" || continue
         yq -e "(has(\"questions\") | not) or (.questions | any_c(.id == $id and .asked_at == null and .answer == null))" "$d/$lane.yaml" >/dev/null 2>&1 || continue
         list="${list:+$list, }$lane #$id"
-    done < <(bash "$HERE/status.sh" --json --no-gh --cached 2>/dev/null |
+    done < <(bash "$HERE/status.sh" --json --no-gh --cached "${asks[@]}" 2>/dev/null |
         jq -r --arg o "$name" '.[] | select(.owner == $o and .section != "closed") | .root as $r | .lane as $l | (.questions // [])[] | select(.asked_at == null) | [$r, $l, (.id | tostring)] | @tsv')
     printf '%s\n' "$list"
 }
