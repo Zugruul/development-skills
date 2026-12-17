@@ -332,7 +332,7 @@ EP_K="$EP_C/.git/herdr-graph/costs"
 mkdir -p "$EP_K"
 # show_jq: the jq processes of one show --json
 show_jq() { : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; epic show --json >/dev/null); grep -c '^jq$' "$EP_TMP/proc.count"; }
-costs_of() { epic show --json | jq -c '[.epics[] | select(.id == "race-1" or .id == "race-2") | [.id, .cost.usd, .cost.unknown]]'; }
+costs_of() { epic show --json | jq -c '[.epics[] | select(.id == "race-1" or .id == "race-2") | [.id, .cost.usd, .cost.unknown]] | sort'; }
 printf '{"total":{"cost":1.234,"unknown":false}}\n' >"$EP_K/c1.json"
 one="$(show_jq)"
 check_eq "one lane with a cost" '[["race-1",1.23,false],["race-2",null,null]]' "$(costs_of)"
