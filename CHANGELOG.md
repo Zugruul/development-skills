@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.14 — 2026-12-17
+
+- fix(herdr-graph-engineering): the details of a lane list its open pull requests above the graph (#995) (`2c671408`)
+
 ### v0.136.13 — 2026-12-17
 
 - fix(herdr-graph-engineering): the answer box is quick and edits text as other programs do, and a button shows its true state (#994) (`d1fa2ead`)
