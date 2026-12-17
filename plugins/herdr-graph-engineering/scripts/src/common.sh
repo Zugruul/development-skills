@@ -845,7 +845,7 @@ copies_read() {
     for s in "$@"; do [ ! -f "$s/../.claude-plugin/plugin.json" ] || copy_files+=("$s/../.claude-plugin/plugin.json"); done
     [ ${#copy_files[@]} -gt 0 ] || return 0
     set -- '"\(input_filename | rtrimstr("/../.claude-plugin/plugin.json"))\u001f\(.name // "")\u001f\(.version // "")"'
-    out="$(jq -r "$1" "${copy_files[@]}" 2>/dev/null)" || out="$(for s in "${copy_files[@]}"; do jq -r "$1" "$s" 2>/dev/null; done)"
+    out="$(jq -r "$1" ${copy_files[@]+"${copy_files[@]}"} 2>/dev/null)" || out="$(for s in ${copy_files[@]+"${copy_files[@]}"}; do jq -r "$1" "$s" 2>/dev/null; done)"
     [ -z "$out" ] || printf '%s\n' "$out"
 }
 
@@ -860,7 +860,7 @@ newest_scripts() {
             if [ "$s" = "$HERE" ]; then name="$n" bestv="$v"; continue; fi
             [ -n "$name" ] && [ "$n" = "$name" ] && [ -n "$v" ] || continue
             if copy_newer "$s" "$v" "$best" "$bestv"; then best="$s" bestv="$v"; fi
-        done < <(copies_read "$HERE" "${COPIES_BESIDE[@]}")
+        done < <(copies_read "$HERE" ${COPIES_BESIDE[@]+"${COPIES_BESIDE[@]}"})
     fi
     printf '%s\n' "$best"
 }

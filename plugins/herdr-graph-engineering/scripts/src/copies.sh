@@ -83,7 +83,7 @@ loop_newest() {
         if copy_installed "$s"; then
             if { [ -z "$inst" ] || copy_newer "$s" "$v" "$inst" "$instv"; } && ! copy_linked "$s"; then inst="$s" instv="$v"; fi
         elif [ -z "$inst" ] && { [ -z "$best" ] || copy_newer "$s" "$v" "$best" "$bestv"; } && ! copy_linked "$s"; then best="$s" bestv="$v"; fi
-    done < <([ ${#all[@]} -eq 0 ] || copies_read "${all[@]}")
+    done < <([ ${#all[@]} -eq 0 ] || copies_read ${all[@]+"${all[@]}"})
     if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
         while IFS= read -r c; do [ ! -f "$c/engine.sh" ] || printf '%s\n' "$c"; done <"$LOOP_STATE_DIR/copies" >"$LOOP_STATE_DIR/copies.$$" 2>/dev/null &&
             mv "$LOOP_STATE_DIR/copies.$$" "$LOOP_STATE_DIR/copies" 2>/dev/null

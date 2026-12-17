@@ -177,7 +177,7 @@ unasked() { # session
         d="$(lane_dir "$root" 2>/dev/null)" || continue
         yq -e "(has(\"questions\") | not) or (.questions | any_c(.id == $id and .asked_at == null and .answer == null))" "$d/$lane.yaml" >/dev/null 2>&1 || continue
         list="${list:+$list, }$lane #$id"
-    done < <(bash "$HERE/status.sh" --json --no-gh --cached "${asks[@]}" 2>/dev/null |
+    done < <(bash "$HERE/status.sh" --json --no-gh --cached ${asks[@]+"${asks[@]}"} 2>/dev/null |
         jq -r --arg o "$name" '.[] | select(.owner == $o and .section != "closed") | .root as $r | .lane as $l | (.questions // [])[] | select(.asked_at == null) | [$r, $l, (.id | tostring)] | @tsv')
     printf '%s\n' "$list"
 }
