@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.0 — 2026-12-17
+
+- feat(herdr-graph-engineering): the epics screen of the side panel, and the next move card in the order of the epics (#978) (`f7c47130`)
+
 ### v0.135.0 — 2026-12-16
 
 - fix(herdr-graph-engineering): real GitHub limits only, CI from the facts cache, and a log of limit answers (#977) (`d74ebeb8`)
