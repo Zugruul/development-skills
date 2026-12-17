@@ -3,14 +3,12 @@
 // behind the box, draws again when anything else changed or when the box needs another height.
 
 import type {Store} from './store.js';
-import type {PanelState, Popup} from './update.js';
-
-type Answer = Extract<Popup, {kind: 'answer'}>;
+import {isTextPopup, type PanelState, type Popup, type TextPopup} from './update.js';
 
 /** The answer box as typed since the screen was drawn with the popup `of`. */
 export interface Typed {
   readonly of: Popup;
-  readonly popup: Answer;
+  readonly popup: TextPopup;
 }
 
 export interface ScreenState {
@@ -24,7 +22,7 @@ const same = (a: object, b: object, but: readonly string[]): boolean =>
   Object.keys({...a, ...b}).every((k) => but.includes(k) || (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k]);
 
 /** shape: what the App draws from the text itself (its rows, whether there is any); equal shapes need no App. */
-export function createScreenState(store: Pick<Store, 'getState' | 'subscribe'>, shape: (popup: Answer) => string): ScreenState {
+export function createScreenState(store: Pick<Store, 'getState' | 'subscribe'>, shape: (popup: TextPopup) => string): ScreenState {
   let last = store.getState();
   let screen = last;
   let typed: Typed | null = null;
@@ -34,7 +32,7 @@ export function createScreenState(store: Pick<Store, 'getState' | 'subscribe'>, 
     last = now;
     const was = screen.popup;
     const is = now.popup;
-    if (was?.kind === 'answer' && is?.kind === 'answer' && same(screen, now, ['popup']) && same(was, is, ['draft', 'cursor']) && shape(was) === shape(is)) typed = {of: was, popup: is};
+    if (isTextPopup(was) && isTextPopup(is) && same(screen, now, ['popup']) && same(was, is, ['draft', 'cursor']) && shape(was) === shape(is)) typed = {of: was, popup: is};
     else screen = now;
   };
   return {

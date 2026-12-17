@@ -42,7 +42,7 @@ import type {Intent} from '../state/intent.js';
 import {createContextCache, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
 import {update} from '../state/hit.js';
-import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, listScroll, type Context, type Effect, type PanelState} from '../state/update.js';
+import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, isTextPopup, listScroll, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
 import {linkHint} from '../model/lines.js';
@@ -52,7 +52,6 @@ import {Popup} from './Popup.js';
 import {EpicsView} from './EpicsView.js';
 import {StandupView, TopTabs} from './StandupView.js';
 import {openFirst} from '../model/epics.js';
-import {shownState} from '../state/in-place.js';
 import {gateFrames} from './frame-gate.js';
 import {useLateDetails} from './late-details.js';
 import {noteCause, noteFrame} from './render-log.js';
@@ -79,8 +78,8 @@ function sameMap<V>(prev: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>):
 const NO_SUBSCRIBE = (): (() => void) => () => {};
 const NO_STREAMS = (): undefined => undefined;
 
-/** A text box takes the keys: the filter, the answer. */
-const inText = (s: PanelState): boolean => s.filterEditing || s.popup?.kind === 'answer';
+/** A text box takes the keys: the filter, the answer, the request of [set up epics]. */
+const inText = (s: PanelState): boolean => s.filterEditing || isTextPopup(s.popup);
 const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup ? 'popup' : 'list');
 
 const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
@@ -184,9 +183,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // the answer box draws its own text (ui/DraftView.tsx): this draws again only when the box needs other rows
   const boxSpace = useRef({width: 1, max: 1});
   const typing = useMemo(() => createScreenState(store, (p) => `${draftView(p, boxSpace.current.max, boxSpace.current.width).rows.length} ${p.draft.trim() !== ''}`), [store]);
-  const stored = useSyncExternalStore(typing.subscribe, typing.screen);
-  // with no epics, the control screen in place of the epics screen
-  const now = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
+  const now = useSyncExternalStore(typing.subscribe, typing.screen);
   // a click on another task draws its selection first, its details in the next frame
   const state = useLateDetails(now, lanes);
   useEffect(() => store.reconcile(snap), [snap, store]);
@@ -341,7 +338,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   return (
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
-      <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} epics={ctx.epicsTab === true} />
+      <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {own && !ctx.placed ? own

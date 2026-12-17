@@ -8,9 +8,9 @@ import {standupFooterLine, standupScreen, topTabLine} from '../model/standup-sum
 import {NO_FOLDS, NO_SHARE} from '../model/standup-summary.js';
 import {LinesView, SegText} from './LinesView.js';
 
-/** control │ standup, or control │ epics │ standup, the active one bold with ▌, then since when and the switch key. */
-export const TopTabs = memo(function TopTabs({screen, summary, width, epics}: {readonly screen: Screen; readonly summary: StandupSummary | undefined; readonly width: number; readonly epics: boolean}) {
-  const line = useMemo(() => topTabLine(screen, summary, width, epics), [screen, summary, width, epics]);
+/** control │ epics │ standup, the active one bold with ▌, then since when and the switch key. */
+export const TopTabs = memo(function TopTabs({screen, summary, width}: {readonly screen: Screen; readonly summary: StandupSummary | undefined; readonly width: number}) {
+  const line = useMemo(() => topTabLine(screen, summary, width), [screen, summary, width]);
   return <Text wrap="truncate-end">{line.map((s, i) => <SegText key={i} s={s} />)}</Text>;
 });
 

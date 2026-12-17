@@ -5,6 +5,7 @@
 // the marker ▾ ▸ of a group or a task the id of its fold (a click folds it). The lines of a task's pull
 // requests have the pieces of ui/PrLink.tsx (Seg pr). Cell module (panel/module-kinds.txt).
 
+import {buttonTone, type ButtonTone} from './button-state.js';
 import {duration, fit, prParts, wrap, type PrTone} from './derive.js';
 import {DONE_DAYS, nextStep, type EpicEntry, type EpicTableItem, type EpicsView} from './epics.js';
 import {selectedNode} from './flow.js';
@@ -71,6 +72,16 @@ export function prLine(p: {readonly label: string; readonly tone: PrTone; readon
   return [seg(' '.repeat(indent)), {text: '● ', pr: p.tone}, {text: number, pr: p.tone, ...(p.url ? {open: p.url} : {})}, {text: fit(rest, width - used - number.length), pr: p.tone}];
 }
 
+/** [set up epics] as drawn now: off when a press does nothing, and the note under it that says why. */
+export interface SetupButton {
+  readonly text: string;
+  readonly off: boolean;
+  readonly note: string;
+}
+const SETUP: SetupButton = {text: '[set up epics]', off: false, note: ''};
+const WHAT_THEY_ARE = ['An initiative is the reason for several epics.', 'An epic is one result that two or more lanes make.'];
+const TONE_COLOR: Readonly<Record<ButtonTone, ColorName>> = {start: 'blue', confirm: 'red', on: 'blue', off: 'grey', ok: 'green', bad: 'red'};
+
 /** The lines of one item, without its cursor column. */
 function itemLines(i: EpicTableItem, width: number, now: string): Seg[][] {
   const wide = width >= WIDE_EPICS;
@@ -119,12 +130,20 @@ function itemLines(i: EpicTableItem, width: number, now: string): Seg[][] {
 }
 
 /** The screen at `width`, with › on the item at `cursor`. */
-export function epicsLines(view: EpicsView, width: number, cursor: number, now: string): EpicsLines {
+export function epicsLines(view: EpicsView, width: number, cursor: number, now: string, setup: SetupButton = SETUP): EpicsLines {
   const lines: Line[] = view.notes.flatMap((n) => wrap(n, width).map((l): Line => [seg(l, 'amber')]));
-  if (view.empty.length) return {lines: [...lines, ...view.empty.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')]))], itemLines: [], itemLast: []};
-  if (width >= WIDE_EPICS) lines.push([seg(`${'EPIC'.padEnd(STATE_AT)}${'STATE'.padEnd(DONE_AT - STATE_AT)}${'DONE'.padEnd(NEXT_AT - DONE_AT)}NEXT STEP`, 'grey')]);
   const first: number[] = [];
   const last: number[] = [];
+  if (view.setup) {
+    lines.push(...WHAT_THEY_ARE.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')])), []);
+    first.push(lines.length);
+    last.push(lines.length);
+    lines.push([cursor === 0 ? seg('›', 'cyan', true) : seg(' '), {...seg(setup.text, TONE_COLOR[buttonTone(setup.text, setup.off)]), item: 0}]);
+    if (setup.note) lines.push(...wrap(setup.note, Math.max(8, width - 1)).map((l): Line => [seg(` ${l}`, 'grey')]));
+    if (view.groups.length || view.empty.length) lines.push([]);
+  }
+  if (!view.groups.length) return {lines: [...lines, ...view.empty.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')]))], itemLines: first, itemLast: last};
+  if (width >= WIDE_EPICS) lines.push([seg(`${'EPIC'.padEnd(STATE_AT)}${'STATE'.padEnd(DONE_AT - STATE_AT)}${'DONE'.padEnd(NEXT_AT - DONE_AT)}NEXT STEP`, 'grey')]);
   const add = (e: EpicEntry): void => {
     if (e.kind === 'head') { lines.push([seg(fit(e.text.toUpperCase(), width), e.initiative ? 'cyan' : 'grey', true)]); return; }
     if (e.kind === 'note') {
