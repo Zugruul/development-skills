@@ -1,6 +1,6 @@
 ---
 name: preferred-agents
-description: Limits which agent kinds (claude, codex, opencode, ...) the graph engineering engine uses, by default and per scenario (impl, review, plan, investigate, monitor, second-opinion, a role or a lane type), for this session, one repository or one lane - every installed kind by default. Use for '/herdr-graph-engineering:preferred-agents claude only', '/herdr-graph-engineering:preferred-agents claude except review', '/herdr-graph-engineering:preferred-agents claude; review: codex', '/herdr-graph-engineering:preferred-agents status', '/herdr-graph-engineering:preferred-agents clear'. Requires jq, yq and git.
+description: Limits which agent kinds (claude, codex, opencode, agy, ...) the graph engineering engine uses, by default and per scenario (impl, review, plan, investigate, monitor, second-opinion, a role or a lane type), for this session, one repository or one lane - every installed kind by default. Use for '/herdr-graph-engineering:preferred-agents claude only', '/herdr-graph-engineering:preferred-agents claude except review', '/herdr-graph-engineering:preferred-agents claude; review: codex', '/herdr-graph-engineering:preferred-agents status', '/herdr-graph-engineering:preferred-agents clear'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 

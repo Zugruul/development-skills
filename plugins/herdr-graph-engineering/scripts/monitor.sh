@@ -981,7 +981,8 @@ do_report_now() {
     elif [ "$final" -eq 1 ]; then
         { printf 'Every target of this monitor lane met its until:\n'; do_until 2>/dev/null
           printf '\nWrite your final report to your output file now: what happened to each target. Then end as your brief says: report.sh, then the RESULT line.\n'; } >"$tf"
-        out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+        # asked again at each tick until it is sent, so no long wait for the input box of agy
+        out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
     else
         printf 'Report now: run one check at once (monitor.sh check), write it to your output file, then go on watching.\n' >"$tf"
         out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" --steer 2>&1)"; rc=$?

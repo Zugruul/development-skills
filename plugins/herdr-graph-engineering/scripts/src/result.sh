@@ -115,6 +115,13 @@ ASK_JQ='
           end;
     def askclaim: nothing + {kind: "question", result: "question", ref: .text, ask: .text, line: ""};'
 
+# agy_prompts SCREEN: the screen, with the prompts and the input box of agy as "❯": agy shows a ">" at
+# the start of a line right under a rule. A ">" elsewhere is a quote and stays.
+agy_prompts() {
+    case $'\n'"$1" in *$'\n>'*) ;; *) printf '%s' "$1"; return 0 ;; esac
+    printf '%s\n' "$1" | awk '{ if (rule && /^>( |$)/) sub(/^>/, "❯"); rule = ($0 ~ /^──────────/); print }'
+}
+
 # The last protocol line anywhere in a screen. A question line followed by a newer prompt (the
 # user's or the orchestrator's, "❯ text" or "› text") was already answered: it is nothing. The
 # last prompt on a screen is its input box (empty, a placeholder or a draft), never a newer one.
@@ -124,6 +131,7 @@ ASK_JQ='
 # "ask". A turn with no line of the agent's (a brief echoed in the prompt) has no ask.
 screen_claim() { # node, text
     local marks
+    set -- "$1" "$(agy_prompts "$2")"
     marks="$(file_marks "$2" true)"
     printf '%s' "$2" | jq -Rsc --arg n "$1" --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         def asked: test("^ ?[❯›][\\s ]+[^\\s ]");
@@ -133,7 +141,7 @@ screen_claim() { # node, text
         | ($prompts | last // ($lines | length)) as $box
         | ([$prompts[:-1][] | select($lines[.] | asked)] | last) as $newest
         | (if $newest == null then 0
-           else [range($newest + 1; $box) | select($lines[.] | test("^\\s*[⏺●•]"))] | first // $box end) as $start
+           else [range($newest + 1; $box) | select($lines[.] | test("^\\s*[⏺●•○]"))] | first // $box end) as $start
         | if $hit != null and $hit.at >= $start and $hit.at < $box then
               if $hit.claim.result == "question" then
                   ($lines | turn($marks; $start; $hit.at) | asked_of) as $a
@@ -153,13 +161,14 @@ screen_claim() { # node, text
 # report command runs after it wrote its ask): {ask?, files?}
 screen_ask() {
     local marks
+    set -- "$(agy_prompts "$1")"
     marks="$(file_marks "$1" true)"
     printf '%s' "$1" | jq -Rsc --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         split("\n") as $lines
         | ([range(0; $lines | length) as $i | select($lines[$i] | test("^ ?[❯›]")) | $i]) as $prompts
         | ($prompts | last // ($lines | length)) as $box
         | (([$prompts[:-1][] | select($lines[.] | test("^ ?[❯›][\\s ]+[^\\s ]"))] | last) // -1) as $newest
-        | ([range($newest + 1; $box) | select($newest < 0 or ($lines[.] | test("^\\s*[⏺●•]")))] | first // $box) as $start
+        | ([range($newest + 1; $box) | select($newest < 0 or ($lines[.] | test("^\\s*[⏺●•○]")))] | first // $box) as $start
         | ($lines | turn($marks; $start; $box) | asked_of) as $a
         | if $a == null then {} else {ask: $a.text} | with_files($marks; $start; $box) end'
 }
@@ -202,6 +211,8 @@ message_claim() { # node, message
 #   claude    the footer under the input box ("1 shell"), or the spinner line right above it
 #             ("2 shells still running", "Waiting for 1 background agent")
 #   codex     "N background terminal(s) running · /ps to view" among the last lines
+#   agy       "N task(s)" or "N subagent(s)" in the footer, the last line (Herdr says idle while agy
+#             waits for its own subagent), or a text that waits in its queue (agy_queue)
 # No status text is known for other clients: for them nothing is background work.
 background_work() { # client kind, screen text -> 0 when it does
     printf '%s' "$2" | jq -Rse --arg kind "$1" '
@@ -215,8 +226,24 @@ background_work() { # client kind, screen text -> 0 when it does
                             test("^\\s*[✻✽✶✳✢✦∗*·].*\\b[0-9]+ (shells?|monitors?|background (tasks?|agents?|shells?|commands?))\\b")))
           elif $kind == "codex" then
               any($l[-8:][]; test("^\\s*[0-9]+ background terminals? running · /ps"))
+          elif $kind == "agy" then
+              ($l[-1] // "" | test("(^|\\s)[1-9][0-9]* (tasks?|subagents?)\\b"))
+                or any($l[-12:][]; test("^\\s*Press up to edit queued messages"))
           else false end' >/dev/null 2>&1
 }
+
+# agy_box SCREEN: 0 when agy shows its input box (a ">" right under a rule; a "❯" is the prompt of a
+# shell), or when nothing could be read of the screen
+agy_box() {
+    [ -z "${1//[[:space:]]/}" ] || awk '{ if (rule && /^>( |$)/) hit = 1; rule = ($0 ~ /^──────────/) } END { exit !hit }' <<<"$1"
+}
+# agy_busy SCREEN: 0 when agy goes on by itself though Herdr says idle: a subagent of it runs (the last
+# line), or a text waits in its queue. A task alone, such as a server, does not count: agy takes a text
+agy_busy() {
+    agy_queue "$1" || awk 'NF { l = $0 } END { exit !(l ~ /(^|[ \t])[1-9][0-9]* subagent/) }' <<<"$1"
+}
+# agy_queue SCREEN: 0 when a text waits in agy's queue; agy reads it only after its present work
+agy_queue() { grep -q '^[[:space:]]*Press up to edit queued messages' <<<"$1"; }
 
 # What one more look says about a finished agent with background work, from the verdict kept for
 # the same agent state and this reading: busy, clear or unknown (the screen could not be read).

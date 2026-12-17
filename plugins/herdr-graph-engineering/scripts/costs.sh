@@ -21,6 +21,10 @@
 #   Codex        ${CODEX_HOME:-~/.codex}/sessions/**/rollout-*-<session id>.jsonl: the token_count
 #       events (last_token_usage; input less cached input is input, cached input is cache read)
 #       and the model of the latest turn_context. A repeated event (the same running total) counts once.
+#   agy          ~/.gemini/antigravity-cli/brain/<conversation id>/.system_generated/logs/
+#       transcript.jsonl and the same file of each of its subagents: the tokens and the model of
+#       each model answer. It records no cost, and references/prices.json holds no Gemini price:
+#       the tokens show, the cost shows as not known.
 #   OpenCode     not read: its storage is a SQLite database. Such a run shows as unknown.
 # The agents of a lane and their session ids: the lane file's .agents (lane.sh record_agents) and
 # its "agents recorded:" history lines (an earlier session of the same agent name).
@@ -76,6 +80,13 @@ CODEX_ROWS='reduce (inputs | fromjson?) as $e ({m: $m0, rows: []};
             r: ($u.cached_input_tokens // 0), w5: ($u.cache_write_input_tokens // 0), w1: 0, l: []}]
     else . end)'
 
+# The rows of an agy transcript: one per model answer; input_tokens leaves out the cached ones. A step
+# number counts within one conversation, so the id carries the key of the file ($k).
+# shellcheck disable=SC2016  # $k is a jq variable
+AGY_ROWS='fromjson? | select(type == "object" and (.input_tokens != null or .output_tokens != null))
+    | {id: "g\($k)-\(.step_index)-\(.created_at)", t: (.created_at // ""), m: (.model // ""), i: (.input_tokens // 0), o: (.output_tokens // 0),
+       r: (.cache_read_tokens // 0), w5: 0, w1: 0, l: []}'
+
 # The transcript files of an agent session, one per line.
 session_files() { # kind session-id
     local f cfg
@@ -88,6 +99,20 @@ session_files() { # kind session-id
         codex)
             [ -d "${CODEX_HOME:-$HOME/.codex}/sessions" ] &&
                 find "${CODEX_HOME:-$HOME/.codex}/sessions" -type f -name "rollout-*-$2.jsonl" 2>/dev/null ;;
+        agy)
+            # the conversation, then its subagents: conversations of their own, named in its folder
+            local brain="$HOME/.gemini/antigravity-cli/brain" todo=("$2") seen=" " id at=0
+            while [ "$at" -lt "${#todo[@]}" ]; do
+                id="${todo[$at]}"; at=$((at + 1))
+                case "$id" in '' | *[!A-Za-z0-9-]*) continue ;; esac
+                case "$seen" in *" $id "*) continue ;; esac
+                seen="$seen$id "
+                f="$brain/$id/.system_generated/logs/transcript.jsonl"
+                [ ! -f "$f" ] || printf '%s\n' "$f"
+                for f in "$brain/$id"/.system_generated/subagents/*.json; do
+                    if [ -f "$f" ]; then f="${f##*/}"; todo+=("${f%.json}"); fi
+                done
+            done ;;
     esac
     return 0
 }
@@ -116,6 +141,7 @@ usage_update() {
         if [ "$n" -gt 0 ]; then
             case "$kind" in
                 claude) jq -cR "$CLAUDE_ROWS" "$tmp" >>"$base.jsonl" 2>/dev/null ;;
+                agy) jq -cR --arg k "$key" "$AGY_ROWS" "$tmp" >>"$base.jsonl" 2>/dev/null ;;
                 codex)
                     m0="$(cat "$base.model" 2>/dev/null)"
                     if out="$(jq -cnR --arg m0 "$m0" "$CODEX_ROWS" "$tmp" 2>/dev/null)"; then
@@ -139,7 +165,8 @@ session_rows() { # kind session-id
     while IFS= read -r f; do
         rows+=("$(usage_update "$1" "$f")")
     done <<<"$files"
-    cat ${rows[@]+"${rows[@]}"} | jq -cs '.'
+    # an agy transcript with no token counts is not known, never 0
+    cat ${rows[@]+"${rows[@]}"} | jq -cs --arg k "$1" 'if $k == "agy" and length == 0 then null else . end'
 }
 
 # The orchestrator session ids: the panes of the session files, matched in `herdr agent list`; each
@@ -235,7 +262,8 @@ def sum: map({r: ., w: 1}) | sumw;
 | ([$runs[] | select(.kind != "")] | last | .e // null) as $restFrom
 | [$lines[] | select($until == null or .t <= $until) | .rest = ($restFrom != null and .t > $restFrom)] as $kept
 | [$a[] | select(.rows == null) | {name, node, kind, session,
-     why: (if .kind == "opencode" then "OpenCode storage is not read" elif .session == "" and .kind == "codex" then "Codex gave no session id and no rollout started in the lane folder" elif .session == "" then "no session id recorded" elif (.kind | IN("claude", "codex")) then "transcript not found" else "no reader for kind \(.kind)" end)}] as $missing
+     why: (if .kind == "opencode" then "OpenCode storage is not read" elif .session == "" and .kind == "codex" then "Codex gave no session id and no rollout started in the lane folder" elif .session == "" then "no session id recorded" elif (.kind | IN("claude", "codex")) then "transcript not found"
+                elif .kind == "agy" then "transcript not found, or no token counts in it" else "no reader for kind \(.kind)" end)}] as $missing
 | ([$runs[] | select(.kind != "")] + [$kept[] | .run | select(.n == 0)] | unique_by([.node, .n]) | sort_by(.s // 0)) as $shown
 | [$shown[] | . as $run
     | [$kept[] | select((.rest | not) and .run.node == $run.node and .run.n == $run.n) | .r] as $rs
@@ -351,7 +379,7 @@ require_tools jq yq git
 # Under the test suite (HERDR_GRAPH_TEST_RUN) the transcripts come only from the temp folder: a test
 # that lost its scratch CLAUDE_CONFIG_DIR, CODEX_HOME or HOME never reads the user's real ones.
 if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
-    for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}"; do
+    for d in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "${CODEX_HOME:-$HOME/.codex}" "$HOME/.gemini"; do
         in_temp "$d" || { printf 'TEST GUARD: costs.sh under the test suite would read %s; point CLAUDE_CONFIG_DIR, CODEX_HOME or HOME at a scratch folder\n' "$d" >&2; exit 97; }
     done
 fi

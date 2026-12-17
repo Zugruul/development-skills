@@ -385,6 +385,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/stream.sh"
 # shellcheck source=src/standup.sh
 . "$HERE/src/standup.sh"
+# shellcheck source=src/agy.sh
+. "$HERE/src/agy.sh"
 # shellcheck source=src/files.sh
 . "$HERE/src/files.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -592,9 +594,11 @@ live_agents() {
 
 # What brings an agent back later: for each live agent of the lane, its kind, session id and
 # folder, as Herdr shows them now. What was recorded before stays when Herdr no longer says it.
+# An agy agent that Herdr gives no id gets it from agy's own folder (src/agy.sh).
 record_agents() {
     local list found
     herdr_bin && list="$(hx agent list 2>/dev/null)" || return 0
+    case "$list" in *'"agy"'*) list="$(agy_sessions "$list" "$(read_json "$file")")" ;; esac
     found="$(read_json "$file" | jq -c --argjson l "$list" '
         . as $f | [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "") | {node: .key, name: .value.agent}] as $mine
         | reduce $mine[] as $m ({}; ([$l.result.agents[]? | select(.name == $m.name)][0]) as $a

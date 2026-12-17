@@ -67,7 +67,7 @@ prefs_parse() {
                elif $w == ["any"] then "any"
                else $w | map(. as $k
                    | if ($k | scen) != null then error("\($k) is a scenario, not an agent kind: write \"\($k): <kinds>\"")
-                     elif IN("any", "other") or ($k | test("^[a-z][a-z0-9_-]*$") | not) then error("\($k) is not an agent kind (a kind is a name such as claude, codex or opencode; or any, any other)")
+                     elif IN("any", "other") or ($k | test("^[a-z][a-z0-9_-]*$") | not) then error("\($k) is not an agent kind (a kind is a name such as claude, codex, opencode or agy; or any, any other)")
                      else $k end) end) as $val
             | {val: $val, except: $ex};
         def seg($cur):

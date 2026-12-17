@@ -377,6 +377,7 @@ Sources. The collector only reads them. It does not write to them, send them any
 | --- | --- | --- |
 | Claude Code | `${CLAUDE_CONFIG_DIR:-~/.claude}/projects/*/<session id>.jsonl` and its `subagents/*.jsonl`: `message.usage` and the model of each assistant message | exact tokens; each message id counts once |
 | Codex | `${CODEX_HOME:-~/.codex}/sessions/**/rollout-*-<session id>.jsonl`: the `token_count` events and the model of `turn_context` | exact tokens. Herdr gives no Codex session id: the collector takes the rollouts that started in the lane's worktree folder |
+| agy | `~/.gemini/antigravity-cli/brain/<conversation id>/.system_generated/logs/transcript.jsonl` and that file of each subagent | exact tokens. It records no cost. A transcript with no token counts shows `?` |
 | OpenCode | nothing: its storage is a SQLite database | the run shows `?` with the reason |
 
 The session id of each agent comes from the lane file (`.agents`, and the `agents recorded:` history lines). The orchestrator's session id comes from `herdr agent list`: the agent in the pane that the session file names.
@@ -392,7 +393,7 @@ Rules:
 
 What is exact: the token counts. What is an estimate: every $ figure. The price table holds list prices; a subscription or a discount bills differently. The orchestrator split is a rule, not a measurement.
 
-The price table has no OpenAI model. A Codex run shows its tokens and `?` for its cost until you add its model to `references/prices.json`. A check: for a Claude Code session, the sum agrees with the `totalCostUSD` that Claude Code itself writes in the transcript (`cost-state`).
+The price table has no OpenAI and no Gemini model. A Codex or agy run shows its tokens and `?` for its cost until you add its model to `references/prices.json`. A check: for a Claude Code session, the sum agrees with the `totalCostUSD` that Claude Code itself writes in the transcript (`cost-state`).
 
 ## MONITORING
 
