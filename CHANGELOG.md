@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.13 — 2026-12-17
+
+- fix(herdr-graph-engineering): the answer box is quick and edits text as other programs do, and a button shows its true state (#994) (`d1fa2ead`)
+
 ### v0.136.12 — 2026-12-17
 
 - fix(herdr-graph-engineering): only the user's own click opens a browser tab (#993) (`fbbc1a0b`)
