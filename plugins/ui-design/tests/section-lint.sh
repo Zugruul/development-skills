@@ -114,6 +114,10 @@ check "template: audit=all loops themes and languages in the page" "audit=all" "
 check "template: writes its result to #audit-result" "audit-result" "$tpl"
 check "template: an axe load error is a page issue" "axe-not-run" "$tpl"
 check "template: an axe exception is an issue" "axe-error" "$tpl"
+# axe refuses a second run while one is going ("Axe is already running"): a theme toggle or a language
+# switch during an audit starts another one, so every run goes through one queue
+check "template: axe runs one at a time, through a queue" "function axeRunQueued" "$tpl"
+check_absent "template: no axe run outside the queue" "await axe.run(" "$tpl"
 axe_fn="$(awk '/^async function axeSweep/,/^}/' "$PLUGIN/templates/ui-options.html")"
 check_absent "template: axeSweep swallows no error" "catch {}" "$axe_fn"
 check "template: issues are objects with a rule id" "function mk(option, rule, selector, message" "$tpl"
