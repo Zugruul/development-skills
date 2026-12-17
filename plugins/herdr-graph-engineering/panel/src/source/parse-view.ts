@@ -44,7 +44,8 @@ export function parseRepos(text: string): RepoFacts | null {
         ? {root: str(r['root']), value: k['value'], from: str(k['from'])}
         : {root: str(r['root']), value: 'all', from: 'default'};
     });
-  return {orchestrators, keeps};
+  const gh = toGhFacts(data['gh']);
+  return {orchestrators, keeps, ...(gh ? {gh} : {})};
 }
 
 const STANDUP_TYPES: ReadonlySet<string> = new Set(['started', 'main', 'scope', 'review', 'blocker', 'in_review', 'done']);

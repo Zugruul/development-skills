@@ -113,6 +113,9 @@ type Reload = Generator<Ask, boolean, Bounded>;
  */
 const sig = ({gh: _gh, ...rest}: Lane): string => JSON.stringify(rest);
 
+/** The lane with its repository's GitHub facts (view-repos.json); an entry of an older engine has its own. */
+const withGh = (l: Lane, repos: RepoFacts | null): Lane => (l.gh || !repos?.gh ? l : {...l, gh: repos.gh});
+
 export class FileSource implements ViewSource {
   private readonly files = new Map<string, FileState>();
   private readonly listeners = new Set<(snap: ViewSnapshot) => void>();
@@ -263,7 +266,7 @@ export class FileSource implements ViewSource {
       const {lanes, problem, failed} = missing.length ? await fullRecords(dir, missing) : {lanes: [], problem: '', failed: false};
       st.retryFull = failed;
       for (const lane of lanes) {
-        st.full.set(laneKey(lane), {sig: sig(open.get(laneKey(lane)) as Lane), lane});
+        st.full.set(laneKey(lane), {sig: sig(open.get(laneKey(lane)) as Lane), lane: withGh(lane, st.repos)});
         changed = true;
       }
       if (problem !== st.fullProblem) {
@@ -330,7 +333,7 @@ export class FileSource implements ViewSource {
     }
     try {
       const parsed = parseView(read.text);
-      st.lanes = parsed.lanes;
+      st.lanes = parsed.lanes.map((l) => withGh(l, st.repos));
       st.newer = parsed.newer !== null ? {version: parsed.newer, path} : null;
       st.problem = parsed.skipped ? `${parsed.skipped} view entries skipped: ${path}` : '';
     } catch (err) {

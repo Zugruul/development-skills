@@ -40,12 +40,13 @@
       }
     },
     "viewRepos": {
-      "description": "<lane dir>/view-repos.json: the live orchestrators and the closed-keep of each repository, also of a repository with no lane file. Writer: engine.sh write_view, before view.json.",
+      "description": "<lane dir>/view-repos.json: the live orchestrators, the closed-keep of each repository, also of a repository with no lane file, and the GitHub facts state of the folder's repository. Writer: engine.sh write_view, before view.json.",
       "type": "object",
       "required": ["view_version", "orchestrators", "repos"],
       "properties": {
         "view_version": {"const": 1},
         "orchestrators": {"type": "array", "items": {"$ref": "#/$defs/orchestrator"}},
+        "gh": {"description": "The facts cache state of the folder's repository. Not in older views: each lane entry has it there.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/ghFacts"}]},
         "repos": {
           "type": "array",
           "items": {
@@ -160,7 +161,7 @@
         "closed_keep": {"$ref": "#/$defs/closedKeep"},
         "orchestrators": {"description": "The live orchestrators: the same list on every entry and in view-repos.json.", "type": "array", "items": {"$ref": "#/$defs/orchestrator"}},
         "queue": {"description": "The place in the merge queue, \"queue N/M\"; empty when none.", "$ref": "#/$defs/text"},
-        "gh": {"description": "The facts cache state; the same block on every entry of the folder.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/ghFacts"}]},
+        "gh": {"description": "Only in older views: the facts cache state, the same block on every entry of the folder. view-repos.json has it now, one time.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/ghFacts"}]},
         "costs": {"description": "Present when costs.sh collected the lane.", "$ref": "#/$defs/costs"},
         "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
         "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
