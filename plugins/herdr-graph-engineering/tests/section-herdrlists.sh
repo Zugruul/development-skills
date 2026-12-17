@@ -320,22 +320,22 @@ hl_world
 hset '.agents = {a: {name: "claude-cart-total-impl", pane_id: "wS2:p1", workspace_id: "wS2", agent: "claude", agent_status: "working"}, b: {name: "graph", pane_id: "wS:p1", workspace_id: "wS", agent: "claude", agent_status: "working"}}'
 printf '{"repo":"%s","lane":"cart-total","node":"impl","agent":"claude-cart-total-impl"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS2_p1.lane"
 lists event
-check_eq "only who waits or works" '{"op":"in","field":"status","values":["blocked","working"]}' "$(hs '.agent_view.filter | tojson')"
-check_eq "the waiting ones first, then the newest change" '["attention desc","state_change_seq desc"]' "$(hs '[.agent_view.sort[] | "\(.field) \(.order)"] | tojson')"
-check_eq "its title" "needs you first" "$(hs .agent_view.label)"
+check_eq "no filter: every agent is in it" "null" "$(hs .agent_view.filter)"
+check_eq "the rank, the status, then the place, never the newest change" '[{"token":"graph_rank"},"attention","workspace_order","tab_order","pane_order"]' "$(hs '[.agent_view.sort[].field] | tojson')"
+check_eq "its title" "by priority" "$(hs .agent_view.label)"
 check_eq "it belongs to the plugin, so it goes away with the plugin" "plugin:$(sed -n 's/^id = "\(.*\)"/\1/p' "$PLUGIN/herdr-plugin.toml" | head -1)" "$(hs .agent_view.source)"
 check_eq "an agent of a task shows its step" "impl" "$(hs '.agents.a.tokens.task_step')"
 check_eq "another agent has no step" "null" "$(hs '.agents.b.tokens.task_step')"
 calls; lists event
 check_eq "nothing changed: one request, which sets the same view" "1 1 0" "$(nsock .) $(nsock agent.view.set) $(ncalls report-metadata)"
 hset 'del(.agent_view)'; lists event # Herdr drops the view when the plugin is disabled, and runs no startup on enable
-check_eq "the plugin was disabled and enabled: the next event sets it again" "needs you first" "$(hs .agent_view.label)"
+check_eq "the plugin was disabled and enabled: the next event sets it again" "by priority" "$(hs .agent_view.label)"
 hset 'del(.agent_view)'; lists startup
-check_eq "and again when Herdr starts" "needs you first" "$(hs .agent_view.label)"
+check_eq "and again when Herdr starts" "by priority" "$(hs .agent_view.label)"
 hset '.plugin_missing = true | del(.agent_view)'; lists startup; rc=$?
 check_rc "Herdr refuses it: exit 0" 0 "$rc"
 hset '.plugin_missing = false'; lists event
-check_eq "the next pass tries again" "needs you first" "$(hs .agent_view.label)"
+check_eq "the next pass tries again" "by priority" "$(hs .agent_view.label)"
 cp "$HL_CFG" "$HL_TMP/cfg.on"
 sed '/ui\.sidebar\.agents/,$d' "$HL_TMP/cfg.on" >"$HL_CFG"; lists event
 check_eq "the agents rows are gone: the plain agents list is back" "null" "$(hs .agent_view)"
@@ -345,17 +345,91 @@ check_eq "both are gone: the view is cleared once" "null 1" "$(hs .agent_view) $
 calls; lists event
 check_eq "then nothing runs any more" "0 0" "$(nsock .) $(ncalls .)"
 
+echo "== herdr lists: the order of the agents list =="
+# agents_shown: the names in the agents list, in the order of Herdr 0.9.5 (src/agent_view_eval.rs): an agent with
+# a token comes before one without it in both directions. Herdr itself leaves out a pane with no agent (no name and no
+# kind: src/workspace/aggregate.rs). An agent with no name shows as its pane
+agents_shown() {
+    hs '[.workspaces[].workspace_id] as $ws | .agent_view as $v
+        | def val($f): if ($f | type) == "object" then .tokens[$f.token] elif $f == "status" then .agent_status
+              elif $f == "attention" then ({blocked: 4, done: 3, working: 2, idle: 1}[.agent_status] // 0)
+              elif $f == "workspace_order" then (.workspace_id as $w | $ws | index($w)) elif $f == "tab_order" then 1
+              elif $f == "pane_order" then (.pane_id | split(":p")[1] | tonumber) elif $f == "state_change_seq" then .state_change_seq
+              else error("no such field: \($f)") end;
+          def hit($q): if $q.op == "in" then val($q.field) | IN($q.values[]) else error("no such op") end;
+          def less($a; $b): first(($v.sort[] | . as $k | ($a | val($k.field)) as $x | ($b | val($k.field)) as $y | select($x != $y)
+              | if $x == null then false elif $y == null then true elif $k.order == "desc" then $x > $y else $x < $y end), false);
+          reduce (.agents[] | select((.name // .agent) != null) | select($v.filter == null or hit($v.filter))) as $a ([]; (map(less($a; .)) | index(true) // length) as $i | .[:$i] + [$a] + .[$i:])
+        | map(.name // .pane_id) | join(" ")'
+}
+hl_agent() { # NAME PANE STATUS SEQ: one agent, in the space of its pane
+    hset --arg n "$1" --arg p "$2" --arg s "$3" --argjson q "$4" '.agents[$n] = {name: $n, pane_id: $p, workspace_id: ($p | split(":")[0]), agent: "claude", agent_status: $s, state_change_seq: $q}'
+}
+hl_session() { # SESSION ORCHESTRATOR PANE: its file and the mirror, as session.sh writes them
+    mkdir -p "$HL_STATE/sessions"
+    printf 'session: %s\norchestrator: "%s"\npane: "%s"\n' "$1" "$2" "$3" >"$HL_STATE/sessions/$1.yaml"
+    printf '{"session":"%s","orchestrator":"%s","pane":"%s"}\n' "$1" "$2" "$3" >"$HL_STATE/sessions/$1.json"
+}
+hl_crew() { # no lane needs the user; one agent waits, one is done, two work, one is idle
+    hl_world
+    epicview shop quick-checkout pay-button working wS1 quick-checkout cart-total working wS2 quick-checkout card-errors working wS3 new-search search-index-impl quiet wS4 - lint-red working wS5
+    hl_agent work-new wS2:p1 working 90; hl_agent idle-one wS4:p1 idle 80; hl_agent work-old wS3:p1 working 10
+    hl_agent done-one wA1:p1 'done' 20; hl_agent wait-one wM1:p1 blocked 5; hl_agent graph wS:p1 idle 1
+}
+cp "$HL_TMP/cfg.on" "$HL_CFG"; rm -rf "$HL_STATE/sessions"; hl_crew; lists event
+check_eq "no session file: every agent, by status" "wait-one done-one work-new work-old graph idle-one" "$(agents_shown)"
+check_eq "and no agent has a rank" "0" "$(hs '[.agents[] | select(.tokens.graph_rank != null)] | length')"
+hl_session graph graph wS:p1; lists event
+check_eq "the orchestrator is first, also when it is idle" "graph wait-one done-one work-new work-old idle-one" "$(agents_shown)"
+hset '.agents["work-old"].state_change_seq = 99 | .agents.graph.agent_status = "working"'; calls; lists event
+check_eq "a newer change moves nobody" "graph wait-one done-one work-new work-old idle-one" "$(agents_shown)"
+check_eq "and writes no token" "0" "$(ncalls report-metadata)"
+hset '.agents.graph.pane_id = "wN:p4" | .agents.graph.workspace_id = "wN"'; hl_agent other wS:p1 working 100; hset '.agents.other.tokens = {graph_rank: "0-graph"}'; lists event
+check_eq "the orchestrator moved to another pane: first there, and the agent in its old pane is not" "graph wait-one done-one other work-new work-old idle-one" "$(agents_shown)"
+hl_session shop-two graph-2 wS5:p1; hl_agent graph-2 wS5:p1 blocked 200; lists event
+check_eq "two orchestrators: both first, in the order of their sessions" "graph graph-2 wait-one done-one other work-new work-old idle-one" "$(agents_shown)"
+hset '.agents.graph.agent_status = "done" | .agents["graph-2"].agent_status = "idle"'; lists event
+check_eq "and they keep their places" "graph graph-2" "$(agents_shown | cut -d' ' -f1-2)"
+# a need that is not a waiting agent, as the mark of the space shows it
+printf '{"repo":"%s","lane":"search-index-impl","node":"impl","agent":"idle-one"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS4_p1.lane"
+epicview shop quick-checkout pay-button working wS1 quick-checkout cart-total working wS2 quick-checkout card-errors working wS3 new-search search-index-impl needs wS4 - lint-red working wS5; lists event
+check_eq "a task that needs the user: its idle agent is with the waiting ones" "graph graph-2 idle-one wait-one done-one other work-new work-old" "$(agents_shown)"
+mkdir -p "$HL_TMP/shop/.git/herdr-graph/view.d"
+printf '%s\n' '{"lane":"search-index-impl","question_live":true,"nodes":[]}' >"$HL_TMP/shop/.git/herdr-graph/view.d/search-index-impl.json"
+hset '.agents["idle-one"].agent_status = "working" | (.workspaces[] | select(.workspace_id == "wS4") | .agent_status) = "working"'; lists event
+check_eq "its agent got the answer and works: with the working ones" "graph graph-2 wait-one done-one other work-new work-old idle-one" "$(agents_shown)"
+rm -rf "$HL_TMP/shop/.git/herdr-graph/view.d"; rm -f "$HL_STATE/panes/wS4_p1.lane"
+# an agent ends and is resumed by hand: the same pane, idle, and Herdr has no name for it any more
+hl_crew; hl_session graph graph wS:p1; rm -f "$HL_STATE/sessions/shop-two."*
+printf '{"repo":"%s","lane":"cart-total","node":"impl","agent":"work-new"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS2_p1.lane"; lists event
+check_eq "before: it works" "graph wait-one done-one work-new work-old idle-one" "$(agents_shown)"
+hset '.agents["work-new"] |= (.name = null | .agent = null | .agent_status = "unknown")'; lists event
+check_eq "its process ended: a plain shell is not in the list" "graph wait-one done-one work-old idle-one" "$(agents_shown)"
+hset '.agents["work-new"] |= (.agent = "claude" | .agent_status = "idle")'; lists event
+check_eq "resumed, idle and with no name: in the list, after the working ones" "graph wait-one done-one work-old wS2:p1 idle-one" "$(agents_shown)"
+check_eq "and it keeps its step" "impl" "$(hs '.agents["work-new"].tokens.task_step')"
+hset '.agents["work-new"].agent_status = "unknown"'; lists event
+check_eq "an agent of unknown status is last" "graph wait-one done-one work-old idle-one wS2:p1" "$(agents_shown)"
+hset '.agents.graph |= (.name = null | .agent_status = "idle" | del(.tokens))'; lists event
+check_eq "a resumed orchestrator with no name is still first" "wS:p1 wait-one done-one work-old idle-one wS2:p1" "$(agents_shown)"
+printf '{"repo":"%s","lane":"cart-total","node":"impl","agent":"claude-cart-total-impl"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS2_p1.lane"
+sed '/ui\.sidebar\.agents/,$d' "$HL_TMP/cfg.on" >"$HL_CFG"; lists event
+check_eq "the agents rows are gone: no view and no rank" "null 0" "$(hs '"\(.agent_view) \([.agents[] | select(.tokens.graph_rank != null)] | length)"')"
+cp "$HL_TMP/cfg.on" "$HL_CFG"; lists event; printf '[ui]\n' >"$HL_CFG"; lists event
+check_eq "both lists are gone: no rank too" "0" "$(hs '[.agents[] | select(.tokens.graph_rank != null)] | length')"
+cp "$HL_TMP/cfg.on" "$HL_CFG"; rm -rf "$HL_STATE/sessions"
+
 echo "== herdr lists: the text in single quotes, or on one line =="
 tr '"' "'" <"$HL_TMP/cfg.on" >"$HL_CFG"; hl_world
 hset '.agents = {a: {name: "claude-cart-total-impl", pane_id: "wS2:p1", workspace_id: "wS2", agent: "claude", agent_status: "working"}}'
 check "config finds it" "SET ALREADY: [ui.sidebar.spaces]" "$(lists config)"
 lists write
 check_eq "single quotes: the spaces have their texts" "$HL_36" "$(draw 36)"
-check_eq "single quotes: the agents list is the queue, with the step" "needs you first impl" "$(hs '"\(.agent_view.label) \(.agents.a.tokens.task_step)"')"
+check_eq "single quotes: the agents list is the queue, with the step" "by priority impl" "$(hs '"\(.agent_view.label) \(.agents.a.tokens.task_step)"')"
 printf '[ui]\nsidebar = { width = 36, spaces = { rows = [["$epic_head"], ["$epic_row"]] }, agents = { rows = [["$task_step"]] } }\n' >"$HL_CFG"; hl_world
 lists write
 check_absent "both tables on one line: the spaces have their texts" "EMPTY" "$(draw 36)"
-check_eq "both tables on one line: the agents list is the queue" "needs you first" "$(hs .agent_view.label)"
+check_eq "both tables on one line: the agents list is the queue" "by priority" "$(hs .agent_view.label)"
 
 echo "== herdr lists: two Herdr servers of one user =="
 hl_config 36; hl_world
@@ -367,7 +441,7 @@ for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27
 HL_DIR="$HL_TWO" lists event
 wait "$p"
 check_eq "an event of each at the same time: both have all their texts" "0 0" "$(hl_bare "$HL_TMP") $(hl_bare "$HL_TWO")"
-check_eq "and both have the agents list as a queue" "needs you first needs you first" "$(hs .agent_view.label) $(jq -r .agent_view.label "$HL_TWO/state.json")"
+check_eq "and both have the agents list as a queue" "by priority by priority" "$(hs .agent_view.label) $(jq -r .agent_view.label "$HL_TWO/state.json")"
 hl_marks() { find "$HL_STATE/lists" -name '*.view' | wc -l | tr -d ' '; }
 check_eq "each has its own marker" "2" "$(hl_marks)"
 jq -c '.plugin_missing = true' "$HL_TWO/state.json" >"$HL_TWO/state.new" && mv "$HL_TWO/state.new" "$HL_TWO/state.json"
