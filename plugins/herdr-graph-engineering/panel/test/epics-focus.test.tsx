@@ -115,23 +115,31 @@ test('6. the keys help names f for the epics screen', () => {
   assert.match(KEY_HELP.find(([k]) => k === 'epics screen')?.[1] ?? '', /f or \[f focus\] goes to the agent/);
 });
 
-test('7. a narrow panel: [f focus], then [f], then no button; [? keys] and [/ filter] stay as without it', () => {
+test('7. a narrow panel: [b] [e] [d] drop first, then [f focus] is [f], and [f] shows at each width; [? keys] and [/ filter] stay', () => {
   const state = on(task('sweep-yard'));
-  const seen = new Set<string>();
-  for (let columns = 160; columns >= 30; columns -= 1) {
-    const texts = (s: PanelState): (string | undefined)[] => (ctxOf(s, SNAP, columns).chips ?? []).map((c) => c.text);
-    const kept = (t: (string | undefined)[]): (string | undefined)[] => t.filter((x) => x === '[? keys]' || x === '[/ filter]');
-    assert.deepEqual(kept(texts(state)), kept(texts({...state, screen: 'control'})), `${columns}`);
-    const text = chip(state, SNAP, columns)?.text ?? '';
-    seen.add(text);
-    if (text) assert.deepEqual(jumps(state, SNAP, columns), ['claude-impl', 'claude-impl'], `${columns}`);
+  for (const base of [state, {...state, filter: 'sweep-yard'}]) {
+    const seen: string[] = [];
+    for (let columns = 160; columns >= 16; columns -= 1) {
+      const texts = (s: PanelState): (string | undefined)[] => (ctxOf(s, SNAP, columns).chips ?? []).map((c) => c.text);
+      const now = texts(base);
+      for (const t of texts({...base, screen: 'control'}).filter((x) => x === '[? keys]' || x === '[/ filter]')) assert.ok(now.includes(t), `${t} at ${columns}`);
+      assert.ok(now.includes('[? keys]'), `[? keys] at ${columns}`);
+      if (now.includes('[d]')) assert.ok(now.includes('[f focus]'), `the word stays while [d] shows, at ${columns}`);
+      const text = chip(base, SNAP, columns)?.text ?? '';
+      if (seen.at(-1) !== text) seen.push(text);
+      assert.deepEqual(jumps(base, SNAP, columns), ['claude-impl', 'claude-impl'], `${columns}`);
+    }
+    assert.deepEqual(seen, ['[f focus]', '[f]']);
   }
-  assert.deepEqual([...seen], ['[f focus]', '[f]', '']);
+  // a pane as narrow as 68 columns, nothing waiting: the word stays, and only [b] [e] [d] give way
+  const calm = snapOf(GARDEN, LANES.filter((l) => l.section !== 'needs'));
+  const texts = (ctxOf(on(task('sweep-yard'), calm), calm, 68).chips ?? []).map((c) => c.text);
+  assert.deepEqual(texts, ['[? keys]', '[/ filter]', '[f focus]', '[n next]']);
 });
 
 test('7b. the footer draws the button where the click finds it', async () => {
   const state = on(task('sweep-yard'));
-  for (const columns of [160, 70]) {
+  for (const columns of [160, 70, 48, 30, 16]) {
     const c = chip(state, SNAP, columns);
     assert.ok(c);
     const row = (await panel(state, [], columns)).frame.split('\n').find((l) => l.includes('[? keys]')) ?? '';

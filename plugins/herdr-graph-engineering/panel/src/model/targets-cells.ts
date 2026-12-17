@@ -472,7 +472,7 @@ export interface StatusFacts {
   readonly off?: string;
   /** The label of [f focus] with its mark (state/context.ts focusChip): the epics screen has it; '' elsewhere. */
   readonly focus?: string;
-  /** The columns of the line: when it is longer, [f focus] is [f]. */
+  /** The columns of the line: [f focus] shows in it at each width, as [f] when its word has no room. */
   readonly width?: number;
 }
 
@@ -489,20 +489,31 @@ const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly 
 
 /** The status line, left to right: needs, alerts, filter, the view stamp (local time, as every time the panel draws: clockText) and facts age, then the chips. */
 export function statusParts(f: StatusFacts): StatusPart[] {
-  const parts: StatusPart[] = [];
-  if (f.needs > 0) parts.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
-  if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
-  if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
-  parts.push({text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
+  const own: StatusPart[] = [];
+  if (f.needs > 0) own.push({text: `${f.needs} need you  `, tone: 'red', bold: true});
+  if (f.alertsOrMore) own.push({text: '! all  ', tone: 'red', bold: true});
+  if (f.filter && !f.filterEditing) own.push({text: `filter: ${f.filter}  `, tone: 'amber'});
+  const stamp: StatusPart = {text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'};
+  const facts: StatusPart = {text: ` · ${f.facts}`, tone: 'grey'};
+  const gap: StatusPart = {text: '  ', tone: 'dim'};
   const off = new Set((f.off ?? '').split(' '));
-  const chips = (focus: string): StatusPart[] => CHIPS.flatMap((c, i) => {
-    const text = c.id === 'focus' ? focus : c.text;
-    return text ? [{text: i ? ` ${text}` : text, tone: 'chip' as const, intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}] : [];
-  });
   const focus = f.focus ?? '';
-  const full = [...parts, ...chips(focus)];
-  const fits = full.reduce((n, p) => n + p.text.length, 0) <= (f.width ?? Infinity);
-  return fits ? full : [...parts, ...chips(focus.replace('f focus', 'f'))];
+  const chips = (list: typeof CHIPS, label: string): StatusPart[] => list.filter((c) => c.id !== 'focus' || label).map((c, i) =>
+    ({text: `${i ? ' ' : ''}${c.id === 'focus' ? label : c.text}`, tone: 'chip', intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}));
+  const full = [...own, stamp, facts, gap, ...chips(CHIPS, focus)];
+  if (!focus) return full;
+  // a line too long for [f focus]: first b e d drop, then its word, then the facts age, then the view stamp
+  const width = f.width ?? Infinity;
+  const fitsTo = (parts: readonly StatusPart[], type: Intent['type']): boolean =>
+    parts.slice(0, parts.findIndex((p) => p.intent?.type === type) + 1).reduce((n, p) => n + p.text.length, 0) <= width;
+  if (fitsTo(full, 'nextKind')) return full;
+  const short = focus.replace('f focus', 'f');
+  for (const head of [[...own, stamp, facts, gap], [...own, stamp, gap], own]) {
+    const line = [...head, ...chips(CHIPS, short)];
+    if (fitsTo(line, 'goTo')) return line;
+  }
+  // the narrowest: [? keys] [f], then what is left of the line
+  return [...chips(CHIPS.filter((c) => c.intent.type === 'help' || c.id === 'focus'), short), gap, ...own];
 }
 
 /** The chips of the status line (the pane's last line) with their columns, cut at the width as the view cuts them. */
