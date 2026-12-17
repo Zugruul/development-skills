@@ -24,6 +24,7 @@ import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keysToIntents, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {createMouseQueue} from '../input/mouse-queue.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import {resolveRealPaths} from '../source/real-paths.js';
@@ -188,8 +189,12 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // A stdin that is not a terminal (a pipe, /dev/null) has no raw mode: the panel draws and reads no input.
   const {stdin, internal_eventEmitter: events, isRawModeSupported: rawMode} = useStdin();
   const isRawModeSupported = rawMode === true; // stdin.isTTY is undefined, not false, for a pipe
+  // the mouse reports of one turn, applied together (input/mouse-queue.ts)
+  const mouseQueue = useMemo(() => createMouseQueue(apply), [apply]);
   useInput((input, key) => {
-    for (const intent of keysToIntents(input, key, mode)) apply(intent);
+    const intents = keysToIntents(input, key, mode);
+    if (intents.length) mouseQueue.flushWheel();
+    for (const intent of intents) apply(intent);
   }, {isActive: isRawModeSupported});
 
   // The mouse: SGR reports straight from stdin, one batch per chunk.
@@ -205,17 +210,18 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     const onExit = (): void => ptr?.reset();
     process.once('exit', onExit);
     const onInput = (chunk: string): void => {
-      for (const i of mouseIntents(String(chunk), 1)) apply(i);
+      for (const i of mouseIntents(String(chunk), 1)) mouseQueue.push(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
+      mouseQueue.stop();
       process.off('exit', onExit);
       ptr?.reset();
       pointer.current = null;
       stdout.write(MOUSE_OFF);
     };
-  }, [mouse, stdin, stdout, events, apply, isRawModeSupported, store]);
+  }, [mouse, stdin, stdout, events, mouseQueue, isRawModeSupported, store]);
   useEffect(() => pointer.current?.set(state.pointer), [state.pointer]);
 
   const cursor = cursorIndex(state, rows);

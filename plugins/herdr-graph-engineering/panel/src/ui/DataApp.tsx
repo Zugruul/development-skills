@@ -11,6 +11,7 @@ import {
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {createMouseQueue} from '../input/mouse-queue.js';
 import type {Intent} from '../state/intent.js';
 import {seg, type Line} from '../model/lines.js';
 import {WINDOWS} from '../model/stream-history.js';
@@ -104,12 +105,14 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     if (!mouse || isRawModeSupported !== true) return undefined;
     const tty = stdout.isTTY === true;
     if (tty) stdout.write(MOUSE_ON);
+    const queue = createMouseQueue((i) => onMouse.current(i));
     const onInput = (chunk: string): void => {
-      for (const i of mouseIntents(String(chunk), 1, 1)) onMouse.current(i);
+      for (const i of mouseIntents(String(chunk), 1, 1)) queue.push(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
+      queue.stop();
       if (tty) stdout.write(MOUSE_OFF);
     };
   }, [mouse, isRawModeSupported, events, stdout]);
