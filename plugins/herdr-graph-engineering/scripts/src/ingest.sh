@@ -12,8 +12,8 @@ INGEST_DEFAULTS='{"buffer-size": 10, "refill-below": 3, "poll-every": "15m", "or
     "mode": "propose", "epic-expand": "on", "archive-retain": "30d", "archive-compact": "on",
     "writeback": "off", "lane-pattern": "pair", "fetch-timeout": "120s", "error-ask-after": 3, "profile": "off"}'
 INGEST_KEYS="buffer-size refill-below poll-every order max-active max-starts-per-hour max-active-per-source idle-trigger mode epic-expand archive-retain archive-compact writeback lane-pattern fetch-timeout error-ask-after profile"
-# the source slugs of the four presets (a custom source slug takes plugin-ingest-command)
-INGEST_PRESETS="plugin-ingest-github-issues plugin-ingest-jira plugin-ingest-clickup plugin-ingest-command"
+# the built-in presets (a custom source slug takes plugin-ingest-command)
+INGEST_PRESETS="plugin-ingest-github-issues plugin-ingest-jira plugin-ingest-clickup plugin-ingest-clickup-connector plugin-ingest-command"
 
 # ingest_slug_problem NAME: prints why NAME is no good slug, nothing when it is one
 ingest_slug_problem() {

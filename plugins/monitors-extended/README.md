@@ -199,16 +199,18 @@ Ingest presets feed an ingest lane of herdr-graph-engineering (its `references/i
 | `plugin-ingest-github-issues` | open GitHub issues through `gh issue list` | `OWNER/REPO` | a gh search, like `is:open label:bug` | `gh auth login` |
 | `plugin-ingest-jira` | open Jira Cloud issues through the REST search; an epic prints one line with its children | `project KEY` or `epic KEY-N` | JQL added with AND | `JIRA_SITE`, `JIRA_EMAIL`, `JIRA_API_TOKEN` |
 | `plugin-ingest-clickup` | open ClickUp tasks of one list | `list ID` | extra list API parameters, like `tags[]=agent` | `CLICKUP_TOKEN` |
+| `plugin-ingest-clickup-connector` | open ClickUp tasks of one list, through the ClickUp connector of the allowed Claude profile (`claude -p`, read tools only), each with a de-identified summary; it sets `profile=claude`, `poll-every=1h`, `fetch-timeout=600s` | `list ID` | which tasks, in words, like `tagged agent` | none: the connector of the profile; `CLICKUP_MCP_SERVER` when its server is not `claude_ai_ClickUp` |
 | `plugin-ingest-command` | any command that prints one JSON item a line | free text | free text | what the command needs |
 
 `bash scripts/preset.sh ingest-render NAME --scope S [--query Q] [--instance I] [--lane L] [--set KEY=VALUE]...` prints one JSON object. Its `new` array holds the arguments of `ingest.sh new`; the orchestrator adds `--repo` and the approved `--gate`. Its `env` names the variables the adapter reads, and `requires` the tools.
 
 - The rendered command holds no value of the user: it reads `INGEST_SCOPE`, `INGEST_QUERY` and `INGEST_LIMIT` at run time, so no value is ever run as code.
 - Credentials come from the environment or a connector, never from a file. A value that looks like a token, key or password is refused.
+- `plugin-ingest-clickup-connector` runs a model on the allowed account: its prompt gives it only the connector's read tools and asks for de-identified text, jq keeps only the item fields, and the data rules' sanitizer still runs on every line. The model's summary is the main control for free text; the sanitizer's placeholders and its refusal check come after it. It works only in Claude Code (claude.ai connectors); elsewhere use `plugin-ingest-clickup`.
 - Ids are qualified and lowercase where the source ignores case: `github:owner/repo#905`, `jira:<site>:PAY-131`, `clickup:<list>:<task>`.
 - Priority is a number, lowest first: a GitHub label `P1` or `priority:1`, the Jira priority id, the ClickUp priority (1 urgent to 4 low).
 - `writeback` stays off: nothing is posted upstream.
-- Your own ingest presets go in `<repo>/.herdr-graph/ingest-presets/` or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/ingest-presets/`: `name`, `summary`, `source`, `scope`, `scope_pattern` (an extended regular expression), `query`, `requires`, `env` and `command`.
+- Your own ingest presets go in `<repo>/.herdr-graph/ingest-presets/` or `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/ingest-presets/`: `name`, `summary`, `source`, `scope`, `scope_pattern` (an extended regular expression), `query`, `requires`, `env`, `settings` (a list of `KEY=VALUE` lane settings, each passed as `--set` unless the user sets that key) and `command`.
 
 ## Clients
 

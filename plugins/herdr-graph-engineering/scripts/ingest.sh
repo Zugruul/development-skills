@@ -258,7 +258,7 @@ builtin_preset() {
 }
 # preset_source PRESET: the source a built-in preset belongs to
 preset_source() {
-    case "$1" in plugin-ingest-github-issues) echo github ;; plugin-ingest-jira) echo jira ;; plugin-ingest-clickup) echo clickup ;; *) echo "any" ;; esac
+    case "$1" in plugin-ingest-github-issues) echo github ;; plugin-ingest-jira) echo jira ;; plugin-ingest-clickup | plugin-ingest-clickup-connector) echo clickup ;; *) echo "any" ;; esac
 }
 
 do_new() {
@@ -272,7 +272,7 @@ do_new() {
     [ -n "$preset" ] || preset="$(builtin_preset "$source")"
     case " $INGEST_PRESETS " in *" $preset "*) ;; *) die "BAD PRESET $preset: one of $INGEST_PRESETS" 2 ;; esac
     # a built-in preset belongs to its own source; a command of your own takes plugin-ingest-command
-    [ "$preset" = plugin-ingest-command ] || [ "$(builtin_preset "$source")" = "$preset" ] ||
+    [ "$preset" = plugin-ingest-command ] || [ "$(preset_source "$preset")" = "$source" ] ||
         die "BAD PRESET $preset: it belongs to source $(preset_source "$preset"), not $source; a command of your own takes plugin-ingest-command" 2
     for v in "$command" "$scope" "$query" "$gate"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; credentials come from the environment or a connector, never from ingest files" 2; done
     s='{}'
@@ -884,7 +884,7 @@ source_gate() {
     local st out pr bc
     SAN_READS="" SOURCE_WHY=""
     pr="$(yq -r '.preset // ""' "$LY")"
-    if [ "$pr" != plugin-ingest-command ] && [ "$(builtin_preset "$ISRC")" = "$pr" ]; then
+    if [ "$pr" != plugin-ingest-command ] && [ "$(preset_source "$pr")" = "$ISRC" ]; then
         bc="$(builtin_command "$pr")"
         [ -z "$bc" ] || [ "$bc" != "$(yq -r '.command // ""' "$LY")" ] || return 0
     fi
