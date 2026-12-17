@@ -600,6 +600,22 @@ in_temp() { # path
     return 1
 }
 
+# trial_repos: the repositories on stdin (one per line) that this process may act on. A test run or a trial
+# (HERDR_GRAPH_TEST_RUN, HERDR_STUB_DIR: a stub Herdr, or none) sees none of the user's agents, tabs and
+# workspaces, so a tick of it on a real repository takes each of them as gone and closes lanes: it
+# keeps only a repository in the temp folder or in the trial's folder, and names each other one. The
+# current folder is a source of lane_repos, so a trial started in a checkout reached that repository
+trial_repos() {
+    local r
+    [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ] || { cat; return 0; }
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        case "$r/" in "${HERDR_GRAPH_TEST_RUN:-/dev/null}"/* | "${HERDR_STUB_DIR:-/dev/null}"/*) printf '%s\n' "$r"; continue ;; esac
+        if in_temp "$r"; then printf '%s\n' "$r"
+        else printf 'TRIAL: not touched, a test run acts only on a repository in the temp folder: %s\n' "$r" >&2; fi
+    done
+}
+
 # Add a repository to the registry, once. A registry that cannot be written never fails the
 # caller: the lane is already recorded. A test fixture never reaches the user's registry: a
 # repository in the temp folder goes only into a registry in the temp folder, and a test run
@@ -634,6 +650,7 @@ register_repo() { # repo dir
 #   3. the registry: a repository stays known after its workspaces close (a temp-folder line
 #      in a registry outside the temp folder is a leaked test fixture, and is skipped);
 #   4. the current folder.
+# In a test run or a trial only the ones trial_repos keeps.
 # A path that is gone or is no repository is skipped; the registry keeps it, since a drive may
 # only be away for a while.
 # Each folder's answer from git (its repository, or none) is kept across processes in the map
@@ -677,7 +694,7 @@ lane_repos() {
         [ "$common" != - ] || continue
         case "$seen" in *"|$common|"*) continue ;; esac
         seen="$seen|$common|"
-        printf '%s\n' "$root"
+        trial_repos <<<"$root"
     done < <(printf '%s\n' "$dirs" | awk 'NF && !seen[$0]++')
     # the map holds the folders read now; it keeps its start, so each answer is asked again in time.
     # A test run (HERDR_GRAPH_TEST_RUN) writes no map outside the temp folder

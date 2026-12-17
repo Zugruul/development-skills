@@ -808,7 +808,9 @@ view_build() {
                  elif $s.status != "running" or $ag == "" or $have != 1 then null
                  # the agent reported its result itself (report.sh): it counts at once, also while it works
                  elif ($cl.source // "") == "report" and ($cl.kind // "") == "result" then ($cl | drift_of)
-                 elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) else {kind: "gone"} end)
+                 # a list with no agent at all is no evidence that this one is gone: the orchestrator, who
+                 # would read that event, is an agent too
+                 elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) elif ($live | length) == 0 then null else {kind: "gone"} end)
                  elif $a.status == "blocked" then
                      (if ($cl.kind // "") == "question" then ($cl | drift_of)
                       elif ($cl.kind // "") == "permission" then {kind: "blocked", ref: ($cl.ref // ""), source: $cl.source}

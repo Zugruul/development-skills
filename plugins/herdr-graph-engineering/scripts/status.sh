@@ -62,6 +62,8 @@ if [ -z "$repos" ]; then
 else
     here_root="$(git rev-parse --show-toplevel 2>/dev/null)" && repos="$repos
 $here_root"
+    # the current folder of a trial can be a real checkout (src/common.sh)
+    repos="$(trial_repos <<<"$repos")"
 fi
 if [ "$cached" -eq 0 ]; then
     rargs=()

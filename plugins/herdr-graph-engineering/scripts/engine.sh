@@ -373,8 +373,10 @@ export HERDR_GRAPH_IN_TICK=1
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
 
-# the repositories to read, one primary checkout per line
-repo_list() {
+# the repositories to read, one primary checkout per line; in a test run or a trial only its own
+# (trial_repos, src/common.sh), also one that --repo or the current folder names
+repo_list() { repo_names | trial_repos; }
+repo_names() {
     if [ -n "$repos" ]; then
         printf '%s\n' "$repos" | awk 'NF && !seen[$0]++' | while IFS= read -r r; do
             (cd "$r" 2>/dev/null && pwd)

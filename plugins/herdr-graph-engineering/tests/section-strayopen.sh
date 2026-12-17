@@ -76,4 +76,41 @@ check_eq "trial.sh: no pane and no socket of the user's Herdr" "none none $T/no-
 check_eq "trial.sh: the stubs record each call" "xdg-open https://example.com/x
 xdg-open y" "$(cat "$T/opened")"
 check_rc "trial.sh without a command: usage" 2 "$(bash "$PLUGIN/scripts/trial.sh" "$T" >/dev/null 2>&1; echo $?)"
+
+echo "== trial: a trial started in a real checkout never ticks its lanes =="
+# the real repository: outside the temp folder of the trial (TMPDIR), with a running agent that the
+# trial's Herdr does not know
+Y_REAL="$Y_TMP/real" Y_D="$Y_TMP/real/.git/herdr-graph"
+mkdir -p "$Y_TMP/ttmp" "$Y_TMP/herdr" "$Y_TMP/home"
+git init -q -b main "$Y_REAL" && git -C "$Y_REAL" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+echo '{"agents": {"a": {"name": "claude-a", "pane_id": "w1:p1", "agent": "claude", "agent_status": "working", "state_change_seq": 1}}}' >"$Y_TMP/herdr/state.json"
+yreal() { local s="$1"; shift; (cd "$Y_REAL" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$Y_TMP/herdr" HERDR_GRAPH_NO_SIGNAL=1 XDG_STATE_HOME="$Y_TMP/rstate" bash "$PLUGIN/scripts/$s.sh" "$@"); }
+yreal lane new --repo "$Y_REAL" --lane a --pattern investigate --idea x --goal g >/dev/null 2>&1
+yreal lane node --repo "$Y_REAL" --lane a --node investigate --status running --agent claude-a >/dev/null 2>&1
+yreal engine tick --repo "$Y_REAL" --no-gh >/dev/null 2>&1
+ydrift() { jq -r '.[] | select(.lane == "a") | .nodes[] | select(.node == "investigate") | .drift.kind // "none"' "$Y_D/view.json" 2>&1; }
+check_eq "before: the agent is live" "none" "$(ydrift)"
+ysum() { (cd "$Y_D" && find . -type f -exec cksum {} + | sort); }
+before="$(ysum)"
+# the trial: its own state, an empty stub Herdr, and the real checkout as its current folder
+ytrial() { (cd "$Y_REAL" && TMPDIR="$Y_TMP/ttmp" bash "$PLUGIN/scripts/trial.sh" "$Y_TMP/trial2" env HOME="$Y_TMP/home" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$Y_TMP/trial2" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$1.sh" "${@:2}" 2>&1 </dev/null); }
+ytrial engine tick --no-gh >/dev/null
+check_eq "engine.sh tick: the agent is not taken as gone" "none" "$(ydrift)"
+check "engine.sh tick --repo: it says why it does nothing" "TRIAL: not touched" "$(ytrial engine tick --no-gh --repo "$Y_REAL")"
+ytrial drift --quiet >/dev/null
+ytrial status --json >/dev/null
+ytrial notify sweep >/dev/null
+check_eq "after a tick, drift.sh, status.sh and a sweep: no file of the real lanes changed" "$before" "$(ysum)"
+mkdir -p "$Y_TMP/ttmp" && git init -q -b main "$Y_TMP/ttmp/own" && git -C "$Y_TMP/ttmp/own" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+ytrial lane new --repo "$Y_TMP/ttmp/own" --lane b --pattern investigate --idea x --goal g >/dev/null
+ytrial engine tick --no-gh --repo "$Y_TMP/ttmp/own" >/dev/null
+check_eq "the trial's own repository is ticked" "b" "$(jq -r '.[].lane' "$Y_TMP/ttmp/own/.git/herdr-graph/view.json" 2>&1)"
+# the real Herdr gives a list with no agent, or fails: no evidence that the agent is gone
+echo '{"agents": {}}' >"$Y_TMP/herdr/state.json"
+yreal engine tick --repo "$Y_REAL" --no-gh >/dev/null 2>&1
+check_eq "an empty agent list: not gone" "none" "$(ydrift)"
+echo '{"agents": {"o": {"name": "graph", "pane_id": "w9:p1", "agent": "claude", "agent_status": "idle", "state_change_seq": 1}}}' >"$Y_TMP/herdr/state.json"
+yreal engine tick --repo "$Y_REAL" --no-gh >/dev/null 2>&1
+check_eq "a list with other agents and not this one: gone" "gone" "$(ydrift)"
+unset -f yreal ydrift ysum ytrial
 rm -rf "${Y_TMP:?}"
