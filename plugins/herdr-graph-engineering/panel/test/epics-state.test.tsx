@@ -555,12 +555,12 @@ test('the App: the tabs, the strip, the card and the list at 110 and 48 columns;
   }
 });
 
-test('the App with no epics data and epics as the saved screen: the control screen', async () => {
+test('the App with no epics data and epics as the saved screen: the epics screen', async () => {
   const {epics: _epics, ...plainSnap} = SNAP;
   const app = render(<App source={new MockSource(plainSnap)} effects={mockEffects} size={{columns: 110, rows: 50}} initial={ON} mouse={false} />);
   await tick();
-  assert.match(plain(app.lastFrame()), /▌control│standup/);
-  assert.match(plain(app.lastFrame()), /WORKING/);
+  assert.match(plain(app.lastFrame()), /control│▌epics│standup/);
+  assert.match(plain(app.lastFrame()), /\[set up epics\]/);
   app.unmount();
   assert.equal(read(GARDEN).data?.epics.length, 7);
   assert.equal(closedRefs(1, 'x').length, 1);

@@ -35,6 +35,15 @@ bash "../../scripts/epic.sh" make initiative --name "<name>"
 - One lane can do it: it is a lane, not an epic. The test is in `../../references/router.md`, "7. Epics".
 - Show the `EPIC ...` line as it is. Add nothing else.
 
+## Epics setup request
+
+`Epics setup request v1` is the message of `[set up epics]` in the graph panel: there is no epic yet. The user's words are between `<<<` and `>>>`. With no words, propose from the open lanes alone.
+
+1. Run `bash "../../scripts/epic.sh" show --json`. `none.lanes` holds the open lanes with no epic, of every repository. When an epic or an initiative exists already, say so and propose only what is missing.
+2. Propose at most 4 epics, each with a "done when" sentence that a person can check, and an initiative only when it explains several epics. Put each open lane in one epic or under "No epic". The test is in `../../references/router.md`, "An epic or a lane".
+3. Show one list and ask **once** (AskUserQuestion): make it, change it, or make nothing. Make nothing before the answer.
+4. On yes: `epic.sh make` for each initiative, then for each epic, then set the epic of each lane ("Change one"). Show the `EPIC ...` lines as they are.
+
 ## Change one
 
 E is an id or a name.

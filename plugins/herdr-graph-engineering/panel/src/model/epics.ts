@@ -57,25 +57,18 @@ export function parseEpics(text: string): EpicsShow {
   };
 }
 
-// ---- when the tab shows ----
+/** No file of the epics yet, so nothing gives them: the same as no epic. */
+const NO_FILE: EpicsRead = {data: {warning: '', missing: [], initiatives: [], epics: [], none: toGroup({})}, error: ''};
 
-/** Whether the panel has an epics tab: an epic, an initiative, a warning or a read error; before the first read only when epics is the open screen. */
-export function epicsTab(read: EpicsRead | undefined, open = false): boolean {
-  if (!read) return false;
-  if (read.error) return true;
-  if (!read.data) return open;
-  return read.data.epics.length > 0 || read.data.initiatives.length > 0 || read.data.warning !== '';
+/** No epic and no initiative, also no closed or parked one: the epics screen says what they are and has [set up epics]. A warning says that the list is lost: then nobody knows. */
+export function noEpics(read: EpicsRead | undefined): boolean {
+  const d = (read ?? NO_FILE).data;
+  return d !== null && d.epics.length === 0 && d.initiatives.length === 0 && d.warning === '';
 }
 
-/** The state as it is drawn: with no epics tab, the control screen in place of the epics screen (the saved screen stays). */
-export function drawnState<S extends {readonly screen: Screen}>(state: S, read: EpicsRead | undefined): S {
-  return state.screen === 'epics' && !epicsTab(read, true) ? {...state, screen: 'control'} : state;
-}
-
-/** The screen after this one, as the ` key goes; with no epics tab, control and standup. */
-export function nextScreen(screen: Screen, epics: boolean): Screen {
-  const all = SCREENS.filter((s) => epics || s !== 'epics');
-  return all[(all.indexOf(screen) + 1) % all.length] ?? 'control';
+/** The screen after this one, as the ` key goes. */
+export function nextScreen(screen: Screen): Screen {
+  return SCREENS[(SCREENS.indexOf(screen) + 1) % SCREENS.length] ?? 'control';
 }
 
 // ---- the folds ----
@@ -156,7 +149,13 @@ export type EpicTableItem =
   | ({readonly kind: 'done'; readonly id: string; readonly count: number} & Fold)
   | {readonly kind: 'closed'; readonly id: string; readonly epic: Epic};
 
-export type EpicItem = EpicTableItem | EpicMonitorItem;
+/** [set up epics] above the table, while there is no epic and no initiative. */
+export interface EpicSetupItem {
+  readonly kind: 'setup';
+  readonly id: string;
+}
+
+export type EpicItem = EpicTableItem | EpicSetupItem | EpicMonitorItem;
 
 /** A line of the screen: an item, or a text between the items (a heading, the "done when" sentence of the epic above it). */
 export type EpicEntry = EpicTableItem
@@ -174,9 +173,11 @@ export interface EpicTask {
 export interface EpicsView {
   /** The lines above the list: the warning, the repositories not counted yet, why the last read failed. */
   readonly notes: readonly string[];
+  /** No epic and no initiative: what they are and [set up epics] stand above the list. */
+  readonly setup: boolean;
   readonly groups: readonly (readonly EpicEntry[])[];
-  /** The rows of the table that the cursor stops on, in order. */
-  readonly items: readonly EpicTableItem[];
+  /** The button of setup, then the rows of the table that the cursor stops on, in order. */
+  readonly items: readonly (EpicSetupItem | EpicTableItem)[];
   readonly tasks: readonly EpicTask[];
   /** What shows in place of the list while no group shows. */
   readonly empty: readonly string[];
@@ -188,6 +189,7 @@ export const openCount = (g: EpicGroup): number => g.open.needs + g.open.working
 export const epicItemId = (epicId: string): string => `e:${epicId}`;
 export const NONE_ID = 'none';
 export const DONE_ID = 'done';
+export const SETUP_ID = 'setup';
 export const READING = 'reading the epics …';
 const refKey = (l: EpicLane): string => `${l.root}#${l.lane}`;
 
@@ -267,11 +269,12 @@ export function nextStep(e: Epic): string {
  * The screen: each initiative with its epics (the closed ones that still have an open task last),
  * NO INITIATIVE, PARKED, No epic, Done. A group with nothing in it does not show. The filter keeps
  * the initiatives, epics and tasks whose name has it; a task that it finds opens its epic, and the
- * folds stay as they are.
+ * folds stay as they are. read undefined: no file of the epics yet.
  */
-export function epicsScreen(read: EpicsRead, lanes: ReadonlyMap<string, Lane>, folds: EpicFolds, filter: string, now: string): EpicsView {
+export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<string, Lane>, folds: EpicFolds, filter: string, now: string): EpicsView {
+  const read = given ?? NO_FILE;
   const d = read.data;
-  if (!d) return {notes: [], groups: [], items: [], tasks: [], empty: read.error ? [read.error, 'r tries again'] : [READING]};
+  if (!d) return {notes: [], setup: false, groups: [], items: [], tasks: [], empty: read.error ? [read.error, 'r tries again'] : [READING]};
   const f = filter.toLowerCase();
   const hit = (name: string): boolean => f !== '' && name.toLowerCase().includes(f);
   const groups: EpicEntry[][] = [];
@@ -329,7 +332,9 @@ export function epicsScreen(read: EpicsRead, lanes: ReadonlyMap<string, Lane>, f
     ...(d.warning ? [d.warning] : []),
     ...(d.missing.length ? [`not counted yet: ${d.missing.map((r) => line(r.split('/').filter(Boolean).at(-1) ?? r)).join(', ')}`] : []),
   ];
-  return {notes, groups, items: groups.flat().filter(isItem), tasks, empty: groups.length ? [] : [f ? `No match for "${filter}". Esc clears the filter.` : 'No epic to show. Make one in the chat.']};
+  const setup = noEpics(read);
+  const empty = f ? [`No match for "${filter}". Esc clears the filter.`] : setup ? [] : [d.epics.length ? 'Every epic is closed. "show the epics" in the chat lists them.' : 'No epic to show. Make one in the chat.'];
+  return {notes, setup, groups, items: [...(setup ? [{kind: 'setup' as const, id: SETUP_ID}] : []), ...groups.flat().filter(isItem)], tasks, empty: groups.length ? [] : empty};
 }
 
 // ---- the cursor ----

@@ -79,11 +79,11 @@ test('parse: the engine file, checked; a bad or newer file is none; two reposito
   assert.equal(dayLabel('2026-12-07', '2026-12-09'), 'Mon Dec 7');
 });
 
-test('top tabs: control │ standup, the active one bold with ▌, since when on the standup screen', () => {
-  assert.equal(lineText(topTabLine('control', SUMMARY, 60)), '▌control│standup  ` switches');
-  assert.equal(lineText(topTabLine('standup', SUMMARY, 60)), 'control│▌standup  since Mon Dec 7 · ` switches');
+test('top tabs: control │ epics │ standup, the active one bold with ▌, since when on the standup screen', () => {
+  assert.equal(lineText(topTabLine('control', SUMMARY, 60)), '▌control│epics│standup  ` switches');
+  assert.equal(lineText(topTabLine('standup', SUMMARY, 60)), 'control│epics│▌standup  since Mon Dec 7 · ` switches');
   assert.equal(topTabLine('standup', SUMMARY, 60).find((s) => s.text === '▌standup')?.bold, true);
-  assert.equal(lineText(topTabLine('standup', SUMMARY, 18)), 'control│▌standup', 'both names at every width');
+  assert.equal(lineText(topTabLine('standup', SUMMARY, 18)), 'c│e│▌standup', 'a narrow line: the active name');
 });
 
 // a line with `right` at the right edge of 60 columns
@@ -129,14 +129,16 @@ test('layout A at 40 and 30 columns: names wrap, never cut; under 40 the age and
 test('the ` key and a click on a tab name switch the screen and keep it; Esc goes back to control', () => {
   assert.deepEqual(keyToIntent('`', {} as Key, 'list'), {type: 'screen', screen: 'toggle'});
   assert.deepEqual(keyToIntent('c', {} as Key, 'list'), {type: 'standupNote'});
-  const [on, save] = update(INITIAL, {type: 'screen', screen: 'toggle'}, ctxOf(INITIAL));
+  const [epics] = update(INITIAL, {type: 'screen', screen: 'toggle'}, ctxOf(INITIAL));
+  assert.equal(epics.screen, 'epics');
+  const [on, save] = update(epics, {type: 'screen', screen: 'toggle'}, ctxOf(epics));
   assert.equal(on.screen, 'standup');
   assert.deepEqual(save, {type: 'saveScreen', screen: 'standup'});
   const [back, save2] = update(on, {type: 'back'}, ctxOf(on));
   assert.equal(back.screen, 'control');
   assert.deepEqual(save2, {type: 'saveScreen', screen: 'control'});
-  // a click on "standup" in the first line (col 9..15 of "▌control│standup")
-  const [clicked] = update(INITIAL, {type: 'click', line: 0, col: 11}, ctxOf(INITIAL));
+  // a click on "standup" in the first line (col 15..21 of "▌control│epics│standup")
+  const [clicked] = update(INITIAL, {type: 'click', line: 0, col: 16}, ctxOf(INITIAL));
   assert.equal(clicked.screen, 'standup');
   const [again] = update(clicked, {type: 'click', line: 0, col: 2}, ctxOf(clicked));
   assert.equal(again.screen, 'control');
@@ -157,7 +159,7 @@ test('the mounted panel: the standup screen from the start (initial), the first 
   const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => ({ok: true, message: ''})}} size={{columns: 70, rows: 30}} mouse={false} initial={{screen: 'standup'}} />);
   await tick();
   let lines = strip(app.lastFrame()).split('\n');
-  assert.match(lines[0] ?? '', /control│▌standup {2}since Mon Dec 7/);
+  assert.match(lines[0] ?? '', /control│epics│▌standup {2}since Mon Dec 7/);
   assert.match(lines[1] ?? '', /▾ Still going/, 'Still going first');
   assert.match(lines[2] ?? '', /▾ example-app/, 'its repository under it');
   assert.ok(lines.some((l) => /Today · Wed Dec 9/.test(l)));
@@ -165,7 +167,7 @@ test('the mounted panel: the standup screen from the start (initial), the first 
   app.stdin.write('\x1b');
   await tick();
   lines = strip(app.lastFrame()).split('\n');
-  assert.match(lines[0] ?? '', /▌control│standup/);
+  assert.match(lines[0] ?? '', /▌control│epics│standup/);
   assert.match(lines.join('\n'), /NEEDS YOU/, 'the control screen as before');
   app.unmount();
 });

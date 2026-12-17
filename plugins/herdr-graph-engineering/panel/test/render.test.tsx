@@ -21,7 +21,7 @@ function mount(snap: ViewSnapshot = FIXTURE, columns = 70, rows = 30) {
 test('the first frame starts with NEEDS YOU and the orchestrator need', () => {
   const app = mount();
   const frame = strip(app.lastFrame());
-  assert.match(frame.split('\n')[0] ?? '', /▌control│standup/, 'the top tabs on top');
+  assert.match(frame.split('\n')[0] ?? '', /▌control│epics│standup/, 'the top tabs on top');
   assert.match(frame.split('\n')[1] ?? '', /●2 need/, 'the overview strip under them (m hides it)');
   assert.match(frame.split('\n')[2] ?? '', /▌ NEEDS YOU  ● Reload the plugins/, 'the next move card under the strip: the first move');
   assert.match(frame.split('\n')[8] ?? '', /NEEDS YOU \(3\) ▾/, 'the list under the card (a Reason of 2 lines and the also: line: two or more items need you)');
