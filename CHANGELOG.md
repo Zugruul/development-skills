@@ -65,6 +65,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.4 — 2026-12-16
+
+- fix(herdr-graph-engineering): the orchestrator's row in Herdr's agents list says orchestrator (#984) (`5a3a790c`)
+
+### v0.136.3 — 2026-12-16
+
+- fix(herdr-graph-engineering): the orchestrator is always first in Herdr's agents list, and every agent stays in it (#983) (`0ab56668`)
+
+### v0.136.2 — 2026-12-16
+
+- fix(herdr-graph-engineering): an agent that the user closes and resumes gets its name back (#982) (`e7e1917b`)
+
 ### v0.136.1 — 2026-12-16
 
 - fix(herdr-graph-engineering): panel text has a contrast of at least 4.5:1 (#980) (`6baafe5e`)
