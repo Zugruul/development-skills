@@ -7,7 +7,7 @@
 # question its agent asks or a blocked node), PAUSED (the user's order), PLANNING, WORKING,
 # REVIEWING, LANDABLE (every gate and review passed: the merge is next, with merge.sh's reason),
 # MERGED, DONE, CLOSED.
-# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]
+# Usage: status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--open] [--cached] [--fetch] [--no-gh] [--wait | --no-wait]
 # Without --repo: every repository that may hold lanes (lane_repos in src/common.sh). --repo:
 # those, plus the current one. It first runs `engine.sh tick --no-gh` on them (while another tick
 # runs --tokens waits for it; --text, --line and --json, or --no-wait, only ask for a tick and
@@ -21,6 +21,8 @@
 #            CI checks, as the panel shows them), then the CLOSED names
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
+#   --open   (with --json) the open lanes only, without a read of the closed ones (view_read_open in
+#            src/common.sh): the event pass (drift.sh, src/events.sh)
 #   --tokens write each live node agent's step into Herdr's sidebar (pane tokens $lane, $node,
 #            $step); display only, lost on a Herdr restart
 set -uo pipefail
@@ -34,13 +36,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-mode="text" repos="" cached=0 nogh=--no-gh wait=--wait waitset=0
+mode="text" repos="" open=0 cached=0 nogh=--no-gh wait=--wait waitset=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --text) mode=text; shift ;;
         --line) mode=line; shift ;;
         --json) mode=json; shift ;;
         --tokens) mode=tokens; shift ;;
+        --open) open=1; shift ;;
         --cached) cached=1; shift ;;
         --no-gh) shift ;;
         --fetch) nogh=""; shift ;;
@@ -48,7 +51,7 @@ while [ $# -gt 0 ]; do
         --wait) wait=--wait waitset=1; shift ;;
         --repo) need_value "$1" $#; repos="$repos
 $(repo_or_home "$2")"; shift 2 ;;
-        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
+        *) usage "status.sh [--text | --line | --json | --tokens] [--repo DIR]... [--open] [--cached] [--fetch] [--no-gh] [--wait | --no-wait]" ;;
     esac
 done
 require_tools jq yq git
@@ -62,6 +65,8 @@ if [ -z "$repos" ]; then
 else
     here_root="$(git rev-parse --show-toplevel 2>/dev/null)" && repos="$repos
 $here_root"
+    # the current folder of a trial can be a real checkout (src/common.sh)
+    repos="$(trial_repos <<<"$repos")"
 fi
 if [ "$cached" -eq 0 ]; then
     rargs=()
@@ -69,7 +74,7 @@ if [ "$cached" -eq 0 ]; then
     [ ${#rargs[@]} -eq 0 ] || [ -n "$nogh" ] || bash "$HERE/ghfacts.sh" fetch ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
     [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
 fi
-view="$(view_read <<<"$repos")"
+if [ "$open" -eq 1 ]; then view="$(view_read_open <<<"$repos")"; else view="$(view_read <<<"$repos")"; fi
 agents="[]"
 # --text, --line and --tokens are about the open lanes only
 open_view="$(jq -c 'map(select(.section != "closed"))' <<<"$view")"

@@ -16,8 +16,9 @@
 #                      that no chat receives and keep the push away.
 # One waiter per session: a newer one takes over and the older ends quietly. While it waits it
 # costs no tokens. Hooks and Herdr events update the events; the waiter looks at them every
-# HERDR_GRAPH_TICK seconds (2). It runs no full sweep: the engine's timer (engine.sh loop) reads
-# the pull requests and the gate heartbeats on every tick.
+# HERDR_GRAPH_TICK seconds (2). It looks at the lanes itself only when nobody did for a minute
+# (<session>.scanned, src/events.sh reconcile). It runs at low priority. It runs no full sweep: the
+# engine's timer (engine.sh loop) reads the pull requests and the gate heartbeats on every tick.
 # It ends quietly (exit 0) after HERDR_GRAPH_WAIT_MAX seconds (85800, under the hook's 86400:
 # Claude kills a hook at its timeout without a word); the push fallback then covers.
 # Exit codes: 2 an event (message on stderr), 0 nothing to say.
@@ -63,9 +64,10 @@ require_tools jq yq git
 session="${session:-$(default_session)}"
 
 mine="$(session_dir)/$session.waiter" beat="$(session_dir)/$session.beat"
-rescan="$(session_dir)/$session.rescan" scanlock="$(session_dir)/$session.scan"
+rescan="$(session_dir)/$session.rescan" scanned="$(session_dir)/$session.scanned" scanlock="$(session_dir)/$session.scan"
 mkdir -p "$(session_dir)"
 printf '%s' "$$" >"$mine"
+low_priority
 touch "$beat"
 orphaned() { [ -n "$parent" ] && ! kill -0 "$parent" 2>/dev/null; }
 # a waiter that ends during its own scan (a newer one took over) leaves no scan lock behind
@@ -96,6 +98,11 @@ while :; do
         fi
     fi
     now="$(date +%s)"
+    # a look of the event chain counts as the waiter's own: no second pass for the same minute
+    if [ $((now - checked)) -ge 60 ]; then
+        seen=""; { read -r seen <"$scanned"; } 2>/dev/null
+        case "$seen" in '' | *[!0-9]*) ;; *) if [ "$seen" -gt "$checked" ] && [ "$seen" -le "$now" ]; then checked="$seen"; fi ;; esac
+    fi
     [ $((now - start)) -lt "$max" ] || exit 0
     # a look that found another scan running left a rescan request: look again at the next tick. While
     # a live scan holds the lock, its holder scans again for that request itself (reconcile): this

@@ -118,7 +118,7 @@ rm -f "$N_CLONE/.git/herdr-graph/lane-side.yaml"
 # only the registry knows the clone: no workspace, no pane, run from outside every repository
 nr lane new --repo "$N_CLONE" --lane lane-reg --pattern investigate --idea x --branch feat/swept --workspace w-reg >/dev/null
 nr lane node --repo "$N_CLONE" --lane lane-reg --node investigate --status running --agent claude-lane-reg >/dev/null
-nst '{}'
+nst '{"agents": {"o": {"name": "graph", "pane_id": "w9:p1", "agent": "claude", "agent_status": "working"}}}' # an empty list says nothing about an agent
 check "drift.sh sweeps it" "DRIFT lane-reg/investigate gone" "$(nr drift 2>&1)"
 check "resume.sh lists it" "lane lane-reg" "$(nr resume 2>&1)"
 # a read-only lane is asked only for the pull requests it names, not its branch (#690)

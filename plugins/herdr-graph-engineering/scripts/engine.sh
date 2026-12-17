@@ -373,8 +373,10 @@ export HERDR_GRAPH_IN_TICK=1
 
 lane_sh() { bash "$HERE/lane.sh" "$@"; }
 
-# the repositories to read, one primary checkout per line
-repo_list() {
+# the repositories to read, one primary checkout per line; in a test run or a trial only its own
+# (trial_repos, src/common.sh), also one that --repo or the current folder names
+repo_list() { repo_names | trial_repos; }
+repo_names() {
     if [ -n "$repos" ]; then
         printf '%s\n' "$repos" | awk 'NF && !seen[$0]++' | while IFS= read -r r; do
             (cd "$r" 2>/dev/null && pwd)
@@ -2940,6 +2942,8 @@ loop() {
     trap 'LOOP_WHY="signal INT"; exit 130' INT
     trap 'LOOP_WHY="signal TERM"; exit 143' TERM
     printf '%s\n' "$$" >"$pidf"
+    # the timer's ticks are background work: they give way to the user's programs
+    low_priority
     printf '%s\n' "$HERE" >"$LOOP_STATE/loop.code"
     LOOP_V="$(copy_version "$HERE")"
     printf '%s\n' "$LOOP_V" >"$LOOP_STATE/loop.version"
@@ -4932,6 +4936,8 @@ fi
 
 case "$cmd" in
 tick)
+    # a detached tick (an event, the again flag) is background work; a tick someone waits for is not
+    [ -z "${HERDR_GRAPH_EVENT:-}" ] || low_priority
     # on the event, panel and hook paths gh is refused (src/gh.sh): the tick runs as --no-gh, so no
     # refused call turns into a pull request error; the refusal is logged once
     if [ "$no_gh" -eq 0 ] && why="$(gh_refused)"; then
