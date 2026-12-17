@@ -118,6 +118,10 @@ The fetch pipes the adapter's stdout through `data-rules.sh sanitize --source <s
 
 Every item file holds `id`, `title`, `url`, `body`, `priority`, `labels`, `source`, `updated_at`, then what the lane adds: `stage`, `fetched_at`, and later `parent`, `refreshed_at`, `consumed_at`, `lane`, `pr`, `outcome`, `done_at`, `archived_at`, `reason`. A sanitized item also has `sanitized: true`, and a refused one `refused: true`.
 
+### The board
+
+Each good fetch writes `board.json` beside the buffer: every task the adapter printed (at most 200), not only the ones the buffer holds, with `id`, `title`, `url`, `status` (the adapter's upstream status name, such as a ClickUp or Jira status; `null` when it gives none) and `state`. These are the sanitized fields; a body is never on the board. `status.json` (and the view, `ingest.board`) adds to each task the `lanes` that work on it: the lane it fed, and every lane linked to it with `ingest.sh link --lane L --item ID --to LANE` (`unlink` takes a link off; `LINKED`/`UNLINKED ID LANE`, or `NO ITEM` / `NO LANE`, exit 6). One task can have any number of lanes. A lane's epic and initiative come from that lane, never from the board. `ingest.board.statuses` is the setting `statuses`, split. A status that changes upstream moves the task on the next fetch.
+
 ### An adapter on a profile
 
 Some sources are reached only by one account: for example ClickUp through the connector of an enterprise Claude account covered by a BAA, while the engineering account may not read it. The setting `profile` (an agent kind: `claude`, `codex` or `opencode`; default `off`) runs the adapter on the allowed profile of that kind, the way the engine starts an agent on it ([Data rules](data-rules.md#agent-profiles-at-start)):
@@ -154,6 +158,7 @@ Each lane keeps its settings in `lane.yaml`. `ingest.sh set --lane L --key KEY -
 | `lane-pattern` | pair | The pattern of each lane it feeds. |
 | `fetch-timeout` | 120s | How long one fetch may run. The tick that sees a fetch past it stops it (also without a `timeout` command, as on macOS); it is a failure, "timed out after Ns". |
 | `error-ask-after` | 3 | Failed fetches in a row before the user is asked once. |
+| `statuses` | (empty) | The upstream statuses the panel shows for this lane's board, in order, separated by commas (`TODO, IN PROGRESS, IN REVIEW`). Empty: every status the fetch returns. It never filters the fetch: say that in the query. |
 | `profile` | off | `off`, or an agent kind (`claude`, `codex`, `opencode`): the adapter runs on the allowed profile of that kind for the source's marks (section "An adapter on a profile"). |
 
 ## Lifecycle

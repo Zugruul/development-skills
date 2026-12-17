@@ -927,6 +927,7 @@
         "today": {"type": "integer"},
         "fed": {"type": "array", "items": {"type": "object", "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}}},
         "proposal": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "question": {"type": "integer"}}}]},
+        "board": {"description": "Every task of the last fetch, not only the buffer: its upstream status and the lanes that work on it (the lane it fed and the linked ones). statuses: the statuses the panel shows, in order (the setting statuses; empty: all). Sanitized fields only, never a body; at most 200 items.", "anyOf": [{"type": "null"}, {"type": "object", "properties": {"statuses": {"type": "array", "items": {"type": "string"}}, "at": {"anyOf": [{"type": "null"}, {"type": "string"}]}, "items": {"type": "array", "items": {"type": "object", "required": ["id", "title", "lanes"], "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "url": {"type": "string"}, "status": {"anyOf": [{"type": "null"}, {"type": "string"}]}, "state": {"type": "string"}, "lanes": {"type": "array", "items": {"type": "string"}}}}}}}]},
         "last_fetch": {"$ref": "#/$defs/time"},
         "next_fetch": {"$ref": "#/$defs/time"},
         "error": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"text": {"type": "string"}, "fails": {"type": "integer"}}}]}

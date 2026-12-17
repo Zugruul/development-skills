@@ -38,6 +38,7 @@
 #   ingest.sh purge --lane L                        the stored items of a stopped lane go; their ids stay
 #       in archive/seen.jsonl (PURGE WAITS, 6, while it runs or a lane it fed is open)
 #   ingest.sh status --lane L [--json]              the lane's status (status.json)
+#   ingest.sh link|unlink --lane L --item ID --to LANE   a lane works on a task of the board, or no longer: LINKED|UNLINKED ID LANE
 #   ingest.sh items --lane L [--stage buffered|consumed|archived]   one line each: id TAB title (TAB lane)
 #   ingest.sh list                                  every ingest lane: lane TAB source/instance TAB state TAB buffer
 #   ingest.sh slug-check NAME                       SLUG OK NAME, or BAD SLUG NAME: why (2)
@@ -50,9 +51,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 
-USAGE="ingest.sh new|set|fetch|tick|start|skip|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
+USAGE="ingest.sh new|set|fetch|tick|start|skip|link|unlink|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
-repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" json=0 yes=0
+repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" to="" json=0 yes=0
 sets=()
 pos=()
 while [ $# -gt 0 ]; do
@@ -71,6 +72,7 @@ while [ $# -gt 0 ]; do
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
         --item) need_value "$1" $#; itemid="$2"; shift 2 ;;
         --reason) need_value "$1" $#; reason="$2"; shift 2 ;;
+        --to) need_value "$1" $#; to="$2"; shift 2 ;;
         --stage) need_value "$1" $#; stage="$2"; shift 2 ;;
         --json) json=1; shift ;;
         --yes) yes=1; shift ;;
@@ -213,7 +215,7 @@ nbuf() { set -- "$IDIR"/buffer/*.json; if [ -e "$1" ]; then echo "$#"; else echo
 # fact changed (updated is the time of the last change): a file in the lane folder that is newer than
 # the last tick turns off the engine's tick-skip cache for every lane (src/tickskip.sh)
 write_status() {
-    local buf fed today prop old day new rf
+    local buf fed today prop old day new rf board
     buf="$(nbuf)"
     # the refused items: their ids only, never a title (the sanitizer kept none)
     rf="$(items_of buffer | jq -c '[.[] | select(.refused == true) | .id] | sort')"
@@ -221,14 +223,20 @@ write_status() {
     day="$(jq -rn --argjson t "$NOW" '$t | strftime("%Y-%m-%d")')"
     today="$( [ -f "$IDIR/events.jsonl" ] && jq -s --arg d "$day" '[.[] | select(.event == "consumed" and (.at | startswith($d)))] | length' "$IDIR/events.jsonl" 2>/dev/null || echo 0)"
     prop="null"; [ ! -f "$IDIR/proposal.json" ] || prop="$(jq -c '{id, title, question}' "$IDIR/proposal.json")"
+    # the board (fetch_collect) with the lanes on each task: the lane it fed, and the linked ones
+    board="$(jq -c --argjson fed "$fed" --argjson l "$( [ -f "$IDIR/links.json" ] && cat "$IDIR/links.json" || echo '{}')" --arg st "$(setting statuses)" '
+        {statuses: ($st | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))), at: (.at // null),
+         items: [(.items // [])[] | . as $it | . + {lanes: ((($l[$it.id] // []) + [$fed[] | select(.id == $it.id) | .lane]) | unique)}]}' \
+        "$IDIR/board.json" 2>/dev/null)" || board=""
+    [ -n "$board" ] || board="$(jq -cn --arg st "$(setting statuses)" '{statuses: ($st | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))), at: null, items: []}')"
     old="$(cat "$IDIR/status.json" 2>/dev/null)"; [ -n "$old" ] || old='{}'
     new="$(jq -n --argjson o "$old" --argjson s "$S" --arg lane "$lane" --arg src "$ISRC" --arg inst "$IINST" \
         --argjson ly "$(yq -o=json '.' "$LY")" --argjson buf "${buf:-0}" --argjson rf "${rf:-[]}" --argjson fed "$fed" --argjson today "${today:-0}" \
-        --argjson prop "$prop" --arg state "$LSTATE" --arg now "$(ingest_iso "$NOW")" --argjson poll "$(ingest_secs "$(setting poll-every)")" '
+        --argjson prop "$prop" --argjson board "$board" --arg state "$LSTATE" --arg now "$(ingest_iso "$NOW")" --argjson poll "$(ingest_secs "$(setting poll-every)")" '
         $o + {lane: $lane, source: $src, preset: ($ly.preset // ""), instance: $inst, scope: ($ly.scope // ""), query: ($ly.query // ""),
               mode: $s.mode, state: $state, stopped: ($state != "monitoring"),
               buffer: {count: $buf, size: $s["buffer-size"], refill_below: $s["refill-below"], refused: ($rf | length), refused_ids: $rf},
-              today: $today, fed: $fed, proposal: $prop, updated: ($o.updated // $now),
+              today: $today, fed: $fed, proposal: $prop, board: $board, updated: ($o.updated // $now),
               next_fetch: (if ($o.last_try // "") == "" then $now else (($o.last_try | fromdate) + $poll | todate) end)}
         | .error = ($o.error // null) | .fails = ($o.fails // 0)
         | if (. | del(.updated)) == ($o | del(.updated)) then . else .updated = $now end')"
@@ -527,12 +535,16 @@ fetch_collect() {
         def norm($p): {id: qid, title: (.title | tostring), url: (.url // ""), body: (.body // ""),
             priority: (if (.priority | type) == "number" then .priority else null end),
             labels: ((.labels // []) | if type == "array" then map(select(. != null)) else [.] end), source: $s,
-            updated_at: (.updated_at // ""), state: (.state // "open"), aid: (.id | tostring)}
+            updated_at: (.updated_at // ""), state: (.state // "open"), aid: (.id | tostring),
+            status: (.status | if type == "string" then . else null end)}
             + (if .sanitized == true then {sanitized: true} else {} end) + (if .refused == true then {refused: true} else {} end) + (if $p != null then {parent: $p} else {} end);
         [.[] | if $e == "on" and ((.children // []) | length) > 0 then qid as $pid | .children[] | select(.id != null and .title != null) | norm($pid) else norm(null) end]
         | to_entries | map(.value + {rank: .key})
         | reduce .[] as $x ([]; if any(.[]; .id == $x.id) then . else . + [$x] end)')"
     fetch_clear
+    # the board: every task of this fetch, not only the buffer, with its upstream status (what the
+    # panel's INGESTION group shows by status); the same sanitized fields as the items, never a body
+    jq -c --arg now "$(ingest_iso "$NOW")" '{at: $now, items: [.[:200][] | {id, title, url, status, state}]}' <<<"$F" | write_json "$IDIR/board.json"
     B="$(items_of buffer)"
     known="$(known_ids)"
     claims="$(claims_map)"
@@ -1027,6 +1039,28 @@ do_skip() {
     printf 'SKIPPED %s %s: %s\n' "$lane" "$itemid" "$reason"
 }
 
+# link|unlink --lane L --item ID --to LANE: lane LANE works on task ID of the board (one task, any
+# number of lanes), or no longer. The lane a task fed is on it by itself; this is for any other lane.
+do_link() {
+    local how="$1" links
+    [ -n "$lane" ] && [ -n "$itemid" ] && [ -n "$to" ] || usage "ingest.sh $how --lane L --item ID --to LANE"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    lock_in "$(ingest_root "$repo")"
+    if ! { [ -f "$IDIR/board.json" ] && jq -e --arg i "$itemid" 'any((.items // [])[]; .id == $i)' "$IDIR/board.json" >/dev/null 2>&1; }; then
+        die "NO ITEM $itemid: it is not on the board of $lane (the tasks of its last fetch)" 6
+    fi
+    if [ "$how" = link ]; then
+        if [ "$(slug "$to")" != "$to" ] || { [ ! -f "$(lane_dir "$repo")/$to.yaml" ] && [ ! -f "$(lane_dir "$repo")/closed/$to.yaml" ]; }; then die "NO LANE $to" 6; fi
+    fi
+    links="$( [ -f "$IDIR/links.json" ] && cat "$IDIR/links.json" || echo '{}')"
+    jq --arg i "$itemid" --arg t "$to" --arg h "$how" \
+        'if $h == "link" then .[$i] = (((.[$i] // []) + [$t]) | unique) else .[$i] = ((.[$i] // []) - [$t]) | if .[$i] == [] then del(.[$i]) else . end end' \
+        <<<"$links" | write_json "$IDIR/links.json"
+    ev "${how}ed" "$(jq -cn --arg i "$itemid" --arg t "$to" '{id: $i, lane: $t}')"
+    write_status
+    if [ "$how" = link ]; then printf 'LINKED %s %s\n' "$itemid" "$to"; else printf 'UNLINKED %s %s\n' "$itemid" "$to"; fi
+}
+
 do_stop() {
     local out q
     [ -n "$lane" ] || usage "ingest.sh stop --lane L"
@@ -1150,6 +1184,8 @@ case "$cmd" in
     tick) do_tick ;;
     start) do_start ;;
     skip) do_skip ;;
+    link) do_link link ;;
+    unlink) do_link unlink ;;
     stop) do_stop ;;
     close) do_close ;;
     purge) do_purge ;;

@@ -47,8 +47,8 @@ check_eq "board: no lane works on a task yet" "[]" "$(jq -c '[.board.items[].lan
 check_absent "board: no body text on the board" '"body"' "$(jq -c '.board' <<<"$(st)")"
 
 echo "-- the lanes that work on a task"
-ibx lane new --repo "$IB_REPO" --lane fix-export --pattern solo --idea "fix the export" >/dev/null
-ibx lane new --repo "$IB_REPO" --lane export-tests --pattern solo --idea "test the export" >/dev/null
+ibx lane new --repo "$IB_REPO" --lane fix-export --pattern investigate --idea "fix the export" --owner graph >/dev/null
+ibx lane new --repo "$IB_REPO" --lane export-tests --pattern investigate --idea "test the export" --owner graph >/dev/null
 out="$(ibx ingest link --repo "$IB_REPO" --lane ing-team --item tasks/team:t3 --to fix-export)"
 check "link: a lane is linked to a task" "LINKED tasks/team:t3 fix-export" "$out"
 ibx ingest link --repo "$IB_REPO" --lane ing-team --item tasks/team:t3 --to export-tests >/dev/null
