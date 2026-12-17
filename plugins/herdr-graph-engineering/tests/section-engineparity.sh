@@ -208,6 +208,11 @@ else
             HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 NO_COLOR=1 HERDR_GRAPH_ENGINE="$P_ENGINE" HERDR_GRAPH_BIN="$P_BIN" \
             bash "$PLUGIN/scripts/$s.sh" "$@" 2>&1)
     }
+    # wagent KEY NAME PANE SPACE SESSION: a live Claude Code agent in the stub Herdr; NAME "-": it has no name
+    wagent() {
+        jq -c --arg k "$1" --arg n "$2" --arg p "$3" --arg w "$4" --arg s "$5" '.agents[$k] = {name: (if $n == "-" then null else $n end), pane_id: $p, workspace_id: $w,
+            agent: "claude", agent_status: "working", state_change_seq: 3, cwd: "/w/\($k)", screen: "x", agent_session: {value: $s}}' "$P_W/state.json" >"$P_W/state.new" && mv "$P_W/state.new" "$P_W/state.json"
+    }
     # story ENGINE: plays the story and keeps its files, masked, in $P_TMP/story.ENGINE
     story() {
         local P_ENGINE="$1" keep="$P_TMP/story.$1" srv="" f l
@@ -232,7 +237,7 @@ else
             w epic make initiative --name "Sell more"
             w epic make epic --name "Fast checkout" --done "A buyer pays in one step" --initiative sell-more
             w epic make epic --name "New look" --done "Each page has the new style"
-            w lane new --lane one --pattern solo --idea "work on one" --gate true --input epic=fast-checkout
+            w lane new --lane one --pattern solo --idea "work on one" --gate true --owner graph --input epic=fast-checkout
             w lane new --lane two --pattern solo --idea "work on two" --gate true
             w lane new --lane later --pattern solo --idea "work later" --gate true --queued --after user --branch feat/later --brief "$P_TMP/log" --input "epic=New look"
             for l in one two; do w lane set --lane "$l" --key workspace --value "wS$([ "$l" = one ] && echo 1 || echo 2)"; done
@@ -245,18 +250,32 @@ else
             w epic rename fast-checkout --name "One-step checkout"
             w lane set --lane one --key epic --value nope
             w engine tick --repo "$P_W/shop" --no-gh
+            # the orchestrator, and an agent that the user closes and resumes: Herdr shows it with no name
+            wagent graph graph wS:p1 wS sess-graph
+            w session set --key pane --value wS:p1
+            w session set --key orchestrator --value graph
+            wagent one claude-one wS1:p1 wS1 sess-one
+            w lane own --lane one --kind agent --id claude-one --pane wS1:p1
+            w lane node --lane one --node impl --status running --agent claude-one
+            w engine tick --repo "$P_W/shop" --no-gh
+            jq -c 'del(.agents.one)' "$P_W/state.json" >"$P_W/state.new" && mv "$P_W/state.new" "$P_W/state.json"
+            w notify reconcile --session graph
+            cp "$P_W/state/herdr-graph/sessions/graph.events.json" "$P_W/gone.json"
+            wagent one - wS1:p1 wS1 sess-one
+            w notify reconcile --session graph
+            cp "$P_W/state/herdr-graph/sessions/graph.events.json" "$P_W/back.json"
             w herdr-lists startup
             w epic show --all
         } >"$P_W/said" 2>&1
         [ -z "$srv" ] || { kill "$srv"; wait "$srv"; } 2>/dev/null
-        for f in said state.json calls.log socket.log state/herdr-graph/epics/epics.yaml state/herdr-graph/epics/epics.json state/herdr-graph/epics/history.jsonl \
+        for f in said state.json calls.log socket.log gone.json back.json state/herdr-graph/epics/epics.yaml state/herdr-graph/epics/epics.json state/herdr-graph/epics/history.jsonl \
             shop/.git/herdr-graph/{one,two,later}.yaml shop/.git/herdr-graph/{view,view-panel,view-epics}.json; do
             sed -E -e 's/[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?Z/TIME/g' -e 's/(^|[^0-9])1[0-9]{9}(-[0-9]+)?/\11111111111/g' "$P_W/$f" >"$keep/${f##*/}" 2>/dev/null
         done
     }
     story bash
     story rust
-    for f in said state.json calls.log socket.log epics.yaml epics.json history.jsonl one.yaml two.yaml later.yaml view.json view-panel.json view-epics.json; do
+    for f in said state.json calls.log socket.log gone.json back.json epics.yaml epics.json history.jsonl one.yaml two.yaml later.yaml view.json view-panel.json view-epics.json; do
         [ "$f" != socket.log ] || command -v perl >/dev/null 2>&1 || continue
         check "the story wrote $f" "some" "$([ -s "$P_TMP/story.bash/$f" ] && echo some || echo nothing)"
         check_eq "$f: the same bytes in both modes" "" "$(diff "$P_TMP/story.bash/$f" "$P_TMP/story.rust/$f" 2>&1 | head -5)"
@@ -264,7 +283,13 @@ else
     check "the lane file holds its epic" "epic: new-look" "$(cat "$P_TMP/story.rust/two.yaml")"
     check_eq "the view holds the epic and the priority" "new-look high" "$(jq -r '[.. | objects | select(.lane? == "two" and has("priority"))][0] | "\(.epic) \(.priority)"' "$P_TMP/story.rust/view.json")"
     check "the lists pass wrote to Herdr" "report-metadata" "$(cat "$P_TMP/story.rust/calls.log")"
-    unset -f w story
+    check "the agent that was closed is gone" "gone" "$(jq -r '[.open[] | select(.lane == "one") | .reason] | join(" ")' "$P_TMP/story.rust/gone.json")"
+    check_eq "resumed: it has its recorded name again" "claude-one" "$(jq -r '.agents.one.name // "none"' "$P_TMP/story.rust/state.json")"
+    check_eq "resumed: its gone event is closed" "" "$(jq -r '.open[] | select(.lane == "one" and .reason == "gone") | .reason' "$P_TMP/story.rust/back.json")"
+    if command -v perl >/dev/null 2>&1; then
+        check_eq "the agents list: the orchestrator has the first rank and its text" "0-graph orchestrator" "$(jq -r '.agents.graph.tokens | "\(.graph_rank) \(.task_step)"' "$P_TMP/story.rust/state.json")"
+    fi
+    unset -f w wagent story
 
     kill "$P_PID" 2>/dev/null
     wait "$P_PID" 2>/dev/null
