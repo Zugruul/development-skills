@@ -413,6 +413,9 @@ function toLane(raw: unknown): Lane | null {
     // view.json writes closed "" for a lane that never closed: that is no close time
     closed: typeof raw['closed'] === 'string' && raw['closed'].trim() !== '' ? raw['closed'] : null,
     ...(typeof raw['close_id'] === 'string' ? {close_id: raw['close_id']} : {}),
+    ...(str(raw['epic']) ? {epic: str(raw['epic'])} : {}),
+    ...(str(raw['created']) ? {created: str(raw['created'])} : {}),
+    ...(str(raw['priority']) ? {priority: str(raw['priority'])} : {}),
     ...(Array.isArray(raw['orchestrators']) ? {orchestrators: raw['orchestrators'].filter(isObject).map(parseOrchestrator).filter((o): o is Orchestrator => o !== null)} : {}),
     ...(isObject(raw['closed_keep']) && typeof raw['closed_keep']['value'] === 'string'
       ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),

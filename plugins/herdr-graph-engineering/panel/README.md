@@ -11,6 +11,7 @@ It shows your real lanes (`src/source/live-source.ts`):
 | GitHub stale line | the facts fetcher's `$XDG_STATE_HOME/herdr-graph/gh/status.json`, as `ghfacts.sh stale-line` words it; an alert line in the footer and one NEEDS YOU item (see "Alerts under NEEDS YOU") | when the file changes |
 | Dismissed alerts | `panel-ui.json`, key `dismissed_alerts` | when the file changes |
 | Standup summary | `view-standup.json` of each lane folder (the engine's `standup_view_write`, `scripts/src/standup.sh` `su_summary`; `references/view-contract.md`) | when it changes, on its own stamp beside `view.json`; a missing file is no error |
+| Epics | `epic.sh show --json`, one call for every repository (`src/source/epics-source.ts`); it stops after 10 s | at the start, when `epics.json` or the `view-epics.json` of a lane folder changes, and on `r`; never on a poll that finds no change. After a failed read the last epics stay, with a line that says so |
 | Standup archive | `lane.sh standup archive` of each repository; the counts come in `view-standup.json` (`archive`) | only on `A`, or a click on the archive line of the standup screen |
 | Durations | a clock that moves "now" every 30 s | no file, no spawn |
 
@@ -84,7 +85,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 
 | Key | Action |
 | --- | --- |
-| ` (backtick), a click on a top tab | top tabs: the control screen and the standup screen (see "Top tabs: control and standup") |
+| ` (backtick), a click on a top tab | top tabs: the control screen, the epics screen (only when there are epics) and the standup screen (see "Top tabs: control and standup" and "The epics screen") |
 | Space, ← →, Enter, a click on a heading (standup screen) | fold, unfold a day or a project under it; `←` on a change folds its project |
 | - + (standup screen), `[- collapse all]` `[+ expand all]` | collapse every day, expand everything |
 | c on a day heading, `[copy]` (standup screen) | copy that day only (`lane.sh standup copy --day`) |
@@ -174,7 +175,7 @@ The graph tab opens on the lane flow map (`src/model/flow.ts`): the lane's whole
   - `tall`: the tall map at every width.
   - `wide`: the wide map at every width. In a detail narrower than the wide map, the panel cuts each line at the width and does not wrap it. The `map │ time` switch stays at the right edge.
   - Only the map view changes. The time view, the other tabs and the boxes under the map stay the same.
-- **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map", "map_layout": "auto"}`), written only on `t`, a click on a map layout choice a top tab switch (key `screen`), a fold on the standup screen (key `standup_collapsed`), a fold of the NEEDS YOU section (key `needs_open`) or a change in the Look popup (key `look`), atomically (a temporary file, then a rename); a write keeps the other keys. The panel never writes it on a poll. A missing or broken file means `map` and `auto`; an unknown map layout means `auto`. A failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
+- **Remembered view**: `t` (or a click on `map │ time`) switches map and time for every lane. The choice is kept in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/panel-ui.json` (`{"graph_view": "map", "map_layout": "auto"}`), written only on `t`, a click on a map layout choice a top tab switch (key `screen`), a fold on the standup screen (key `standup_collapsed`) or on the epics screen (key `epics_folds`), a fold of the NEEDS YOU section (key `needs_open`) or a change in the Look popup (key `look`), atomically (a temporary file, then a rename); a write keeps the other keys. The panel never writes it on a poll. A missing or broken file means `map` and `auto`; an unknown map layout means `auto`. A failed write says so in the footer and the choice stays in memory. `--mock` writes nothing.
 
 ## Next move card
 
@@ -185,7 +186,7 @@ The control screen shows one move under the overview strip, behind an accent bar
 - **The Reason's link**: when the item names a file or a folder that exists (a report, the plan of an approval, the `--ref` of a question), the Reason ends with `open report`, `open plan`, `open file` or `open folder`. It is an OSC 8 `file://` link for the terminal's own link click; on WSL it has the Windows form of the path (`wslpath -w`), so a Windows terminal opens it. Only a document, a picture or a folder without a dot in its name has the terminal link. A plain click goes through `scripts/open-files.sh`, as the `[open]` buttons do: one opener, with the same safety rules. When a drawn `[open]` button opens the same file, the Reason has no link; when that button has no room, the link is there. The files are checked once per snapshot (`source/reason-links.ts`); a missing one has no link, and a URL or a network path is never one.
 - **NEEDS YOU folds under the card.** The section starts folded: its header holds one line, `NEEDS YOU (3) ▸ on the card above · n next`, with `[N address all]` at the right, and the card holds its items. Space, Enter, → or a click on the header opens it (`▾`); Space, ← or a click folds it. The fold is kept in `panel-ui.json` (`needs_open`). On the folded header, `a`, `s` and `x` act on the card's item, as its buttons do.
 
-- **The moves** (`model/next-move.ts`) come from the snapshot, never from the drawn rows, so a folded lane or a folded group loses nothing. In order: tier 1, each orchestrator need, then each open request of each NEEDS YOU lane (a NEEDS YOU lane with no open request is one move with `[start]`), then the panel alerts; tier 2, a failed lane (the `e` rule); tier 3, a landable lane; tier 4, a merged or done lane. Under a filter (`/`) only matching lanes count and the orchestrator needs are left out, as in the list.
+- **The moves** (`model/next-move.ts`) come from the snapshot, never from the drawn rows, so a folded lane or a folded group loses nothing. In order: tier 1, each orchestrator need, then each open request of each NEEDS YOU lane (a NEEDS YOU lane with no open request is one move with `[start]`), then the panel alerts; when there are epics, the NEEDS YOU lanes go in the order of the epics (see "The epics screen"); tier 2, a failed lane (the `e` rule); tier 3, a landable lane; tier 4, a merged or done lane. Under a filter (`/`) only matching lanes count and the orchestrator needs are left out, as in the list.
 - **The current move**: the cursor on a NEEDS YOU title row gives that request; on any row of a NEEDS YOU lane, its first request; on any row of a lane that is a tier 2-4 move, that move; else the move the card was last stepped to (`[‹][›]`, Shift+← →, `n`, `[show]`) while it is still a move; else the first move.
 - **Only what you can act on has a card** (`model/lane-next.ts`). A lane where the engine, CI, an agent or the orchestrator acts next has no card and no place in the counter: ignored failed checks, a fix that an agent works on, a merge that the engine does next. It stays in the list with its state. A problem (a failed step, failed checks, a conflict, an event nobody handled) becomes a card once no agent works and the last sign of work is older than the stuck limit (`view.json` `stuck_after`, 2 hours by default). The last sign of work is the newest of the lane's state, its runs, its history and the end of a failed check. A merge that waits for your approval, and a question, have their card at once.
 - **The buttons act on the card's move**, never on the cursor row: a plan approval shows its options (bold), `[open HTML]` (when the plan is a listed report file), `[answer]`, `[start]`, `[dismiss]`; another recorded question `[answer]` `[start]` `[focus]` `[dismiss]`; a live ask `[focus]` `[answer]` `[start]` `[dismiss]`; a ui-design decision `[open]` `[dismiss]`; an orchestrator need `[send]` (with a prompt) or `[start]`, then `[dismiss]`; a panel alert only `[dismiss]`; a NEEDS YOU lane with no open request `[start]` `[focus]` `[show]` `[dismiss]`; a failed lane `[fix]`, `[focus]`, its PR buttons (an open PR with a failed check), `[show]`, `[dismiss]`; a landable lane `[fix]`, `[approve merge]` or `[mark ready]`, its PR buttons, `[show]`, `[dismiss]`; a merged lane `[move to DONE]`, its PR buttons, `[show]`, `[dismiss]`; a done lane `[x move to CLOSED]`, its PR buttons, `[show]`, `[dismiss]`. A lane that the engine finishes itself (`view.json` `finish.by` is `engine`: close-on-merge, auto-done, auto-close or its after-merge work) is not a move: the card shows only what waits on you. The PR buttons: one PR gives `[open PR #943]`; more PRs give `[open PR #943] [#944] [#945]`, one button per PR, each opening its own PR. The first is the PR the `o` key opens (the first open PR, else the first PR). Past 3 PRs, `[+N more]` opens the lane view. Each `#943` has the colour of its PR's state (draft, open, approved, changes requested, merged, closed); the brackets and `open PR` keep the button colour. On a narrow card, after `[show]` drops, the PR buttons after the first go into `[+N more]` from the right. A button shows its key letter (`[a answer]`) only while that key, pressed on the cursor row, does the same act on the card's move. Each button shows `…` while its command runs, then `✓` or `✗`. A move that is gone says `that item is gone` and sends nothing.
@@ -199,7 +200,7 @@ The control screen shows one move under the overview strip, behind an accent bar
 - **`[dismiss]`** (key `i`, on the card's item wherever the cursor is) needs two presses: the first shows a red `[confirm?]`; the second dismisses (`session.sh del`, `lane.sh withdraw`, `ui-asks.sh dismiss`, or for a panel alert `panel-ui.json`). On a live ask it hides that one ask (its lane, node, agent and generation; `ui-asks.sh dismiss-live`), also after a restart of the panel: nothing is sent to the agent, the question is not answered and the node does not change. The next ask of the same agent shows again. On the card of a lane with no question (failed, landable, merged, done, stuck, blocked) it hides the card and its place in the counter while the card is about the same thing (`ui-asks.sh dismiss-card`), also after a restart: the failed step and its run, or the pull request, its head and its failed checks. Time that passes is no change. The lane stays in its section, and the engine, the merge and the orchestrator go on as before. Esc, another key or click, or 5 s disarm it.
 - **Heights**: 22 rows or more, the full card (3 rows and the Reason, one more with the `also:` line). The Reason wraps to the card's width, to at most 2 lines at 22 rows and one more for each 6 rows, up to 6; a longer one is cut with `…`, never its link, a button, the counter or the `also:` line; 10 to 21 rows, one line (`▶ needs you:` or `▶ next:`, the lane, the Reason cut, one button and `[›]`; for a plan approval the button is `[answer]`, whose popup shows every option, and `[dismiss]` only for a panel alert, its one button); under 10 rows, none. Nothing waiting: one line, `✓ nothing needs you · N lanes go on: <names>` (or `· nothing runs`; under a filter `✓ nothing needs you in filter "<text>"`).
 - **Narrow**: a button drops whole and is never shortened. Option buttons never drop; buttons without a key letter (`[dismiss]` too, but never an armed `[confirm?]`) drop first, then the PR buttons after the first go into `[+N more]`, then the buttons that are not bold, from the right, then the bold one: the button that resolves the card, and an armed `[confirm?]`, stay longest. The `[open]`, `[open files]` or `[open folder]` button of a question's files stands right after the bold button or the options (after `[open HTML]`), so it stays longest: `[answer] [open] [start] [focus] [dismiss]` loses `[dismiss]`, `[focus]`, `[start]`, `[open]`, then `[answer]`. An armed `[confirm?]` stays; when the options leave no room for it, it moves to the first place.
-- `m` hides and shows the strip and the card together. The standup screen has no card.
+- `m` hides and shows the strip and the card together. The epics screen has both; the standup screen has no card.
 
 The GUI front end (`gui/mods/`) does not exist yet: the next move card, the keys `b` `e` `d` and the jump file are CLI-only until it is added.
 
@@ -249,7 +250,7 @@ The overview strip (`m`) and the stats popup (`M`) stay where they were: they co
 
 ## Top tabs: control and standup
 
-The first line of the panel is always the top tabs: `▌control│standup`. The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
+The first line of the panel is always the top tabs: `▌control│standup`, and `▌control│epics│standup` when there are epics (under 24 columns the active name and the first letter of the others: `c│▌epics│s`). The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
 
 The standup screen shows `view-standup.json`: every change since the start, in plain words, for a standup. "The start" is the oldest started change, at most 14 days back (`su_summary`). The layout is "Day by day" (`docs/ui-options/graph-standup-summary-r3.html`, Option A):
 
@@ -267,6 +268,35 @@ The standup screen shows `view-standup.json`: every change since the start, in p
 - An engine without the file: the screen says `the standup summary needs a newer engine`; the tabs still work.
 
 The GUI front end does not have the top tabs yet: they are CLI-only until it is added.
+
+## The epics screen
+
+An epic is one result that two or more lanes make ("Epics" in the plugin's README). The tab `epics` is there when there is at least one open, parked or closed epic, or an initiative. With none, the panel is as before: two tabs and the same order on the card. The strip and the next move card stay above the screen. The data is `src/model/epics.ts`, the lines `src/model/epics-cells.ts`, the keys `src/state/epics.ts`, the view `src/ui/EpicsView.tsx`.
+
+- **The order** is the order of the user, never an order by state: each initiative with its open epics, the epics with no initiative, the parked epics, `No epic`, then `Done` (folded at the start).
+- **An epic row** has the state of its work, a bar with the closed and the total count, and the next step. Its open lanes are under it. From 90 columns these are columns; a narrower pane puts the bar and the next step on a second line.
+- **The state** of the work and the counts come from `epic.sh show --json`. The panel computes none of them.
+- **Keys**:
+
+| Key | On an epic, `No epic`, `Done` | On a task (a lane) |
+| --- | --- | --- |
+| ↑ ↓ j k, PgUp PgDn, g G, the wheel | select, page, first and last, scroll | the same |
+| Enter, a second click | fold or open; on a closed epic the footer shows its "done when" | open it on the control screen, at its graph |
+| Space, ← →, a click on `▾` `▸` | fold, open | `←` folds its epic and selects it |
+| - + | fold, open every group (not one that the filter holds open) | the same |
+| a f o | act on the item of the card | act on this lane |
+| s O | act on the item of the card | act on the card's item of this lane; with none, the footer says so. On an ingest lane `s` starts its next item, as on control |
+| x | the footer says how to ask in the chat | moves a DONE lane to CLOSED, after a yes |
+| n, b e d | the next item that needs you, the next blocked, failed or done lane; in a folded epic, that epic | the same |
+| /, Esc | filter by the name of a task, an epic or an initiative (a folded epic with a match shows it; the card has the items of the tasks that show); Esc clears the filter, then goes to control | the same |
+
+- A key that acts only on the control screen does nothing here, and the footer says so.
+- **The next move card**: `[‹]` `[›]` and Shift+← → step its item and select the lane of it, or its folded epic. When you select a lane that has an item, the card shows that item. `[show]` opens the lane on the control screen.
+- **The order on the card** is the same on control and epics: an orchestrator need, a lane with the priority `emergency`, then the lanes epic by epic, then the lanes with no epic, then the panel alerts. The card names the epic after the lane. The open NEEDS YOU list on control keeps its own order.
+- **Kept after a restart**: the screen (key `screen`) and the folds (key `epics_folds`, at most 100). When the last epic goes away, the control screen shows. The epics screen stays the saved screen: it opens again after a restart, or with the next epic when no key and no mouse event came before it.
+- To make, change, park or close an epic, say it in the orchestrator chat.
+
+The GUI front end does not have the epics screen yet: it is CLI-only until it is added.
 
 ## Standup tab
 

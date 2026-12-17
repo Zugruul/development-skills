@@ -13,6 +13,7 @@ import {waitingText} from './flow.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
 import {needsUser} from './reason.js';
+import {epicRanks} from './epics.js';
 import type {Lane, OrchestratorNeed, ViewSnapshot} from './types.js';
 
 /** The kinds of the next-by-kind keys: n waiting, b blocked, e failed, d done. */
@@ -115,6 +116,8 @@ export interface Move {
   readonly request?: OpenRequest;
   /** Line 1: the lane, or "● <title>" for an orchestrator need; the kind's words; since when (ISO, or null). */
   readonly name: string;
+  /** The epic of the lane; missing when it has none. */
+  readonly epic?: string;
   readonly label: string;
   readonly since: string | null;
   /** The question or the reason as recorded; the card shows it in plain words (model/reason.ts). */
@@ -165,7 +168,7 @@ let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = nu
 
 /**
  * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
- * open request of each NEEDS YOU lane, lanes in list order, then the panel alerts; tier 2 failed lanes; tier 3 landable; tier 4
+ * open request of each NEEDS YOU lane (byEpic: in list order while there are no epics), then the panel alerts; tier 2 failed lanes; tier 3 landable; tier 4
  * merged and done, but those the engine finishes by itself (view.json finish). Only what the user can act on: a lane
  * where the engine, CI, an agent or the orchestrator acts next stays in the list only, until a problem stays unhandled
  * for longer than the stuck limit (model/lane-next.ts laneAsks, unhandled). A lane card the user dismissed is left out
@@ -178,8 +181,8 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   const out: Move[] = [];
   const card = (...args: Parameters<typeof laneMove>): void => { if (!cardDismissed(args[0])) out.push(laneMove(...args)); };
   if (!filter) for (const n of snap.needs) if (!n.alert) out.push(needMove(n));
-  for (const l of lanes) {
-    if (l.section !== 'needs') continue;
+  const ranks = epicRanks(snap.epics);
+  for (const l of byEpic(lanes.filter((x) => x.section === 'needs'), ranks)) {
     const reqs = openRequests(l);
     if (reqs.length) for (const r of reqs) out.push(requestMove(l, r));
     else if (needsUser(l) || unhandled(l, snap.now)) card(l, 'needs-lane', 1);
@@ -189,8 +192,16 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   for (const l of lanes) if (isFailed(l) && laneAsks(l, snap.now)) card(l, 'failed', 2);
   for (const l of lanes) if (l.section === 'landable' && !isFailed(l) && laneAsks(l, snap.now)) card(l, 'landable', 3);
   for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) card(l, l.section, 4);
-  memo = {snap, filter, out};
-  return out;
+  const named = ranks ? out.map((m) => { const epic = m.lane ? ranks.get(laneKey(m.lane))?.name : undefined; return epic ? {...m, epic} : m; }) : out;
+  memo = {snap, filter, out: named};
+  return named;
+}
+
+/** The NEEDS YOU lanes in the order of the card: the emergencies, then epic by epic in the order of the user, then the lanes with no epic; each in list order. */
+function byEpic(lanes: readonly Lane[], ranks: ReturnType<typeof epicRanks>): readonly Lane[] {
+  if (!ranks) return lanes;
+  const at = (l: Lane): number => (l.priority === 'emergency' ? -1 : ranks.get(laneKey(l))?.at ?? Number.MAX_SAFE_INTEGER);
+  return [...lanes].sort((a, b) => at(a) - at(b));
 }
 
 /** The key of the lane a move belongs to, or null (an orchestrator need). */
@@ -248,6 +259,15 @@ export function currentMove(ms: readonly Move[], row: Row | undefined, cardMove:
   return 0;
 }
 
+/** The current move on a screen whose cursor is on a lane or on none (the epics screen): the card's own move when it is of that lane, else the lane's first move; with no lane, or a lane with no move, the card's own move, else the first one. -1 when there is none. */
+export function currentMoveAt(ms: readonly Move[], key: string | null, cardMove: string | null): number {
+  if (!ms.length) return -1;
+  const own = cardMove === null ? -1 : ms.findIndex((m) => moveKey(m.ref) === cardMove);
+  const first = key === null ? -1 : ms.findIndex((m) => moveLaneKey(m) === key);
+  if (first >= 0) return own >= 0 && moveLaneKey(ms[own] as Move) === key ? own : first;
+  return Math.max(0, own);
+}
+
 /**
  * flipped with the lane unfolded by the fold rule: a lane is folded when flipped.has(key) differs from
  * its section's default. A folded lane's key is deleted (NEEDS YOU) or added (a section folded by
@@ -273,6 +293,19 @@ function closesWithX(m: Move): boolean {
   return m.kind === 'done' && l !== null && (l.section === 'done' || closableMonitor(l) || closableIngest(l));
 }
 
+/** The keys of the card's buttons. */
+export type CardKey = 'a' | 's' | 'f' | 'o' | 'x' | 'O';
+
+/**
+ * Whether a key on the epics screen does the act of the card's button (state/epics.ts): on a selected task
+ * (`row`: its lane row) as on control, and s and O on the item that the card shows for it (not s on an ingest lane: there it starts the next item); on another row
+ * a f o O s act on the card, x does not.
+ */
+export function keyActsOnEpics(key: CardKey, row: Row | undefined, m: Move, prUrl?: string): boolean {
+  if (row) return rowLaneKey(row) === moveLaneKey(m) && (key === 's' ? m.lane?.section !== 'ingestion' : key === 'O' || keyActsOnMove(key, row, m, prUrl));
+  return key === 'a' ? m.ref.kind === 'request' : key === 'o' ? prUrl === movePrUrl(m.lane) : key !== 'x';
+}
+
 /**
  * Whether a key pressed on the cursor row does the same act as the card's button on the card's move
  * (the handlers of update.ts): a answers the move's request on its title row, or on any row of its lane
@@ -280,7 +313,7 @@ function closesWithX(m: Move): boolean {
  * lane when o opens the same PR as that PR button (prUrl; without it, the bold one); x on a row of a done
  * lane's own, never a title or a note row (there x dismisses or deletes). Only then does the button show its key letter.
  */
-export function keyActsOnMove(key: 'a' | 's' | 'f' | 'o' | 'x' | 'O', row: Row | undefined, m: Move, prUrl?: string): boolean {
+export function keyActsOnMove(key: CardKey, row: Row | undefined, m: Move, prUrl?: string): boolean {
   if (!row) return false;
   const lk = moveLaneKey(m);
   const ofLane = lk !== null && rowLaneKey(row) === lk;
@@ -359,6 +392,8 @@ type Marks = ReadonlyMap<string, unknown>;
 type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
 export interface ButtonInputs {
   readonly row: Row | undefined;
+  /** The epics screen: whether a key there does the act of the card's button; missing: keyActsOnMove with the row. */
+  readonly keyActs?: (key: CardKey, m: Move, prUrl?: string) => boolean;
   readonly pending: Marks;
   readonly outcomes: Outcomes;
   readonly real: ReadonlyMap<string, string>;
@@ -382,8 +417,8 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const title = moveTitleRow(m);
   const hides = title?.dismiss ?? cardDismiss(m);
   const mark = (label: string, keys: readonly string[]): string => markedLabel(label, keys, inp.pending, inp.outcomes);
-  const keyed = (letter: 'a' | 's' | 'f' | 'o' | 'x' | 'O', word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
-    const on = keyActsOnMove(letter, inp.row, m, prUrl);
+  const keyed = (letter: CardKey, word: string, act: CardAct, keys: readonly string[], bold = false, prUrl?: string): CardButton => {
+    const on = inp.keyActs ? inp.keyActs(letter, m, prUrl) : keyActsOnMove(letter, inp.row, m, prUrl);
     return {text: mark(on ? `${letter} ${word}` : word, keys), act, bold};
   };
   const plain = (word: string, act: CardAct, keys: readonly string[] = [], bold = false): CardButton => ({text: mark(word, keys), act, bold});

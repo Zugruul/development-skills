@@ -155,7 +155,7 @@ Rules:
 - The entry with the id `""` holds the lanes with no epic, and lists only its open lanes. A monitor or ingest lane with no epic is not counted.
 - The order of `epics` and `initiatives` in `epicsShow` and `epics.json` is the order of the user. Do not sort them by state of the work: the list must not jump.
 - `warning` in `epicsShow` is one sentence when the list is lost or broken: show it once. `missing` names the repositories whose engine did not write the file yet.
-- `epic` in a lane entry of `view.json`, `view-panel.json` and `view.d/` is the same id; `created` is when the lane was made. Both are absent in an older view.
+- `epic` in a lane entry of `view.json`, `view-panel.json` and `view.d/` is the same id; `created` is when the lane was made. `priority` is the lane's priority (`emergency`, `high`, `normal` or `low`), empty when the user set none: a front end puts an `emergency` lane first. All three are absent in an older view.
 
 ## view.d and view.seq
 
@@ -197,6 +197,7 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 | --- | --- |
 | `queue`, a text `queue N/M` | `queue`, `{place, of}` or null |
 | `closed`, empty while open | `closed`, null while open |
+| `epic`, `created`, `priority`, empty when not set | absent when empty |
 | `history`, a count | `history_total` |
 | `costs`, the `costs.sh` cache with `snake_case` names | `LaneCosts`, with `camelCase` names |
 | a node's `gate`, the raw heartbeat | `GateView` |

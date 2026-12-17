@@ -3,14 +3,14 @@
 
 import {Box, Text} from 'ink';
 import {memo, useMemo} from 'react';
-import type {StandupSummary} from '../model/types.js';
+import type {Screen, StandupSummary} from '../model/types.js';
 import {standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
 import {NO_FOLDS, NO_SHARE} from '../model/standup-summary.js';
 import {LinesView, SegText} from './LinesView.js';
 
-/** control │ standup, the active one bold with ▌, then since when and the switch key. */
-export const TopTabs = memo(function TopTabs({screen, summary, width}: {readonly screen: 'control' | 'standup'; readonly summary: StandupSummary | undefined; readonly width: number}) {
-  const line = useMemo(() => topTabLine(screen, summary, width), [screen, summary, width]);
+/** control │ standup, or control │ epics │ standup, the active one bold with ▌, then since when and the switch key. */
+export const TopTabs = memo(function TopTabs({screen, summary, width, epics}: {readonly screen: Screen; readonly summary: StandupSummary | undefined; readonly width: number; readonly epics: boolean}) {
+  const line = useMemo(() => topTabLine(screen, summary, width, epics), [screen, summary, width, epics]);
   return <Text wrap="truncate-end">{line.map((s, i) => <SegText key={i} s={s} />)}</Text>;
 });
 

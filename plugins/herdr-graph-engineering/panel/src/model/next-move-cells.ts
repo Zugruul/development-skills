@@ -10,6 +10,7 @@ import {ageText, CARD_CONFIRM, moreButton, moveColour, moveFiles, type CardButto
 import {reasonOf, type ReasonLink} from './reason.js';
 import type {Intent} from '../state/intent.js';
 import type {ColorName} from './lines.js';
+import type {Screen} from './types.js';
 import {PR_COLOR, SECTION_COLOR, STATUS_COLOR} from './tones.js';
 
 /** A pane this tall or taller shows the full card; from CARD_MIN_ROWS the one-line card; under it none (as the strip). */
@@ -40,8 +41,8 @@ export type CardLine = readonly CardSeg[];
  * waits or the pane is short; else 3 and the Reason's lines (reasonRows), and one more with the also: line (two or more
  * items need you).
  */
-export function cardRows(state: {readonly strip: boolean; readonly screen: 'control' | 'standup'}, paneRows: number, hasMoves: boolean, also = false, reason = 1): number {
-  if (!state.strip || state.screen !== 'control' || paneRows < CARD_MIN_ROWS) return 0;
+export function cardRows(state: {readonly strip: boolean; readonly screen: Screen}, paneRows: number, hasMoves: boolean, also = false, reason = 1): number {
+  if (!state.strip || state.screen === 'standup' || paneRows < CARD_MIN_ROWS) return 0;
   if (!hasMoves) return 1;
   return paneRows >= CARD_FULL_ROWS ? 3 + reason + (also ? 1 : 0) : 1;
 }
@@ -214,7 +215,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
     return {text, tone, bold: b.bold || b.option !== undefined, ...(tone === 'move' ? {color} : {}), intent: buttonIntent(m, b), ...extra};
   };
   const age = ageText(m.since, view.now);
-  const head = `${m.name} · ${m.label}${age ? ` · ${age}` : ''}`;
+  const tail = `${m.label}${age ? ` · ${age}` : ''}`;
   if (rows === 1) {
     const one = m.kind === 'approval' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons[0] : view.buttons.find((b) => b.act !== 'dismiss');
     const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), mv('[›]', {intent: step(1)})];
@@ -228,7 +229,11 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const rightLen = counter.length + 6;
   const bar = mv('▌ ');
   const nextWord = m.tier === 1 ? 'NEEDS YOU  ' : 'NEXT  ';
-  const headText = fit(head, Math.max(0, width - 2 - nextWord.length - rightLen - 1));
+  const headRoom = Math.max(0, width - 2 - nextWord.length - rightLen - 1);
+  // the epic after the task: cut before the kind and the age, and left out when only a few letters fit
+  const epicRoom = headRoom - m.name.length - tail.length - 6;
+  const epic = m.epic && epicRoom >= Math.min(6, m.epic.length) ? ` · ${fit(m.epic, epicRoom)}` : '';
+  const headText = fit(`${m.name}${epic} · ${tail}`, headRoom);
   const pad = Math.max(1, width - 2 - nextWord.length - headText.length - rightLen);
   const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
     {text: counter, tone: 'grey'}, mv('[‹]', {intent: step(-1)}), mv('[›]', {intent: step(1)})];

@@ -178,6 +178,9 @@ test('the panel drops its own marker once view.json agrees', () => {
   const snap = (shared: number | null) => ({...FIXTURE, lanes: [withStandup({shared})]});
   assert.equal(reconcileStandupShared(map, snap(null)).size, 1, 'kept while the view still differs');
   assert.equal(reconcileStandupShared(map, snap(2)).size, 0, 'dropped when the view agrees');
+  // a closed lane with the same name does not hold it
+  const old: Lane = {...withStandup({shared: null}), section: 'closed'};
+  for (const lanes of [[withStandup({shared: 2}), old], [old, withStandup({shared: 2})]]) assert.equal(reconcileStandupShared(map, {lanes}).size, 0);
 });
 
 // exclude: the user leaves an entry out of the standup (the [-] toggle); it stays, dimmed, and [+] puts it back

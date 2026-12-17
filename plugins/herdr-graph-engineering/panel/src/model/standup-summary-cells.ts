@@ -1,5 +1,5 @@
 // The top tabs and the standup screen as terminal lines (the layout the user picked: "Day by day").
-// Line 1 of the panel: control │ standup, the active one bold with ▌. The standup screen, day first:
+// Line 1 of the panel: control │ standup (with epics: control │ epics │ standup), the active one bold with ▌. The standup screen, day first:
 // one bold block heading for Still going, then one per day, newest first (a day heading has [copy] at
 // the right: that day only); under each, one cyan heading per repository (standupBlocks; no project
 // heading), and indented under it its items, by project: a Still going item in
@@ -11,15 +11,19 @@
 
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, NO_SHARE, shareDayId, shareIdOf, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
-import type {StandupSummary} from './types.js';
+import type {Screen, StandupSummary} from './types.js';
 
 /** The switch key of the top tabs. */
 export const SCREEN_KEY = '`';
 
-/** The panel's first line: the two top tabs, the active one bold with ▌; then, faint, since when and the key. */
-export function topTabLine(screen: 'control' | 'standup', summary: StandupSummary | undefined, width: number): Line {
-  const tab = (name: 'control' | 'standup'): Seg => (screen === name ? {text: `▌${name}`, bold: true, screen: name} : {text: name, color: 'grey', screen: name});
-  const out: Seg[] = [tab('control'), seg('│', 'dim'), tab('standup')];
+/** From this width the three names fit, the active one with its ▌. */
+const THREE_TABS = 22;
+
+/** The panel's first line: the top tabs (epics: with the epics between control and standup), the active one bold with ▌; then, faint, since when and the key. Three tabs in a line that is too narrow: the name of the active one, the first letter of the others. */
+export function topTabLine(screen: Screen, summary: StandupSummary | undefined, width: number, epics = false): Line {
+  const short = epics && width < THREE_TABS;
+  const tab = (name: Screen): Seg => (screen === name ? {text: `▌${name}`, bold: true, screen: name} : {text: short ? name.slice(0, 1) : name, color: 'grey', screen: name});
+  const out: Seg[] = [tab('control'), seg('│', 'dim'), ...(epics ? [tab('epics'), seg('│', 'dim')] : []), tab('standup')];
   const used = out.reduce((n, s) => n + s.text.length, 0);
   const since = screen === 'standup' && summary ? `  since ${weekdayText(summary.since)} · ` : '  ';
   const rest = `${since}${SCREEN_KEY} switches`;
