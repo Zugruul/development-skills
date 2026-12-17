@@ -21,7 +21,7 @@ import {App} from '../src/ui/App.js';
 import {OK} from './ok.js';
 
 // this file tests the card with the NEEDS YOU list open (Space on its header); test/card-needs.test.tsx the folded default
-const INITIAL: PanelState = {...INITIAL_FOLDED, needsOpen: true};
+const INITIAL: PanelState = {...INITIAL_FOLDED, needsOpen: true, cardOpen: true};
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const mk = (name: string, section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
   ...base, lane: name, section, branch: `feat/${name}`, questions: [], asks: [], question: '', question_live: false, attention: [], recent: [],
@@ -453,7 +453,7 @@ test('clicks: a card button acts; a click under the card still hits its list row
 });
 
 test('mounted: the card shows under the strip and [›] steps', async () => {
-  const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} />);
+  const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: COLS, rows: ROWS}} mouse={false} initial={{cardOpen: true}} />);
   const frame = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');
   const lines = frame.split('\n');
   assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'line 3: under the top tabs and the strip');

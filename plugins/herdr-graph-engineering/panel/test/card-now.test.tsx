@@ -2,7 +2,7 @@
 // the gate runs read as "stuck". One `now:` line names each running node and who works on it.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {nowText} from '../src/model/derive.js';
+import {laneKey, nowText} from '../src/model/derive.js';
 import {buildRows} from '../src/model/rows.js';
 import {parseView} from '../src/source/parse-view.js';
 
@@ -18,7 +18,7 @@ const ENTRY = {
 const lanesOf = (...entries: object[]) => parseView(JSON.stringify(entries)).lanes;
 const textsOf = (entries: object[]): string => {
   const lanes = lanesOf(...entries);
-  const rows = buildRows({lanes, needs: [], writtenAt: '2026-12-01T00:00:00Z', now: '2026-12-01T00:00:00Z'}, {flipped: new Set(), allClosed: false, filter: '', width: 100});
+  const rows = buildRows({lanes, needs: [], writtenAt: '2026-12-01T00:00:00Z', now: '2026-12-01T00:00:00Z'}, {flipped: new Set(lanes.map(laneKey)), allClosed: false, filter: '', width: 100});
   return rows.map((r) => ('text' in r ? r.text : '')).join('\n');
 };
 

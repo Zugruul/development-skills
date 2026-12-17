@@ -15,7 +15,7 @@ const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 5));
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
 
 function mount(snap: ViewSnapshot = FIXTURE, columns = 70, rows = 30) {
-  return render(<App initial={{needsOpen: true}} source={new MockSource(snap)} effects={quiet} size={{columns, rows}} mouse={false} />);
+  return render(<App initial={{needsOpen: true, cardOpen: true}} source={new MockSource(snap)} effects={quiet} size={{columns, rows}} mouse={false} />);
 }
 
 test('the first frame starts with NEEDS YOU and the orchestrator need', () => {
@@ -32,7 +32,7 @@ test('the first frame starts with NEEDS YOU and the orchestrator need', () => {
 test('mounted: n a "retry" Enter sends the answer effect and shows its result', async () => {
   const seen: string[] = [];
   const effects: Effects = {run: async (e) => ({ok: true, message: e.type === 'sendAnswer' ? `sent "${e.text}"` : 'other'})};
-  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={effects} size={{columns: 70, rows: 30}} mouse={false}
+  const app = render(<App initial={{needsOpen: true, cardOpen: true}} source={new MockSource(FIXTURE)} effects={effects} size={{columns: 70, rows: 30}} mouse={false}
     onEffect={(e) => seen.push(e.type)} />);
   for (const k of ['n', 'a', 'r', 'e', 't', 'r', 'y', '\r']) { app.stdin.write(k); await tick(); }
   await tick();
@@ -44,7 +44,7 @@ test('mounted: n a "retry" Enter sends the answer effect and shows its result', 
 test('mounted: x on a closed lane, then Enter, confirms and clears it', async () => {
   const seen: string[] = [];
   const app = render(<App source={new MockSource(FIXTURE)} effects={quiet} size={{columns: 70, rows: 30}} mouse={false}
-    initial={{needsOpen: true, cursorId: 'L/work/example-app#old-a'}} onEffect={(e) => seen.push(e.type === 'closeLane' ? `close ${e.lane.lane}` : e.type)} />);
+    initial={{needsOpen: true, cardOpen: true, cursorId: 'L/work/example-app#old-a'}} onEffect={(e) => seen.push(e.type === 'closeLane' ? `close ${e.lane.lane}` : e.type)} />);
   app.stdin.write('x');
   await tick();
   assert.match(strip(app.lastFrame()), /Clear old-a\?/, 'the confirm popup is open');
@@ -56,7 +56,7 @@ test('mounted: x on a closed lane, then Enter, confirms and clears it', async ()
 });
 
 test('mounted: a burst "nnn" in one write moves three times', async () => {
-  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={quiet} size={{columns: 130, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true, cardOpen: true}} source={new MockSource(FIXTURE)} effects={quiet} size={{columns: 130, rows: 30}} mouse={false} />);
   app.stdin.write('nnn');
   await tick();
   // n wraps over the two lanes that need you: 1st, 2nd, then the 1st again

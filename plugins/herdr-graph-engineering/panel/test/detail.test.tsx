@@ -21,7 +21,7 @@ const TABS = /1 graph●?\s+(2 report(·\d+)?|rep)\s+(3 act(·\d+)?|act)\s+(4 in
 
 /** The frame of a side panel (40 x 30) after n, Enter: the detail of checkout-retry. */
 async function detailFrame(columns = 40, rows = 30): Promise<string[]> {
-  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={quiet} size={{columns, rows}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true, cardOpen: true}} source={new MockSource(FIXTURE)} effects={quiet} size={{columns, rows}} mouse={false} />);
   app.stdin.write('n');
   await tick();
   app.stdin.write('\r');

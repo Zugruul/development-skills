@@ -7,6 +7,7 @@ import {waitingText} from '../src/model/flow.js';
 import {mapLines} from '../src/model/flow-cells.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {lineText} from '../src/model/lines.js';
+import {laneKey} from '../src/model/derive.js';
 import {buildRows} from '../src/model/rows.js';
 import type {Lane} from '../src/model/types.js';
 
@@ -15,7 +16,7 @@ const BASE = FIXTURE.lanes.find((l) => l.lane === 'i18n-dates') as Lane;
 const CI: Lane = {...BASE, next_step: {station: 'ci', kind: 'post', waits_for: '12 running'}};
 
 const rowTexts = (lane: Lane, width = 100): string[] =>
-  buildRows({lanes: [lane], needs: [], writtenAt: NOW, now: NOW}, {flipped: new Set(), allClosed: false, filter: '', width})
+  buildRows({lanes: [lane], needs: [], writtenAt: NOW, now: NOW}, {flipped: new Set([laneKey(lane)]), allClosed: false, filter: '', width})
     .map((r) => ('text' in r ? r.text : ''));
 
 test('waitingText: the engine next step of a LANDABLE lane, its post-PR step by its map name', () => {

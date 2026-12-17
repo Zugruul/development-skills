@@ -58,7 +58,7 @@ export function asDetail(state: PanelState, lane: Lane): {readonly state: PanelS
 export function detailTakes(state: PanelState, intent: Intent, wide: boolean): boolean {
   switch (intent.type) {
     case 'fold': return intent.open !== null && (state.tab === 'observe' || (state.tab === 'graph' && state.graphView === 'map' && wide));
-    case 'screen': case 'nextKind': case 'foldGroup': case 'filterStart': case 'card': case 'cardStep': case 'cardDismiss': case 'disarm':
+    case 'screen': case 'nextKind': case 'foldGroup': case 'filterStart': case 'card': case 'cardStep': case 'cardFold': case 'cardDismiss': case 'disarm':
     case 'help': case 'alerts': case 'stats': case 'look': case 'strip': case 'refresh': case 'addressAll': case 'closedButton':
     case 'epicsItem': case 'epicsFold': case 'epicsPr':
     case 'standupItem': case 'standupFold': case 'standupFoldAll': case 'standupShareItem': case 'standupCopyDay': case 'standupNote': case 'standupArchive': return false;
