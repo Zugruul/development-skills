@@ -16,6 +16,7 @@ import {DISMISS_REASON, mockEffects, realEffects} from '../src/source/effects.js
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 import {budget} from './budget.js';
+import {livePane} from './live-pane.js';
 
 const root = mkdtempSync(join(tmpdir(), 'panel-effects-'));
 after(() => rmSync(root, {recursive: true, force: true}));
@@ -40,7 +41,7 @@ stub(join(bin, 'herdr'), 'herdr', [
 ].join('\n'));
 // hx.sh: the plugin's real one (the panel's one way to run herdr: the epoch fence, then hx)
 const HX_SH = fileURLToPath(new URL('../../scripts/hx.sh', import.meta.url));
-writeFileSync(join(scripts, 'hx.sh'), `#!/usr/bin/env bash\nexec bash "${HX_SH}" "$@"\n`);
+const pane = livePane(scripts, HX_SH);
 stub(join(bin, 'browser'), 'browser');
 stub(join(scripts, 'lane.sh'), 'lane.sh');
 stub(join(scripts, 'session.sh'), 'session.sh');
@@ -60,7 +61,7 @@ const epoch = join(state, 'herdr-graph', 'epoch');
 mkdirSync(join(state, 'herdr-graph'), {recursive: true});
 // no Herdr selector from the shell that runs the tests: the stub herdr sees only what a test sets
 const outer = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['HERDR_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_GRAPH_SOCKET', 'HC_SOCKET', 'HC_SESSION'].includes(k)));
-const env = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, GRAPH_BROWSER: join(bin, 'browser'), XDG_STATE_HOME: state};
+const env = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, GRAPH_BROWSER: join(bin, 'browser'), XDG_STATE_HOME: state, ...pane};
 const fx = realEffects({scriptsDir: scripts, sessionDir: sessions, env, retryMs: 30});
 
 const lane = (name: string): Lane => {

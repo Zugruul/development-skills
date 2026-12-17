@@ -45,6 +45,9 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - Esc closes the answer box and keeps your text for that question while the panel runs.
 - All the keys of a text box: [`panel/README.md`](../panel/README.md), "Text boxes".
 - On the epics screen, a task with pull requests has `▸`. A click on it, Space or `→` shows them, one a line, with their state. A click on a number opens the pull request in the browser.
+- The panel opens a link or a file only when `panel-ink.sh` started it in a live pane (or popup) of a running Herdr server. Else nothing opens, and the footer says `not opened: this panel does not run in Herdr`.
+- One click or key press opens one link, or the files of one `[open]` button. The same one does not open twice in 2 s, and at most 3 open in 10 s. Above that nothing opens, and the footer says so. The scripts (`open-files.sh`, `plan-view.sh open`, `lane.sh plan`, `step.sh open`, the viewer popup) have the same limit and open only with a running Herdr server.
+- To try a panel outside Herdr, use `bash scripts/trial.sh DIR node panel/dist/panel.mjs ...`. Stub openers record each call in `DIR/opened`, and nothing opens on your screen.
 - Dismissing an entry removes an orchestrator entry (`session.sh del`) or withdraws a lane question (`lane.sh withdraw --id N --reason`). A dismissed entry never counts as a yes.
 - A prompt line types its prompt into the orchestrator's input box through `notify.sh prompt`, **without Enter**. You press Enter.
 - `/herdr-graph-engineering:display` opens or closes the panel. Without the Herdr plugin, `display` prints the same picture as text.
