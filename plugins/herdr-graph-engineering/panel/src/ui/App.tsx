@@ -8,14 +8,15 @@ import {applyAddressed} from '../model/addressed.js';
 import {applyStandupShared} from '../model/standup.js';
 import {NO_SHARE, standupShareable} from '../model/standup-summary.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
-import {itemButtons, reportFiles} from '../model/targets.js';
-import {choiceRowButtons, laneHeadStart} from '../model/targets-cells.js';
+import {buttonOff} from '../model/button-state.js';
+import {itemButtons, needsTarget, reportFiles} from '../model/targets.js';
+import {choiceRowButtons, draftView, laneHeadStart} from '../model/targets-cells.js';
 import type {PlacedButton} from '../model/approval-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {ReportReader} from '../source/report-reader.js';
 import {EVENTS_MAX, readTail} from '../source/bounded-read.js';
 import {factsStatus} from '../model/facts.js';
-import {frameRows, splitWidth} from '../model/layout.js';
+import {frameRows, popupTextWidth, splitWidth} from '../model/layout.js';
 import {isPaused} from '../model/pause.js';
 import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
@@ -23,7 +24,7 @@ import type {Lane, ViewSnapshot} from '../model/types.js';
 import type {NextKind} from '../model/next-move.js';
 import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
-import {keysToIntents, type KeyMode} from '../input/keys.js';
+import {keyToIntent, splitKeys, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import {createMouseQueue} from '../input/mouse-queue.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
@@ -34,6 +35,9 @@ import type {ReasonLink} from '../model/reason.js';
 import {nodeFiles} from '../source/node-files.js';
 import type {NodeFile} from '../model/node-file.js';
 import type {ViewSource} from '../source/view-source.js';
+import {holdSnapshots, type Held} from '../source/hold.js';
+import {createScreenState} from '../state/screen-state.js';
+import {useTextKeys} from './useTextKeys.js';
 import type {Intent} from '../state/intent.js';
 import {createContextCache, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
@@ -70,6 +74,10 @@ function sameMap<V>(prev: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>):
   return prev.size === next.size && [...next].every(([k, v]) => JSON.stringify(prev.get(k)) === JSON.stringify(v)) ? prev : next;
 }
 
+/** A text box takes the keys: the filter, the answer. */
+const inText = (s: PanelState): boolean => s.filterEditing || s.popup?.kind === 'answer';
+const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup ? 'popup' : 'list');
+
 const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
 export interface AppProps {
@@ -98,7 +106,13 @@ export interface AppProps {
 export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null, jump = null}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
-  useEffect(() => source.subscribe((s) => { noteCause('snapshot'); setSnap(s); }), [source]);
+  // new data waits while keys arrive in a text box (source/hold.ts)
+  const held = useRef<Held | null>(null);
+  useEffect(() => {
+    const h = holdSnapshots(source, (s) => { noteCause('snapshot'); setSnap(s); });
+    held.current = h;
+    return () => h.stop();
+  }, [source]);
   // the report tab's file: read when shown, then one stat of it on each poll of the source
   const reports = useMemo(() => givenReports ?? new ReportReader(), [givenReports]);
   const report = useSyncExternalStore(reports.subscribe, reports.current);
@@ -158,7 +172,10 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   const store = useMemo(() => createStore({...INITIAL, seen: laneSignatures(source.current().lanes), ...initial}, (st) => contextFor(st, shownFor(st, live.current)), effects, (effect) => { if (effect.type === 'refresh') source.refresh?.(); onEffect?.(effect); }, {update}),
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
-  const stored = useSyncExternalStore(store.subscribe, store.getState);
+  // the answer box draws its own text (ui/DraftView.tsx): this draws again only when the box needs other rows
+  const boxSpace = useRef({width: 1, max: 1});
+  const typing = useMemo(() => createScreenState(store, (p) => `${draftView(p, boxSpace.current.max, boxSpace.current.width).rows.length} ${p.draft.trim() !== ''}`), [store]);
+  const stored = useSyncExternalStore(typing.subscribe, typing.screen);
   // with no epics, the control screen in place of the epics screen
   const now = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
   // a click on another task draws its selection first, its details in the next frame
@@ -172,6 +189,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // the changes and days with standup updates not shared yet: each shows [share] on the standup screen
   const shareable = state.screen === 'standup' ? standupShareable(view.snap.standup, view.lanes) : NO_SHARE;
   const {rows, listHeight, alerts, alertsAll, layout} = ctx;
+  boxSpace.current = {width: popupTextWidth(size.columns), max: ctx.popup.draftMax ?? 1};
 
   // --timings: input to React layout only. Ink writes the frame after this
   // and at most 60 times a second; bench/pty-bench.mjs measures to terminal output.
@@ -195,16 +213,21 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     jump?.check().then((kind) => { if (kind) apply({type: 'nextKind', kind, delta: 1}); }, () => undefined);
   }), [source, jump, apply]);
 
-  const mode: KeyMode = state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup?.kind === 'look' ? 'look' : state.popup ? 'popup' : 'list';
   // A stdin that is not a terminal (a pipe, /dev/null) has no raw mode: the panel draws and reads no input.
   const {stdin, internal_eventEmitter: events, isRawModeSupported: rawMode} = useStdin();
   const isRawModeSupported = rawMode === true; // stdin.isTTY is undefined, not false, for a pipe
   // the mouse reports of one turn, applied together (input/mouse-queue.ts)
   const mouseQueue = useMemo(() => createMouseQueue(apply), [apply]);
+  const text = useTextKeys(() => inText(store.getState()), inText(state), (intent) => { held.current?.typed(); mouseQueue.flushWheel(); apply(intent); });
   useInput((input, key) => {
-    const intents = keysToIntents(input, key, mode);
-    if (intents.length) mouseQueue.flushWheel();
-    for (const intent of intents) apply(intent);
+    if (text.took.current) return;
+    const keys = splitKeys(input, key);
+    for (const [i, [one, k]] of keys.entries()) {
+      // a key of this burst opened a text box: the rest is its text
+      if (inText(store.getState())) { text.feed(keys.slice(i).map(([ch]) => ch).join('')); return; }
+      const intent = keyToIntent(one, k, keyMode(store.getState()));
+      if (intent) { mouseQueue.flushWheel(); apply(intent); }
+    }
   }, {isActive: isRawModeSupported});
 
   // The mouse: SGR reports straight from stdin, one batch per chunk.
@@ -292,7 +315,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // that moves no duration, a rewrite with the same lanes. Keys, new snapshots and resizes draw.
   const rootBox = useRef<DOMElement>(null);
   useLayoutEffect(() => {
-    const gate = rootBox.current ? gateFrames(rootBox.current) : null;
+    const gate = rootBox.current ? gateFrames(rootBox.current, stdout) : null;
     return () => gate?.remove();
   }, []);
 
@@ -310,11 +333,11 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {own && !ctx.placed ? own
         : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
-      <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
-        writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length}
+      <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
+        writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} alerts={alerts} more={alertsAll.length > alerts.length}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} />}
+        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} typing={typing} />}
     </Box>
   );
 }
@@ -351,6 +374,16 @@ function startTexts(rows: Context['rows'], width: number, pending: PanelState['p
       const s = laneHeadStart(r.lane, width, pending, outcomes);
       if (s?.text) out.set(r.id, s.text);
     }
+  }
+  return out;
+}
+
+/** The rows whose [start] does nothing now: no orchestrator owns the lane, or it has the item already. */
+function startsOffOf(rows: Context['rows'], lanes: ReadonlyMap<string, Lane>, handed: PanelState['handed']): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (const r of rows) {
+    const lane = r.kind === 'lane' ? r.lane : r.kind === 'title' && r.dismiss.kind !== 'orch' && r.open === undefined ? lanes.get(r.dismiss.key) : undefined;
+    if (lane && buttonOff({act: 'start', lane, handed: r.kind === 'lane' && handed.has(needsTarget(laneKey(lane)))})) out.add(r.id);
   }
   return out;
 }
@@ -395,7 +428,8 @@ function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, lay
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
   const drawKey = lookKey();
-  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
+  const startsOff = useMemo(() => startsOffOf(rows, lanes, state.handed), [rows, lanes, state.handed]);
+  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} startsOff={startsOff} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} real={real}

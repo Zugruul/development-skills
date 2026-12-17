@@ -12,9 +12,9 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, splitWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
 import type {Row} from '../model/rows.js';
-import {laneMatches} from '../model/row-model.js';
+import {isFoldedNeeds, laneMatches} from '../model/row-model.js';
 import {statsLines} from '../model/stats-cells.js';
-import {footerChips, popupChoiceRows, type LinesExtent} from '../model/targets-cells.js';
+import {answerRows, footerChips, popupChoiceRows, type LinesExtent} from '../model/targets-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {NO_FILES, type NodeFile} from '../model/node-file.js';
@@ -28,7 +28,7 @@ import {keepLast} from '../model/keep.js';
 import {asDetail, inPlaceLane, shownState} from './in-place.js';
 import {epicsFocus} from './epics.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
-import {currentMove, currentMoveAt, handKey, keyActsOnEpics, moveButtons, moveKey, moves as movesOf, workingLanes, type Move} from '../model/next-move.js';
+import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
 import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
 import type {ReasonLink} from '../model/reason.js';
 import {epicCursorIndex, epicsScreen, epicsTab, openFirst, type EpicFolds, type EpicsRead, type EpicTask} from '../model/epics.js';
@@ -64,6 +64,8 @@ export interface CardDrawn {
 export interface FullContext extends Context {
   readonly card: CardDrawn;
   readonly statusLine: number;
+  /** The status line's chips that do nothing now (chipsOff). */
+  readonly chipsOff: string;
   /** Every alert (the footer folds them; the "!" popup shows all). */
   readonly alertsAll: readonly string[];
   /** The footer's alert lines. */
@@ -121,6 +123,16 @@ function epicsFilter(tasks: readonly EpicTask[], filter: string): (l: Lane) => b
 let built = 0;
 /** How many contexts were built since the start (tests: a burst of input builds few). */
 export const contextBuilds = (): number => built;
+
+/** The status line's chips that do nothing now, as words: on the standup screen the filter and every kind; else each kind that no item or lane is of (state/update.ts nextKind, state/epics.ts). */
+function chipsOff(state: PanelState, rows: readonly Row[], moves: readonly Move[], tasks: readonly EpicTask[] | undefined): string {
+  const kinds: readonly NextKind[] = ['needs', 'blocked', 'failed', 'done'];
+  if (state.screen === 'standup') return ['filter', ...kinds].join(' ');
+  const lanes = tasks ? tasks.flatMap((t) => t.lane ?? []) : rows.flatMap((r) => (r.kind === 'lane' ? [r.lane] : []));
+  // on the epics screen, and while NEEDS YOU is folded, n steps the card
+  const onCard = tasks !== undefined || rows.some(isFoldedNeeds);
+  return kinds.filter((k) => !(k === 'needs' && onCard ? moves.some((m) => m.tier === 1) : lanes.some(KIND_TEST[k]))).join(' ');
+}
 
 export function contextFor(given: PanelState, inp: Inputs): FullContext {
   built += 1;
@@ -209,7 +221,8 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   if (p?.kind === 'answer') {
     const pl = inp.lanes.get(p.key);
     const lines = pl ? answerLines(pl, p.ref, tw) : [];
-    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.answer - popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length};
+    const space = answerRows(p, inner, popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length, tw);
+    popup = {total: lines.length, lines, rows: space.question, draftMax: space.draftMax};
   } else if (p?.kind === 'help') {
     const lines = helpLines(tw);
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.help};
@@ -239,8 +252,9 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};
   }
   const statusLine = inp.paneRows - 1;
+  const off = chipsOff(state, rows, moves, epics?.tasks);
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return withStandup({...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
+  return withStandup({...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
 }
 
 /** An extent whose total is counted on the first read, and kept. */

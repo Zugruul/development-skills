@@ -39,6 +39,11 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - The details of a paused lane start, on each tab, with `‖ PAUSED <how long>` and who paused it, when that is known: the orchestrator, you, or the parked epic. Below it are the whole reason (`Reason: not given` when none is stored) and what ends the pause (`Goes on:`).
 - While a lane is paused, no view says that it runs. A node that ran shows `paused (was running)`, and `agent works` when its agent still works. NEXT STEP on the epics screen and a line on the control screen show `paused: <reason>`, cut to the width.
 - A result beside a node that has not ended is the result of an earlier run. It shows as `last run: fail`.
+- A blue button works. A grey button does nothing now, and a press on it says why in the footer. This is the same on every screen.
+- An agent that asks something always has `[answer]`, also when its lane is paused.
+- The answer box edits text as other programs do: `←` `→`, Ctrl or Alt with `←` `→` for a word, Home, End, Delete, Ctrl+W, Ctrl+U, Ctrl+K, a paste with lines, a click to set the cursor. Ctrl+Backspace deletes a word. When a terminal sends the same code for Ctrl+Backspace and Ctrl+H, the panel takes it as Ctrl+Backspace.
+- Esc closes the answer box and keeps your text for that question while the panel runs.
+- All the keys of a text box: [`panel/README.md`](../panel/README.md), "Text boxes".
 - On the epics screen, a task with pull requests has `▸`. A click on it, Space or `→` shows them, one a line, with their state. A click on a number opens the pull request in the browser.
 - The panel opens a link or a file only when `panel-ink.sh` started it in a live pane (or popup) of a running Herdr server. Else nothing opens, and the footer says `not opened: this panel does not run in Herdr`.
 - One click or key press opens one link, or the files of one `[open]` button. The same one does not open twice in 2 s, and at most 3 open in 10 s. Above that nothing opens, and the footer says so. The scripts (`open-files.sh`, `plan-view.sh open`, `lane.sh plan`, `step.sh open`, the viewer popup) have the same limit and open only with a running Herdr server.

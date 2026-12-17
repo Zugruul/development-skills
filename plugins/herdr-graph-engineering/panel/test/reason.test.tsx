@@ -237,7 +237,7 @@ test('narrow: one drop order for [dismiss], an armed [confirm?] and the [open] b
     // [kind, snapshot, the order in which its buttons leave]
     ['question', snapOf([mk('a', 'needs', {questions: [q({files})]})]), ['[dismiss]', '[focus]', '[start]', '[open]', '[answer]']],
     ['approval', snapOf([mk('a', 'needs', {questions: [q({files, purpose: 'plan-approval', approval_ok: true, options: ['Yes', 'No']})]})]), ['[dismiss]', '[start]', '[answer]', '[open]']],
-    ['live', snapOf([mk('a', 'needs', {asks: [{node: 'impl', agent: 'x', text: 'Which?', gen: 'g', files}]})]), ['[dismiss]', '[start]', '[answer]', '[open]', '[focus]']],
+    ['live', snapOf([mk('a', 'needs', {asks: [{node: 'impl', agent: 'x', text: 'Which?', gen: 'g', files}]})]), ['[dismiss]', '[start]', '[focus]', '[open]', '[answer]']],
     ['need', snapOf([], [need({files})]), ['[dismiss]', '[open]', '[start]']],
     ['need-prompt', snapOf([], [need({files, prompts: ['/x']})]), ['[dismiss]', '[open]', '[send]']],
   ];

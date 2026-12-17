@@ -113,6 +113,7 @@ export class FileSource implements ViewSource {
   private snap: ViewSnapshot;
   private poll: NodeJS.Timeout | null = null;
   private debounce: NodeJS.Timeout | null = null;
+  private heldUntil = 0;
   private wanted: ReadonlySet<string> = new Set();
   /** The checks and the wants run one after the other. */
   private queue: Promise<void> = Promise.resolve();
@@ -192,10 +193,21 @@ export class FileSource implements ViewSource {
     }
   }
 
-  /** Looks for changed files and reads them, after what runs now; resolves when they are shown. */
+  /** Looks for changed files and reads them, after what runs now; resolves when they are shown. While the user types, after it. */
   refresh(): Promise<void> {
+    const left = this.heldUntil - Date.now();
+    if (left > 0) {
+      if (this.debounce) clearTimeout(this.debounce);
+      this.debounce = setTimeout(() => void this.refresh(), left);
+      return Promise.resolve();
+    }
     this.checks += 1;
     return this.next(() => this.check()).finally(() => { this.checks -= 1; });
+  }
+
+  /** The user types: the changed files are read and parsed after `ms`, not under the keys. */
+  hold(ms: number): void {
+    this.heldUntil = Date.now() + ms;
   }
 
   /**
