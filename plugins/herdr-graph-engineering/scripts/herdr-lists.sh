@@ -116,7 +116,8 @@ width_load() {
 # PLAN_JQ: the snapshot of Herdr to what must change, one line each, fields separated by U+001F:
 #   M <request>          workspace.move_block: a repository whose tasks are not in the order of the epics
 #   T <space> <h> <r>    the texts of a space that differ from what it has: epic_head and epic_row
-#   S <pane> <step> <r>  the step (an orchestrator: "orchestrator") and the rank of an agent: task_step and graph_rank
+#   S <pane> <step> <r>  the step (an orchestrator: "orchestrator", an agent of no task: the label of its tab) and
+#                        the rank of an agent: task_step and graph_rank
 # $ranks: 1 when the view of the agents list is set: only then an agent gets a rank
 # $order: "new" (the texts as after the moves) or "now" (the order stays as it is)
 # shellcheck disable=SC2016
@@ -197,9 +198,15 @@ PLAN_JQ="$EPICS_JQ"'
               | (if ($c | length) == 1 then $c[0] else [($c[], ($ag[] | select((.name // "") == ""))) | select(.pane_id == $v.pane)][0] end)
               | select(. != null) | {key: .pane_id, value: (("0-" + $n)[:60])}] | from_entries) as $orch
           | ([$s[] | select($ranks == 1 and .own) | {key: .id, value: true}] | from_entries) as $own
+          # the tabs with a label of their own: the default label of Herdr is only a number, not always that of the tab.
+          # The columns around it: the edge, the icon, the space, " · " and a scroll bar
+          | ([$s[] | {key: .id, value: (.label | clean)}] | from_entries) as $names
+          | ([($snap.tabs // [])[] | ($names[.workspace_id // ""] // "") as $n | ((.label // "") | clean) as $t
+              | select($t != $n and ($t | test("^[0-9]*$") | not)) | {key: .tab_id, value: ($t | text(""; ""; $width - 8 - ($n | width)))}] | from_entries) as $tabs
           | $ag[] | . as $a | ($p[.pane_id | gsub("[^A-Za-z0-9]"; "_")] // null) as $l
           | (if $orch[.pane_id] != null then "orchestrator" elif $l == null or ((.name // "") != "" and ($l.agent // "") != "" and $l.agent != .name) then "" else ($l.node // "") end) as $step
           | (if $ranks == 0 then "" else $orch[.pane_id] end // (if $step != "" and $own[.workspace_id // ""] then "1" else "" end)) as $rank
+          | (if $step != "" then $step else $tabs[.tab_id // ""] // "" end) as $step
           | select($step != (.tokens.task_step // "") or $rank != (.tokens.graph_rank // "")) | "S\u001f\(.pane_id)\u001f\($step)\u001f\($rank)" else empty end)'
 
 # plan ORDER SNAPSHOT-FILE: the lines of PLAN_JQ. FILES is set by pass
