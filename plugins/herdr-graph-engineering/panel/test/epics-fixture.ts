@@ -16,7 +16,7 @@ export const lane = (name: string, section: Lane['section'], extra: Partial<Lane
 export const question = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'pick', kind: 'decision', asked_at: '2026-03-20T11:00:00Z', title: `Question ${id}`, text: `Question ${id} text`, ...extra});
 const node = (name: string): Lane['nodes'][number] => ({...(base.nodes[0] as Lane['nodes'][number]), node: name, status: 'running'});
 
-const WORK_TEXT: Record<string, string> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'ready to close?'};
+const WORK_TEXT: Record<string, string> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'closeable'};
 const WORK_OF: Record<string, string> = {needs: 'needs', landable: 'landable', queued: 'queued', planning: 'working', working: 'working', reviewing: 'working'};
 
 /** One lane entry of an epic, as epic.sh show --json gives it. */
@@ -52,7 +52,7 @@ export const showText = (s: Show): string => JSON.stringify({view_version: 1, wa
   none: group('', 'No epic', s.none ?? [], {state: 'closed'})});
 export const read = (s: Show): EpicsRead => ({data: parseEpics(showText(s)), error: ''});
 
-/** The garden: two initiatives, one epic that needs the user, one ready to close, one parked, two closed. */
+/** The garden: two initiatives, one epic that needs the user, one closeable, one parked, two closed. */
 export const GARDEN: Show = {
   initiatives: [initiative('green', 'A green garden'), initiative('tools', 'Tools that last')],
   epics: [

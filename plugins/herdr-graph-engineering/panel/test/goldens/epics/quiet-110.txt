@@ -6,7 +6,7 @@ A GREEN GARDEN
 ›   ✓ paint-fence                   landable        1h 30m
 
 TOOLS THAT LAST
- ▸ Sharp shears                     ready to close? ██████████ 3/3    check "done when"
+ ▸ Sharp shears                     closeable       ██████████ 3/3    check "done when"
 
 NO INITIATIVE
  ▾ A pond                           queued          ░░░░░░░░░░ 0/1    dig-pond is queued

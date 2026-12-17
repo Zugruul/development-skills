@@ -490,7 +490,7 @@
       }
     },
     "epicWork": {
-      "description": "The state of the work, computed, never typed. A group takes the first that one of its open lanes has: needs (it needs the user), working (planning, working or reviewing), landable (ready to land), queued, quiet (paused, monitoring, merged or done, not closed yet; also a group with no lane). close: an epic with lanes, none of them open or queued: \"ready to close?\".",
+      "description": "The state of the work, computed, never typed. A group takes the first that one of its open lanes has: needs (it needs the user), working (planning, working or reviewing), landable (ready to land), queued, quiet (paused, monitoring, merged or done, not closed yet; also a group with no lane). close: an epic with lanes, none of them open or queued: \"closeable\".",
       "enum": ["needs", "working", "landable", "queued", "quiet", "close"]
     },
     "epicOpen": {
@@ -545,7 +545,7 @@
         "lanes": {"type": "array", "items": {"$ref": "#/$defs/epicLane"}}
       }
     },
-    "epicWorkText": {"description": "The words of work for the user.", "enum": ["needs you", "working", "ready to land", "queued", "quiet", "ready to close?"]},
+    "epicWorkText": {"description": "The words of work for the user.", "enum": ["needs you", "working", "ready to land", "queued", "quiet", "closeable"]},
     "epicRepo": {"type": "object", "required": ["root", "repo"], "properties": {"root": {"type": "string"}, "repo": {"type": "string"}}},
     "showEpic": {
       "description": "One epic: the fields of showGroup and what the user decided.",
