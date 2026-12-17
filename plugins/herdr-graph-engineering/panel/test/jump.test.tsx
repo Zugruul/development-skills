@@ -63,7 +63,8 @@ test('mounted: a jump on the poll moves the cursor and says it in the footer', a
   const app = render(<App source={source} effects={{run: async () => ({ok: true, message: ''})}} size={{columns: 100, rows: 40}} mouse={false} jump={jump} />);
   put(file, {kind: 'failed', at: '2026-12-11T10:00:29Z', tab: 'w1:t1', id: '1'});
   source.poll();
-  await new Promise((r) => setTimeout(r, 20));
+  // the read is asynchronous: wait for the footer, at most 5 s
+  for (let i = 0; i < 500 && !/failed 1 of 1/.test(app.lastFrame() ?? ''); i++) await new Promise((r) => setTimeout(r, 10));
   assert.match(app.lastFrame() ?? '', /failed 1 of 1 · rate-limit/);
   app.unmount();
 });

@@ -143,7 +143,9 @@ test('the panel draws the CLOSED rows from the summaries and opens one in full',
     open.stdin.write('\r');
     await wait(20);
     open.stdin.write('4');
-    await wait(WANT_REST_MS + 60); // the source reads the full record once the cursor rests
+    // the source reads the full record once the cursor rests; the read is asynchronous: at most 5 s
+    await wait(WANT_REST_MS);
+    for (let i = 0; i < 500 && !strip(open.lastFrame()).includes('ENDMARK'); i++) await wait(10);
     frame = strip(open.lastFrame());
     assert.match(frame, /ENDMARK/, `the info tab shows the full idea, from view.json:\n${frame}`);
     assert.equal(second.current().lanes.find((l) => l.lane === 'old-199')?.slim, undefined, 'the open lane is whole in the source');
@@ -233,6 +235,7 @@ test('5 quick cursor moves over CLOSED rows ask the source for one open set, not
     calls.length = 0;
     for (const k of ['j', 'j', 'j', 'j', 'k']) { app.stdin.write(k); await wait(10); }
     await wait(300);
+    for (let i = 0; i < 500 && inner.current().lanes.find((l) => l.lane === 'old-196')?.slim; i++) await wait(10);
     assert.ok(calls.length <= 1, `at most one want after the moves, got ${calls.length}: ${JSON.stringify(calls)}`);
     assert.deepEqual(calls.at(-1), ['/r#old-196'], 'the last lane under the cursor is the one open');
     assert.equal(inner.current().lanes.find((l) => l.lane === 'old-196')?.slim, undefined, 'it is whole');
