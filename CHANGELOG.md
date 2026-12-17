@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.1 — 2026-12-16
+
+- fix(herdr-graph-engineering): panel text has a contrast of at least 4.5:1 (#980) (`6baafe5e`)
+
 ### v0.136.0 — 2026-12-17
 
 - feat(herdr-graph-engineering): the epics screen of the side panel, and the next move card in the order of the epics (#978) (`f7c47130`)
