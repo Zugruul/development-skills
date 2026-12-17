@@ -1,0 +1,43 @@
+PULL REQUESTS
+  #709 merged
+
+paint-fence · working · #709        map │ time
+▶ now paint 1h 00m
+▷ next paint: runs
+   WORKING 1h 00m ────────────────────────────
+   ● paint 1h 00m
+   ○ review
+   LANDABLE ──────────────────────────────────
+   ○ PR no PR yet
+   ○ CI
+   ○ reviews
+   ○ ready
+   ○ queue
+   ○ bump
+   MERGED ────────────────────────────────────
+   ○ merge
+   DONE ──────────────────────────────────────
+   ○ done
+   DEPLOYED ──────────────────────────────────
+   ○ deployed later
+
+why paint-fence: node paint runs
+legend ● done ● now ○ next ✓ pass ✗ changes ✗
+┌▶ loop target · └n retries recorded · ┆ retr…
+
+graph (click a box or < > to select a node)
+ ┌─────────┐
+ │ ⟳ paint │
+ └────┬────┘
+      │
+      ▼
+┌──────────┐
+│ · review │
+└──────────┘
+
+Node: paint
+status   ⟳ running
+retries  0
+time     started 2026-03-20T11:00:00Z · 1h 00m
+
+map layout: [auto]  tall  wide
