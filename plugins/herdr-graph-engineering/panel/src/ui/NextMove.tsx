@@ -5,14 +5,13 @@ import {memo} from 'react';
 import {Box, Text} from 'ink';
 import type {CardLine, CardTone} from '../model/next-move-cells.js';
 import {osc8} from './PrLink.js';
-import {color, theme} from './theme.js';
+import {buttonColor, buttonFill, color, theme} from './theme.js';
 
-// move and text take the segment's colour (the move's section colour, the amber NEEDS YOU text);
-// start is the filled green of StartButton, confirm the filled red of an armed button
+// move and text take the segment's colour (the move's section colour, the amber NEEDS YOU text); a button its tone's
 const TONE: Readonly<Record<CardTone, string | undefined>> = {
-  move: theme.fg, text: theme.fg, start: theme.startFg, confirm: theme.startFg, fg: theme.fg, grey: theme.grey, dim: theme.dim,
+  ...buttonColor, move: theme.fg, text: theme.fg, fg: theme.fg, grey: theme.grey, dim: theme.dim,
 };
-const FILL: Partial<Record<CardTone, string | undefined>> = {start: theme.startBg, confirm: theme.red};
+const FILL: Partial<Record<CardTone, string | undefined>> = buttonFill;
 
 function Card({lines}: {readonly lines: readonly CardLine[]}) {
   return (

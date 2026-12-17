@@ -19,7 +19,7 @@ import {GARDEN, lane, LANES, lanesOf, NOW, read} from './epics-fixture.js';
 type Pr = Lane['prs'][number];
 const GOLDEN_DIR = fileURLToPath(new URL('../test/goldens/detail-prs/', import.meta.url));
 const pr = (number: number, extra: Partial<Pr> = {}, repo = 'acme/garden'): Pr =>
-  ({number, url: `https://github.com/${repo}/pull/${number}`, state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: null, headRefOid: 'abc', ...extra});
+  ({number, url: `https://forge.invalid/${repo}/pull/${number}`, state: 'OPEN', isDraft: false, reviewDecision: '', mergedAt: null, checks: null, headRefOid: 'abc', ...extra});
 const DRAFT = pr(712, {isDraft: true, checks: 'pending'});
 const READY = pr(715, {checks: 'fail'});
 const MERGED = pr(709, {state: 'MERGED', checks: 'pass'});

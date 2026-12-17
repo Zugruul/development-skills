@@ -65,6 +65,8 @@ The detail view also lists every path.
 | WSL | `explorer.exe` with the `\\wsl.localhost\...` path | `notepad.exe` | `explorer.exe` |
 | Windows (Git Bash) | `explorer.exe` with the Windows path | `notepad.exe` | `explorer.exe` |
 
+One call of `open-files.sh` is one action. The same call does not open twice in 2 s, and at most 3 actions open in 10 s. Nothing opens without a running Herdr server, or with a state folder in a temporary folder (a trial). Then each line is `NOT OPENED <path>: <why>`.
+
 `HERDR_GRAPH_EDITOR` names another text editor: one program, no arguments, with a window of its own.
 
 ## What never opens

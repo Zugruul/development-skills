@@ -3,6 +3,7 @@
 // wide is drawn TD, still too wide is a list, over 30 nodes or 8 KiB is framed source, and
 // another diagram type is framed source with its type name. v toggles a drawing and its
 // source in the report tab (the graph tab draws its boxes inline: test/graph-inline.test.tsx).
+import {typed} from './typed.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Key} from 'ink';
@@ -380,7 +381,7 @@ function ctxFor(state: PanelState, columns = 100, height = 30): Context {
 
 test('keys: v stays the source key of the report tab', () => {
   assert.deepEqual(keyToIntent('v', {} as Key, 'list'), {type: 'boxes'});
-  assert.deepEqual(keyToIntent('v', {} as Key, 'text'), {type: 'text', text: 'v'}, 'typing a v in a field');
+  assert.deepEqual(typed('v'), [{type: 'text', text: 'v'}], 'typing a v in a field');
 });
 
 test('update: v toggles the source in the report tab only (the graph tab draws its boxes inline)', () => {

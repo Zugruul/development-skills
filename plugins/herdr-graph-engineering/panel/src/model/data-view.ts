@@ -30,6 +30,8 @@ export interface DataViewState {
   readonly zoom: boolean;
   readonly windowMs: number;
   readonly filter: string;
+  /** The cursor in the filter while it is typed; absent: its end. */
+  readonly filterCursor?: number;
   readonly minLevel: Level;
   readonly follow: boolean;
   /** Zoomed log or table: the first row shown when follow is off (g G). */

@@ -11,12 +11,16 @@ import {
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {applyEdit} from '../model/editor.js';
+import {caretLine} from '../model/editor-cells.js';
 import type {Intent} from '../state/intent.js';
 import {seg, type Line} from '../model/lines.js';
 import {WINDOWS} from '../model/stream-history.js';
 import type {DataFeed, DataSnapshot} from '../source/repo-streams.js';
 import type {SelectFeed, Selection} from '../source/select-source.js';
+import {FILTER_HINT} from './Footer.js';
 import {SegText} from './LinesView.js';
+import {useTextKeys} from './useTextKeys.js';
 import {colorLevel, theme} from './theme.js';
 import {setDrawLook} from '../model/look-cells.js';
 import {TODAY, type Look} from '../model/look.js';
@@ -164,15 +168,22 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     setView((s) => ({...s, tab: next, focus: 0, zoom: false, rowScroll: 0}));
   };
 
+  // the filter: the same text box as the graph panel's (model/editor.ts), one line of at most 64 characters
+  const typingNow = useRef(typing);
+  typingNow.current = typing;
+  const text = useTextKeys(() => typingNow.current, typing, (i) => {
+    if (i.type === 'submit') { setTyping(false); return; }
+    if (i.type === 'back') { setTyping(false); setView((s) => ({...s, filter: ''})); return; }
+    setView((s) => {
+      const now = applyEdit({text: s.filter, cursor: s.filterCursor ?? s.filter.length}, i.type === 'text' ? {...i, text: i.text.replace(/[\r\n]+/g, ' ')} : i);
+      if (!now) return s;
+      const filter = now.text.slice(0, 64);
+      return {...s, filter, filterCursor: Math.min(now.cursor, filter.length)};
+    });
+  });
   useInput((input, key) => {
     if (isMouseReport(input)) return; // the mouse handler reads it; never a key, never filter text
-    if (typing) {
-      if (key.escape) { setTyping(false); setView((s) => ({...s, filter: ''})); return; }
-      if (key.return) { setTyping(false); return; }
-      if (key.backspace || key.delete) { setView((s) => ({...s, filter: s.filter.slice(0, -1)})); return; }
-      if (input && !key.ctrl && !key.meta) setView((s) => ({...s, filter: (s.filter + input).slice(0, 64)}));
-      return;
-    }
+    if (text.took.current) return;
     if (key.ctrl && input === 'c') { exit(); return; }
     if (help) { if (input === '?' || key.escape) setHelp(false); return; }
     if (key.tab) { stepTab(key.shift ? -1 : 1); return; }
@@ -196,7 +207,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
         return;
       }
       case 'p': setPaused((p) => !p); return;
-      case '/': setTyping(true); setView((s) => ({...s, filter: ''})); return;
+      case '/': setTyping(true); setView((s) => ({...s, filter: '', filterCursor: 0})); return;
       case 'L': setView((s) => ({...s, minLevel: LEVELS[(LEVELS.indexOf(s.minLevel) + 1) % LEVELS.length] as Level})); return;
       case 'F': setView((s) => ({...s, follow: !s.follow})); return;
       case 'g': setView((s) => ({...s, follow: false, rowScroll: 0})); return;
@@ -318,7 +329,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     if (visibleKey !== null) feed.setShown?.(visibleKey ? visibleKey.split('\t') : []);
   }, [feed, visibleKey]);
   const footer = typing
-    ? `/ ${view.filter}▏  (Enter keeps it, Esc clears)`
+    ? `/ ${caretLine({text: view.filter, cursor: view.filterCursor ?? view.filter.length}, size.columns - FILTER_HINT.length - 2)}${FILTER_HINT}`
     : `${flagsText(v, paused)} │ ${message || 'Esc close · j k focus · Enter zoom · Tab monitor · / filter · ? keys'}`;
 
   return (

@@ -16,7 +16,7 @@ import {App} from '../src/ui/App.js';
 import {GARDEN, LANES, snapOf} from './epics-fixture.js';
 
 const LOG = process.env['PTY_DETAIL_PRS'];
-const url = (n: number): string => `https://github.com/acme/garden/pull/${n}`;
+const url = (n: number): string => `https://forge.invalid/acme/garden/pull/${n}`;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const plain = (s: string): string => s.replace(/\x1b\]8;;[^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;?<>]*[A-Za-z]/g, '').replace(/\r/g, '');
 

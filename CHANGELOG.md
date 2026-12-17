@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.12 — 2026-12-17
+
+- fix(herdr-graph-engineering): only the user's own click opens a browser tab (#993) (`fbbc1a0b`)
+
+### v0.136.11 — 2026-12-17
+
+- fix(herdr-graph-engineering): the details of a paused lane start with the reason, and no view says that it runs (#990) (`3eb245cb`)
+
 ### v0.136.10 — 2026-12-17
 
 - fix(herdr-graph-engineering): a look at an agent in Herdr's agents list never moves its row (#991) (`2690dc7a`)
