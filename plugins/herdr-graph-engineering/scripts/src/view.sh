@@ -468,8 +468,48 @@ view_decisions() {
     return 0
 }
 
+# names_back: a client that the user closes and resumes (Ctrl+C, then claude --resume ID) comes back in
+# Herdr without its name, and the engine finds agents by name. Here each running or blocked node whose
+# agent has no live name gives its recorded name back to the one unnamed live agent of the recorded kind
+# that has the session id the lane recorded (.agents, lane.sh record_agents). When Herdr shows no
+# session id, or the lane recorded none, the pane the lane owns with the recorded folder is enough; not
+# for a Claude Code agent whose id the lane knows (it reports its id at each start, so the next tick has
+# it), and not for a session id that another agent name recorded. An agent two names could take, a name
+# two agents could take, and an agent that has a name are left alone.
+# stdin: the lanes; $al[0]: the agent list. One "pane<TAB>name" line for each agent to name
+NAMES_BACK_JQ='($al[0].result.agents) as $live
+    | [.[] | (.agents // {}) | to_entries[] | {name: .key, session: (.value.session // "")} | select(.session != "")] as $known
+    | [.[] | select(.closed_file | not) | . as $l | (.nodes // {})[]
+        | select((.status == "running" or .status == "blocked") and (.agent // "") != "") | .agent as $name
+        | select(all($live[]; .name != $name))
+        | ($l.agents[$name] // {}) as $r | select(($r.kind // "") != "")
+        | ([($l.owned // [])[] | select(.kind == "agent" and .status == "owned" and .name == $name) | .pane // empty] | last // "") as $pane
+        | [$live[] | select(.agent == $r.kind) | (.agent_session.value // "") as $s
+            | select(if $s != "" and ($r.session // "") != "" then $s == $r.session
+                else $pane != "" and .pane_id == $pane and (.cwd // "") == ($r.cwd // "")
+                    and ($s != "" or ($r.session // "") == "" or $r.kind != "claude")
+                    and all($known[]; .session != $s or .name == $name) end)]
+        | select(length == 1) | .[0] | select((.name // "") == "" and (.pane_id // "") != "") | {pane: .pane_id, name: $name}]
+    | unique | group_by(.pane)[] | select(length == 1) | .[0] | "\(.pane)\t\(.name)"'
+names_back() { # agent list JSON; the lanes on stdin -> 0 when an agent got its name back
+    local pane name rc=1
+    while IFS=$'\t' read -r pane name; do
+        [ -n "$pane" ] && [ -n "$name" ] && hx agent rename "$pane" "$name" </dev/null >/dev/null 2>&1 && rc=0
+    done < <(jq -r --slurpfile al <(printf '%s' "$1") "$NAMES_BACK_JQ" 2>/dev/null)
+    return "$rc"
+}
+
+# view_agents: sets a (the agent list), agents (its short form) and have_agents (1 when Herdr gave it)
+# shellcheck disable=SC2034  # they are locals of view_build
+view_agents() {
+    agents="[]" have_agents=0
+    a="$(agent_list_memo 2>/dev/null)" &&
+        agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
+        have_agents=1 || agents="[]"
+}
+
 view_build() {
-    local uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -477,11 +517,7 @@ view_build() {
         IFS=$'\t' read -r VC_DAY VC_HOUR VIEW_WIN <<<"$out" && [ -n "$VIEW_WIN" ] && VC_ON=1
     fi
     agents="[]" have_agents=0
-    if herdr_bin; then
-        a="$(agent_list_memo 2>/dev/null)" &&
-            agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
-            have_agents=1 || agents="[]"
-    fi
+    ! herdr_bin || view_agents
     # the live orchestrators (the rule of panel-action.sh: an agent named graph or graph-N), by name,
     # each with the session whose file names it as its orchestrator (else its own name): the panel
     # sends a CLOSED request to one of them
@@ -584,7 +620,10 @@ view_build() {
         if compgen -G "$d/*-status.json" >/dev/null; then
             mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
         fi
-        lanes="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -cs 'add')"
+        # a second line: the agent names of the running and blocked nodes (names_back)
+        out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs 'add | ., ([.[] | select(.closed_file | not) | (.nodes // {})[]
+            | select(.status == "running" or .status == "blocked") | .agent // empty] | join(" "))')"
+        { IFS= read -r lanes; IFS= read -r names; } <<<"$out" || :
         # the auto-merge toggle of each open lane with a pull request (the why line, the merge step,
         # the merge queue), and the pull request facts the lane file does not keep (its opened
         # time, reviews and their total, review threads), by URL, from the repository's facts cache
@@ -594,6 +633,14 @@ view_build() {
         [ ! -f "$d/gh-facts.json" ] || gxs="$gxs$(jq -c '[(.prs // {})[] | objects | select(.url != null)
             | {key: (.url | ascii_downcase), value: {createdAt, reviews, reviewsTotal, threads}}] | from_entries' "$d/gh-facts.json" 2>/dev/null)"$'\n'
     done < <(printf '%s\n' "$repos")
+    # a resumed agent has no name: only when a node's agent has no live name and an agent without one is there
+    case "$agents" in *'"name":""'*)
+        for n in $names; do
+            case "$agents" in *"\"name\":\"$n\""*) continue ;; esac
+            names_back "$a" <<<"$lanes" && view_agents
+            break
+        done ;;
+    esac
     amap="{${amap%,}}" fmap="{${fmap%,}}" imap="{${imap%,}}"
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
