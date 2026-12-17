@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: jq programs and literal text
+# section-agy.sh -- sourced by run-tests.sh; do not run standalone.
+# The agent kind agy (Antigravity CLI), with a fake agy: its arguments for each access, the sign-in
+# check (an agy without a login opens a browser, so it never starts), the session id from agy's own
+# folder, reopen and restore, its screen, its tokens, the data rules, and extra folders of a lane.
+declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
+
+Y_TMP="$(mktemp -d)"
+Y_REPO="$Y_TMP/repo" Y_WT="$Y_TMP/wt" Y_HOME="$Y_TMP/home" Y_BIN="$Y_TMP/bin"
+git init -q -b main "$Y_REPO" && git -C "$Y_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$Y_REPO" worktree add -q "$Y_WT" -b feat/y
+Y_REPO="$(cd "$Y_REPO" && pwd -P)" Y_WT="$(cd "$Y_WT" && pwd -P)"
+Y_APP="$Y_HOME/.gemini/antigravity-cli"
+mkdir -p "$Y_BIN" "$Y_APP/cache"
+# the fake agy: nothing here may run it (Herdr's stub starts agents); a run is a FAIL at the end
+printf '#!/bin/sh\necho "$*" >>"%s/agy-ran"\nexit 9\n' "$Y_TMP" >"$Y_BIN/agy"
+printf '#!/bin/sh\nexit 0\n' >"$Y_BIN/claude"
+chmod +x "$Y_BIN/agy" "$Y_BIN/claude"
+yy() { local s="$1"; shift; (cd "$Y_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK -u GEMINI_API_KEY -u AGY_ADC_AUTH HOME="$Y_HOME" XDG_CONFIG_HOME="$Y_TMP/config" XDG_STATE_HOME="$Y_TMP/state" PATH="$FIX/stub-herdr:$Y_BIN:$PATH" HERDR_STUB_DIR="$Y_TMP" HERDR_STUB_KINDS="claude, agy" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_START_WAIT=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+yst() { printf '%s' "$1" >"$Y_TMP/state.json"; : >"$Y_TMP/calls.log"; }
+yset() { jq -c "$@" "$Y_TMP/state.json" >"$Y_TMP/s.new" && mv "$Y_TMP/s.new" "$Y_TMP/state.json"; }
+yown() { (cd "$Y_REPO" && HERDR_GRAPH_IN_TICK=1 XDG_STATE_HOME="$Y_TMP/state" bash "$PLUGIN/scripts/lane.sh" own --repo "$Y_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$Y_WT" >/dev/null); }
+ylane() { yy lane new --repo "$Y_REPO" --lane "$1" --pattern solo --idea "the agy idea" --gate true --branch feat/y --owner graph "${@:2}" >/dev/null 2>&1; yown "$1"; }
+yargs() { sed -n 's/^ARGS //p' <<<"$1"; }
+ysettings() { yargs "$1" | tr ' ' '\n' | awk 'f {print; exit} $0 == "--settings" {f = 1}'; }
+yst '{}'
+yy session set --key pane --value w1:p1 >/dev/null
+yy session set --key orchestrator --value graph >/dev/null
+ylane a
+
+echo "== agy: no login, no start: an agy without a login opens a browser =="
+out="$(yy kind --role implementer --repo "$Y_REPO" --lane a --list)"
+check "the other kind is offered" "CANDIDATE claude recommended" "$out"
+check_absent "agy is no candidate while it is not signed in" "CANDIDATE agy" "$out"
+check "the list says why" "WARNING agy is not signed in" "$out"
+out="$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy 2>&1)"; rc=$?
+check_rc "a chosen agy that is not signed in is refused" 6 "$rc"
+check "it says that the user signs in" "NOT SIGNED IN: agy" "$out"
+out="$(yy engine start --repo "$Y_REPO" --lane a --node impl --kind agy 2>&1)"
+check_absent "the engine starts no agy" "agent start" "$(cat "$Y_TMP/calls.log")"
+check "the user is asked once (NEEDS YOU)" "1" "$(yy session show --json | jq '[.needs[] | select(.title | test("agy is not signed in"))] | length')"
+mkdir -p "$Y_TMP/config/herdr-graph" && : >"$Y_TMP/config/herdr-graph/agy-signed-in"
+check "a login in the system keyring: the user's own mark counts" "KIND agy" "$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy)"
+rm -f "$Y_TMP/config/herdr-graph/agy-signed-in"
+: >"$Y_APP/antigravity-oauth-token-unified"
+check "an empty token file is no login" "NOT SIGNED IN" "$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy 2>&1)"
+echo x >"$Y_APP/antigravity-oauth-token-unified"
+
+echo "== agy: the arguments of a write role and of a read role =="
+out="$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy)"
+check "agy is picked" "KIND agy" "$out"
+check "a write role edits with no question for each edit" "--mode auto" "$(yargs "$out")"
+check_absent "never the option that skips every permission" "dangerously" "$out"
+f="$(ysettings "$out")"
+check_eq "its report folder needs no question" "[\"write_file($Y_REPO/.git/herdr-graph/reports)\"]" "$(jq -c .permissions.allow "$f")"
+check_eq "a write role has no deny rule" "null" "$(jq -c .permissions.deny "$f")"
+check_absent "and no read guard line" "GUARD" "$out"
+out="$(yy kind --role reviewer --repo "$Y_REPO" --lane a --kind agy)"
+f="$(ysettings "$out")"
+check_eq "a read role: agy itself refuses a write in the checkout" "[\"write_file($Y_WT)\"]" "$(jq -c .permissions.deny "$f")"
+check "and kind.sh says which guard holds" "GUARD agy:" "$out"
+out="$(yy kind --role reviewer --repo "$Y_REPO" --kind agy)"
+check "no known checkout: only the brief guards, and it says so" "GUARD brief" "$out"
+printf '{"agentMode": "accept-edits", "permissions": {"deny": ["command(sudo)"], "ask": ["command(git push)"]}}' >"$Y_APP/settings.json"
+out="$(yy kind --role reviewer --repo "$Y_REPO" --lane a --kind agy)"
+f="$(ysettings "$out")"
+check "the user's own mode stays" "--mode accept-edits" "$(yargs "$out")"
+check_eq "the user's own rules stay beside the lane's" "[\"command(sudo)\",\"write_file($Y_WT)\"] [\"command(git push)\"]" "$(jq -r '"\(.permissions.deny | tojson) \(.permissions.ask | tojson)"' "$f")"
+printf '{"agentMode": "plan"}' >"$Y_APP/settings.json"
+check "a saved plan mode would ask for each edit: accept-edits" "--mode accept-edits" "$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy)"
+printf '{broken' >"$Y_APP/settings.json"
+out="$(yy kind --role reviewer --repo "$Y_REPO" --lane a --kind agy)"
+check_absent "settings that do not parse: the user's rules are never replaced" "--settings" "$out"
+check "then only the brief guards" "GUARD brief" "$out"
+rm -f "$Y_APP/settings.json"
+mkdir -p "$Y_TMP/config/herdr-graph/roles"
+yrole() { printf -- '---\nname: %s\naccess: write\nkind: [agy]\n%s\n---\nWork. {output_path}\n' "$1" "$2" >"$Y_TMP/config/herdr-graph/roles/$1.md"; }
+yrole ymodel $'model: gemini-4-carbon-high\neffort: high'
+check "the role's model and effort reach agy" "--model gemini-4-carbon-high --effort high" "$(yargs "$(yy kind --role ymodel --repo "$Y_REPO" --lane a)")"
+yrole ymode 'model: gemini-4-carbon-high --mode accept-edits'
+out="$(yargs "$(yy kind --role ymode --repo "$Y_REPO" --lane a)")"
+check "options behind the model reach agy too" "--model gemini-4-carbon-high --mode accept-edits" "$out"
+check_eq "and no second mode" "1" "$(tr ' ' '\n' <<<"$out" | grep -c -- '^--mode')"
+
+echo "== agy: more folders for the agents of a lane =="
+mkdir -p "$Y_TMP/more" "$Y_TMP/with space"
+ylane d --input "add_dirs=$Y_TMP/more,$Y_TMP/with space,relative,$Y_TMP/gone"
+out="$(yy kind --role implementer --repo "$Y_REPO" --lane d --kind agy)"
+check "agy gets the folder" "--add-dir $Y_TMP/more" "$(yargs "$out")"
+check_eq "only the folder that is usable" "1" "$(yargs "$out" | tr ' ' '\n' | grep -c -- '^--add-dir')"
+check "a folder that cannot be passed is named" "WARNING add_dirs: $Y_TMP/with space" "$out"
+check "also one that does not exist" "WARNING add_dirs: $Y_TMP/gone" "$out"
+check "a read role may not write there" "write_file($Y_TMP/more)" "$(jq -c .permissions.deny "$(ysettings "$(yy kind --role reviewer --repo "$Y_REPO" --lane d --kind agy)")")"
+check "claude gets it too" "--add-dir $Y_TMP/more" "$(yargs "$(yy kind --role implementer --repo "$Y_REPO" --lane d --kind claude)")"
+check_absent "a lane with none: no option" "--add-dir" "$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy)"
+
+echo "== agy: start, session id, reopen and restore =="
+yst '{}'
+out="$(yy engine start --repo "$Y_REPO" --lane a --node impl --kind agy 2>&1)"
+check "the engine starts agy" "STARTED a impl agy-a-impl" "$out"
+check "with its arguments" "--mode auto" "$(grep 'agent start agy-a-impl' "$Y_TMP/calls.log")"
+check "and the brief reaches it" "the agy idea" "$(jq -r '.agents["agy-a-impl"].last_prompt // ""' "$Y_TMP/state.json")"
+check "past the sign-in the item is gone" "0" "$(yy session show --json | jq '[.needs[] | select(.title | test("agy is not signed in"))] | length')"
+# ytalk ID START FOLDER: a conversation as agy stores it, the latest one of FOLDER
+ytalk() {
+    local d="$Y_APP/brain/$1/.system_generated/logs"
+    mkdir -p "$d"
+    printf '{"step_index":0,"created_at":"%s","type":"USER_INPUT","source":"u","status":"DONE","content":"x"}\n' "$2" >"$d/transcript.jsonl"
+    { cat "$Y_APP/cache/last_conversations.json" 2>/dev/null || echo '{}'; } | jq -c --arg f "$3" --arg i "$1" '.[$f] = $i' >"$Y_TMP/lc" && mv "$Y_TMP/lc" "$Y_APP/cache/last_conversations.json"
+}
+ysid() { yy lane show --repo "$Y_REPO" --lane "$1" --json | jq -r --arg a "$2" '.agents[$a].session // "none"'; }
+yset --arg c "$Y_WT" '.agents["agy-a-impl"] |= (.agent = "agy" | .cwd = $c | .agent_status = "idle")'
+ytalk old-talk 2020-01-01T00:00:00Z "$Y_WT"
+yy lane agents --repo "$Y_REPO" --lane a >/dev/null 2>&1
+check_eq "a conversation older than the agent is not its session" "none" "$(ysid a agy-a-impl)"
+ytalk talk-1 2099-01-01T00:00:00Z "$Y_WT"
+yy lane agents --repo "$Y_REPO" --lane a >/dev/null 2>&1
+check_eq "Herdr gives no id: the folder's latest conversation is the session" "talk-1" "$(ysid a agy-a-impl)"
+yset --arg c "$Y_WT" '.agents.two = {name: "my-own", agent: "agy", cwd: $c, pane_id: "w9:p9", agent_status: "idle"}'
+ytalk talk-2 2099-01-02T00:00:00Z "$Y_WT"
+yy lane agents --repo "$Y_REPO" --lane a >/dev/null 2>&1
+check_eq "two agy agents in one folder: no guess, the recorded id stays" "talk-1" "$(ysid a agy-a-impl)"
+yset '.agents["agy-a-impl"].agent_session = {value: "from-herdr"}'
+yy lane agents --repo "$Y_REPO" --lane a >/dev/null 2>&1
+check_eq "an id that Herdr gives wins" "from-herdr" "$(ysid a agy-a-impl)"
+yst '{}'
+out="$(yy reopen --repo "$Y_REPO" --lane a --agent agy-a-impl 2>&1)"
+check "reopen resumes the conversation" "REOPENED a agy-a-impl (agy, session from-herdr" "$out"
+check "by its id, with the rights of its role" "--conversation from-herdr --mode auto" "$(grep 'agent start agy-a-impl' "$Y_TMP/calls.log")"
+mv "$Y_APP/antigravity-oauth-token-unified" "$Y_TMP/tok"
+yst '{}'
+check "reopen without a login: refused" "NOT SIGNED IN: agy" "$(yy reopen --repo "$Y_REPO" --lane a --agent agy-a-impl 2>&1)"
+check_absent "and nothing was made" "tab create" "$(cat "$Y_TMP/calls.log")"
+mv "$Y_TMP/tok" "$Y_APP/antigravity-oauth-token-unified"
+check "restore.sh resumes agy the same way" 'agy) agy_resume_args' "$(cat "$PLUGIN/scripts/restore.sh")"
+
+echo "== agy: the folder trust answer holds only for its own repository =="
+ylane t1
+yst '{"start": "not_ready"}'
+yy session add --list standing --text "trust the clones of /elsewhere/other-repo" >/dev/null
+out="$(yy engine start --repo "$Y_REPO" --lane t1 --node impl --kind agy 2>&1)"
+check "an answer with no repository that names another one: the user is asked" "WAIT t1 agy-t1-impl waits on the folder trust dialog" "$out"
+for text in "trust /elsewhere/repo" "trust lane worktrees of my-repo" "trust lane worktrees of this repository"; do
+    yy session del --list standing --id "$(yy session show --json | jq -r '.standing[0].id')" >/dev/null
+    yy session add --list standing --text "$text" >/dev/null
+    check "not answered by: $text" "WAIT t1" "$(yy engine start --repo "$Y_REPO" --lane t1 --node impl --kind agy 2>&1)"
+done
+yy session set --key scratch --value "$Y_TMP/scratch" >/dev/null; mkdir -p "$Y_TMP/scratch"
+echo "folder trust for repo-two worktrees: yes" >"$Y_TMP/scratch/graph-dialogs"
+check "a dialogs line of a repository whose name only starts the same" "WAIT t1" "$(yy engine start --repo "$Y_REPO" --lane t1 --node impl --kind agy 2>&1)"
+echo "folder trust for lane worktrees of repo: yes" >"$Y_TMP/scratch/graph-dialogs"
+check "a dialogs line that names this repository answers" "DID t1 answered the folder trust dialog of agy-t1-impl" "$(yy engine start --repo "$Y_REPO" --lane t1 --node impl --kind agy 2>&1)"
+rm -f "$Y_TMP/scratch/graph-dialogs"
+yy session del --list standing --id "$(yy session show --json | jq -r '.standing[0].id')" >/dev/null
+yy session add --list standing --text "trust $Y_REPO and its lanes" >/dev/null
+check "a text that names this repository's path answers" "DID t1 answered" "$(yy engine start --repo "$Y_REPO" --lane t1 --node impl --kind agy 2>&1)"
+
+echo "== agy: its screen =="
+yrule="────────────────────────────────────────────────────────────"
+yfoot="$yrule$yrule
+>
+$yrule$yrule
+? for shortcuts                                        auto · Gemini 4 Hydrogen · low"
+yclaim() { bash -c '. "$1/scripts/src/result.sh"; screen_claim impl "$2" | jq -r "[.kind, .result, .ref] | join(\"|\")"' _ "$PLUGIN" "$1"; }
+check_eq "a RESULT line only in the echoed prompt is no result" "none||" "$(yclaim "$yrule
+> Add a line. End with exactly this last line:
+  NODE impl RESULT: pass echoed
+
+● Edited 1 file (note.txt)
+  Still at it.
+
+$yfoot")"
+check_eq "the agent's own line is" "result|pass|done" "$(yclaim "$yrule
+> Add a line. End with exactly this last line:
+  NODE impl RESULT: pass echoed
+
+● Edited 1 file (note.txt)
+
+  Added it.
+  NODE impl RESULT: pass done
+
+$yfoot")"
+check_eq "a follow-up after a result: the old result does not count again" "question|question|NEED DECISION: which port?" "$(yclaim "$yrule
+> First.
+
+● Ran (true)
+  NODE impl RESULT: question x
+
+$yrule
+> Go on.
+
+○ Thought for 2s (ports)
+
+  NEED DECISION: which port?
+
+$yfoot")"
+check_eq "a quote in another client's answer is no prompt" "result|pass|abc" "$(yclaim "⏺ As you said:
+> quoted words
+⏺ NODE impl RESULT: pass abc
+❯ ")"
+ybusy() { bash -c '. "$1/scripts/src/result.sh"; background_work agy "$2" && echo busy || echo clear' _ "$PLUGIN" "$1"; }
+check_eq "a task in its footer is background work" "busy" "$(ybusy "$yfoot · 1 task")"
+check_eq "a footer without one is not" "clear" "$(ybusy "  I closed 2 tasks.
+$yfoot")"
+
+echo "== agy: tokens from its own transcript =="
+ystep() { printf '{"step_index":%s,"created_at":"%s","type":"PLANNER_RESPONSE","source":"m","status":"DONE","content":"x","model":"%s","input_tokens":%s,"cache_read_tokens":%s,"output_tokens":%s}\n' "$@"; }
+Y_DIR="$Y_REPO/.git/herdr-graph"
+ycost() { # LANE SESSION
+    printf '{"lane": "%s", "repo": "/fake/repo", "state": "done", "created": "2026-06-15T10:00:00Z", "graph": {"impl": {}}, "nodes": {"impl": {"status": "done"}},
+        "agents": {"agy-%s-impl": {"node": "impl", "kind": "agy", "session": "%s"}},
+        "history": ["2026-06-15T10:01:00Z impl running tab w:t1", "2026-06-15T10:01:00Z impl runs as agy", "2026-06-15T10:30:00Z impl done pass r", "2026-06-15T10:50:00Z state working -> done: settled"]}' "$1" "$1" "$2" | yq -P -o=yaml '.' >"$Y_DIR/$1.yaml"
+    yy costs collect --repo "$Y_REPO" --lane "$1" 2>&1
+}
+ytalk cost-1 2026-06-15T10:02:00Z /w/none; ytalk cost-sub 2026-06-15T10:03:00Z /w/none
+ystep 1 2026-06-15T10:02:00Z gemini-4-carbon-high 1000 0 50 >>"$Y_APP/brain/cost-1/.system_generated/logs/transcript.jsonl"
+ystep 3 2026-06-15T10:04:00Z gemini-4-carbon-high 200 900 10 >>"$Y_APP/brain/cost-1/.system_generated/logs/transcript.jsonl"
+mkdir -p "$Y_APP/brain/cost-1/.system_generated/subagents"; echo '{"conversationId": "cost-sub"}' >"$Y_APP/brain/cost-1/.system_generated/subagents/cost-sub.json"
+ystep 1 2026-06-15T10:03:00Z gemini-4-hydrogen-low 7 0 3 >>"$Y_APP/brain/cost-sub/.system_generated/logs/transcript.jsonl"
+ycost cy cost-1 >/dev/null
+check_eq "input, output and cached tokens, its subagent's too" '{"input":1207,"output":63,"cache_read":900,"cache_write":0}' "$(jq -c '.runs[0].tokens' "$Y_DIR/costs/cy.json")"
+check_eq "a model with no price is named, so its cost shows as not known" '["gemini-4-carbon-high","gemini-4-hydrogen-low"] false' "$(jq -r '"\(.runs[0].unpriced | tojson) \(.runs[0].unknown)"' "$Y_DIR/costs/cy.json")"
+ytalk cost-0 2026-06-15T10:02:00Z /w/none
+check "a transcript with no token counts: not known" "at least" "$(ycost cz cost-0)"
+check_eq "and no cost of 0" 'true null' "$(jq -r '"\(.runs[0].unknown) \(.runs[0].cost)"' "$Y_DIR/costs/cz.json")"
+check "with the reason" "no token counts" "$(jq -c .missing "$Y_DIR/costs/cz.json")"
+check_eq "a lane with no transcript: not known" 'true null' "$(ycost cx nowhere >/dev/null; jq -r '"\(.runs[0].unknown) \(.runs[0].cost)"' "$Y_DIR/costs/cx.json")"
+
+echo "== agy: the data rules refuse it for marked data =="
+out="$(yy data-rules pick --kind agy --tags phi 2>&1)"; rc=$?
+check_rc "a marked lane gets no agy" 6 "$rc"
+check "the reason: this plugin has no guard in agy" "NO ALLOWED PROFILE agy for phi: this plugin has no guard in agy" "$out"
+check "work with no mark: no profile, no refusal" "NO PROFILE agy" "$(yy data-rules pick --kind agy --tags none 2>&1)"
+out="$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy --data phi 2>&1)"
+check "kind.sh refuses it too" "NO ALLOWED PROFILE" "$out"
+
+echo "== agy: every role may run on it, and the real agy never ran =="
+for f in "$PLUGIN"/roles/*.md; do
+    check "role ${f##*/} lists agy" "agy" "$(sed -n 's/^kind: //p' "$f")"
+done
+check_eq "no test started agy" "no" "$([ -e "$Y_TMP/agy-ran" ] && echo yes || echo no)"
+
+git -C "$Y_REPO" worktree remove --force "$Y_WT" 2>/dev/null
+rm -rf "${Y_TMP:?}"
