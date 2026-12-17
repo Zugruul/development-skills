@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-17
+
+- fix(herdr-graph-engineering): the epoch test knows trial.sh as an exception with its reason (#998) (`50ecfe67`)
+
 ### v0.137.0 — 2026-12-17
 
 - feat(herdr-graph-engineering): the epics screen shows the monitors, and the details of a monitor show its graphs (#997) (`6aba3485`)
