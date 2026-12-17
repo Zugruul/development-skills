@@ -8,12 +8,12 @@
   ▾ Raised beds                         working
     ██████░░ 4/5  fill-beds runs
      ● fill-beds  review-code  reviewing 1h 30m
+
   ▾ New fence !1 ↔2                   needs you
     ████░░░░ 2/4  answer paint-fence
  › ▾ ! paint-fence  pick       needs you 1h 30m
        ● #712 · draft · checks pending
-       ● #715 · merged
-  ↓ lines 1–9 of 29 · ↑↓ PgUp PgDn
+  ↓ lines 1–9 of 30 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
  paint-fence  needs · pair  (Esc: back)
  ‹ gra●  rep  act  4 info  obs  sta ›

@@ -141,7 +141,11 @@ export function epicsLines(view: EpicsView, width: number, cursor: number, now: 
   };
   view.groups.forEach((g, i) => {
     if (i) lines.push([]);
-    g.forEach(add);
+    g.forEach((e, n) => {
+      // an empty line between two epics; it has no item, so the cursor and a click pass it
+      if (e.kind === 'epic' && n && g[n - 1]?.kind !== 'head') lines.push([]);
+      add(e);
+    });
   });
   return {lines, itemLines: first, itemLast: last};
 }
