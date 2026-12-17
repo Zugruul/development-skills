@@ -4,7 +4,7 @@
 // Data module (panel/module-kinds.txt): the lines of the rows come from the context.
 
 import {laneKey} from '../model/derive.js';
-import {doneWhen, DONE_ID, epicCursorIndex, groupOf, liveFolds, setFold, taskOf, type EpicCursor, type EpicFolds, type EpicItem, type EpicTask} from '../model/epics.js';
+import {doneWhen, DONE_ID, epicCursorIndex, groupOf, laneOf, liveFolds, monitorItemId, setFold, taskOf, type EpicCursor, type EpicFolds, type EpicItem, type EpicTableItem, type EpicTask} from '../model/epics.js';
 import {currentMoveAt, handOver, KIND_NONE, kindLine, moveKey, moveLaneKey, nextOfKind, type CardAct, type Move, type NextKind} from '../model/next-move.js';
 import type {Row} from '../model/row-model.js';
 import {keepStop, windowFor} from '../model/scroll.js';
@@ -26,6 +26,8 @@ export interface EpicsLayout {
 export interface EpicsContext extends EpicsLayout {
   /** The open tasks, also those in a folded group, in the order of the screen. */
   readonly tasks: readonly EpicTask[];
+  /** The rows of the MONITORING group as drawn: the first lines of the screen. */
+  readonly monitors: readonly Row[];
   readonly rows: number;
   /** The first line on screen: state.epicsScroll, but the short list beside open details keeps the selected row in view. */
   readonly top: number;
@@ -49,9 +51,9 @@ export function epicItemAt(state: PanelState, ctx: Context): EpicItem | undefine
   return items[epicCursorIndex(items, state.epicsCursor)];
 }
 
-/** What the keys act on: the lane whose details are open, else the selected task (also on one of its pull requests). */
+/** What the keys act on: the lane whose details are open, else the selected monitor or task (also on one of its pull requests). */
 export function epicsFocus(open: Lane | null | undefined, item: EpicItem | undefined): {readonly key: string; readonly name: string; readonly lane: Lane | null} | undefined {
-  return open ? {key: laneKey(open), name: open.lane, lane: open} : taskOf(item);
+  return open ? {key: laneKey(open), name: open.lane, lane: open} : laneOf(item);
 }
 const focusOf = (state: PanelState, ctx: Context): ReturnType<typeof epicsFocus> => epicsFocus(state.inPlace ? ctx.lanes.get(state.inPlace.key) : null, epicItemAt(state, ctx));
 
@@ -62,8 +64,8 @@ function select(state: PanelState, lay: EpicsLayout, rows: number, index: number
   // with details open the list keeps the scroll of the whole screen for when they close (leaveEpicsDetail)
   const epicsScroll = state.inPlace ? state.epicsScroll : keepStop(state.epicsScroll, index, lay.itemLines, lay.itemLast, lay.total, rows);
   const next: PanelState = {...state, epicsCursor: cursorOn(item, index), epicsScroll, epicsHeld: null, message: ''};
-  const task = taskOf(item);
-  return task?.lane ? followInPlace(next, task.key) : next;
+  const on = laneOf(item);
+  return on?.lane ? followInPlace(next, on.key) : next;
 }
 
 /** The index of the card's move on this screen: the card's own item, but a selected task with an item shows one of its own. */
@@ -71,15 +73,16 @@ export function epicsMove(state: PanelState, ctx: Context): number {
   return currentMoveAt(ctx.moves ?? [], focusOf(state, ctx)?.key ?? null, state.cardMove);
 }
 
-/** The card on a move, the cursor on its task, or on its folded epic; on the first row for an item with no task here. */
+/** The card on a move, the cursor on its task, on its folded epic or on its monitor; on the first row of the table for an item with no row here. */
 export function focusEpic(state: PanelState, ctx: Context, m: Move): PanelState {
   const card = {...state, cardMove: moveKey(m.ref), message: ''};
   const e = ctx.epics;
   if (!e) return card;
   const key = moveLaneKey(m);
   const own = e.items.findIndex((i) => i.kind === 'task' && i.key === key);
-  const group = e.tasks.find((t) => t.key === key)?.group;
-  return select(card, e, e.rows, own >= 0 ? own : Math.max(0, e.items.findIndex((i) => i.id === group)));
+  const group = e.tasks.find((t) => t.key === key)?.group ?? monitorItemId(`L${key ?? ''}`);
+  const held = own >= 0 ? own : e.items.findIndex((i) => i.id === group);
+  return select(card, e, e.rows, held >= 0 ? held : epicCursorIndex(e.items, null));
 }
 
 /** The details closed: the whole list again, where it was, with the selected row in view. */
@@ -104,7 +107,7 @@ function withFolds(state: PanelState, ctx: Context, set: EpicFolds, id: string):
 }
 
 /** Folds (open false), opens (true) or toggles (null) a group, or a task with pull requests. */
-function fold(state: PanelState, ctx: Context, item: EpicItem, open: boolean | null): Result {
+function fold(state: PanelState, ctx: Context, item: EpicTableItem, open: boolean | null): Result {
   if (item.kind === 'pr' || item.kind === 'closed' || (item.kind === 'task' && !item.prs)) return [state, null];
   const folded = open === null ? !item.folded : !open;
   if (folded === item.folded) return [state, null];
@@ -119,6 +122,27 @@ function onTask(state: PanelState, intent: Intent, ctx: Context, lane: Lane): Re
   const [next, effect] = update({...state, screen: 'control', mode: 'list', cursorId: row.id}, intent, {...ctx, rows: [row], lanes: new Map(ctx.lanes).set(key, lane)});
   return [{...next, screen: state.screen, mode: state.mode, cursorId: state.cursorId, scroll: state.scroll}, effect];
 }
+
+/**
+ * The monitors above the table are the rows of the control screen: `run` has the control screen with
+ * those rows alone and the cursor on the selected one, so a key and a click act as they do there. What
+ * it selects is selected here, and details that it opens open on this screen.
+ */
+export function onMonitors(state: PanelState, ctx: Context, run: (state: PanelState, ctx: Context) => Result): Result {
+  const e = ctx.epics;
+  if (!e) return [state, null];
+  const item = epicItemAt(state, ctx);
+  const cursorId = item?.kind === 'monitor' ? item.row.id : null;
+  const [next, effect] = run({...state, screen: 'control', mode: 'list', cursorId, inPlace: null}, {...ctx, rows: e.monitors});
+  const back = sameInPlace({...next, screen: state.screen, mode: state.mode, cursorId: state.cursorId, scroll: state.scroll}, state);
+  const to = e.items.findIndex((i) => i.kind === 'monitor' && i.row.id === next.cursorId);
+  const on = to >= 0 && next.cursorId !== cursorId ? {...select(back, e, e.rows, to), message: next.message} : back;
+  const lane = laneOf(e.items[to])?.lane;
+  return [next.mode === 'detail' && lane ? openInPlace(on, lane, next.tab) : on, effect];
+}
+
+/** The keys that act on a monitor as on the control screen; the others move on this screen. */
+const ON_MONITOR: ReadonlySet<Intent['type']> = new Set<Intent['type']>(['activate', 'submit', 'fold', 'foldGroup', 'answer', 'goTo', 'openPr', 'itemFiles', 'start', 'close', 'stopMonitor', 'dataPane', 'tabTo']);
 
 const ACT_OF: Partial<Record<Intent['type'], CardAct>> = {answer: 'answer', goTo: 'focus', openPr: 'openPr', itemFiles: 'files', start: 'start'};
 
@@ -170,11 +194,14 @@ function actOn(state: PanelState, intent: Intent, ctx: Context, item: EpicItem |
 /** b e d: the next task of that kind, also in a folded group (then the group is selected). */
 function nextTask(state: PanelState, ctx: Context, at: number, kind: NextKind, delta: 1 | -1): Result {
   const e = ctx.epics;
-  const heads = (e?.tasks ?? []).flatMap((t) => {
+  const tasks = new Set((e?.tasks ?? []).map((t) => t.key));
+  // a monitor that is also a task of an epic counts once, as that task
+  const monitors = (e?.items ?? []).flatMap((i, index) => (i.kind === 'monitor' && i.row.kind === 'lane' && !tasks.has(i.row.key) ? [{index, lane: i.lane}] : []));
+  const heads = [...monitors, ...(e?.tasks ?? []).flatMap((t) => {
     if (!t.lane) return [];
     const own = e?.items.findIndex((i) => i.kind === 'task' && i.key === t.key) ?? -1;
     return [{index: own >= 0 ? own : e?.items.findIndex((i) => i.id === t.group) ?? 0, lane: t.lane}];
-  });
+  })];
   const hit = nextOfKind(heads, at, kind, delta);
   if (!e || !hit) return [{...state, message: KIND_NONE[kind]}, null];
   return [{...select(state, e, e.rows, hit.index), message: kindLine(kind, hit)}, null];
@@ -195,7 +222,9 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
   const e = ctx.epics;
   const items = e?.items ?? [];
   const at = epicCursorIndex(items, state.epicsCursor);
-  const item = items[at];
+  const selected = items[at];
+  if (selected?.kind === 'monitor' && ON_MONITOR.has(intent.type)) return onMonitors(state, ctx, (s, c) => update(s, intent, c));
+  const item = selected?.kind === 'monitor' ? undefined : selected;
   const go = (to: number): Result => (e && items.length ? [select(state, e, e.rows, Math.max(0, Math.min(items.length - 1, to))), null] : [state, null]);
   switch (intent.type) {
     case 'move': return go(at + intent.delta);
@@ -205,10 +234,10 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
       const epicsScroll = e && items.length ? Math.max(0, Math.min(windowFor(e.total, e.rows).max, state.epicsScroll + intent.lines * 3)) : state.epicsScroll;
       return [epicsScroll === state.epicsScroll ? state : {...state, epicsScroll}, null];
     }
-    case 'epicsItem': return intent.index === at && state.epicsHeld !== item?.id ? epicsUpdate(state, {type: 'activate'}, ctx) : go(intent.index);
+    case 'epicsItem': return intent.index === at && state.epicsHeld !== selected?.id ? epicsUpdate(state, {type: 'activate'}, ctx) : go(intent.index);
     case 'epicsFold': {
       const on = items[intent.index];
-      if (!on) return [state, null];
+      if (!on || on.kind === 'monitor') return [state, null];
       const [next, effect] = fold(go(intent.index)[0], ctx, on, null);
       return [held(next, state, on.id), effect];
     }
@@ -236,12 +265,12 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
       if (intent.open !== false) return [state, null];
       const group = items.findIndex((i) => i.id === item.group);
       const on = items[group];
-      return on ? fold(go(group)[0], ctx, on, false) : [state, null];
+      return on && on.kind !== 'monitor' ? fold(go(group)[0], ctx, on, false) : [state, null];
     }
     case 'foldGroup': {
       if (!item) return [state, null];
       // not the groups that the filter holds open: their fold would show only after Esc
-      const groups = items.flatMap((i) => (i.kind === 'task' || i.kind === 'pr' || i.kind === 'closed' || i.forced ? [] : [i]));
+      const groups = items.flatMap((i) => (i.kind === 'task' || i.kind === 'pr' || i.kind === 'closed' || i.kind === 'monitor' || i.forced ? [] : [i]));
       if (!groups.length) return [{...state, message: HELD}, null];
       const folds = groups.reduce<EpicFolds>((f, i) => setFold(f, i.id, !intent.open, i.byDefault), state.epicsFolds);
       return withFolds(state, ctx, folds, taskOf(item) && intent.open ? item.id : groupOf(item));

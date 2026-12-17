@@ -6,7 +6,7 @@
 // requests have the pieces of ui/PrLink.tsx (Seg pr). Cell module (panel/module-kinds.txt).
 
 import {duration, fit, prParts, wrap, type PrTone} from './derive.js';
-import {DONE_DAYS, nextStep, type EpicEntry, type EpicItem, type EpicsView} from './epics.js';
+import {DONE_DAYS, nextStep, type EpicEntry, type EpicTableItem, type EpicsView} from './epics.js';
 import {selectedNode} from './flow.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {pauseLine} from './pause.js';
@@ -55,7 +55,7 @@ function nameAndMarks(e: Epic, room: number): Seg[] {
 const sectionColor = (s: string): ColorName => SECTION_COLOR[s as Section] ?? 'grey';
 
 /** A task's mark, state, age and step: from its lane, else from the section that epic.sh names. */
-function taskCells(i: Extract<EpicItem, {kind: 'task'}>, now: string): {mark: string; state: string; color: ColorName; age: string; step: string} {
+function taskCells(i: Extract<EpicTableItem, {kind: 'task'}>, now: string): {mark: string; state: string; color: ColorName; age: string; step: string} {
   const section = i.lane?.section ?? i.ref.section;
   const mark = section === 'needs' ? '!' : ['landable', 'merged', 'done', 'closed'].includes(section) ? '✓' : section === 'queued' || section === 'paused' ? '○' : '●';
   const runs = ['needs', 'planning', 'working', 'reviewing', 'monitoring'].includes(section);
@@ -72,7 +72,7 @@ export function prLine(p: {readonly label: string; readonly tone: PrTone; readon
 }
 
 /** The lines of one item, without its cursor column. */
-function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
+function itemLines(i: EpicTableItem, width: number, now: string): Seg[][] {
   const wide = width >= WIDE_EPICS;
   const caret = (folded: boolean, id: string, color: ColorName): Seg[] => [{text: folded ? '▸' : '▾', color, fold: id}, seg(' ')];
   switch (i.kind) {

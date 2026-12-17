@@ -64,6 +64,7 @@ cell model/flow-tall.ts
 cell model/flow-wide.ts
 cell model/time-lines.ts
 cell model/data-view.ts
+cell model/data-tab.ts
 cell model/chart-style.ts
 cell model/tones.ts
 cell model/targets-cells.ts

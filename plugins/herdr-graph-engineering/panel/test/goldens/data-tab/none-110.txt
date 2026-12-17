@@ -1,0 +1,48 @@
+ ▌control│epics│standup  ` switches
+ ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
+ ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [answer] [start] [focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ NEEDS YOU (1) ▸ on the card above… [N address all] │ watch-soil  monitoring · monitor  (Esc: back)
+                                                    │ ‹ gra  rep  act  inf  obs  sta  7 data ›
+ MONITORING (2)                            [expand] │
+     name          check  find until                │ no data yet: this monitor has no data streams
+ ▸ ◉ watch-soil    11:50  2    the rain …  [stop] x │
+ ▸ ◉ watch-rain    11:50  0    the rain …  [stop] x │
+                                                    │
+ PAUSED (1)                              [collapse] │
+ ▾ draw-maze  pair · garden                         │
+   │ paused: reason not given                       │
+                                                    │
+ WORKING (2)                             [collapse] │
+ ▾ sweep-yard  pair · garden                        │
+   │ impl ⟳ 40m ↺1                                  │
+   │ now: impl (claude-impl working)                │
+ ▾ post-holes  pair · shed                          │
+   │ dig ⟳ 40m ↺1                                   │
+   │ now: dig (claude-dig working)                  │
+                                                    │
+ REVIEWING (1)                           [collapse] │
+ ▾ fill-beds  pair · garden                         │
+   │ review-code ⟳ 40m ↺1                           │
+   │ now: review-code (claude-review-code           │
+   │   working)                                     │
+                                                    │
+ QUEUED (1)                              [collapse] │
+ ▾ dig-pond  pair · garden                          │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │ [f focus] [S stop → done] [x move to closed]
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
