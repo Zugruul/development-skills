@@ -243,10 +243,10 @@ test('x while the dismiss of the card is armed never dismisses', () => {
   assert.deepEqual([effect, next.cardArmed], [null, null]);
 });
 
-const landable = (pr: Partial<Lane['prs'][number]>, waits: string): ViewSnapshot => snapOf({epics: [epic('a', 'Apples', [ref('pick', 'landable'), ref('wash', 'working')])]},
-  [lane('pick', 'landable', {prs: [{...PR, ...pr}], next_step: {station: 'merge', kind: 'post', waits_for: waits}}), lane('wash', 'working')]);
-const MERGE = landable({}, 'you: auto-merge is off');
-const DRAFT = landable({isDraft: true}, 'you: the pull request is a draft');
+const landable = (pr: Partial<Lane['prs'][number]>, station: string, waits: string): ViewSnapshot => snapOf({epics: [epic('a', 'Apples', [ref('pick', 'landable'), ref('wash', 'working')])]},
+  [lane('pick', 'landable', {prs: [{...PR, ...pr}], next_step: {station, kind: 'post', waits_for: waits}}), lane('wash', 'working')]);
+const MERGE = landable({}, 'merge', 'you: auto-merge is off');
+const DRAFT = landable({isDraft: true}, 'ready', 'you: mark it ready');
 
 test('s twice confirms [approve merge] and [mark ready], on an epic and on the task', () => {
   for (const [snap, label, wanted] of [[MERGE, 's approve merge', 'merge'], [DRAFT, 's mark ready', 'ready']] as const) {
