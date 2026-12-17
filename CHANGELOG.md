@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.138.1 — 2026-12-17
+
+- fix(herdr-graph-engineering): agy gets a text only in its real input box, and stays open while its subagent works (#999) (`d5ecb4ff`)
+
 ### v0.138.0 — 2026-12-17
 
 - feat(herdr-graph-engineering): a lane can run a role on agy (Antigravity CLI) when the user names it (#987) (`81e72d1d`)
