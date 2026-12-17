@@ -318,6 +318,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/epics.sh"
 # shellcheck source=src/lists.sh
 . "$HERE/src/lists.sh"
+# shellcheck source=src/result.sh
+. "$HERE/src/result.sh"
 # the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
 # shellcheck source=src/copies.sh
 . "$HERE/src/copies.sh"
@@ -1262,7 +1264,7 @@ post_check_do() {
 # says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that each
 # tick says it as a DO line (stopped) with the lane's commands, so it raises an orchestrator event.
 nudge_stopped() {
-    local r="$1" f="$2" lj n ve node agent run pane tf out
+    local r="$1" f="$2" lj n ve node agent run pane tf out rc
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     view_entry "$n" "{}"; ve="$VE"
@@ -1280,7 +1282,9 @@ nudge_stopped() {
         mkdir -p "$(lane_dir "$r")/reports"
         tf="$(lane_dir "$r")/reports/$n-$node-nudge-$run.txt"
         printf 'Your turn ended without the RESULT line of node %s (run %s). If a command of yours ran in the background, it has ended: read its output and go on. Never end a turn waiting for a shell. When the node is done, end as your brief says: report.sh, then the RESULT line.\n' "$node" "$run" >"$tf"
-        if out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; then
+        out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+        # 5, not confirmed: the agent may have it, so it is never sent again (the DO line above follows)
+        if [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]; then
             lane_sh note --repo "$r" --lane "$n" --node "$node" --text "nudged $node run $run" >/dev/null 2>&1
             printf 'DID %s nudged %s (%s): its turn ended with no RESULT line and no work left\n' "$n" "$node" "$agent"
         else
@@ -1765,6 +1769,8 @@ followup_results() {
             continue
         fi
         [ "$live" != working ] || continue
+        # agy waits for its own subagent: Herdr says idle, the round goes on
+        [ "${agent%%-*}" != agy ] || [ -z "$live" ] || ! background_work agy "$(screen_of "$agent" visible 40)" || continue
         [ -z "$live" ] || [ "$seq" != "$(jq -r '.seq // "" | tostring' "$rf" 2>/dev/null)" ] || continue
         [ ! -f "$(lane_dir "$r")/late/$n/$node.json" ] || continue
         at="$(jq -r '.at // 0 | todate' "$rf" 2>/dev/null)"
@@ -3217,12 +3223,12 @@ data_need() {
     session_json "$1" | jq -e --arg t "$2" 'any((.needs // [])[]; .title == $t)' >/dev/null 2>&1 && return 0
     bash "$HERE/session.sh" add --session "$1" --list needs --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
 }
-# data_need_done SESSION LANE NODE: the node runs, so its data rules items are done ("No allowed
-# profile" and "Profile not verified" of that lane and node; the lane's other needs stay)
+# data_need_done SESSION LANE NODE: the node runs, so its start items are done ("No allowed profile",
+# "Profile not verified" and "agy is not signed in" of that lane and node; the lane's other needs stay)
 data_need_done() {
     local id
-    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" \
-        '(.needs // [])[] | select(.title == $a or .title == $b) | .id // empty' 2>/dev/null); do
+    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" --arg c "agy is not signed in: $2 $3" \
+        '(.needs // [])[] | select(.title == $a or .title == $b or .title == $c) | .id // empty' 2>/dev/null); do
         bash "$HERE/session.sh" del --session "$1" --list needs --id "$id" >/dev/null 2>&1 || true
     done
 }
@@ -3335,6 +3341,10 @@ start_node() {
     # kind_rule other, and every reviewing role whose retry goes to a node that ran
     if [ -n "$tgt" ] && { [ "$rule" = other ] || [[ "$role" == *review* ]]; }; then kargs+=(--not "$tgt"); fi
     if ! out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)"; then
+        if grep -q "^NOT SIGNED IN: agy" <<<"$out"; then
+            data_need "$(lane_session "" "$kowner")" "agy is not signed in: $n $node" \
+                "Node $node of lane $n runs on agy. $(head -1 <<<"$out") Then: engine.sh start --lane $n --node $node." "$r" "$n"
+        fi
         if grep -q "NO ALLOWED PROFILE" <<<"$out"; then
             data_need "$(lane_session "" "$kowner")" "No allowed profile: $n $node" \
                 "Lane $n is marked $dtags. No agent profile on this computer may run its node $node: $(head -1 <<<"$out"). Allow a profile for $dtags (/herdr-graph-engineering:data-rules, in a terminal), then: engine.sh start --lane $n --node $node." "$r" "$n"
@@ -4528,20 +4538,35 @@ records_harmed() {
 
 # trust_standing SESSION REPO: the session's standing answer to the folder trust dialog for REPO's
 # checkouts (lane worktrees and clones), empty when there is none: a standing entry whose text names
-# trust, with no repository or this one, or a line of <scratch>/graph-dialogs that names trust and
-# this repository's folder name.
+# trust and that is recorded for this repository, or, recorded for none, whose text names this one
+# (names_repo); else such a line of <scratch>/graph-dialogs. An answer for one repository never
+# answers for another: when none names this one, the user is asked.
 trust_standing() {
-    local sj sc base
+    local sj sc
     sj="$(session_json "$1")"
-    base="${2%/}" base="${base##*/}"
-    jq -r --arg r "${2%/}" '[(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and (((.repo // "") | rtrimstr("/")) as $x | $x == "" or $x == $r)) | .text][0] // empty' <<<"$sj" 2>/dev/null | grep . && return 0
+    jq -r --arg r "${2%/}" '[(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and ((.repo // "") | rtrimstr("/")) == $r) | .text][0] // empty' <<<"$sj" 2>/dev/null | grep . && return 0
+    jq -r '(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and (.repo // "") == "") | .text | gsub("\n"; " ")' <<<"$sj" 2>/dev/null |
+        names_repo "${2%/}" | grep . && return 0
     sc="$(jq -r '.scratch // ""' <<<"$sj" 2>/dev/null)"
-    [ -n "$sc" ] && [ -n "$base" ] && [ -s "$sc/graph-dialogs" ] || return 0
-    grep -i 'trust' "$sc/graph-dialogs" | grep -F -- "$base" | head -1
+    [ -n "$sc" ] && [ -s "$sc/graph-dialogs" ] || return 0
+    grep -i 'trust' "$sc/graph-dialogs" | names_repo "${2%/}"
     return 0
 }
+# names_repo REPO: the first line of stdin that names this repository: its path or a path in it, or its
+# folder name as a whole word (also as the end of owner/name). An absolute path that only ends in that name is another repository
+names_repo() {
+    awk -v r="$1" -v h="$HOME" 'BEGIN { b = r; sub(/.*\//, "", b); if (b == "") exit }
+        { n = split($0, w, /[ \t"`,;()\047]+/)
+          for (i = 1; i <= n; i++) {
+              t = w[i]; sub(/[.:!?\/]+$/, "", t)
+              if (substr(t, 1, 2) == "~/") t = h substr(t, 2)
+              if (t == "") continue
+              if (t == b || t == r || index(t, r "/") == 1) { print; exit }
+              if (substr(t, 1, 1) != "/" && length(t) > length(b) && substr(t, length(t) - length(b)) == "/" b) { print; exit }
+          } }'
+}
 # trust_apply LANE NODE AGENT PANE TEXT: answers the folder trust dialog of AGENT in PANE with the
-# standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code and Codex) and
+# standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code, Codex and agy) and
 # records it; the next start sends the brief once the agent is past the dialog.
 trust_apply() {
     hx pane send-keys "$4" enter >/dev/null 2>&1 || return 1

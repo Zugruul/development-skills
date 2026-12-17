@@ -1,7 +1,7 @@
 ---
 name: task-surveyor
 description: Surveys a task lane's task read-only (what is there, what is needed, sizes, licences, risks; the root cause in mode fix) and writes the lane's graph of named step nodes.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: read
 ---
 ## Objective

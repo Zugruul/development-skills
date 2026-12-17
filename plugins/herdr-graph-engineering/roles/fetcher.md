@@ -1,7 +1,7 @@
 ---
 name: fetcher
 description: Fetches the data of one allowed data request from a marked source, on a profile that may read it, anonymizes it with the intake sanitizer and writes only the anonymized result to the lane's inbox.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: read
 ---
 ## Objective

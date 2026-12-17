@@ -34,7 +34,12 @@
 # profile's args to ARGS. No such kind: NO ALLOWED PROFILE (exit 6). When the data rules leave the
 # --not kind as the only one, it prints DIVERSITY-OFF (a fresh agent of that kind runs it). Work with
 # no mark gets the kind's default profile (PROFILE only) when the rule file has one.
-# Read access: no kind gets a CLI read-only mode. Each kind's mode either blocks writing the
+# agy (src/agy.sh): model, effort, mode, extra folders and session rules. It is no candidate while it
+# has no login that this plugin can see (WARNING in the list; NOT SIGNED IN, exit 6, for a chosen
+# one): an agy without a login opens the browser. The user signs in.
+# A lane's input add_dirs gives its agents more folders (--add-dir: claude, codex, agy).
+# Read access: agy itself refuses a write in the lane's checkout (GUARD agy: a deny rule in its
+# session settings). No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
 # report or draft outside the checkout, or blocks running tests (claude --disallowedTools Write,
 # opencode --agent plan, codex --sandbox read-only), which the read roles require. The kind runs
 # in its normal mode; the read-only rules are in the role's brief and the orchestrator's check
@@ -47,6 +52,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/prefs.sh
 . "$HERE/src/prefs.sh"
+# shellcheck source=src/agy.sh
+. "$HERE/src/agy.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -86,6 +93,8 @@ front="$(awk 'NR==1 && /^---$/ {f=1; next} f && /^---$/ {exit} f' "$rfile" | yq 
 [ -n "$access" ] || access="$(printf '%s' "$front" | jq -r '.access // "write"')"
 case "$access" in read | write) ;; *) die "--access must be read or write" 2 ;; esac
 model="$(printf '%s' "$front" | jq -r '.model // empty')"
+effort="$(printf '%s' "$front" | jq -r '.effort // empty')"
+case "$effort" in *[!abcdefghijklmnopqrstuvwxyz]*) die "ROLE: effort of $rfile must be one word (low, medium, high)" 6 ;; esac
 kinds="$(printf '%s' "$front" | jq -r '(.kind // ["claude"]) | if type == "array" then .[] else . end')"
 
 # The kinds herdr supports, from `herdr agent start --help` ("[possible values: a, b, c]").
@@ -101,8 +110,13 @@ present() { # kind -> 0 when herdr supports it (or herdr gave no list) and it is
     if [ -n "$supported" ]; then
         case " $supported " in *" $1 "*) ;; *) return 1 ;; esac
     fi
+    [ "$1" != agy ] || [ -z "$nologin" ] || return 1
     command -v "$1" >/dev/null 2>&1
 }
+# agy is installed but has no login: never started (it would open the browser), the user is asked
+nologin=""
+if command -v agy >/dev/null 2>&1 && ! agy_signed_in; then nologin="$(agy_no_login)"; fi
+[ -z "$nologin" ] || [ "$choice" != agy ] || die "$nologin" 6
 
 # The preferred-agents setting: allowed = the kinds it allows for this pick ("" = every kind).
 root="" pattern="" lfile=""
@@ -122,8 +136,9 @@ case "$pval" in
     list)
         for k in $(jq -r '.val[]' <<<"$ppick"); do
             if present "$k"; then allowed="$allowed $k"
-            else pnotes="$pnotes${pnotes:+$'\n'}WARNING $k is not installed; ignored (preferred-agents, $pscope)"; fi
+            elif [ "$k" != agy ] || [ -z "$nologin" ]; then pnotes="$pnotes${pnotes:+$'\n'}WARNING $k is not installed; ignored (preferred-agents, $pscope)"; fi
         done
+        [ -n "$allowed" ] || [ -z "$nologin" ] || ! jq -e '.val | index("agy")' <<<"$ppick" >/dev/null || die "$nologin" 6
         [ -n "$allowed" ] || die "NO KIND: preferred-agents ($pscope: $(jq -r '.text' <<<"$pstate")) allows only $(jq -r '.val | join(", ")' <<<"$ppick") for $pkey, and none of them is installed" 6 ;;
     other)
         # any installed kind outside the default list; none: the default list itself
@@ -211,8 +226,10 @@ prefs_lines() {
     [ "$pkey" = none ] || printf 'PREFERRED %s (%s, %s)\n' "${allowed:-any}" "$pscope" "$pkey"
     [ -z "$pnotes" ] || printf '%s\n' "$pnotes"
     [ -z "$diversity" ] || printf '%s\n' "$diversity"
+    [ -z "$nologin" ] || printf 'WARNING agy is not signed in, so it is left out: %s\n' "${nologin#NOT SIGNED IN: }"
 }
 if [ -z "$list" ]; then
+    [ -z "$nologin" ] || die "$nologin" 6
     others="" left=""
     [ -z "$supported" ] || others=" nor any other kind herdr supports"
     [ "$without" = " " ] || left=" (left out:${without% })"
@@ -272,6 +289,9 @@ prefs_lines
 args=""
 # claude: the lane settings (no idle compaction, no autocompact override; see src/common.sh).
 # Codex and OpenCode have no idle compaction and get no override from here: their arguments stay.
+lj='{}' held=0
+[ -z "$lfile" ] || lj="$(read_json "$lfile")" || lj='{}'
+extra_dirs "$lj"
 [ "$pick" != claude ] || args="--settings $LANE_CLAUDE_SETTINGS"
 if [ -n "$model" ]; then
     case "$pick" in
@@ -279,6 +299,16 @@ if [ -n "$model" ]; then
         opencode | codex) args="-m $model" ;;
     esac
 fi
+case "$pick" in
+    agy)
+        ld=""; [ -z "$root" ] || ld="$(lane_dir "$root" 2>/dev/null)"
+        agy_args "$access" "$(lane_checkout "$lj")" "$ld" "$model" "$effort" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
+        args="$AGY_ARGS" held="$AGY_HELD" ;;
+    claude | codex) for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do args="${args:+$args }--add-dir $d"; done ;;
+    *) [ "${#EXTRA_DIRS[@]}" -eq 0 ] || EXTRA_WARN="$EXTRA_WARN${EXTRA_WARN:+$'\n'}WARNING add_dirs: $pick has no option for more folders; left out" ;;
+esac
+[ -z "$effort" ] || [ "$pick" = agy ] || echo "NOTE effort $effort of the role reaches only agy; $pick runs with its own"
+[ -z "$EXTRA_WARN" ] || printf '%s\n' "$EXTRA_WARN"
 # the profile: with a mark, the allowed one of this kind; with none, the kind's default (when the
 # rule file has one). Its args join ARGS; its env goes to herdr tab create --env (engine.sh start)
 plines=""
@@ -291,4 +321,8 @@ pargs="$(sed -n 's/^ARG //p' <<<"$plines" | paste -sd' ' -)"
 [ -z "$pargs" ] || args="${args:+$args }$pargs"
 printf 'KIND %s\nARGS %s\nROLE %s (%s)\n' "$pick" "$args" "$rfile" "${found##*	}"
 [ -z "$plines" ] || grep -E '^(PROFILE|ENV) ' <<<"$plines"
+if [ "$access" = read ] && [ "$held" = 1 ]; then
+    echo "GUARD agy: agy refuses a write in the checkout to its file tools, and its sandbox refuses it to a command; a command that runs outside the sandbox is not held, so the checkout must still be unchanged after the node"
+    exit 0
+fi
 [ "$access" != read ] || echo "GUARD brief: $pick runs in its normal mode; the role's read-only rules are in its brief, and the checkout must be unchanged after the node"

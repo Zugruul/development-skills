@@ -1,7 +1,7 @@
 ---
 name: ui-taste
 description: Learns what the user likes in short ui-options rounds on the hub and records a taste profile from the user's picks only.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: write
 ---
 ## Objective

@@ -1,7 +1,7 @@
 ---
 name: ui-options-designer
 description: Presents 2 to 4 UI options per screen on the ui-design hub in the design system, derives more from the user's picks until the user approves a set, and records every approval.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: write
 ---
 ## Objective

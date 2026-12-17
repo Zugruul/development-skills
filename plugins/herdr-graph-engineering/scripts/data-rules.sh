@@ -2273,7 +2273,7 @@ cmd_pick() {
             *) usage "$USAGE" ;;
         esac
     done
-    case "$kind" in claude | codex | opencode) ;; *) usage "$USAGE (--kind is claude, codex or opencode)" ;; esac
+    case "$kind" in claude | codex | opencode | agy) ;; *) usage "$USAGE (--kind is claude, codex, opencode or agy)" ;; esac
     [ "$tagsset" = 1 ] || usage "$USAGE"
     tags="$(dr_parse_tags "$tags")" || exit 2
     dr_load
@@ -2285,6 +2285,8 @@ cmd_pick() {
     fi
     local tw
     tw="$(jq -r 'join(",")' <<<"$tags")"
+    # the hooks of this plugin do not run in agy, and a hook of agy that fails lets the call through
+    [ "$kind" != agy ] || { printf 'NO ALLOWED PROFILE agy for %s: this plugin has no guard in agy, so agy never works on protected data\n' "$tw"; exit 6; }
     case "$DR_STATE" in
         none) printf 'NO ALLOWED PROFILE %s for %s: answer none: no profile on this computer may handle protected data\n' "$kind" "$tw"; exit 6 ;;
         protected) ;;

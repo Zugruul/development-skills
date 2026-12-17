@@ -1,7 +1,7 @@
 ---
 name: asserter
 description: After a hotfix merged, checks on the base branch that the problem is fixed, by rerunning its focused test or the repro of the brief, and records pass or fail.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: read
 ---
 ## Objective

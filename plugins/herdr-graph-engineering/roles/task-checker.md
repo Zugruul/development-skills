@@ -1,7 +1,7 @@
 ---
 name: task-checker
 description: The verify node of a task lane - checks, read-only, that the task is done and works, from its real outcome and not from the steps' reports.
-kind: [codex, opencode, claude]
+kind: [codex, opencode, claude, agy]
 access: read
 ---
 ## Objective

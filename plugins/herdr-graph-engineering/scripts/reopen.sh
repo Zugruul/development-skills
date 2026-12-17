@@ -19,6 +19,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/agy.sh
+. "$HERE/src/agy.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -50,8 +52,13 @@ case "$kind" in
     claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
     codex) args=(resume "$sid") ;;
     opencode) args=(--session "$sid") ;;
+    agy)
+        agy_signed_in || die "NOT REOPENED: $(agy_no_login)" 6
+        agy_resume_args "$repo" "$lj" "$name" "$sid"; read -r -a args <<<"$AGY_ARGS" ;;
     *) die "NOTHING TO REOPEN: no known way to resume a $kind agent (session id $sid)" 6 ;;
 esac
+extra_dirs "$lj"
+case "$kind" in claude | codex) for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do args+=(--add-dir "$d"); done ;; esac
 list="$(hx agent list 2>/dev/null)" || die "herdr does not say which agents are live"
 live="$(jq -r --arg a "$name" '[.result.agents[]? | select(.name == $a) | .pane_id // "?"][0] // empty' <<<"$list")"
 [ -z "$live" ] || { printf 'ALREADY LIVE %s in pane %s\n' "$name" "$live"; exit 0; }

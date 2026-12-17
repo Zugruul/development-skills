@@ -1,7 +1,7 @@
 ---
 name: ui-researcher
 description: Finds the design system and the prior art for a UI, read-only, and writes a findings file with sources, an Adapt part and a New ideas part.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: read
 ---
 ## Objective

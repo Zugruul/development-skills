@@ -1,7 +1,7 @@
 ---
 name: implementer
 description: Implements one change in its own worktree, test first, and commits it.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: write
 ---
 ## Objective

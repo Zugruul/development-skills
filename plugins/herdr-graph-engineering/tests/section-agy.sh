@@ -269,6 +269,15 @@ yy drift --repo "$Y_REPO" >/dev/null 2>&1
 out="$(yy engine tick --repo "$Y_REPO" 2>&1)"
 check_absent "a nudge that Herdr did not confirm is not sent again" "Your turn ended" "$(cat "$Y_TMP/calls.log")"
 yset 'del(.prompt)'
+yy lane node --repo "$Y_REPO" --lane q --node impl --status "done" --result pass --ref x >/dev/null 2>&1
+yfu="$Y_TMP/state/herdr-graph/followups/agy-q-impl.json"
+jq -cn --argjson t "$(($(date +%s) + 5))" '{agent: "agy-q-impl", at: $t, file: "m", seq: "0"}' >"$yfu"
+yscreen "$ysub"
+check_absent "a follow-up round goes on while its subagent works" "followup-result" "$(yy engine tick --repo "$Y_REPO" --lane q --wait 2>&1)"
+yscreen "  All done.
+
+$yfoot"
+check "and ends when nothing is left" "DO q followup-result - impl (agy-q-impl)" "$(yy engine tick --repo "$Y_REPO" --lane q --wait 2>&1)"
 
 echo "== agy: tokens from its own transcript =="
 ystep() { printf '{"step_index":%s,"created_at":"%s","type":"PLANNER_RESPONSE","source":"m","status":"DONE","content":"x","model":"%s","input_tokens":%s,"cache_read_tokens":%s,"output_tokens":%s}\n' "$@"; }

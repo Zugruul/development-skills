@@ -1,7 +1,7 @@
 ---
 name: fast-implementer
 description: Makes the smallest fix for an urgent problem, with a focused test, and commits it and opens the draft pull request quickly.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: write
 ---
 ## Objective

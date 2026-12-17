@@ -1,7 +1,7 @@
 ---
 name: task-reporter
 description: Writes a task lane's final report from its steps and its verify - what changed, how to undo it, what the user must still do - read-only.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: read
 ---
 ## Objective

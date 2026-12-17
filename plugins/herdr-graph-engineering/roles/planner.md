@@ -1,7 +1,7 @@
 ---
 name: planner
 description: Drafts a custom lane graph (a pattern file) for an idea that no shipped pattern fits; read-only.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: read
 ---
 ## Objective

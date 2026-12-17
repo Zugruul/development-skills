@@ -1,7 +1,7 @@
 ---
 name: ui-reporter
 description: Writes a styled, self-contained HTML report and its Markdown twin in docs/ from ONLY the UI options the user approved, with alternatives, the taste profile and sources.
-kind: [claude, codex, opencode]
+kind: [claude, codex, opencode, agy]
 access: write
 ---
 ## Objective
