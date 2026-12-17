@@ -253,7 +253,7 @@ test('another top tab closes the details and control is as it was', () => {
   assert.deepEqual([control.screen, control.mode, control.tab, control.detailScroll, control.inPlace, control.cursorId], ['control', 'detail', 'report', 4, null, CONTROL.cursorId]);
   const {epics: _epics, ...none} = RICH;
   const [left] = act(open, {type: 'help'}, none);
-  assert.deepEqual([left.screen, left.tab, left.inPlace], ['control', 'report', null]);
+  assert.deepEqual([left.screen, left.inPlace?.key], ['epics', open.inPlace?.key], 'the last epic went away: the details stay');
 });
 
 test('the pointer is a hand on the marker, the number and the tabs of the details', () => {

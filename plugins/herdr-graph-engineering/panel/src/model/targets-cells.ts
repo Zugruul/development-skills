@@ -13,7 +13,7 @@ import type {Lane, ViewSnapshot} from './types.js';
 import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} from './editor-cells.js';
 import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
-import type {Extent, Popup} from '../state/update.js';
+import {isTextPopup, type Extent, type Popup} from '../state/update.js';
 import type {Line} from './lines.js';
 import {START_MARK, type Row} from './row-model.js';
 import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
@@ -358,13 +358,13 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   const tw = popupTextWidth(columns);
   const choices = popupChoices(p, ctx.lanes, ctx.real);
   const choiceRows = placeButtons(choices, tw);
-  const draft = p.kind === 'answer' ? draftView(p, ctx.popup.draftMax ?? EDITOR_MAX_ROWS, tw) : null;
+  const draft = isTextPopup(p) ? draftView(p, ctx.popup.draftMax ?? EDITOR_MAX_ROWS, tw) : null;
   const draftRows = draft?.rows.length ?? 1;
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': case 'note': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
-    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
+    case 'answer': case 'setup': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;

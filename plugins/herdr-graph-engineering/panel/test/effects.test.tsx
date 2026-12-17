@@ -389,3 +389,9 @@ test('closed request: an orchestrator Herdr does not know is skipped, the next o
   writeFileSync(join(root, 'notfound-graph'), '');
   assert.deepEqual(await fx.run(req), bad('no live orchestrator (graph-2, graph are gone); start one, or ask in its chat'));
 });
+
+test('epics setup request: one message to the first live orchestrator', async () => {
+  reset();
+  assert.deepEqual(await fx.run({type: 'epicsSetup', targets: ['graph', 'graph-2'], message: 'Epics setup request v1', text: ''}), ok('asked graph to set up epics'));
+  assert.deepEqual(recorded().filter((l) => l.startsWith('herdr agent prompt ')), ['herdr agent prompt graph Epics setup request v1']);
+});

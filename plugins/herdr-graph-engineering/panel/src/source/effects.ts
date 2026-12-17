@@ -83,6 +83,7 @@ function mockLine(effect: Effect): string {
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
       case 'addressAll': return effect.sends.map((s) => `mock: herdr agent prompt ${s.owner} "Address all NEEDS YOU items v1 …" (${s.count} items)`).join('; ');
+      case 'epicsSetup': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …"`;
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
@@ -242,6 +243,22 @@ export function realEffects(opt: RealEffectsOptions): Effects {
 
   /** Before anything opens on the user's screen: '' or why not (open-guard.ts). One per panel: it holds the limit. */
   const guard = openGuard({env, run, herdr, ...(opt.now ? {now: opt.now} : {})});
+
+  /**
+   * One message to the first live orchestrator: the next one only when Herdr says this one does not
+   * exist, so nothing was delivered; any other failure may have delivered it, so nothing is sent again.
+   */
+  const askFirst = async (targets: readonly string[], message: string, what: string): Promise<Outcome> => {
+    const gone: string[] = [];
+    const said = (): string => gone.map((g) => `${g} is gone; `).join('');
+    for (const name of targets) {
+      const {code, out} = await herdr(['agent', 'prompt', name, message]);
+      if (code === 0) return ok(`${said()}asked ${name} to ${what}`);
+      if (/agent_not_found/.test(out)) { gone.push(name); continue; }
+      return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
+    }
+    return bad(`no live orchestrator${gone.length ? ` (${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone)` : ''}; start one, or ask in its chat`);
+  };
 
   /** The bash panel's prompt poll: retry the waiting prompt while its mark is there. */
   const retryPrompt = (session: string): void => {
@@ -460,20 +477,10 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('session.sh', ['idea', 'del', '--session', effect.session, '--name', effect.name]);
           return code === 0 ? ok(`deleted note "${effect.name}"`) : bad(`could not delete note "${effect.name}" (exit ${code})${tail(out)}`);
         }
-        case 'closedRequest': {
-          // one message (references/closing.md, "Closed lanes request"): the next orchestrator only when
-          // Herdr says this one does not exist, so nothing was delivered; any other failure may have
-          // delivered it, so nothing is sent again
-          const gone: string[] = [];
-          const said = (): string => gone.map((g) => `${g} is gone; `).join('');
-          for (const name of effect.targets) {
-            const {code, out} = await herdr(['agent', 'prompt', name, effect.message]);
-            if (code === 0) return ok(`${said()}asked ${name} to ${effect.what}`);
-            if (/agent_not_found/.test(out)) { gone.push(name); continue; }
-            return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
-          }
-          return bad(`no live orchestrator${gone.length ? ` (${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone)` : ''}; start one, or ask in its chat`);
-        }
+        // references/closing.md, "Closed lanes request"
+        case 'closedRequest': return askFirst(effect.targets, effect.message, effect.what);
+        // the epic skill, "Epics setup request"
+        case 'epicsSetup': return askFirst(effect.targets, effect.message, 'set up epics');
         case 'startItem': {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
           if (!effect.owner) return bad(noOwner(effect.item));

@@ -49,7 +49,7 @@
 #       0 turns it off): a rule that waits for time fires at most that much later (src/tickskip.sh).
 #       The pull request facts come from the cache <lane folder>/gh-facts.json (ghfacts.sh); the
 #       tick reads no pull request with gh. While the cache is stale (the fetcher backs off) the
-#       facts are marked unknown, so nothing moves on them. view.json entries carry .gh: the
+#       facts are marked unknown, so nothing moves on them. view-repos.json carries .gh: the
 #       cache's {ok_at, fetched_at, stale_since, backoff_until, error}. --no-gh (and the event and
 #       panel paths, where src/gh.sh refuses gh) also skips the two gh actions: ready and land.
 #       Ready and land run only in the loop's own tick (engine.sh loop passes --act) or from a
@@ -1748,6 +1748,21 @@ agent_watch() {
     done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // "" | if . == "" then "-" else . end), (.seq // "-" | tostring), (.ended_at // "" | fromdateiso8601? // 0)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
+# tab_answers REPO LANE FILE VIEW-ENTRY: the user answered, in its own tab, an agent whose client has no
+# hooks: it works again (another state_change_seq than when its question was recorded, agent_seq) and
+# nothing was sent to it since (src/herdr.sh send_mark). The text is not known; lane.sh tab-answer.
+tab_answers() {
+    local node agent at sent
+    grep -q 'agent_seq:' "$3" 2>/dev/null || return 0
+    while IFS=$'\t' read -r node agent at; do
+        sent="$(cat "$(sent_file "$agent")" "$(sent_file _any)" 2>/dev/null | jq -s 'map(.at) | max // 0' 2>/dev/null)"
+        [ "${sent:-0}" -lt "$at" ] || continue
+        lane_sh tab-answer --repo "$1" --lane "$2" --node "$node" >/dev/null && MOVED=1 && printf 'DID %s question of %s answered in its tab\n' "$2" "$node"
+    done < <(read_json "$3" 2>/dev/null | jq -r --slurpfile ve <(printf '%s' "$4") '[(.questions // [])[] | select(.answer == null and .agent_seq != null) | . as $q
+        | ($ve[0].nodes // [])[] | select(.node == $q.node and .live == "working" and (.seq | tostring) != ($q.agent_seq | tostring))
+        | [.node, .agent, ($q.at | fromdateiso8601)]] | unique_by(.[0])[] | @tsv' 2>/dev/null)
+}
+
 # followup_results REPO LANE FILE VIEW-ENTRY: a round sent to the agent of a node that is not running
 # (brief.sh send records it in <state>/herdr-graph/followups/<agent>.json) is a DO followup-result
 # line at every tick once that agent settled after the send (idle, done, blocked or gone; its
@@ -1914,6 +1929,7 @@ reconcile() {
     [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
     [ "$c" -eq 1 ] || agent_watch "$r" "$d" "$n" "$ve"
     [ "$c" -eq 1 ] || followup_results "$r" "$n" "$f" "$ve"
+    [ "$c" -eq 1 ] || tab_answers "$r" "$n" "$f" "$ve"
     # a finished lane held by CI: what it waits for, or what to do
     if [ -n "$hold" ] && [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" = working ]; then
         case "$hold" in
@@ -1976,10 +1992,12 @@ view_empty_refused() {
 # (src/view.sh view_cache_assemble). A lane file that cannot be read is an entry {lane, root, section:
 # "not migrated", error}. Then the panel's slim view of the same to view-panel.json (VIEW_SLIM_JQ, and
 # the cached slim entries), also atomically. Before them, $VIEW_REPOS (build) to view-repos.json: each
-# repository's closed-keep and the live orchestrators, also with no lane.
+# repository's closed-keep and the live orchestrators, also with no lane, and .gh, the state of the GitHub
+# facts cache: its times change with each read, so they are in this one small file and in no lane entry.
 # After view.json, the per-lane view files view.d/ and view.seq (src/view.sh view_d_write).
+# A file whose text did not change is only touched (src/view.sh view_put).
 write_view() {
-    local d="$1" r="$2" f e bad="" tmp g lines="" cached=$'\n'
+    local d="$1" r="$2" f e bad="" w g lines="" cached=$'\n'
     # a cached closed lane was read when it was cached and has not changed since (view_cache_plan)
     [ ! -f "$d/view-closed.idx" ] || cached="$cached$(cut -f1 "$d/view-closed.idx")"$'\n'
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1993,27 +2011,29 @@ write_view() {
         bad="$bad$e"$'\n'
     done
     # the repository facts first (view-repos.json; the panel reads it when view.json changes)
-    tmp="$(mktemp "$d/view-repos.json.XXXXXX")" || return 0
-    if printf '%s\n' "${VIEW_REPOS:-}" | jq -ce 'objects' >"$tmp" 2>/dev/null; then mv "$tmp" "$d/view-repos.json"; else rm -f "$tmp"; fi
     g="$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null)" && [ -n "$g" ] || g=null
-    tmp="$(mktemp "$d/view.json.XXXXXX")" || return 0
+    # the new texts are made in the temporary folder: the lane folder can be on a slow disk
+    w="$(mktemp -d)" && [ -n "$w" ] || return 0
+    # a tick that is stopped in here removes them (tick_tmp_clean)
+    tick_tmp "$w/lines"; tick_tmp "$w/view"; tick_tmp "$w/slim"
+    ! printf '%s\n' "${VIEW_REPOS:-}" | jq -ce --argjson g "$g" 'objects | . + {gh: $g}' >"$w/repos" 2>/dev/null || view_put "$w/repos" "$d/view-repos.json"
     if view_d_on; then
         # one jq gives the entries one per line with their view.d file names: view.json is made of them
         # and view_d_write reads them, so the per-lane files cost no second parse of the view
-        lines="$(mktemp "$d/view.json.lines.XXXXXX")" || { rm -f "$tmp"; return 0; }
-        if ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" lines >"$lines" || ! view_d_json "$lines" >"$tmp"; then
-            rm -f "$tmp" "$lines"; return 0
+        lines="$w/lines"
+        if ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" lines >"$lines" || ! view_d_json "$lines" >"$w/view"; then
+            rm -rf "${w:?}"; return 0
         fi
-    elif ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" full >"$tmp"; then rm -f "$tmp"; return 0; fi
+    elif ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" full >"$w/view"; then rm -rf "${w:?}"; return 0; fi
     # an empty view never replaces a non-empty one while lane files are there: a failed build (build
     # sets "[]" when view_build fails) is not "no lanes". Kept, and the writer logged to view-guard.log
-    if view_empty_refused "$d" "$tmp"; then rm -f "$tmp" "$lines"; return 0; fi
-    mv "$tmp" "$d/view.json"
+    if view_empty_refused "$d" "$w/view"; then rm -rf "${w:?}"; return 0; fi
+    view_put "$w/view" "$d/view.json"
     # the per-lane view files and view.seq, from the lines of the new view.json (src/view.sh view_d_write)
-    if [ -n "$lines" ]; then view_d_write "$d" "$lines"; rm -f "$lines"; fi
+    [ -z "$lines" ] || view_d_write "$d" "$lines"
     # the panel's slim view of the same entries; the scripts read view.json
-    tmp="$(mktemp "$d/view-panel.json.XXXXXX")" || return 0
-    if { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" "$g" slim >"$tmp"; then mv "$tmp" "$d/view-panel.json"; else rm -f "$tmp"; fi
+    ! { printf '%s\n' "$VIEW"; printf '%s' "$bad"; } | view_cache_assemble "$d" slim >"$w/slim" || view_put "$w/slim" "$d/view-panel.json"
+    rm -rf "${w:?}"
     # the standup summary of every lane (src/standup.sh), only when it changes
     standup_view_write "$d"
     # the counts per epic (src/epics.sh), only when the view changed. SKIP_G is the checksum of the view of

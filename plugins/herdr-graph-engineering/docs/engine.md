@@ -31,12 +31,12 @@ A tick skips a lane whose inputs did not change since its last full run, and pri
 A tick builds the `view.json` entries of the open lanes only. The entries of the closed lanes come from a cache in the lane folder: `view-closed.json`, `view-closed-slim.json` (the form for `view-panel.json`) and `view-closed.idx`. The tick builds the entry of a closed lane again in these cases:
 
 - Its lane file or its cost file changed, or the lane closed.
-- A script in `scripts/src/` changed. The checksum covers only `scripts/src/*.sh`, not `engine.sh`. The rules by which the migrate step and the closed-lane step skip a cached lane are in `scripts/src/common.sh` (`MIGRATE_JQ`), so a change to them builds every closed lane again.
-- The stats window moved to the next hour or day, and the lane has history in the old window or the new window.
+- A script that builds the view changed: one of the files that `VIEW_CODE_FILES` in `scripts/src/view.sh` names. An update that changes none of them keeps the cache. `engine.sh` is not one of them. The rules by which the migrate step and the closed-lane step skip a cached lane are in `scripts/src/common.sh` (`MIGRATE_JQ`), so a change to them builds every closed lane again.
+- The stats window moved to the next hour or day, and the lane has history in the old window or the new window. A history line of an epic change (`epic = ...`) does not count.
 
 A lane-scoped tick (`--lane`) and a full tick both use the cache. The migrate step and the closed-lane step skip a cached lane too. In a lane folder with 247 closed lanes, a lane-scoped tick takes about 3 s on a local disk (before: about 11 s). Its view part takes about 2.5 s (before: about 10 s). A closed lane keeps the decisions and action items of its last build.
 
-Beside `view.json` the tick writes one file per lane, `view.d/<file>.json`, with `view.d/index.json` and `view.seq` (`references/view-contract.md`, "view.d and view.seq"). It writes a lane file only when the entry changed, so a tick with no change writes none of them. The same `jq` that builds `view.json` gives the lines of the lane files. On a folder of 292 lanes the tick takes about 26 ms more (`tests/section-viewdcost.sh`). `HERDR_GRAPH_VIEW_D=0` turns the files off.
+Beside `view.json` the tick writes one file per lane, `view.d/<file>.json`, with `view.d/index.json` and `view.seq` (`references/view-contract.md`, "view.d and view.seq"). It writes a lane file only when the entry changed, so a tick with no change writes none of them. The times of the last GitHub read are only in `view-repos.json`, so a read that changes no lane writes no lane entry. When the text of `view.json` or `view-panel.json` did not change, the tick moves only its modification time. The same `jq` that builds `view.json` gives the lines of the lane files. On a folder of 292 lanes the tick takes about 26 ms more (`tests/section-viewdcost.sh`). `HERDR_GRAPH_VIEW_D=0` turns the files off.
 
 Every lock folder holds the pid of its owner and the identity of that process (`ident`: the boot id and start time from `/proc`, else `ps -o lstart=`). A live process that reuses the pid of a dead owner does not hold the lock. One rule removes a stale lock (`lock_reap`, `src/lockid.sh`), with one remover at a time. The maximum age of a live coalesce holder counts by its own run time (`ps -o etime=`), so a jump of the wall clock after a sleep does not take its lock.
 
@@ -158,6 +158,12 @@ A lane file changes only when the orchestrator records a node. Thus the picture 
    - the client's own error.
 
    With a hook claim, the screen is not read. Background tasks or crons with no result mean "not finished". A new turn drops the old claim.
+
+   **An answer in the agent's own tab.** When the user sends a message there, or answers the dialog there, the recorded questions of that agent are answered (`lane.sh tab-answer`), with the user's words and "answered in the agent's tab". An answer to a live ask is a note in the lane file. Rules:
+   - Only the questions of that node that were asked before the message close. Plan approvals, data requests, failures and the engine's own questions stay.
+   - A message that the orchestrator or the engine sent does not count. `brief.sh` and the engine mark the text they send. The `hook.sh send` hook marks a direct `herdr agent prompt` or `send-keys` of a graph agent; that mark holds 120 seconds. Notifications of the client do not count.
+   - Text in the input box that is not sent does not count.
+   - A client with no hooks (agy, for example): the question closes when the agent works again after it asked and nothing was sent to it. The text is not known then.
 3. **Its result file**, `<output file>.result.json`: `{node, run, result, ref, final}`. Each start of a node has a run id (`lane.sh node` prints `RUN <id>`). A file of another run or another node is ignored.
 4. **Its screen**, strictly. Only a line that *is* `NODE <node> RESULT: pass|fail|question <ref>` counts. Spaces or a known bullet may come before it. A question counts only while no newer prompt follows it. Quotes, examples, the template of the brief and text after two spaces do not count.
 

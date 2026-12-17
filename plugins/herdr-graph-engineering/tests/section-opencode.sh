@@ -47,6 +47,11 @@ drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")")" >/dev/null
 check "a question keeps its exact text and options" "question Which time zone? [UTC | local]" "$(oc_claim '"\(.kind) \(.ref)"')"
 drive w1:p2 "$(sc "$SES" "$(ev question.replied '{"sessionID": "ses_main", "requestID": "que_1", "answers": [["UTC"]]}')")" >/dev/null
 check "answered: the claim goes" "gone" "$(oc_claim .kind)"
+os lane ask --repo "$O_REPO" --lane o --node investigate --text "Which time zone?" >/dev/null
+drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")" "$(ev question.rejected '{"sessionID": "ses_main", "requestID": "que_1"}')")" >/dev/null
+check "a dismissed dialog answers no recorded question" "null" "$(os lane show --repo "$O_REPO" --lane o --json | jq -r '.questions[-1].answer')"
+drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")" "$(ev question.replied '{"sessionID": "ses_main", "requestID": "que_1", "answers": [["UTC"]]}')")" >/dev/null
+check "an answered one does, with its text" "answered in the agent's tab: UTC" "$(os lane show --repo "$O_REPO" --lane o --json | jq -r '.questions[-1].answer')"
 drive w1:p2 "$(sc "$SES" "$(ev question.asked "$Q")" "$(ev question.rejected '{"sessionID": "ses_main", "requestID": "que_1"}')")" >/dev/null
 check "dismissed: the claim goes" "gone" "$(oc_claim .kind)"
 drive w1:p2 "$(sc "$SES" "$(ev permission.asked '{"sessionID": "ses_main", "id": "per_1", "permission": "bash", "patterns": ["rm *"], "metadata": {"command": "rm -rf build"}, "always": []}')")" >/dev/null

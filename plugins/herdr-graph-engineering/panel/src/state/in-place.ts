@@ -7,8 +7,7 @@
 
 import {laneKey} from '../model/derive.js';
 import type {Row} from '../model/row-model.js';
-import {drawnState} from '../model/epics.js';
-import type {EpicsRead, Lane} from '../model/types.js';
+import type {Lane} from '../model/types.js';
 import type {DetailTab, Intent} from './intent.js';
 import type {PanelState} from './update.js';
 
@@ -36,12 +35,6 @@ export function followInPlace(state: PanelState, key: string): PanelState {
 /** The details closed, the detail's fields of the control screen back. */
 export function closeInPlace(state: PanelState): PanelState {
   return state.inPlace ? {...state, ...state.inPlace.back, inPlace: null} : state;
-}
-
-/** The state as it is drawn (model/epics.ts drawnState): the control screen in place of the epics screen has its own detail. */
-export function shownState(state: PanelState, read: EpicsRead | undefined): PanelState {
-  const drawn = drawnState(state, read);
-  return drawn === state ? state : closeInPlace(drawn);
 }
 
 /** `next` with the details as `state` has them: a click on a marker or on a number changes no details. */
