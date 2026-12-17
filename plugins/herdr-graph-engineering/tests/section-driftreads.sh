@@ -92,6 +92,7 @@ old_lanes() { # from to: closed lanes old-FROM .. old-TO, copies of old-0, and t
 # each start of these tools, with its arguments, goes to work.log; the real tool does the work
 mkdir -p "$DR_TMP/shim"
 for c in jq yq awk cat git; do
+    # shellcheck disable=SC2016  # expanded by the shim
     printf '#!/bin/bash\nprintf "%%s\\n" "%s $(printf "%%s " "$@" | tr "\\n" " ")" >>"%s/work.log"\nexec "%s" "$@"\n' "$c" "$DR_TMP" "$(command -v "$c")" >"$DR_TMP/shim/$c"
     chmod +x "$DR_TMP/shim/$c"
 done

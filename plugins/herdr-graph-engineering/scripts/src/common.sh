@@ -773,7 +773,7 @@ view_read() {
 # index was written is left out by its own entry. A folder without the index, or with the per-lane files
 # turned off (HERDR_GRAPH_VIEW_D=0), gives its view.json, filtered.
 view_read_open() {
-    local r d f seen="" names files
+    local r d f seen="" names open_files
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
@@ -781,9 +781,9 @@ view_read_open() {
         seen="$seen|$d|"
         if [ "${HERDR_GRAPH_VIEW_D:-1}" != 0 ] && [ -s "$d/view.d/index.json" ] &&
             names="$(jq -r '.lanes | arrays | (.[] | select(.section != "closed") | .file), "."' "$d/view.d/index.json" 2>/dev/null)" && [ -n "$names" ]; then
-            files=()
-            while IFS= read -r f; do [ "$f" = . ] || files+=("$d/view.d/$f"); done <<<"$names"
-            [ ${#files[@]} -eq 0 ] || cat ${files[@]+"${files[@]}"} 2>/dev/null || true
+            open_files=()
+            while IFS= read -r f; do [ "$f" = . ] || open_files+=("$d/view.d/$f"); done <<<"$names"
+            [ ${#open_files[@]} -eq 0 ] || cat ${open_files[@]+"${open_files[@]}"} 2>/dev/null || true
         else
             cat "$d/view.json" 2>/dev/null || true
         fi
