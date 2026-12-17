@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.138.2 — 2026-12-17
+
+- perf(herdr-graph-engineering): clicks and keys in the graph panel no longer wait for mouse movement, file reads or hidden screens (#996) (`32997418`)
+
 ### v0.138.1 — 2026-12-17
 
 - fix(herdr-graph-engineering): agy gets a text only in its real input box, and stays open while its subagent works (#999) (`d5ecb4ff`)
