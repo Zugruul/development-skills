@@ -10,6 +10,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import type {ViewSnapshot} from '../src/model/types.js';
+import {readBounded, type Bounded} from '../src/source/bounded-read.js';
 import {FileSource, VIEW_MAX} from '../src/source/file-source.js';
 import {JumpReader} from '../src/source/jump.js';
 import {LiveSource} from '../src/source/live-source.js';
@@ -305,6 +306,91 @@ test('a report that cannot be read is read again on the next check', async () =>
     reader.check();
     await reader.settled();
     assert.equal(reader.current()?.state, 'ok');
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+/** A folder with two reports and a reader whose reads end only when the test says so; `reads` are the started ones. */
+function gated(): {root: string; a: string; b: string; reader: ReportReader; reads: {path: string; end: (r?: Bounded) => void}[]; poll: (reads: number) => Promise<void>; shown: (text: string) => Promise<void>} {
+  const root = folder();
+  const [a, b] = [join(root, 'a.md'), join(root, 'b.md')];
+  put(a, 'a one');
+  put(b, 'b one');
+  const reads: {path: string; end: (r?: Bounded) => void}[] = [];
+  const reader = new ReportReader({read: async (path, max) => {
+    const r = await readBounded(path, max);
+    return new Promise((resolve) => { reads.push({path, end: (other) => resolve(other ?? r)}); });
+  }});
+  /** Polls until `n` reads have started, then some more times. */
+  const poll = async (n: number): Promise<void> => {
+    for (let i = 0; i < 250 && reads.length < n; i++) { reader.check(); await sleep(10); }
+    for (let i = 0; i < 5; i++) { reader.check(); await sleep(10); }
+    assert.equal(reads.length, n, 'one change starts one read');
+  };
+  const shown = async (text: string): Promise<void> => {
+    const now = (): string | undefined => { const d = reader.current(); return d?.state === 'ok' ? d.text : undefined; };
+    for (let i = 0; i < 250 && now() !== text; i++) await sleep(10);
+    assert.equal(now(), text);
+  };
+  return {root, a, b, reader, reads, poll, shown};
+}
+
+test('a changed report that takes longer to read than the time between two polls: one read, and its text shows', async () => {
+  const {root, a, reader, reads, poll, shown} = gated();
+  try {
+    reader.want(a);
+    await poll(1);
+    reads[0]?.end();
+    await shown('a one');
+    put(a, 'a second');
+    await poll(2);
+    reads[1]?.end();
+    await shown('a second');
+    await poll(2);
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test('another report while a slow read runs: the old read neither shows nor stops the reads of the new one', async () => {
+  const {root, a, b, reader, reads, poll, shown} = gated();
+  try {
+    reader.want(a);
+    await poll(1);
+    reads[0]?.end();
+    await shown('a one');
+    put(a, 'a second');
+    await poll(2);
+    reader.want(b);
+    await poll(3);
+    reads[1]?.end();
+    await poll(3);
+    assert.deepEqual(reader.current(), {path: b, state: 'reading'});
+    reads[2]?.end();
+    await shown('b one');
+    put(b, 'b second');
+    await poll(4);
+    reader.want(null);
+    reader.want(a);
+    await poll(5);
+    reads[4]?.end();
+    await shown('a second');
+    put(a, 'a number three');
+    await poll(6);
+    reads[5]?.end();
+    await shown('a number three');
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
+test('a slow read that fails: the next poll starts one new read, and its text shows', async () => {
+  const {root, a, reader, reads, poll, shown} = gated();
+  try {
+    reader.want(a);
+    await poll(1);
+    reads[0]?.end({ok: false, reason: 'EIO'});
+    await poll(2);
+    assert.equal(reader.current()?.state, 'error');
+    reads[1]?.end({ok: false, reason: 'EIO'});
+    await poll(3);
+    reads[2]?.end();
+    await shown('a one');
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 
