@@ -149,7 +149,7 @@ How to read it:
 
 Rules:
 
-- **`work` is computed**, for one lane from its `section`: `needs`, `landable` and `queued` are the same; `planning`, `working` and `reviewing` are `working`; every other section is `quiet`. A group takes the first that one of its open lanes has, in this order: `needs`, `working`, `landable`, `queued`, `quiet`. `close` is a group with lanes and no open or queued lane: a front end shows `ready to close?`, and only for an epic whose `state` is not `closed`. A group with no lane is `quiet`.
+- **`work` is computed**, for one lane from its `section`: `needs`, `landable` and `queued` are the same; `planning`, `working` and `reviewing` are `working`; every other section is `quiet`. A group takes the first that one of its open lanes has, in this order: `needs`, `working`, `landable`, `queued`, `quiet`. `close` is a group with lanes and no open or queued lane: a front end shows `closeable`, and only for an epic whose `state` is not `closed`. A group with no lane is `quiet`.
 - `total` counts open, closed and cleared lanes. `closed` counts the closed and the cleared ones. `3/5` is a count of lanes, not a percentage of the goal.
 - An `id` in `view-epics.json` is the text of the lane file. It can be an id that `epics.json` does not have (a lost file, a wrong id): show the id as the name. In `epicsShow` such an entry has `known: false`. Never hide or stop a lane for it.
 - The entry with the id `""` holds the lanes with no epic, and lists only its open lanes. A monitor or ingest lane with no epic is not counted.

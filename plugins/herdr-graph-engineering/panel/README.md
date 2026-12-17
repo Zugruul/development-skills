@@ -39,7 +39,7 @@ node dist/panel.mjs --probe    # prints time to first frame, then exits
 node dist/panel.mjs --exit-after 5000   # ends after 5 s
 ```
 
-A lane's head line (open or folded) shows its name, `<pattern> · <repository>` and, when a node of the lane has status failed, `<node> failing` in a faint red (the red with the dim attribute): `pair · development-skills · tests failing`. Several failed nodes are listed in chain order (`tests, review failing`); when the line has no room for the list, the first one and `+N` (`tests +1 failing`). A node that is retried and runs again is not failing.
+A lane's head line (open or folded) shows its name, `<pattern> · <repository>` and, when a node of the lane has status failed, `<node> failing` in red: `pair · development-skills · tests failing`. Several failed nodes are listed in chain order (`tests, review failing`); when the line has no room for the list, the first one and `+N` (`tests +1 failing`). A node that is retried and runs again is not failing.
 
 An open lane in the list shows its goal line (`◎ node: goal`; a MERGED lane only the goal of a node that still runs), its node chain, and a `now:` line that names each running node and who works on it: `now: tests (the gate runs; no agent works now)`, `now: impl (claude-impl working)`, `now: review (codex-review idle)`, `(… not live)` or `(no agent recorded)`, so an idle lane agent while the gate runs never reads as stuck.
 

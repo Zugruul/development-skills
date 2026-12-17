@@ -198,7 +198,7 @@ check_eq "an epic by its id in the lane file, not the target" '["fast-checkout",
 check_eq "counts of a repository: total and closed" '[4,0]' "$(jq -c '.epics[] | select(.id == "fast-checkout") | [.total, .closed]' "$VE")"
 check_eq "the open lanes by work" '{"needs":0,"working":2,"landable":0,"queued":1,"quiet":1}' "$(jq -c '.epics[] | select(.id == "fast-checkout") | .open' "$VE")"
 check_eq "the work of the epic" '"working"' "$(jq -c '.epics[] | select(.id == "fast-checkout") | .work' "$VE")"
-check_eq "only closed lanes: ready to close" '["close",1,1]' "$(jq -c '.epics[] | select(.id == "new-look") | [.work, .total, .closed]' "$VE")"
+check_eq "only closed lanes: closeable" '["close",1,1]' "$(jq -c '.epics[] | select(.id == "new-look") | [.work, .total, .closed]' "$VE")"
 check_eq "view.json names the epic of a lane" '"fast-checkout"' "$(jq -c '.[] | select(.lane == "cart") | .epic' "$EP_A/.git/herdr-graph/view.json")"
 check_eq "view.json: a lane with no epic has an empty one" '""' "$(jq -c '.[] | select(.lane == "again") | .epic' "$EP_A/.git/herdr-graph/view.json")"
 check_eq "view.json still validates" "" "$(valid view <"$EP_A/.git/herdr-graph/view.json" 2>&1)"
@@ -226,7 +226,8 @@ check "show E: one epic" "done when A buyer pays in one step" "$(epic show fast-
 epic undo >/dev/null; epic undo >/dev/null
 js="$(epic show --json)"
 check_eq "undo of the merge: both are rows" '["fast-checkout","new-look"]' "$(jq -c '[.epics[] | select(.known) | .id]' <<<"$js")"
-check_eq "every lane closed, the epic open: ready to close?" '["close","ready to close?"]' "$(jq -c '.epics[] | select(.id == "new-look") | [.work, .work_text]' <<<"$js")"
+check_eq "every lane closed, the epic open: closeable" '["close","closeable"]' "$(jq -c '.epics[] | select(.id == "new-look") | [.work, .work_text]' <<<"$js")"
+check "show E: closeable in the text" "EPIC new-look · New look · closeable · " "$(epic show new-look)"
 
 echo "== epics: rule 4, another lane with the same ticket =="
 lane "$EP_A" set --lane cart --key ticket --value SHOP-7 >/dev/null
@@ -649,7 +650,7 @@ check "skill: 'task' is the user's word for lane" "a task is a lane" "$sk"
 check "router: one answer for the list of an epic" "One answer settles the lane types of every lane in the list" "$rt"
 check "router: the rule outside a list stays" "One lane type question per lane" "$rt"
 check "router: small repairs get no epic" "small repair" "$rt"
-check "router: what is next names the ready epics" "ready to close?" "$rt"
+check "router: what is next names the closeable epics" 'Closeable: Faster checkout' "$rt"
 check "router: start task X is a new lane of any type" "start task: X" "$rt"
 check "router: the lane type task keeps its name" 'lane type `task`' "$rt"
 check "router: AFK adds no lane to a list" "AFK never adds a lane to an approved list" "$rt"

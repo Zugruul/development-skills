@@ -224,7 +224,7 @@ EPICS_WORK_JQ='
     def count_work: . as $l | works | map(. as $w | {key: $w, value: ([$l[] | select(.work == $w)] | length)}) | from_entries;
     # group_work($total; $epic): $epic: the group is an epic that can close
     def group_work($total; $epic): . as $o | ([works[] | select($o[.] > 0)][0]) // (if $epic and $total > 0 then "close" else "quiet" end);
-    def work_text: {needs: "needs you", working: "working", landable: "ready to land", queued: "queued", quiet: "quiet", close: "ready to close?"}[.];
+    def work_text: {needs: "needs you", working: "working", landable: "ready to land", queued: "queued", quiet: "quiet", close: "closeable"}[.];
 '
 
 # epics_cleared DIR: DIR/view-epics.cleared, the cleared lanes of the folder as one JSON object {none: the

@@ -65,6 +65,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.4 — 2026-12-16
+
+- fix(herdr-graph-engineering): the orchestrator's row in Herdr's agents list says orchestrator (#984) (`5a3a790c`)
+
+### v0.136.3 — 2026-12-16
+
+- fix(herdr-graph-engineering): the orchestrator is always first in Herdr's agents list, and every agent stays in it (#983) (`0ab56668`)
+
+### v0.136.2 — 2026-12-16
+
+- fix(herdr-graph-engineering): an agent that the user closes and resumes gets its name back (#982) (`e7e1917b`)
+
+### v0.136.1 — 2026-12-16
+
+- fix(herdr-graph-engineering): panel text has a contrast of at least 4.5:1 (#980) (`6baafe5e`)
+
 ### v0.136.0 — 2026-12-17
 
 - feat(herdr-graph-engineering): the epics screen of the side panel, and the next move card in the order of the epics (#978) (`f7c47130`)
@@ -1566,6 +1582,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.4.2 — 2026-12-16
+
+- fix(ui-design): the gate tells a browser that does not exit from a slow page (#981) (`58d6e3db`)
 
 ### v0.4.1 — 2026-12-14
 

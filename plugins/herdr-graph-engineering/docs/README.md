@@ -14,7 +14,7 @@ Back to the [quick start](../README.md).
 | [The Rust engine](engine-rust.md) | How to build the Rust binary, switch to it and fall back to bash; the compatibility contract and code style |
 | [GitHub calls](github.md) | How the plugin calls GitHub and stays inside its rate limits |
 | [The Herdr panel](panel.md) | How to install, open and use the panel |
-| [Epics in Herdr's own lists](herdr-lists.md) | How Herdr's spaces list shows repository, epic and task, and its agents list only who waits or works |
+| [Epics in Herdr's own lists](herdr-lists.md) | How Herdr's spaces list shows repository, epic and task, and its agents list every agent by priority, the orchestrator first |
 | [What it looks like](screenshots.md) | Screenshots of the chat, the graph panel (every tab and popup) and the data pane |
 | [Files and state](files-and-state.md) | Where state lives, which repositories show, compaction |
 | [How a lane ends](lane-end.md) | DONE, cleanup, CLOSED |

@@ -43,6 +43,10 @@ The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode
 
 Use `--global`. A lane agent works in a new worktree, and a project install does not reach it.
 
+### A lane agent that you close and resume
+
+When you close a lane agent and resume it (Ctrl+C, then `claude --resume ID`), Herdr shows it without its name. The next tick gives the name back. It finds the agent by the session id that Herdr shows. A Codex or OpenCode agent without a session id, or an agent whose lane recorded none, is found by its pane, client and folder.
+
 ### The standup skill's name
 
 Your machine may already have a user-level skill called `standup`. Claude Code and Codex name this plugin's skill `herdr-graph-engineering:standup`, so both work side by side. OpenCode knows a skill by its bare name: `install-skills.sh` links this one as `standup` when that name is free in the client's skills folder, and as `herdr-graph-engineering-standup` (a pointer to the same file) when a `standup` folder is already there. A `standup` skill in another folder that OpenCode also reads (`.claude/skills`, `.agents/skills`) is not renamed: if two show up, call this one by its plugin name. Every client prints the same: the skill runs `lane.sh standup copy` (the note to paste into Slack), and `lane.sh standup show` for the full timeline on request.
@@ -145,7 +149,7 @@ In the orchestrator chat, "task" and "lane" mean the same. (The lane type `task`
 | `park epic E`, `resume epic E` | A parked epic goes below the open ones, and its queued lanes wait. A lane that you paused yourself stays paused |
 | `close epic E` | Closes it, or names its open lanes. With proof of the "done when", the orchestrator closes it and tells you one line |
 | `undo` | Takes the last epic change back, and then the one before |
-| `show the epics`, `what is next` | The epics with their state and counts; at most 3 next steps, and the epics that are "ready to close?" |
+| `show the epics`, `what is next` | The epics with their state and counts; at most 3 next steps, and the epics that are `closeable` |
 
 - **A new lane gets its epic without a question**, and the line about its start shows it. Small repairs go under "No epic". The rules: [the router](references/router.md#7-epics).
 - **The state of the work and the counts are computed** from the lanes of every repository, the closed and cleared ones too. Nobody types them.
