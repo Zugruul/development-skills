@@ -28,6 +28,7 @@ export function nodeMark(n: GraphNode): string {
   switch (n.status) {
     case 'done': return '✓';
     case 'starting': case 'running': return '⟳';
+    case 'paused': return '‖';
     case 'failed': return '✗';
     case 'blocked': return '?';
     case 'skipped': return '–';

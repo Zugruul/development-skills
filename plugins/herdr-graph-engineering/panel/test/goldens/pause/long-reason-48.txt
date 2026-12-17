@@ -1,0 +1,49 @@
+‖ PAUSED 2h 57m  by the orchestrator
+  Reason: waits for the quota of the agent,
+          back at 05:21; the two sketches that
+          are ready stay as they are, and the
+          third one starts after that
+  Goes on: when someone resumes it
+
+draw-maze · paused                  map │ time
+▶ now sketch paused (was running)
+▷ next sketch: after the pause
+   PAUSED (was WORKING 2h 57m) ───────────────
+   ‖ sketch paused (was running) 2h 30m     ✗‖
+   ○ choose
+   LANDABLE ──────────────────────────────────
+   ○ PR no PR yet
+   ○ CI
+   ○ reviews
+   ○ ready
+   ○ queue
+   ○ bump
+   MERGED ────────────────────────────────────
+   ○ merge
+   DONE ──────────────────────────────────────
+   ○ done
+   DEPLOYED ──────────────────────────────────
+   ○ deployed later
+
+why draw-maze: paused since 2026-03-20T09:03:…
+legend ● done ● now ○ next ✓ pass ✗ changes ✗
+┌▶ loop target · └n retries recorded · ┆ retr…
+
+graph (click a box or < > to select a node)
+┌──────────┐
+│ ‖ sketch │
+└─────┬────┘
+      │
+      ▼
+┌──────────┐
+│ · choose │
+└──────────┘
+
+Node: sketch
+status   ‖ paused (was running)
+result   last run: fail
+retries  0
+agent    claude-maze-sketch (done)
+time     started 2026-03-20T09:30:00Z · 2h 30m
+
+map layout: [auto]  tall  wide

@@ -11,27 +11,31 @@
 import {duration, fit, nodeMark, seconds} from './derive.js';
 import {checkTone, ciVerdict, flowFor, NO_TIME} from './flow.js';
 import {checkWords} from './flow-tall.js';
+import {isPaused} from './pause.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {clockText, laneOverDay, slowNode, spansDay, type Slow} from './stats.js';
 import {STATUS_COLOR} from './tones.js';
 import type {GraphNode, Lane, Run} from './types.js';
 
 const RESULT_COLOR: Readonly<Record<string, ColorName>> = {
-  pass: 'green', done: 'green', fail: 'red', failed: 'red', changes: 'amber', running: 'blue', skipped: 'dim', unknown: 'grey',
+  pass: 'green', done: 'green', fail: 'red', failed: 'red', changes: 'amber', running: 'blue', paused: 'amber', skipped: 'dim', unknown: 'grey',
 };
 
 /** A node's runs, oldest first: the engine's runs, or (an older view) the last run from started_at and ended_at. */
 function runsOf(n: GraphNode): Run[] {
   if (n.runs) return [...n.runs].reverse();
   if (!n.started_at) return [];
-  const result = n.status === 'running' || n.status === 'blocked' ? 'running' : n.status === 'done' ? n.result || 'done' : n.status;
+  const result = n.status === 'paused' ? 'paused' : n.status === 'running' || n.status === 'blocked' ? 'running' : n.status === 'done' ? n.result || 'done' : n.status;
   return [{s: n.started_at, e: n.ended_at ?? null, result}];
 }
 
 const ms = (iso: string | null | undefined): number => (iso ? Date.parse(iso) : NaN);
 
-/** A run's end: its end record, now while it still runs, else NaN (no end record: the end is unknown). */
-const endOf = (r: Run, nowMs: number): number => (Number.isFinite(ms(r.e)) ? ms(r.e) : r.result === 'running' ? nowMs : NaN);
+/** A run with no end record that is still the node's run: it runs, or its lane is paused. */
+const isOpen = (r: Run): boolean => r.result === 'running' || r.result === 'paused';
+
+/** A run's end: its end record, now while it is open, else NaN (no end record: the end is unknown). */
+const endOf = (r: Run, nowMs: number): number => (Number.isFinite(ms(r.e)) ? ms(r.e) : isOpen(r) ? nowMs : NaN);
 
 /** One mark on the axis: a bar (█, ▀) or a point (●, ?, ·) from cell `from` to `to`. */
 interface Mark {
@@ -144,7 +148,7 @@ function checkLabel(name: string, names: readonly string[], w: number): string {
 function lastRunTime(runs: readonly Run[], now: string): string {
   const r = runs[runs.length - 1];
   if (!r?.s) return '';
-  if (!r.e && r.result !== 'running') return 'end unknown';
+  if (!r.e && !isOpen(r)) return 'end unknown';
   return duration(r.s, r.e ?? now) || '<1m';
 }
 
@@ -294,7 +298,7 @@ function stateBand(lane: Lane, a: Axis): Line[] {
     return {from: col(a, from), to: Number.isFinite(to) ? Math.max(col(a, from) + 1, Math.ceil(((to - a.t0) / a.span) * a.barW)) : col(a, from) + 1, ch: '▀', color: STATE_COLOR[s.state] ?? 'grey'};
   }).filter((c): c is Mark => c !== null);
   const last = f.states[f.states.length - 1];
-  out.push(...axisRow(a, 'states', cells, last ? `${last.state}${last.until ? '' : ' now'}` : ''));
+  out.push(...axisRow(a, 'states', cells, last ? `${last.until ? last.state : isPaused(lane) ? `paused (was ${last.state})` : `${last.state} now`}` : ''));
   // the names of the states, in their colours, so the band reads without a legend
   const names = [...new Set(f.states.map((s) => s.state))];
   out.push(...fitSegs(names.flatMap((n) => [seg('▀ ', STATE_COLOR[n] ?? 'grey'), seg(`${n}  `, 'dim')]), a.width - a.lead).map((l) => [seg(' '.repeat(a.lead)), ...l]));

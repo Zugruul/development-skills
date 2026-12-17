@@ -12,6 +12,7 @@ data model/types.ts
 data model/clean.ts
 data model/report-doc.ts
 data model/derive.ts
+data model/pause.ts
 data model/closed-message.ts
 data model/closed-target.ts
 data model/node-file.ts

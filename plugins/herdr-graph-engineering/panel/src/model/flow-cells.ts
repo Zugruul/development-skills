@@ -4,16 +4,18 @@
 
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {clockText, spansDay} from './stats.js';
+import {shownLane} from './pause.js';
 import type {Lane, Run} from './types.js';
 import {tallLines} from './flow-tall.js';
 import {wideLines, wideFitsFlow, wideMinWidth} from './flow-wide.js';
 import type {MapLayout} from '../source/ui-state.js';
-import {flowFor, flowOf, nextName, OLD_ENGINE, roundsTitle, stationAt, type FlowModel, type Station, type StationStatus} from './flow.js';
+import {flowFor, flowOf, nextText, OLD_ENGINE, roundsTitle, stationAt, type FlowModel, type Station, type StationStatus} from './flow.js';
 
 /** The colour and mark of a station status, one table for both maps. */
 export const STATUS_MARK: Readonly<Record<StationStatus, {readonly mark: string; readonly color: ColorName}>> = {
   done: {mark: '●', color: 'green'},
   now: {mark: '●', color: 'amber'},
+  paused: {mark: '‖', color: 'amber'},
   next: {mark: '○', color: 'blue'},
   ahead: {mark: '○', color: 'dim'},
   failed: {mark: '●', color: 'red'},
@@ -31,6 +33,7 @@ export function roundMark(r: Run): {readonly mark: string; readonly color: Color
     case 'changes': return {mark: '✗', color: 'amber'};
     case 'fail': case 'failed': return {mark: '✗', color: 'red'};
     case 'running': return {mark: '⟳', color: 'blue'};
+    case 'paused': return {mark: '‖', color: 'amber'};
     case 'skipped': return {mark: '–', color: 'dim'};
     default: return {mark: '?', color: 'grey'};
   }
@@ -108,12 +111,13 @@ export function roundsLines(lane: Lane, st: Station, width: number): Line[] {
 }
 
 /** The w popup's lines: the engine's why line in full, what the merge waits for, and the next step. */
-export function whyLines(lane: Lane, width: number): Line[] {
+export function whyLines(given: Lane, width: number): Line[] {
+  const lane = shownLane(given);
   const out: Line[] = [];
   out.push(...fitSegs([seg(lane.why ?? OLD_ENGINE, lane.why ? undefined : 'amber')], width));
   const waits = lane.flow?.post.merge?.waits || lane.waiting_merge || '';
   if (waits) out.push([], ...fitSegs([seg('merge waits: ', 'grey'), seg(waits)], width, 2));
-  if (lane.next_step) out.push([], ...fitSegs([seg('next: ', 'grey'), seg(`${nextName(lane.next_step)}: ${lane.next_step.waits_for}`, 'blue')], width, 2));
+  if (lane.next_step) out.push([], ...fitSegs([seg('next: ', 'grey'), seg(nextText(lane, lane.next_step), 'blue')], width, 2));
   return out;
 }
 
