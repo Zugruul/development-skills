@@ -5,7 +5,7 @@
 
 import {laneKey, prLabel, prTone, type PrTone} from './derive.js';
 import {cleanText} from './clean.js';
-import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, Screen} from './types.js';
+import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, PullRequest, Screen} from './types.js';
 
 export type {EpicsRead} from './types.js';
 
@@ -182,23 +182,36 @@ const refKey = (l: EpicLane): string => `${l.root}#${l.lane}`;
 const slugOf = (url: string): string => /^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/.exec(url)?.[1] ?? '';
 const nameOf = (slug: string): string => slug.slice(slug.indexOf('/') + 1);
 
+/** A pull request as the lists name it. */
+export interface NamedPr {
+  readonly pr: PullRequest;
+  readonly label: string;
+  readonly tone: PrTone;
+  readonly url: string;
+}
+
 /**
- * The pull requests of a task, in the order of the lane. The repository is before the number ("shed#12")
+ * The pull requests of a lane, in its order. The repository is before the number ("shed#12")
  * only when it is not the one of the lane, or when two of them have the same number. The repository of the
  * lane is the one of its own pull request (a mentioned one has no headRefOid), else the one with the name
  * of its folder.
  */
-export function taskPrs(task: EpicTaskItem): EpicPrItem[] {
-  const prs = task.lane?.prs ?? [];
+export function lanePrs(lane: Lane): NamedPr[] {
+  const prs = lane.prs;
   const slugs = prs.map((p) => slugOf(p.url));
   const own = prs.findIndex((p) => p.headRefOid);
-  const home = own >= 0 ? slugs[own] : slugs.find((s) => nameOf(s) === task.lane?.repo);
+  const home = own >= 0 ? slugs[own] : slugs.find((s) => nameOf(s) === lane.repo);
   return prs.map((p, i) => {
     const slug = slugs[i] ?? '';
     const named = slug !== '' && (slug !== home || prs.some((q, j) => q.number === p.number && slugs[j] !== slug));
     const twin = slugs.some((s) => s !== slug && nameOf(s) === nameOf(slug));
-    return {kind: 'pr', id: `p:${task.key}:${p.url || p.number}`, task, label: `${named ? (twin ? slug : nameOf(slug)) : ''}${prLabel(p)}`, tone: prTone(p), url: p.url};
+    return {pr: p, label: `${named ? (twin ? slug : nameOf(slug)) : ''}${prLabel(p)}`, tone: prTone(p), url: p.url};
   });
+}
+
+/** The pull request lines of a task (lanePrs). */
+export function taskPrs(task: EpicTaskItem): EpicPrItem[] {
+  return (task.lane ? lanePrs(task.lane) : []).map(({pr, label, tone, url}) => ({kind: 'pr', id: `p:${task.key}:${url || pr.number}`, task, label, tone, url}));
 }
 
 /** The task of a row: the task itself, or the one that a pull request line is under. */
