@@ -1,7 +1,8 @@
 import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
-import {addressAllButton, closedHeaderParts, CONFIRM_MARK, groupButtons, headerLeft, type ClosedPart, type Row} from '../model/rows.js';
+import {addressAllButton, closedHeaderParts, groupButtons, headerLeft, type ClosedPart, type Row} from '../model/rows.js';
+import {ButtonText} from './ButtonText.js';
 import {sectionColor, theme} from './theme.js';
 
 interface Props {
@@ -12,8 +13,8 @@ interface Props {
 }
 
 /**
- * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end, grey italic; NEEDS YOU
- * has [N address all], green, left of them. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
+ * "NEEDS YOU (2)", coloured by section; [collapse][expand] at the right end; NEEDS YOU
+ * has [N address all] left of them, grey when no item is for an orchestrator. CLOSED adds its hint (x clears one, keep N); its buttons sit at the bottom right of the section (ClosedButtons).
  */
 export const SectionHeader = memo(function SectionHeader({row, width, selected = false}: Props) {
   if (row.section === 'closed') {
@@ -26,7 +27,7 @@ export const SectionHeader = memo(function SectionHeader({row, width, selected =
           <Text color={theme.dim}>{left.slice(title.length)}</Text>
         </Box>
         {right.length > 0 && (
-          <Text italic color={theme.grey}>{right.map((b) => b.text).join('')}</Text>
+          <Text>{right.map((b) => <ButtonText key={b.id} text={b.text} />)}</Text>
         )}
       </Box>
     );
@@ -47,21 +48,19 @@ export const SectionHeader = memo(function SectionHeader({row, width, selected =
       </Box>
       {(buttons.length > 0 || all) && (
         <Text>
-          {all && <Text color={theme.green}>{all.text}{buttons.length > 0 ? ' ' : ''}</Text>}
-          {buttons.length > 0 && <Text italic color={theme.grey}>{buttons.map((b) => b.text).join('')}</Text>}
+          {all && <Text><ButtonText text={all.text} off={row.addressOff === true} />{buttons.length > 0 ? ' ' : ''}</Text>}
+          {buttons.map((b) => <ButtonText key={b.text} text={b.text} />)}
         </Text>
       )}
     </Box>
   );
 });
 
-/** [remove some][remove all][configure], grey italic: an armed one is a red [confirm?] (bold; NO_COLOR: bold only), a failed one red. */
+/** [remove some][remove all][configure]: an armed one is a red [confirm?] (bold; NO_COLOR: bold only), a failed one red. */
 export function ClosedButtons({parts}: {readonly parts: readonly ClosedPart[]}) {
   return (
     <Text>
-      {parts.map((b) => (b.text === CONFIRM_MARK
-        ? <Text key={b.id} bold backgroundColor={theme.red} color={theme.startFg}>{b.text}</Text>
-        : <Text key={b.id} italic color={b.text.endsWith('✗]') ? theme.red : theme.grey}>{b.text}</Text>))}
+      {parts.map((b) => <ButtonText key={b.id} text={b.text} off={b.text.endsWith('…]')} />)}
     </Text>
   );
 }

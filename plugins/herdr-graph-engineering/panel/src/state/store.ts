@@ -11,7 +11,7 @@ import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
 import {closeInPlace} from './in-place.js';
 import type {Intent} from './intent.js';
-import {ARM_MS, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {ARM_MS, editDraft, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/row-model.js';
 import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
@@ -105,6 +105,9 @@ export function createStore(
       return () => listeners.delete(listener);
     },
     dispatch(intent) {
+      // a key in the answer box changes only its text: the rows behind it are not built for it
+      const edited = editDraft(state, intent);
+      if (edited) { set(edited); return; }
       const ctx = contextOf(state);
       const [next, effect] = (options.update ?? update)(state, intent, ctx);
       // a key press or a click is a look: what is on screen now is seen (built once per lanes map)

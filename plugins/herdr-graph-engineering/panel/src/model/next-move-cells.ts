@@ -4,8 +4,8 @@
 // Reason (one line or more) and the buttons behind an accent bar, then a thin rule.
 // Cell module (panel/module-kinds.txt).
 
-import {fit, wrap} from './derive.js';
-import {WAITING_MARK} from './row-model.js';
+import {fit, wrap, type PrTone} from './derive.js';
+import {buttonOff, buttonTone, type ButtonTone} from './button-state.js';
 import {ageText, CARD_CONFIRM, moreButton, moveColour, moveFiles, type CardButton, type CardColour, type Move} from './next-move.js';
 import {reasonOf, type ReasonLink} from './reason.js';
 import type {Intent} from '../state/intent.js';
@@ -18,12 +18,11 @@ export const CARD_FULL_ROWS = 22;
 export const CARD_MIN_ROWS = 10;
 
 /**
- * What a segment is: move (the bar, the word, [‹][›], the bold first button, an option, [x]: the move's
- * colour, in `color`), text (the Reason: amber for NEEDS YOU, else the plain text colour, in `color`), start
- * (the filled green [start] and [send]), confirm (the filled red [confirm?]), fg, grey (the other
- * buttons), dim. No terminal colour here: ui/NextMove.tsx maps them.
+ * What a segment is: move (the bar and the word: the move's colour, in `color`), text (the Reason: amber
+ * for NEEDS YOU, else the plain text colour, in `color`), a button's tone (model/button-state.ts: the same on
+ * every screen), fg, grey, dim. No terminal colour here: ui/NextMove.tsx maps them.
  */
-export type CardTone = 'move' | 'text' | 'start' | 'confirm' | 'fg' | 'grey' | 'dim';
+export type CardTone = 'move' | 'text' | ButtonTone | 'fg' | 'grey' | 'dim';
 export interface CardSeg {
   readonly text: string;
   readonly tone: CardTone;
@@ -141,14 +140,8 @@ export const CARD_COLOR: Readonly<Record<CardColour, ColorName>> = {
   needs: SECTION_COLOR.needs, failed: STATUS_COLOR.failed, landable: SECTION_COLOR.landable, merged: SECTION_COLOR.merged, done: SECTION_COLOR.done,
 };
 
-/** A button's tone: [confirm?] filled red; [start], [send], [fix], [approve merge] and [mark ready] filled green; [waiting] grey; an option, [dismiss] and the bold first button the move colour; the rest grey. */
-function buttonTone(b: CardButton, text: string): CardTone {
-  if (text === CARD_CONFIRM) return 'confirm';
-  if (text === WAITING_MARK) return 'grey';
-  if (b.act === 'start' || b.act === 'fix' || b.act === 'approve') return 'start';
-  if (b.option !== undefined || b.act === 'dismiss' || b.bold) return 'move';
-  return 'grey';
-}
+/** A button's tone: [start], [send], [fix], [approve merge] and [mark ready] are the filled ones. */
+const toneOf = (b: CardButton): ButtonTone => buttonTone(b.text, b.off !== undefined, b.act === 'start' || b.act === 'fix' || b.act === 'approve');
 
 /**
  * The buttons that fit in `avail` columns, each with the text it shows: option buttons never drop;
@@ -186,6 +179,9 @@ export function fitButtons(buttons: readonly CardButton[], avail: number): {read
   return items;
 }
 
+/** The number in a PR button: its PR's state colour; a draft's grey would read as a button that does nothing, so it keeps the button colour. */
+const prNumColor = (tone: PrTone): Partial<CardSeg> => (tone === 'draft' || tone === 'unknown' ? {} : {color: PR_COLOR[tone]});
+
 function buttonIntent(m: Move, b: CardButton): Intent {
   return {type: 'card', move: m.ref, act: b.act, ...(b.option !== undefined ? {label: b.option} : {}), ...(b.pr ? {url: b.pr.url} : {})};
 }
@@ -211,14 +207,16 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const textColor: ColorName = m.tier === 1 ? 'amber' : 'fg';
   const mv = (text: string, extra: Partial<CardSeg> = {}): CardSeg => ({text, tone: 'move', color, ...extra});
   const btn = (b: CardButton, text: string, extra: Partial<CardSeg> = {}): CardSeg => {
-    const tone = buttonTone(b, text);
-    return {text, tone, bold: b.bold || b.option !== undefined, ...(tone === 'move' ? {color} : {}), intent: buttonIntent(m, b), ...extra};
+    return {text, tone: toneOf(b), bold: b.bold || b.option !== undefined, intent: buttonIntent(m, b), ...extra};
   };
+  // [‹][›]: grey while there is no other item
+  const stepTone = buttonTone('[›]', buttonOff({act: 'step', count: view.moves.length}) !== '');
+  const stepBtn = (text: string, delta: 1 | -1): CardSeg => ({text, tone: stepTone, intent: step(delta)});
   const age = ageText(m.since, view.now);
   const tail = `${m.label}${age ? ` · ${age}` : ''}`;
   if (rows === 1) {
-    const one = m.kind === 'approval' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons[0] : view.buttons.find((b) => b.act !== 'dismiss');
-    const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), mv('[›]', {intent: step(1)})];
+    const one = m.ref.kind === 'request' && m.kind !== 'ui' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons[0] : view.buttons.find((b) => b.act !== 'dismiss');
+    const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), stepBtn('[›]', 1)];
     const rightLen = right.reduce((n, s) => n + s.text.length, 0);
     const lead = m.tier === 1 ? '▶ needs you: ' : '▶ next: ';
     const body = fit(`${m.name} · ${reasonOf(m).text}`, Math.max(0, width - lead.length - rightLen - 1));
@@ -236,7 +234,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const headText = fit(`${m.name}${epic} · ${tail}`, headRoom);
   const pad = Math.max(1, width - 2 - nextWord.length - headText.length - rightLen);
   const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
-    {text: counter, tone: 'grey'}, mv('[‹]', {intent: step(-1)}), mv('[›]', {intent: step(1)})];
+    {text: counter, tone: 'grey'}, stepBtn('[‹]', -1), stepBtn('[›]', 1)];
   const also = rows >= 5 ? view.also : null;
   const shown = fitButtons(view.buttons, width - 2);
   const reason = reasonLines(m, view.links, shown, width - 2, Math.max(1, rows - (also ? 4 : 3)), textColor).map((l): CardLine => [bar, ...l]);
@@ -246,7 +244,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
     const at = x.b.pr ? x.text.indexOf(x.b.pr.num) : -1;
     if (!x.b.pr || at < 0) { line3.push(btn(x.b, x.text)); return; }
     const end = at + x.b.pr.num.length;
-    line3.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, {color: PR_COLOR[x.b.pr.tone]}), btn(x.b, x.text.slice(end)));
+    line3.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, prNumColor(x.b.pr.tone)), btn(x.b, x.text.slice(end)));
   });
   const rule: CardLine = [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}];
   if (!also) return [line1, ...reason, line3, rule];

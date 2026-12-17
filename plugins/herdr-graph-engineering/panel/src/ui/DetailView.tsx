@@ -9,6 +9,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import type {Lane} from '../model/types.js';
 import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
+import {ButtonText} from './ButtonText.js';
 import {LinesView} from './LinesView.js';
 import {sectionColor, theme} from './theme.js';
 import {type AuditFilter, type ObsTab} from '../model/observe.js';
@@ -92,7 +93,7 @@ function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lan
   return (
     <Text wrap="truncate-end">
       {buttons.map((b, i) => (
-        <Text key={i} color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{i ? ' ' : ''}{b.text}</Text>
+        <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} off={b.off !== undefined} /></Text>
       ))}
     </Text>
   );

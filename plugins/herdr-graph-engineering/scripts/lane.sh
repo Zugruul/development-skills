@@ -1572,7 +1572,7 @@ plan)
         elif open_in_browser "$phtml"; then
             update '.plans_opened = ((.plans_opened // []) + [$k])[-50:]' "plan opened in the browser: $pbase r$prev" --arg k "$pkey"
             printf 'OPENED %s\n' "$phtml"
-        else echo "NOT OPENED: no browser opener"; fi ;;
+        else echo "NOT OPENED: ${OPEN_WHY:-no browser opener}"; fi ;;
     esac
     printf 'PLAN %s question %s revision %s\n' "$lane" "$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | tail -1)" "$prev" ;;
 asked)

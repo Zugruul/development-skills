@@ -1,6 +1,7 @@
 // Colours, one place. Truecolor hex as the bash panel uses (src/style.sh);
 // NO_COLOR turns every colour off and the selection shows as ◂ instead.
 
+import type {ButtonTone} from '../model/button-state.js';
 import type {PrTone} from '../model/derive.js';
 import type {BaseColor, ColorName} from '../model/lines.js';
 import type {NodeStatus, Section} from '../model/types.js';
@@ -29,6 +30,13 @@ export const theme = {
   startBg: c('#98c379'),
   startFg: c('#1e2127'),
 } as const;
+
+/** The one style of every button (model/button-state.ts buttonTone): blue works, grey does nothing now. */
+export const buttonColor: Readonly<Record<ButtonTone, string | undefined>> = {
+  start: theme.startFg, confirm: theme.startFg, on: theme.blue, off: theme.grey, ok: theme.green, bad: theme.red,
+};
+/** The fill of the two filled ones. */
+export const buttonFill: Partial<Record<ButtonTone, string | undefined>> = {start: theme.startBg, confirm: theme.red};
 
 export const sectionColor: Readonly<Record<Section, string | undefined>> = {
   needs: theme.red,

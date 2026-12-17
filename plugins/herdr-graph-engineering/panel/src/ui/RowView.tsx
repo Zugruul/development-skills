@@ -6,6 +6,7 @@ import {CHOICES_LEFT, type PlacedButton} from '../model/approval-cells.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
+import {ButtonText} from './ButtonText.js';
 import {StartButton} from './StartButton.js';
 import {osc8, PrLink} from './PrLink.js';
 import {linkUrl} from './LinesView.js';
@@ -27,6 +28,8 @@ interface Props {
   readonly changed?: boolean;
   /** The row's [start] button text with its mark, when it has one. */
   readonly start?: string | undefined;
+  /** That [start] does nothing now: it is grey. */
+  readonly startOff?: boolean;
   /** The mouse pointer is on this row (a PR row shows its hover style). */
   readonly hovered?: boolean;
   /** A choices row's option buttons, with their columns (model/targets-cells.ts choiceRowButtons). */
@@ -40,7 +43,7 @@ interface Props {
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed, noteArmed = false, look}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, startOff = false, choices, hovered = false, closed, noteArmed = false, look}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
@@ -50,8 +53,8 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
       ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
       : row.lane.section === 'ingestion' && row.lane.ingest
       ? <IngestRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
-      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} look={look} />;
-    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
+      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} startOff={startOff} look={look} />;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} startOff={startOff} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
@@ -86,7 +89,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
 });
 
 /** A NEEDS YOU title: the mark and a few words, then [x] at the right end of the row. */
-function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined; readonly start: string}) {
+function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined; readonly start: string; readonly startOff: boolean}) {
   const orch = row.dismiss.kind === 'orch';
   // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
@@ -105,9 +108,9 @@ function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Ro
       <Text bold color={orch ? theme.fg : theme.red}>{head}</Text>
       <Text color={theme.amber}>{text.slice(head.length)}</Text>
       <Text>{' '.repeat(pad)}</Text>
-      <StartButton text={start} />
+      <StartButton text={start} off={startOff} />
       <Text> </Text>
-      <Text color={mark?.state === 'done' ? theme.green : theme.red}>{button}</Text>
+      <ButtonText text={button} />
     </Box>
   );
 }
@@ -120,9 +123,7 @@ function NoteRow({row, selected, width, armed}: {readonly row: Extract<Row, {kin
     <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
       <Text color={selected ? theme.fg : theme.grey}>{text}</Text>
       {b && <Text>{' '.repeat(Math.max(1, b.from - text.length))}</Text>}
-      {b && (armed
-        ? <Text bold backgroundColor={theme.red} color={theme.startFg}>{b.text}</Text>
-        : <Text italic color={theme.grey}>{b.text}</Text>)}
+      {b && <ButtonText text={b.text} />}
     </Box>
   );
 }
@@ -140,7 +141,7 @@ function ChoicesRow({buttons, lead = '', width}: {readonly buttons: readonly Pla
         return (
           <Text key={i}>
             {' '.repeat(Math.max(0, gap))}
-            <Text color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{b.text}</Text>
+            <ButtonText text={b.text} />
           </Text>
         );
       })}
@@ -162,7 +163,7 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
     case 'prompt': return row.send
-      ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
+      ? <Text color={theme.blue} wrap="truncate-end">▶ <ButtonText text={SEND_MARK} /> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter sends it)</Text></Text>;
     case 'last': return row.open
       ? <Text color={theme.grey} wrap="truncate-end" underline bold={hovered}>{row.first ? '' : '  '}{osc8(linkUrl(row.open), row.text)}</Text>
