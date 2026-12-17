@@ -113,7 +113,12 @@ function epicsFilter(tasks: readonly EpicTask[], filter: string): (l: Lane) => b
   return (l) => (l.section !== 'closed' && keys.has(laneKey(l))) || laneMatches(l, filter);
 }
 
+let built = 0;
+/** How many contexts were built since the start (tests: a burst of input builds few). */
+export const contextBuilds = (): number => built;
+
 export function contextFor(given: PanelState, inp: Inputs): FullContext {
+  built += 1;
   // with no epics, the control screen in place of the epics screen
   const state = shownState(given, inp.snap.epics);
   // the details open on the epics or the standup screen: the list of that screen gets the place of control's list
