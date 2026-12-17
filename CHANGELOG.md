@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.138.6 — 2026-12-17
+
+- fix(herdr-graph-engineering): an answer typed in the agent's own tab clears its question (#1004) (`64d451fe`)
+
+### v0.138.5 — 2026-12-17
+
+- fix(herdr-graph-engineering): the graph panel always has its epics screen, and starts the first epics with a button (#1003) (`9369b284`)
+
 ### v0.138.4 — 2026-12-17
 
 - fix(herdr-graph-engineering): the graph panel keeps its lanes when view.json is over 8 MiB and the small file is late (#1001) (`8c09c882`)
