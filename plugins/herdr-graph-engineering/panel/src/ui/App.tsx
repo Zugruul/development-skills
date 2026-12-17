@@ -90,7 +90,7 @@ export interface AppProps {
   /** Writes this panel's selection for its data pane (source/select-source.ts); none in --mock. */
   readonly selection?: SelectionWriter | null;
   /** The Herdr actions next-blocked, next-failed, next-done (source/jump.ts): checked on each poll of the source. */
-  readonly jump?: {readonly check: () => NextKind | null} | null;
+  readonly jump?: {readonly check: () => Promise<NextKind | null>} | null;
 }
 
 export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null, jump = null}: AppProps) {
@@ -188,8 +188,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   }, [store]);
   // a Herdr action (next-blocked, next-failed, next-done) for this tab: on the next poll the cursor jumps
   useEffect(() => source.onPoll?.(() => {
-    const kind = jump?.check();
-    if (kind) apply({type: 'nextKind', kind, delta: 1});
+    jump?.check().then((kind) => { if (kind) apply({type: 'nextKind', kind, delta: 1}); }, () => undefined);
   }), [source, jump, apply]);
 
   const mode: KeyMode = state.filterEditing || state.popup?.kind === 'answer' ? 'text' : state.popup?.kind === 'look' ? 'look' : state.popup ? 'popup' : 'list';

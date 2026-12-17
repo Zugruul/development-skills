@@ -27,6 +27,15 @@ const NOT_REGULAR: Bounded = {ok: false, reason: 'not a regular file'};
 /** A file's change stamp, as the sources compare it. */
 export const stampOf = (s: Stats): string => `${s.mtimeMs}:${s.size}:${s.ino}`;
 
+/** A path's stat (it follows a link) without waiting on the main thread; null when it is missing. */
+export const statOf = (path: string): Promise<Stats | null> => stat(path).catch(() => null);
+
+/** A path's change stamp, read the same way; `missing` when there is none. */
+export const stampAt = async (path: string, missing = 'missing'): Promise<string> => {
+  const s = await statOf(path);
+  return s ? stampOf(s) : missing;
+};
+
 /** The first `max` bytes of `buf` as text, cut back to the last whole UTF-8 character. */
 export function cutUtf8(buf: Buffer, max: number): string {
   let end = Math.min(max, buf.length);
@@ -153,7 +162,7 @@ async function tailAsync(path: string, max: number): Promise<Bounded> {
   }
 }
 
-/** The same rules without waiting (the view and status files, read in a synchronous poll). */
+/** The same rules, blocking: for the first read at the start, before any key (a poll reads with readBounded). */
 export function readBoundedSync(path: string, max: number): Bounded {
   try {
     const l = lstatSync(path);

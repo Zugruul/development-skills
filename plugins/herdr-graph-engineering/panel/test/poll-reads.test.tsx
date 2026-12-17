@@ -75,6 +75,39 @@ test('a poll of the whole panel makes no synchronous file call, also when every 
   } finally { app.unmount(); source.close(); rmSync(root, {recursive: true, force: true}); }
 });
 
+test('a slow disk: one poll runs at a time, the next ones wait for it', async () => {
+  const root = folder();
+  const lanes = join(root, 'lanes');
+  mkdirSync(lanes);
+  put(join(lanes, 'view.json'), JSON.stringify([open('one')]));
+  const now = new Map<string, number>();
+  let most = 0;
+  let calls = 0;
+  const was = fs.promises.stat;
+  (fs.promises as {stat: unknown}).stat = async (path: string) => {
+    const n = (now.get(path) ?? 0) + 1;
+    now.set(path, n);
+    most = Math.max(most, n);
+    calls += 1;
+    await sleep(60);
+    now.set(path, n - 1);
+    return was(path);
+  };
+  syncBuiltinESMExports();
+  const source = new LiveSource({laneDirs: [lanes], sessionDir: root, ghStatusPath: join(root, 'status.json'), sessionToJson: async (t) => t, pollMs: 5, debounceMs: 5, watch: false, clockMs: 60_000});
+  try {
+    await sleep(400);
+    assert.ok(calls > 4, `${calls} stats`);
+    assert.equal(most, 1);
+  } finally {
+    source.close();
+    (fs.promises as {stat: unknown}).stat = was;
+    syncBuiltinESMExports();
+    await sleep(80);
+    rmSync(root, {recursive: true, force: true});
+  }
+});
+
 test('a new view.json with an older view-panel.json: no full read while the small file can still come', async () => {
   const dir = folder();
   try {

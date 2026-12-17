@@ -21,29 +21,29 @@ test('jumpPath: herdr-graph/panel-jump.json under XDG_STATE_HOME, else HOME/.loc
   assert.equal(jumpPath({HOME: '/h'}), '/h/.local/state/herdr-graph/panel-jump.json');
 });
 
-test('a new jump for this tab runs once; another tab, an old one or a broken file does not', () => {
+test('a new jump for this tab runs once; another tab, an old one or a broken file does not', async () => {
   const file = join(dir, 'a.json');
   const r = new JumpReader(file, 'w1:t1', () => NOW);
-  assert.equal(r.check(), null, 'no file: nothing');
+  assert.equal(await r.check(), null, 'no file: nothing');
   put(file, {kind: 'failed', at: '2026-12-11T10:00:28Z', tab: 'w1:t1', id: '1'});
-  assert.equal(r.check(), 'failed');
-  assert.equal(r.check(), null, 'the same jump runs once');
+  assert.equal(await r.check(), 'failed');
+  assert.equal(await r.check(), null, 'the same jump runs once');
   put(file, {kind: 'done', at: '2026-12-11T10:00:29Z', tab: 'w2:t1', id: '2'});
-  assert.equal(r.check(), null, 'another tab\'s panel acts on it, not this one');
+  assert.equal(await r.check(), null, 'another tab\'s panel acts on it, not this one');
   put(file, {kind: 'done', at: '2026-12-11T10:00:10Z', tab: 'w1:t1', id: '3'});
-  assert.equal(r.check(), null, 'older than 10 s: a restart never jumps');
+  assert.equal(await r.check(), null, 'older than 10 s: a restart never jumps');
   put(file, {kind: 'soon', at: '2026-12-11T10:00:29Z', tab: 'w1:t1', id: '4'});
-  assert.equal(r.check(), null, 'an unknown kind');
+  assert.equal(await r.check(), null, 'an unknown kind');
   writeFileSync(file, '{not json');
-  assert.equal(r.check(), null, 'a broken file');
+  assert.equal(await r.check(), null, 'a broken file');
   put(file, {kind: 'blocked', at: '2026-12-11T10:00:29Z', tab: 'w1:t1', id: '5'});
-  assert.equal(r.check(), 'blocked', 'a new id in the same second is a new jump');
+  assert.equal(await r.check(), 'blocked', 'a new id in the same second is a new jump');
 });
 
-test('a panel with no tab (outside Herdr) never jumps', () => {
+test('a panel with no tab (outside Herdr) never jumps', async () => {
   const file = join(dir, 'b.json');
   put(file, {kind: 'failed', at: '2026-12-11T10:00:28Z', tab: '', id: '1'});
-  assert.equal(new JumpReader(file, '', () => NOW).check(), null);
+  assert.equal(await new JumpReader(file, '', () => NOW).check(), null);
 });
 
 /** A source whose poll the test runs by hand. */
