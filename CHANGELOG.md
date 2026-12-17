@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.138.3 — 2026-12-17
+
+- fix(herdr-graph-engineering): a changed report shows in the panel also when the disk is slow (#1000) (`aed1b884`)
+
 ### v0.138.2 — 2026-12-17
 
 - perf(herdr-graph-engineering): clicks and keys in the graph panel no longer wait for mouse movement, file reads or hidden screens (#996) (`32997418`)
