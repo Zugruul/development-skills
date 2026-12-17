@@ -110,6 +110,14 @@
 #                                                 (notify.sh ack). A node blocked by it returns to running
 #                                                 while its agent is live (or liveness is unknown), else to waiting.
 #                                                 --by: who answered, user (default) or afk (the AFK path), as answered_by
+#   lane.sh tab-answer --lane L --node N [--until TIME] [--text A] [--live]
+#                                                 the user answered the agent of N in its own tab (hook.sh; the engine for a
+#                                                 client with no hooks): each open question of that agent asked until TIME
+#                                                 (default now) gets the answer "answered in the agent's tab: A" (one line, 200
+#                                                 characters; never a secret, nor any text on a marked lane). Not a plan
+#                                                 approval, a data request, a failure or a question of the engine. --live: it
+#                                                 asked live; with no recorded question the answer is a note. The question in
+#                                                 its result file is over too (the file becomes <file>.answered)
 #   lane.sh withdraw --lane L --kind cleanup|merged-early|advice    close that kind's open questions without an answer of
 #                                                 the user's (they no longer hold); node states are never changed
 #   lane.sh withdraw --lane L --id N --reason WHY   close one open question of any kind without an answer of the
@@ -393,7 +401,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="lane.sh new|show|list|rename|node|pr|posted|step|reject|tab-closed|retry|ask|plan|asked|answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
+USAGE="lane.sh new|show|list|rename|node|pr|posted|step|reject|tab-closed|retry|ask|plan|asked|answer|tab-answer|withdraw|offer|dismiss|note|done-extra|set|agents|disposed|close|clear|clear-closed|restore|restart|stop-close|own|mark|data-request|facts|settle|supersede|pause|transition|migrate|standup [options] (see the header of lane.sh)"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
@@ -410,7 +418,7 @@ fi
 pr_add="" pr_remove=""
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
-pwithdraw=0 planwait=0
+pwithdraw=0 planwait=0 live_ask=0
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
@@ -495,6 +503,7 @@ while [ $# -gt 0 ]; do
         --file) need_value "$1" $#; gfile="$2"; qfiles+=("$2"); shift 2 ;;
         --undo) undo=1; shift ;;
         --withdraw) pwithdraw=1; shift ;;
+        --live) live_ask=1; shift ;;
         --plan-wait) planwait=1; shift ;;
         --after-merge) after_merge=true; shift ;;
         --queued) queued=1; shift ;;
@@ -1496,6 +1505,14 @@ ask)
         ! looks_secret "$shown" || shown="A question (text not shown)"
         hgoal="$(printf '%s' "$shown" | jq -Rsc "$GOAL_CLEAN_JQ"' {text: clean, source: "default"}')"
     fi
+    # an agent whose client has no hooks: its Herdr state now, so the engine sees that it works again
+    # after the user answered in its tab (engine.sh tab_answers)
+    aseq=""
+    case "$kind" in '' | agent | human)
+        qagent="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
+        [ -z "$qagent" ] || ! herdr_bin || aseq="$(hx agent list 2>/dev/null | jq -r --arg a "$qagent" '[.result.agents[]?
+            | select(.name == $a and ((.agent // "") | IN("claude", "codex", "opencode") | not)) | .state_change_seq // empty][0] // ""' 2>/dev/null)" ;;
+    esac
     if [ -n "$over" ]; then
         update "$QJQ"' (.questions[] | select((.id | tostring) == $i)) |= ((.plan == true) as $item | .text = $q
             | (if $ti != "" then .title = $ti else . end)
@@ -1516,6 +1533,7 @@ ask)
         # .engine: the first line of a question the engine recorded, as its tick names it; .round: the round
         # of the lane a person was asked in, so an answer counts for that run of the node only
         | (if $en != "" then .questions[-1].engine = $en else . end)
+        | (if $aseq != "" then .questions[-1].agent_seq = $aseq else . end)
         | (if $k == "human" and $n != "" then .questions[-1].round = (.round // 0) else . end)
         | (if $pu != "" then .questions[-1].purpose = $pu else . end)
         | (if $qr != "" then .questions[-1].ref = $qr else . end)
@@ -1525,7 +1543,7 @@ ask)
         | (if $pw then .questions[-1].plan = true else . end)
         | if $h == null or open_at($n) != null then .
           else add_goal($n; {why: why_of($n; ""; false), started: $now}; $h; $sums) end' "question${node:+ from $node}: ${text%%$'\n'*}" \
-        --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
+        --arg aseq "$aseq" --arg q "$text" --arg n "$node" --arg k "$kind" --arg src "$source" --arg ti "$title" --arg en "$([ "$by" != engine ] || printf '%s' "${text%%$'\n'*}")" --arg pu "$purpose" --arg qr "$qref" --argjson op "$options" --argjson fj "$fj" --argjson qp "$qprot" --argjson pw "$([ "$planwait" -eq 1 ] && echo true || echo false)" --argjson h "$hgoal" --argjson sums "$(goal_sums "$file")"
     printf 'QUESTION %s\n' "$(yq -r '[.questions[].id] | max' "$file")" ;;
 plan)
     # a plan that waits for the user's decision: the plan approval question with its own options (header)
@@ -1609,6 +1627,22 @@ answer)
             die "DATA REQUEST: question $id is a data request; decide it with the user's words: data-rules.sh allow|deny --lane $lane --id <request id> --words \"<their words>\"" 6
     fi
     settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
+tab-answer)
+    need_lane
+    [ -n "$node" ] || usage "lane.sh tab-answer --lane L --node N [--until TIME] [--text A] [--live]"
+    text="$(printf '%s' "$text" | jq -Rrs 'gsub("[[:space:][:cntrl:]]+"; " ") | ltrimstr(" ") | rtrimstr(" ")')"
+    if [ -n "$text" ] && { [ -n "$(lane_data_tags)" ] || looks_secret "$text"; }; then text="(text not kept)"; fi
+    text="$(printf '%s' "$text" | jq -Rrs 'if length > 200 then .[0:199] + "…" else . end')"
+    text="answered in the agent's tab${text:+: $text}"
+    ids="$(read_json "$file" | jq -r --arg n "$node" --arg u "${huntil:-$(now)}" '
+        select(.graph[$n].human == null and ((.graph[$n].run // "agent") == "agent"))
+        | (.questions // [])[] | select(.answer == null and .node == $n and ((.kind // "") | IN("", "agent", "human"))
+            and .purpose == null and .plan != true and (.engine // "") == "" and .at <= $u) | .id')"
+    out="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].output // ""')"
+    for id in $ids; do settle_question "$text" "answer: $text" '{"answered_by": "user", "answered_in": "tab"}'; done
+    [ -n "$ids" ] || [ "$live_ask" -eq 0 ] || update '.' "note: $text ($node)"
+    # its result file still says question: without this the answered ask comes back at the end of the turn
+    if [ -n "$out" ] && jq -e '.result == "question"' "$out.result.json" >/dev/null 2>&1; then mv -f "$out.result.json" "$out.result.json.answered"; fi ;;
 withdraw)
     need_lane
     if [ -n "$id" ]; then

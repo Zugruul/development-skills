@@ -17,7 +17,7 @@ notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the o
 events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
                                                         the waiter: ends with the next event, which wakes the chat
-hook.sh stop|prompt|ask|ask-done|permission|stop-failure    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions
+hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions
 signal.sh herdr                                         the Herdr plugin's event hook
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
@@ -46,7 +46,7 @@ costs.sh collect --repo DIR [--lane L] | fetch | show --repo DIR --lane L   the 
 cleanup.sh run --lane L [--repo DIR] [--yes]             an alias of engine.sh close for one release; check and facts are gone (exit 6): engine.sh tick settles a merged lane, engine.sh why --lane L says what it waits for
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason
-status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
+status.sh [--text|--line|--json [--open]] [--fetch]     the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch; --open: the open lanes only
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 report.sh --lane L --node N --result R [--ref X] [--run ID]  an agent reports its own result (each role brief ends with it): recorded at once, the orchestrator woken
 wait.sh --timeout S (--pid P | --file F [--contains T] | --gone F)  an agent's one safe wait (each role names it): on a pid or a file, always with a time limit, never pgrep -f on its own command line

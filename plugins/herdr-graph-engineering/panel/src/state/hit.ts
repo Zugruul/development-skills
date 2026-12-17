@@ -16,7 +16,7 @@ import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Line, Seg} from '../model/lines.js';
-import {asDetail, closeInPlace} from './in-place.js';
+import {asDetail} from './in-place.js';
 import {onMonitors} from './epics.js';
 import type {TabData} from '../model/data-tab.js';
 import {shownTab, type Intent} from './intent.js';
@@ -67,8 +67,6 @@ export const INK_MAP: MapDrawing = {
  */
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const c: Context = ctx.map ? ctx : {...ctx, map: INK_MAP};
-  // the epics went away: the control screen, as drawn (the saved screen stays)
-  if (state.screen === 'epics' && !ctx.epicsTab) return update({...closeInPlace(state), screen: 'control'}, intent, c);
   if (intent.type !== 'click' && intent.type !== 'hover') return transition(state, intent, c);
   // an armed CLOSED button: its own click (on [confirm?]) and the mouse moving keep it; a click on
   // another CLOSED button, found where it is drawn now (beside [confirm?]), arms that one; any other
@@ -160,7 +158,7 @@ function clickHit(state: PanelState, line: number, col: number, ctx: Context): H
   if (chip) return () => update(state, chip.intent, ctx);
   // the top tabs, the panel's first line
   if (ctx.topTabs && line === 0) {
-    const tab = segAt(topTabLine(state.screen, ctx.standupSummary, (ctx.columns ?? 80) - 2, ctx.epicsTab === true), col)?.screen;
+    const tab = segAt(topTabLine(state.screen, ctx.standupSummary, (ctx.columns ?? 80) - 2), col)?.screen;
     return tab && tab !== state.screen ? () => update(state, {type: 'screen', screen: tab}, ctx) : null;
   }
   const onDetail = d !== null && line >= d.top && col >= d.left;

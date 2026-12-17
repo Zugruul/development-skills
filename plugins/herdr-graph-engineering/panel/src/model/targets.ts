@@ -106,6 +106,8 @@ export function popupButtons(popup: Popup): Button[] {
   switch (popup.kind) {
     case 'confirm': return [{text: '[Enter yes]', intent: {type: 'submit'}}, {text: '[Esc no]', intent: {type: 'back'}}];
     case 'answer': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [withOff({text: '[Enter send]', intent: {type: 'submit'}}, buttonOff({act: 'send', draft: popup.draft})), {text: '[Esc cancel]', intent: {type: 'back'}}];
+    // an empty text is a request too: the orchestrator proposes
+    case 'setup': return popup.sending ? [{text: '[Esc hide]', intent: {type: 'back'}}] : [{text: '[Enter send]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'pick': return [{text: '[Enter answer]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'files': return [{text: '[Enter open]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];
     case 'outline': return [{text: '[Enter jump]', intent: {type: 'submit'}}, {text: '[Esc cancel]', intent: {type: 'back'}}];

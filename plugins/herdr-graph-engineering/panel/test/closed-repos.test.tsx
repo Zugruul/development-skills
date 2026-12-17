@@ -2,13 +2,14 @@
 // repository's closed-keep and the live orchestrators apart from the lanes, so a repository with a
 // keep number and no lane file still shows "keep N" and [configure], and the request has a target.
 import assert from 'node:assert/strict';
-import {mkdtempSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
 import {buildRows, closedAvailable, closedButtonParts, closedHeaderParts, type Row} from '../src/model/rows.js';
 import {keepSeen} from '../src/model/closed-message.js';
 import {closedTargets} from '../src/model/closed-target.js';
+import {factsStatus} from '../src/model/facts.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import type {Lane, Orchestrator, RepoFacts, ViewSnapshot} from '../src/model/types.js';
 import {FileSource} from '../src/source/file-source.js';
@@ -44,6 +45,25 @@ test('FileSource: view-repos.json beside an empty view.json reaches the snapshot
   const source = new FileSource([dir], {debounceMs: 10, pollMs: 60_000, watch: false});
   assert.deepEqual(source.current().lanes, []);
   assert.deepEqual(source.current().repos, REPOS);
+});
+
+test('FileSource: the GitHub facts of view-repos.json reach each lane, and a new read shows with the same view.json', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'closed-repos-'));
+  const facts = (at: string) => ({fetched_at: at, ok_at: at, stale_since: null, backoff_until: null, error: null});
+  const put = (at: string): void => writeFileSync(join(dir, 'view-repos.json'), JSON.stringify({view_version: 1, orchestrators: [], repos: [], gh: facts(at)}));
+  const older = facts('2026-12-01T09:00:00Z');
+  put('2026-12-01T10:00:00Z');
+  writeFileSync(join(dir, 'view.json'), JSON.stringify([{lane: 'a', section: 'working'}, {lane: 'b', section: 'working', gh: older}]));
+  const source = new FileSource([dir], {debounceMs: 10, pollMs: 60_000, watch: false});
+  const gh = (lane: string) => source.current().lanes.find((l) => l.lane === lane)?.gh;
+  assert.deepEqual(gh('a'), facts('2026-12-01T10:00:00Z'));
+  assert.deepEqual(gh('b'), older, 'an entry of an older engine keeps its own');
+  assert.equal(factsStatus(source.current().lanes, '2026-12-01T10:03:00Z'), 'facts 3m');
+  // a tick after a GitHub read that changed no lane: only the time of view.json moves
+  put('2026-12-01T10:05:00Z');
+  utimesSync(join(dir, 'view.json'), new Date(), new Date(Date.now() + 5000));
+  await source.refresh();
+  assert.equal(factsStatus(source.current().lanes, '2026-12-01T10:06:00Z'), 'facts 1m');
 });
 
 test('no lane at all: keep 25 and [configure] from view-repos.json; [configure] sends to a live orchestrator', () => {

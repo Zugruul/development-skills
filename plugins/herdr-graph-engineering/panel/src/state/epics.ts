@@ -4,14 +4,14 @@
 // Data module (panel/module-kinds.txt): the lines of the rows come from the context.
 
 import {laneKey} from '../model/derive.js';
-import {doneWhen, DONE_ID, epicCursorIndex, groupOf, laneOf, liveFolds, monitorItemId, setFold, taskOf, type EpicCursor, type EpicFolds, type EpicItem, type EpicTableItem, type EpicTask} from '../model/epics.js';
+import {doneWhen, DONE_ID, epicCursorIndex, groupOf, laneOf, liveFolds, monitorItemId, setFold, taskOf, type EpicCursor, type EpicFolds, type EpicItem, type EpicSetupItem, type EpicTableItem, type EpicTask} from '../model/epics.js';
 import {currentMoveAt, handOver, KIND_NONE, kindLine, moveKey, moveLaneKey, nextOfKind, type CardAct, type Move, type NextKind} from '../model/next-move.js';
 import type {Row} from '../model/row-model.js';
 import {keepStop, windowFor} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
 import type {Intent} from './intent.js';
 import {closeInPlace, followInPlace, openInPlace, sameInPlace} from './in-place.js';
-import {switchScreen, update, type Context, type Effect, type PanelState} from './update.js';
+import {openSetup, switchScreen, update, type Context, type Effect, type PanelState} from './update.js';
 
 /** The rows of the screen and where they are drawn, for one fold set. */
 export interface EpicsLayout {
@@ -107,8 +107,8 @@ function withFolds(state: PanelState, ctx: Context, set: EpicFolds, id: string):
 }
 
 /** Folds (open false), opens (true) or toggles (null) a group, or a task with pull requests. */
-function fold(state: PanelState, ctx: Context, item: EpicTableItem, open: boolean | null): Result {
-  if (item.kind === 'pr' || item.kind === 'closed' || (item.kind === 'task' && !item.prs)) return [state, null];
+function fold(state: PanelState, ctx: Context, item: EpicTableItem | EpicSetupItem, open: boolean | null): Result {
+  if (item.kind === 'setup' || item.kind === 'pr' || item.kind === 'closed' || (item.kind === 'task' && !item.prs)) return [state, null];
   const folded = open === null ? !item.folded : !open;
   if (folded === item.folded) return [state, null];
   if (item.forced) return [{...state, message: HELD}, null];
@@ -144,7 +144,7 @@ export function onMonitors(state: PanelState, ctx: Context, run: (state: PanelSt
 /** The keys that act on a monitor as on the control screen; the others move on this screen. */
 const ON_MONITOR: ReadonlySet<Intent['type']> = new Set<Intent['type']>(['activate', 'submit', 'fold', 'foldGroup', 'answer', 'goTo', 'openPr', 'itemFiles', 'start', 'close', 'stopMonitor', 'dataPane', 'tabTo']);
 
-const ACT_OF: Partial<Record<Intent['type'], CardAct>> = {answer: 'answer', goTo: 'focus', openPr: 'openPr', itemFiles: 'files', start: 'start'};
+const ACT_OF: Partial<Record<Intent['type'], CardAct>> = {answer: 'answer', openPr: 'openPr', itemFiles: 'files', start: 'start'};
 
 /** s on an item that the card hands to the orchestrator ([fix], [approve merge], [mark ready]): that button, so a second s confirms it as a second click does; null when s does something else. */
 export function epicsHandOver(state: PanelState, ctx: Context): Intent | null {
@@ -173,10 +173,11 @@ function openPr(state: PanelState, item: Extract<EpicItem, {kind: 'pr'}>): Resul
 /** The state after a click on a marker or on a number: that click is never the first click of a second click, and changes no open details. */
 const held = (next: PanelState, state: PanelState, id: string): PanelState => ({...sameInPlace(next, state), epicsHeld: id});
 
-/** a f o O s: on a task, that task; on another row, the item of the card. */
+/** a f o O s: on a task, that task; on another row, the item of the card, but f acts on the selected row only. */
 function actOn(state: PanelState, intent: Intent, ctx: Context, item: EpicItem | undefined): Result {
   const m = ctx.moves?.[epicsMove(state, ctx)];
   const task = taskOf(item);
+  if (!task && intent.type === 'goTo') return [{...state, message: 'select a lane first'}, null];
   if (!task) return onCard(state, intent, ctx, m);
   // o on a pull request line opens that one
   if (item?.kind === 'pr' && intent.type === 'openPr') return openPr(state, item);
@@ -234,7 +235,10 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
       const epicsScroll = e && items.length ? Math.max(0, Math.min(windowFor(e.total, e.rows).max, state.epicsScroll + intent.lines * 3)) : state.epicsScroll;
       return [epicsScroll === state.epicsScroll ? state : {...state, epicsScroll}, null];
     }
-    case 'epicsItem': return intent.index === at && state.epicsHeld !== selected?.id ? epicsUpdate(state, {type: 'activate'}, ctx) : go(intent.index);
+    case 'epicsItem':
+      // a button: one click is enough
+      if (items[intent.index]?.kind === 'setup') return openSetup(go(intent.index)[0], ctx);
+      return intent.index === at && state.epicsHeld !== selected?.id ? epicsUpdate(state, {type: 'activate'}, ctx) : go(intent.index);
     case 'epicsFold': {
       const on = items[intent.index];
       if (!on || on.kind === 'monitor') return [state, null];
@@ -249,6 +253,7 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
     }
     case 'activate': case 'submit':
       if (!item) return [state, null];
+      if (item.kind === 'setup') return openSetup(state, ctx);
       if (item.kind === 'pr') return openPr(state, item);
       if (item.kind === 'task') {
         if (!item.lane) return [{...state, message: noData(item.name)}, null];
@@ -270,8 +275,8 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
     case 'foldGroup': {
       if (!item) return [state, null];
       // not the groups that the filter holds open: their fold would show only after Esc
-      const groups = items.flatMap((i) => (i.kind === 'task' || i.kind === 'pr' || i.kind === 'closed' || i.kind === 'monitor' || i.forced ? [] : [i]));
-      if (!groups.length) return [{...state, message: HELD}, null];
+      const groups = items.flatMap((i) => (i.kind === 'task' || i.kind === 'pr' || i.kind === 'closed' || i.kind === 'monitor' || i.kind === 'setup' || i.forced ? [] : [i]));
+      if (!groups.length) return [{...state, message: state.filter ? HELD : ''}, null];
       const folds = groups.reduce<EpicFolds>((f, i) => setFold(f, i.id, !intent.open, i.byDefault), state.epicsFolds);
       return withFolds(state, ctx, folds, taskOf(item) && intent.open ? item.id : groupOf(item));
     }
@@ -289,7 +294,7 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
       if (state.filter) return [{...state, filter: '', epicsScroll: 0, message: 'filter cleared'}, null];
       return switchScreen(state, 'control');
     case 'help': case 'alerts': case 'stats': case 'look': case 'lookStep': case 'lookReset': case 'strip': case 'refresh': case 'open': case 'openFiles': case 'openPlan':
-    case 'choose': case 'disarm': case 'filterStart': case 'card': case 'cardStep': case 'cardDismiss': case 'text': case 'edit': case 'caret': return null;
+    case 'choose': case 'disarm': case 'filterStart': case 'card': case 'cardStep': case 'cardFold': case 'cardDismiss': case 'text': case 'edit': case 'caret': return null;
     default: return [{...state, message: 'that key acts on the control screen (` switches the screen)'}, null];
   }
 }

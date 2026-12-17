@@ -170,11 +170,29 @@ hx() {
     herdr_bin || { printf '%s\n' "$HERDR_BIN_ERROR" >&2; return 127; }
     # a call that may change the agents drops the tick's agent list (agent_list_memo)
     [ -z "${HERDR_GRAPH_AGENT_LIST_MEMO:-}" ] || herdr_read_verb "${1:-}" "${2:-}" || [ ! -f "$HERDR_GRAPH_AGENT_LIST_MEMO" ] || : 2>/dev/null >"$HERDR_GRAPH_AGENT_LIST_MEMO"
+    case "${1:-} ${2:-}" in
+        "agent prompt") send_mark "${3:-}" "${4:-}" ;;
+        "agent send" | "agent send-keys") send_mark "${3:-}" ;;
+    esac
     if [ -n "$sock" ]; then
         env -u HERDR_SESSION -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} HERDR_SOCKET_PATH="$sock" "$HERDR_BIN_FOUND" "$@"
     else
         env -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} "$HERDR_BIN_FOUND" "$@"
     fi
+}
+
+# The last text or keys the plugin or a graph agent sent to an agent, so that its client's hook knows
+# that message from one of the user's (hook.sh from_user): <state>/herdr-graph/panes/<target>.sent
+# {at, sum}. sum: a checksum of the start of the text, "" for keys or an unknown text; never the text.
+sent_file() { printf '%s/herdr-graph/panes/%s.sent\n' "${XDG_STATE_HOME:-$HOME/.local/state}" "${1//[^A-Za-z0-9_-]/_}"; }
+# text_sum TEXT: without white space and the tags a client puts around a pasted text
+text_sum() { printf '%s' "$1" | jq -Rrs 'gsub("</?pasted_content[^>]*>"; "") | gsub("\\s+"; "") | .[0:200]' 2>/dev/null | cksum | tr ' ' -; }
+send_mark() { # target [text]
+    local f sum=""
+    f="$(sent_file "$1")"
+    [ -z "${2:-}" ] || sum="$(text_sum "$2")"
+    mkdir -p "${f%/*}" 2>/dev/null && printf '{"at":%s,"sum":"%s"}\n' "$(date +%s)" "$sum" 2>/dev/null >"$f.$$" && mv -f "$f.$$" "$f" 2>/dev/null
+    return 0
 }
 
 # hx_sock -> HX_SOCK: the socket of hx's endpoint as a path; "" when only a session name is known

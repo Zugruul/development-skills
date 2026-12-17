@@ -1,13 +1,13 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
-import {alertsPopupLines, answerLines, helpLines, notePopupLines} from '../model/popup-lines.js';
+import {alertsPopupLines, answerLines, helpLines, notePopupLines, setupLines} from '../model/popup-lines.js';
 import {statsLines} from '../model/stats-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {popupButtons} from '../model/targets.js';
 import {answerRows, confirmLines, fileScroll, popupChoiceRows} from '../model/targets-cells.js';
 import {filePopupLines} from '../model/file-cells.js';
-import {questionTitle, type Popup as PopupState} from '../state/update.js';
+import {isTextPopup, questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';
 import type {ScreenState} from '../state/screen-state.js';
@@ -70,7 +70,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
   // a plan approval question's own options, on as many lines as they need above the draft
   // (model/targets-cells.ts popupBox tests clicks against the same lines)
   const choiceRows = lane ? popupChoiceRows(popup, new Map([[laneKey(lane), lane]]), real, columns) : [];
-  const space = popup.kind === 'answer' ? answerRows(popup, inner, choiceRows.length, tw) : null;
+  const space = isTextPopup(popup) ? answerRows(popup, inner, choiceRows.length, tw) : null;
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"
       borderStyle="round" borderColor={theme.blue} backgroundColor={theme.popupBg} paddingX={1}>
@@ -159,6 +159,17 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
             </Text>
           ))}
           <Buttons popup={popup} />
+        </>
+      )}
+      {popup.kind === 'setup' && (
+        <>
+          <Text bold>Set up epics</Text>
+          <LinesView lines={setupLines(tw)} scroll={popup.scroll} rows={space?.question ?? 1} keys={SCROLL_KEYS} />
+          {popup.error
+            ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
+            : <Text color={theme.grey} wrap="truncate-end">Goes to your orchestrator, which asks you before it makes them.</Text>}
+          <DraftView popup={popup} width={tw} max={space?.draftMax ?? 1} {...(typing ? {typing} : {})} />
+          <Buttons popup={popup} note={popup.sending ? 'sending … a failure brings it back' : ''} />
         </>
       )}
       {popup.kind === 'answer' && lane && (

@@ -3,10 +3,11 @@
 // a CLOSED one as a summary. That file is read when it is there; view.json, some
 // MB, only when it is missing, or stays over SLIM_LAG older than view.json for
 // SLIM_WAIT (an engine that stopped writing it: a tick writes it some seconds
-// after view.json). A closed lane the user opens (want) gets its full record
-// from its own small file of view.d when that agrees with its summary (a tick
-// can leave it old), else from view.json, read once and kept while it is open
-// and its summary is the same.
+// after view.json). A view.json over VIEW_MAX is not read while the small file is
+// there: that one stays, and the footer says so. A closed lane the user opens
+// (want) gets its full record from its own small file of view.d when that agrees
+// with its summary (a tick can leave it old), else from view.json, read once and
+// kept while it is open and its summary is the same.
 // Two ways to learn of a change, both cheap:
 //   watch  fs.watch on the folder (the engine writes view.json with mv, so the
 //          folder sees a rename); a short debounce joins a burst of events.
@@ -112,6 +113,9 @@ type Reload = Generator<Ask, boolean, Bounded>;
  * facts fetch times) is left out: a fetch changes it on every lane and the record stays good.
  */
 const sig = ({gh: _gh, ...rest}: Lane): string => JSON.stringify(rest);
+
+/** The lane with its repository's GitHub facts (view-repos.json); an entry of an older engine has its own. */
+const withGh = (l: Lane, repos: RepoFacts | null): Lane => (l.gh || !repos?.gh ? l : {...l, gh: repos.gh});
 
 export class FileSource implements ViewSource {
   private readonly files = new Map<string, FileState>();
@@ -263,7 +267,7 @@ export class FileSource implements ViewSource {
       const {lanes, problem, failed} = missing.length ? await fullRecords(dir, missing) : {lanes: [], problem: '', failed: false};
       st.retryFull = failed;
       for (const lane of lanes) {
-        st.full.set(laneKey(lane), {sig: sig(open.get(laneKey(lane)) as Lane), lane});
+        st.full.set(laneKey(lane), {sig: sig(open.get(laneKey(lane)) as Lane), lane: withGh(lane, st.repos)});
         changed = true;
       }
       if (problem !== st.fullProblem) {
@@ -301,7 +305,7 @@ export class FileSource implements ViewSource {
         st.standupError = r && r.ok ? (r.text.split('\n')[0] ?? '').trim() : '';
       }
     }
-    const {path, stamp, mtimeMs} = this.pick(dir, st, look);
+    const {path, stamp, mtimeMs, instead} = this.pick(dir, st, look);
     if (stamp === st.stamp && !st.retry) return any;
     const again = stamp === st.stamp;
     st.stamp = stamp;
@@ -330,17 +334,17 @@ export class FileSource implements ViewSource {
     }
     try {
       const parsed = parseView(read.text);
-      st.lanes = parsed.lanes;
+      st.lanes = parsed.lanes.map((l) => withGh(l, st.repos));
       st.newer = parsed.newer !== null ? {version: parsed.newer, path} : null;
-      st.problem = parsed.skipped ? `${parsed.skipped} view entries skipped: ${path}` : '';
+      st.problem = [instead ? `${VIEW_FILE} over 8 MiB: the older ${SLIM_FILE} is shown: ${path}` : '', parsed.skipped ? `${parsed.skipped} view entries skipped: ${path}` : ''].filter(Boolean).join('; ');
     } catch (err) {
       st.problem = `bad view (last good view kept): ${path}: ${err instanceof Error ? err.message : String(err)}`;
     }
     return true;
   }
 
-  /** The file to read in a lane folder, with its stamp: view-panel.json while it is current or can still come, else view.json. */
-  private pick(dir: string, st: FileState, {full, slim}: Look): {path: string; stamp: string; mtimeMs: number} {
+  /** The file to read in a lane folder, with its stamp: view-panel.json while it is current or can still come, else view.json; instead: the old view-panel.json, as view.json is over VIEW_MAX. */
+  private pick(dir: string, st: FileState, {full, slim}: Look): {path: string; stamp: string; mtimeMs: number; instead?: boolean} {
     const of = (name: string, s: Stats): {path: string; stamp: string; mtimeMs: number} => ({path: join(dir, name), stamp: `${name}:${stampOf(s)}`, mtimeMs: s.mtimeMs});
     if (slim && (!full || slim.mtimeMs + SLIM_LAG_MS >= full.mtimeMs)) {
       st.lagSince = null;
@@ -350,6 +354,10 @@ export class FileSource implements ViewSource {
     if (slim && st.stamp.startsWith(`${SLIM_FILE}:`)) {
       st.lagSince ??= performance.now();
       if (performance.now() - st.lagSince < (this.opt.slimWaitMs ?? SLIM_WAIT_MS)) return of(SLIM_FILE, slim);
+    }
+    if (slim && full && full.size > VIEW_MAX) {
+      const old = of(SLIM_FILE, slim);
+      return {...old, stamp: `instead:${old.stamp}`, instead: true};
     }
     return full ? of(VIEW_FILE, full) : {path: join(dir, VIEW_FILE), stamp: 'missing', mtimeMs: 0};
   }

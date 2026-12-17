@@ -2,7 +2,7 @@
  ●1 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
  ▌ Reason: Question 3 text
- ▌ [a answer] [s start] [f focus] [dismiss]
+ ▌ [a answer] [s start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  A GREEN GARDEN
  ›▾ Raised beds                         working

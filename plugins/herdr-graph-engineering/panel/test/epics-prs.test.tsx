@@ -17,7 +17,9 @@ import {mockEffects} from '../src/source/effects.js';
 import {readEpicsFolds, writeEpicsFolds} from '../src/source/ui-state.js';
 import {MockSource} from '../src/source/view-source.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as START, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+// the card starts folded (collapsed-default.test.tsx); these tests read it open
+const INITIAL = {...START, cardOpen: true};
 import type {Intent} from '../src/state/intent.js';
 import {createStore} from '../src/state/store.js';
 import {App} from '../src/ui/App.js';
@@ -253,7 +255,7 @@ test('another top tab closes the details and control is as it was', () => {
   assert.deepEqual([control.screen, control.mode, control.tab, control.detailScroll, control.inPlace, control.cursorId], ['control', 'detail', 'report', 4, null, CONTROL.cursorId]);
   const {epics: _epics, ...none} = RICH;
   const [left] = act(open, {type: 'help'}, none);
-  assert.deepEqual([left.screen, left.tab, left.inPlace], ['control', 'report', null]);
+  assert.deepEqual([left.screen, left.inPlace?.key], ['epics', open.inPlace?.key], 'the last epic went away: the details stay');
 });
 
 test('the pointer is a hand on the marker, the number and the tabs of the details', () => {

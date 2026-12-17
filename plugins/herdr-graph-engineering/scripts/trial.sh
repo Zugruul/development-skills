@@ -7,6 +7,8 @@
 # The stub openers come first in PATH and are the openers of the scripts and of the panel. The state folder
 # is DIR/state, and the command gets no pane and no socket of the user's Herdr. For a Herdr session of
 # your own, put its variables in the command: trial.sh DIR env HERDR_SOCKET_PATH=... COMMAND.
+# The engine's scripts act only on a repository in the temp folder or in DIR (trial_repos, src/common.sh),
+# so a trial started in a real checkout never ticks its lanes.
 # A program that starts a browser by its full path is not covered: give it no real links.
 # The exit code is the command's own; 2 usage.
 set -u

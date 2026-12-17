@@ -124,4 +124,50 @@ check "clickup: a missing CLICKUP_TOKEN fails and says so" "CLICKUP_TOKEN" "$out
 ip ingest-render plugin-ingest-clickup --scope "board x" >/dev/null 2>&1
 check_rc "render: a ClickUp scope is list ID (exit 2)" 2 $?
 
+# --- ClickUp through the connector of the allowed Claude profile ---
+check "ingest-list: names the ClickUp connector preset" "plugin-ingest-clickup-connector	plugin	" "$(ip ingest-list 2>&1)"
+jn="$(ip ingest-render plugin-ingest-clickup-connector --scope "list 901" --query "tagged agent" 2>&1)"
+check_eq "connector: the source is clickup" "clickup" "$(jq -r .source <<<"$jn")"
+check "connector: it needs claude and jq" '["claude","jq"]' "$(jq -c .requires <<<"$jn")"
+check_eq "connector: no token in the environment" "[]" "$(jq -c .env <<<"$jn")"
+check "connector: the lane runs it on the allowed Claude profile" '"--set","profile=claude"' "$(jq -c .new <<<"$jn")"
+check "connector: it polls hourly" '"--set","poll-every=1h"' "$(jq -c .new <<<"$jn")"
+check "connector: a model fetch gets 600 s" '"--set","fetch-timeout=600s"' "$(jq -c .new <<<"$jn")"
+jo="$(ip ingest-render plugin-ingest-clickup-connector --scope "list 901" --set poll-every=30m 2>&1)"
+check "connector: the user's setting wins" '"--set","poll-every=30m"' "$(jq -c .new <<<"$jo")"
+check_absent "connector: and the preset's own value of it goes" "poll-every=1h" "$(jq -c .new <<<"$jo")"
+ip ingest-render plugin-ingest-clickup-connector --scope "list 901" --command "x" >/dev/null 2>&1
+check_rc "connector: it renders its own command (exit 2)" 2 $?
+# a stub claude: logs its arguments, prints $IP_TMP/claude.out (a model's answer), exits $IP_TMP/claude.rc
+printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done >"%s/claude.args"\ncat "%s/claude.out"\nexit "$(cat "%s/claude.rc" 2>/dev/null || echo 0)"\n' \
+    "$IP_TMP" "$IP_TMP" "$IP_TMP" >"$IP_BIN/claude"
+chmod +x "$IP_BIN/claude"
+printf '%s\n' 'Here are the tasks:' \
+    '{"id":"86c1","title":"Export fails on the reports page","url":"https://app.clickup.com/t/86c1","body":"The export returns 500.","priority":"2","labels":["bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open","assignee_email":"x@example.org"}' \
+    '```' '{"id":86,"title":"Old one","state":"closed"}' '{"title":"no id"}' >"$IP_TMP/claude.out"
+out="$(run_adapter "$jn" 2>&1)"
+check_eq "connector: one line per task with an id and a title" "2" "$(grep -c '^{' <<<"$out")"
+check "connector: the qualified id holds the list" '"qualified_id":"clickup:901:86c1"' "$(head -1 <<<"$out")"
+check "connector: a priority as text becomes a number" '"priority":2' "$(head -1 <<<"$out")"
+check_eq "connector: only the item fields" "body,id,labels,priority,qualified_id,state,title,updated_at,url" "$(head -1 <<<"$out" | jq -r 'keys | join(",")')"
+check "connector: a closed task is closed" '"state":"closed"' "$(sed -n 2p <<<"$out")"
+check "connector: a number id becomes text" '"id":"86"' "$(sed -n 2p <<<"$out")"
+args="$(cat "$IP_TMP/claude.args")"
+check_eq "connector: claude runs headless, the prompt first" "-p" "$(head -1 <<<"$args")"
+check "connector: the prompt names the list" "ClickUp list 901" "$(sed -n 2p <<<"$args")"
+check "connector: the prompt passes the query" "Only tasks that match: tagged agent." "$(sed -n 2p <<<"$args")"
+check "connector: the prompt asks for de-identified text" "title and body must be de-identified" "$args"
+check "connector: only the connector's read tools" "mcp__claude_ai_ClickUp__clickup_filter_tasks,mcp__claude_ai_ClickUp__clickup_get_task," "$args"
+check "connector: it may resolve the current user, for a filter such as assigned to me" "mcp__claude_ai_ClickUp__clickup_resolve_assignees,mcp__claude_ai_ClickUp__clickup_get_user" "$args"
+check_absent "connector: no write tool" "create_task_comment" "$args"
+check "connector: no shell, edit or web tool" "Bash,Edit,Write" "$args"
+run_adapter "$jn" CLICKUP_MCP_SERVER=claude_ai_ClickUp_2 >/dev/null 2>&1
+check "connector: CLICKUP_MCP_SERVER names another server" "mcp__claude_ai_ClickUp_2__clickup_get_task" "$(cat "$IP_TMP/claude.args")"
+out="$(run_adapter "$jn" CLICKUP_MCP_SERVER='x;y' 2>&1)"
+check "connector: a bad server name is refused" "CLICKUP_MCP_SERVER: letters" "$out"
+echo 1 >"$IP_TMP/claude.rc"
+run_adapter "$jn" >/dev/null 2>&1
+check_rc "connector: a failed claude fails the fetch" 1 $?
+rm -f "$IP_TMP/claude.rc"
+
 rm -rf "${IP_TMP:?}"

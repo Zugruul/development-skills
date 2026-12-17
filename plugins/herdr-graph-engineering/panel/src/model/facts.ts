@@ -1,6 +1,6 @@
 // The GitHub facts age for the status line. The panel calls no gh: the engine
-// copies the facts cache (gh-facts.json) into each view.json entry's `gh`
-// block, and `r` asks the engine loop for a new fetch (`ghfacts.sh request`).
+// copies the state of the facts cache (gh-facts.json) into view-repos.json, the
+// file source gives it to each lane as `gh`, and `r` asks the engine loop for a new fetch (`ghfacts.sh request`).
 
 import {duration} from './derive.js';
 import type {Lane} from './types.js';

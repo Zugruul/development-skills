@@ -11,7 +11,7 @@ This file is the contract between the engine and a front end. A front end is a p
 1. The engine writes the data files. It never calls, waits for or checks a front end.
 2. A front end reads the data files. It never writes a lane file, a session file, a view file or a stream file.
 3. A missing, old or stopped front end changes no engine result.
-4. The engine writes each file to a temporary file and renames it. A reader never sees half a file.
+4. The engine writes each file to a temporary file and renames it. A reader never sees half a file. When the text of `view.json`, `view-panel.json` or `view-repos.json` did not change, a tick moves only the modification time of the file.
 5. A file can hold more fields than the schema names. A reader ignores a field that it does not know.
 6. A new field is optional. It comes in with no change of `view_version`.
 7. A change of the meaning or the type of a field, or a removed field, raises `view_version`.
@@ -25,7 +25,7 @@ This file is the contract between the engine and a front end. A front end is a p
 | --- | --- | --- | --- |
 | `<lane dir>/view.json` | One entry per lane, open and closed, in full | `engine.sh write_view` (`src/view.sh` `view_build`, `view_cache_assemble`), each tick | `view` |
 | `<lane dir>/view-panel.json` | The same lanes; a CLOSED lane only as its summary | `engine.sh write_view` (`src/view.sh` `view_slim`), right after `view.json` | `viewPanel` |
-| `<lane dir>/view-repos.json` | The live orchestrators and the closed-keep of each repository | `engine.sh write_view`, right before `view.json` | `viewRepos` |
+| `<lane dir>/view-repos.json` | The live orchestrators, the closed-keep of each repository and the state of the GitHub facts | `engine.sh write_view`, right before `view.json` | `viewRepos` |
 | `<lane dir>/view.d/<file>.json` | One lane's `view.json` entry, one line | `engine.sh write_view` (`src/view.sh` `view_d_write`), right after `view.json`, only when the entry changed | `view` (an item) |
 | `<lane dir>/view.d/index.json` | The file, hash, section and size of each lane, in `view.json` order | `engine.sh write_view`, after the lane files, only when it changed | `viewIndex` |
 | `<lane dir>/view.seq` | One number, raised after each write of `index.json` | `engine.sh write_view`, after `index.json` | none |
@@ -55,7 +55,8 @@ A front end also reads files that are not in this contract: the session files (`
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
 | `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event stayed unhandled after two reminders (then always `true`) |
-| `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue`, `gh` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
+| `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
+| `gh` | an older engine wrote the entry; `view-repos.json` has it now |
 
 Rules of a lane entry:
 
@@ -75,7 +76,7 @@ Rules of a lane entry:
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
 - Every time is an RFC 3339 UTC text. An unknown time is `null`.
-- `orchestrators`, `closed_keep` and `gh` are the same on every entry of the folder.
+- `orchestrators` and `closed_keep` are the same on every entry of the folder.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
 - `standup` is the lane's standup timeline (`lane.sh standup`, `src/standup.sh`): `entries` (every current entry but a `title` entry, which only names the item in `view-standup.json`, oldest first; older and shared entries move to the archive, see "The standup archive"; each `{id, type, at, text, by, node?, reviewer?, ref?, backfilled?, excluded?}`), `in_progress` (the pinned line, or null), `shared` (the id of the newest entry the user marked shared, or null) and `unshared` (the entries after `shared`, or every entry when `shared` is null, excluded entries left out: the standup tab's badge). A lane with no timeline has `entries: []`, `in_progress: null`, `shared: null`, `unshared: 0`. Only `lane.sh standup mark` and `unmark` change `shared`, and only `exclude` and `include` change an entry's `excluded`; a front end calls them for the user's `[x]` click and never writes the lane file. A CLOSED lane's summary in `view-panel.json` leaves it out.
@@ -83,7 +84,7 @@ Rules of a lane entry:
 - `finish` says who moves an open `merged` or `done` lane on (`src/afk.sh` `finish_owner`, the rule of the engine's merged and done steps): `{"by": "engine", "why": ...}` when the engine does it by itself (`close-on-merge (default)`, `auto-done (lane)`, `auto-close (session)`, `after-merge work`), else `{"by": "user", "why": ...}` (`auto-done off`, `paused`, `report lane`, `lane file unreadable`). It is `null` for every other lane. The settings say only who may finish the lane: a stop the lane file shows (agent entries not confirmed, review findings not forwarded, a close that stopped or its open close question) makes it the user's, with `why` such as `auto-done (lane), but agent entries not confirmed`; so does a lane still `merged` or `done` `FINISH_GRACE` seconds (600; `HERDR_GRAPH_FINISH_GRACE` sets it) after `state_since` (`..., but waits since 12m: the engine did not finish it`), a stop the view build cannot see (a busy agent, feedback due). The Ink panel's next move card leaves out a lane with `by: "engine"`; the `d` key still jumps to it.
 - `prs` and `flow.post` come from the GitHub facts cache. A front end never calls `gh`. To get new facts, it runs `ghfacts.sh request`.
 
-**A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention`, `prs` and `gh`. A front end shows the error.
+**A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention` and `prs`. A front end shows the error.
 
 ## view-panel.json
 
@@ -91,13 +92,15 @@ Rules of a lane entry:
 
 - An open lane is as in `view.json`.
 - A CLOSED lane is its summary (`$defs/laneSlim`), with `slim: true`. The summary leaves out a field that is null. `idea`, `why` and `question` have at most 200 characters. `prs` keep only the checks that do not pass. `nodes` keep only `node`, `status`, `runs_total` and the times of the newest 10 finished runs. `costs` keep only their totals.
-- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`. The engine writes `view-panel.json` some seconds after `view.json`: a front end that already shows it may wait up to 30 s for the new one.
+- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`. The engine writes `view-panel.json` some seconds after `view.json`: a front end that already shows it may wait up to 30 s for the new one. The panel reads at most 8 MiB of a view file: when `view.json` is larger, it keeps the older `view-panel.json` and says so on the screen.
 - For the full record of a CLOSED lane, a front end reads the lane's file in `view.d/` (found by `index.json`) when that file agrees with the summary, else the lane's entry in `view.json`. A lane file can be old: a tick that does not get the lock of `view.d/` writes none, and `HERDR_GRAPH_VIEW_D=0` stops the writes and keeps the files. Compare the fields that the summary copies, and the first 200 characters of `idea`, `why` and `question`; leave out `gh`.
 - The scripts read only `view.json`.
 
 ## view-repos.json
 
 `view-repos.json` is one object: `view_version`, `orchestrators` (the live orchestrators, by name) and `repos` (each repository root with its `closed_keep`). It also names a repository that has no lane file. The engine writes it before `view.json`, so a reader that reads it when `view.json` changes gets the facts of the same tick or a newer one.
+
+`gh` is the state of the GitHub facts cache of the folder's repository, with the times of its last read. It is only here: a GitHub read that changes no lane writes no lane entry. A front end takes the `gh` of a lane entry when there is one (an older engine), else this one.
 
 ## view-standup.json
 

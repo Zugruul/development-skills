@@ -109,13 +109,14 @@ view_lanes_one_by_one() {
 # the closed lanes the cache does not hold, and keeps the closed entries it built; engine.sh write_view
 # adds the cached entries to view.json and view-panel.json (view_cache_assemble). So a tick, lane-scoped
 # or full, costs about what its open lanes cost. Three files in the lane folder, written by view_cache_save:
-#   view-closed.json        {lane file: its view.json entry, without orchestrators, closed_keep and gh}
-#   view-closed-slim.json   {lane file: its view-panel.json entry, without the same three}
+#   view-closed.json        {lane file: its view.json entry, without orchestrators and closed_keep}
+#   view-closed-slim.json   {lane file: its view-panel.json entry, without the same two}
 #   view-closed.idx         one line per cached lane: lane file, key, active, day_start, hour_start, code,
 #                           spaces
 # key: the inode, mtime and size of the lane file and of its cost file (costs/<lane>.json); active: the
-# newest time in its history and questions (epoch seconds); day_start and hour_start: the stats window
-# it was built in; code: a checksum of the engine's src/ scripts. spaces: the workspaces it recorded
+# newest time in its history (an epic line is no activity) and questions (epoch seconds); day_start and
+# hour_start: the stats window it was built in; code: a checksum of the scripts that build an entry
+# (VIEW_CODE_FILES). spaces: the workspaces it recorded
 # (SPACES_JQ), for the sweep of open workspaces. An entry is used while its key and code
 # hold, and its window is the current one or the lane is quiet in both windows (active before the first
 # hour and the day of each): its counts of the window are then zero in both, and write_view gives it the
@@ -135,10 +136,19 @@ VIEW_WINDOW_JQ='def offset_at: floor as $t | ($t | localtime | .[5] |= floor | m
 # each once: engine.sh closed_spaces reads them, and the cache index keeps them for a cached lane
 SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
 
-# view_cache_code: the checksum of scripts/src/*.sh, the scripts that build an entry. It covers the
-# rules by which engine.sh skips a cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is
-# not in it, so a rule a cached lane skips belongs in src/
-view_cache_code() { cat "${BASH_SOURCE[0]%/*}"/*.sh 2>/dev/null | cksum | tr ' ' .; }
+# VIEW_CODE_FILES: the scripts in src/ whose code shapes a closed lane's entry. An update that changes
+# none of them keeps the cache. When view_build comes to use a jq program or a function of another file
+# for a closed lane, that file goes here (tests/section-viewcache.sh checks the jq programs)
+VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals queue startwhen state uiasks view"
+
+# view_cache_code: the checksum of the VIEW_CODE_FILES. It covers the rules by which engine.sh skips a
+# cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is not in it, so a rule a cached lane
+# skips belongs in one of these files
+view_cache_code() {
+    local n files=()
+    for n in $VIEW_CODE_FILES; do files+=("${BASH_SOURCE[0]%/*}/$n.sh"); done
+    cat ${files[@]+"${files[@]}"} 2>/dev/null | cksum | tr ' ' .
+}
 
 # view_cache_drop DIR: the three cache files removed (a cache that cannot be read or kept)
 view_cache_drop() { rm -f "$1/view-closed.json" "$1/view-closed-slim.json" "$1/view-closed.idx"; }
@@ -263,27 +273,36 @@ view_cache_save() {
     return 0
 }
 
-# view_cache_assemble DIR GH-JSON full|slim: the built entries on stdin (view_build's $VIEW, then the
+# view_put NEW FILE: the text of NEW (a file in the temporary folder) to FILE, atomically. When FILE has
+# that text already, nothing is written: only its time moves, which says that the view is current (the
+# panel's "view" time and its choice of file, health.sh view_age_s)
+view_put() {
+    local t
+    if cmp -s "$1" "$2"; then touch "$2"; return 0; fi
+    t="$(mktemp "$2.XXXXXX")" || return 0
+    if cat "$1" >"$t"; then mv "$t" "$2"; else rm -f "$t"; fi
+}
+
+# view_cache_assemble DIR full|slim: the built entries on stdin (view_build's $VIEW, then the
 # "not migrated" entries) with the cached closed entries of DIR (VIEW_REPOS and VIEW_WIN from build) as
-# view.json (full) or view-panel.json (slim): every entry gets .gh (a slim one only when it is not null).
+# view.json (full) or view-panel.json (slim).
 # Mode lines: the full entries as the lines of VIEW_D_JQ (view_d_json makes view.json of them).
 # Open entries first in their order, then the closed ones by lane file. A cache jq cannot read is
 # dropped and the built entries are written alone
 view_cache_assemble() {
-    local d="$1" g="$2" mode="$3" in c out
+    local d="$1" mode="$2" in c out
     in="$(cat)"
     c="$d/view-closed.json"; [ "$mode" != slim ] || c="$d/view-closed-slim.json"
     [ -f "$c" ] || c=/dev/null
     # shellcheck disable=SC2016
-    out="$(printf '%s\n' "$in" | jq -crs --argjson g "$g" --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
+    out="$(printf '%s\n' "$in" | jq -crs --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
         '(.[0] + .[1:]) as $built
-        | (if $mode == "slim" then $built | map(. + {gh: $g}) | '"$VIEW_SLIM_JQ"' else $built | map(. + {gh: $g}) end) as $b
+        | (if $mode == "slim" then $built | '"$VIEW_SLIM_JQ"' else $built end) as $b
         | (($vr.repos // []) | map({key: .root, value: .closed_keep}) | from_entries) as $k
         | ([$built[] | .lane_file // empty] | map({key: ., value: true}) | from_entries) as $fresh
         | [($c[0] // {}) | objects | to_entries[] | select($fresh[.key] | not) | .value
             + {closed_keep: ($k[.value.root] // {value: "all", from: "default"}), orchestrators: ($vr.orchestrators // [])}
-            + (if $w != null then {stats_window: $w} else {} end)
-            + (if $mode != "slim" then {gh: $g} elif $g != null then {gh: $g} else {} end)] as $cached
+            + (if $w != null then {stats_window: $w} else {} end)] as $cached
         | ($b | map(select(.section != "closed"))) + (($b | map(select(.section == "closed"))) + $cached | sort_by(.lane_file // ""))
         | if $mode == "lines" then ('"$VIEW_D_JQ"') else . end' 2>/dev/null)" && [ -n "$out" ] && {
         printf '%s\n' "$out"
@@ -292,7 +311,7 @@ view_cache_assemble() {
     [ "$c" = /dev/null ] && return 1
     # a cache jq cannot read: dropped, so the next tick builds every closed lane again
     view_cache_drop "$d"
-    printf '%s\n' "$in" | view_cache_assemble "$d" "$g" "$mode"
+    printf '%s\n' "$in" | view_cache_assemble "$d" "$mode"
 }
 
 # The per-lane view files: a front end that reads at most 1 MiB a file (a Herdr
@@ -808,7 +827,9 @@ view_build() {
                  elif $s.status != "running" or $ag == "" or $have != 1 then null
                  # the agent reported its result itself (report.sh): it counts at once, also while it works
                  elif ($cl.source // "") == "report" and ($cl.kind // "") == "result" then ($cl | drift_of)
-                 elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) else {kind: "gone"} end)
+                 # a list with no agent at all is no evidence that this one is gone: the orchestrator, who
+                 # would read that event, is an agent too
+                 elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) elif ($live | length) == 0 then null else {kind: "gone"} end)
                  elif $a.status == "blocked" then
                      (if ($cl.kind // "") == "question" then ($cl | drift_of)
                       elif ($cl.kind // "") == "permission" then {kind: "blocked", ref: ($cl.ref // ""), source: $cl.source}
@@ -1099,8 +1120,10 @@ view_build() {
                  | {entries: $es, in_progress: ($su.in_progress // null), shared: $m,
                     unshared: ([$es[] | select((.excluded // false) != true) | select($m == null or .id > $m)] | length)}),
              # the newest time in its history and questions (epoch seconds): the closed-lane cache keeps a
-             # quiet lane past a move of the stats window (view_cache_save drops it from the entry)
-             _active: ([$hist[] | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
+             # quiet lane past a move of the stats window (view_cache_save drops it from the entry). A line of
+             # lane.sh set --key epic is no activity: no number of the window counts it, and one change of
+             # the epics writes it to many closed lanes
+             _active: ([$hist[] | select(test("^\\S+ epic (= |cleared \\(was )") | not) | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
                  | map(select(. != null)) | max // 0),
              # true when engine.sh migrate_dir would migrate the lane file or closed_unsettled would
              # settle it (MIGRATE_JQ, the same rules): such a lane is never cached
@@ -1365,7 +1388,7 @@ VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
     {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
-     recent: ((.recent // [])[-1:]), closed, close_id, epic, created, priority, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
+     recent: ((.recent // [])[-1:]), closed, close_id, epic, created, priority, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step,
      prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)
        + (if (.checks | type) == "string" then {checks}
           elif (.checks | type) == "array" then {checks: [.checks[] | select(type == "object" and (pass | not))

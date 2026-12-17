@@ -18,7 +18,7 @@ bs() { local s="$1"; shift; (cd "$B_REPO" && env -u HERDR_PANE_ID -u HERDR_TAB_I
 reach() { bs data-rules check --reach "$1"; }
 
 echo "-- check --reach in state missing"
-for r in "mcp: datadog.query_metrics" "http: https://api.example.com/health" "page: https://app.example.com" "cmd: datadog-ci slo get x" \
+for r in "mcp: datadog.query_metrics" "http: https://api.example.com/health" "page: https://app.example.com" "cmd: datadog-ci slo get x" "cmd: pup slos list" \
     "cmd: curl -s https://api.datadoghq.com/api/v1/slo" "cmd: FOO=1 /usr/local/bin/sentry-cli issues list" "cmd: curl https://status.example.com"; do
     out="$(reach "$r")"; rc=$?
     check "missing: $r is refused" "REACH DENIED" "$out"

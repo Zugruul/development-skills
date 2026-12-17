@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {epicCursorIndex, epicsScreen, epicsTab, isFolded, nextStep, parseEpics, setFold, type EpicEntry, type EpicsRead, type EpicsView} from '../src/model/epics.js';
+import {epicCursorIndex, epicsScreen, isFolded, nextStep, noEpics, parseEpics, setFold, type EpicEntry, type EpicsRead, type EpicsView} from '../src/model/epics.js';
 import {epicsLines} from '../src/model/epics-cells.js';
 import {lineText} from '../src/model/lines.js';
 import type {Lane} from '../src/model/types.js';
@@ -194,16 +194,15 @@ test('a failed read with old data: the reason once on top, the old list under it
   assert.ok(lines.some((l) => l.includes('Raised beds')));
 });
 
-test('the tab: only with an epic, an initiative, a warning or a read error', () => {
-  assert.equal(epicsTab(undefined), false);
-  assert.equal(epicsTab(undefined, true), false, 'an older engine: also when epics is the saved screen');
-  assert.equal(epicsTab(read({none: [ref('x', 'working')]})), false);
-  assert.equal(epicsTab({data: null, error: ''}), false);
-  assert.equal(epicsTab({data: null, error: ''}, true), true, 'not read yet, and epics is the saved screen');
-  assert.equal(epicsTab({data: null, error: 'exit 1'}), true);
-  assert.equal(epicsTab(read({warning: 'gone'})), true);
-  assert.equal(epicsTab(read({initiatives: [initiative('a', 'A')]})), true);
-  assert.equal(epicsTab(read(GARDEN)), true);
+test('no epics: only with no epic and no initiative at all; a closed or a parked one counts, a lost list is not known', () => {
+  assert.equal(noEpics(undefined), true, 'no file of the epics yet');
+  assert.equal(noEpics(read({none: [ref('x', 'working')]})), true);
+  assert.equal(noEpics({data: null, error: ''}), false, 'not read yet');
+  assert.equal(noEpics({data: null, error: 'exit 1'}), false);
+  assert.equal(noEpics(read({warning: 'gone'})), false);
+  assert.equal(noEpics(read({initiatives: [initiative('a', 'A')]})), false);
+  for (const state of ['closed', 'parked']) assert.equal(noEpics(read({epics: [epic('a', 'A', [], {state})]})), false, state);
+  assert.equal(noEpics(read(GARDEN)), false);
 });
 
 test('the cursor: its item, else the epic of its task, else the nearest row; the first row at the start', () => {

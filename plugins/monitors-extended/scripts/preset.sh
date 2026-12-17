@@ -680,6 +680,13 @@ ingest-render)
     new+=(--command "$command_text")
     [ -z "$instance" ] || new+=(--instance "$instance")
     [ -z "$lane" ] || new+=(--lane "$lane")
+    # the preset's own settings (settings: [KEY=VALUE]), each unless the user set that key
+    while IFS= read -r kv; do
+        [ -n "$kv" ] || continue
+        case "$kv" in *=*) ;; *) die "BAD PRESET: $path: settings holds $kv, not KEY=VALUE" 2 ;; esac
+        case " ${sets[*]-} " in *" ${kv%%=*}="*) continue ;; esac
+        new+=(--set "$kv")
+    done < <(jq -r '(.settings // [])[] | tostring' <<<"$j")
     for kv in ${sets[@]+"${sets[@]}"}; do
         case "$kv" in *=*) ;; *) die "REFUSED: --set needs KEY=VALUE: $kv" 2 ;; esac
         case "$kv" in writeback=*) [ "${kv#*=}" = off ] || die "REFUSED: writeback stays off: posting upstream is not built" 2 ;; esac

@@ -119,7 +119,7 @@ DR_CHECKS='["claude-auth","claude-bedrock","claude-vertex","codex-login","openco
 # BUILTIN_VENDORS: the systems the setup offers. While the rules are missing or unconfirmed, each one
 # counts as marked with every tag, as a source and as a vendor. Changed only by a plugin PR.
 BUILTIN_VENDORS='{
-  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog", "@datadog/datadog-ci"]},
+  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog", "@datadog/datadog-ci", "pup"]},
   "sentry":  {"hosts": ["sentry.io"], "mcp": ["sentry"], "commands": ["sentry-cli", "@sentry/cli"]},
   "clickup": {"hosts": ["api.clickup.com", "app.clickup.com"], "mcp": ["clickup"], "commands": []},
   "jira":    {"hosts": ["atlassian.net", "atlassian.com"], "mcp": ["atlassian", "jira"], "commands": ["jira", "acli"]}

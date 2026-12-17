@@ -7,8 +7,7 @@
 
 import {laneKey} from '../model/derive.js';
 import type {Row} from '../model/row-model.js';
-import {drawnState} from '../model/epics.js';
-import type {EpicsRead, Lane} from '../model/types.js';
+import type {Lane} from '../model/types.js';
 import type {DetailTab, Intent} from './intent.js';
 import type {PanelState} from './update.js';
 
@@ -38,12 +37,6 @@ export function closeInPlace(state: PanelState): PanelState {
   return state.inPlace ? {...state, ...state.inPlace.back, inPlace: null} : state;
 }
 
-/** The state as it is drawn (model/epics.ts drawnState): the control screen in place of the epics screen has its own detail. */
-export function shownState(state: PanelState, read: EpicsRead | undefined): PanelState {
-  const drawn = drawnState(state, read);
-  return drawn === state ? state : closeInPlace(drawn);
-}
-
 /** `next` with the details as `state` has them: a click on a marker or on a number changes no details. */
 export function sameInPlace(next: PanelState, state: PanelState): PanelState {
   return {...next, ...partOf(state), inPlace: state.inPlace};
@@ -65,7 +58,7 @@ export function asDetail(state: PanelState, lane: Lane): {readonly state: PanelS
 export function detailTakes(state: PanelState, intent: Intent, wide: boolean): boolean {
   switch (intent.type) {
     case 'fold': return intent.open !== null && (state.tab === 'observe' || (state.tab === 'graph' && state.graphView === 'map' && wide));
-    case 'screen': case 'nextKind': case 'foldGroup': case 'filterStart': case 'card': case 'cardStep': case 'cardDismiss': case 'disarm':
+    case 'screen': case 'nextKind': case 'foldGroup': case 'filterStart': case 'card': case 'cardStep': case 'cardFold': case 'cardDismiss': case 'disarm':
     case 'help': case 'alerts': case 'stats': case 'look': case 'strip': case 'refresh': case 'addressAll': case 'closedButton':
     case 'epicsItem': case 'epicsFold': case 'epicsPr':
     case 'standupItem': case 'standupFold': case 'standupFoldAll': case 'standupShareItem': case 'standupCopyDay': case 'standupNote': case 'standupArchive': return false;

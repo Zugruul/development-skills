@@ -410,7 +410,7 @@ export interface StandupSummary {
   /** The repositories it holds (one summary per lane folder, merged). */
   readonly roots: readonly string[];
 }
-/** The GitHub facts block of a view.json entry, copied from the facts cache (gh-facts.json). */
+/** The GitHub facts block of view-repos.json, copied from the facts cache (gh-facts.json); an older engine has it in each view.json entry. */
 export interface GhFacts {
   readonly fetched_at: string | null;
   readonly ok_at: string | null;
@@ -440,6 +440,8 @@ export interface Orchestrator {
 export interface RepoFacts {
   readonly orchestrators: readonly Orchestrator[];
   readonly keeps: readonly {readonly root: string; readonly value: string; readonly from: string}[];
+  /** The facts cache state of the folder's repository; missing from an older engine: each lane has its copy. */
+  readonly gh?: GhFacts;
 }
 
 /** The pause of a lane (view.json paused): who set it ('' when not known), its reason, its time, and the lane or pull request it waits for. */

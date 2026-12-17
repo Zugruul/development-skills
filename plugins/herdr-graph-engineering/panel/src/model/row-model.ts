@@ -120,9 +120,9 @@ export function titleRowId(key: string, ref: RequestRef): string {
   return `L${key}${ID_SEP}t${ref.kind === 'question' ? String(ref.id) : refKey(ref)}`;
 }
 
-/** Lanes of a section start folded: DONE and CLOSED, MONITORING (one line per monitor) and INGESTION. */
+/** Every lane starts folded: it shows its details only after the user unfolds it (or its section's [expand]). NEEDS YOU is the one exception: it folds as a whole section, and opening it shows its questions. */
 export function defaultFolded(section: Section): boolean {
-  return section === 'closed' || section === 'done' || section === 'monitoring' || section === 'ingestion';
+  return section !== 'needs';
 }
 
 /** Whether a lane matches the list's filter: a case-insensitive part of its name, repository, branch or pattern; empty matches all. */
