@@ -16,7 +16,8 @@
 #                      scripts/engine-preflight.sh build makes
 # HERDR_GRAPH_SIGPIPE  set by bin_exec for the binary, never by a caller: default or ignore, how
 #                      the caller left SIGPIPE (a caller's own value is replaced)
-# A command that is not in BIN_PORTED never reaches the binary.
+# A command that is not in BIN_PORTED never reaches the binary: every other script runs its bash body
+# in each mode, so a change to it needs no port (docs/engine-rust.md, "State").
 # bash 3.2 (macOS), Linux and WSL. Sourcing this file starts no process.
 
 # the commands the binary runs (the Rust command table, engine/crates/cli/src/commands.rs, lists the

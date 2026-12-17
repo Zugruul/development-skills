@@ -11,6 +11,7 @@ The move is at its first step (plan revision 3):
 - The binary is built from source on your computer. No prebuilt binary is downloaded.
 - One command is ported: `wait` (`scripts/wait.sh`).
 - The bash engine is the default. Every script keeps its name, its path and its bash body.
+- Every other script runs its bash body in both modes: the tick, the hooks, the views, the lane writes and Herdr's lists. A change on main to one of them needs no port. A port is needed only when main changes `wait.sh`, how its callers (`engine.sh` `verify_wait`, `fetch.sh`) call it, or a file that the binary reads.
 
 Without a Rust toolchain, nothing changes: every script runs its bash body.
 

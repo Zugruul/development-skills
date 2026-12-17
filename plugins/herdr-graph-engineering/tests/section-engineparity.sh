@@ -253,6 +253,7 @@ else
             w epic undo
             w epic rename fast-checkout --name "One-step checkout"
             w lane set --lane one --key epic --value nope
+            w lane pause --lane two --value pause --text "waits for the design"
             w engine tick --repo "$P_W/shop" --no-gh
             # the orchestrator, and an agent that the user closes and resumes: Herdr shows it with no name
             wagent graph graph wS:p1 wS sess-graph
@@ -286,6 +287,7 @@ else
     done
     check "the lane file holds its epic" "epic: new-look" "$(cat "$P_TMP/story.rust/two.yaml")"
     check_eq "the view holds the epic and the priority" "new-look high" "$(jq -r '[.. | objects | select(.lane? == "two" and has("priority"))][0] | "\(.epic) \(.priority)"' "$P_TMP/story.rust/view.json")"
+    check_eq "a paused lane: its reason, and no name of who paused it (the pane is no orchestrator's)" "waits for the design -" "$(yq -o=json '.' "$P_W/shop/.git/herdr-graph/two.yaml" | jq -r '"\(.paused.text) \(.paused.by // "-")"')"
     check "the lists pass wrote to Herdr" "report-metadata" "$(cat "$P_TMP/story.rust/calls.log")"
     check "the agent that was closed is gone" "gone" "$(jq -r '[.open[] | select(.lane == "one") | .reason] | join(" ")' "$P_TMP/story.rust/gone.json")"
     check_eq "resumed: it has its recorded name again" "claude-one" "$(jq -r '.agents.one.name // "none"' "$P_TMP/story.rust/state.json")"
