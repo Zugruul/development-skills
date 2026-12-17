@@ -152,6 +152,14 @@ on = "workspace.renamed"
 command = ["bash", "scripts/herdr-lists.sh", "event"]
 
 [[events]]
+on = "tab.renamed"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "pane.moved"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
 on = "workspace.closed"
 command = ["bash", "scripts/herdr-lists.sh", "event"]
 

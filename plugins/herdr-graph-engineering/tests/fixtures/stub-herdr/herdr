@@ -279,9 +279,9 @@ case "$cmd" in
             then .tokens = ((.tokens // {}) + $t | with_entries(select(.value != null))) else . end)')"
         ok '{"type":"workspace_metadata_reported"}' ;;
     "api snapshot")
-        # workspaces, agents and the size of the tabs (state.height, default 60 rows)
+        # workspaces, tabs, agents and the size of the tabs (state.height, default 60 rows)
         [ "$(st | jq -r '.workspace_list // "ok"')" = ok ] || fail snapshot_failed "refused"
-        ok "$(st | jq -c '{type: "session_snapshot", snapshot: {workspaces: (.workspaces // []), agents: [.agents[] | del(.last_prompt)],
+        ok "$(st | jq -c '{type: "session_snapshot", snapshot: {workspaces: (.workspaces // []), tabs: [(.tabs // {})[]], agents: [.agents[] | del(.last_prompt)],
             layouts: [{area: {x: 0, y: 0, width: 100, height: (.height // 60)}}]}}')" ;;
     "worktree remove")
         # state.worktree_remove = "fail" makes the removal fail, as for a dirty checkout. The other
