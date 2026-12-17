@@ -394,6 +394,38 @@ test('a slow read that fails: the next poll starts one new read, and its text sh
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 
+test('view.json over the limit: each of 440 CLOSED lanes still opens with its full record, from its own file', async () => {
+  const dir = folder();
+  try {
+    const names = Array.from({length: 440}, (_, i) => `old-${i}`);
+    mkdirSync(join(dir, 'view.d'));
+    for (const n of names) put(join(dir, 'view.d', `${n}.json`), JSON.stringify(closed(n, {recent: [`full ${n}`, 'last']})));
+    put(join(dir, 'view.d', 'index.json'), index(names.map((n) => ({file: `${n}.json`, lane: n, lane_file: `/r/closed/${n}.yaml`, root: '/r', section: 'closed'}))));
+    put(join(dir, 'view.json'), 'x'.repeat(VIEW_MAX + 1));
+    put(join(dir, 'view-panel.json'), JSON.stringify(names.map((n) => closed(n, {slim: true, recent: ['last']}))));
+    const source = new FileSource([dir], NO_WATCH);
+    await source.want(names.map((n) => `/r#${n}`));
+    assert.deepEqual(source.current().lanes.map((l) => l.recent[0]), names.map((n) => `full ${n}`));
+    assert.deepEqual(source.current().problems, []);
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
+test('view.json over the limit and an old view-panel.json: the lanes of the small file show, and one line says so until a new one comes', async () => {
+  const dir = folder();
+  try {
+    put(join(dir, 'view.json'), 'x'.repeat(VIEW_MAX + 1));
+    put(join(dir, 'view-panel.json'), JSON.stringify([open('one')]));
+    age(join(dir, 'view-panel.json'), 95);
+    const source = new FileSource([dir], NO_WATCH);
+    assert.deepEqual(source.current().lanes.map((l) => l.lane), ['one']);
+    assert.deepEqual(source.current().problems, [`view.json over 8 MiB: the older view-panel.json is shown: ${join(dir, 'view-panel.json')}`]);
+    put(join(dir, 'view-panel.json'), JSON.stringify([open('one'), open('two')]));
+    await source.refresh();
+    assert.deepEqual(source.current().lanes.map((l) => l.lane), ['one', 'two']);
+    assert.deepEqual(source.current().problems, [], 'the line goes with the new file');
+  } finally { rmSync(dir, {recursive: true, force: true}); }
+});
+
 test('no file of view.d and a view.json over the limit: one line says the record is too large', async () => {
   const dir = closedFolder(`[${JSON.stringify(record('from view.json', {pad: 'x'.repeat(VIEW_MAX)}))}]`);
   try {
