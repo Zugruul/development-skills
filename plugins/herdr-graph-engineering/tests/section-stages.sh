@@ -25,7 +25,7 @@ check "the review of its own plan is PLANNING" "planning" "$(gsec pv)"
 gnode pv review "done" --result changes
 check "changes on the plan: still PLANNING" "planning" "$(gsec pv)"
 gnode pv review "done" --result pass
-check "the plan's approval, before it is asked, is PLANNING" "planning" "$(gsec pv)"
+check "the plan's approval waits for the user: the engine asks, NEEDS YOU" "needs" "$(gsec pv)"
 gnode pv approve "done" --result pass
 check "PLANNING to WORKING: the plan is approved" "working" "$(gsec pv)"
 
@@ -56,7 +56,8 @@ check "a pr node still to record is WORKING" "working" "$(gsec fa)"
 gnew rv review
 check "a review lane is REVIEWING" "reviewing" "$(gsec rv)"
 gnode rv review "done" --result pass
-check "and stays REVIEWING at its approval" "reviewing" "$(gsec rv)"
+check "and at its approval the engine asks: NEEDS YOU" "needs" "$(gsec rv)"
+gnew rv2 review
 gnew pl plan
 check "the text has the sections" "PLANNING|WORKING|REVIEWING|LANDABLE" "$(sg status --text --repo "$G_REPO" | sed -n 's/^\([A-Z]*\) ([0-9]*)$/\1/p' | awk '{a[$0]=1} END {split("PLANNING WORKING REVIEWING LANDABLE", o, " "); for (i = 1; i <= 4; i++) if (a[o[i]]) printf "%s%s", (i > 1 ? "|" : ""), o[i]}')"
 
