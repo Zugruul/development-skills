@@ -219,6 +219,7 @@ cond)
 open)
     [ -n "$what" ] || usage "$USAGE"
     d="${dir:-$(pwd)}"
+    open_guard "$what" || die "NOT OPENED: $OPEN_WHY" 1
     if [ -n "${HERDR_GRAPH_OPENER:-}" ]; then ( cd "$d" 2>/dev/null || exit 1; $HERDR_GRAPH_OPENER "$what" ) >/dev/null 2>&1 </dev/null &
     elif [[ "$what" =~ ^https?:// ]] || [ -e "$what" ] || [ -e "$d/$what" ]; then
         # never the system opener under the tests (src/common.sh open_in_browser): HERDR_GRAPH_OPENER there

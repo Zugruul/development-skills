@@ -15,6 +15,7 @@ import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
+import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
 import {epochOk, uiStatePath, writeDismissedAlert, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
@@ -140,6 +141,8 @@ export interface RealEffectsOptions {
   readonly retryForMs?: number;
   /** How long an opener may run before it counts as started and is left detached (10 s). */
   readonly openerWindowMs?: number;
+  /** The clock of the open limit, in ms (open-guard.ts). */
+  readonly now?: () => number;
 }
 
 interface RunResult {
@@ -237,6 +240,9 @@ export function realEffects(opt: RealEffectsOptions): Effects {
    */
   const herdr = (args: readonly string[]): Promise<RunResult> => script('hx.sh', args);
 
+  /** Before anything opens on the user's screen: '' or why not (open-guard.ts). One per panel: it holds the limit. */
+  const guard = openGuard({env, run, herdr, ...(opt.now ? {now: opt.now} : {})});
+
   /** The bash panel's prompt poll: retry the waiting prompt while its mark is there. */
   const retryPrompt = (session: string): void => {
     if (retrying.has(session)) return;
@@ -289,6 +295,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (refused) return bad(`could not open ${shown}: ${refused}`);
           // under the tests (HERDR_GRAPH_TEST_RUN) the system opener is never reached: GRAPH_BROWSER must name a stub
           if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
+          const closed = await guard(target);
+          if (closed) return bad(closed);
           const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
           const {code, out} = await open(browser, [target]);
           if (code === 'running') return ok(`opened ${shown} (the opener still runs)`);
@@ -297,6 +305,9 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           return bad(`could not open ${shown}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
         }
         case 'openFiles': {
+          // several files of one button are one action; open-files.sh has its own limit on their number
+          const closed = await guard(effect.paths.join('\n'));
+          if (closed) return bad(closed);
           // open-files.sh checks each path again and picks the program; a path is one argument, after --
           const {code, out} = await script('open-files.sh', ['open', '--', ...effect.paths]);
           const [first] = effect.paths;

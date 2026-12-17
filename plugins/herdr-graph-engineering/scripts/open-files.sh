@@ -23,6 +23,8 @@
 #   windows  explorer.exe           notepad.exe   (with the Windows path, cygpath -w)
 # HERDR_GRAPH_EDITOR names another text editor (one program, no arguments, with a window of its own);
 # HERDR_GRAPH_OPEN_CMD is the opener of everything when it is set. Under the tests the real openers are refused.
+# Nothing opens when this script does not run for the user in Herdr, or above the limit of src/common.sh
+# open_guard: then each line says NOT OPENED PATH: why. One call is one action, also with several files.
 # Exit codes: 0 opened (show: also offered or not shown), 1 one or more did not open, 2 usage, 6 no such item.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -76,6 +78,11 @@ start_opener() {
     [ "$rc" -eq 0 ]
 }
 
+# guard_call PATH...: the guard of the openers (src/common.sh open_guard), once for this call: a button that
+# opens several files is one action. Its refusal goes in $refused, which each path's line then says
+refused=""
+guard_call() { open_guard "files: $*" || refused="$OPEN_WHY"; }
+
 # open_path PATH: one path, resolved, in the program of its class; its line on stdout
 open_path() {
     local p="$1" class real native why="" package=""
@@ -87,6 +94,7 @@ open_path() {
     esac
     # the file itself, never a link to it: what was checked is what opens
     real="$(file_real "$p")"
+    [ -z "$refused" ] || { printf 'NOT OPENED %s: %s\n' "$p" "$refused"; return 1; }
     if [ -n "${HERDR_GRAPH_OPEN_CMD:-}" ]; then
         # shellcheck disable=SC2086  # a program with its arguments, as open_in_browser takes it
         if $HERDR_GRAPH_OPEN_CMD "$real" </dev/null >/dev/null 2>&1; then printf 'OPENED %s\n' "$p"; return 0; fi
@@ -157,6 +165,7 @@ case "$cmd" in
 open)
     [ "${#paths[@]}" -gt 0 ] || usage "$USAGE"
     rc=0
+    guard_call "$folder" ${paths[@]+"${paths[@]}"}
     if [ "$folder" -eq 1 ]; then
         for p in ${paths[@]+"${paths[@]}"}; do folder_of "$p"; done | open_list || rc=1
     else
@@ -193,6 +202,7 @@ show)
         esac
     fi
     rc=0
+    guard_call "$(jq -r '.files[].path' <<<"$item")"
     if [ "$n" -gt "$FILES_ALL" ]; then
         while IFS= read -r p; do folder_of "$p"; done < <(jq -r '.files[].path' <<<"$item") | open_list || rc=1
     else

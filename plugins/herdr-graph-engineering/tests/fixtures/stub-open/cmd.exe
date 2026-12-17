@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# a stand-in for the system browser opener under the tests: it never opens anything, it records the
+# call; run-tests.sh fails the section when this file was written (a test reached the real opener)
+printf 'REAL OPENER %s %s\n' "${0##*/}" "$*" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}"
+exit 0

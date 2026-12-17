@@ -18,6 +18,7 @@ import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {realEffects} from '../src/source/effects.js';
 import {parseView} from '../src/source/parse-view.js';
 import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {livePane} from './live-pane.js';
 
 const INITIAL: PanelState = {...INITIAL_FOLDED, needsOpen: true};
 const base = (name: string): Lane => FIXTURE.lanes.find((l) => l.lane === name) as Lane;
@@ -103,7 +104,7 @@ test('effects: [open] calls the (stub) opener with the hub URL; [x] runs ui-asks
     writeFileSync(browser, `#!/bin/sh\nprintf '%s\\n' "$@" >> '${log}'\n`);
     chmodSync(browser, 0o755);
     writeFileSync(join(dir, 'ui-asks.sh'), `printf '%s\\n' "$@" > '${join(dir, 'dismiss.txt')}'\necho DISMISSED\n`);
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: browser}});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir), GRAPH_BROWSER: browser}});
     const opened = await fx.run({type: 'openUrl', url: 'http://127.0.0.1:4748'});
     assert.equal(opened.ok, true, opened.message);
     for (let i = 0; i < 50 && !readSafe(log); i += 1) await new Promise((r) => setTimeout(r, 20));

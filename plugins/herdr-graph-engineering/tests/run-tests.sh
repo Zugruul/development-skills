@@ -572,7 +572,7 @@ mt="$(mktemp -d)" && {
     rmdir "$mt"
 }
 export PATH="$FIX/stub-open:$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
-# no test opens anything for real: open, xdg-open and wslview are stubs that record the call here (a
+# no test opens anything for real: every opener of fixtures/stub-open is a stub that records the call here (a
 # FAIL at the section's end), and the scripts' opener (open_in_browser, src/common.sh) refuses the real
 # one while HERDR_GRAPH_TEST_RUN is set; a test that opens sets HERDR_GRAPH_OPEN_CMD to
 # fixtures/stub-open/record-open and reads HERDR_GRAPH_OPEN_LOG

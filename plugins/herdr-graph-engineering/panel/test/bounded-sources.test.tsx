@@ -15,6 +15,7 @@ import {FileSource, VIEW_MAX} from '../src/source/file-source.js';
 import {LiveSource, SESSION_MAX, STATUS_MAX, type LiveSourceOptions} from '../src/source/live-source.js';
 import {yamlToJson} from '../src/source/yq.js';
 import {budget} from './budget.js';
+import {livePane} from './live-pane.js';
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const folder = (): string => mkdtempSync(join(tmpdir(), 'panel-bounded-src-'));
@@ -162,7 +163,7 @@ test('the opener refuses a path that is not a regular file before it starts', as
     const browser = join(dir, 'browser');
     writeFileSync(browser, `#!/usr/bin/env bash\necho "$1" >> '${mark}'\n`);
     chmodSync(browser, 0o755);
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: browser}});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir), GRAPH_BROWSER: browser}});
     mkdirSync(join(dir, 'sub'));
     const folderOpen = await fx.run({type: 'openUrl', url: join(dir, 'sub')});
     assert.deepEqual([folderOpen.ok, folderOpen.message], [false, `could not open ${join(dir, 'sub')}: not a regular file`]);

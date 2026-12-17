@@ -52,12 +52,57 @@ EVENT_MESSAGE_RE="^${EVENT_PREFIX}(${EVENT_ITEM_RE})(, (${EVENT_ITEM_RE}))*\$"
 
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
-# open_in_browser TARGET: open a file or URL in the user's browser. HERDR_GRAPH_OPEN_CMD, when set, is
-# the opener (run in the foreground, the target its one argument). Under the tests (HERDR_GRAPH_TEST_RUN)
-# the system opener is never reached: the call is refused, logged for run-tests.sh, and returns 3.
-# Else the first of wslview, xdg-open, open, detached. 0 started, 1 no opener.
+# open_guard TARGET: the one guard before anything opens on the user's screen (open_in_browser,
+# open-files.sh, step.sh open, popup.sh); the panel has its own (panel/src/source/open-guard.ts).
+# 0: it may open. 1: it may not, and OPEN_WHY says why. One call is one action of the user.
+# 1. It runs for the user: the state folder is no temporary one (a trial works on a copy there), and
+#    the Herdr server answers: for this script's own pane, or at all when it has none (a popup, the
+#    engine loop, whose first pane may be closed).
+# 2. The limit, over all scripts: the same target not twice in 2 s, at most 3 in 10 s. Each call adds
+#    its line to opens.log, then replays the lines up to its own, so it needs no lock. Whole seconds:
+#    "2 s" is a difference of 3 or more, so it is never less than 2 s.
+# Under the tests it checks nothing, because each opener there is a stub or is refused;
+# HERDR_GRAPH_OPEN_GUARD=1 turns it on.
+OPEN_WHY=""
+open_guard() {
+    local dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph" log t me key said
+    OPEN_WHY=""
+    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ] && [ "${HERDR_GRAPH_OPEN_GUARD:-}" != 1 ]; then return 0; fi
+    OPEN_WHY="this script does not run in Herdr"
+    ! in_temp "$dir" || return 1
+    if [ -n "${HERDR_PANE_ID:-}" ] && [ -z "${HERDR_GRAPH_IN_TICK:-}" ]; then hx pane get "$HERDR_PANE_ID" >/dev/null 2>&1 || return 1
+    else hx pane list >/dev/null 2>&1 || return 1; fi
+    log="$dir/opens.log" t="${HERDR_GRAPH_CLOCK:-$(date +%s)}" me="$$-$RANDOM$RANDOM"
+    key="$(printf '%s' "$1" | cksum | tr ' ' '-')"
+    OPEN_WHY="the open limit could not be checked ($log)"
+    mkdir -p "$dir" 2>/dev/null && printf '%s %s %s\n' "$t" "$me" "$key" 2>/dev/null >>"$log" || return 1
+    said="$(awk -v me="$me" '
+        function near(a, b, s) { return a - b <= s && b - a <= s }
+        { why = "ok"; n = 0
+          for (i in at) if (near($1, at[i], 10)) n++
+          if (($3 in last) && near($1, last[$3], 2)) why = "same"; else if (n >= 3) why = "many"
+          if (why == "ok") { at[NR] = $1; last[$3] = $1 }
+          if ($2 == me) { print why; exit } }' "$log" 2>/dev/null)"
+    [ "$(wc -l <"$log")" -le 500 ] || { tail -n 50 "$log" >"$log.$$" && mv -f "$log.$$" "$log"; } 2>/dev/null
+    case "$said" in
+        ok) OPEN_WHY=""; return 0 ;;
+        same) OPEN_WHY="it was opened less than 2 s ago" ;;
+        many) OPEN_WHY="3 were opened in the last 10 s; wait and try again" ;;
+    esac
+    return 1
+}
+
+# open_in_browser TARGET [PROGRAM]: open a file or URL in the user's browser, after open_guard.
+# PROGRAM, when it is on PATH, is the opener; else HERDR_GRAPH_OPEN_CMD, when set (run in the
+# foreground, the target its one argument). Under the tests (HERDR_GRAPH_TEST_RUN) the system opener
+# is never reached: the call is refused, logged for run-tests.sh, and returns 3.
+# Else the first of wslview, xdg-open, open, detached. 0 started, 1 no opener, 4 refused by the guard;
+# OPEN_WHY says why nothing opened.
 open_in_browser() {
     local o
+    open_guard "$1" || return 4
+    if [ -n "${2:-}" ] && command -v "$2" >/dev/null 2>&1; then ("$2" "$1" </dev/null >/dev/null 2>&1 &); return 0; fi
+    OPEN_WHY="no browser opener"
     if [ -n "${HERDR_GRAPH_OPEN_CMD:-}" ]; then $HERDR_GRAPH_OPEN_CMD "$1" </dev/null >/dev/null 2>&1; return 0; fi
     if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
         printf 'REAL OPENER refused under the tests: %s\n' "$1" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}" 2>/dev/null

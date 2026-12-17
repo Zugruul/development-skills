@@ -27,6 +27,7 @@ import {resolveRealPaths} from '../src/source/real-paths.js';
 import {Screen} from './vt.js';
 import type {Intent} from '../src/state/intent.js';
 import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {livePane} from './live-pane.js';
 // the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
 const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
 type PanelStateOpen = typeof INITIAL_FOLDED;
@@ -216,7 +217,7 @@ test('openUrl with missing: a missing file says so and runs no opener; resolveRe
     const md = join(dir, 'ap-plan-r1.md');
     writeFileSync(md, '# plan\n');
     symlinkSync(md, join(dir, 'link.md'));
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: join(dir, 'no-such-browser')}});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir), GRAPH_BROWSER: join(dir, 'no-such-browser')}});
     assert.deepEqual(await fx.run({type: 'openUrl', url: planHtml(md), missing: 'no HTML yet: plan-view.sh render'}), {ok: false, message: 'no HTML yet: plan-view.sh render'});
     const opened = await fx.run({type: 'openUrl', url: md, missing: 'no plan file'});
     assert.match(opened.message, /no-such-browser not found/, 'an existing file goes to the opener');

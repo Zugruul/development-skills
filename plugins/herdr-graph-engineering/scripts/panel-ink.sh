@@ -71,6 +71,9 @@ record_crash() { # stdin: node's stderr; passes it on, then logs a non-zero exit
     fi
     rm -rf "${crash_tmp:?}"
 }
+# the panel opens links only for the user (panel/src/source/open-guard.ts): this pid, which exec keeps, says
+# that this launcher started it. A copied environment has the pid of another process.
+export HERDR_GRAPH_PANEL_PID="$$"
 mode_name=panel
 [ "${1:-}" != --data ] || mode_name=data
 if [ -n "$crash_tmp" ]; then
