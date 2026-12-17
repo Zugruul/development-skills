@@ -9,15 +9,16 @@ export const NO_COLOR = Boolean(process.env['NO_COLOR']);
 
 const c = (hex: string): string | undefined => (NO_COLOR ? undefined : hex);
 
+// Each text colour has at least 4.5:1 on the panel, the selected row and a popup (test/contrast.test.tsx).
 export const theme = {
-  grey: c('#8a8f98'),
-  dim: c('#5c6370'),
+  grey: c('#a7abb1'),
+  dim: c('#9198a5'),
   fg: c('#d7dae0'),
-  red: c('#e06c75'),
+  red: c('#e37880'),
   amber: c('#e5a84b'),
   green: c('#98c379'),
   blue: c('#61afef'),
-  purple: c('#c678dd'),
+  purple: c('#c77add'),
   cyan: c('#56b6c2'),
   link: c('#61afef'),
   /** A PR link under the mouse pointer: the link colour, near white. */
@@ -64,8 +65,8 @@ export const prColor: Readonly<Record<PrTone, string | undefined>> = {
   unknown: theme.dim,
 };
 
-/** The panel background the Look's mixes fade to (the area fill, the heatmap ramp). */
-const PANEL_BG = '#282c34';
+/** The panel background the Look's mixes fade to (the area fill, the heatmap ramp), and the one test/contrast.test.tsx measures on. */
+export const PANEL_BG = '#282c34';
 
 const mix = (hex: string, step: number): string => {
   const a = parseInt(hex.slice(1), 16);

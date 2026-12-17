@@ -45,7 +45,7 @@ export const LaneHead = memo(function LaneHead({lane, folded, selected, width, c
           <Text bold color={theme.fg}>{lane.lane}</Text>
           <Text color={theme.grey}>  {lane.pattern_name} · {repo}</Text>
           {failing ? <Text color={theme.grey}> · </Text> : null}
-          {tag ? <Text color={theme.red} dimColor>{tag}</Text> : null}
+          {tag ? <Text color={theme.red}>{tag}</Text> : null}
           {note ? <Text color={theme.dim}>{note}</Text> : null}
           {extra ? <Text color={theme.amber}>{extra}</Text> : null}
           <Text>{' '.repeat(pad)}</Text>
