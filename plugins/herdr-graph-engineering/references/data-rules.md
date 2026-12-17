@@ -90,7 +90,7 @@ The script ships a fixed list, `BUILTIN_VENDORS`. A user never edits it. A chang
 
 | Name | hosts | mcp | commands |
 | --- | --- | --- | --- |
-| datadog | `datadoghq.com`, `datadoghq.eu`, `ddog-gov.com` | `datadog` | `datadog-ci`, `dog`, `@datadog/datadog-ci` |
+| datadog | `datadoghq.com`, `datadoghq.eu`, `ddog-gov.com` | `datadog` | `datadog-ci`, `dog`, `@datadog/datadog-ci`, `pup` |
 | sentry | `sentry.io` | `sentry` | `sentry-cli`, `@sentry/cli` |
 | clickup | `api.clickup.com`, `app.clickup.com` | `clickup` | none |
 | jira | `atlassian.net`, `atlassian.com` | `atlassian`, `jira` | `jira`, `acli` |
