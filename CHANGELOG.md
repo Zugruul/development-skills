@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.139.0 — 2026-12-17
+
+- feat: ingest lanes fetch on an allowed agent profile, and a ClickUp preset through the enterprise connector (#1009) (`4b2321bb`)
+
 ### v0.138.9 — 2026-12-17
 
 - fix(herdr-graph-engineering): the epics screen has [f focus], and f goes to the agent of the selected lane (#1008) (`2eab7f07`)
@@ -1579,6 +1583,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.14.0 — 2026-12-17
+
+- feat: ingest lanes fetch on an allowed agent profile, and a ClickUp preset through the enterprise connector (#1009) (`4b2321bb`)
 
 ### v0.13.0 — 2026-12-11
 
