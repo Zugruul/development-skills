@@ -2,6 +2,7 @@
 // tabs, the popups) is a list of these lines, so a view can show any window
 // of them and say how many there are: nothing the user must read is cut off.
 
+import type {PrTone} from './derive.js';
 import type {LookKind} from './look.js';
 import type {Screen} from './types.js';
 
@@ -22,6 +23,8 @@ export interface Seg {
   readonly inverse?: boolean;
   /** A click opens this URL or file (a link in a report, the report file itself). */
   readonly open?: string;
+  /** A piece of a pull request line: drawn as ui/PrLink.tsx draws it, in the colour of this tone; with `open`, the number (the link). */
+  readonly pr?: PrTone;
   /** A click opens these files or folders (an open button of a question's files). */
   readonly files?: readonly string[];
   /** A click steps the report tab's file by this much (its ‹ › arrows). */

@@ -4,7 +4,7 @@
 // Under the mouse pointer the number turns near-white (theme.linkHover).
 
 import {Text} from 'ink';
-import type {PrTone} from '../model/derive.js';
+import {prParts, type PrTone} from '../model/derive.js';
 import {prColor, theme} from './theme.js';
 
 /** The OSC 8 hyperlink escape around `text`. */
@@ -19,15 +19,18 @@ interface Props {
   readonly hovered: boolean;
 }
 
+/** The number of a pull request: the link itself. */
+export function PrNumber({text, url, hovered}: {readonly text: string; readonly url: string; readonly hovered: boolean}) {
+  return <Text bold underline color={hovered ? theme.linkHover : theme.link}>{osc8(url, text)}</Text>;
+}
+
 export function PrLink({label, tone, url, hovered}: Props) {
   // prLabel gives "#696 draft · checks fail": the number, then the state words
-  const cut = label.indexOf(' ');
-  const num = cut < 0 ? label : label.slice(0, cut);
-  const rest = cut < 0 ? '' : label.slice(cut);
+  const {num, rest} = prParts(label);
   return (
     <Text wrap="truncate-end">
       <Text color={prColor[tone]}>● </Text>
-      <Text bold underline color={hovered ? theme.linkHover : theme.link}>{osc8(url, num)}</Text>
+      <PrNumber text={num} url={url} hovered={hovered} />
       <Text color={prColor[tone]}>{rest}</Text>
     </Text>
   );

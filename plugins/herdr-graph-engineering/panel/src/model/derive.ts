@@ -108,6 +108,12 @@ export function prLabel(p: PullRequest): string {
   return words.join(' · ');
 }
 
+/** The two parts of prLabel: the number (the link) and the state words after it. */
+export function prParts(label: string): {readonly num: string; readonly rest: string} {
+  const cut = label.indexOf(' ');
+  return cut < 0 ? {num: label, rest: ''} : {num: label.slice(0, cut), rest: label.slice(cut)};
+}
+
 /** A gate's counts for the chain: "12✓ 1✗", and "exit 1" when it finished with a failure. No total: the engine has none. */
 export function gateCounts(g: GateView): string {
   const parts = [`${g.ok}✓`];

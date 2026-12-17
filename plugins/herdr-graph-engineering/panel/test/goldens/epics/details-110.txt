@@ -1,0 +1,42 @@
+ control│▌epics│standup  ` switches
+ ● 1 needs  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
+ ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [a answer] [s start] [f focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ A GREEN GARDEN                                     │ paint-fence  needs · pair  (Esc: back)
+  ▾ Raised beds                             working │ ‹ gra●  rep  act  4 info  obs  sta ›
+    ██████░░ 4/5  fill-beds runs                    │
+     ● fill-beds  review-code      reviewing 1h 30m │ state   needs for 1h 30m
+  ▾ New fence !1 ↔2                       needs you │ pattern pair
+    ████░░░░ 2/4  answer paint-fence                │ branch  feat/paint-fence
+ › ▾ ! paint-fence  pick           needs you 1h 30m │ repo    garden
+       ● #712 · draft · checks pending              │ owner   head
+       ● #715 · merged                              │ PR      #712 · draft · checks pending
+     ● post-holes  dig               working 1h 30m │         https://github.com/acme/garden/pull/712
+                                                    │ PR      #715 · merged
+ TOOLS THAT LAST                                    │         https://github.com/acme/garden/pull/715
+  ▸ Sharp shears                          closeable │
+    ████████ 3/3  check "done when"                 │ idea
+                                                    │   Mock idea for rate-limit.
+ NO INITIATIVE                                      │
+  ▾ A pond                                   queued │
+    ░░░░░░░░ 0/1  dig-pond is queued                │
+     ○ dig-pond                       queued 1h 30m │
+                                                    │
+ PARKED                                             │
+  ▾ Hedge maze                               parked │
+    ░░░░░░░░ 0/1                                    │
+     ○ draw-maze                      paused 1h 30m │
+                                                    │
+  ▾ No epic  1 open                                 │
+     ● sweep-yard  impl              working 1h 30m │
+                                                    │
+  ▸ Done                           1 epic · 14 days │
+                                                    │
+                                                    │
+                                                    │
+                                                    │
+                                                    │ [a answer] [o open PR #712]
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+

@@ -20,6 +20,7 @@ const name = (e: EpicEntry): string => {
     case 'note': return `"${e.text}`;
     case 'epic': return `${e.folded ? '>' : 'v'} ${e.epic.name}`;
     case 'task': return `- ${e.name}`;
+    case 'pr': return `  ${e.label}`;
     case 'none': return `${e.folded ? '>' : 'v'} No epic`;
     case 'done': return `${e.folded ? '>' : 'v'} Done ${e.count}`;
     case 'closed': return `x ${e.epic.name}`;
