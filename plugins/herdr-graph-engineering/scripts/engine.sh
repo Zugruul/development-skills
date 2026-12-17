@@ -1996,6 +1996,8 @@ write_view() {
     g="$(jq -c '{ok_at, fetched_at, stale_since, backoff_until, error}' <<<"$GH_CACHE" 2>/dev/null)" && [ -n "$g" ] || g=null
     # the new texts are made in the temporary folder: the lane folder can be on a slow disk
     w="$(mktemp -d)" && [ -n "$w" ] || return 0
+    # a tick that is stopped in here removes them (tick_tmp_clean)
+    tick_tmp "$w/lines"; tick_tmp "$w/view"; tick_tmp "$w/slim"
     ! printf '%s\n' "${VIEW_REPOS:-}" | jq -ce --argjson g "$g" 'objects | . + {gh: $g}' >"$w/repos" 2>/dev/null || view_put "$w/repos" "$d/view-repos.json"
     if view_d_on; then
         # one jq gives the entries one per line with their view.d file names: view.json is made of them

@@ -184,6 +184,7 @@ check_eq "view-repos.json matches the contract (viewRepos)" "" "$(jq -r --slurpf
 rep_a="$(ls -i "$VD/view-repos.json")"
 vc engine tick --repo "$VR" --no-gh >/dev/null 2>&1
 check_eq "a tick with no change does not write view-repos.json" "$rep_a" "$(ls -i "$VD/view-repos.json")"
+check_eq "no temporary file of a view write is left in the lane folder" "" "$(find "$VD" -maxdepth 1 -name 'view*.json.*' 2>&1)"
 rm -f "$VD/gh-facts.json"
 
 echo "== viewcache: the tick's skip check =="
