@@ -92,17 +92,21 @@ fresh_or_stale() {
 # Every setting of /herdr-graph-engineering:settings and its value. They live in the session file,
 # so they persist across sessions and compactions.
 settings_block() { # session
-    local n t i=0
+    local n t i=0 pids=()
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
     # each line is its own command: they run at the same time, and print in this order
     t="$(mktemp -d)" || return 0
     for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
         i=$((i + 1))
         bash "$HERE/session.sh" setting "$n" status --session "$1" </dev/null >"$t/$i" 2>/dev/null &
+        pids+=("$!")
     done
     bash "$HERE/autocompact.sh" status </dev/null >"$t/$((i + 1))" 2>/dev/null &
+    pids+=("$!")
     bash "$HERE/feedback.sh" state --session "$1" </dev/null >"$t/$((i + 2))" 2>/dev/null &
-    wait
+    pids+=("$!")
+    # only these: a bare wait also waits for a detached refresh or panel restore of this shell
+    wait ${pids[@]+"${pids[@]}"}
     for ((n = 1; n <= i + 2; n++)); do sed 's/^/  /' "$t/$n"; done
     rm -rf "${t:?}"
 }
