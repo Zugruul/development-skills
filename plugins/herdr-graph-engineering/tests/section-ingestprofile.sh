@@ -64,12 +64,15 @@ marks:
   sources:
     clickup: [phi, pii, baa]
 EOF
+# the unmarked command source of the "no mark" case reads nothing marked: a confirmed declaration
+IP_SHA="$(printf '%s' "$IP_CMD" | { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi; } | cut -d' ' -f1)"
+S="$IP_SHA" yq -i '.declared.sources."ing-um" = {"reads": "none", "cmd_sha256": strenv(S)}' "$IP_FILE"
 ip_confirm
 IP_ITEM='{"id":"86p001","qualified_id":"clickup:910:86p001","title":"Export button fails for Mrs. Jane Roewen","url":"https://app.clickup.com/t/86p001","body":"Contact jane.roewen@example.org. The export returns 500.","priority":2,"labels":["bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open"}'
 # ip_lane INSTANCE [--set KEY=VALUE]...: a clickup lane with the stub adapter, declared to read clickup
 ip_lane() {
     local i="$1"; shift
-    printf '%s\n' "$IP_ITEM" >"$IP_FIX/items-$i.jsonl"
+    jq -c --arg i "86p-$i" '.id = $i | .qualified_id = "clickup:910:\($i)"' <<<"$IP_ITEM" >"$IP_FIX/items-$i.jsonl"
     ipx ingest new --repo "$IP_REPO" --source clickup --instance "$i" --command "$IP_CMD" --gate true --lane "ing-$i" "$@" >/dev/null
     ipx data-rules declare --source "ing-$i" --reads clickup --cmd "$IP_CMD" --words "it reads clickup" >/dev/null
 }
@@ -126,7 +129,6 @@ check_eq "codex: nothing is buffered" "0" "$(ip_nbuf cdx)"
 echo "-- a source with no mark has no tags to pick a profile for"
 printf '%s\n' "$IP_ITEM" >"$IP_FIX/items-um.jsonl"
 ipx ingest new --repo "$IP_REPO" --source notes --instance um --command "$IP_CMD" --gate true --lane ing-um --set profile=claude >/dev/null
-ipx data-rules declare --source ing-um --reads none --cmd "$IP_CMD" --words "it reads nothing marked" >/dev/null 2>&1
 out="$(ipx ingest fetch --repo "$IP_REPO" --lane ing-um)"
 check "no mark: the fetch fails and says why" "profile claude needs a marked source" "$out"
 check_eq "no mark: the adapter did not run" "no" "$([ -f "$IP_FIX/env-um" ] && echo yes || echo no)"
