@@ -178,7 +178,8 @@ gc lane new --repo "$G_REPO" --lane nn --pattern pair --idea x --gate "sleep 600
 check "the preset none is taken for a lane" "none" "$(gc session setting gate-policy none --repo "$G_REPO" --lane nn 2>&1)"
 check "the status table names it" "nn          local: none" "$(gc session setting gate-policy status --repo "$G_REPO" 2>&1)"
 gc lane node --repo "$G_REPO" --lane nn --node impl --status "done" --result pass >/dev/null 2>&1
-out="$(gc engine tick --repo "$G_REPO" --lane nn 2>&1)"
+# --wait: with the loop alive, the write's own tick runs detached and can hold the lock
+out="$(gc engine tick --wait --repo "$G_REPO" --lane nn 2>&1)"
 gl() { yq -r "$1" "$G_REPO/.git/herdr-graph/nn.yaml"; }
 check "the tests gate is skipped with the reason" "skipped setting gate-policy none" "$(gl '.nodes.tests | "\(.status) \(.by) \(.words)"')"
 check "the review node is skipped too" "skipped setting gate-policy none" "$(gl '.nodes.review | "\(.status) \(.by) \(.words)"')"
