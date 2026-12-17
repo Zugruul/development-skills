@@ -12,6 +12,8 @@ export class ReportReader {
   private token = 0;
   private running: Promise<void> = Promise.resolve();
   private checking = false;
+  /** A read of the shown file runs: a check waits for it, so a slow read ends and shows. */
+  private reading = false;
   private readonly listeners = new Set<() => void>();
 
   /** read: how a file is read (readBounded, its start; readTail, its end for the notification log). */
@@ -32,6 +34,7 @@ export class ReportReader {
     this.stamp = '';
     this.doc = path ? {path, state: 'reading'} : null;
     this.token += 1;
+    this.reading = false;
     this.emit();
     if (path) this.read(path);
   }
@@ -39,7 +42,7 @@ export class ReportReader {
   /** One stat of the shown file; a changed stamp reads it again. */
   check(): void {
     const path = this.path;
-    if (!path || this.checking || this.doc?.state === 'reading') return;
+    if (!path || this.checking || this.reading) return;
     const token = this.token;
     this.checking = true;
     this.running = stampAt(path).then((stamp) => {
@@ -57,8 +60,10 @@ export class ReportReader {
 
   private read(path: string): void {
     const token = ++this.token;
+    this.reading = true;
     this.running = (this.opt.read ?? readBounded)(path, this.opt.max ?? REPORT_MAX, {timeoutMs: this.opt.timeoutMs ?? 2000}).then((r) => {
       if (token !== this.token) return;
+      this.reading = false;
       // a file that could not be read has no stamp: the next check reads it again, and draws only another reason
       this.stamp = r.ok ? r.stamp : '';
       if (!r.ok && this.doc?.state === 'error' && this.doc.reason === r.reason) return;
