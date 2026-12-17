@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016,SC2009  # single quotes: code that another shell runs; ps: pgrep -f finds this shell too
 # section-hookfast.sh -- sourced by run-tests.sh; do not run standalone.
 # A hook costs the same with 1 and with 50 installed copies of the plugin (src/copies.sh):
 # - the guard, tool, stop and resume hooks run the copy that the live loop recorded (copy_recorded);

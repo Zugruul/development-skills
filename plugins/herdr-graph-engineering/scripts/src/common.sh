@@ -841,11 +841,11 @@ copies_beside() {
 # One jq for them all, and each plugin.json is read one time; only when jq stops at a file it cannot
 # parse is each one read by itself
 copies_read() {
-    local s f=() out
-    for s in "$@"; do [ ! -f "$s/../.claude-plugin/plugin.json" ] || f+=("$s/../.claude-plugin/plugin.json"); done
-    [ ${#f[@]} -gt 0 ] || return 0
+    local s copy_files=() out
+    for s in "$@"; do [ ! -f "$s/../.claude-plugin/plugin.json" ] || copy_files+=("$s/../.claude-plugin/plugin.json"); done
+    [ ${#copy_files[@]} -gt 0 ] || return 0
     set -- '"\(input_filename | rtrimstr("/../.claude-plugin/plugin.json"))\u001f\(.name // "")\u001f\(.version // "")"'
-    out="$(jq -r "$1" "${f[@]}" 2>/dev/null)" || out="$(for s in "${f[@]}"; do jq -r "$1" "$s" 2>/dev/null; done)"
+    out="$(jq -r "$1" "${copy_files[@]}" 2>/dev/null)" || out="$(for s in "${copy_files[@]}"; do jq -r "$1" "$s" 2>/dev/null; done)"
     [ -z "$out" ] || printf '%s\n' "$out"
 }
 

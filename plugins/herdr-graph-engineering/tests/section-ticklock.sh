@@ -91,7 +91,9 @@ mkdir -p "$E_STATE/herdr-graph"
 # pid); a live one holds loop.lock and no second loop starts
 # the loop that tick started lives, so a later write's tick runs detached: it ends first, else it starts
 # the killed timer again
-i=0; while [ "$i" -lt 100 ] && ps -A -o args= | grep -F "tick --lane br --repo $E_REPO" | grep -qv grep; do sleep 0.1; i=$((i + 1)); done
+i=0
+# shellcheck disable=SC2009  # pgrep -f finds this shell too
+while [ "$i" -lt 100 ] && ps -A -o args= | grep -F "tick --lane br --repo $E_REPO" | grep -qv grep; do sleep 0.1; i=$((i + 1)); done
 e_live="$(cat "$E_STATE/herdr-graph/loop.lock/pid" 2>/dev/null)"
 [ -z "$e_live" ] || { kill9_tree "$e_live"; i=0; while [ "$i" -lt 50 ] && kill -0 "$e_live"; do sleep 0.1; i=$((i + 1)); done; } 2>/dev/null
 echo 999999 >"$E_STATE/herdr-graph/loop.pid"

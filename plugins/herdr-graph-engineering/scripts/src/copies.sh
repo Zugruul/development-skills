@@ -53,7 +53,7 @@ copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/de
 # left, it prints nothing. Missing copies are dropped from `copies`.
 # shellcheck disable=SC2120  # engine.sh passes copies (loop_restart); copy_handover passes none
 loop_newest() {
-    local best="" bestv="" inst="" instv="" c s n v k seen=$'\n' gone=0 all=() owner=() names=()
+    local best="" bestv="" inst="" instv="" c s n v k seen=$'\n' gone=0 all=() owner=() copy_names=()
     # which copies there are, from file names only; then each one is read one time
     COPIES_DONE=$'\n'
     while IFS= read -r c; do
@@ -73,10 +73,10 @@ loop_newest() {
     k=0
     while IFS=$'\037' read -r s n v; do
         # the lines come in the order of the list; a copy that cannot be read has none
-        while [ "$k" -lt "${#all[@]}" ] && [ "${all[$k]}" != "$s" ]; do names[k]="" k=$((k + 1)); done
+        while [ "$k" -lt "${#all[@]}" ] && [ "${all[$k]}" != "$s" ]; do copy_names[k]="" k=$((k + 1)); done
         [ "$k" -lt "${#all[@]}" ] || break
-        names[k]="$n"
-        [ "${owner[$k]}" -lt 0 ] || { [ -n "$n" ] && [ "$n" = "${names[${owner[$k]}]}" ]; } || v=""
+        copy_names[k]="$n"
+        [ "${owner[$k]}" -lt 0 ] || { [ -n "$n" ] && [ "$n" = "${copy_names[${owner[$k]}]}" ]; } || v=""
         k=$((k + 1))
         [ -n "$v" ] || continue
         # copy_linked only for a copy that would be chosen: it looks at each folder above
@@ -121,8 +121,8 @@ copy_recorded() {
 # data-rules.sh, signal.sh, notify.sh, drift.sh, feeder.sh) runs the copy the loop runs, so one
 # plugin version runs at a time: the copy the loop recorded (copy_recorded), and a search through the
 # copies (loop_newest) only when there is no such record. Claude Code's marketplace may point at a
-# repository checkout while Herdr runs its installed copy: such a script, started from another copy, execs SCRIPT of the copy
-# chosen so, with the same arguments, when that copy is an installed Herdr copy
+# repository checkout while Herdr runs its installed copy: such a script, started from another copy,
+# execs SCRIPT of the copy chosen so, with the same arguments, when that copy is an installed Herdr copy
 # (copy_installed), or when this copy sits in a linked worktree (a lane's checkout, as engine.sh does).
 # An installed copy runs as it is (no fork: the hot path). With no other copy known (a development
 # machine, a test) the copy runs as it is. HERDR_GRAPH_USE_LOCAL=1 keeps this copy (development).
