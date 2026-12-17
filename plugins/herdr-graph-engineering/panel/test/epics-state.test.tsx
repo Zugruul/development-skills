@@ -273,6 +273,19 @@ test('s on an ingest task starts its next item, as on control: the card shows no
   assert.equal(act(on('e:a', ON, broken), {type: 'start'}, broken)[1]?.type, 'startItem');
 });
 
+test('on a task with no lane data yet the card shows no key letters: the keys stop there; on the epic row they stay', () => {
+  const snap = snapOf({epics: [epic('a', 'Apples', [ref('ghost', 'working'), ref('pick', 'needs')])]}, [lane('pick', 'needs', {questions: [question(4)], nodes: LANES[0]?.nodes ?? []})]);
+  const ghost = on(task('ghost'), ON, snap);
+  for (const label of ['answer', 'start', 'focus']) {
+    assert.ok(cardText(ghost, snap).includes(`[${label}]`), cardText(ghost, snap));
+    assert.ok(cardText(on('e:a', ON, snap), snap).includes(`[${label.charAt(0)} ${label}]`), cardText(on('e:a', ON, snap), snap));
+  }
+  for (const intent of [{type: 'answer'}, {type: 'start'}, {type: 'goTo'}] as const) {
+    const [next, effect] = act(ghost, intent, snap);
+    assert.deepEqual([effect, next.popup], [null, null], intent.type);
+  }
+});
+
 test('s while [approve merge] is armed: on another task, or with the card hidden, it sends nothing', () => {
   const [armed] = act(on('e:a', ON, MERGE), {type: 'start'}, MERGE);
   for (const state of [on(task('wash'), armed, MERGE), {...armed, strip: false}]) {
