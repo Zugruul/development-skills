@@ -2922,6 +2922,8 @@ loop() {
     trap 'LOOP_WHY="signal INT"; exit 130' INT
     trap 'LOOP_WHY="signal TERM"; exit 143' TERM
     printf '%s\n' "$$" >"$pidf"
+    # the timer's ticks are background work: they give way to the user's programs
+    low_priority
     printf '%s\n' "$HERE" >"$LOOP_STATE/loop.code"
     LOOP_V="$(copy_version "$HERE")"
     printf '%s\n' "$LOOP_V" >"$LOOP_STATE/loop.version"
@@ -4914,6 +4916,8 @@ fi
 
 case "$cmd" in
 tick)
+    # a detached tick (an event, the again flag) is background work; a tick someone waits for is not
+    [ -z "${HERDR_GRAPH_EVENT:-}" ] || low_priority
     # on the event, panel and hook paths gh is refused (src/gh.sh): the tick runs as --no-gh, so no
     # refused call turns into a pull request error; the refusal is logged once
     if [ "$no_gh" -eq 0 ] && why="$(gh_refused)"; then

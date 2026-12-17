@@ -76,9 +76,11 @@ require_tools jq yq git
 # On the panel path (HERDR_GRAPH_PANEL) the view is view.json as it is (status.sh --cached): no tick
 # is run or requested there; the loop keeps view.json current. An event (HERDR_GRAPH_EVENT alone:
 # notify.sh, signal.sh) reads a current view: its events follow the agents' live state.
+# Every read is of the open lanes only (status.sh --open): no step here is about a closed lane, and a
+# repository keeps hundreds of them.
 cached=()
 [ -z "${HERDR_GRAPH_PANEL:-}" ] || cached=(--cached)
-view() { bash "$HERE/status.sh" --json --no-gh ${cached[@]+"${cached[@]}"} ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
+view() { bash "$HERE/status.sh" --json --open --no-gh ${cached[@]+"${cached[@]}"} ${args[@]+"${args[@]}"} 2>/dev/null || echo '[]'; }
 
 # What a settled agent finished with, in this order: its hook's claim (status.sh reads that
 # itself, so the screen is not touched), its result file, then a strict screen line.
@@ -228,8 +230,8 @@ view_roots() {
 # lane step (engine.sh view). A cached run (the panel path) reads view.json only.
 REFRESHED="" judged=0 LIVE_CHANGED=0 ticked=0
 if [ ${#cached[@]} -gt 0 ]; then v="$(view)"; else
-    v="$(bash "$HERE/status.sh" --json --no-gh --cached ${args[@]+"${args[@]}"} 2>/dev/null)" || v='[]'
-    # no view.json yet: the tick first
+    v="$(bash "$HERE/status.sh" --json --open --no-gh --cached ${args[@]+"${args[@]}"} 2>/dev/null)" || v='[]'
+    # no view.json yet, or no open lane: the tick first
     [ "${v:-[]}" != "[]" ] || { v="$(view)"; ticked=1; }
 fi
 if herdr_bin; then
@@ -249,7 +251,7 @@ if herdr_bin; then
     # the reads go into view.json without a second tick (its bgkeys follow them); a cached read is unchanged
     rebuild() {
         bash "$HERE/engine.sh" view ${args[@]+"${args[@]}"} >/dev/null 2>&1
-        v="$(bash "$HERE/status.sh" --json --no-gh --cached ${args[@]+"${args[@]}"} 2>/dev/null)" || v='[]'
+        v="$(bash "$HERE/status.sh" --json --open --no-gh --cached ${args[@]+"${args[@]}"} 2>/dev/null)" || v='[]'
     }
     [ ${#cached[@]} -gt 0 ] || [ "$LIVE_CHANGED" -eq 0 ] || rebuild
     while IFS="	" read -r root d; do

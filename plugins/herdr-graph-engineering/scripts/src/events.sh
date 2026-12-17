@@ -324,6 +324,8 @@ reconcile() { # session, full
         [ -f "$rescan" ] || break
         n=$((n + 1)) full=0
     done
+    # when the last look ended (epoch s): the waiter's own look each minute counts from it (await.sh)
+    date +%s >"$sdir/$s.scanned"
     rm -rf "$lock"
 }
 
@@ -334,7 +336,7 @@ owned_view() { # orchestrator name [cached]
     # (drift.sh's last read) has just written view.json, so it is read as it is
     local c=()
     [ -z "${HERDR_GRAPH_PANEL:-}" ] && [ -z "${2:-}" ] || c=(--cached)
-    v="$(bash "$HERE/status.sh" --json --no-gh ${c[@]+"${c[@]}"} 2>/dev/null)" || v='[]'
+    v="$(bash "$HERE/status.sh" --json --open --no-gh ${c[@]+"${c[@]}"} 2>/dev/null)" || v='[]'
     jq -c --arg o "$1" '[.[] | select(.owner == $o and .section != "closed")]' <<<"${v:-[]}"
 }
 

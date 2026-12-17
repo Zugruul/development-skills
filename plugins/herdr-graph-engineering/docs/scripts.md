@@ -46,7 +46,7 @@ costs.sh collect --repo DIR [--lane L] | fetch | show --repo DIR --lane L   the 
 cleanup.sh run --lane L [--repo DIR] [--yes]             an alias of engine.sh close for one release; check and facts are gone (exit 6): engine.sh tick settles a merged lane, engine.sh why --lane L says what it waits for
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason
-status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
+status.sh [--text|--line|--json [--open]] [--fetch]     the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch; --open: the open lanes only
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 report.sh --lane L --node N --result R [--ref X] [--run ID]  an agent reports its own result (each role brief ends with it): recorded at once, the orchestrator woken
 wait.sh --timeout S (--pid P | --file F [--contains T] | --gone F)  an agent's one safe wait (each role names it): on a pid or a file, always with a time limit, never pgrep -f on its own command line

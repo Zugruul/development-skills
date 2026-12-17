@@ -124,6 +124,38 @@ echo "$(($(date +%s) + 3600))" >"$C_LAST"
 rm -f "$C_SLEPT"; (export PATH="$C_SPY:$PATH"; grun 2)
 check_eq "a last time in the future (a clock jump) waits no more than the gap" "2 " "$(slept)"
 
+echo "== coalesce: the gap follows the time of the last run (--gap S --gap-max M) =="
+# a sleep that only writes its seconds down: the wait the code asks for, with no real wait
+C_FAKE="$C_TMP/fake-bin"
+mkdir -p "$C_FAKE"
+printf '#!/usr/bin/env bash\necho "$*" >>"%s"\n' "$C_SLEPT" >"$C_FAKE/sleep"
+chmod +x "$C_FAKE/sleep"
+# waits TOOK ARG...: the wait after a run that ended now and took TOOK seconds. One second less when
+# the clock moved between the two reads: 1 is added back
+waits() {
+    local took="$1" w; shift
+    reset; rm -f "$C_SLEPT"
+    echo "$(date +%s) $took" >"$C_LAST"
+    (export XDG_STATE_HOME="$C_TMP" PATH="$C_FAKE:$PATH"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce "$@" t true)
+    w="$(slept)"; echo "${w% }"
+}
+near() { [ "$1" != none ] && [ "$1" -le "$2" ] && [ "$1" -ge $(($2 - 1)) ] && echo yes || echo "no ($1)"; }
+check_eq "a run of 8 s: the gap is 8 s" "yes" "$(near "$(waits 8 --gap 5 --gap-max 10)" 9)"
+check_eq "a run of 40 s: the gap is the maximum, 10 s" "yes" "$(near "$(waits 40 --gap 5 --gap-max 10)" 11)"
+check_eq "a run of 1 s: the gap is the minimum, 5 s" "yes" "$(near "$(waits 1 --gap 5 --gap-max 10)" 6)"
+check_eq "no --gap-max: the gap is the minimum" "yes" "$(near "$(waits 40 --gap 5)" 6)"
+check_eq "a gap of 0 stays 0" "none" "$(waits 40 --gap 0 --gap-max 10)"
+reset
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t sleep 2)
+check_eq "a run records the seconds it took" "yes" "$(read -r _ took <"$C_LAST"; [ "${took:-0}" -ge 1 ] && echo yes || echo "no (${took:-})")"
+# the pass of the event chain: 8 s after a pass of 8 s, and an event of the wait is not lost
+mkdir -p "$C_TMP/ns2/herdr-graph/coalesce"
+echo "$(date +%s) 8" >"$C_TMP/ns2/herdr-graph/coalesce/notify-signal.last"
+rm -f "$C_SLEPT"
+(export XDG_STATE_HOME="$C_TMP/ns2" PATH="$C_FAKE:$PATH"; unset HERDR_GRAPH_SIGNAL_GAP; bash "$PLUGIN/scripts/notify.sh" signal >/dev/null 2>&1)
+check_eq "notify.sh signal waits as long as its last pass took" "yes" "$(w="$(head -1 "$C_SLEPT" 2>/dev/null)"; [ "${w:-0}" -ge 7 ] && [ "$w" -le 9 ] && echo yes || echo "no (${w:-none})")"
+check_eq "and no event is left waiting" "no" "$([ -e "$C_TMP/ns2/herdr-graph/coalesce/notify-signal.again" ] && echo yes || echo no)"
+
 echo "== the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP between its passes =="
 C_SC="$C_TMP/scripts-copy"
 cp -R "$PLUGIN/scripts" "$C_SC"

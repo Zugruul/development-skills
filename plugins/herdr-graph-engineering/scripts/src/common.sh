@@ -767,6 +767,29 @@ view_read() {
     done | jq -cs 'map(arrays) | add // []' 2>/dev/null
 }
 
+# view_read_open: view_read without the closed lanes, for the event pass (status.sh --open): it reads the
+# small index of the per-lane view files (view.d/index.json, src/view.sh view_d_write) and then only the
+# files of the open lanes, so its cost does not grow with the closed ones. A lane that closed since the
+# index was written is left out by its own entry. A folder without the index, or with the per-lane files
+# turned off (HERDR_GRAPH_VIEW_D=0), gives its view.json, filtered.
+view_read_open() {
+    local r d f seen="" names files
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        d="$(lane_dir "$r" 2>/dev/null)" || continue
+        case "$seen" in *"|$d|"*) continue ;; esac
+        seen="$seen|$d|"
+        if [ "${HERDR_GRAPH_VIEW_D:-1}" != 0 ] && [ -s "$d/view.d/index.json" ] &&
+            names="$(jq -r '.lanes | arrays | (.[] | select(.section != "closed") | .file), "."' "$d/view.d/index.json" 2>/dev/null)" && [ -n "$names" ]; then
+            files=()
+            while IFS= read -r f; do [ "$f" = . ] || files+=("$d/view.d/$f"); done <<<"$names"
+            [ ${#files[@]} -eq 0 ] || cat ${files[@]+"${files[@]}"} 2>/dev/null || true
+        else
+            cat "$d/view.json" 2>/dev/null || true
+        fi
+    done | jq -cs 'map(if type == "array" then .[] else . end | objects | select(.section != "closed"))' 2>/dev/null
+}
+
 # A lane's open, done or closed, from the engine's stored state (src/state.sh). A file not yet
 # migrated has no state: it reads as open.
 # shellcheck disable=SC2016,SC2034

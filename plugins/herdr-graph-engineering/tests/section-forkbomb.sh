@@ -47,6 +47,7 @@ wait
 fbwait 30 test -s "$S1/herdr-graph/loop.pid"
 sleep 3
 check "20 concurrent --ensure: one live loop" "1" "$(fblive "$R1")"
+check_eq "the loop, and so each of its ticks, runs at low priority" "yes" "$([ "$(ps -o ni= -p "$(cat "$S1/herdr-graph/loop.pid" 2>/dev/null)" 2>/dev/null | tr -d ' ')" -ge 10 ] && echo yes || echo no)"
 check "the loop holds the loop lock with its pid" "$(cat "$S1/herdr-graph/loop.pid" 2>/dev/null)" "$(cat "$S1/herdr-graph/loop.lock/pid" 2>/dev/null)"
 check "a later --ensure: running" "LOOP RUNNING" "$(fbe "$R1" "$S1" "$PLUGIN/scripts" loop --ensure)"
 

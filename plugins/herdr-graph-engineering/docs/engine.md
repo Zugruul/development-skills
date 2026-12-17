@@ -192,8 +192,11 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
   - When the orchestrator records the node, the event can fire again.
   - "Stopped" must hold for 30 s.
   - Changes within 5 s make one message.
+  - A pass reads the open lanes only. After a pass, the next one waits as long as that pass took: at least 5 s (`HERDR_GRAPH_SIGNAL_GAP`), at most 10 s. The changes of the wait go into the next pass.
+  - The passes, the waiter and the ticks of the timer run at low priority (nice 10).
 - **The waiter** (`await.sh`).
   - It is armed after every turn of the orchestrator. In Claude Code a `Stop` hook with `asyncRewake` arms it. In OpenCode the OpenCode plugin arms it.
+  - It makes a pass of its own only when there was no pass for 60 s.
   - It waits in the background and costs no tokens. When an event is pending, it exits 2. This wakes the idle chat.
   - There is one waiter per session. A newer one takes over.
   - It never touches what you type. It survives `/compact`.
