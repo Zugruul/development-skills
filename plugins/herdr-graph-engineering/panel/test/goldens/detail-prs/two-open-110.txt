@@ -1,0 +1,31 @@
+PULL REQUESTS
+  ● #712 · draft · checks pending
+  ● #715 · open · checks fail
+
+                                                                                                  map │ time
+QUEUED PLANNING WORKING  LANDABLE                                              MERGED   DONE     DEPLOYED
+       ●────────○────────○────────○────────○────────○────────○────────○────────○────────○┄┄┄┄┄┄┄┄○
+       paint 1h 00m      PR no PR yet      reviews           queue             merge             deployed l…
+                review            CI                ready             bump              done
+
+NOW paint 1h 00m
+NEXT paint: runs
+WHY paint-fence: node paint runs
+legend ━ path taken  ─ ahead  ┄ later  ● now  ○ next  ┌×n┐ review loop, retries recorded  └×n┘ gate loop  ×0 never taken
+
+graph (click a box or < > to select a node)
+ ┌─────────┐
+ │ ⟳ paint │
+ └────┬────┘
+      │
+      ▼
+┌──────────┐
+│ · review │
+└──────────┘
+
+Node: paint
+status   ⟳ running
+retries  0
+time     started 2026-03-20T11:00:00Z · 1h 00m
+
+map layout: [auto]  tall  wide

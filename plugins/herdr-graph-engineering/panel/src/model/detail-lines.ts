@@ -2,7 +2,9 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
+import {duration, fit, nodeMark, nodeTime, prLabel, prParts, prTone, seconds, splitRecent} from './derive.js';
+import {lanePrs} from './epics.js';
+import {prLine} from './epics-cells.js';
 import {hasLiveRequest, laneReason, openRequests, requestLine} from './requests.js';
 import {fileSegs} from './file-cells.js';
 import {pauseFacts, isPaused, resultText, shownLane, statusText} from './pause.js';
@@ -176,9 +178,19 @@ export function pauseLines(lane: Lane, width: number, now: string): Line[] {
   ];
 }
 
-/** The pause, the goal line and the questions in full: the lines above the graph tab's view. */
+/** The open pull requests of the lane, one a line as in the lists, and a blank line; with only merged and closed ones, one grey line of them. None for a lane with no pull request. */
+function prLines(lane: Lane, width: number): Line[] {
+  const prs = lanePrs(lane);
+  if (!prs.length) return [];
+  // a pull request whose state could not be read is not known to be closed: it stays in the list
+  const open = prs.filter((p) => p.tone !== 'merged' && p.tone !== 'closed');
+  const ended = prs.flatMap((p, i): Seg[] => [seg(i ? ' · ' : '  ', 'grey'), {...seg(prParts(p.label).num, 'grey'), ...(p.url ? {open: p.url} : {})}, seg(` ${p.tone}`, 'grey')]);
+  return [[seg('PULL REQUESTS', 'grey', true)], ...(open.length ? open.map((p) => prLine(p, 2, width)) : fitSegs(ended, width, 2)), []];
+}
+
+/** The pause, the pull requests, the goal line and the questions in full: the lines above the graph tab's view. */
 export function graphHead(lane: Lane, width: number, now = ''): Line[] {
-  const out: Line[] = pauseLines(lane, width, now);
+  const out: Line[] = [...pauseLines(lane, width, now), ...prLines(lane, width)];
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
   if (requests.length) {

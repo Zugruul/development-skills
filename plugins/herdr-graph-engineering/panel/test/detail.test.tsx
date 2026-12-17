@@ -40,7 +40,7 @@ test('side panel: the lane list stays on top with the detail open', async () => 
   const above = lines.slice(0, divider);
   assert.ok(above.some((l) => /▾ checkout-retry/.test(l)) && above.some((l) => /reload-plugins/.test(l)),
     `the selected lane and the row above it are list rows above the detail:\n${lines.join('\n')}`);
-  assert.ok(lines.slice(tabs).some((l) => /Question \(live, a: answer\)/.test(l)), 'the detail body shows the graph tab');
+  assert.ok(lines.slice(tabs).some((l) => /PULL REQUESTS/.test(l)), 'the detail body shows the graph tab, from its first line');
 });
 
 test('wide pane: the detail opens beside the list, which stays', async () => {
