@@ -150,7 +150,7 @@ printf '#!/bin/sh\nfor a in "$@"; do printf "%%s\\n" "$a"; done >"%s/claude.args
 chmod +x "$IP_BIN/claude"
 printf '%s\n' 'Here are the tasks:' \
     '{"_meta":{"me":"sam.lee","statuses":[{"name":"TO DO","group":"not-started","order":0}],"junk":1}}' \
-    '{"id":"86c1","title":"Export fails on the reports page","url":"https://app.clickup.com/t/86c1","body":"The export returns 500.","priority":"2","labels":["bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open","status":"IN PROGRESS","assignee_email":"x@example.org"}' \
+    '{"id":"86c1","title":"Export fails on the reports page","url":"https://app.clickup.com/t/86c1","body":"The export returns 500.","priority":"2","labels":["bug"],"updated_at":"2026-12-01T00:00:00Z","state":"open","status":"IN PROGRESS","status_group":"active","assignees":["sam.lee"],"assignee_email":"x@example.org"}' \
     '```' '{"id":86,"title":"Old one","state":"closed"}' '{"title":"no id"}' >"$IP_TMP/claude.out"
 out="$(run_adapter "$jn" 2>&1)"
 check_eq "connector: one line per task with an id and a title, and the workflow line" "3" "$(grep -c '^{' <<<"$out")"

@@ -230,7 +230,7 @@ An ingest (intake) lane pulls items from a source, for example ClickUp tasks. On
 
    | Built-in list | Fields |
    | --- | --- |
-   | any source | `id`, `qualified_id`, `url`, `state`, `status`, `priority`, `labels`, `tags`, `updated_at`, `created_at`, `due_date`, `start_date`, `closed_at`, `assignee`, `assignees`, `parent` |
+   | any source | `id`, `qualified_id`, `url`, `state`, `status`, `status_group`, `priority`, `labels`, `tags`, `updated_at`, `created_at`, `due_date`, `start_date`, `closed_at`, `assignee`, `assignees`, `parent` |
    | `clickup` | the list above, and `custom_id`, `list_id`, `folder_id`, `space_id` |
    | `jira` | the list above, and `key`, `issue_type`, `project_key` |
    | `github` | the list above, and `number`, `repository` |
@@ -256,7 +256,7 @@ An ingest (intake) lane pulls items from a source, for example ClickUp tasks. On
 3. **The check.** The sanitized item must not hold a value of a dropped field (each text or number of 4 characters or more, case ignored). A value that is also in a kept field that is no text, label or tag (for example the same handle as the assignee) does not count. On a hit the item is refused: the buffer gets only its `id`, `qualified_id`, `state`, the labels that hold no dropped value, the title `[refused by sanitizer]`, no body text, and `refused: true`. Ingest never proposes or starts a refused item (`ingest.sh start` says `REFUSED`, exit 6); the user skips it and reads it at the source.
 4. **No model.** No model sees the raw text in these steps. There is no model pass.
 
-A line that is not a JSON object is dropped, never passed. An item the sanitizer cannot read is dropped too. A dropped line is counted, never shown: when some lines are items, `sanitize` prints `DROPPED: <n> of <m> line(s)` on stderr and exits 0, and the fetch line says `<n> line(s) dropped`. When no line is an item (an adapter that prints a JSON array, or pretty-printed JSON), it prints `NO ITEM LINE: <m> line(s) ...` on stderr and exits 1, so the fetch fails ("the sanitizer failed") and keeps nothing: a broken adapter shows as an error, never as 0 new items. Each sanitized item has `sanitized: true`.
+An adapter's workflow line (`{"_meta": {...}}`, [Ingest lanes](ingest.md#adapters)) is no item: it keeps only `me` in a handle shape, and each status's `name` (only when the placeholders leave it as it is), `group` (one of the four groups) and `order`; the ingest keeps nothing else of it. A line that is not a JSON object is dropped, never passed. An item the sanitizer cannot read is dropped too. A dropped line is counted, never shown: when some lines are items, `sanitize` prints `DROPPED: <n> of <m> line(s)` on stderr and exits 0, and the fetch line says `<n> line(s) dropped`. When no line is an item (an adapter that prints a JSON array, or pretty-printed JSON), it prints `NO ITEM LINE: <m> line(s) ...` on stderr and exits 1, so the fetch fails ("the sanitizer failed") and keeps nothing: a broken adapter shows as an error, never as 0 new items. Each sanitized item has `sanitized: true`.
 
 ### The limit
 

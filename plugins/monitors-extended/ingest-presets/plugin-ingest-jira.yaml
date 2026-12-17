@@ -31,7 +31,8 @@ command: |
     jq -c --arg s "$short" --arg site "$site" '[.issues[]? | {id: .key, qualified_id: "jira:\($s):\(.key)", title: .fields.summary,
       url: "https://\($site)/browse/\(.key)", body: ([.fields.description | .. | .text? // empty] | join(" ")),
       priority: (.fields.priority.id? // null | if . == null then null else tonumber end), labels: (.fields.labels // []),
-      updated_at: .fields.updated, status: (.fields.status.name? // null), state: (if .fields.status.statusCategory.key? == "done" then "closed" else "open" end)}]')"
+      updated_at: .fields.updated, status: (.fields.status.name? // null),
+      status_group: ({"new": "not-started", "indeterminate": "active", "done": "done"}[.fields.status.statusCategory.key? // ""] // null), state: (if .fields.status.statusCategory.key? == "done" then "closed" else "open" end)}]')"
   if [ -z "$epic" ]; then jq -c '.[]' <<<"$items"; exit 0; fi
   jira "https://$site/rest/api/3/issue/$epic" --data-urlencode "fields=summary,updated" |
     jq -c --arg s "$short" --arg site "$site" --arg e "$epic" --argjson c "$items" '(.key // $e) as $k | {id: $k,
