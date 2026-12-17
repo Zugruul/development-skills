@@ -84,6 +84,19 @@ out="$(pc --pr "$Q_PR")"
 check "a merged one keeps its own line" "the pull request is MERGED" "$out"
 check_absent "and gives no age that is not true" " s old" "$out"
 
+echo "== pr-ci: the last answer did not hold this pull request =="
+qfacts 10 COMPLETED SUCCESS
+jq --arg u "$Q_PR" '.missed = [$u] | .error = "Resource protected by organization SAML enforcement."' "$Q_F" >"$Q_TMP/c" && cp "$Q_TMP/c" "$Q_F"
+out="$(pc --pr "$Q_PR")"; rc=$?
+check_rc "GitHub did not return it: exit 4, not the old state" 4 "$rc"
+check "it gives the cause" "CI unknown $Q_PR @${Q_H1:0:7}: GitHub did not return this pull request in the last answer (Resource protected by organization SAML enforcement.)" "$out"
+check_absent "it gives no age that is not true" " s old" "$out"
+check_absent "it does not ask for a lane that names it" "a lane must name it" "$out"
+jq '.wants.branches = ["feat/x"] | .branches = {"feat/x": [7]}' "$Q_TMP/c" >"$Q_F"
+pc --pr "$Q_PR" >/dev/null; check_rc "its lane's branch gives no state either" 4 $?
+jq '.missed = []' "$Q_TMP/c" >"$Q_F"
+pc --pr "$Q_PR" >/dev/null; check_rc "the next answer holds it: passed" 0 $?
+
 echo "== pr-ci: old facts, no facts, no loop =="
 qfacts 4000 COMPLETED SUCCESS; out="$(pc --pr "$Q_PR")"; rc=$?
 check_rc "old facts: exit 4" 4 "$rc"

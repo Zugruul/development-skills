@@ -34,7 +34,8 @@
 #              commit submittedAt}] reviewsTotal threads: {total unresolved fetched}}},
 #        settings: {rebaseMergeAllowed},
 #        branches: {"<branch>": [numbers]}, foreign: {"<url>": {...same fields}},
-#        etag: the ETag of the pull request list (the ETag gate), wants: {urls, branches} of the last query}
+#        etag: the ETag of the pull request list (the ETag gate), wants: {urls, branches} of the last query,
+#        missed: [the URLs of wants that the last answer did not hold: their entries are old]}
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/status.json   per user:
 #       {ok_at, stale_since, backoff_until, error, fails, next_at,
 #        rate_limit: {cost remaining resetAt at}: the query's own rateLimit field, from the last query}
@@ -317,7 +318,7 @@ fetch_repo() {
     fi
     # a pull request number that does not exist gives a null field and an error; the rest stands
     now="$(now)" c="$(cache_read "$r")"
-    c="$(jq -c --argjson d "$(jq -c .data <<<"$body")" --argjson b "$(jq -c .branches <<<"$q")" --arg nwo "$nwo" --arg now "$now" \
+    c="$(jq -c --argjson d "$(jq -c .data <<<"$body")" --argjson w "$w" --argjson b "$(jq -c .branches <<<"$q")" --arg nwo "$nwo" --arg now "$now" \
         --arg e "$(jq -r '[(.errors // [])[].message] | join("; ")' <<<"$body")" "$NORM"'
         .schema = 1 | .repo = $nwo | .fetched_at = $now | .ok_at = $now | .stale_since = null | .backoff_until = null
         | .error = (if $e == "" then null else $e end)
@@ -329,7 +330,11 @@ fetch_repo() {
             | reduce $ns[] as $p (.; .prs[($p.number | tostring)] = $p)
             | .branches[$b[$e.key]] = [$ns[].number])
         | reduce ($d | to_entries[] | select(.key | startswith("f")) | .value | objects | to_entries[] | .value | select(objects)) as $p (.;
-            .foreign[$p.url] = ($p | norm))' <<<"$c")" || { FAIL_KIND=error FAIL_HDR="" FAIL_MSG="the answer could not be read"; return 1; }
+            .foreign[$p.url] = ($p | norm))
+        # a partial answer: what it did not return keeps its old entry, and fetched_at is not its time
+        | ([$d.r | to_entries[] | if (.key | startswith("p")) then .value else (.value | objects | .nodes // [])[] end | objects | .url]
+           + [$d | to_entries[] | select(.key | startswith("f")) | .value | objects | .[] | objects | .url] | map(strings | ascii_downcase)) as $got
+        | .missed = [$w.urls[] | select(ascii_downcase as $u | $got | index($u) | not)]' <<<"$c")" || { FAIL_KIND=error FAIL_HDR="" FAIL_MSG="the answer could not be read"; return 1; }
     cache_write "$r" "$c"
     # the GraphQL points of this query (the last query's cost, kept per user)
     if jq -e '.data.rateLimit | objects' >/dev/null 2>&1 <<<"$body"; then

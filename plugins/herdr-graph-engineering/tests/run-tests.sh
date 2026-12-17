@@ -20,7 +20,9 @@
 #       at the end the 10 slowest sections and the wall time. Exits nonzero if any check failed.
 #   run-tests.sh --one SECTION-FILE
 #       Runs one section in this process (what each parallel job runs). Sets HERE/PLUGIN/FIX,
-#       sources _lib.sh (check/check_rc/check_absent) and the section.
+#       sources _lib.sh (check/check_rc/check_absent) and the section. A section with a syntax error,
+#       one that ends before its last line (return, exit, a here-document with no end) and one that
+#       runs no check is a FAIL that names the file.
 #   run-tests.sh --load | --spawn-ms
 #       Prints the host's 1-minute load average, or the time it takes to start a process (ms).
 #
@@ -211,7 +213,7 @@ if [ "${1:-}" != --one ]; then
             --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
             --timeout) limit="${2:?--timeout needs seconds}" limit_given=1; shift 2 ;;
             --shard) shard="${2:?--shard needs I/N}"; shift 2 ;;
-            -h | --help) sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
+            -h | --help) sed -n '2,34p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) want+=("$1"); shift ;;
         esac
     done
@@ -364,6 +366,10 @@ if [ "${1:-}" != --one ]; then
         elif [ "$rc" -ne 0 ] && [ "$nf" -eq 0 ]; then
             echo "FAIL $n: exited $rc with no FAIL line"
             nf=1
+        elif [ "$nf" -eq 0 ] && [ "$(tail -1 "$RUN/$n.log")" != "ALL PASS" ]; then
+            # the section's process is gone without the runner's end (exec, an EXIT trap of its own)
+            echo "FAIL $n: ${sections[$i]##*/} exited $rc with no result"
+            nf=1
         fi
         # a process whose command line or working folder lies in the section's folders (its mark, its
         # scratch: run-tests.sh --one writes it to .scratch), even one that left its group: LEFTOVER
@@ -464,6 +470,11 @@ section="${2:?--one needs a section file}"
 # a relative path is read from the folder it was given in (the section runs in its scratch folder)
 case "$section" in /*) ;; *) section="$(cd "$(dirname "$section")" 2>/dev/null && pwd)/${section##*/}" ;; esac
 [ -f "$section" ] || { echo "FAIL --one $2: no such section file"; exit 2; }
+SECTION_FILE="${section##*/}"
+# source only prints a syntax error and goes on: the rest of the file would be skipped without a FAIL
+if ! err="$("$BASH" -n "$section" 2>&1)"; then
+    echo "FAIL $SECTION_FILE: syntax error: $(head -1 <<<"$err")"; exit 1
+fi
 # Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
 # (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
 TEST_STATE="$(mktemp -d)" && TEST_STATE="$(cd "$TEST_STATE" && pwd -P)"
@@ -481,15 +492,20 @@ SUITE_GROUP=""
 [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" != "$$" ] || SUITE_GROUP=$$
 # shellcheck disable=SC2329  # the EXIT trap calls it
 suite_exit() {
+    local rc=$?
+    [ "$SECTION_AT" != running ] || echo "FAIL $SECTION_FILE: it stopped the run before its last line (exit $rc)"
     kill_marked "$HERDR_GRAPH_TEST_RUN" "$SUITE_GROUP"
     rm -rf "${TEST_STATE:?}"
+    [ "$SECTION_AT" != running ] || exit 1
 }
+# where the section is: running from its start, end once its last line ran; a signal clears it
+SECTION_AT=""
 trap suite_exit EXIT
 # a signal (Ctrl-C, timeout's TERM, a closed terminal) exits through the EXIT trap too, so no loop
 # of this run outlives it; engine.sh loop also ends once this run's scratch folder is gone
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+trap 'SECTION_AT=""; exit 130' INT
+trap 'SECTION_AT=""; exit 143' TERM
+trap 'SECTION_AT=""; exit 129' HUP
 mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache" "$TEST_STATE/runtime"; chmod 700 "$TEST_STATE/runtime"
 export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
     XDG_CACHE_HOME="$TEST_STATE/cache" XDG_RUNTIME_DIR="$TEST_STATE/runtime" XDG_STATE_HOME="$TEST_STATE"
@@ -597,8 +613,18 @@ fi
 if [ "$(command -v herdr)" != "$FIX/stub-herdr/herdr" ]; then
     echo "FAIL $name: herdr is not the stub ($(command -v herdr))"; exit 1
 fi
+# a copy with one more line, which only a section that runs to its end reaches
+mkdir -p "$TEST_STATE/section"
+{ cat "$section"; printf '\nSECTION_AT=end\n'; } >"$TEST_STATE/section/$SECTION_FILE"
+SECTION_AT=running CHECKS_RUN=0
 # shellcheck source=/dev/null
-source "$section"
+source "$TEST_STATE/section/$SECTION_FILE"
+if [ "$SECTION_AT" != end ]; then
+    echo "FAIL $SECTION_FILE: it ended before its last line (a return, or a here-document with no end)"; fails=$((fails + 1))
+elif [ "$CHECKS_RUN" -eq 0 ]; then
+    echo "FAIL $SECTION_FILE: it ran no check"; fails=$((fails + 1))
+fi
+SECTION_AT=end
 
 # every process the section started has ended: one whose command line or working folder lies in its
 # scratch or its mark is a LEFTOVER, stopped here (by its group when it made one) and a FAIL

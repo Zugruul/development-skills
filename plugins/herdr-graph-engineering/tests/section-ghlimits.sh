@@ -60,6 +60,31 @@ echo 1 >"$N_GH/gh-answer.rc"; echo "gh: Could not resolve to a PullRequest with 
 check "partial data with the words in a title: the facts are fetched" "FETCHED" "$(nx ghfacts fetch 2>&1)"
 check_eq "and no call waits" "0" "$(nfn gh_backoff_until)"
 
+echo "== gh limits: a partial answer names each pull request that GitHub did not return =="
+N_FP=https://github.com/o2/r2/pull/5
+nx lane pr --lane x1 --add "$N_FP" >/dev/null 2>&1
+nfull() { printf 'HTTP/2.0 200 OK\r\n\r\n{"data":{"r":{"p1":{"number":1,"url":"https://github.com/o/r/pull/1","state":"OPEN"}},"f0":{"p5":{"number":5,"url":"%s","state":"OPEN"}}}}\n' "$N_FP" >"$N_GH/gh-answer"; }
+nmissed() { jq -c '.missed' "$N_F"; }
+nreset; nfull; nx ghfacts fetch >/dev/null 2>&1
+check_eq "a full answer: both are wanted" '["https://github.com/o/r/pull/1","https://github.com/o2/r2/pull/5"]' "$(jq -c '.wants.urls' "$N_F")"
+check_eq "a full answer: none is missed" "[]" "$(nmissed)"
+nreset
+printf 'HTTP/2.0 200 OK\r\n\r\n{"data":{"r":{"p1":{"number":1,"url":"https://github.com/o/r/pull/1","state":"OPEN"}},"f0":null},"errors":[{"type":"FORBIDDEN","message":"Resource protected by organization SAML enforcement."}]}\n' >"$N_GH/gh-answer"
+echo 1 >"$N_GH/gh-answer.rc"; echo "gh: Resource protected by organization SAML enforcement." >"$N_GH/gh-answer.err"
+check "a partial answer: the facts are fetched" "FETCHED" "$(nx ghfacts fetch 2>&1)"
+check_eq "a pull request of another repository that is not in it" "[\"$N_FP\"]" "$(nmissed)"
+check_eq "its old entry stays" "OPEN" "$(jq -r --arg u "$N_FP" '.foreign[$u].state' "$N_F")"
+out="$(nx pr-ci --pr "$N_FP")"; rc=$?
+check_rc "its CI state is unknown" 4 "$rc"
+check "with the cause" "(Resource protected by organization SAML enforcement.)" "$out"
+nreset
+printf 'HTTP/2.0 200 OK\r\n\r\n{"data":{"r":{"p1":null},"f0":{"p5":{"number":5,"url":"%s","state":"OPEN"}}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a PullRequest with the number of 1."}]}\n' "$N_FP" >"$N_GH/gh-answer"
+nx ghfacts fetch >/dev/null 2>&1
+check_eq "a pull request of the repository itself that is not in it" '["https://github.com/o/r/pull/1"]' "$(nmissed)"
+nreset; nfull; nx ghfacts fetch >/dev/null 2>&1
+check_eq "the next full answer: none is missed" "[]" "$(nmissed)"
+nx lane pr --lane x1 --remove "$N_FP" >/dev/null 2>&1
+
 echo "== gh limits: a failed call whose text only names a title is no limit =="
 nreset
 echo 'X Pull request o/r#1 (API rate limit exceeded (HTTP 429)) is not mergeable: the base branch policy prohibits the merge.' >"$N_GH/gh-fail"
