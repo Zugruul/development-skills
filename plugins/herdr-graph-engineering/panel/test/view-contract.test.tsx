@@ -54,6 +54,7 @@ const MAPPED: Record<string, readonly string[]> = {
   StandupPr: ['standupPr'],
   StandupLaneRef: ['standupLane'],
   GhFacts: ['ghFacts'],
+  Pause: ['paused'],
   StartWhen: ['start'],
   Orchestrator: ['orchestrator'],
   Decision: ['decision'],

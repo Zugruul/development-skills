@@ -36,6 +36,9 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - The orchestrator's own entry shows at the top of NEEDS YOU. It holds what only you can do for the orchestrator: a slash command such as `/reload-plugins` or `/compact`, a restart, or a decision about the session. The orchestrator records it with `session.sh add --list needs --title ... --text ... [--prompt ...]`.
 - Each NEEDS YOU entry has a title line of a few words. An entry written without `--title` shows the first 5 words of its text.
 - The details of a lane open on the screen where you are. On the epics and the standup screen, Enter or a second click opens them beside the list, or below it in a narrow pane. Esc closes them.
+- The details of a paused lane start, on each tab, with `‖ PAUSED <how long>` and who paused it, when that is known: the orchestrator, you, or the parked epic. Below it are the whole reason (`Reason: not given` when none is stored) and what ends the pause (`Goes on:`).
+- While a lane is paused, no view says that it runs. A node that ran shows `paused (was running)`, and `agent works` when its agent still works. NEXT STEP on the epics screen and a line on the control screen show `paused: <reason>`, cut to the width.
+- A result beside a node that has not ended is the result of an earlier run. It shows as `last run: fail`.
 - A blue button works. A grey button does nothing now, and a press on it says why in the footer. This is the same on every screen.
 - An agent that asks something always has `[answer]`, also when its lane is paused.
 - The answer box edits text as other programs do: `←` `→`, Ctrl or Alt with `←` `→` for a word, Home, End, Delete, Ctrl+W, Ctrl+U, Ctrl+K, a paste with lines, a click to set the cursor. Ctrl+Backspace deletes a word. When a terminal sends the same code for Ctrl+Backspace and Ctrl+H, the panel takes it as Ctrl+Backspace.

@@ -12,7 +12,7 @@ import {fit} from './derive.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {loopNote, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
 import {viewSwitch, STATUS_MARK} from './flow-cells.js';
-import {phaseName} from './flow-tall.js';
+import {currentTitle, phaseName, phaseSection} from './flow-tall.js';
 import {SECTION_COLOR} from './tones.js';
 import {drawLook, spinnerCell} from './look-cells.js';
 import type {Lane, Section} from './types.js';
@@ -63,7 +63,7 @@ export function wideFitsFlow(f: FlowModel, width: number): boolean {
   return width >= MIN_WIDTH && n > 0 && Math.floor((width - LEFT - 2) / n) >= MIN_SPACING;
 }
 
-const REACHED = new Set(['done', 'now', 'changes', 'failed', 'skipped', 'closed']);
+const REACHED = new Set(['done', 'now', 'paused', 'changes', 'failed', 'skipped', 'closed']);
 
 function phaseOfSection(section: Section): Phase | 'QUEUED' | null {
   switch (section) {
@@ -87,13 +87,14 @@ export function wideLines(lane: Lane, f: FlowModel, now: string, width: number, 
 
   // the ruler of lane states
   const ruler = new Canvas(width);
-  const cur = phaseOfSection(lane.section);
+  const cur = phaseOfSection(phaseSection(lane));
   const order: (Phase | 'QUEUED')[] = ['QUEUED', ...PHASES];
   const curAt = cur ? order.indexOf(cur) : -1;
   let end = 0;
   order.forEach((p, k) => {
     const first = f.stations.find((s) => s.phase === p);
-    const name = p === 'QUEUED' ? 'QUEUED' : phaseName(p, f.states);
+    const phase = p === 'QUEUED' ? 'QUEUED' : phaseName(p, f.states);
+    const name = k === curAt ? currentTitle(lane, phase) : phase;
     const at = Math.max(p === 'QUEUED' ? 0 : first ? x(first.depth) : end + 1, k ? end + 1 : 0);
     const color: ColorName = p === 'DEPLOYED' ? 'dim' : k === curAt ? SECTION_COLOR[lane.section] : curAt >= 0 && k < curAt ? 'green' : 'dim';
     ruler.put(at, name, {color, bold: k === curAt});
@@ -188,7 +189,7 @@ export function wideLines(lane: Lane, f: FlowModel, now: string, width: number, 
     const room = Math.min(2 * sp - 1, width - x(c));
     const row = labels[c % 2] as Canvas;
     const st = main.s;
-    const color: ColorName | undefined = st.status === 'next' ? 'blue' : st.status === 'now' ? 'amber' : st.status === 'ahead' || st.status === 'slot' ? 'dim' : st.label.startsWith('?') ? 'dim' : undefined;
+    const color: ColorName | undefined = st.status === 'next' ? 'blue' : st.status === 'now' || st.status === 'paused' ? 'amber' : st.status === 'ahead' || st.status === 'slot' ? 'dim' : st.label.startsWith('?') ? 'dim' : undefined;
     row.put(x(c), fit(label, room), {color, bold: main.i === cursor});
   }
   out.push(...labels.map((l) => l.line()));
@@ -203,7 +204,7 @@ export function wideLines(lane: Lane, f: FlowModel, now: string, width: number, 
   if (waiting) out.push([seg(fit(waiting, width), 'amber')]);
   // a running gate: its counts and up to 5 failing names, as the node list showed them
   for (const s of f.stations) {
-    const g = s.status === 'now' ? s.node?.gate : null;
+    const g = s.status === 'now' || s.status === 'paused' ? s.node?.gate : null;
     if (!g) continue;
     out.push([seg('GATE ', 'amber', true), seg(fit(`${s.name}: ${g.ok} ok · ${g.fail} fail${g.last ? ` · last: ${g.last}` : ''}`, width - 5), g.fail > 0 ? 'amber' : 'grey')]);
     for (const name of g.failedNames.slice(0, 5)) out.push([seg(fit(`     ✗ ${name}`, width), 'red')]);
@@ -227,6 +228,7 @@ function boxOf(st: Station): {readonly corners: string; readonly across: string;
     case 'done': return {corners: '╭╮╰╯', across: '─', down: '│', mark: '✓', color: 'green'};
     case 'skipped': return {corners: '╭╮╰╯', across: '─', down: '│', mark: '–', color: 'dim'};
     case 'now': return {corners: '┏┓┗┛', across: '━', down: '┃', mark: spinnerCell() ?? '▶', color: 'amber'};
+    case 'paused': return {corners: '┏┓┗┛', across: '━', down: '┃', mark: '‖', color: 'amber'};
     case 'changes': return {corners: '┏┓┗┛', across: '━', down: '┃', mark: '✗', color: 'amber'};
     case 'failed': case 'closed': return {corners: '┏┓┗┛', across: '━', down: '┃', mark: '✗', color: 'red'};
     case 'next': return {corners: '┌┐└┘', across: '╌', down: '╎', mark: '·', color: 'blue'};
@@ -249,7 +251,7 @@ function boxedRow(f: FlowModel, width: number, cursor: number, loopColor: (l: Fl
   const items: {name: string; st: Station; members: number[]}[] = [];
   for (let c = 0; c < cols; c++) {
     const col = f.stations.map((s, i) => ({s, i})).filter((y) => y.s.kind === 'node' && y.s.depth === c);
-    const main = col.find((y) => y.s.status === 'now') ?? col[0];
+    const main = col.find((y) => y.s.status === 'now' || y.s.status === 'paused') ?? col[0];
     if (!main) continue;
     const name = col.length > MAX_BRANCHES ? `${col.length} branches` : col.map((y) => y.s.name).join('/');
     items.push({name, st: main.s, members: col.map((y) => y.i)});

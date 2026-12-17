@@ -17,6 +17,7 @@ import {ReportReader} from '../source/report-reader.js';
 import {EVENTS_MAX, readTail} from '../source/bounded-read.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, popupTextWidth, splitWidth} from '../model/layout.js';
+import {isPaused} from '../model/pause.js';
 import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
@@ -70,7 +71,7 @@ const LEVEL = colorLevel();
 const inText = (s: PanelState): boolean => s.filterEditing || s.popup?.kind === 'answer';
 const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup ? 'popup' : 'list');
 
-const running = (l: Lane): boolean => l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
+const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
 export interface AppProps {
   readonly source: ViewSource;

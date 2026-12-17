@@ -16,16 +16,15 @@ import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import type {Line} from './lines.js';
 import {START_MARK, type Row} from './row-model.js';
-import {detailLines, graphHead, reportView} from './detail-lines.js';
+import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
 import type {GraphView} from './flow.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {switchAt} from './flow-cells.js';
 import {type AuditFilter, type ObsTab} from './observe.js';
-import {obsSegments, observeLines} from './observe-cells.js';
+import {obsSegments} from './observe-cells.js';
 import type {ReportDoc} from './report-doc.js';
 import type {NodeFile} from './node-file.js';
 import {standupBadge} from './standup.js';
-import {standupLines} from './standup-cells.js';
 import {bannerLines, CHOICES_LEFT, needsChoiceLines, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
 import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
 
@@ -184,7 +183,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (state.tab === 'observe' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
-    const lines = observeLines(ctx.lane, ctx.now ?? new Date().toISOString(), d.width, {obsTab: state.obsTab ?? 'metrics', auditFilter: state.auditFilter ?? 'all', events: ctx.events ?? null, peers: ctx.peers ?? []});
+    const lines = detailLines(ctx.lane, 'observe', ctx.now ?? new Date().toISOString(), d.width, 0, {obsTab: state.obsTab ?? 'metrics', auditFilter: state.auditFilter ?? 'all', events: ctx.events ?? null, peers: ctx.peers ?? []});
     const scroll = Math.min(state.detailScroll, windowFor(lines.length, rows).max);
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
@@ -202,7 +201,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (state.tab === 'standup' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
-    const lines = standupLines(ctx.lane, ctx.now ?? new Date().toISOString(), d.width, {pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS});
+    const lines = detailLines(ctx.lane, 'standup', ctx.now ?? new Date().toISOString(), d.width, 0, {pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS});
     const scroll = Math.min(state.detailScroll, windowFor(lines.length, rows).max);
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
@@ -220,7 +219,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
   if (state.tab === 'graph' && ctx.lane && line >= bodyTop) {
-    const head = graphHead(ctx.lane, d.width).length;
+    const head = graphHead(ctx.lane, d.width, ctx.now ?? new Date().toISOString()).length;
     const scroll = state.mode === 'detail' ? state.detailScroll : 0;
     const view = scroll + line - bodyTop === head ? switchAt(col - d.left, d.width) : null;
     if (view) return {line, from: d.left + (view === 'map' ? d.width - 10 : d.width - 4), to: d.left + (view === 'map' ? d.width - 7 : d.width), intent: {type: 'graphView', view}};
@@ -245,7 +244,8 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
     // the approval banners (model/approval.ts, drawn by model/approval-cells.ts) sit above the file line; the report view draws the same lines
-    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false};
+    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false, now: ctx.now ?? new Date().toISOString()};
+    const above = pauseLines(ctx.lane, d.width, marks.now).length;
     const banner = bannerLines(ctx.lane, d.width, marks.real, marks.pending, marks.outcomes);
     const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null, marks).lines;
     const win = windowFor(lines.length, detailBodyRows(d.height));
@@ -253,8 +253,8 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     if (row >= win.rows) return null;
     const scroll = state.mode === 'detail' ? Math.min(state.detailScroll, win.max) : 0;
     const at = scroll + row;
-    if (at < banner.length) {
-      const b = (banner[at]?.buttons ?? []).find((x) => col >= d.left + x.from && col < d.left + x.to);
+    if (at >= above && at < above + banner.length) {
+      const b = (banner[at - above]?.buttons ?? []).find((x) => col >= d.left + x.from && col < d.left + x.to);
       return b ? {text: b.text, line, from: d.left + b.from, to: d.left + b.to, intent: b.intent} : null;
     }
     // below them, the segment under the click: the file line's ‹ › and path, a link or a path in the text
