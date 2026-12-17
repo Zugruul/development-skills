@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.5 — 2026-12-16
+
+- fix(herdr-graph-engineering): an epic with no open and no queued task shows as closeable (#985) (`f36caacb`)
+
 ### v0.136.4 — 2026-12-16
 
 - fix(herdr-graph-engineering): the orchestrator's row in Herdr's agents list says orchestrator (#984) (`5a3a790c`)
