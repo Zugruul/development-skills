@@ -54,7 +54,7 @@ check "a write role edits with no question for each edit" "--mode auto" "$(yargs
 check_absent "never the option that skips every permission" "dangerously" "$out"
 f="$(ysettings "$out")"
 check_eq "its report folder needs no question" "[\"write_file($Y_REPO/.git/herdr-graph/reports)\"]" "$(jq -c .permissions.allow "$f")"
-check_eq "a write role has no deny rule" "null" "$(jq -c .permissions.deny "$f")"
+check_eq "a write role in a worktree: only the protected data of the lanes is denied" "[\"read_file($Y_REPO/.git/herdr-graph/protected)\"]" "$(jq -c .permissions.deny "$f")"
 check_absent "and no read guard line" "GUARD" "$out"
 out="$(yy kind --role reviewer --repo "$Y_REPO" --lane a --kind agy)"
 f="$(ysettings "$out")"
@@ -65,6 +65,12 @@ check "but never the protected data of the lanes" "\"read_file($Y_REPO/.git/herd
 check_absent "and it may not write in the Git folder" "write_file($Y_REPO/.git)" "$(jq -c .permissions.allow "$f")"
 check_absent "the Git folder is no extra work folder: that one may be written" "--add-dir" "$(yargs "$out")"
 check "and kind.sh says which guard holds" "GUARD agy:" "$out"
+Y_WT="$Y_REPO" ylane m
+for role in reviewer implementer; do
+    out="$(yy kind --role "$role" --repo "$Y_REPO" --lane m --kind agy)"
+    check "the main checkout, $role: the protected data is denied too" "\"read_file($Y_REPO/.git/herdr-graph/protected)\"" "$(jq -c .permissions.deny "$(ysettings "$out")")"
+    check_absent "and no warning about it" "WARNING agy can read the protected data" "$out"
+done
 out="$(yy kind --role reviewer --repo "$Y_REPO" --kind agy)"
 check "no known checkout: only the brief guards, and it says so" "GUARD brief" "$out"
 check "and the user's own choice gets a warning" "WARNING agy cannot read the Git folder" "$out"
@@ -96,6 +102,8 @@ printf '{broken' >"$Y_APP/settings.json"
 out="$(yy kind --role reviewer --repo "$Y_REPO" --lane a --kind agy)"
 check_absent "settings that do not parse: the user's rules are never replaced" "--settings" "$out"
 check "then only the brief guards" "GUARD brief" "$out"
+check "and the protected data has no rule: it says so" "WARNING agy can read the protected data of the lanes" "$out"
+check "for a write role too" "WARNING agy can read the protected data of the lanes" "$(yy kind --role implementer --repo "$Y_REPO" --lane a --kind agy)"
 rm -f "$Y_APP/settings.json"
 mkdir -p "$Y_TMP/config/herdr-graph/roles"
 yrole() { printf -- '---\nname: %s\naccess: write\nkind: [agy]\n%s\n---\nWork. {output_path}\n' "$1" "$2" >"$Y_TMP/config/herdr-graph/roles/$1.md"; }
@@ -173,6 +181,24 @@ yst '{}'
 check "restore without a login: no agent, and it says why" "AGENT NOT RESTORED: NOT SIGNED IN: agy" "$(yy restore --repo "$Y_REPO" --lane s 2>&1)"
 check_absent "and no agy started" "agent start agy" "$(cat "$Y_TMP/calls.log")"
 mv "$Y_TMP/tok" "$Y_APP/antigravity-oauth-token-unified"
+# a closed lane owns no worktree any more: the rights come from the folder that the agent starts in
+ylane u
+yst '{}'
+yy engine start --repo "$Y_REPO" --lane u --node impl --kind agy >/dev/null 2>&1
+yset --arg c "$Y_WT" '.agents["agy-u-impl"] |= (.agent = "agy" | .cwd = $c | .agent_session = {value: "talk-u"} | .agent_status = "idle")'
+yy lane agents --repo "$Y_REPO" --lane u >/dev/null 2>&1
+lane_close_fixture yy "$Y_REPO" u >/dev/null 2>&1
+yclosed="$Y_REPO/.git/herdr-graph/closed/u.yaml"
+yq -i '.graph.impl.agent = "reviewer"' "$yclosed"
+yreopen() { yst '{"panes": {"w7:p1": {"pane_id": "w7:p1", "workspace_id": "w7"}}}'; yy reopen --repo "$Y_REPO" --lane u --agent agy-u-impl --pane w7:p1 2>&1; }
+ystarted() { sed -n 's/.*agent start agy-u-impl.* --settings \([^ ]*\).*/\1/p' "$Y_TMP/calls.log"; }
+out="$(yreopen)"
+check "a read role of a closed lane opens again" "REOPENED u agy-u-impl" "$out"
+check "it may not write in its folder" "\"write_file($Y_WT)\"" "$(jq -c .permissions.deny "$(ystarted)")"
+check "and git works there" "\"read_file($Y_REPO/.git)\"" "$(jq -c .permissions.allow "$(ystarted)")"
+check_absent "no warning" "WARNING" "$out"
+yq -i '.agents["agy-u-impl"].cwd = "/nonexistent/gone"' "$yclosed"
+check "its folder is gone, it starts in the main checkout: it says that agy does not hold it" "WARNING agy itself does not refuse a write" "$(yreopen)"
 
 echo "== agy: the folder trust answer holds only for its own repository =="
 ylane t1
@@ -282,10 +308,28 @@ out="$(HERDR_GRAPH_AGY_READY=1 ysend)"; rc=$?
 check_rc "agy has not drawn its input box yet: the text would go to the shell" 1 "$rc"
 check "so it is not sent" "NOT SENT: agy shows no input box" "$out"
 check_absent "really not sent" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+yscreen "~/wt on feat/y
+❯ agy --mode auto"
+out="$(HERDR_GRAPH_AGY_READY=1 ysend)"; rc=$?
+check_rc "a shell whose prompt is ❯ is no input box of agy" 1 "$rc"
+check "that says so" "NOT SENT: agy shows no input box" "$out"
+check_absent "and nothing goes to that shell" "agent prompt" "$(cat "$Y_TMP/calls.log")"
 yscreen "  Ready.
 
 $yfoot"
 check "with the input box it is" "SENT" "$(ysend)"
+yscreen "  Ready again.
+
+$yfoot · 1 task"
+check "only a task of it runs, such as a server: it takes a text" "SENT" "$(ysend)"
+yscreen "  Choose a theme:
+  1. dark
+  2. light"
+rm -f "$Y_REPO/.git/herdr-graph/busy.json"
+yy drift --repo "$Y_REPO" >/dev/null 2>&1
+out="$(yy engine tick --repo "$Y_REPO" 2>&1)"
+check "stopped, with no input box: the orchestrator hears it" "DO q stopped: impl (agy-q-impl)" "$out"
+check_absent "and no nudge goes out" "agent prompt" "$(cat "$Y_TMP/calls.log")"
 yscreen "  I think I am done.
 
 $yfoot"
@@ -306,10 +350,28 @@ yfu="$Y_TMP/state/herdr-graph/followups/agy-q-impl.json"
 jq -cn --argjson t "$(($(date +%s) + 5))" '{agent: "agy-q-impl", at: $t, file: "m", seq: "0"}' >"$yfu"
 yscreen "$ysub"
 check_absent "a follow-up round goes on while its subagent works" "followup-result" "$(yy engine tick --repo "$Y_REPO" --lane q --wait 2>&1)"
+# an agent that the user started and the graph adopted has any name
+yname() { yset --arg n "$1" '.agents["agy-q-impl"].name = $n'; yq -i ".nodes.impl.agent = \"$1\"" "$Y_REPO/.git/herdr-graph/q.yaml"; }
+yname helper
+jq -c '.agent = "helper"' "$yfu" >"${yfu%/*}/helper.json"
+check_absent "also for an agy agent with another name" "followup-result" "$(yy engine tick --repo "$Y_REPO" --lane q --wait 2>&1)"
+rm -f "${yfu%/*}/helper.json"
+yname agy-q-impl
 yscreen "  All done.
 
 $yfoot"
 check "and ends when nothing is left" "DO q followup-result - impl (agy-q-impl)" "$(yy engine tick --repo "$Y_REPO" --lane q --wait 2>&1)"
+yrun() { yy lane show --repo "$Y_REPO" --lane q --json | jq -r '.nodes.impl | "\(.status) \(.run)"'; }
+yscreen "$ysub"
+was="$(yrun)"
+out="$(yy engine start --repo "$Y_REPO" --lane q --node impl --kind agy 2>&1)"
+check "a retry while its subagent works: it waits" "WAIT q the previous agent agy-q-impl is working" "$out"
+check_eq "and no new run is recorded" "$was" "$(yrun)"
+yscreen "  All done.
+
+$yfoot · 1 task"
+check "a retry while only a task runs starts" "STARTED q impl" "$(yy engine start --repo "$Y_REPO" --lane q --node impl --kind agy 2>&1)"
+check "and its brief arrives" "agent prompt agy-q-impl" "$(cat "$Y_TMP/calls.log")"
 
 echo "== agy: tokens from its own transcript =="
 ystep() { printf '{"step_index":%s,"created_at":"%s","type":"PLANNER_RESPONSE","source":"m","status":"DONE","content":"x","model":"%s","input_tokens":%s,"cache_read_tokens":%s,"output_tokens":%s}\n' "$@"; }
@@ -364,6 +426,14 @@ check "a review does not, while claude is allowed" "KIND claude" "$(ypick review
 check "also when claude wrote the change" "KIND claude" "$(ypick reviewer --not claude)"
 check "nor the review of a pull request" "KIND claude" "$(ypick pr-reviewer --not claude)"
 check_absent "and it is not recommended for one" "agy recommended" "$(ypick reviewer --not claude --list)"
+check "claude failed: no kind, and not agy" "NO KIND" "$(ypick reviewer --without claude)"
+check "also when agy wrote the change" "NO KIND" "$(ypick reviewer --not agy --without claude)"
+printf -- '---\nname: security-reviewer\naccess: read\nkind: [claude]\n---\nWork. {output_path}\n' >"$Y_TMP/config/herdr-graph/roles/security-reviewer.md"
+check "a review role of the user's own is a review too" "KIND claude" "$(ypick security-reviewer --not claude)"
+check "also with no implementer named" "NO KIND" "$(ypick security-reviewer --without claude)"
+printf -- '---\nname: agy-reviewer\naccess: read\nkind: [agy]\n---\nWork. {output_path}\n' >"$Y_TMP/config/herdr-graph/roles/agy-reviewer.md"
+ypref clear
+check "a review role of the user's own that names only agy runs on it" "KIND agy" "$(ypick agy-reviewer --not claude)"
 ypref "claude; review: agy"
 check "the user names agy alone for reviews: their own words" "KIND agy" "$(ypick reviewer --not claude)"
 ypref clear
