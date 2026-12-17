@@ -370,6 +370,7 @@ hl_session() { # SESSION ORCHESTRATOR PANE: its file and the mirror, as session.
     printf 'session: %s\norchestrator: "%s"\npane: "%s"\n' "$1" "$2" "$3" >"$HL_STATE/sessions/$1.yaml"
     printf '{"session":"%s","orchestrator":"%s","pane":"%s"}\n' "$1" "$2" "$3" >"$HL_STATE/sessions/$1.json"
 }
+orch_rows() { hs '[.agents[] | select(.tokens.task_step == "orchestrator") | .name // .pane_id] | join(" ")'; }
 hl_crew() { # no lane needs the user; one agent waits, one is done, two work, one is idle
     hl_world
     epicview shop quick-checkout pay-button working wS1 quick-checkout cart-total working wS2 quick-checkout card-errors working wS3 new-search search-index-impl quiet wS4 - lint-red working wS5
@@ -381,13 +382,23 @@ check_eq "no session file: every agent, by status" "wait-one done-one work-new w
 check_eq "and no agent has a rank" "0" "$(hs '[.agents[] | select(.tokens.graph_rank != null)] | length')"
 hl_session graph graph wS:p1; lists event
 check_eq "the orchestrator is first, also when it is idle" "graph wait-one done-one work-new work-old idle-one" "$(agents_shown)"
+check_eq "its row says orchestrator, and no other row does" "graph" "$(orch_rows)"
+calls; lists event
+check_eq "nothing changed: no token is written" "0" "$(ncalls report-metadata)"
+hset '.agents |= map_values(del(.tokens))'; lists startup
+check_eq "Herdr lost the tokens in a restart: it says orchestrator again" "graph" "$(orch_rows)"
 hset '.agents["work-old"].state_change_seq = 99 | .agents.graph.agent_status = "working"'; calls; lists event
 check_eq "a newer change moves nobody" "graph wait-one done-one work-new work-old idle-one" "$(agents_shown)"
 check_eq "and writes no token" "0" "$(ncalls report-metadata)"
-hset '.agents.graph.pane_id = "wN:p4" | .agents.graph.workspace_id = "wN"'; hl_agent other wS:p1 working 100; hset '.agents.other.tokens = {graph_rank: "0-graph"}'; lists event
+hset '.agents.graph.pane_id = "wN:p4" | .agents.graph.workspace_id = "wN"'; hl_agent other wS:p1 working 100; hset '.agents.other.tokens = {graph_rank: "0-graph", task_step: "orchestrator"}'; lists event
 check_eq "the orchestrator moved to another pane: first there, and the agent in its old pane is not" "graph wait-one done-one other work-new work-old idle-one" "$(agents_shown)"
+check_eq "the text moved with it" "graph" "$(orch_rows)"
 hl_session shop-two graph-2 wS5:p1; hl_agent graph-2 wS5:p1 blocked 200; lists event
 check_eq "two orchestrators: both first, in the order of their sessions" "graph graph-2 wait-one done-one other work-new work-old idle-one" "$(agents_shown)"
+check_eq "both say orchestrator" "graph graph-2" "$(orch_rows)"
+hset '.plugin_missing = true | .agents |= map_values(del(.tokens))'; lists startup
+check_eq "Herdr refuses the order: the text is there, with no rank" "graph graph-2 0" "$(orch_rows) $(hs '[.agents[] | select(.tokens.graph_rank != null)] | length')"
+hset '.plugin_missing = false'; lists event
 hset '.agents.graph.agent_status = "done" | .agents["graph-2"].agent_status = "idle"'; lists event
 check_eq "and they keep their places" "graph graph-2" "$(agents_shown | cut -d' ' -f1-2)"
 # a need that is not a waiting agent, as the mark of the space shows it
@@ -412,6 +423,12 @@ hset '.agents["work-new"].agent_status = "unknown"'; lists event
 check_eq "an agent of unknown status is last" "graph wait-one done-one work-old idle-one wS2:p1" "$(agents_shown)"
 hset '.agents.graph |= (.name = null | .agent_status = "idle" | del(.tokens))'; lists event
 check_eq "a resumed orchestrator with no name is still first" "wS:p1 wait-one done-one work-old idle-one wS2:p1" "$(agents_shown)"
+check_eq "and still says orchestrator" "wS:p1" "$(orch_rows)"
+hset '.agents.graph |= (.name = "claude-new-impl" | .agent_status = "working")'
+printf '{"repo":"%s","lane":"new","node":"impl","agent":"claude-new-impl"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS_p1.lane"; lists event
+check_eq "its session ended and an agent of a task runs in its pane: the step of that agent" "impl" "$(hs '.agents.graph.tokens.task_step')"
+rm -f "$HL_STATE/panes/wS_p1.lane"; lists event
+check_eq "another named agent in its pane: no text" "null" "$(hs '.agents.graph.tokens.task_step')"
 printf '{"repo":"%s","lane":"cart-total","node":"impl","agent":"claude-cart-total-impl"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS2_p1.lane"
 sed '/ui\.sidebar\.agents/,$d' "$HL_TMP/cfg.on" >"$HL_CFG"; lists event
 check_eq "the agents rows are gone: no view and no rank" "null 0" "$(hs '"\(.agent_view) \([.agents[] | select(.tokens.graph_rank != null)] | length)"')"
