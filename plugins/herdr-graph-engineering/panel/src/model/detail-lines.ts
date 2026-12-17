@@ -26,8 +26,9 @@ import {type AuditFilter, type ObsTab} from './observe.js';
 import {observeLines} from './observe-cells.js';
 import {standupLines} from './standup-cells.js';
 import {sourceLines} from './monitor.js';
-import {shortPath, type NodeFile} from './node-file.js';
-import {drawLook} from './look-cells.js';
+import {NO_FILES, shortPath, type NodeFile} from './node-file.js';
+import {keepLast} from './keep.js';
+import {drawLook, lookKey} from './look-cells.js';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
@@ -120,14 +121,18 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
 }
 
 /** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
-function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {}): Line[] {
+const drawGraph = (lane: Lane, now: string, width: number, opts: DetailOpts): Line[] => {
   const out = graphHead(lane, width);
   if (opts.graphView === 'time') out.push([seg(' '.repeat(Math.max(0, width - 10))), ...viewSwitch('time')], ...timeLines(lane, now, width, opts.peers ?? []));
   // the map: the lane flow, every station of its state machine (the node rows of before are its stations)
   else out.push(...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1, opts.mapLayout ?? 'auto'));
   const tail = opts.graphView === 'time' ? [] : [[], ...fitSegs(mapLayoutLine(opts.mapLayout ?? 'auto'), width, 2)];
   return [...out, ...boxesAndNode(lane, now, width, opts), ...tail];
-}
+};
+
+/** The graph tab's lines, kept for the context, the view and the hit test of one input; a new Look (lookKey) draws again. */
+export const graphLines = keepLast(3, (lane: Lane, now: string, width: number, graphView: GraphView, mapLayout: MapLayout, peers: readonly Lane[], height: number | undefined,
+  station: number, graphNode: string | null, files: readonly NodeFile[], _look: unknown): Line[] => drawGraph(lane, now, width, {graphView, mapLayout, peers, height, station, graphNode, files}));
 
 /** The map view's last line (wrapped in a narrow detail): the map layout control, the current choice highlighted; a click on a choice sets it (no key). */
 export function mapLayoutLine(active: MapLayout): Line {
@@ -407,12 +412,13 @@ export function reviewLines(lane: Lane, width: number): Line[] {
   return out;
 }
 
+const NO_PEERS: readonly Lane[] = [];
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
 export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
   switch (tab) {
-    case 'graph': return graphLines(lane, now, width, opts);
+    case 'graph': return graphLines(lane, now, width, opts.graphView ?? 'map', opts.mapLayout ?? 'auto', opts.peers ?? NO_PEERS, opts.height, opts.station ?? -1, opts.graphNode ?? null, opts.files ?? NO_FILES, lookKey());
     case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
     case 'activity': return activityLines(lane, now, width);
     case 'info': return infoLines(lane, now, width);

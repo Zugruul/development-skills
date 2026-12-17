@@ -6,7 +6,7 @@ import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {applyStandupShared} from '../model/standup.js';
-import {standupShareable} from '../model/standup-summary.js';
+import {NO_SHARE, standupShareable} from '../model/standup-summary.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {itemButtons, reportFiles} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart} from '../model/targets-cells.js';
@@ -34,7 +34,7 @@ import {nodeFiles} from '../source/node-files.js';
 import type {NodeFile} from '../model/node-file.js';
 import type {ViewSource} from '../source/view-source.js';
 import type {Intent} from '../state/intent.js';
-import {contextFor, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
+import {createContextCache, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
 import {update} from '../state/hit.js';
 import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, listScroll, type Context, type Effect, type PanelState} from '../state/update.js';
@@ -62,6 +62,11 @@ export const WANT_REST_MS = 150;
 
 /** The terminal's colour depth, once: the Look's area and ramp need 256 colours (ui/theme.ts). */
 const LEVEL = colorLevel();
+
+/** `prev` when `next` holds the same entries, else `next`. */
+function sameMap<V>(prev: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
+  return prev.size === next.size && [...next].every(([k, v]) => JSON.stringify(prev.get(k)) === JSON.stringify(v)) ? prev : next;
+}
 
 const running = (l: Lane): boolean => l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
@@ -104,7 +109,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const [real, setReal] = useState<ReadonlyMap<string, string>>(() => new Map());
   // and the links of the card's Reason, in the same render
   const [links, setLinks] = useState<ReadonlyMap<string, ReasonLink>>(() => new Map());
-  useEffect(() => { setReal(resolveRealPaths(snap)); setLinks((prev) => resolveReasonLinks(snap, prev)); }, [snap]);
+  // the same map while nothing changed: a new one would build the context and the screen a second time
+  useEffect(() => { setReal((prev) => sameMap(prev, resolveRealPaths(snap))); setLinks((prev) => sameMap(prev, resolveReasonLinks(snap, prev))); }, [snap]);
 
   const listWidth = splitWidth(size.columns).list;
   // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
@@ -113,6 +119,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
+  const contextFor = useMemo(() => createContextCache(), []);
   const lanes = useMemo(() => openFirst(snap.lanes), [snap]);
   // the graph tab's node files: looked up once per snapshot and node, never on each key (a stat on a slow
   // disk costs); the same array while they stay the same, so the detail's lines stay cached
@@ -159,7 +166,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const view = shownFor(state, inputs);
   const ctx = contextFor(state, view);
   // the changes and days with standup updates not shared yet: each shows [share] on the standup screen
-  const shareable = useMemo(() => standupShareable(view.snap.standup, view.lanes), [view.snap.standup, view.lanes]);
+  const shareable = state.screen === 'standup' ? standupShareable(view.snap.standup, view.lanes) : NO_SHARE;
   const {rows, listHeight, alerts, alertsAll, layout} = ctx;
 
   // --timings: input to React layout only. Ink writes the frame after this

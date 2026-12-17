@@ -9,6 +9,7 @@
 // never cut: it wraps onto the next lines, indented under the text, and the PR or age stays at the
 // right of its first line; under 40 columns the age and the PR go first. Ink-only (module-kinds.txt: cell).
 
+import {keepLast} from './keep.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {ageText, dayLabel, NEEDS_NEWER_ENGINE, NO_FOLDS, NO_SHARE, shareDayId, shareIdOf, standupBlocks, standupFailedText, statusMark, weekdayText} from './standup-summary.js';
 import type {Screen, StandupSummary} from './types.js';
@@ -53,7 +54,7 @@ export interface StandupScreen {
 
 /** The standup screen's body at `width`, the stop at `cursor` shown selected, the fold ids in `collapsed` folded; with no summary, `error` (view-standup.error) when the engine says why.
  * `shareable`: the share ids (standupShareable) of the changes and days with updates not shared yet: each gets [share] at the right (40 columns and wider). */
-export function standupScreen(summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error = '', shareable: ReadonlySet<string> = NO_SHARE): StandupScreen {
+export const standupScreen = keepLast(3, (summary: StandupSummary | undefined, width: number, cursor: number, collapsed: ReadonlySet<string> = NO_FOLDS, error: string = '', shareable: ReadonlySet<string> = NO_SHARE): StandupScreen => {
   if (!summary) return {lines: [[seg(error ? standupFailedText(error) : NEEDS_NEWER_ENGINE, 'grey')], [seg('The control tab works as before.', 'dim')]], itemLines: [], itemLast: []};
   const wide = width >= 40;
   const lines: Line[] = [];
@@ -124,7 +125,7 @@ export function standupScreen(summary: StandupSummary | undefined, width: number
     lines.push(...fitSegs([{text: line, color: 'dim', archive: true}], width));
   }
   return {lines, itemLines, itemLast};
-}
+});
 
 /** The button at the right of a day heading: copies that day's standup (lane.sh standup copy --day). */
 export const COPY_DAY = '[copy]';
