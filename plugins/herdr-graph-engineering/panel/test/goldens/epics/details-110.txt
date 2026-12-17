@@ -8,17 +8,18 @@
   ▾ Raised beds                             working │ ‹ gra●  rep  act  4 info  obs  sta ›
     ██████░░ 4/5  fill-beds runs                    │
      ● fill-beds  review-code      reviewing 1h 30m │ state   needs for 1h 30m
-  ▾ New fence !1 ↔2                       needs you │ pattern pair
-    ████░░░░ 2/4  answer paint-fence                │ branch  feat/paint-fence
- › ▾ ! paint-fence  pick           needs you 1h 30m │ repo    garden
-       ● #712 · draft · checks pending              │ owner   head
-       ● #715 · merged                              │ PR      #712 · draft · checks pending
-     ● post-holes  dig               working 1h 30m │         https://github.com/acme/garden/pull/712
-                                                    │ PR      #715 · merged
- TOOLS THAT LAST                                    │         https://github.com/acme/garden/pull/715
-  ▸ Sharp shears                          closeable │
-    ████████ 3/3  check "done when"                 │ idea
-                                                    │   Mock idea for rate-limit.
+                                                    │ pattern pair
+  ▾ New fence !1 ↔2                       needs you │ branch  feat/paint-fence
+    ████░░░░ 2/4  answer paint-fence                │ repo    garden
+ › ▾ ! paint-fence  pick           needs you 1h 30m │ owner   head
+       ● #712 · draft · checks pending              │ PR      #712 · draft · checks pending
+       ● #715 · merged                              │         https://github.com/acme/garden/pull/712
+     ● post-holes  dig               working 1h 30m │ PR      #715 · merged
+                                                    │         https://github.com/acme/garden/pull/715
+ TOOLS THAT LAST                                    │
+  ▸ Sharp shears                          closeable │ idea
+    ████████ 3/3  check "done when"                 │   Mock idea for rate-limit.
+                                                    │
  NO INITIATIVE                                      │
   ▾ A pond                                   queued │
     ░░░░░░░░ 0/1  dig-pond is queued                │
@@ -33,7 +34,6 @@
      ● sweep-yard  impl              working 1h 30m │
                                                     │
   ▸ Done                           1 epic · 14 days │
-                                                    │
                                                     │
                                                     │
                                                     │
