@@ -49,7 +49,7 @@ command = "bash <absolute path>/scripts/status.sh --line"
 interval_seconds = 5
 ```
 
-**The sidebar with epics.** Under "spaces" each repository shows its epics and their tasks, under "agents" only who waits or works, the waiting ones first. Run this and show its output as it is:
+**The sidebar with epics.** Under "spaces" each repository shows its epics and their tasks, under "agents" every agent by priority, the orchestrator first. Run this and show its output as it is:
 
 ```bash
 bash "../../scripts/herdr-lists.sh" config
