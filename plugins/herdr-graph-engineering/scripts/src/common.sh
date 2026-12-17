@@ -159,6 +159,15 @@ plugin_version() {
 # version_gt A B: A is a newer dotted version than B (each part compared as a number; a missing part
 # counts as 0). No version sort flag: the sort of an old macOS lacks it.
 version_gt() {
+    local a="$1." b="$2." p q
+    # plain numbers with builtins: a search through the copies compares every one
+    case "$1$2" in *[!0-9.]*) ;; *)
+        while [ -n "$a$b" ]; do
+            p="${a%%.*}" q="${b%%.*}" a="${a#*.}" b="${b#*.}"
+            [ "$((10#${p:-0}))" -eq "$((10#${q:-0}))" ] || { [ "$((10#${p:-0}))" -gt "$((10#${q:-0}))" ]; return; }
+        done
+        return 1 ;;
+    esac
     awk -v a="$1" -v b="$2" 'BEGIN {
         na = split(a, x, "."); nb = split(b, y, "."); n = (na > nb) ? na : nb
         for (i = 1; i <= n; i++) { p = x[i] + 0; q = y[i] + 0; if (p > q) exit 0; if (p < q) exit 1 }
@@ -838,37 +847,69 @@ lane_status() { # lane file -> open, done or closed
     esac
 }
 
-# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one (a
-# client's plugin cache keeps one folder per version), else this one (a checkout updated in place)
+# copies_beside SCRIPTS-DIR: COPIES_BESIDE is the scripts folders of the copies beside that one, from
+# file names only (no file is read): a client's plugin cache keeps one folder per version, and herdr
+# checks out each GitHub update into a new <base>/<n>-0 folder and can keep the old ones, so a copy in
+# <root>/<base>/<copy>/<rest> also has the same <rest> in every other copy of <base> (old-copy-ticks).
+# A folder in COPIES_DONE is not listed again: a caller with many copies clears it one time, before the first.
+copies_beside() {
+    local c="$1" d s root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" rel rest
+    COPIES_BESIDE=()
+    case "$COPIES_DONE" in *$'\n'"${c%/*/*}"$'\n'*) ;; *)
+        # a copy with no readable name lists its folder for itself only
+        [ ! -f "$c/../.claude-plugin/plugin.json" ] || COPIES_DONE="$COPIES_DONE${c%/*/*}"$'\n'
+        for d in "$c"/../../*/; do
+            d="${d%/}"
+            [ -f "$d/scripts/engine.sh" ] || continue
+            s="${c%/*/*}/${d##*/}/scripts"
+            # reached through a link: the real folder
+            [ "$s" -ef "$d/scripts" ] || s="$(cd "$d/scripts" && pwd)"
+            [ "$s" = "$c" ] || COPIES_BESIDE+=("$s")
+        done ;;
+    esac
+    case "$c" in "$root"/*/*/*) ;; *) return 0 ;; esac
+    rel="${c#"$root"/}" rest="${rel#*/*/}"
+    case "$COPIES_DONE" in *$'\n'"${rel%%/*}:$rest"$'\n'*) return 0 ;; esac
+    COPIES_DONE="$COPIES_DONE${rel%%/*}:$rest"$'\n'
+    for d in "$root/${rel%%/*}"/*/"$rest"; do
+        [ "$d" = "$c" ] || [ ! -f "$d/engine.sh" ] || COPIES_BESIDE+=("$d")
+    done
+}
+
+# copies_read SCRIPTS-DIR...: a line SCRIPTS-DIR, NAME, VERSION for each copy, in that order, with the
+# separator \037 (no white space: read would join two of them around an empty field).
+# One jq for them all, and each plugin.json is read one time; only when jq stops at a file it cannot
+# parse is each one read by itself
+copies_read() {
+    local s copy_files=() out
+    for s in "$@"; do [ ! -f "$s/../.claude-plugin/plugin.json" ] || copy_files+=("$s/../.claude-plugin/plugin.json"); done
+    [ ${#copy_files[@]} -gt 0 ] || return 0
+    set -- '"\(input_filename | rtrimstr("/../.claude-plugin/plugin.json"))\u001f\(.name // "")\u001f\(.version // "")"'
+    out="$(jq -r "$1" ${copy_files[@]+"${copy_files[@]}"} 2>/dev/null)" || out="$(for s in ${copy_files[@]+"${copy_files[@]}"}; do jq -r "$1" "$s" 2>/dev/null; done)"
+    [ -z "$out" ] || printf '%s\n' "$out"
+}
+
+# newest_scripts: the scripts folder of the newest installed copy of this plugin beside this one
+# (copies_beside), else this one (a checkout updated in place)
 newest_scripts() {
-    local name best="$HERE" bestv v d
-    name="$(jq -r '.name // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
-    bestv="$(jq -r '.version // ""' "$HERE/../.claude-plugin/plugin.json" 2>/dev/null)"
-    [ -n "$name" ] || { printf '%s\n' "$HERE"; return; }
-    for d in "$HERE"/../../*/; do
-        d="${d%/}"
-        [ -f "$d/scripts/engine.sh" ] && [ "$(jq -r '.name // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)" = "$name" ] || continue
-        v="$(jq -r '.version // ""' "$d/.claude-plugin/plugin.json" 2>/dev/null)"
-        [ -n "$v" ] || continue
-        if copy_newer "$d/scripts" "$v" "$best" "$bestv"; then
-            best="$(cd "$d/scripts" && pwd)" bestv="$v"
-        fi
-    done
-    # herdr checks out each GitHub update into a new <base>/<n>-0 folder and can keep the old ones:
-    # a copy in <root>/<base>/<copy>/<rest> also compares the same <rest> in every other copy of
-    # <base>, so an engine command by an old copy's path runs from the newest one (old-copy-ticks).
-    # A copy outside that folder (a worktree, a dev checkout, a test) skips this: no fork.
-    local root="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/plugins/github-installations" rel base rest
-    case "$HERE" in "$root"/*/*/*) ;; *) printf '%s\n' "$best"; return ;; esac
-    rel="${HERE#"$root"/}" base="${rel%%/*}"
-    rel="${rel#*/}" rest="${rel#*/}"
-    for d in "$root/$base"/*/"$rest"; do
-        [ "$d" != "$HERE" ] && [ -f "$d/engine.sh" ] || continue
-        v="$(jq -r '.version // ""' "$d/../.claude-plugin/plugin.json" 2>/dev/null)"
-        [ -n "$v" ] || continue
-        if copy_newer "$d" "$v" "$best" "$bestv"; then best="$d" bestv="$v"; fi
-    done
+    local name="" best="$HERE" bestv="" s n v
+    COPIES_DONE=$'\n'
+    copies_beside "$HERE"
+    if [ ${#COPIES_BESIDE[@]} -gt 0 ]; then
+        while IFS=$'\037' read -r s n v; do
+            if [ "$s" = "$HERE" ]; then name="$n" bestv="$v"; continue; fi
+            [ -n "$name" ] && [ "$n" = "$name" ] && [ -n "$v" ] || continue
+            if copy_newer "$s" "$v" "$best" "$bestv"; then best="$s" bestv="$v"; fi
+        done < <(copies_read "$HERE" ${COPIES_BESIDE[@]+"${COPIES_BESIDE[@]}"})
+    fi
     printf '%s\n' "$best"
+}
+
+# loop_pid_live: 0 when the engine loop's pid file names a live process (builtins only)
+loop_pid_live() {
+    local p=""
+    { read -r p <"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid"; } 2>/dev/null
+    [ -n "$p" ] && kill -0 "$p" 2>/dev/null
 }
 
 # copy_old: 0 when this copy sits in herdr's GitHub install folder and a newer copy of it is there

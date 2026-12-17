@@ -2796,13 +2796,6 @@ loop_gone() {
     LOOP_WHY="its test run's folder is gone"
 }
 
-# loop_pid_live: 0 when the loop's pid file names a live process
-loop_pid_live() {
-    local p
-    p="$(cat "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.pid" 2>/dev/null)"
-    [ -n "$p" ] && kill -0 "$p" 2>/dev/null
-}
-
 # loop_ensure_for_facts: the tick keeps the facts fetcher running. Only the loop fills the GitHub
 # facts cache and it ends by itself, so a lane started later would wait on "no GitHub facts yet"
 # for good: when the loop is dead and an open lane of these repositories has a pull request or a
@@ -4905,19 +4898,27 @@ close_lane() {
     fi
     out="$(HERDR_GRAPH_ENGINE_CLOSE=1 HERDR_GRAPH_ENGINE_ABANDON="$([ "$abandon" -eq 1 ] && echo 1)" bash "$HERE/lane.sh" close --repo "$r" --lane "$n" ${perm:+--permission "$perm"} 2>&1)" || die "${out:-NOT CLOSED: lane.sh close refused}" 6
     if [ -n "$MON_UNDO" ]; then MON_UNDO=""; trap - EXIT; fi
-    [ -n "${IN_ACT:-}" ] || { repos="$r"; tick >/dev/null; }
+    # the lane is closed: the view and the other lanes need a tick, the caller does not. With the timer's
+    # loop alive it runs detached, so a close never waits for a full tick
+    if [ -n "${IN_ACT:-}" ]; then :
+    elif loop_pid_live; then tick_hand "$r"
+    else repos="$r"; tick >/dev/null; fi
     [ -z "$kept" ] || printf '%s\n' "$kept"
     if [ "$force" -eq 1 ]; then printf 'CLOSED %s (force-closed)\n' "$n"
     elif [ "$abandon" -eq 1 ]; then printf 'CLOSED %s (abandoned)\n' "$n"; else printf 'CLOSED %s\n' "$n"; fi
 }
 
 why_lane() { # one line: shown, reason, next, since
-    local r f v def='{}'
+    local r f v w def='{}'
     r="$(repo_list | head -1)"
     f="$(lane_file "$r" "$lane")"
+    # only the section: the panel's slim view has it, in a file much smaller than view.json. It is
+    # written right after view.json, so an older one is of the view before
+    w="$(lane_dir "$r")/view-panel.json"
+    if [ ! -s "$w" ] || [ "$w" -ot "${w%/*}/view.json" ]; then w="${w%/*}/view.json"; fi
     [ -f "$f" ] || f="$(lane_dir "$r")/closed/$lane.yaml"
     [ -f "$f" ] || die "NO LANE: $lane" 6
-    v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$(lane_dir "$r")/view.json" 2>/dev/null)" || v="{}"
+    v="$(jq -c --arg l "$lane" '[.[] | select(.lane == $l)][0] // {}' "$w" 2>/dev/null)" || v="{}"
     read_json "$f" | jq -r --argjson v "${v:-$def}" --arg am "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$lane")" "$STATE_JQ$DONE_JQ$START_TEXT_JQ$WHY_JQ"'
         # the one line view.json carries as "why" too (src/state.sh why_text)
         why_text($v.section // shown; $am)'

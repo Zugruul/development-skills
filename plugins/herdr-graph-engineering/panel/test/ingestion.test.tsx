@@ -155,7 +155,7 @@ test('a proposal shows the ingest lane under NEEDS YOU, a answers it, and its ro
 test('a lane an ingest lane fed shows where it came from', () => {
   const snap = snapOf([FED]);
   const s = select(snap, 'fix-panel-wrap');
-  const rows = ctxFor(s, snap).rows;
+  const rows = ctxFor({...s, flipped: new Set(snap.lanes.map(laneKey))}, snap).rows;
   assert.match(flat(rows), /⇠ from ingest-devskills-bugs · github:zugruul\/development-skills#905/);
 });
 

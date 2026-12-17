@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.139.2 — 2026-12-17
+
+- perf(herdr-graph-engineering): hooks, lane writes and closes no longer wait for a search of all copies or a tick (#1006) (`9e2543f2`)
+
+### v0.139.1 — 2026-12-17
+
+- fix(herdr-graph-engineering): the graph panel opens with every lane row and the NEEDS YOU card collapsed (#1012) (`61187bd8`)
+
 ### v0.139.0 — 2026-12-17
 
 - feat: ingest lanes fetch on an allowed agent profile, and a ClickUp preset through the enterprise connector (#1009) (`4b2321bb`)

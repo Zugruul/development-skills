@@ -22,7 +22,7 @@ import type {Intent} from '../src/state/intent.js';
 import {createStore} from '../src/state/store.js';
 import type {Effect} from '../src/state/update.js';
 
-const INITIAL: PanelState = {...FOLDED, needsOpen: true};
+const INITIAL: PanelState = {...FOLDED, needsOpen: true, cardOpen: true};
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const {flow: baseFlow, ...bare} = base;
 const mk = (section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({
@@ -53,7 +53,7 @@ test('failed checks that somebody handles: no card and no place in the counter; 
   assert.deepEqual(moves(snapOf(fresh), ''), []);
   assert.deepEqual(cardText(INITIAL, snapOf(fresh)), ['✓ nothing needs you · 1 lane goes on: a']);
   assert.match(cardText(INITIAL, snapOf(fresh, waits))[0] ?? '', /1 of 1/);
-  const row = ctxOf(INITIAL, snapOf(fresh)).rows.filter((r) => r.kind === 'lane' || r.kind === 'pr');
+  const row = ctxOf({...INITIAL, flipped: new Set([laneKey(fresh)])}, snapOf(fresh)).rows.filter((r) => r.kind === 'lane' || r.kind === 'pr');
   assert.ok(row.some((r) => r.kind === 'lane' && r.lane.lane === 'a') && row.some((r) => r.kind === 'pr' && /fail/.test(r.label)), 'in the list, with its state');
 });
 

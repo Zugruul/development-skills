@@ -62,6 +62,8 @@ The file keeps its last 500 lines. `HERDR_GRAPH_TICKTIME` sets what is timed:
 
 Bash 3.2 has no `EPOCHREALTIME`: there the phases count whole seconds and the calls are never timed.
 
+While the timer's loop runs, a lane write (`lane.sh`) and `engine.sh close` end before their tick: it runs detached. A plain `engine.sh tick` directly after them can find the tick lock held. It then prints no line, and the running tick does the work and sends each `DO` line as an event. `engine.sh tick --wait` waits for the lock and prints the lines.
+
 The lane steps keep time for the steps after them (closed lanes, spaces, streams, land, the second build, `view.json` and the events). A run starts no more lane steps when the time it used plus the least time those steps took in the last 3 full runs (at most half the budget) reaches the tick budget (60 s), so the tick lock ends within the budget. The lanes left go to the next run (`WAIT <lane> tick budget of 60s spent`).
 
 A tick also starts fewer processes per lane. `ready.sh` runs only for a lane with a node that can start (a waiting node whose needs are done or skipped, a node with an input, or a poster). `prune.sh` runs only for a lane that owns a live agent that is idle or done, and not again while its inputs (the lane file, its agents' live states, the session file) are what they were at its last run that pruned nothing (at most `HERDR_GRAPH_TICK_SKIP_MAX` seconds, 300). The watchdog of a lane step stops without `pgrep`. The call watch writes `calls/<agent>.json` only on a change, so the next tick can still skip unchanged lanes.

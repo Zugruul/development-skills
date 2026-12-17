@@ -53,25 +53,37 @@ copy_version() { jq -r '.version // ""' "$1/../.claude-plugin/plugin.json" 2>/de
 # left, it prints nothing. Missing copies are dropped from `copies`.
 # shellcheck disable=SC2120  # engine.sh passes copies (loop_restart); copy_handover passes none
 loop_newest() {
-    local best="" bestv="" inst="" instv="" c n v seen=$'\n' gone=0
+    local best="" bestv="" inst="" instv="" c s n v k seen=$'\n' gone=0 all=() owner=() copy_names=()
+    # which copies there are, from file names only; then each one is read one time
+    COPIES_DONE=$'\n'
     while IFS= read -r c; do
         [ -n "$c" ] || continue
         if [ ! -f "$c/engine.sh" ]; then gone=1; continue; fi
         # a copy in a linked worktree whose siblings are in it too: none of them counts, so ask no version
         ! { copy_linked "$c" && copy_linked "${c%/*/*}"; } || continue
-        n="$(HERE="$c" newest_scripts 2>/dev/null)"
-        for c in "$c" "$n"; do
-            case "$seen" in *$'\n'"$c"$'\n'*) continue ;; esac
-            seen="$seen$c"$'\n'
-            # shellcheck disable=SC2015  # on purpose: continue unless a plugin copy that copy_linked refuses
-            [ -f "$c/engine.sh" ] && ! copy_linked "$c" || continue
-            v="$(copy_version "$c")"
-            [ -n "$v" ] || continue
-            if copy_installed "$c"; then
-                if [ -z "$inst" ] || copy_newer "$c" "$v" "$inst" "$instv"; then inst="$c" instv="$v"; fi
-            elif [ -z "$best" ] || copy_newer "$c" "$v" "$best" "$bestv"; then best="$c" bestv="$v"; fi
+        case "$seen" in *$'\n'"$c"$'\n'*) ;; *) seen="$seen$c"$'\n' owner+=(-1) all+=("$c") ;; esac
+        # the place of this copy in the list: a copy beside it counts only with the same plugin name
+        k=0
+        while [ "${all[$k]}" != "$c" ]; do k=$((k + 1)); done
+        copies_beside "$c"
+        for s in ${COPIES_BESIDE[@]+"${COPIES_BESIDE[@]}"}; do
+            case "$seen" in *$'\n'"$s"$'\n'*) ;; *) seen="$seen$s"$'\n' owner+=("$k") all+=("$s") ;; esac
         done
     done < <(printf '%s\n' "$@" "$HERE"; cat "$LOOP_STATE_DIR/copies" 2>/dev/null)
+    k=0
+    while IFS=$'\037' read -r s n v; do
+        # the lines come in the order of the list; a copy that cannot be read has none
+        while [ "$k" -lt "${#all[@]}" ] && [ "${all[$k]}" != "$s" ]; do copy_names[k]="" k=$((k + 1)); done
+        [ "$k" -lt "${#all[@]}" ] || break
+        copy_names[k]="$n"
+        [ "${owner[$k]}" -lt 0 ] || { [ -n "$n" ] && [ "$n" = "${copy_names[${owner[$k]}]}" ]; } || v=""
+        k=$((k + 1))
+        [ -n "$v" ] || continue
+        # copy_linked only for a copy that would be chosen: it looks at each folder above
+        if copy_installed "$s"; then
+            if { [ -z "$inst" ] || copy_newer "$s" "$v" "$inst" "$instv"; } && ! copy_linked "$s"; then inst="$s" instv="$v"; fi
+        elif [ -z "$inst" ] && { [ -z "$best" ] || copy_newer "$s" "$v" "$best" "$bestv"; } && ! copy_linked "$s"; then best="$s" bestv="$v"; fi
+    done < <([ ${#all[@]} -eq 0 ] || copies_read ${all[@]+"${all[@]}"})
     if [ "$gone" -eq 1 ] && [ -f "$LOOP_STATE_DIR/copies" ]; then
         while IFS= read -r c; do [ ! -f "$c/engine.sh" ] || printf '%s\n' "$c"; done <"$LOOP_STATE_DIR/copies" >"$LOOP_STATE_DIR/copies.$$" 2>/dev/null &&
             mv "$LOOP_STATE_DIR/copies.$$" "$LOOP_STATE_DIR/copies" 2>/dev/null
@@ -82,12 +94,35 @@ loop_newest() {
     [ -z "$best" ] || printf '\n'
 }
 
+# copy_recorded: 0 when the running loop recorded the copy that runs, and COPY_REC is then its scripts
+# folder. Builtins and a fixed number of small files, so a hook costs the same with 1 and with 50 copies.
+# The copy is the one a loop.restart names (an update: the loop hands over to it within seconds), else
+# loop.code. 1 (the caller searches, loop_newest) when that says nothing sure: no live loop, so a
+# later update has no one to record it; no copy recorded, or it is gone; or a copy Herdr did not install
+# while an installed one is known (the installed one wins).
+copy_recorded() {
+    local c="" w="" l=""
+    COPY_REC=""
+    loop_pid_live || return 1
+    { read -r c <"$LOOP_STATE_DIR/loop.code"; } 2>/dev/null
+    { read -r w <"$LOOP_STATE_DIR/loop.restart"; } 2>/dev/null
+    if [ -n "$w" ] && [ -f "$w/engine.sh" ] && { copy_installed "$w" || ! copy_installed "$c"; }; then c="$w"; fi
+    [ -n "$c" ] && [ -f "$c/engine.sh" ] || return 1
+    if ! copy_installed "$c"; then
+        ! copy_linked "$c" || return 1
+        while IFS= read -r l; do
+            if copy_installed "$l" && [ -f "$l/engine.sh" ]; then return 1; fi
+        done <"$LOOP_STATE_DIR/copies"
+    fi
+    COPY_REC="$c"
+}
 
 # copy_handover SCRIPT ARGS...: a hook or feeder entry script (hook.sh, await.sh, resume.sh,
 # data-rules.sh, signal.sh, notify.sh, drift.sh, feeder.sh) runs the copy the loop runs, so one
-# plugin version runs at a time. Claude Code's marketplace may point at a repository checkout while
-# Herdr runs its installed copy: such a script, started from another copy, execs SCRIPT of the copy
-# loop_newest chooses, with the same arguments, when that copy is an installed Herdr copy
+# plugin version runs at a time: the copy the loop recorded (copy_recorded), and a search through the
+# copies (loop_newest) only when there is no such record. Claude Code's marketplace may point at a
+# repository checkout while Herdr runs its installed copy: such a script, started from another copy,
+# execs SCRIPT of the copy chosen so, with the same arguments, when that copy is an installed Herdr copy
 # (copy_installed), or when this copy sits in a linked worktree (a lane's checkout, as engine.sh does).
 # An installed copy runs as it is (no fork: the hot path). With no other copy known (a development
 # machine, a test) the copy runs as it is. HERDR_GRAPH_USE_LOCAL=1 keeps this copy (development).
@@ -103,7 +138,7 @@ copy_handover() {
         fi
         if [ "$other" -eq 1 ]; then
             # shellcheck disable=SC2119  # no copy to add: the known copies decide
-            t="$(loop_newest)"
+            if copy_recorded; then t="$COPY_REC"; else t="$(loop_newest)"; fi
             if [ -n "$t" ] && [ "$t" != "$HERE" ] && [ -f "$t/$s" ] && { copy_installed "$t" || copy_linked "$HERE"; }; then
                 exec bash "$t/$s" ${1+"$@"}
             fi

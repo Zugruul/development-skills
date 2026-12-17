@@ -12,6 +12,7 @@ import {whyLines} from '../src/model/flow-cells.js';
 import {TODAY} from '../src/model/look.js';
 import {laneLook, setDrawLook} from '../src/model/look-cells.js';
 import {panelLayout} from '../src/model/layout.js';
+import {laneKey} from '../src/model/derive.js';
 import {buildRows} from '../src/model/rows.js';
 import {targetAt} from '../src/model/targets-cells.js';
 import type {FlowPost, GraphNode, Lane} from '../src/model/types.js';
@@ -141,7 +142,7 @@ test('golden: the epics rows of paused lanes say why', () => {
 });
 
 test('the control screen says why a lane is paused, on one line', () => {
-  const rows = buildRows({...SNAP, lanes: [CASES['agent-works'] as Lane], needs: []}, {flipped: new Set(), allClosed: false, filter: '', width: 60})
+  const rows = buildRows({...SNAP, lanes: [CASES['agent-works'] as Lane], needs: []}, {flipped: new Set([laneKey(CASES['agent-works'] as Lane)]), allClosed: false, filter: '', width: 60})
     .flatMap((r) => ('text' in r ? [r.text] : []));
   assert.ok(rows.includes('paused: the gardener looks at the first sketch'), rows.join('\n'));
   assert.ok(rows.includes('now: sketch (agent works)'), rows.join('\n'));

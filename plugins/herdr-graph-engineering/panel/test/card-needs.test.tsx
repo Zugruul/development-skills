@@ -19,7 +19,9 @@ import {cardRows} from '../src/model/next-move-cells.js';
 import type {Lane, OrchestratorNeed, Question, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent, KEY_HELP} from '../src/input/keys.js';
 import {contextFor} from '../src/state/context.js';
-import {cursorIndex, INITIAL, update, type PanelState} from '../src/state/hit.js';
+import {cursorIndex, INITIAL as START, update, type PanelState} from '../src/state/hit.js';
+// the card starts folded (collapsed-default.test.tsx); these tests read it open
+const INITIAL = {...START, cardOpen: true};
 import type {Intent} from '../src/state/intent.js';
 import {readNeedsOpen, writeGraphView, writeNeedsOpen} from '../src/source/ui-state.js';
 

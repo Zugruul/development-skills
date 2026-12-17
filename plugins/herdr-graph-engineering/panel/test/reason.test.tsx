@@ -18,7 +18,9 @@ import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnaps
 import {realEffects} from '../src/source/effects.js';
 import {fileUrl, resolveReasonLinks} from '../src/source/reason-links.js';
 import {contextFor} from '../src/state/context.js';
-import {INITIAL, update} from '../src/state/hit.js';
+import {INITIAL as START, update} from '../src/state/hit.js';
+// the card starts folded (collapsed-default.test.tsx); these tests read it open
+const INITIAL = {...START, cardOpen: true};
 import {NextMove} from '../src/ui/NextMove.js';
 import {livePane} from './live-pane.js';
 

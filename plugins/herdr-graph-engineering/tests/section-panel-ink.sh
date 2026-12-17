@@ -278,7 +278,7 @@ else
     check "ink panel (real data): the panel still runs once its start is over" "runs" "$(kill -0 "$K_PID" 2>/dev/null && echo runs || echo "ended after ${k_i} s")"
     wait "$K_PID"
     K_AT_END="$(wc -l <"$K_TMP/spawns" | tr -d ' ')"
-    check "ink panel (real data): draws a lane of the discovered lane folder" "checkout-retry" "$(cat "$K_TMP/real-out")"
+    check "ink panel (real data): draws a lane of the discovered lane folder" "rate-limit" "$(cat "$K_TMP/real-out")"
     check "ink panel (real data): draws the orchestrator need of the session file" "pick-a-name-need" "$(cat "$K_TMP/real-out")"
     check "ink panel (real data): the GitHub stale line is an alert line" "GitHub facts stale since" "$(cat "$K_TMP/real-out")"
     check_absent "ink panel (real data): no crash" "Error" "$(cat "$K_TMP/real-err")"
