@@ -249,13 +249,15 @@ epics_cleared() {
 # (open and closed lanes) and the cleared lanes, only when it changes. KEY: a checksum of the view the
 # engine built (skip_key_view), "" when there is none. The same KEY, with no change of closed/cleared and
 # of the closed-lane cache, starts no process: only builtins read view-epics.key. A file of the same
-# second counts as changed (bash 3.2 compares whole seconds)
+# second counts as changed (bash 3.2 compares whole seconds). EPICS_VIEW_SAME is then 1, else 0
+EPICS_VIEW_SAME=0
 epics_view_write() {
+    EPICS_VIEW_SAME=0
     local d="$1" root="$2" key="$3" k="$1/view-epics.key" c="$1/view-epics.cleared" have="" out="" old="" tmp
     if [ -n "$key" ] && [ -f "$d/view-epics.json" ] && [ -f "$k" ]; then
         IFS= read -r have <"$k"
         if [ "$have" = "$key" ] && { [ ! -d "$d/closed/cleared" ] || [ "$k" -nt "$d/closed/cleared" ]; } &&
-            { [ ! -f "$d/view-closed.idx" ] || [ "$k" -nt "$d/view-closed.idx" ]; }; then return 0; fi
+            { [ ! -f "$d/view-closed.idx" ] || [ "$k" -nt "$d/view-closed.idx" ]; }; then EPICS_VIEW_SAME=1; return 0; fi
     fi
     if [ -d "$d/closed/cleared" ] && ! { [ -s "$c" ] && [ "$c" -nt "$d/closed/cleared" ]; }; then
         out="$(epics_cleared "$d")"

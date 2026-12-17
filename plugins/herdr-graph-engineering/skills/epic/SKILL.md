@@ -59,6 +59,7 @@ E is an id or a name.
 - `LOCKED`: another orchestrator writes. Run the command once more, but never `undo`: the last change can now be the one of that orchestrator. Show the line and ask the user.
 - `NOT PUT BACK`: an `undo` stopped halfway and the named lane is out of the named epic. Show the line. Move the lane back (the first row of the table) before any other `undo`.
 - Show the output of the script as it is.
+- "Show the epics in Herdr's list", "epics in the sidebar": run `bash "../../scripts/herdr-lists.sh" config` and show its output as it is. The user adds the text; never edit the Herdr configuration yourself.
 
 Take a change back only when the user asks. Never run `undo` on your own: the last change can be one of another orchestrator.
 
