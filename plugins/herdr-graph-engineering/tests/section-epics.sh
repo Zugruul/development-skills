@@ -160,6 +160,7 @@ lane "$EP_A" pause --lane q3 --value pause --text "wait for the shop" >/dev/null
 epic park fast-checkout >/dev/null
 check_eq "park: the state" '"parked"' "$(ejq '.epics[0].state')"
 check_eq "park: a queued lane is paused" '"epic fast-checkout is parked"' "$(ljq "$EP_A" q1 '.paused.text')"
+check_eq "park: the pause is the one of the epic" '"epic"' "$(ljq "$EP_A" q1 '.paused.by')"
 check_eq "park: also in another repository" '"epic fast-checkout is parked"' "$(ljq "$EP_B" q2 '.paused.text')"
 check_eq "park: the user's pause stays" '"wait for the shop"' "$(ljq "$EP_A" q3 '.paused.text')"
 check_eq "park: a running lane runs on" "null" "$(ljq "$EP_A" cart '.paused')"

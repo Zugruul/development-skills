@@ -10,10 +10,11 @@
 // what it omits, and an older view.json without these fields says "n/a: engine too old".
 
 import {duration, fit} from './derive.js';
+import {isPaused, shownLane, statusText} from './pause.js';
 import {hhmm} from './stats.js';
 import type {FlowCheck, FlowPost, GraphNode, Lane, Run, StateSpan} from './types.js';
 
-export type StationStatus = 'done' | 'now' | 'next' | 'ahead' | 'failed' | 'changes' | 'skipped' | 'closed' | 'unknown' | 'slot';
+export type StationStatus = 'done' | 'now' | 'paused' | 'next' | 'ahead' | 'failed' | 'changes' | 'skipped' | 'closed' | 'unknown' | 'slot';
 
 /** The lane states as the map groups its stations (the ruler, the tall map's headings). */
 export type Phase = 'PLANNING' | 'WORKING' | 'LANDABLE' | 'MERGED' | 'DONE' | 'DEPLOYED';
@@ -134,6 +135,7 @@ function depthsOf(nodes: readonly GraphNode[]): Map<string, number> {
 function nodeStatus(n: GraphNode): StationStatus {
   switch (n.status) {
     case 'starting': case 'running': case 'blocked': return 'now';
+    case 'paused': return 'paused';
     case 'done': return n.result === 'changes' ? 'changes' : 'done';
     case 'failed': return 'failed';
     case 'skipped': return 'skipped';
@@ -148,10 +150,11 @@ function nodeLabel(n: GraphNode, now: string): string {
   const parts: string[] = [];
   // a step node: its run mode first (references/steps.md)
   if (typeof n.mode === 'string' && n.mode) parts.push(n.mode);
-  if (n.status === 'running' || n.status === 'blocked') parts.push(duration(n.started_at, now) || '<1m');
+  if (n.status === 'paused') parts.push(statusText(n));
+  if (n.status === 'running' || n.status === 'blocked' || n.status === 'paused') parts.push(duration(n.started_at, now) || '<1m');
   if (n.status === 'blocked') parts.push('you');
   // an agent that is done but runs a shell of its own (view.json background): it still works
-  if (n.background === true) parts.push('background');
+  if (n.background === true && n.status !== 'paused') parts.push('background');
   if (n.retries) parts.push(`↺${n.retries}`);
   return parts.join(' ');
 }
@@ -244,8 +247,14 @@ export function waitingText(lane: Lane): string {
   return lane.waiting_merge ? `waiting: ${lane.waiting_merge}` : '';
 }
 
+/** The next step and what it waits for: on a paused lane nothing goes on before the pause ends. */
+export function nextText(lane: Lane, ns: NonNullable<Lane['next_step']>, name = nextName(ns)): string {
+  return `${name}: ${isPaused(lane) ? 'after the pause' : ns.waits_for}`;
+}
+
 /** The lane flow of one view.json entry. */
-export function flowOf(lane: Lane, now: string): FlowModel {
+export function flowOf(given: Lane, now: string): FlowModel {
+  const lane = shownLane(given);
   const order = needsOrder(lane.nodes);
   const depths = depthsOf(lane.nodes);
   const old = !lane.flow;
@@ -272,7 +281,7 @@ export function flowOf(lane: Lane, now: string): FlowModel {
     // a named station that runs or failed keeps its status: it is the next step, nothing else is marked
     let at = named >= 0 && ['ahead', 'unknown'].includes(stations[named]!.status) ? named : -1;
     if (named < 0 && at < 0 && !stations.some((s) => s.status === 'next')) {
-      const last = stations.reduce((m, s, i) => (['done', 'now', 'skipped', 'changes', 'failed'].includes(s.status) ? i : m), -1);
+      const last = stations.reduce((m, s, i) => (['done', 'now', 'paused', 'skipped', 'changes', 'failed'].includes(s.status) ? i : m), -1);
       at = stations.findIndex((s, i) => i > last && s.status === 'ahead');
       if (lane.section === 'queued') at = stations.findIndex((s) => s.status === 'ahead');
     }
@@ -300,6 +309,7 @@ export function flowOf(lane: Lane, now: string): FlowModel {
   const postNow = stations.filter((s) => s.kind === 'post' && s.status === 'now');
   const nowText = lane.section === 'closed' ? 'closed'
     : lane.section === 'done' ? 'done'
+    : isPaused(lane) ? order.filter((n) => n.status === 'paused').map((n) => `${n.node} ${statusText(n)}${n.progress ? ` · ${n.progress}` : ''}`).join('; ') || 'paused'
     : running.length ? running.map((n) => `${n.node}${n.agent ? ` (${n.agent}, ${n.background ? 'running (background)' : n.live || 'gone'})` : ''} ${duration(n.started_at, now) || '<1m'}${n.progress ? ` · ${n.progress}` : ''}`).join('; ')
     : postNow.length ? postNow.map((s) => `${s.name} ${s.label}`).join('; ')
     : lane.section === 'queued' ? 'queued' : lane.section === 'merged' ? 'merged: the engine releases its agents' : `nothing runs · ${lane.section}`;
@@ -307,7 +317,7 @@ export function flowOf(lane: Lane, now: string): FlowModel {
   const next = lane.section === 'queued' && lane.start ? `waits for: ${lane.start.text || lane.start.after}`
     : lane.section === 'closed' ? 'nothing: the lane is closed'
     : lane.section === 'done' ? (lane.flow ? 'deployed: no source yet (a later step)' : 'nothing')
-    : lane.next_step ? `${nextSt?.name ?? nextName(lane.next_step)}: ${lane.next_step.waits_for}`
+    : lane.next_step ? nextText(lane, lane.next_step, nextSt?.name)
     : lane.section === 'merged' ? 'done: the engine releases its agents'
     : nextSt ? `${nextSt.name}${nextSt.label ? ` (${nextSt.label})` : ''}` : old ? OLD_ENGINE : 'nothing left';
   const gh = lane.gh;
@@ -364,7 +374,7 @@ export type GraphView = 'map' | 'time';
 export function selectedNode(lane: Lane, chosen: string | null): GraphNode | null {
   const picked = chosen ? lane.nodes.find((n) => n.node === chosen) : undefined;
   if (picked) return picked;
-  const running = lane.nodes.findLast((n) => n.status === 'running');
+  const running = lane.nodes.findLast((n) => n.status === 'running' || n.status === 'paused');
   if (running) return running;
   const started = lane.nodes.filter((n) => n.started_at).sort((a, b) => (a.started_at ?? '').localeCompare(b.started_at ?? ''));
   return started[started.length - 1] ?? lane.nodes.find((n) => n.status !== 'waiting') ?? lane.nodes[0] ?? null;

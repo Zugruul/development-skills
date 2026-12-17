@@ -28,7 +28,7 @@
  PARKED
   ▾ Hedge maze                           parked
     ░░░░░░░░ 0/1
-     ○ draw-maze                  paused 1h 30m
+     ○ draw-maze  paused: reason… paused 1h 30m
 
   ▾ No epic  1 open
      ● sweep-yard  impl          working 1h 30m

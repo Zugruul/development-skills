@@ -36,7 +36,13 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - The orchestrator's own entry shows at the top of NEEDS YOU. It holds what only you can do for the orchestrator: a slash command such as `/reload-plugins` or `/compact`, a restart, or a decision about the session. The orchestrator records it with `session.sh add --list needs --title ... --text ... [--prompt ...]`.
 - Each NEEDS YOU entry has a title line of a few words. An entry written without `--title` shows the first 5 words of its text.
 - The details of a lane open on the screen where you are. On the epics and the standup screen, Enter or a second click opens them beside the list, or below it in a narrow pane. Esc closes them.
+- The details of a paused lane start, on each tab, with `‖ PAUSED <how long>` and who paused it, when that is known: the orchestrator, you, or the parked epic. Below it are the whole reason (`Reason: not given` when none is stored) and what ends the pause (`Goes on:`).
+- While a lane is paused, no view says that it runs. A node that ran shows `paused (was running)`, and `agent works` when its agent still works. NEXT STEP on the epics screen and a line on the control screen show `paused: <reason>`, cut to the width.
+- A result beside a node that has not ended is the result of an earlier run. It shows as `last run: fail`.
 - On the epics screen, a task with pull requests has `▸`. A click on it, Space or `→` shows them, one a line, with their state. A click on a number opens the pull request in the browser.
+- The panel opens a link or a file only when `panel-ink.sh` started it in a live pane (or popup) of a running Herdr server. Else nothing opens, and the footer says `not opened: this panel does not run in Herdr`.
+- One click or key press opens one link, or the files of one `[open]` button. The same one does not open twice in 2 s, and at most 3 open in 10 s. Above that nothing opens, and the footer says so. The scripts (`open-files.sh`, `plan-view.sh open`, `lane.sh plan`, `step.sh open`, the viewer popup) have the same limit and open only with a running Herdr server.
+- To try a panel outside Herdr, use `bash scripts/trial.sh DIR node panel/dist/panel.mjs ...`. Stub openers record each call in `DIR/opened`, and nothing opens on your screen.
 - Dismissing an entry removes an orchestrator entry (`session.sh del`) or withdraws a lane question (`lane.sh withdraw --id N --reason`). A dismissed entry never counts as a yes.
 - A prompt line types its prompt into the orchestrator's input box through `notify.sh prompt`, **without Enter**. You press Enter.
 - `/herdr-graph-engineering:display` opens or closes the panel. Without the Herdr plugin, `display` prints the same picture as text.

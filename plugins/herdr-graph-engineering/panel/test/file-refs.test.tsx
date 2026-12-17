@@ -24,6 +24,7 @@ import {parseView} from '../src/source/parse-view.js';
 import {MockSource} from '../src/source/view-source.js';
 import {INITIAL as FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {App} from '../src/ui/App.js';
+import {livePane} from './live-pane.js';
 
 const INITIAL: PanelState = {...FOLDED, needsOpen: true};
 const file = (name: string, label?: string, dir = '/art'): FileRef => ({path: `${dir}/${name}`, kind: 'file', ...(label ? {label} : {})});
@@ -248,7 +249,7 @@ test('effects: open-files.sh gets each path as one argument; its refusal is the 
   try {
     const log = join(dir, 'args.txt');
     const stub = (body: string): void => writeFileSync(join(dir, 'open-files.sh'), `printf '[%s]\\n' "$@" > '${log}'\n${body}\n`);
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: process.env});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir)}});
     stub("echo 'OPENED /art/a b;$(x).png'");
     const good = await fx.run({type: 'openFiles', paths: ['/art/a b;$(x).png']});
     assert.equal(good.ok, true, good.message);

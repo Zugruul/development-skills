@@ -16,6 +16,7 @@ import {ReportReader} from '../source/report-reader.js';
 import {EVENTS_MAX, readTail} from '../source/bounded-read.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
+import {isPaused} from '../model/pause.js';
 import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
@@ -69,7 +70,7 @@ function sameMap<V>(prev: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>):
   return prev.size === next.size && [...next].every(([k, v]) => JSON.stringify(prev.get(k)) === JSON.stringify(v)) ? prev : next;
 }
 
-const running = (l: Lane): boolean => l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
+const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
 export interface AppProps {
   readonly source: ViewSource;
