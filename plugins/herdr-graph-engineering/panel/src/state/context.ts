@@ -196,9 +196,10 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
+      // counted when something reads it: a click on the list never pays for the details it leaves
+      detail = lazyTotal(() => detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
         real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
-        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles}).length, rows: detailBodyRows(d.height)};
+        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles}).length, detailBodyRows(d.height));
     }
   }
   let popup: LinesExtent = NO_EXTENT;
@@ -240,6 +241,12 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   const statusLine = inp.paneRows - 1;
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
   return withStandup({...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
+}
+
+/** An extent whose total is counted on the first read, and kept. */
+function lazyTotal(count: () => number, rows: number): Extent {
+  let total: number | null = null;
+  return {get total() { return (total ??= count()); }, rows};
 }
 
 /** The context with its standup part made on the first read, and kept. */

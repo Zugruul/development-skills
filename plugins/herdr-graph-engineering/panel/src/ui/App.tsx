@@ -49,6 +49,7 @@ import {StandupView, TopTabs} from './StandupView.js';
 import {openFirst} from '../model/epics.js';
 import {shownState} from '../state/in-place.js';
 import {gateFrames} from './frame-gate.js';
+import {useLateDetails} from './late-details.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
 import {lookKey, setDrawLook, SPIN_MS} from '../model/look-cells.js';
@@ -158,7 +159,9 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const stored = useSyncExternalStore(store.subscribe, store.getState);
   // with no epics, the control screen in place of the epics screen
-  const state = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
+  const now = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
+  // a click on another task draws its selection first, its details in the next frame
+  const state = useLateDetails(now, lanes);
   useEffect(() => store.reconcile(snap), [snap, store]);
   // the Look the renderers draw with (model/look-cells.ts), before any line of this render is drawn
   const [frame, setFrame] = useState(0);
