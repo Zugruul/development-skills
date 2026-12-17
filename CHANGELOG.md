@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.7 — 2026-12-17
+
+- fix(herdr-graph-engineering): an agent that the plugin did not start shows the label of its tab in Herdr's agents list (#986) (`4bd25c82`)
+
 ### v0.136.6 — 2026-12-17
 
 - fix(herdr-graph-engineering): key letters that do nothing, an old CI state with a fresh age, and a test runner that missed syntax errors (#979) (`e82c7585`)
