@@ -217,6 +217,32 @@ test('the cursor: its item, else the epic of its task, else the nearest row; the
   assert.equal(epicCursorIndex([], c), -1);
 });
 
+test('one empty line between two epics, open or folded; none after a heading, none at the end, never two', () => {
+  const s: Show = {
+    initiatives: [initiative('green', 'A green garden')],
+    epics: [epic('a', 'Apples', [ref('pick', 'working')], {initiative: 'green'}), epic('b', 'Berries', closedRefs(1, 'wash'), {initiative: 'green'}), epic('c', 'Cherries', closedRefs(1, 'dry'), {initiative: 'green'}), epic('d', 'Dates', [ref('sort', 'queued')])],
+  };
+  for (const [what, show] of [['epics', s], ['garden', GARDEN]] as const) {
+    for (const folds of [NONE, setFold(setFold(NONE, 'e:a', true, false), 'e:b', false, true)]) {
+      for (const width of [46, 108]) {
+        const v = view(show, {folds});
+        const out = epicsLines(v, width, -1, NOW);
+        const lines = out.lines.map((l) => lineText(l).trim());
+        const note = `${what} at ${width}:\n${lines.join('\n')}`;
+        assert.notEqual(lines.at(-1), '', note);
+        lines.forEach((l, i) => { if (l === '') { assert.notEqual(lines[i - 1], '', note); assert.deepEqual(out.lines[i], [], 'an empty line has no row'); } });
+        v.items.forEach((item, i) => {
+          if (item.kind !== 'epic') return;
+          const above = lines[(out.itemLines[i] ?? 0) - 1] ?? '';
+          const first = v.groups.some((g) => g[0]?.kind === 'head' && g[1] === item);
+          if (first) assert.notEqual(above, '', note);
+          else assert.equal(above, '', note);
+        });
+      }
+    }
+  }
+});
+
 // ---- the golden files: what the screen draws at 48 and 110 columns (the pane has 2 columns of padding) ----
 const GOLDEN_DIR = fileURLToPath(new URL('../test/goldens/epics/', import.meta.url));
 const QUIET: Show = {...GARDEN, epics: (GARDEN.epics ?? []).map((e) => (e['id'] === 'fence' ? epic('fence', 'New fence', [ref('paint-fence', 'landable'), ...closedRefs(2, 'fence')], {initiative: 'green'}) : e))};
