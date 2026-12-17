@@ -69,7 +69,7 @@ Take a change back only when the user asks. Never run `undo` on your own: the la
 
 ## Close with proof
 
-When no lane of an epic is open or queued, look for the proof of its "done when" sentence (`router.md`, "The end of an epic"). With proof: `bash "../../scripts/epic.sh" close E --proof "<what shows it>"`. Without proof it stays open, and the user gets no message.
+When no lane of an epic is open or queued, its state is `closeable`: look for the proof of its "done when" sentence (`router.md`, "The end of an epic"). With proof: `bash "../../scripts/epic.sh" close E --proof "<what shows it>"`. Without proof it stays open, and the user gets no message.
 
 ## The week of use
 

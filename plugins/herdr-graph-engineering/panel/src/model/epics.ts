@@ -25,7 +25,7 @@ const line = (v: unknown): string => cleanText(str(v)).replace(/\s+/g, ' ').trim
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
 const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObject) : []);
 
-const WORK_TEXT: Readonly<Record<EpicWork, string>> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'ready to close?'};
+const WORK_TEXT: Readonly<Record<EpicWork, string>> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'closeable'};
 
 function toGroup(v: Raw): EpicGroup {
   const work = (str(v['work']) in WORK_TEXT ? str(v['work']) : 'quiet') as EpicWork;
@@ -151,7 +151,7 @@ export function openFirst(lanes: readonly Lane[]): ReadonlyMap<string, Lane> {
   return out;
 }
 
-/** "ready to close?": every task is closed, and the user did not close or park the epic. */
+/** "closeable": every task is closed, and the user did not close or park the epic. */
 const isReady = (e: Epic): boolean => e.work === 'close' && e.state === 'open';
 
 /** The sentence that says when the epic is finished. */

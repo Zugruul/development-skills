@@ -185,11 +185,11 @@ Every new lane gets its epic without a question, a `hotfix` and a `fast` lane to
 2. The first lane that is ready to land.
 3. The next queued lane of the first epic.
 
-Then one line names the epics that are "ready to close?", if there are any: `Ready to close? Faster checkout, Dark theme`.
+Then one line names the epics that are `closeable`, if there are any: `Closeable: Faster checkout, Dark theme`.
 
 ### The end of an epic
 
-An epic has no open and no queued lane: `epic.sh show` says `ready to close?`. Compare its "done when" sentence with the reports and the merges of its lanes.
+An epic has no open and no queued lane: `epic.sh show` says `closeable`. Compare its "done when" sentence with the reports and the merges of its lanes.
 
 - **With proof**: `epic.sh close <id> --proof "<what shows it>"`. Tell the user one line: `EPIC DONE Faster checkout · 15 tasks · say "resume epic" to open it again`.
 - **Without proof**: it stays open. Send no message and ask nothing. Keep the look: `session.sh add --list notes --text "looked at epic <id> at <closed>/<total>: <what is missing>"`. Look again only when one more lane of it has closed.

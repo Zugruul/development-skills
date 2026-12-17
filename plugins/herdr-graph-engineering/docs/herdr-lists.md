@@ -25,10 +25,12 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
         ●! banner-models-3d
  · notes
 ───────────────────────────────────
- agents             needs you first
+ agents                 by priority
+ ○ shop · orchestrator
  ● pay-button · impl
  ● banner-models-3d · impl
  ● cart-total · review
+ ○ search-index-impl · impl
 ```
 
 | Sign | Meaning |
@@ -42,7 +44,14 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
 
 - The epics are in your order (`epic E first`). Parked epics come after the open ones. "No epic" is last.
 - The order of the tasks in an epic is the order of the spaces. You can drag them.
-- The agents list shows only agents that wait or work. The waiting ones are first. Quiet agents are not in it.
+- Each row of the agents list is the space and the step of the agent, for example `impl`. The row of an orchestrator says `orchestrator`. An agent that is neither shows only its space.
+- The agents list shows every agent, also a quiet one and one that you closed and resumed. A pane with no agent is not in it. The order:
+  1. The orchestrator, whatever it does. Several orchestrators are in the order of their session names.
+  2. The agents that need you: those of a task with `!` in the spaces list (only when you use that list too), then those that wait for an answer.
+  3. The agents that are done and that you did not look at yet.
+  4. The agents that work.
+  5. The quiet agents, then those whose status Herdr does not know.
+- Agents with the same status are in the order of their spaces, so a new event does not move them.
 - A repository with no epics shows its tasks without headings. A space that is not a task shows its own name.
 
 ## Turn it on
