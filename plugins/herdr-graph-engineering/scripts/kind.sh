@@ -196,6 +196,24 @@ standing() { # -> the session's standing kind for the role, or nothing
 }
 
 list="$(candidates)"
+lj='{}' held=0
+[ -z "$lfile" ] || lj="$(read_json "$lfile")" || lj='{}'
+extra_dirs "$lj"
+agy_for_role() { # the arguments of agy for this role and lane (AGY_ARGS, AGY_HELD, AGY_GIT)
+    local ld=""
+    [ -z "$root" ] || ld="$(lane_dir "$root" 2>/dev/null)"
+    agy_args "$access" "$(lane_checkout "$lj")" "$ld" "$model" "$effort" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
+}
+# a read role where git does not work for agy would stop on a question: another allowed kind goes
+# first (never the implementer's); agy stays in the list, for the user's own choice
+if [ "$access" = read ] && [ "$(head -1 <<<"$list" | cut -f1)" = agy ] &&
+    [ -n "$(awk -F '\t' 'NR > 1 && $2 != "same-kind"' <<<"$list")" ]; then
+    agy_for_role
+    if [ -n "$AGY_GIT" ]; then
+        list="$(awk -F '\t' -v OFS='\t' 'NR == 1 {$2 = ""; last = $0; next} NR == 2 {$2 = "recommended"} $2 == "same-kind" && last != "" {print last; last = ""} {print} END {if (last != "") print last}' <<<"$list")"
+        pnotes="$pnotes${pnotes:+$'\n'}WARNING agy is not picked by itself for this read role: $AGY_GIT, so its sandbox cannot read the Git folder of the lane, and it would stop on a question at the first git command"
+    fi
+fi
 diversity="" ddiv=""
 # the data rules: the lane's mark and --data; with a mark, only kinds with an allowed profile
 [ -z "$lfile" ] || data="$data,$(yq -r '(.data.tags // []) | join(",")' "$lfile" 2>/dev/null)"
@@ -289,9 +307,6 @@ prefs_lines
 args=""
 # claude: the lane settings (no idle compaction, no autocompact override; see src/common.sh).
 # Codex and OpenCode have no idle compaction and get no override from here: their arguments stay.
-lj='{}' held=0
-[ -z "$lfile" ] || lj="$(read_json "$lfile")" || lj='{}'
-extra_dirs "$lj"
 [ "$pick" != claude ] || args="--settings $LANE_CLAUDE_SETTINGS"
 if [ -n "$model" ]; then
     case "$pick" in
@@ -301,9 +316,10 @@ if [ -n "$model" ]; then
 fi
 case "$pick" in
     agy)
-        ld=""; [ -z "$root" ] || ld="$(lane_dir "$root" 2>/dev/null)"
-        agy_args "$access" "$(lane_checkout "$lj")" "$ld" "$model" "$effort" ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}
-        args="$AGY_ARGS" held="$AGY_HELD" ;;
+        agy_for_role
+        args="$AGY_ARGS" held="$AGY_HELD"
+        [ "$access" != read ] || [ -z "$AGY_GIT" ] ||
+            echo "WARNING agy cannot read the Git folder of the lane in its sandbox ($AGY_GIT): git asks the user there" ;;
     claude | codex) for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do args="${args:+$args }--add-dir $d"; done ;;
     *) [ "${#EXTRA_DIRS[@]}" -eq 0 ] || EXTRA_WARN="$EXTRA_WARN${EXTRA_WARN:+$'\n'}WARNING add_dirs: $pick has no option for more folders; left out" ;;
 esac

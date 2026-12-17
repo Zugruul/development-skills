@@ -58,20 +58,25 @@ agy_rule_path() { # PATH -> 0 when it can stand in a rule: absolute, no space, n
 }
 
 # agy_args ACCESS CHECKOUT LANE-FOLDER MODEL EFFORT [EXTRA-FOLDER]...: sets AGY_ARGS (one line, words
-# split on spaces) and AGY_HELD (1: agy itself refuses a write in the checkout).
+# split on spaces), AGY_HELD (1: agy itself refuses a write in the checkout) and AGY_GIT (why git does
+# not work in its sandbox for read access, empty: it works).
 #   model, effort   of the role; options behind the model are kept, and a --mode there wins
 #   --mode          the user's saved agentMode when it edits without a question (auto, accept-edits);
 #                   none saved: auto, agy's own default; another one: accept-edits
 #   --settings      rules of this session only, in a file of the state folder: the report folder may
 #                   be written; for read access a deny rule on the checkout and on each extra folder.
+#                   The sandbox shows a command only what is allowed, and the Git folder of a worktree
+#                   is outside it, so git would fail and agy would stop on a question: read access
+#                   allows reading (mounted read-only) the Git folder and the repository, but never
+#                   the protected data of the lanes (<lane folder>/protected).
 #                   A deny rule beats every other rule and mode. The user's own rules are copied in:
 #                   it is not documented whether the rules of --settings replace them. Settings that
 #                   do not parse: no file, the brief guards
 agy_args() {
-    local access="$1" co="$2" ld="$3" model="$4" effort="$5" app mode own='{}' allow="" d f json dir
-    local deny=()
+    local access="$1" co="$2" ld="$3" model="$4" effort="$5" app mode own='{}' d f json dir common=""
+    local deny=() allow=()
     shift 5
-    AGY_ARGS="" AGY_HELD=0
+    AGY_ARGS="" AGY_HELD=0 AGY_GIT=""
     app="$(agy_app)"
     [ -z "$model" ] || AGY_ARGS="--model $model"
     [ -z "$effort" ] || AGY_ARGS="${AGY_ARGS:+$AGY_ARGS }--effort $effort"
@@ -87,8 +92,8 @@ agy_args() {
             AGY_ARGS="${AGY_ARGS:+$AGY_ARGS }--mode $mode" ;;
     esac
     for d in "$@"; do AGY_ARGS="$AGY_ARGS --add-dir $d"; done
-    [ -n "$own" ] || return 0
-    agy_rule_path "$ld" && allow="write_file($ld/reports)"
+    if [ -z "$own" ]; then AGY_GIT="the settings of agy do not parse"; return 0; fi
+    if agy_rule_path "$ld"; then allow=("write_file($ld/reports)"); fi
     # a checkout that holds the lane folder (the main checkout) is not denied: the report goes there
     if [ "$access" = read ] && agy_rule_path "$co"; then
         case "$ld/" in
@@ -98,18 +103,33 @@ agy_args() {
                 for d in "$@"; do if agy_rule_path "$d"; then deny+=("write_file($d)"); fi; done ;;
         esac
     fi
-    [ -n "$allow" ] || [ "$AGY_HELD" = 1 ] || return 0
-    json="$(jq -c --arg a "$allow" '(.permissions // {}) as $p
-        | {permissions: ($p + (if $a != "" then {allow: (($p.allow // []) + [$a])} else {} end)
-            + (if ($ARGS.positional | length) > 0 then {deny: (($p.deny // []) + $ARGS.positional)} else {} end))}' \
-        --args ${deny[@]+"${deny[@]}"} <<<"$own" 2>/dev/null)"
+    if [ "$access" = read ]; then
+        if [ -z "$co" ]; then AGY_GIT="no checkout of the lane is known"
+        elif common="$(git_common_dir "$co" 2>/dev/null)" && [ -n "$common" ]; then
+            case "$common/" in
+                "$co"/*) ;; # the main checkout: its Git folder is inside the work folder
+                *)
+                    if agy_rule_path "$common" && agy_rule_path "$ld"; then
+                        allow+=("read_file($common)")
+                        [ "${common##*/}" != .git ] || allow+=("read_file(${common%/.git})")
+                        deny+=("read_file($ld/protected)")
+                    else AGY_GIT="the path of the Git folder holds a space or a pattern sign"; fi ;;
+            esac
+        fi
+    fi
+    [ "${#allow[@]}" -gt 0 ] || [ "$AGY_HELD" = 1 ] || return 0
+    json="$(jq -c --argjson n "${#allow[@]}" '(.permissions // {}) as $p | $ARGS.positional[:$n] as $a | $ARGS.positional[$n:] as $d
+        | {permissions: ($p + (if ($a | length) > 0 then {allow: (($p.allow // []) + $a)} else {} end)
+            + (if ($d | length) > 0 then {deny: (($p.deny // []) + $d)} else {} end))}' \
+        --args ${allow[@]+"${allow[@]}"} ${deny[@]+"${deny[@]}"} <<<"$own" 2>/dev/null)"
     dir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/agy"
     f="$dir/$access-$(printf '%s' "$json" | cksum | awk '{print $1 "-" $2}').json"
-    case "$f" in *[[:space:]]*) AGY_HELD=0; return 0 ;; esac
+    case "$f" in *[[:space:]]*) AGY_HELD=0 AGY_GIT="the path of the state folder holds a space"; return 0 ;; esac
     if [ -n "$json" ] && mkdir -p "$dir" 2>/dev/null && (umask 077; printf '%s\n' "$json" >"$f.$$") 2>/dev/null && mv "$f.$$" "$f"; then
         AGY_ARGS="$AGY_ARGS --settings $f"
     else
-        AGY_HELD=0
+        # shellcheck disable=SC2034  # AGY_GIT: for kind.sh
+        AGY_HELD=0 AGY_GIT="the session settings could not be written"
     fi
 }
 
