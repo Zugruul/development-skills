@@ -580,7 +580,9 @@ pg lane new --repo "$VC_REPO" --lane vc-task --pattern solo --idea "contract" --
 pg lane ask --repo "$VC_REPO" --lane vc-task --node impl --text "Which one?" --option yes --option no >/dev/null
 pg lane new --repo "$VC_REPO" --lane vc-held --pattern investigate --idea "held" >/dev/null
 pg lane pause --repo "$VC_REPO" --lane vc-held --value pause --text "held for the test" >/dev/null
+pg lane set --repo "$VC_REPO" --lane vc-held --key priority --value emergency >/dev/null
 pg lane new --repo "$VC_REPO" --lane vc-old --pattern investigate --idea "old" >/dev/null
+pg lane set --repo "$VC_REPO" --lane vc-old --key priority --value low >/dev/null
 lane_close_fixture pg "$VC_REPO" vc-old >/dev/null 2>&1
 pg lane new --repo "$VC_REPO" --lane vc-mon --pattern monitor --idea "watch" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null 2>&1
 while IFS= read -r line; do
@@ -592,6 +594,9 @@ check_eq "view contract: view-panel.json matches the schema" "" "$(vcs viewPanel
 check_eq "view contract: view-repos.json matches the schema" "" "$(vcs viewRepos "$VC_D/view-repos.json")"
 check "view contract: the view has a CLOSED lane and its slim entry" "closed true" "$(jq -r '.[] | select(.lane == "vc-old") | "\(.section) \(.slim)"' "$VC_D/view-panel.json")"
 check "view contract: the view has the paused lane" "held for the test" "$(jq -r '.[] | select(.lane == "vc-held") | .paused.text' "$VC_D/view.json")"
+check_eq "view contract: the view has each lane's priority, empty when none is set" "vc-held=emergency vc-old=low vc-task= " \
+    "$(jq -r '[.[] | select(.lane != "vc-mon")] | sort_by(.lane)[] | "\(.lane)=\(.priority)"' "$VC_D/view.json" | tr '\n' ' ')"
+check_eq "view contract: a slim entry keeps the priority" "low" "$(jq -r '.[] | select(.lane == "vc-old") | .priority' "$VC_D/view-panel.json")"
 check "view contract: the view has the monitor lane's facts" "streams" "$(jq -c '.[] | select(.lane == "vc-mon") | .monitor' "$VC_D/view.json")"
 # every field the engine writes is named in the contract: a new field is added to the schema first
 vc_names() { jq -r --arg d "$1" '."$defs"[$d].properties | keys[]' "$VC_SCHEMA" 2>/dev/null | sort -u; }

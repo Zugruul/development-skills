@@ -1,0 +1,270 @@
+// The epics screen as data: the parser of `epic.sh show --json`, the groups and the items of the
+// screen, the folds, the filter, the next step and the cursor. The state, the counts and the order
+// come from the output: the panel has no rule of its own for them, and never sorts epics by state.
+// Data module (panel/module-kinds.txt): no terminal cells. model/epics-cells.ts draws it.
+
+import {laneKey} from './derive.js';
+import {cleanText} from './clean.js';
+import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, Screen} from './types.js';
+
+export type {EpicsRead} from './types.js';
+
+/** The screens in the order of the top tabs. */
+export const SCREENS: readonly Screen[] = ['control', 'epics', 'standup'];
+
+/** A closed epic with no open task shows under Done for this many days. */
+export const DONE_DAYS = 14;
+
+// ---- the parser ----
+
+type Raw = Record<string, unknown>;
+const isObject = (v: unknown): v is Raw => typeof v === 'object' && v !== null && !Array.isArray(v);
+const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+/** A text of the user on one line, safe to lay out. */
+const line = (v: unknown): string => cleanText(str(v)).replace(/\s+/g, ' ').trim();
+const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isObject) : []);
+
+const WORK_TEXT: Readonly<Record<EpicWork, string>> = {needs: 'needs you', working: 'working', landable: 'ready to land', queued: 'queued', quiet: 'quiet', close: 'ready to close?'};
+
+function toGroup(v: Raw): EpicGroup {
+  const work = (str(v['work']) in WORK_TEXT ? str(v['work']) : 'quiet') as EpicWork;
+  const o = isObject(v['open']) ? v['open'] : {};
+  const open: EpicOpen = {needs: num(o['needs']), working: num(o['working']), landable: num(o['landable']), queued: num(o['queued']), quiet: num(o['quiet'])};
+  return {
+    id: str(v['id']), name: line(v['name']) || str(v['id']), work, work_text: line(v['work_text']) || WORK_TEXT[work], total: num(v['total']), closed: num(v['closed']), open,
+    repos: list(v['repos']).map((r) => ({root: str(r['root']), repo: str(r['repo'])})),
+    lanes: list(v['lanes']).filter((l) => str(l['lane']) !== '').map((l): EpicLane => ({lane: str(l['lane']), place: str(l['place']), work: str(l['work']), section: str(l['section']), root: str(l['root']), repo: str(l['repo'])})),
+  };
+}
+
+function toEpic(v: Raw): Epic {
+  const state = str(v['state']);
+  return {...toGroup(v), done: line(v['done']), initiative: str(v['initiative']), state: state === 'parked' || state === 'closed' ? state : 'open', closed_at: str(v['closed_at']), known: v['known'] !== false};
+}
+
+/** The output of epic.sh show --json; throws when it is not one, or is of a version that this panel does not know. */
+export function parseEpics(text: string): EpicsShow {
+  const v: unknown = JSON.parse(text);
+  if (!isObject(v)) throw new Error('not an object');
+  if (v['view_version'] !== 1) throw new Error(`version ${String(v['view_version'])} is not known to this panel: update the plugin`);
+  return {
+    warning: line(v['warning']), missing: (Array.isArray(v['missing']) ? v['missing'] : []).filter((x): x is string => typeof x === 'string'),
+    initiatives: list(v['initiatives']).map((i) => ({id: str(i['id']), name: line(i['name']) || str(i['id'])})),
+    epics: list(v['epics']).filter((e) => str(e['id']) !== '').map(toEpic),
+    none: toGroup(isObject(v['none']) ? v['none'] : {}),
+  };
+}
+
+// ---- when the tab shows ----
+
+/** Whether the panel has an epics tab: an epic, an initiative, a warning or a read error; before the first read only when epics is the open screen. */
+export function epicsTab(read: EpicsRead | undefined, open = false): boolean {
+  if (!read) return false;
+  if (read.error) return true;
+  if (!read.data) return open;
+  return read.data.epics.length > 0 || read.data.initiatives.length > 0 || read.data.warning !== '';
+}
+
+/** The state as it is drawn: with no epics tab, the control screen in place of the epics screen (the saved screen stays). */
+export function drawnState<S extends {readonly screen: Screen}>(state: S, read: EpicsRead | undefined): S {
+  return state.screen === 'epics' && !epicsTab(read, true) ? {...state, screen: 'control'} : state;
+}
+
+/** The screen after this one, as the ` key goes; with no epics tab, control and standup. */
+export function nextScreen(screen: Screen, epics: boolean): Screen {
+  const all = SCREENS.filter((s) => epics || s !== 'epics');
+  return all[(all.indexOf(screen) + 1) % all.length] ?? 'control';
+}
+
+// ---- the folds ----
+
+/** The folds the user made: "-<group>" folded, "+<group>" open. A group without one has its default, so a fold holds when the default changes. */
+export type EpicFolds = ReadonlySet<string>;
+
+export function isFolded(folds: EpicFolds, id: string, byDefault: boolean): boolean {
+  return folds.has(`-${id}`) || (byDefault && !folds.has(`+${id}`));
+}
+
+/** The folds with the group folded or open; a group at its default has no entry. */
+export function setFold(folds: EpicFolds, id: string, folded: boolean, byDefault: boolean): EpicFolds {
+  const next = new Set(folds);
+  next.delete(`-${id}`);
+  next.delete(`+${id}`);
+  if (folded !== byDefault) next.add(`${folded ? '-' : '+'}${id}`);
+  return next;
+}
+
+// ---- the groups of the screen ----
+
+/** The fold of a group: folded as drawn, its default, and forced when the filter holds it open. */
+interface Fold {
+  readonly folded: boolean;
+  readonly byDefault: boolean;
+  readonly forced: boolean;
+}
+
+export type EpicItem =
+  | ({readonly kind: 'epic'; readonly id: string; readonly epic: Epic; readonly ready: boolean} & Fold)
+  /** An open task: key is its lane key, group the id of the epic item (or "none") that holds it; lane: from the snapshot, null when it has none. */
+  | {readonly kind: 'task'; readonly id: string; readonly key: string; readonly group: string; readonly name: string; readonly ref: EpicLane; readonly lane: Lane | null}
+  | ({readonly kind: 'none'; readonly id: string; readonly open: number} & Fold)
+  | ({readonly kind: 'done'; readonly id: string; readonly count: number} & Fold)
+  | {readonly kind: 'closed'; readonly id: string; readonly epic: Epic};
+
+/** A line of the screen: an item, or a text between the items (a heading, the "done when" sentence of the epic above it). */
+export type EpicEntry = EpicItem
+  | {readonly kind: 'head'; readonly text: string; readonly initiative: boolean}
+  | {readonly kind: 'note'; readonly text: string};
+
+/** A task of the screen, also in a folded group. */
+export interface EpicTask {
+  readonly key: string;
+  readonly group: string;
+  readonly lane: Lane | null;
+}
+
+export interface EpicsView {
+  /** The lines above the list: the warning, the repositories not counted yet, why the last read failed. */
+  readonly notes: readonly string[];
+  readonly groups: readonly (readonly EpicEntry[])[];
+  /** The rows that the cursor stops on, in order. */
+  readonly items: readonly EpicItem[];
+  readonly tasks: readonly EpicTask[];
+  /** What shows in place of the list while no group shows. */
+  readonly empty: readonly string[];
+}
+
+const isItem = (e: EpicEntry): e is EpicItem => e.kind !== 'head' && e.kind !== 'note';
+/** The open and queued tasks of a group: the sum of its open counts. */
+export const openCount = (g: EpicGroup): number => g.open.needs + g.open.working + g.open.landable + g.open.queued + g.open.quiet;
+export const epicItemId = (epicId: string): string => `e:${epicId}`;
+export const NONE_ID = 'none';
+export const DONE_ID = 'done';
+export const READING = 'reading the epics …';
+const refKey = (l: EpicLane): string => `${l.root}#${l.lane}`;
+
+/** The lanes by key, for the epics screen and for the App: an open lane wins over a closed one with the same name. */
+export function openFirst(lanes: readonly Lane[]): ReadonlyMap<string, Lane> {
+  const out = new Map<string, Lane>();
+  for (const l of lanes) if (l.section !== 'closed' || !out.has(laneKey(l))) out.set(laneKey(l), l);
+  return out;
+}
+
+/** "ready to close?": every task is closed, and the user did not close or park the epic. */
+const isReady = (e: Epic): boolean => e.work === 'close' && e.state === 'open';
+
+/** The sentence that says when the epic is finished. */
+export const doneWhen = (e: Epic): string => `done when: ${e.done || 'not set'}`;
+
+/** The next step of an epic, from its state: X is its first open task with that state. */
+export function nextStep(e: Epic): string {
+  if (e.state === 'parked') return '';
+  if (isReady(e)) return 'check "done when"';
+  const x = e.lanes.find((l) => l.place === 'open' && l.work === e.work)?.lane;
+  if (!x) return '';
+  switch (e.work) {
+    case 'needs': return `answer ${x}`;
+    case 'working': return `${x} runs`;
+    case 'landable': return `land ${x}`;
+    case 'queued': return `${x} is queued`;
+    default: return '';
+  }
+}
+
+/**
+ * The screen: each initiative with its epics (the closed ones that still have an open task last),
+ * NO INITIATIVE, PARKED, No epic, Done. A group with nothing in it does not show. The filter keeps
+ * the initiatives, epics and tasks whose name has it; a task that it finds opens its epic, and the
+ * folds stay as they are.
+ */
+export function epicsScreen(read: EpicsRead, lanes: ReadonlyMap<string, Lane>, folds: EpicFolds, filter: string, now: string): EpicsView {
+  const d = read.data;
+  if (!d) return {notes: [], groups: [], items: [], tasks: [], empty: read.error ? [read.error, 'r tries again'] : [READING]};
+  const f = filter.toLowerCase();
+  const hit = (name: string): boolean => f !== '' && name.toLowerCase().includes(f);
+  const groups: EpicEntry[][] = [];
+  const tasks: EpicTask[] = [];
+  const foldOf = (id: string, byDefault: boolean, forced: boolean): Fold => ({folded: !forced && isFolded(folds, id, byDefault), byDefault, forced});
+
+  const taskItems = (g: EpicGroup, group: string, all: boolean): EpicItem[] => g.lanes.filter((l) => l.place === 'open' && (all || hit(l.lane)))
+    .map((l) => ({kind: 'task', id: `t:${refKey(l)}`, key: refKey(l), group, name: l.lane, ref: l, lane: lanes.get(refKey(l)) ?? null}));
+  const keep = (items: readonly EpicItem[]): void => { for (const i of items) if (i.kind === 'task') tasks.push({key: i.key, group: i.group, lane: i.lane}); };
+
+  const epicEntries = (e: Epic, parent: boolean): EpicEntry[] => {
+    const id = epicItemId(e.id);
+    const named = !f || parent || hit(e.name);
+    const found = f !== '' && e.lanes.some((l) => l.place === 'open' && hit(l.lane));
+    if (!named && !found) return [];
+    const ready = isReady(e);
+    const item: EpicItem = {kind: 'epic', id, epic: e, ready, ...foldOf(id, ready, found)};
+    const under = taskItems(e, id, named);
+    keep(under);
+    if (item.folded) return [item];
+    return [item, ...(ready ? [{kind: 'note' as const, text: doneWhen(e)}] : []), ...under];
+  };
+  const known = new Set(d.initiatives.map((i) => i.id));
+  // the live epics of a heading: the open ones, then the closed ones that still have an open task
+  const live = (es: readonly Epic[]): Epic[] => [...es.filter((e) => e.state === 'open'), ...es.filter((e) => e.state === 'closed' && openCount(e) > 0)];
+  const headed = (text: string, es: readonly Epic[], initiative: boolean): void => {
+    const under = es.flatMap((e) => epicEntries(e, initiative && hit(text)));
+    if (under.length) groups.push([{kind: 'head', text, initiative}, ...under]);
+  };
+  for (const i of d.initiatives) headed(i.name, live(d.epics.filter((e) => e.initiative === i.id)), true);
+  headed('No initiative', live(d.epics.filter((e) => !known.has(e.initiative))), false);
+  headed('Parked', d.epics.filter((e) => e.state === 'parked'), false);
+
+  const alone = taskItems(d.none, NONE_ID, !f);
+  if (f ? alone.length : openCount(d.none)) {
+    keep(alone);
+    const item: EpicItem = {kind: 'none', id: NONE_ID, open: openCount(d.none), ...foldOf(NONE_ID, false, f !== '')};
+    groups.push(item.folded ? [item] : [item, ...alone]);
+  }
+  const from = Date.parse(now) - DONE_DAYS * 86_400_000;
+  const initiativeOf = (e: Epic): string => d.initiatives.find((i) => i.id === e.initiative)?.name ?? '';
+  const done = d.epics.filter((e) => e.state === 'closed' && openCount(e) === 0 && Date.parse(e.closed_at) >= from && (!f || hit(e.name) || hit(initiativeOf(e))));
+  if (done.length) {
+    const item: EpicItem = {kind: 'done', id: DONE_ID, count: done.length, ...foldOf(DONE_ID, true, f !== '')};
+    groups.push(item.folded ? [item] : [item, ...done.map((e): EpicItem => ({kind: 'closed', id: `c:${e.id}`, epic: e}))]);
+  }
+
+  const notes = [
+    ...(read.error ? [`epics not read: ${read.error} · r tries again`] : []),
+    ...(d.warning ? [d.warning] : []),
+    ...(d.missing.length ? [`not counted yet: ${d.missing.map((r) => line(r.split('/').filter(Boolean).at(-1) ?? r)).join(', ')}`] : []),
+  ];
+  return {notes, groups, items: groups.flat().filter(isItem), tasks, empty: groups.length ? [] : [f ? `No match for "${filter}". Esc clears the filter.` : 'No epic to show. Make one in the chat.']};
+}
+
+// ---- the cursor ----
+
+/** The selected row: its id, the group that holds it (its own id for a group), and its place when it was selected. */
+export interface EpicCursor {
+  readonly id: string;
+  readonly group: string;
+  readonly at: number;
+}
+
+/** The group that holds an item: the epic (or No epic) of a task, Done of a closed epic, else the item itself. */
+export function groupOf(i: EpicItem): string {
+  return i.kind === 'task' ? i.group : i.kind === 'closed' ? DONE_ID : i.id;
+}
+
+/** Where the cursor is: its row; when the row is gone, the epic of that task; when that is gone too, the nearest row. The first row at the start, -1 with no row. */
+export function epicCursorIndex(items: readonly EpicItem[], c: EpicCursor | null): number {
+  if (!items.length) return -1;
+  if (!c) return 0;
+  const own = items.findIndex((i) => i.id === c.id);
+  if (own >= 0) return own;
+  const group = items.findIndex((i) => i.id === c.group);
+  return group >= 0 ? group : Math.max(0, Math.min(items.length - 1, c.at));
+}
+
+// ---- the epics of the next move card ----
+
+/** The place of each open lane's epic in the order of the user, and its name, by lane key (a closed lane can have the name of an open one); null with no epic at all. */
+export function epicRanks(read: EpicsRead | undefined): ReadonlyMap<string, {readonly at: number; readonly name: string}> | null {
+  const epics = read?.data?.epics ?? [];
+  if (!epics.length) return null;
+  return new Map(epics.flatMap((e, at) => e.lanes.filter((l) => l.place === 'open').map((l) => [refKey(l), {at, name: e.name}] as const)));
+}

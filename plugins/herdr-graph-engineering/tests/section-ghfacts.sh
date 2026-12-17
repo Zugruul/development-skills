@@ -167,6 +167,24 @@ check "a second one within 15 s skips" "SKIP" "$out"
 check "two refreshes within 15 s: one fetch (one query per repository)" "[2]" "[$(kq)]"
 check "the refresh request file is honoured and removed" "gone" "$(kx ghfacts request >/dev/null; kx engine facts --refresh >/dev/null 2>&1; [ -f "$K_STATE/herdr-graph/gh/refresh.request" ] && echo there || echo gone)"
 
+echo "== gh facts: gh's hint block on stderr changes nothing =="
+klift; gh_hint >"$K_GH/gh-hint-err"
+kold a b; kclear
+out="$(kx ghfacts fetch 2>&1)"; rc=$?
+check_rc "the hint on stderr: the fetch succeeds" 0 "$rc"
+check "the hint on stderr: the facts are fetched" "FETCHED $K_TMP/a o/a" "$out"
+printf '120' >"$K_GH/gh-ratelimit"
+kold a b
+out="$(kx ghfacts fetch 2>&1)"; rc=$?
+check_rc "the hint and a rate limit: exit 4" 4 "$rc"
+check "the hint and a rate limit: the kind and the message stay" "(ratelimit: API rate limit already exceeded for user ID 1.)" "$out"
+rm -f "$K_GH/gh-ratelimit"; klift
+echo "error connecting to api.github.com" >"$K_GH/gh-fail"
+kold a b
+check "the hint and a network error: the error is gh's" "(network: error connecting to api.github.com)" "$(kx ghfacts fetch 2>&1)"
+rm -f "$K_GH/gh-fail" "$K_GH/gh-hint-err"; klift
+kx ghfacts fetch >/dev/null 2>&1
+
 echo "== gh facts: one repo view per repository (repo_nwo) =="
 krepo c "" 3
 kpr c 11 OPEN

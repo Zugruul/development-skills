@@ -70,6 +70,8 @@ test('staleLine: nothing while the facts are fresh, the ghfacts.sh line while st
   const next = '2026-12-01T01:17:00Z';
   assert.equal(staleLine({stale_since: since, backoff_until: next, kind: 'ratelimit', error: 'HTTP 403'}),
     `GitHub facts stale since ${hm(since)} (rate limited; next try ${hm(next)})`, 'a rate limit is named');
+  assert.equal(staleLine({stale_since: since, backoff_until: next, kind: 'network', error: 'error connecting to api.github.com'}),
+    `GitHub facts stale since ${hm(since)} (network error; next try ${hm(next)})`, 'a network error is not called a limit');
   assert.equal(staleLine({stale_since: since, backoff_until: null, error: 'gh: not logged in'}),
     `GitHub facts stale since ${hm(since)} (gh: not logged in; next try ?)`, 'another error shows its text');
 });

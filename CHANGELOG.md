@@ -65,6 +65,30 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.0 — 2026-12-17
+
+- feat(herdr-graph-engineering): the epics screen of the side panel, and the next move card in the order of the epics (#978) (`f7c47130`)
+
+### v0.135.0 — 2026-12-16
+
+- fix(herdr-graph-engineering): real GitHub limits only, CI from the facts cache, and a log of limit answers (#977) (`d74ebeb8`)
+
+### v0.134.0 — 2026-12-16
+
+- feat(herdr-graph-engineering): Herdr's own lists show repository, epic and task (#976) (`a0748d85`)
+
+### v0.133.1 — 2026-12-16
+
+- fix(herdr-graph-engineering): an epic change or undo that fails halfway leaves the lane and the list as they were (#975) (`3f1c7f07`)
+
+### v0.133.0 — 2026-12-16
+
+- feat(herdr-graph-engineering): initiatives and epics, the epic of a lane, and the counts per epic (#974) (`0d8b1f3e`)
+
+### v0.132.6 — 2026-12-15
+
+- fix(herdr-graph-engineering): gh's hint block on stderr stays out of the data and the error text (#973) (`e41c541a`)
+
 ### v0.132.5 — 2026-12-15
 
 - fix(herdr-graph-engineering): the merge record states the real result of CI (#972) (`37178f3e`)

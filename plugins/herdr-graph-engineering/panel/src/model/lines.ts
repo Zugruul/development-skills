@@ -3,6 +3,7 @@
 // of them and say how many there are: nothing the user must read is cut off.
 
 import type {LookKind} from './look.js';
+import type {Screen} from './types.js';
 
 /** Colour names; ui/theme.ts maps them to terminal colours. */
 export type BaseColor = 'fg' | 'grey' | 'dim' | 'red' | 'amber' | 'green' | 'blue' | 'purple' | 'cyan';
@@ -37,9 +38,9 @@ export interface Seg {
   readonly standup?: number;
   /** A click on this toggle excludes the standup entry with this id, or includes it again (model/standup-cells.ts). */
   readonly exclude?: number;
-  /** A click shows this top tab: the control screen or the standup screen (model/standup-summary-cells.ts). */
-  readonly screen?: 'control' | 'standup';
-  /** A click on this item of the standup screen (its index in standupItems) selects it, a second one opens its lane. */
+  /** A click shows this top tab (model/standup-summary-cells.ts topTabLine). */
+  readonly screen?: Screen;
+  /** A click on this item of the standup screen (its index in standupItems) or of the epics screen (its index in EpicsView.items) selects it, a second one acts as Enter. */
   readonly item?: number;
   /** A click shows the standup note to paste into Slack ([c copy for Slack]). */
   readonly slack?: true;
@@ -47,7 +48,7 @@ export interface Seg {
   readonly archive?: true;
   /** A click on this footer button opens the keys popup ([? keys]). */
   readonly keys?: true;
-  /** A click on this standup heading (a day block or a repository under it) or its marker folds or unfolds it: its fold id (model/standup-summary.ts standupItems). */
+  /** A click on this standup heading (a day block or a repository under it) or its marker folds or unfolds it: its fold id (model/standup-summary.ts standupItems); on the epics screen the marker of a group. */
   readonly fold?: string;
   /** A click on this [copy] of a standup day heading copies that day only (lane.sh standup copy --day). */
   readonly copyDay?: string;

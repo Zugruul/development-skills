@@ -211,3 +211,11 @@ stop_loops() {
     [ -z "$(printf '%s' "$all" | tr -d ' \n')" ] || kill -9 $all 2>/dev/null
     return 0
 }
+
+# gh_hint: the block gh 2.106.1 adds to an answer, on stderr (a stub's gh-hint-err file)
+gh_hint() {
+    printf '\nhint: if you need to wait for this pull request to change, use this instead of polling:\n'
+    printf '    gh event listen --resource https://github.com/o/r/pull/5 --event com.github.pull_request.state.changed.v1\n'
+    printf '  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.\n'
+    printf '  - See gh event listen --help for other event types.\n\n'
+}

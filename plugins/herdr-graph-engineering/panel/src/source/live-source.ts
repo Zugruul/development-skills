@@ -12,6 +12,7 @@
 //   alerts  a footer alert that asks something of the user (stale GitHub facts, a view newer than
 //           the panel, no lane folder) is also one NEEDS YOU item (OrchestratorNeed.alert). The user's
 //           dismissal of an occurrence (panel-ui.json dismissed_alerts) hides the item and the line.
+//   epics   what `epic.sh show --json` gives (source/epics-source.ts), run when a file of the epics changes.
 //   now     a clock for the durations; it reads no file and spawns nothing.
 // While nothing changes it spawns nothing: one stat per watched file per poll.
 
@@ -20,6 +21,7 @@ import {readBounded, readBoundedSync} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
 import {toFiles} from '../model/file-refs.js';
 import type {OrchestratorNeed, UserNote, ViewSnapshot} from '../model/types.js';
+import {EpicsSource, type EpicsSourceOptions} from './epics-source.js';
 import {FileSource, newerLine} from './file-source.js';
 import {ghStaleOf, type GhStale} from './gh-stale.js';
 import {readDismissedAlerts} from './ui-state.js';
@@ -42,6 +44,8 @@ export interface LiveSourceOptions {
   readonly watch: boolean;
   /** How often "now" moves for the durations. */
   readonly clockMs: number;
+  /** The epics: epic.sh and its file; without it the panel has none. */
+  readonly epics?: EpicsSourceOptions;
 }
 
 interface SessionState {
@@ -108,6 +112,7 @@ export function sessionNotes(session: string, text: string): UserNote[] {
 
 export class LiveSource implements ViewSource {
   private readonly files: FileSource;
+  private readonly epics: EpicsSource | null;
   private readonly listeners = new Set<(snap: ViewSnapshot) => void>();
   private readonly pollers = new Set<() => void>();
   private readonly sessions = new Map<string, SessionState>();
@@ -128,10 +133,12 @@ export class LiveSource implements ViewSource {
 
   constructor(private readonly opt: LiveSourceOptions) {
     this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch});
+    this.epics = opt.epics ? new EpicsSource(opt.epics, () => this.emit()) : null;
     this.checkGh();
     this.checkDismissed();
     this.snap = this.build();
     this.stopFiles = this.files.subscribe(() => this.emit());
+    if (opt.laneDirs) this.epics?.setDirs(opt.laneDirs);
     if (!opt.laneDirs) {
       if (opt.registryPath) this.registryStamp = stampOf(opt.registryPath);
       this.runDiscover();
@@ -158,6 +165,11 @@ export class LiveSource implements ViewSource {
     this.files.want(keys);
   }
 
+  /** r: the epics are read again, also with no change of their files. */
+  refresh(): void {
+    this.epics?.refresh();
+  }
+
   onPoll(onPoll: () => void): () => void {
     this.pollers.add(onPoll);
     return () => { this.pollers.delete(onPoll); };
@@ -166,6 +178,7 @@ export class LiveSource implements ViewSource {
   /** Stops every watcher and timer (tests; the panel ends with its process). */
   close(): void {
     this.closed = true;
+    this.epics?.close();
     this.stopFiles();
     for (const t of this.timers) clearInterval(t);
     if (this.debounce) clearTimeout(this.debounce);
@@ -196,6 +209,7 @@ export class LiveSource implements ViewSource {
       }
     }
     this.checkSessions();
+    this.epics?.check();
     const gh = this.checkGh();
     if (this.checkDismissed() || gh) this.emit();
     for (const p of this.pollers) p();
@@ -218,6 +232,7 @@ export class LiveSource implements ViewSource {
     ).finally(() => {
       this.discovering = false;
       if (this.closed) return;
+      this.epics?.setDirs(this.files.dirs());
       this.emit();
       if (this.discoverAgain) { this.discoverAgain = false; this.runDiscover(); }
     });
@@ -322,8 +337,10 @@ export class LiveSource implements ViewSource {
     const hidden = alerts.filter((a) => this.dismissed[a.key] === a.of);
     const items = alerts.flatMap((a): OrchestratorNeed[] => (hidden.includes(a) ? [] : [{session: ALERT_SESSION, id: a.id, title: a.title, text: a.text, prompts: [],
       ...(a.at ? {at: a.at} : {}), alert: {key: a.key, of: a.of}}]));
+    const epics = this.epics?.current();
     return {
       ...lanes,
+      ...(epics ? {epics} : {}),
       needs: [...needs, ...items],
       notes,
       now: new Date().toISOString(),

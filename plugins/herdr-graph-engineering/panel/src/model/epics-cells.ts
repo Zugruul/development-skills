@@ -1,0 +1,139 @@
+// The epics screen as terminal lines (the layout the user picked: "Epics screen"). At 90 columns and
+// more an epic is one line: its name with !n (tasks that need the user) and ↔n (repositories), its
+// state, the bar with closed/total, the next step. In a narrower pane it takes two lines. A name is
+// cut before its marks. Every piece of a row carries the index of its item (a click selects it), and
+// the marker ▾ ▸ the id of its group (a click folds it). Cell module (panel/module-kinds.txt).
+
+import {duration, fit, wrap} from './derive.js';
+import {DONE_DAYS, nextStep, type EpicEntry, type EpicItem, type EpicsView} from './epics.js';
+import {selectedNode} from './flow.js';
+import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {openRequests} from './requests.js';
+import {SECTION_COLOR} from './tones.js';
+import type {Epic, EpicWork, Section} from './types.js';
+
+/** From this width (the pane without its padding) an epic is one line, under column heads. */
+export const WIDE_EPICS = 88;
+/** The first column of STATE, DONE and NEXT STEP. */
+const STATE_AT = 36;
+const DONE_AT = 52;
+const NEXT_AT = 70;
+
+const WORK_COLOR: Readonly<Record<EpicWork, ColorName>> = {needs: 'red', working: 'amber', landable: 'green', queued: 'cyan', quiet: 'grey', close: 'green'};
+
+export interface EpicsLines {
+  readonly lines: readonly Line[];
+  /** The first and the last line of each item, in the order of EpicsView.items. */
+  readonly itemLines: readonly number[];
+  readonly itemLast: readonly number[];
+}
+
+const widthOf = (l: readonly Seg[]): number => l.reduce((n, s) => n + s.text.length, 0);
+/** The line filled with spaces up to column `at`; at least one space. */
+const padTo = (l: readonly Seg[], at: number): Seg[] => [...l, seg(' '.repeat(Math.max(1, at - widthOf(l))))];
+/** `left`, and `right` at the right edge. */
+const ends = (left: readonly Seg[], right: readonly Seg[], width: number): Seg[] => [...padTo(left, width - widthOf(right)), ...right];
+
+/** The bar of closed tasks: full only when every task is closed, with one cell from the first closed task. */
+function bar(closed: number, total: number, cells: number): Seg[] {
+  const full = total > 0 && closed >= total ? cells : closed > 0 ? Math.max(1, Math.min(cells - 1, Math.round((cells * closed) / total))) : 0;
+  return [seg('█'.repeat(full), 'green'), seg('░'.repeat(cells - full), 'dim'), seg(` ${closed}/${total}`, 'grey')].filter((s) => s.text);
+}
+
+/** The word for an epic's state: what the user decided, else the state of its work. */
+const stateOf = (e: Epic): Seg => (e.state === 'open' ? seg(e.work_text, WORK_COLOR[e.work]) : seg(e.state, 'grey'));
+
+/** The name cut to leave room for its marks, then the marks. */
+function nameAndMarks(e: Epic, room: number): Seg[] {
+  const marks = [...(e.open.needs ? [seg(`!${e.open.needs}`, 'red', true)] : []), ...(e.repos.length > 1 ? [seg(`↔${e.repos.length}`, 'cyan')] : []), ...(e.known ? [] : [seg(' unknown epic', 'grey')])]
+    .flatMap((s) => [seg(' '), s]);
+  return [seg(fit(e.name, Math.max(1, room - widthOf(marks))), 'fg', true), ...marks];
+}
+
+const sectionColor = (s: string): ColorName => SECTION_COLOR[s as Section] ?? 'grey';
+
+/** A task's mark, state, age and step: from its lane, else from the section that epic.sh names. */
+function taskCells(i: Extract<EpicItem, {kind: 'task'}>, now: string): {mark: string; state: string; color: ColorName; age: string; step: string} {
+  const section = i.lane?.section ?? i.ref.section;
+  const mark = section === 'needs' ? '!' : ['landable', 'merged', 'done', 'closed'].includes(section) ? '✓' : section === 'queued' || section === 'paused' ? '○' : '●';
+  const runs = ['needs', 'planning', 'working', 'reviewing', 'monitoring'].includes(section);
+  const step = i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
+  return {mark, state: section === 'needs' ? 'needs you' : section, color: sectionColor(section), age: duration(i.lane?.state_since, now), step};
+}
+
+/** The lines of one item, without its cursor column. */
+function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
+  const wide = width >= WIDE_EPICS;
+  const caret = (folded: boolean, id: string, color: ColorName): Seg[] => [{text: folded ? '▸' : '▾', color, fold: id}, seg(' ')];
+  switch (i.kind) {
+    case 'epic': {
+      const e = i.epic;
+      const state = stateOf(e);
+      const head = caret(i.folded, i.id, state.color ?? 'grey');
+      const next = nextStep(e);
+      if (wide) {
+        const row = [...padTo([...padTo([...padTo([seg(' '), ...head, ...nameAndMarks(e, STATE_AT - 4)], STATE_AT), state], DONE_AT), ...bar(e.closed, e.total, 10)], NEXT_AT)];
+        return [[...row, seg(fit(next, width - widthOf(row)))]];
+      }
+      const step = `  ${next}`;
+      const second = [seg('   '), ...bar(e.closed, e.total, Math.max(2, Math.min(8, width - 18)))];
+      return [ends([seg(' '), ...head, ...nameAndMarks(e, width - 4 - state.text.length)], [state], width), next ? [...second, seg(fit(step, width - widthOf(second)))] : second];
+    }
+    case 'task': {
+      const t = taskCells(i, now);
+      const mark = [seg('    '), seg(t.mark, t.color), seg(' ')];
+      if (wide) {
+        const row = padTo([...padTo([...padTo([...mark, seg(fit(i.name, STATE_AT - 7))], STATE_AT), seg(t.state, t.color)], DONE_AT), seg(t.age, 'grey')], NEXT_AT);
+        return [[...row, seg(fit(t.step, width - widthOf(row)), 'grey')]];
+      }
+      // the state and the age at the right; the step only in the room that the name leaves
+      const full = [seg(t.state, t.color), ...(t.age ? [seg(` ${t.age}`, 'grey')] : [])];
+      const right = width - 7 - widthOf(full) >= 8 ? full : [seg(t.state, t.color)];
+      const left = [...mark, seg(fit(i.name, Math.max(1, width - 7 - widthOf(right))))];
+      const room = width - widthOf(left) - widthOf(right) - 3;
+      return [ends(room >= 4 && t.step ? [...left, seg(`  ${fit(t.step, room)}`, 'grey')] : left, right, width)];
+    }
+    case 'none': return [[seg(' '), ...caret(i.folded, i.id, 'grey'), seg('No epic', 'fg', true), seg(`  ${i.open} open`, 'grey')]];
+    case 'done': return [ends([seg(' '), ...caret(i.folded, i.id, 'grey'), seg('Done', 'grey', true)], [seg(fit(`${i.count} epic${i.count === 1 ? '' : 's'} · ${DONE_DAYS} days`, Math.max(0, width - 9)), 'grey')], width)];
+    case 'closed': {
+      const e = i.epic;
+      const count = `${e.closed}/${e.total}`;
+      const day = e.closed_at.slice(0, 10);
+      const mark = [seg('    '), seg('✓', 'green'), seg(' ')];
+      if (wide) return [[...padTo([...padTo([...mark, seg(fit(e.name, DONE_AT - 7))], DONE_AT), seg(count, 'grey')], NEXT_AT), seg(`closed ${day}`, 'grey')]];
+      return [ends([...mark, seg(fit(e.name, Math.max(1, width - 8 - count.length - day.length)))], [seg(`${count} ${day}`, 'grey')], width)];
+    }
+  }
+}
+
+/** The screen at `width`, with › on the item at `cursor`. */
+export function epicsLines(view: EpicsView, width: number, cursor: number, now: string): EpicsLines {
+  const lines: Line[] = view.notes.flatMap((n) => wrap(n, width).map((l): Line => [seg(l, 'amber')]));
+  if (view.empty.length) return {lines: [...lines, ...view.empty.flatMap((t) => wrap(t, width).map((l): Line => [seg(l, 'grey')]))], itemLines: [], itemLast: []};
+  if (width >= WIDE_EPICS) lines.push([seg(`${'EPIC'.padEnd(STATE_AT)}${'STATE'.padEnd(DONE_AT - STATE_AT)}${'DONE'.padEnd(NEXT_AT - DONE_AT)}NEXT STEP`, 'grey')]);
+  const first: number[] = [];
+  const last: number[] = [];
+  const add = (e: EpicEntry): void => {
+    if (e.kind === 'head') { lines.push([seg(fit(e.text.toUpperCase(), width), e.initiative ? 'cyan' : 'grey', true)]); return; }
+    if (e.kind === 'note') {
+      // the sentence belongs to the epic above it: a click there selects that epic
+      for (const l of wrap(e.text, Math.max(8, width - 4))) lines.push([{...seg(`    ${l}`, 'grey'), item: first.length - 1}]);
+      last[last.length - 1] = lines.length - 1;
+      return;
+    }
+    const at = first.length;
+    first.push(lines.length);
+    for (const [n, row] of itemLines(e, width, now).entries()) {
+      // › takes the place of the first space
+      const marked = n === 0 && at === cursor ? [seg('›', 'cyan', true), ...row.map((s, j) => (j ? s : {...s, text: s.text.slice(1)}))] : row;
+      const filled = widthOf(marked) < width ? [...marked, seg(' '.repeat(width - widthOf(marked)))] : marked;
+      lines.push(filled.filter((s) => s.text).map((s) => ({...s, item: at})));
+    }
+    last.push(lines.length - 1);
+  };
+  view.groups.forEach((g, i) => {
+    if (i) lines.push([]);
+    g.forEach(add);
+  });
+  return {lines, itemLines: first, itemLast: last};
+}

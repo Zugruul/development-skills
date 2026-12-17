@@ -25,7 +25,8 @@ export function ghStaleOf(status: unknown): GhStale | null {
   const since = status['stale_since'];
   if (typeof since !== 'string' || since === '') return null;
   const error = typeof status['error'] === 'string' && status['error'] !== '' ? status['error'] : 'error';
-  const why = status['kind'] === 'ratelimit' ? 'rate limited' : error;
+  const kind = status['kind'];
+  const why = kind === 'ratelimit' ? 'rate limited' : kind === 'network' ? 'network error' : error;
   const next = hm(status['backoff_until']);
   return {
     since,

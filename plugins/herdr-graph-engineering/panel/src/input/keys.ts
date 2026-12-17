@@ -137,7 +137,8 @@ export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
 
 /** The key help, one source for the footer and the help popup. */
 export const KEY_HELP: readonly (readonly [string, string])[] = [
-  ['`', 'the top tabs: control (the lanes) or standup (everything done since the start, what still goes); a click on a name too'],
+  ['`', 'the top tabs: control (the lanes), epics (the epics with their lanes; only when there are epics) or standup (everything done since the start, what still goes); a click on a name too'],
+  ['epics screen', '↑↓ j k PgUp PgDn g G select · Enter folds or opens an epic, opens a task on control, shows the "done when" of a closed epic · Space ← → fold, open (← on a task: its epic) · - + fold, open all · a f o O s act on the selected task; on another row, and for s and O, on the item of the card · x moves a DONE task to closed · n b e d the next task of that kind · / filters by name · Esc clears the filter, then goes back to control'],
   ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the lane at its standup tab, or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · s or [share] shares every update of it (a heading: every change under it) · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
