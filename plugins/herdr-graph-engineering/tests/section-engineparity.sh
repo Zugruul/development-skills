@@ -4,13 +4,17 @@
 # (HERDR_GRAPH_ENGINE=bash) and once through the Rust binary (HERDR_GRAPH_ENGINE=rust) on the same
 # input; stdout, stderr and the exit code must be byte-equal. The bash body is the reference.
 # It needs a built binary (HERDR_GRAPH_BIN, else engine/target/release/herdr-graph): without one it
-# says SKIP and checks nothing (build it: scripts/engine-preflight.sh build). CI builds it first.
+# says SKIP and checks only the fallback to bash (build it: scripts/engine-preflight.sh build). CI
+# builds it first.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 # shellcheck source=plugins/herdr-graph-engineering/scripts/src/bin.sh
 P_BIN="$(bash -c '. "$1/scripts/src/bin.sh" && bin_path' _ "$PLUGIN")"
 if [ -z "$P_BIN" ]; then
     echo "SKIP engineparity: no engine binary (scripts/engine-preflight.sh build, or HERDR_GRAPH_BIN)"
+    out="$(HERDR_GRAPH_ENGINE=auto bash "$PLUGIN/scripts/wait.sh" --timeout 5 --file "$PLUGIN" 2>&1)"; rc=$?
+    check_rc "no binary, HERDR_GRAPH_ENGINE=auto: the bash body runs (exit 0)" 0 "$rc"
+    check_eq "no binary, HERDR_GRAPH_ENGINE=auto: its output alone" "DONE file $PLUGIN" "$out"
 else
     P_TMP="$(mktemp -d)"
     : >"$P_TMP/here"
