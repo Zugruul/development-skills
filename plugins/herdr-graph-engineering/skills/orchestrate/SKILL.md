@@ -99,7 +99,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 | `start <node> <role>; why: ...` | fix the cause, then `engine.sh start --lane L --node N [--kind K]` (the same code the tick runs) |
 | `gate <node>; why: ...` | the engine opens the gate tab itself (a gate of `true` passes at once); the line says why it could not: fix that, or open one ([Running nodes](../../references/running.md)) and `lane.sh set --key gate_pane` |
 | `look; why: its tick step ...` | the lane's tick step failed or ran past its budget and was stopped: `engine.sh why --lane L`, then act |
-| `ask <node>: <question>` | the human node's question (below) |
+| `ask <node>: <question>` | the engine recorded it: ask the user |
 | `second-opinion <node>` | AFK with auto-merge: a second opinion decides (the `settings` skill, `afk`) |
 | `start impl; ... follow-up: merge origin/<base> ...` | send the implementer that follow-up (`brief.sh`) |
 | `bump` | run the named `bump-at-merge.sh` in the lane's checkout and push |

@@ -28,7 +28,7 @@ The ui-design plugin's skills: `ui-design:ui-mode` and `ui-design:ui-options` (O
 3. Present each round as the `ui-design:ui-options` skill says: the page in `docs/ui-options/`, its a11y gate in both themes, `$HUB ask`.
 4. **The hub answer channel.** After every `$HUB ask`, wait for the answer with `ui-hub.sh wait --id <round id>`, as the ui-options skill says:
    - Claude Code: run it with `run_in_background` true. Its end wakes you.
-   - Codex and OpenCode: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
+   - Codex, OpenCode and agy: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
    Always scope `answers --consume` to your own round id: the hub is shared with other agents.
 5. Stop the rounds when the picks are clear, or when the user says so. Do not ask more than needed.
 

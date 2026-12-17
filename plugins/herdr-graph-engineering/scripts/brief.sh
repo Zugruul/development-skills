@@ -17,6 +17,11 @@
 # "Arrived" means Herdr saw the agent start on it: no screen shows a long prompt whole.
 # A steer to a working agent whose screen then shows the text as queued prints QUEUED, not SENT, and
 # records it in <state>/herdr-graph/steers/<agent>.json for the engine (engine.sh agent_watch).
+# agy: Herdr says idle while agy waits for its own subagent, so its screen decides: a subagent, a task
+# or a queued text there counts as working. The same text is never sent again while one waits in its
+# queue (QUEUED, nothing sent), and a text Herdr saw no start for is QUEUED when the queue shows it.
+# Herdr says idle before agy has drawn its input box, and a text sent then goes to the shell: the send
+# waits for the box for HERDR_GRAPH_AGY_READY seconds (20), then ends NOT SENT.
 # Every send that is SENT or QUEUED records the round in <state>/herdr-graph/followups/<agent>.json:
 # for a node that is not running, its end is one orchestrator event (engine.sh followup_results).
 # Exit codes: 0 sent (or queued), 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
@@ -25,6 +30,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/herdr.sh
 . "$HERE/src/herdr.sh"
+# shellcheck source=src/result.sh
+. "$HERE/src/result.sh"
 # shellcheck source=src/epoch.sh
 . "$HERE/src/epoch.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -64,22 +71,39 @@ agent_get "$agent" || die "NOT SENT: no agent $agent" 1
 status="$(af agent_status)" pane="$(af pane_id)" seq="$(af state_change_seq)"
 [ -z "$want_pane" ] || [ "$want_pane" = "$pane" ] || die "NOT SENT: agent $agent is in pane $pane, not $want_pane" 6
 [ "$status" != blocked ] || die "NOT SENT: $agent is blocked on a dialog; answer it first" 3
+sum="$(cksum <"$file" | awk '{print $1 "-" $2}')"
+kind="$(af agent)"
+if [ "$kind" = agy ]; then
+    end=$((SECONDS + ${HERDR_GRAPH_AGY_READY:-20}))
+    while screen "$agent" visible 40; ! agy_box "$SCREEN_TEXT"; do
+        [ "$SECONDS" -lt "$end" ] || die "NOT SENT: agy shows no input box in the pane of $agent yet; read its screen, then send it again" 1
+        sleep 1
+    done
+    if agy_queue "$SCREEN_TEXT" &&
+        [ "$(jq -r '.sum // ""' "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups/$agent.json" 2>/dev/null)" = "$sum" ]; then
+        printf 'QUEUED %s: the same text already waits in the queue of %s; not sent again\n' "$file" "$agent"
+        exit 0
+    fi
+    ! agy_busy "$SCREEN_TEXT" || status=working
+fi
 [ "$status" != working ] || [ "$steer" -eq 1 ] || die "NOT SENT: $agent is working; wait for it, or add --steer if the user wants to steer it now" 4
 
 unconfirmed() { # why
+    # agy took it into its queue: Herdr shows no state change for that
+    if [ "$kind" = agy ]; then screen "$agent" visible 40; ! agy_queue "$SCREEN_TEXT" || queued_or_sent "agent prompt"; fi
     printf 'UNCONFIRMED: %s. Do not send it again before reading the screen: text unsent in the input box takes "herdr agent send-keys %s enter"; an agent working on it has it.\n' "$1" "$agent"
     screen "$agent" visible 40
     printf '%s\n' "$SCREEN_TEXT"
     exit 5
 }
 # every send is a round the orchestrator hears the end of: <state>/herdr-graph/followups/<agent>.json
-# {agent, at, file, seq: the agent's state_change_seq before the send}. For a node that is not running
+# {agent, at, file, sum: the text's checksum, seq: the agent's state_change_seq before the send}. For a node that is not running
 # (a follow-up to a finished agent), the engine says one DO followup-result line once the agent
 # settles after it (engine.sh followup_results); notify.sh ack or a late RESULT (report.sh) clears it.
 followup_record() {
     local fd="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups"
-    mkdir -p "$fd" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --arg q "$seq" --argjson t "$(date +%s)" \
-        '{agent: $a, at: $t, file: $f, seq: $q}' >"$fd/$agent.json" 2>/dev/null
+    mkdir -p "$fd" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --arg q "$seq" --arg s "$sum" --argjson t "$(date +%s)" \
+        '{agent: $a, at: $t, file: $f, seq: $q, sum: $s}' >"$fd/$agent.json" 2>/dev/null
 }
 sent() { # how, what Herdr showed
     followup_record

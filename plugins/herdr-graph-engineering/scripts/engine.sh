@@ -127,7 +127,9 @@
 #       (lane.sh set --key gate_pane), which the engine opens itself when the lane has none (herdr tab
 #       create in the lane's workspace, recorded with lane.sh own); DO <lane> gate only when it cannot;
 #       a ready human node is DO <lane> second-opinion while AFK and auto-merge are on (M3), else
-#       DO <lane> ask <node>: <question>. A running node whose agent finished with a RESULT line
+#       DO <lane> ask <node>: <question>: the engine has recorded that question in the lane (NEEDS YOU),
+#       once for each run of the node (ask_user), and says it until lane.sh asked; DO <lane> ask-answered
+#       <node> when its answer is not recorded on the node. A running node whose agent finished with a RESULT line
 #       (pass, changes, fail) is recorded by the tick when it is an investigator's, planner's,
 #       task-checker's, task-reporter's or step-agent's pass and its report file exists (DID <lane> recorded <node>
 #       pass <report>; the report check then moves the lane to DONE). An implementer's pass
@@ -318,6 +320,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/epics.sh"
 # shellcheck source=src/lists.sh
 . "$HERE/src/lists.sh"
+# shellcheck source=src/result.sh
+. "$HERE/src/result.sh"
 # the copies of the plugin and the one the loop runs (copy_linked, copy_installed, loop_newest)
 # shellcheck source=src/copies.sh
 . "$HERE/src/copies.sh"
@@ -1262,7 +1266,7 @@ post_check_do() {
 # says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that each
 # tick says it as a DO line (stopped) with the lane's commands, so it raises an orchestrator event.
 nudge_stopped() {
-    local r="$1" f="$2" lj n ve node agent run pane tf out
+    local r="$1" f="$2" lj n ve node agent run pane tf out rc
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     view_entry "$n" "{}"; ve="$VE"
@@ -1280,9 +1284,14 @@ nudge_stopped() {
         mkdir -p "$(lane_dir "$r")/reports"
         tf="$(lane_dir "$r")/reports/$n-$node-nudge-$run.txt"
         printf 'Your turn ended without the RESULT line of node %s (run %s). If a command of yours ran in the background, it has ended: read its output and go on. Never end a turn waiting for a shell. When the node is done, end as your brief says: report.sh, then the RESULT line.\n' "$node" "$run" >"$tf"
-        if out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; then
+        # an agy that started long ago: no long wait for its input box in a tick
+        out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+        # 5, not confirmed: the agent may have it, so it is never sent again (the DO line above follows)
+        if [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ]; then
             lane_sh note --repo "$r" --lane "$n" --node "$node" --text "nudged $node run $run" >/dev/null 2>&1
             printf 'DID %s nudged %s (%s): its turn ended with no RESULT line and no work left\n' "$n" "$node" "$agent"
+        elif [[ "$out" == *"NOT SENT: agy shows no input box"* ]]; then
+            printf 'DO %s stopped: %s (%s) ended its turn with no RESULT line and shows no input box, so it was not nudged; read its screen (herdr agent read %s --source visible --lines 40), answer what it shows, then prompt it\n' "$n" "$node" "$agent" "$agent"
         else
             printf 'WAIT %s %s stopped with no RESULT line; the nudge failed: %s\n' "$n" "$node" "$(head -1 <<<"$out")"
         fi
@@ -1765,6 +1774,8 @@ followup_results() {
             continue
         fi
         [ "$live" != working ] || continue
+        # agy waits for its own subagent: Herdr says idle, the round goes on
+        [ -z "$live" ] || [ "$(agent_turn "$agent" "$live" "$(agent_list_memo 2>/dev/null)")" != working ] || continue
         [ -z "$live" ] || [ "$seq" != "$(jq -r '.seq // "" | tostring' "$rf" 2>/dev/null)" ] || continue
         [ ! -f "$(lane_dir "$r")/late/$n/$node.json" ] || continue
         at="$(jq -r '.at // 0 | todate' "$rf" 2>/dev/null)"
@@ -3217,12 +3228,12 @@ data_need() {
     session_json "$1" | jq -e --arg t "$2" 'any((.needs // [])[]; .title == $t)' >/dev/null 2>&1 && return 0
     bash "$HERE/session.sh" add --session "$1" --list needs --title "$2" --lane "$5" --repo "$4" --text "$3" >/dev/null 2>&1 || true
 }
-# data_need_done SESSION LANE NODE: the node runs, so its data rules items are done ("No allowed
-# profile" and "Profile not verified" of that lane and node; the lane's other needs stay)
+# data_need_done SESSION LANE NODE: the node runs, so its start items are done ("No allowed profile",
+# "Profile not verified" and "agy is not signed in" of that lane and node; the lane's other needs stay)
 data_need_done() {
     local id
-    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" \
-        '(.needs // [])[] | select(.title == $a or .title == $b) | .id // empty' 2>/dev/null); do
+    for id in $(session_json "$1" | jq -r --arg a "No allowed profile: $2 $3" --arg b "Profile not verified: $2 $3" --arg c "agy is not signed in: $2 $3" \
+        '(.needs // [])[] | select(.title == $a or .title == $b or .title == $c) | .id // empty' 2>/dev/null); do
         bash "$HERE/session.sh" del --session "$1" --list needs --id "$id" >/dev/null 2>&1 || true
     done
 }
@@ -3335,6 +3346,10 @@ start_node() {
     # kind_rule other, and every reviewing role whose retry goes to a node that ran
     if [ -n "$tgt" ] && { [ "$rule" = other ] || [[ "$role" == *review* ]]; }; then kargs+=(--not "$tgt"); fi
     if ! out="$(bash "$HERE/kind.sh" ${kargs[@]+"${kargs[@]}"} 2>&1)"; then
+        if grep -q "^NOT SIGNED IN: agy" <<<"$out"; then
+            data_need "$(lane_session "" "$kowner")" "agy is not signed in: $n $node" \
+                "Node $node of lane $n runs on agy. $(head -1 <<<"$out") Then: engine.sh start --lane $n --node $node." "$r" "$n"
+        fi
         if grep -q "NO ALLOWED PROFILE" <<<"$out"; then
             data_need "$(lane_session "" "$kowner")" "No allowed profile: $n $node" \
                 "Lane $n is marked $dtags. No agent profile on this computer may run its node $node: $(head -1 <<<"$out"). Allow a profile for $dtags (/herdr-graph-engineering:data-rules, in a terminal), then: engine.sh start --lane $n --node $node." "$r" "$n"
@@ -3480,6 +3495,7 @@ start_node() {
         # a working or blocked one keeps its turn: the retry waits
         local ost
         ost="$(jq -r --arg a "$name" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent_status // "unknown"' <<<"$agents")"
+        ost="$(agent_turn "$name" "$ost" "$agents")"
         case "$ost" in idle | done) ;; *) if [ "$(jq -r --arg n "$node" '.nodes[$n].trust.agent // ""' <<<"$lj")" = "$name" ]; then
                 release_claim "its agent $name waits on the folder trust dialog in pane $mine"
                 # a standing answer covers the dialog: answered here, the brief goes on the next start
@@ -3646,6 +3662,10 @@ start_ready() {
         done ;;
     esac
     lj="$(read_json "$f" 2>/dev/null)" || return 0
+    # the questions the engine recorded and nobody put to the user yet (not again in a recursion)
+    case "$lj" in (*'"engine"'*)
+        if [ "${START_DEPTH:-0}" -eq 0 ]; then ask_waiting "$r" "$n" "$lj"; lj="$(read_json "$f" 2>/dev/null)" || return 0; fi ;;
+    esac
     local readyout afk rc=0
     # ready.sh prints a line this step acts on (READY, SKIP, HOLD) only for a node that can start: a
     # waiting node (no status counts as waiting) whose needs are done or skipped, one with an input,
@@ -3720,7 +3740,9 @@ start_ready() {
             if grep -qx "$node" <<<"$afk"; then
                 if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
                     printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post: merge.sh counts it), go on with the round\n' "$n" "$node" "$n" "$node"
-                else printf 'DO %s ask %s: posting waits for the user under AFK (tier 3); on a yes engine.sh start --lane %s --node %s\n' "$n" "$node" "$n" "$node"; fi
+                else ask_user "$r" "$n" "$node" "$lj" "" afk-waits; fi
+            # the user answered the question to post, then AFK ended: their word decides, never the tick
+            elif [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" "" afk-waits; then :
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
             # the old "does not own" refusals are no longer final: start_node disposes of that agent and starts a fresh one
@@ -3771,17 +3793,14 @@ start_ready() {
         human)
             if grep -qx "$node" <<<"$afk"; then printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node"
             else
-                # a plan approval node: its finished plan waits in NEEDS YOU at once (lane.sh plan), from
-                # the lane itself, with no step of the orchestrator; once, while no plan item of it is open
+                # the question waits in NEEDS YOU at once, from the lane itself, with no step of the
+                # orchestrator (ask_user); at a plan approval node it is its finished plan (lane.sh plan)
                 pref="$(jq -r --arg k "$node" "$STATE_JQ"' . as $l | if (plan_approval_node($k) | not)
                     or any((.questions // [])[]; .answer == null and .purpose == "plan-approval" and (.node // "") == $k) then ""
                     else [upstream($k)[] | . as $u | select($l | isplan($u)) | $l.nodes[$u] // {}
                           | select(.status == "done" and ((.ref // "") | test("^/.*\\.(md|html)$")))
                           | {p: ((.node // "") | test("^(re)?plan($|-)")), ref}] | (map(select(.p)) + .)[0].ref // "" end' <<<"$lj" 2>/dev/null)"
-                if [ -n "$pref" ] && [ -f "$pref" ] && out="$(lane_sh plan --repo "$r" --lane "$n" --node "$node" --ref "$pref" 2>&1)"; then
-                    printf 'DID %s plan %s waits for the user: %s\n' "$n" "$node" "$(tail -1 <<<"$out")"; MOVED=1
-                fi
-                printf 'DO %s ask %s: %s\n' "$n" "$node" "$rest"
+                ask_user "$r" "$n" "$node" "$lj" "$pref"
             fi ;;
         step) start_step "$r" "$n" "$node" "$rest" "$lj" && MOVED=1 ;;
         esac
@@ -3792,6 +3811,66 @@ start_ready() {
         return 0
     fi
     fail_route "$r" "$f"
+}
+
+# user_answered LANE NODE LANE-JSON [PLAN] [SOURCE]: true when the user answered the question of this run
+# of NODE (the same round of the lane; a plan: about that file) and its result is not recorded yet. The
+# engine never asks that again; HERDR_GRAPH_REARM seconds (60) after the answer it says so in a DO line,
+# whose event comes again while it holds (src/events.sh do_events). A dismissed question is no answer.
+user_answered() {
+    local n="$1" node="$2" q_id="" since=""
+    IFS=$'\t' read -r q_id since < <(jq -r --arg n "$node" --arg p "${4:-}" --arg s "${5:-}" --argjson now "$(date +%s)" '(.round // 0) as $rd
+        | [(.questions // [])[] | select((.node // "") == $n and .kind == "human" and .answer != null and .withdrawn != true and .round == $rd
+            and ($s == "" or .source == $s) and ($p == "" or (.ref // $p) == $p))][-1] // empty
+        | "\(.id)\t\($now - ((.answered_at // "") | try fromdate catch 0))"' <<<"$3" 2>/dev/null)
+    [ -n "$q_id" ] || return 1
+    if [ "${since:-0}" -lt "${HERDR_GRAPH_REARM:-60}" ]; then
+        printf 'WAIT %s question %s of %s has an answer; next: the orchestrator records %s\n' "$n" "$q_id" "$node" "$node"
+    else
+        printf 'DO %s ask-answered %s: question %s has an answer; do what it says and record %s (lane.sh node --lane %s --node %s), or ask again\n' "$n" "$node" "$q_id" "$node" "$n" "$node"
+    fi
+}
+
+# ask_user REPO LANE NODE LANE-JSON [PLAN] [SOURCE]: NODE waits for the user, so its question is in the
+# lane at once (NEEDS YOU), once for each run of the node: the plan PLAN (lane.sh plan), the question to
+# post a review round (a post step), else the text of the human node. lane.sh ask makes the text better.
+ask_user() {
+    local r="$1" n="$2" node="$3" lj="$4" plan="${5:-}" src="${6:-}" out text
+    if user_answered "$n" "$node" "$lj" "$plan" "$src"; then return 0; fi
+    text="$(jq -r --arg n "$node" "$STATE_JQ"'if .graph[$n].human != null then .graph[$n].human
+        else "Post the round of \(post_of($n)) to \(lane_pr)?" end' <<<"$lj")"
+    if [ -n "$plan" ] && [ -f "$plan" ] && out="$(lane_sh plan --repo "$r" --lane "$n" --node "$node" --ref "$plan" 2>&1)"; then
+        printf 'DID %s plan %s waits for the user: %s\n' "$n" "$node" "$(tail -1 <<<"$out")"; MOVED=1
+    elif out="$(lane_sh ask --repo "$r" --lane "$n" --kind human --by engine --node "$node" --title "$node" ${src:+--source "$src"} --text "$text" 2>&1)"; then MOVED=1
+    else
+        printf 'DO %s ask-unrecorded %s: %s; why: its question could not be recorded: %s\n' "$n" "$node" "${text%%$'\n'*}" "$(tail -1 <<<"$out")"
+        return 0
+    fi
+    printf 'DO %s ask %s: %s\n' "$n" "$node" "${text%%$'\n'*}"
+}
+
+# ask_waiting REPO LANE LANE-JSON: the DO line of each question the engine recorded (.engine, its first
+# line) that nobody put to the user yet (lane.sh asked): every tick, so its event stays. What AFK
+# decides now (src/afk.sh) is its line instead, as for a node with no question. AFK off again: a post
+# step needs no word of the user, so its question that nobody saw is withdrawn and the tick starts it.
+ask_waiting() {
+    local r="$1" n="$2" lj="$3" sess tiers pafk q_id node how text
+    sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
+    tiers="$(human_tiers "$sess" "$r" "$n")" pafk="$(post_afk "$sess" "$r" "$n")"
+    while IFS=$'\x1f' read -r q_id node how text; do
+        case "$how" in
+        second-opinion) printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node" ;;
+        no-post) printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post)\n' "$n" "$node" "$n" "$node" ;;
+        post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "AFK is off: the engine posts the round" >/dev/null 2>&1 ;;
+        ask) printf 'DO %s ask %s: %s\n' "$n" "$node" "$text" ;;
+        esac
+    done < <(jq -r --argjson tiers "$tiers" --arg pafk "$pafk" "$STATE_JQ$HUMAN_JQ"'. as $l | (.questions // [])[]
+        | select(.answer == null and (.engine // "") != "") | .node as $n
+        | (if $l.graph[$n].human != null and .source != "afk-waits" and afk_decides($l.graph; $n; $tiers) then "second-opinion"
+           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "no-post" then "no-post"
+           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "post" and .asked_at == null then "post"
+           elif .asked_at == null then "ask" else empty end) as $how
+        | [(.id | tostring), $n, $how, .engine] | join("\u001f")' <<<"$lj" 2>/dev/null)
 }
 
 # gate_tab REPO LANE NODE LANE-JSON: open the lane's gate tab in its workspace (herdr tab create),
@@ -3859,11 +3938,11 @@ start_step() {
 # fail_route REPO FILE: each failed node, and each done one that asks for changes, gets its route in
 # this tick: its retry edge, when the edge's on (fail or changes) is absent or names the node's result
 # (a failed gate is retried by the engine itself, lane.sh retry, like a review's changes in
-# retry_changes: its implementer gets the gate's log as its findings; at the edge's max, when its
-# failures are all on main's baseline (steer: the stuck check pauses the lane), or for any other
-# node, a DO line for lane.sh retry); else, for an agent node, one question to the
+# retry_changes: its implementer gets the gate's log as its findings; at the edge's max the question of
+# lane.sh retry, kind retry-limit; when its failures are all on main's baseline (steer: the stuck check
+# pauses the lane), or for any other node, a DO line for lane.sh retry); else one question to the
 # user per failure (kind failed, its source the node and its revision, so a later tick does not ask
-# again); else a DO ask line (a gate such as atomic's commits: its reference gives the choices).
+# again), for a gate with a DO ask line too (such as atomic's commits: its reference gives the choices).
 # A review round that its post step has not posted yet gets no route: the post goes first. Once it
 # is posted (its post step done), the review's changes go back to its retry target in this tick (retry_changes).
 fail_route() {
@@ -3873,6 +3952,11 @@ fail_route() {
     while IFS=$'\x1f' read -r node to rev agent ref other gate atmax; do
         [ -n "$node" ] || continue
         edge="has no retry edge"
+        # at the edge's max the lane waits for the user: lane.sh retry resets nothing there and records the question
+        if [ -n "$to" ] && [ "$atmax" = yes ]; then
+            out="$(lane_sh retry --repo "$r" --lane "$n" --node "$node" 2>&1)"
+            case "$out" in "RETRY LIMIT"*) printf 'ASK %s %s failed, its retry limit is reached\n' "$n" "$node"; MOVED=1; continue ;; esac
+        fi
         [ -z "$other" ] || edge="has no retry edge for this result (its edge is on: $other)"
         if [ -n "$to" ] && [ "$gate" = gate ] && [ "$atmax" = no ]; then
             # a failed gate goes back to its retry target in this tick, without the orchestrator
@@ -3898,7 +3982,10 @@ fail_route() {
         elif [ -n "$to" ]; then
             printf 'DO %s retry %s: lane.sh retry --lane %s --node %s (reruns %s)\n' "$n" "$node" "$n" "$node" "$to"
         elif [ -z "$agent" ]; then
-            printf 'DO %s ask %s: it failed and %s; ask the user what now\n' "$n" "$node" "$edge"
+            why="$node failed and $edge. What now: run it again, skip it, or close the lane?"
+            if out="$(lane_sh ask --repo "$r" --lane "$n" --kind failed --by engine --node "$node" --source "$node:$rev" --title "$node failed" --text "$why" 2>&1)"; then
+                printf 'DO %s ask %s: %s\n' "$n" "$node" "$why"; MOVED=1
+            else printf 'DO %s ask-unrecorded %s: %s; why: its question could not be recorded: %s\n' "$n" "$node" "$why" "$(tail -1 <<<"$out")"; fi
         else
             lane_sh ask --repo "$r" --lane "$n" --kind failed --source "$node:$rev" \
                 --text "$node failed${ref:+ ($ref)} and $edge. What now: rerun it, skip it, or close the lane?" >/dev/null &&
@@ -4118,7 +4205,7 @@ stuck() {
             case "$st" in planning | working | reviewing)
                 agent="$(jq -r '. as $l | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") == "running")][0] // "" | . as $n | $l.nodes[$n].agent // ""' <<<"$lj" 2>/dev/null)"
                 ast=""
-                [ -z "$agent" ] || ast="$(agent_status_of "$agent")"
+                [ -z "$agent" ] || ast="$(agent_turn "$agent" "$(agent_status_of "$agent")" "$(agent_list_memo 2>/dev/null)")"
                 [ "$ast" != working ] || continue
                 if [ "$kind" = ask ] && [ "$c" = answered ]; then
                     case "$ast" in idle | done | blocked) ;; *) continue ;; esac
@@ -4528,20 +4615,36 @@ records_harmed() {
 
 # trust_standing SESSION REPO: the session's standing answer to the folder trust dialog for REPO's
 # checkouts (lane worktrees and clones), empty when there is none: a standing entry whose text names
-# trust, with no repository or this one, or a line of <scratch>/graph-dialogs that names trust and
-# this repository's folder name.
+# trust and that is recorded for this repository, or, recorded for none, whose text names this one
+# (names_repo); else such a line of <scratch>/graph-dialogs. An answer for one repository never
+# answers for another: when none names this one, the user is asked.
 trust_standing() {
-    local sj sc base
+    local sj sc
     sj="$(session_json "$1")"
-    base="${2%/}" base="${base##*/}"
-    jq -r --arg r "${2%/}" '[(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and (((.repo // "") | rtrimstr("/")) as $x | $x == "" or $x == $r)) | .text][0] // empty' <<<"$sj" 2>/dev/null | grep . && return 0
+    jq -r --arg r "${2%/}" '[(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and ((.repo // "") | rtrimstr("/")) == $r) | .text][0] // empty' <<<"$sj" 2>/dev/null | grep . && return 0
+    jq -r '(.standing // [])[] | select(((.text // "") | test("trust"; "i")) and (.repo // "") == "") | .text | gsub("\n"; " ")' <<<"$sj" 2>/dev/null |
+        names_repo "${2%/}" | grep . && return 0
     sc="$(jq -r '.scratch // ""' <<<"$sj" 2>/dev/null)"
-    [ -n "$sc" ] && [ -n "$base" ] && [ -s "$sc/graph-dialogs" ] || return 0
-    grep -i 'trust' "$sc/graph-dialogs" | grep -F -- "$base" | head -1
+    [ -n "$sc" ] && [ -s "$sc/graph-dialogs" ] || return 0
+    grep -i 'trust' "$sc/graph-dialogs" | names_repo "${2%/}"
     return 0
 }
+# names_repo REPO: the first line of stdin that names this repository: its path or a path in it, or its
+# folder name as a whole word (also as the end of owner/name). An absolute path that only ends in that
+# name is another repository.
+names_repo() {
+    awk -v r="$1" -v h="$HOME" 'BEGIN { b = r; sub(/.*\//, "", b); if (b == "") exit }
+        { n = split($0, w, /[ \t"`,;()\047]+/)
+          for (i = 1; i <= n; i++) {
+              t = w[i]; sub(/[.:!?\/]+$/, "", t)
+              if (substr(t, 1, 2) == "~/") t = h substr(t, 2)
+              if (t == "") continue
+              if (t == b || t == r || index(t, r "/") == 1) { print; exit }
+              if (substr(t, 1, 1) != "/" && length(t) > length(b) && substr(t, length(t) - length(b)) == "/" b) { print; exit }
+          } }'
+}
 # trust_apply LANE NODE AGENT PANE TEXT: answers the folder trust dialog of AGENT in PANE with the
-# standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code and Codex) and
+# standing answer TEXT (Enter takes the dialog's first choice, trust, in Claude Code, Codex and agy) and
 # records it; the next start sends the brief once the agent is past the dialog.
 trust_apply() {
     hx pane send-keys "$4" enter >/dev/null 2>&1 || return 1

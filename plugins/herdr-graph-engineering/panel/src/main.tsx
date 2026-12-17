@@ -23,6 +23,7 @@ import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
 import {readEpicsFolds, readGraphView, readLook, readMapLayout, readNeedsOpen, readScreen, readStandupFolds, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
+import {LaneStreams} from './source/lane-streams.js';
 import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
 import {crashLogPath, installCrashLog} from './source/crash-log.js';
 import {JumpReader, jumpPath} from './source/jump.js';
@@ -158,6 +159,7 @@ const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) 
 const app = render(
   <App source={source} effects={effects} jump={mock ? null : new JumpReader(jumpPath(), process.env['HERDR_TAB_ID'] ?? '')} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout, screen: readScreen(uiStatePath()), standupCollapsed: readStandupFolds(uiStatePath()), epicsFolds: readEpicsFolds(uiStatePath()), look: readLook(uiStatePath()), needsOpen: readNeedsOpen(uiStatePath())}} eventsPath={mock ? null : join(state, 'events.jsonl')}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')}
+    streams={mock ? null : new LaneStreams({watch: !has('--poll-only'), pollMs: 1000})}
     selection={mock ? null : new SelectionWriter(selectDir(), selectionKey(process.env))} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one

@@ -19,6 +19,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/agy.sh
+. "$HERE/src/agy.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -46,12 +48,22 @@ if [ -z "$rec" ]; then
 fi
 IFS=$'\t' read -r kind sid cwd <<<"$rec"
 [ -n "$kind" ] && [ -n "$sid" ] || die "NOTHING TO REOPEN: no kind and session id recorded for $name" 6
+# the folder the agent starts in: the recorded one, else the lane's worktree, else the repository
+[ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree" and (.extra | not))][-1].path // ""' <<<"$lj")"
+[ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
+AGY_WARN=""
 case "$kind" in
     claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
     codex) args=(resume "$sid") ;;
     opencode) args=(--session "$sid") ;;
+    agy)
+        agy_signed_in || die "NOT REOPENED: $(agy_no_login)" 6
+        co="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || co="$cwd"
+        agy_resume_args "$repo" "$lj" "$name" "$sid" "$co"; read -r -a args <<<"$AGY_ARGS" ;;
     *) die "NOTHING TO REOPEN: no known way to resume a $kind agent (session id $sid)" 6 ;;
 esac
+extra_dirs "$lj"
+case "$kind" in claude | codex) for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do args+=(--add-dir "$d"); done ;; esac
 list="$(hx agent list 2>/dev/null)" || die "herdr does not say which agents are live"
 live="$(jq -r --arg a "$name" '[.result.agents[]? | select(.name == $a) | .pane_id // "?"][0] // empty' <<<"$list")"
 [ -z "$live" ] || { printf 'ALREADY LIVE %s in pane %s\n' "$name" "$live"; exit 0; }
@@ -64,7 +76,6 @@ if [ -n "$pane" ]; then
     # that pane's workspace; yours, as the pane is: nothing is recorded as the lane's
     pws="$(hx pane get "$pane" 2>/dev/null | jq -r '.result.pane | .workspace_id // ((.pane_id // "") | if contains(":") then split(":")[0] else "" end)' 2>/dev/null)"
     [ -n "$pws" ] || die "NOT REOPENED: herdr does not say the workspace of pane $pane"
-    [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
     out="$(hx tab create --workspace "$pws" --cwd "$cwd" --label "$name" --no-focus --env HERDR_GRAPH_LANE_AGENT=1 2>&1)" ||
         die "NOT REOPENED: herdr tab create: $(head -1 <<<"$out")"
     pane="$(jq -r '.result.root_pane.pane_id // ""' <<<"$out")"
@@ -73,8 +84,6 @@ else
     [ "${#closed[@]}" -eq 0 ] || die "NOT REOPENED: lane $lane is closed and owns no workspace: pass --pane P (reopen.sh opens a new tab with the lane-agent mark in the workspace of P)" 6
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
     [ -n "$ws" ] || die "NOT REOPENED: lane $lane owns no workspace: pass --pane P" 6
-    [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$(jq -r '[(.owned // [])[] | select(.status == "owned" and .kind == "worktree" and (.extra | not))][-1].path // ""' <<<"$lj")"
-    [ -n "$cwd" ] && [ -d "$cwd" ] || cwd="$repo"
     entry="$(own --kind tab --intent --workspace "$ws" | awk '/^ENTRY/ {print $2}')"
     [ -n "$entry" ] || die "the intent of a tab create could not be recorded; nothing was created"
     if ! out="$(hx tab create --workspace "$ws" --cwd "$cwd" --label "$name" --no-focus --env HERDR_GRAPH_LANE_AGENT=1 2>&1)"; then
@@ -100,3 +109,4 @@ until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$
 done
 [ "$record" -eq 0 ] || own --kind agent --entry "$entry" --owned-by reopened --id "$name" --pane "$pane" >/dev/null
 printf 'REOPENED %s %s (%s, session %s, pane %s)\n' "$lane" "$name" "$kind" "$sid" "$pane"
+[ -z "$AGY_WARN" ] || printf '%s\n' "$AGY_WARN"

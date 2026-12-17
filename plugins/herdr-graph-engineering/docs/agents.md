@@ -9,7 +9,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 A role lists kinds in order of preference (`kind: [claude, codex, opencode]`). The orchestrator never picks a kind silently. Before each agent node:
 
 1. It runs `kind.sh --role R --repo <repo> --lane <lane> --list`. Every pick for the node carries the same `--repo` and `--lane`: they choose the `preferred-agents` scope.
-2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH.
+2. It asks you, and offers every kind that is installed. A kind is installed when `herdr agent start --help` supports it and its executable is on PATH. `agy` runs only when you name it, and it must be signed in ([agy](agy.md)).
 3. It puts the recommended kind first, with the reason.
 
 Rules for the choice:
@@ -17,6 +17,12 @@ Rules for the choice:
 - For a reviewing role, the recommended kind is different from the implementer's kind (`--not`). The implementer's kind is still offered, marked same-model. A pick of it runs only when you chose it (`--same-kind-ok`); the engine refuses a chosen or pinned same kind while another kind is allowed (`SAME KIND`).
 - You can make a choice **standing** for the session, for example "use opencode for reviews from now on". `kind.sh --remember` records it. Later lanes use it and do not ask, unless that kind is gone.
 - An agent can fail to start or to work, for example with an expired provider login or a dialog it cannot pass. Then you get every other installed kind (`--without` the failed one).
+
+### Model, effort and folders
+
+- `model:` in the front matter of a role reaches claude, codex, opencode and agy.
+- `effort:` (one word, such as `low`) reaches only agy. For another kind `kind.sh` prints a `NOTE`.
+- The lane input `add_dirs` (absolute paths with `,` between them) gives the agents of the lane more folders. It reaches claude, codex and agy as `--add-dir`. `kind.sh` prints a `WARNING` for a path with a space, a path that is no folder, and for opencode, which has no such option.
 
 ### Preferred agents
 
@@ -67,6 +73,7 @@ The `fetcher` role is a read role for data requests. A lane whose profile may no
 | claude | `--disallowedTools Edit Write NotebookEdit` | It blocks the Write tool, so the agent can write the report only through the shell. A path-scoped deny (`Edit(./**)`) needs shell quoting that the start path does not guarantee. |
 | opencode | `--agent plan` | The plan agent cannot write the draft file or run tests. A pr-reviewer ended with `RESULT: question` and no draft. |
 | codex | `--sandbox read-only` | It cannot write the report or the temporary files that tests make. |
+| agy | `--mode plan` | It is an instruction to the model, not a lock. agy gets a deny rule on the checkout instead ([read roles in agy](agy.md#read-roles)). |
 | any other | none known | |
 
 The guard has two parts:
@@ -74,7 +81,7 @@ The guard has two parts:
 - the read-only rules of the role, in its brief;
 - the check of the orchestrator that the checkout is unchanged. It notes `HEAD` and `git status --porcelain` before the node and compares them after. Any change fails the node.
 
-For a read role, `kind.sh` prints `GUARD brief` to say this.
+For a read role, `kind.sh` prints `GUARD brief` to say this. For agy it prints `GUARD agy` when agy itself refuses a write in the checkout. The check of the orchestrator stays.
 
 ### Startup dialogs
 
@@ -86,6 +93,8 @@ A new agent often stops before its brief. Examples:
 - a login.
 
 The orchestrator relays each dialog exactly, with the lane and the node. It answers only as you say. It offers a **standing answer** for the session, for example "allow external CLAUDE.md imports for lanes in this repository". Then the same dialog in later lanes does not come back to you.
+
+The engine answers the folder trust dialog itself when you gave a standing answer **for that repository**: one recorded for the repository (`--repo`), or a text that names its folder or its path. An answer for another repository, or a text that names none, does not count, and the engine asks you.
 
 ## Adopting an agent
 

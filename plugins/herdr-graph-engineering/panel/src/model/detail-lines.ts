@@ -12,6 +12,7 @@ import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
+import {dataTabLines, type TabData} from './data-tab.js';
 import {platform} from '../platform/index.js';
 import {cleanText, MAX_DOC_LINES} from './markdown.js';
 import {linkSegs, renderMarkdown, type Rendered} from './markdown-cells.js';
@@ -61,6 +62,9 @@ export interface DetailOpts {
   readonly events?: ReportDoc | null;
   /** The graph tab: the selected node's files (source/node-files.ts), each with its key. */
   readonly files?: readonly NodeFile[];
+  /** The data tab of a monitor: its streams as read (source/lane-streams.ts) and the time window. */
+  readonly streams?: TabData | null | undefined;
+  readonly dataWindowMs?: number | undefined;
 }
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
@@ -458,5 +462,6 @@ function tabLines(lane: Lane, tab: Exclude<DetailTab, 'graph' | 'report'>, now: 
     case 'info': return infoLines(lane, now, width);
     case 'observe': return observeLines(lane, now, width, {obsTab: opts.obsTab ?? 'metrics', auditFilter: opts.auditFilter ?? 'all', events: opts.events ?? null, peers: opts.peers ?? []});
     case 'standup': return standupLines(lane, now, width, {pending: opts.pending ?? NO_MARKS, outcomes: opts.outcomes ?? NO_MARKS});
+    case 'data': return dataTabLines(lane, opts.streams, opts.dataWindowMs ?? Number.POSITIVE_INFINITY, now, width, opts.height ?? 40);
   }
 }

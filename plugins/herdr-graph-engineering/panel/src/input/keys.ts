@@ -77,6 +77,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case '4': return {type: 'tabTo', tab: 'info'};
     case '5': return {type: 'tabTo', tab: 'observe'};
     case '6': return {type: 'tabTo', tab: 'standup'};
+    case '7': return {type: 'tabTo', tab: 'data'};
     case ',': return {type: 'reportFile', delta: -1};
     case '.': return {type: 'reportFile', delta: 1};
     case '{': return {type: 'heading', delta: -1};
@@ -137,7 +138,7 @@ export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
 /** The key help, one source for the footer and the help popup. */
 export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['`', 'the top tabs: control (the lanes), epics (the epics with their lanes; only when there are epics) or standup (everything done since the start, what still goes); a click on a name too'],
-  ['epics screen', '↑↓ j k PgUp PgDn g G select · Enter folds or opens an epic, opens the details of a task here (Esc closes them), opens a pull request in the browser, shows the "done when" of a closed epic · Space ← → fold, open an epic, or the pull requests of a task (← on a folded task: its epic) · - + fold, open all · a f o O s act on the selected task (o on a pull request: that one); on another row, and for s and O, on the item of the card · x moves a DONE task to closed · n b e d the next task of that kind · / filters by name · Esc clears the filter, then goes back to control · with the details open, the keys of the detail act on them, as on control'],
+  ['epics screen', 'above the table the MONITORING group of control, with its keys and clicks (Enter or a second click unfolds a monitor, 1-7 open its details here) · ↑↓ j k PgUp PgDn g G select · Enter folds or opens an epic, opens the details of a task here (Esc closes them), opens a pull request in the browser, shows the "done when" of a closed epic · Space ← → fold, open an epic, or the pull requests of a task (← on a folded task: its epic) · - + fold, open all · a f o O s act on the selected task (o on a pull request: that one); on another row, and for s and O, on the item of the card · x moves a DONE task to closed · n b e d the next task of that kind · / filters by name · Esc clears the filter, then goes back to control · with the details open, the keys of the detail act on them, as on control'],
   ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the details of the lane here at its standup tab (Esc closes them), or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · s or [share] shares every update of it (a heading: every change under it) · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
@@ -147,8 +148,9 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file · a MONITORING or INGESTION row, a note: unfold, fold'],
   ['← → Space', 'fold, unfold, toggle; on the NEEDS YOU header: the section (folded, its items are on the next move card)'],
   ['- +', 'collapse, expand every lane of the group'],
-  ['Tab [ ] 1-6', 'detail tabs: graph, report, act, info, observability, standup'],
+  ['Tab [ ] 1-7', 'detail tabs: graph, report, act, info, observability, standup; a monitor has a 7th, data'],
   ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back; [share all] shares every entry'],
+  ['7 w', 'data tab of a monitor: the graphs of its data streams, as in the data pane, read only while the tab shows; w steps the time window (5m, 1h, 24h, all)'],
   ['← → , .', 'observability tab: previous, next sub-tab (metrics, timeline, audit, events, charts, costs); a click on its name too'],
   [', . { }', 'report tab: previous, next file; previous, next heading'],
   ['a', 'answer the question; a grey button does nothing now, and a press says why'],

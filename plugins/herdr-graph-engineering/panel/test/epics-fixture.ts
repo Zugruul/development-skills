@@ -78,3 +78,10 @@ export const LANES: readonly Lane[] = [
 export const lanesOf = openFirst;
 export const SNAP: ViewSnapshot = {...FIXTURE, lanes: LANES, needs: [], notes: [], now: NOW, writtenAt: NOW, epics: read(GARDEN)};
 export const snapOf = (s: Show, lanes: readonly Lane[] = LANES, extra: Partial<ViewSnapshot> = {}): ViewSnapshot => ({...SNAP, lanes, epics: read(s), ...extra});
+
+/** A monitor of the garden, in the MONITORING group. */
+export const monitor = (name: string, findings = 0, extra: Partial<Lane> = {}): Lane => lane(name, 'monitoring', {
+  state: 'monitoring', pattern_name: 'monitor', nodes: [node('monitor')], recent: ['2026-03-20T11:50:00Z the soil is dry'],
+  monitor: {targets: 'soil, rain', last_check: '2026-03-20T11:50:00Z', findings_open: findings, stopped: false, until: {text: 'the rain ends', ends_at: null, left_s: null}} as unknown as NonNullable<Lane['monitor']>, ...extra,
+});
+export const MONITORS: readonly Lane[] = [monitor('watch-soil', 2), monitor('watch-rain')];

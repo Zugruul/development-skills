@@ -38,6 +38,8 @@ export interface DataViewState {
   readonly rowScroll: number;
   /** The log lines a click expanded (logKey): each shows in full, wrapped over several rows. */
   readonly expanded?: readonly string[];
+  /** The data tab of a monitor's details: no focus, no zoom and no reveal, so no line names their keys. */
+  readonly embedded?: boolean;
   /** The protected stream r revealed, and until when (epoch ms): the data rules, phase 5. */
   readonly revealed?: {readonly lane: string; readonly stream: string; readonly until: number};
 }
@@ -60,8 +62,8 @@ function classMark(x: Shown, v: DataViewState, nowMs: number): string {
   return isLocked(x, v, nowMs) ? 'locked' : `revealed ${Math.max(1, Math.ceil(((v.revealed?.until ?? nowMs) - nowMs) / 60000))}m`;
 }
 
-const lockLine = (x: Shown, width: number): Line =>
-  cutLine([seg(`protected (${(x.stream.protection?.tags ?? []).join(', ')}) · r reveals it for 5 minutes`, 'amber')], width);
+const lockLine = (x: Shown, v: DataViewState, width: number): Line =>
+  cutLine([seg(`protected (${(x.stream.protection?.tags ?? []).join(', ')}) · ${v.embedded ? 'locked here' : 'r reveals it for 5 minutes'}`, 'amber')], width);
 
 export interface Shown {
   readonly lane: LaneData;
@@ -356,7 +358,7 @@ export function seeAllCols(h: StreamHistory): {from: number; to: number} | null 
 /** A card's body lines and the log line key of each (null: not a log line). */
 function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): {lines: Line[]; keys: (string | null)[]} {
   const h = x.stream;
-  if (isLocked(x, v, nowMs)) return {lines: [lockLine(x, width - 2)], keys: [null]};
+  if (isLocked(x, v, nowMs)) return {lines: [lockLine(x, v, width - 2)], keys: [null]};
   const all = streamBodyKeys(h, v, nowMs, width - 2, height - 1);
   // a log keeps its newest lines in view while follow is on
   const room = height - 1;
@@ -371,7 +373,7 @@ function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, heig
   }
   let lines = all.lines.slice(0, room);
   const keys = all.keys.slice(0, room);
-  if (n > room) { lines = [...all.lines.slice(0, room - 1), [seg(`… ${n - room + 1} more · Enter zooms`, 'dim')]]; keys[room - 1] = null; }
+  if (n > room) { lines = [...all.lines.slice(0, room - 1), [seg(`… ${n - room + 1} more · ${v.embedded ? 'D: data pane' : 'Enter zooms'}`, 'dim')]]; keys[room - 1] = null; }
   return {lines, keys};
 }
 
@@ -380,7 +382,7 @@ export function card(x: Shown, focused: boolean, v: DataViewState, nowMs: number
   const h = x.stream;
   const title: Line = cutLine([
     seg(focused ? '▸ ' : '  ', 'cyan', true), {text: streamTitle(h), bold: true, color: h.gone ? 'dim' : 'fg'},
-    ...(isLog(h) ? [seg('  '), seg(SEE_ALL, 'cyan')] : []),
+    ...(isLog(h) && !v.embedded ? [seg('  '), seg(SEE_ALL, 'cyan')] : []),
     seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),
     ...(classMark(x, v, nowMs) ? [seg(`  ${classMark(x, v, nowMs)}`, 'amber')] : []),
   ], width);
@@ -504,7 +506,7 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
   const spans: Array<[number, number]> = [];
   const heights: number[] = [];
   const rows: number[] = [0];
-  if (width < 60) lines.push([seg('pane narrow: Enter zooms a stream', 'amber')]);
+  if (width < 60 && !v.embedded) lines.push([seg('pane narrow: Enter zooms a stream', 'amber')]);
   const shownLanes = lanes.filter((l) => t === 'all' || l.lane === t);
   if (!shownLanes.length) {
     lines.push([seg('no data yet: a monitor pushes with monitor.sh push (references/monitor.md, "Data streams")', 'grey')]);
@@ -539,7 +541,7 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
 export function zoomLines(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
   const room = Math.max(1, height - 2);
-  const all = isLocked(x, v, nowMs) ? [lockLine(x, width - 2)] : streamBody(h, v, nowMs, width - 2, room, true);
+  const all = isLocked(x, v, nowMs) ? [lockLine(x, v, width - 2)] : streamBody(h, v, nowMs, width - 2, room, true);
   const max = Math.max(0, all.length - room);
   const first = v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max);
   const title = cutLine([seg('▸ ', 'cyan', true), {text: streamTitle(h), bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),

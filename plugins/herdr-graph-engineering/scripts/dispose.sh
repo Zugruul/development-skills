@@ -27,7 +27,8 @@
 # auto-done refuses (NOT DISPOSED: feedback due) and --yes releases with a WARNING on stderr.
 # --prune and --superseded do not wait for it: the agent of a node that can never run again, or of a
 # node that starts again, goes without its notes.
-# No agent of the lane may be working or blocked (background work counts as working). First each
+# No agent of the lane may be working or blocked (an agy that waits for its own subagent
+# counts as working, though Herdr says idle: agent_turn in src/result.sh). First each
 # live agent's kind and session id are recorded (lane.sh agents), then its pane is closed, then
 # `herdr agent list` must show it gone. Worktrees and branches are never touched.
 # Prints DISPOSED <lane> (...). Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
@@ -41,6 +42,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/state.sh"
 # shellcheck source=src/done.sh
 . "$HERE/src/done.sh"
+# shellcheck source=src/result.sh
+. "$HERE/src/result.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -116,8 +119,15 @@ mine="$(read_json "$file" | jq -r --argjson l "$list" --arg e "$entry" '
 gone="$(read_json "$file" | jq -r --argjson l "$list" --arg e "$entry" '
     [(.owned // [])[] | select(.kind == "agent" and .status == "owned") | select($e == "" or (.n | tostring) == $e)
      | . as $o | select(any($l.result.agents[]; .name == $o.name and (.pane_id // "") == ($o.pane // "")) | not) | .n] | .[]')"
-busy="$(awk -F'\t' '$4 == "working" || $4 == "blocked" {print $2 " is " $4}' <<<"$mine" | paste -sd ',' -)"
-[ -z "$busy" ] || [ "$force" -eq 1 ] || die "NOT DISPOSED: $busy" 6
+if [ "$force" -eq 0 ]; then
+    # agent_turn: an agy whose subagent works is working, though Herdr says idle
+    busy="$(while IFS=$'\t' read -r name st; do
+        [ -n "$name" ] || continue
+        st="$(agent_turn "$name" "$st" "$list" </dev/null)"
+        if [ "$st" = working ] || [ "$st" = blocked ]; then printf '%s is %s\n' "$name" "$st"; fi
+    done < <(awk -F'\t' '{print $2 "\t" $4}' <<<"$mine") | paste -sd ',' -)"
+    [ -z "$busy" ] || die "NOT DISPOSED: $busy" 6
+fi
 
 own_sh() { if [ -f "$(lane_file "$repo" "$lane")" ]; then bash "$HERE/lane.sh" own "$@" --repo "$repo" --lane "$lane"; else bash "$HERE/lane.sh" own "$@" --repo "$repo" --lane "$lane" --closed; fi; }
 [ ! -f "$(lane_file "$repo" "$lane")" ] || bash "$HERE/lane.sh" agents --repo "$repo" --lane "$lane" >/dev/null || die "could not record the agents of lane $lane"

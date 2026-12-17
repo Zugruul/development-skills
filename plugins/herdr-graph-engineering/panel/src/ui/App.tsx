@@ -59,6 +59,8 @@ import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
 import {lookKey, setDrawLook, SPIN_MS} from '../model/look-cells.js';
 import {useTermSize, type Size} from './useTermSize.js';
+import type {LaneStreams} from '../source/lane-streams.js';
+import type {TabData} from '../model/data-tab.js';
 import {commonDirOf, type SelectionWriter} from '../source/select-source.js';
 import {actionText, noteAction} from '../source/crash-log.js';
 
@@ -73,6 +75,9 @@ const LEVEL = colorLevel();
 function sameMap<V>(prev: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
   return prev.size === next.size && [...next].every(([k, v]) => JSON.stringify(prev.get(k)) === JSON.stringify(v)) ? prev : next;
 }
+
+const NO_SUBSCRIBE = (): (() => void) => () => {};
+const NO_STREAMS = (): undefined => undefined;
 
 /** A text box takes the keys: the filter, the answer. */
 const inText = (s: PanelState): boolean => s.filterEditing || s.popup?.kind === 'answer';
@@ -99,11 +104,13 @@ export interface AppProps {
   readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
   /** Writes this panel's selection for its data pane (source/select-source.ts); none in --mock. */
   readonly selection?: SelectionWriter | null;
+  /** Reads the streams of the monitor whose data tab shows (source/lane-streams.ts); none in --mock. */
+  readonly streams?: Pick<LaneStreams, 'want' | 'subscribe' | 'current'> | null;
   /** The Herdr actions next-blocked, next-failed, next-done (source/jump.ts): checked on each poll of the source. */
   readonly jump?: {readonly check: () => Promise<NextKind | null>} | null;
 }
 
-export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null, jump = null}: AppProps) {
+export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null, streams = null, jump = null}: AppProps) {
   const size = useTermSize(fixedSize);
   const [snap, setSnap] = useState<ViewSnapshot>(() => source.current());
   // new data waits while keys arrive in a text box (source/hold.ts)
@@ -121,6 +128,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const eventsReader = useMemo(() => givenEvents ?? new ReportReader({max: EVENTS_MAX, read: readTail}), [givenEvents]);
   const eventLog = useSyncExternalStore(eventsReader.subscribe, eventsReader.current);
   useEffect(() => source.onPoll?.(() => eventsReader.check()), [source, eventsReader]);
+  // the data tab's streams: read only while the tab shows them
+  const laneData = useSyncExternalStore(streams?.subscribe ?? NO_SUBSCRIBE, streams?.current ?? NO_STREAMS);
   // the approval banner's real paths: resolved once per new snapshot, after its render, never in the render path
   const [real, setReal] = useState<ReadonlyMap<string, string>>(() => new Map());
   // and the links of the card's Reason, in the same render
@@ -149,7 +158,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     filesCache.current.set(k, {snap, files});
     return files;
   }, [givenFilesOf, snap]);
-  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, links, events: eventLog, filesOf};
+  const inputs: Inputs = {snap, lanes, columns: size.columns, paneRows: rowsDrawn, listWidth, rowsFor, report, real, links, events: eventLog, streams: laneData, filesOf};
   const live = useRef(inputs);
   live.current = inputs;
 
@@ -260,6 +269,9 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const cursor = cursorIndex(state, rows);
   // the lane of the detail: the selected one, or the one whose details are open on the epics or the standup screen
   const lane = ctx.detailLane;
+  const dataKey = ctx.dataLane ? laneKey(ctx.dataLane) : '';
+  useEffect(() => streams?.want(ctx.dataLane), [streams, dataKey]); // eslint-disable-line react-hooks/exhaustive-deps -- another lane, not its new record
+  useEffect(() => () => streams?.want(null), [streams]);
   // the motion spinner: one timer, only while the style is spinner and the selected lane runs a node on the
   // screen (its row in the list window, or its detail); the motion budget's fallbacks (2 frames a second,
   // the selected lane only: chart-styles plan, section 4)
@@ -273,18 +285,19 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   }, [spinning]);
   // the data pane follows this panel's selected monitor (its repository, its name, a rename too) and
   // the order of the monitors of that repository (a new monitor in the list is written too)
-  const monitorOrder = lane?.monitor
-    ? [...new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.monitor && r.lane.root === lane.root ? [r.lane.lane] : [])))]
+  const at = ctx.cursorLane;
+  const monitorOrder = at?.monitor
+    ? [...new Set(rows.flatMap((r) => (r.kind === 'lane' && r.lane.monitor && r.lane.root === at.root ? [r.lane.lane] : [])))]
     : [];
-  const monitorSel = lane?.monitor ? `${commonDirOf(lane)}\t${lane.lane}\t${monitorOrder.join(',')}` : '';
+  const monitorSel = at?.monitor ? `${commonDirOf(at)}\t${at.lane}\t${monitorOrder.join(',')}` : '';
   useEffect(() => {
-    if (!selection || !monitorSel || !lane) return;
-    selection.select({repo: commonDirOf(lane), lane: lane.lane, lanes: monitorOrder});
+    if (!selection || !monitorSel || !at) return;
+    selection.select({repo: commonDirOf(at), lane: at.lane, lanes: monitorOrder});
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the selected monitor or of the order writes
   }, [selection, monitorSel]);
   // no monitor selected and no selection file yet: the first monitor's repository (the selected lane's
   // when it has monitors) with no lane, so a data pane opened now reads that repository and shows All
-  const monitors = lane?.monitor ? [] : view.snap.lanes.filter((l) => l.monitor && l.section !== 'closed');
+  const monitors = at?.monitor ? [] : view.snap.lanes.filter((l) => l.monitor && l.section !== 'closed');
   const home = monitors.find((l) => lane && l.root === lane.root) ?? monitors[0];
   const homeOrder = home ? [...new Set(monitors.filter((l) => l.root === home.root).map((l) => l.lane))] : [];
   const defaultSel = home ? `${commonDirOf(home)}\t${homeOrder.join(',')}` : '';
@@ -324,7 +337,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const height = ctx.placed ? layout.listRows : listHeight;
   const own = state.screen === 'standup'
     ? <StandupView summary={snap.standup} width={width} height={height} cursor={state.standupCursor} scroll={ctx.standup?.top ?? state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} shareable={shareable} />
-    : ctx.epicsDrawn ? <EpicsView lines={ctx.epicsDrawn} width={width} height={height} scroll={ctx.epics?.top ?? state.epicsScroll} hoverOpen={state.hoverLink} /> : null;
+    : ctx.epicsDrawn ? <EpicsView lines={ctx.epicsDrawn} monitors={ctx.epics?.monitors ?? []} selected={ctx.epicsMonitor} width={width} height={height} scroll={ctx.epics?.top ?? state.epicsScroll} hoverOpen={state.hoverLink} /> : null;
 
   return (
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
@@ -332,7 +345,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {own && !ctx.placed ? own
-        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
+        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} />}
       <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} alerts={alerts} more={alertsAll.length > alerts.length}
         layoutMs={showTimings ? layoutMs : null} />
@@ -413,6 +426,7 @@ interface ListAreaProps {
   readonly report: ReportDoc | null;
   readonly events: ReportDoc | null;
   readonly files?: readonly NodeFile[];
+  readonly streams?: TabData | null | undefined;
 }
 
 /**
@@ -420,7 +434,7 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files}: ListAreaProps) {
+function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files, streams}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
@@ -433,7 +447,7 @@ function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, lay
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} real={real}
-    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} hoverLink={state.hoverLink} drawKey={drawKey} {...(files ? {files} : {})} />;
+    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} streams={streams} dataWindowMs={state.dataWindowMs} hoverLink={state.hoverLink} drawKey={drawKey} {...(files ? {files} : {})} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>

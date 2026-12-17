@@ -41,7 +41,7 @@ check "auto-merge alone keeps the reviewer tab" "KEEP review (approve is not dec
 echo "== afk human: ready.sh says to decide at once =="
 h session afk on >/dev/null
 out="$(hready hrev)"
-check "the human node is still printed ready" "READY approve human" "$out"
+check "the question the engine recorded before AFK is open" "open question: Post the review of" "$out"
 check "a posting node: do not post, at once" "AFK approve: decide now, do not wait: do not post" "$out"
 check "with its class" "--class no-post" "$out"
 out="$(hready hpre)"

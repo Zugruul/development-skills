@@ -1,0 +1,42 @@
+ control│▌epics│standup  ` switches
+ ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
+ ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [answer] [start] [focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ MONITORING (2)                        [expand]
+     name      check  find until
+ ▸ ◉ watch-so… 11:50  2    the rain …  [stop] x
+ ▸ ◉ watch-ra… 11:50  0    the rain …  [stop] x
+
+ A GREEN GARDEN
+  ▾ Raised beds                         working
+    ██████░░ 4/5  fill-beds runs
+     ● fill-beds  review-code  reviewing 1h 30m
+  ↓ lines 1–9 of 33 · ↑↓ PgUp PgDn
+ ──────────────────────────────────────────────
+ watch-soil  monitoring · monitor  (Esc: back)
+ ‹ gra  rep  act  4 info  obs  sta  dat ›
+
+ state   monitoring for 1h 30m
+ pattern monitor
+ branch  feat/watch-soil
+ repo    garden
+ owner   head
+
+ idea
+   Mock idea for rate-limit.
+
+
+
+
+
+
+
+
+
+
+
+ [f focus] [S stop → done] [x move to closed]
+ ──────────────────────────────────────────────
+

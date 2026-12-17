@@ -404,6 +404,12 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
   return rows;
 }
 
+/** The MONITORING group alone, as the list draws it (the epics screen shows it above its table); no monitor: no rows. */
+export function monitorRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
+  const {notes: _notes, repos: _repos, ...rest} = snap;
+  return buildRows({...rest, needs: [], lanes: snap.lanes.filter((l) => l.section === 'monitoring')}, opt);
+}
+
 /** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */
 function noteRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
   const f = opt.filter.toLowerCase();

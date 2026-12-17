@@ -1,5 +1,5 @@
 // PR 1 targets: numbered tabs (graph · report · act · info) drawn and hit-tested from one
-// model, keys 1-6, badges, the narrow form with arrows, the report tab's file list, and the
+// model, keys 1-7, badges, the narrow form with arrows, the report tab's file list, and the
 // click origin taken from the layout.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';

@@ -1,0 +1,42 @@
+ control│▌epics│standup  ` switches
+ ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
+ ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [answer] [start] [focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ MONITORING (2)                            [expand] │ watch-soil  monitoring · monitor  (Esc: back)
+     name          check  find until                │ ‹ gra  rep  act  4 info  obs  sta  dat ›
+ ▸ ◉ watch-soil    11:50  2    the rain …  [stop] x │
+ ▸ ◉ watch-rain    11:50  0    the rain …  [stop] x │ state   monitoring for 1h 30m
+                                                    │ pattern monitor
+ A GREEN GARDEN                                     │ branch  feat/watch-soil
+  ▾ Raised beds                             working │ repo    garden
+    ██████░░ 4/5  fill-beds runs                    │ owner   head
+     ● fill-beds  review-code      reviewing 1h 30m │
+                                                    │ idea
+  ▾ New fence !1 ↔2                       needs you │   Mock idea for rate-limit.
+    ████░░░░ 2/4  answer paint-fence                │
+     ! paint-fence  pick           needs you 1h 30m │
+     ● post-holes  dig               working 1h 30m │
+                                                    │
+ TOOLS THAT LAST                                    │
+  ▸ Sharp shears                          closeable │
+    ████████ 3/3  check "done when"                 │
+                                                    │
+ NO INITIATIVE                                      │
+  ▾ A pond                                   queued │
+    ░░░░░░░░ 0/1  dig-pond is queued                │
+     ○ dig-pond                       queued 1h 30m │
+                                                    │
+ PARKED                                             │
+  ▾ Hedge maze                               parked │
+    ░░░░░░░░ 0/1                                    │
+     ○ draw-maze  paused: reason not… paused 1h 30m │
+                                                    │
+  ▾ No epic  1 open                                 │
+     ● sweep-yard  impl              working 1h 30m │
+                                                    │
+  ▸ Done                           1 epic · 14 days │
+                                                    │ [f focus] [S stop → done] [x move to closed]
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+

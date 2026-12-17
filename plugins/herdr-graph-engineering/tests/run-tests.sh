@@ -514,7 +514,7 @@ export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOM
 # The agent CLIs a lane may start (kind.sh): the real ones are hidden like herdr, and fakes of
 # claude, codex and opencode stand in, so every machine (a CI runner has none) sees the same kinds.
 # A section that needs other kinds builds its own PATH.
-AGENT_CLIS=" claude codex opencode gemini pi "
+AGENT_CLIS=" claude codex opencode gemini pi agy "
 SUITE_PATH="" n=0
 while IFS= read -r dir; do
     [ -n "$dir" ] || continue
