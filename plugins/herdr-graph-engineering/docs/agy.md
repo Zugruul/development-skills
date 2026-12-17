@@ -4,13 +4,21 @@ Purpose: what works when a lane agent runs on `agy`, Google's Antigravity CLI, w
 
 Back to the [quick start](../README.md). All reference pages: [index](README.md).
 
-`agy` is a kind as `claude`, `codex` and `opencode` are. Each role lists it last, so the recommended kind stays the same. Choose it with `preferred-agents`, for example `claude; impl: agy`, or for one node when the orchestrator asks.
+`agy` is a kind as `claude`, `codex` and `opencode` are, with one difference: **it runs only when you name it.** An installed agy changes nothing by itself. You name it:
+
+- in `preferred-agents`, for example `claude; impl: agy`;
+- in a role file of your own (`kind: [agy]`);
+- for one node, when the orchestrator asks which kind runs it (`--kind agy`), or as a standing choice.
+
+No shipped role names agy. `any` and `any other` do not name it. The list of kinds shows it as `on-request`, never as recommended. When the other kinds fail, `kind.sh` says `NO KIND` and does not fall back to agy.
+
+**Reviews.** For a review or a second opinion agy stays behind each other allowed kind, also behind the kind of the implementer. `agy, claude` gives a review to claude. Agy reviews only with `--kind agy`, a standing choice, or a preference that allows only agy, such as `claude; review: agy`.
 
 **The orchestrator does not run in agy.** Only lane agents do.
 
 ## Sign in first
 
-An agy without a login opens your browser on a sign-in page. So the engine never starts agy when it sees no login. It asks you with a NEEDS YOU item, `agy is not signed in: <lane> <node>`, and `kind.sh` says `NOT SIGNED IN`. While other kinds are installed, agy is left out of the list with a `WARNING`.
+An agy without a login opens your browser on a sign-in page. So the engine never starts agy when it sees no login. When you named agy, it asks you with a NEEDS YOU item, `agy is not signed in: <lane> <node>`, and `kind.sh` says `NOT SIGNED IN`. The list of kinds leaves agy out, with a `WARNING`.
 
 The plugin sees these logins. It never reads or prints a credential:
 
@@ -33,7 +41,7 @@ Remove the file when you sign out.
 | Model and effort of a role | Yes | `model:` gives `--model`. Options behind the model are kept. `effort:` gives `--effort`. Most names of `agy models` already hold the effort, such as `gemini-4-hydrogen-low` |
 | Write role | Yes, with no question for each edit | Your saved `agentMode` when it is `auto` or `accept-edits`; `auto` when none is saved; else `accept-edits`. In `accept-edits` agy asks before commands. `--dangerously-skip-permissions` is never used |
 | Read role | Held by agy in part | See "Read roles" |
-| Brief and follow-up | Yes | As for each kind, with `brief.sh` |
+| Brief and follow-up | Yes | As for each kind, with `brief.sh`. It waits until agy shows its input box: Herdr says `idle` earlier, and a text sent then is lost |
 | More folders | Yes | The lane input `add_dirs` gives `--add-dir` |
 | Result | From the result file and the screen | No hook of this plugin runs in agy |
 | Blocked on a question or a permission | Yes | Herdr shows `blocked` |
@@ -54,9 +62,13 @@ Remove the file when you sign out.
 `kind.sh` starts agy with session settings (`--settings`, a file in the state folder `herdr-graph/agy/`). Your own settings file does not change. The file holds your own permission rules and these:
 
 - allow `write_file(<lane folder>/reports)`, so the report needs no question;
-- deny `write_file(<checkout>)`, and the same for each folder of `add_dirs`.
+- deny `write_file(<checkout>)`, and the same for each folder of `add_dirs`;
+- allow `read_file(<Git folder>)` and `read_file(<repository>)`. The sandbox shows a command only the work folder, and the Git folder of a worktree is outside it. Without this rule `git rev-parse` fails, agy asks to run it outside the sandbox, and the node stops on that question. The rule mounts both read-only. `--add-dir` is not used for this: it makes a folder writable;
+- deny `read_file(<lane folder>/protected)`: protected data of other lanes can be there.
 
 A deny rule of agy wins over each other rule and mode. Its sandbox enforces it for commands too. A trial with the real agy showed both: the file tool was refused, and a shell write in the checkout failed as read-only. `kind.sh` prints `GUARD agy` when this rule is set. A command that runs outside the sandbox is not held. So the orchestrator still checks that the checkout did not change.
+
+When git cannot work there (no checkout is known, a path holds a space, or your agy settings do not parse), `kind.sh` picks another allowed kind for the read role and says why in a `WARNING`. When agy is the only allowed kind, or you chose it, it runs with that `WARNING`.
 
 Only the brief guards (`GUARD brief`) when:
 
@@ -80,6 +92,7 @@ Checked with agy 1.5.32. "Trial" is a small run with the real agy in a temporary
 | Subagents are conversations of their own, named in `brain/<id>/.system_generated/subagents/` | Files of agy |
 | Instruction files: `AGENTS.md` and `GEMINI.md`, from the folder up to the repository root; the part of a file above 24 KB is cut | Documentation that agy installs |
 | Modes: `--mode accept-edits`, `auto`, `plan`. `auto` needs a working sandbox and is not offered to each account | [Modes](https://antigravity.google/docs/cli/modes) |
+| A read role in a worktree outside the temp folder: `git rev-parse`, `log`, `status` and `diff` ran with no question, the repository was readable, the protected folder was not visible, and a write in the Git folder failed as read-only | Trial |
 | Rules: deny, then ask, then allow, in each mode | [Permissions](https://antigravity.google/docs/permissions) |
 | The sandbox has no network. A command that needs it, such as `git push`, leaves the sandbox and is reviewed | [Sandbox](https://antigravity.google/docs/sandbox) |
 | Hooks: `hooks.json` with `SessionStart`, `PreToolUse`, `PostToolUse`, `PreInvocation`, `PostInvocation`, `Stop`. `PreToolUse` can deny. A hook that fails or is too slow lets the call through | [Hooks](https://antigravity.google/docs/hooks) |

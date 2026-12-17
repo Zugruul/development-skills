@@ -1,7 +1,7 @@
 ---
 name: monitor
 description: Watches anything that can be read, through read-only probes, and reports findings with evidence and a proposed action to the orchestrator until every target meets its until.
-kind: [claude, opencode, codex, agy]
+kind: [claude, opencode, codex]
 access: read
 ---
 ## Objective

@@ -20,6 +20,8 @@
 # agy: Herdr says idle while agy waits for its own subagent, so its screen decides: a subagent, a task
 # or a queued text there counts as working. The same text is never sent again while one waits in its
 # queue (QUEUED, nothing sent), and a text Herdr saw no start for is QUEUED when the queue shows it.
+# Herdr says idle before agy has drawn its input box, and a text sent then goes to the shell: the send
+# waits for the box for HERDR_GRAPH_AGY_READY seconds (20), then ends NOT SENT.
 # Every send that is SENT or QUEUED records the round in <state>/herdr-graph/followups/<agent>.json:
 # for a node that is not running, its end is one orchestrator event (engine.sh followup_results).
 # Exit codes: 0 sent (or queued), 1 not sent (error), 2 usage, 3 blocked, 4 working (both: nothing sent),
@@ -72,7 +74,11 @@ status="$(af agent_status)" pane="$(af pane_id)" seq="$(af state_change_seq)"
 sum="$(cksum <"$file" | awk '{print $1 "-" $2}')"
 kind="$(af agent)"
 if [ "$kind" = agy ]; then
-    screen "$agent" visible 40
+    end=$((SECONDS + ${HERDR_GRAPH_AGY_READY:-20}))
+    while screen "$agent" visible 40; ! agy_box "$SCREEN_TEXT"; do
+        [ "$SECONDS" -lt "$end" ] || die "NOT SENT: agy shows no input box in the pane of $agent yet; read its screen, then send it again" 1
+        sleep 1
+    done
     if agy_queue "$SCREEN_TEXT" &&
         [ "$(jq -r '.sum // ""' "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/followups/$agent.json" 2>/dev/null)" = "$sum" ]; then
         printf 'QUEUED %s: the same text already waits in the queue of %s; not sent again\n' "$file" "$agent"

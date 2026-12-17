@@ -1,7 +1,7 @@
 ---
 name: atomic-implementer
 description: Builds one change as atomic commits in its own worktree, checks each one and pushes it to the lane's draft pull request.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: write
 ---
 ## Objective

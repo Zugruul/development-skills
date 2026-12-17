@@ -1,7 +1,7 @@
 ---
 name: investigator
 description: Investigates a question about the code or a behaviour, read-only, and writes a report.
-kind: [claude, opencode, codex, agy]
+kind: [claude, opencode, codex]
 access: read
 ---
 ## Objective

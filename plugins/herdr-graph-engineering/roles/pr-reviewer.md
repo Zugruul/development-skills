@@ -1,7 +1,7 @@
 ---
 name: pr-reviewer
 description: Reviews a pull request (or the seams between related pull requests) and drafts replies and findings; posts nothing.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: read
 ---
 ## Objective

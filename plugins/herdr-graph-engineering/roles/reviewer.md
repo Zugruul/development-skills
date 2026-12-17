@@ -1,7 +1,7 @@
 ---
 name: reviewer
 description: A second opinion on a lane's own change, read-only, by another agent kind than the implementer.
-kind: [codex, opencode, claude, agy]
+kind: [codex, opencode, claude]
 access: read
 ---
 ## Objective

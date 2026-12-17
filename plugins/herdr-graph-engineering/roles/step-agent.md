@@ -1,7 +1,7 @@
 ---
 name: step-agent
 description: Runs one step of a task lane's written graph - the brief of the step says what to do - and reports what it did.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: write
 ---
 ## Objective

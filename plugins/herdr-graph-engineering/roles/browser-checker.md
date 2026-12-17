@@ -1,7 +1,7 @@
 ---
 name: browser-checker
 description: Checks a lane's front-end change in a real browser with a throwaway harness - the real template, script and libraries, only the network stubbed - read-only, and writes a report.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: read
 ---
 ## Objective

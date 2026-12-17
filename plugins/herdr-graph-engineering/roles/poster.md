@@ -1,7 +1,7 @@
 ---
 name: poster
 description: Posts a review to one pull request - the replies and one COMMENT review with the inline findings - and reports every URL; as a lane's post step it also puts the summary in the review's body.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: write
 ---
 ## Objective

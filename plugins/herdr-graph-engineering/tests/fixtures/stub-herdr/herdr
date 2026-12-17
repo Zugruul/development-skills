@@ -119,7 +119,7 @@ case "$cmd" in
                            workspace_id: ($p | split(":")[0]), agent: $k,
                            agent_status: (if $m == "not_ready" then "blocked" else "idle" end),
                            state_change_seq: 1, cwd: "/w",
-                           screen: (if $m == "not_ready" then "Do you trust this folder?" else "" end)}')"
+                           screen: (if $m == "not_ready" then "Do you trust this folder?" elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
         save "$new"
         # HERDR_STUB_ON_START: a command run as the started agent's session start (its hooks), in the
         # env its pane was created with (tab create --env), then state.shell_env on top (what a shell

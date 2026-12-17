@@ -37,6 +37,10 @@
 # agy (src/agy.sh): model, effort, mode, extra folders and session rules. It is no candidate while it
 # has no login that this plugin can see (WARNING in the list; NOT SIGNED IN, exit 6, for a chosen
 # one): an agy without a login opens the browser. The user signs in.
+# agy runs only when the user names it: in preferred-agents, in a role file of their own, as a standing
+# choice or with --kind. The list shows it as on-request, and no pick falls back to it. For a review (the
+# role group review, or a second opinion) it stays behind every other allowed kind, the implementer's
+# too: there it runs by --kind, a standing choice, or a preference that allows only agy.
 # A lane's input add_dirs gives its agents more folders (--add-dir: claude, codex, agy).
 # Read access: agy itself refuses a write in the lane's checkout (GUARD agy: a deny rule in its
 # session settings). No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
@@ -144,6 +148,8 @@ case "$pval" in
         # any installed kind outside the default list; none: the default list itself
         defs=" $(jq -r '.default | if type == "array" then join(" ") else "" end' <<<"$ppick") "
         for k in $kinds $supported; do
+            # agy is no "any other" kind: the user names it
+            [ "$k" != agy ] || [ "$choice" = agy ] || continue
             case "$defs$allowed " in *" $k "*) continue ;; esac
             present "$k" && allowed="$allowed $k"
         done
@@ -163,13 +169,17 @@ not_preferred() { # kind -> the refusal for a present kind the preference leaves
 
 # Candidates, recommended first: role kinds that differ from --not, then other installed kinds
 # that differ from --not, then --not itself. Each line: kind<TAB>tag<TAB>why.
+agy_named=0 agy_last=1
+if jq -e '.val | type == "array" and index("agy") != null' <<<"$ppick" >/dev/null || grep -qx agy <<<"$kinds"; then agy_named=1; fi
+[ "$agy_named" = 0 ] || [ -n "$scenario" ] || [ "$(jq -rn --arg r "$role" "$PREFS_GROUPS_JQ"' $r | pgroup')" = review ] || agy_last=0
 candidates() {
     local k seen=" " rec=""
     add() { # kind tag why
         case "$seen" in *" $1 "*) return ;; esac
+        if [ "$1" = agy ] && [ "$agy_last" = 1 ] && [ "$2" != on-request ] && [ "$2" != same-kind ]; then return; fi
         seen="$seen$1 "
         local tag="$2"
-        if [ -z "$rec" ] && [ "$tag" != same-kind ]; then rec="$1"; tag="recommended"; fi
+        if [ -z "$rec" ] && [ "$tag" != same-kind ] && { [ "$tag" != on-request ] || { [ "$agy_named" = 1 ] && [ "$seen" = " agy " ]; }; }; then rec="$1"; tag="recommended"; fi
         printf '%s\t%s\t%s\n' "$1" "$tag" "$3"
     }
     for k in $(jq -r '.val | if type == "array" then .[] else empty end' <<<"$ppick"); do
@@ -181,13 +191,14 @@ candidates() {
     for k in $supported; do
         [ "$k" != "$not" ] && installed "$k" && add "$k" "" "installed, not in the role's kind list${not:+, differs from the implementer ($not)}"
     done
-    if [ -n "$not" ] && installed "$not"; then
+    if [ -n "$not" ] && installed "$not" && { [ "$not" != agy ] || [ "$agy_last" = 0 ]; }; then
         if [ -z "$rec" ]; then
             add "$not" same-kind "the implementer's kind and the only one left; the review would be same-model"
         else
             add "$not" same-kind "the implementer's kind; the review would be same-model"
         fi
     fi
+    if [ "$agy_last" = 1 ] && installed agy; then add agy on-request "never picked by itself here; it runs when the user chooses it"; fi
 }
 
 standing() { # -> the session's standing kind for the role, or nothing
@@ -207,7 +218,7 @@ agy_for_role() { # the arguments of agy for this role and lane (AGY_ARGS, AGY_HE
 # a read role where git does not work for agy would stop on a question: another allowed kind goes
 # first (never the implementer's); agy stays in the list, for the user's own choice
 if [ "$access" = read ] && [ "$(head -1 <<<"$list" | cut -f1)" = agy ] &&
-    [ -n "$(awk -F '\t' 'NR > 1 && $2 != "same-kind"' <<<"$list")" ]; then
+    [ -n "$(awk -F '\t' 'NR > 1 && $2 == ""' <<<"$list")" ]; then
     agy_for_role
     if [ -n "$AGY_GIT" ]; then
         list="$(awk -F '\t' -v OFS='\t' 'NR == 1 {$2 = ""; last = $0; next} NR == 2 {$2 = "recommended"} $2 == "same-kind" && last != "" {print last; last = ""} {print} END {if (last != "") print last}' <<<"$list")"
@@ -244,10 +255,10 @@ prefs_lines() {
     [ "$pkey" = none ] || printf 'PREFERRED %s (%s, %s)\n' "${allowed:-any}" "$pscope" "$pkey"
     [ -z "$pnotes" ] || printf '%s\n' "$pnotes"
     [ -z "$diversity" ] || printf '%s\n' "$diversity"
-    [ -z "$nologin" ] || printf 'WARNING agy is not signed in, so it is left out: %s\n' "${nologin#NOT SIGNED IN: }"
+    [ -z "$nologin" ] || { [ "$agy_named" = 0 ] && [ "$mode" != list ]; } || printf 'WARNING agy is not signed in, so it is left out: %s\n' "${nologin#NOT SIGNED IN: }"
 }
 if [ -z "$list" ]; then
-    [ -z "$nologin" ] || die "$nologin" 6
+    [ -z "$nologin" ] || [ "$agy_named" = 0 ] || die "$nologin" 6
     others="" left=""
     [ -z "$supported" ] || others=" nor any other kind herdr supports"
     [ "$without" = " " ] || left=" (left out:${without% })"
@@ -287,7 +298,7 @@ if [ -n "$choice" ]; then
     installed "$choice" || die "NOT INSTALLED: $choice is not an installed kind herdr supports" 6
     data_ok "$choice" || die "NO ALLOWED PROFILE: $choice has no profile that may handle $dtags ($dwhy)" 6
     if [ -n "$not" ] && [ "$choice" = "$not" ] && [ "$sameok" -eq 0 ]; then
-        other="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "same-kind" {print $1; exit}')"
+        other="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "same-kind" && $2 != "on-request" {print $1; exit}')"
         [ -z "$other" ] || die "SAME KIND: $choice is the implementer's kind and $other is allowed; a review is never by the implementer's kind while another kind is allowed (pick another kind; the user's own same-model pick: --same-kind-ok)" 6
     fi
     pick="$choice"
@@ -296,7 +307,8 @@ else
     if [ -n "$s" ] && [ "$s" != "$not" ] && installed "$s" && data_ok "$s"; then
         pick="$s"
     else
-        pick="$(printf '%s\n' "$list" | head -1 | cut -f1)"
+        pick="$(printf '%s\n' "$list" | awk -F '\t' '$2 != "on-request" {print $1; exit}')"
+        [ -n "$pick" ] || die "NO KIND: only agy is left for $role, and it runs only when the user names it (preferred-agents, their own role file, or --kind agy)" 6
     fi
 fi
 prefs_lines

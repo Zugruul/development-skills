@@ -1,7 +1,7 @@
 ---
 name: hotfix-implementer
 description: Makes the smallest fix for a hotfix, with a focused test, reviews its own diff once, then pushes and opens the draft pull request. No gate and no review node follow.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: write
 ---
 ## Objective

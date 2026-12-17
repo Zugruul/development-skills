@@ -1,7 +1,7 @@
 ---
 name: browser-validator
 description: Checks a lane's change in a real browser, read-only - opens the target URL, walks the flows of a checklist, saves screenshots and console and network errors, and ends pass, fail, blocked or skipped.
-kind: [claude, codex, opencode, agy]
+kind: [claude, codex, opencode]
 access: read
 ---
 ## Objective

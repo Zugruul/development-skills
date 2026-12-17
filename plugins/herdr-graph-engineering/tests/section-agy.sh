@@ -277,6 +277,15 @@ check "the same text again while one waits there: not sent again" "already waits
 check_absent "really not" "agent prompt" "$(cat "$Y_TMP/calls.log")"
 printf 'Use port 81.\n' >"$Y_TMP/msg.txt"
 check "another text goes out" "QUEUED" "$(ysend --steer)"
+yscreen "user@host:~/wt$ agy --mode auto"
+out="$(HERDR_GRAPH_AGY_READY=1 ysend)"; rc=$?
+check_rc "agy has not drawn its input box yet: the text would go to the shell" 1 "$rc"
+check "so it is not sent" "NOT SENT: agy shows no input box" "$out"
+check_absent "really not sent" "agent prompt" "$(cat "$Y_TMP/calls.log")"
+yscreen "  Ready.
+
+$yfoot"
+check "with the input box it is" "SENT" "$(ysend)"
 yscreen "  I think I am done.
 
 $yfoot"
@@ -346,6 +355,7 @@ check "the list says so" "CANDIDATE agy on-request" "$(ypick reviewer --not clau
 check "claude for it is not refused because of agy" "KIND claude" "$(ypick reviewer --not claude --kind claude)"
 check "a failed claude: no kind, and not agy" "NO KIND" "$(ypick reviewer --without claude)"
 check "also for an implementer" "NO KIND" "$(ypick implementer --without claude)"
+check "agy wrote the change and claude failed: still no review by agy itself" "NO KIND" "$(ypick reviewer --not agy --without claude)"
 ypref "claude; review: any other"
 check "any other kind for a review does not name agy" "KIND claude" "$(ypick reviewer --not claude)"
 ypref "agy, claude"

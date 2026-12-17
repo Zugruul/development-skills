@@ -232,6 +232,8 @@ background_work() { # client kind, screen text -> 0 when it does
           else false end' >/dev/null 2>&1
 }
 
+# agy_box SCREEN: 0 when agy shows its input box, or when nothing could be read of the screen
+agy_box() { [ -z "${1//[[:space:]]/}" ] || agy_prompts "$1" | grep '^❯' >/dev/null; }
 # agy_queue SCREEN: 0 when a text waits in agy's queue; agy reads it only after its present work
 agy_queue() { grep -q '^[[:space:]]*Press up to edit queued messages' <<<"$1"; }
 
