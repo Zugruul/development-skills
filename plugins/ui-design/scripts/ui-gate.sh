@@ -24,6 +24,10 @@
 # and fails when its red bar shows.
 # Chrome: $UI_GATE_CHROME, else found on PATH or at the usual app paths
 # (scripts/src/chrome.sh). Hub state and port as ui-hub.sh finds them.
+# After a time limit only, the gate loads an empty page in the same Chrome
+# (limit: $UI_GATE_PROBE_TIMEOUT seconds, default 15). When that hangs too, the
+# browser is the cause: the gate uses another installed Chrome that exits on
+# the empty page, and names it, or exits 2.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PLUGIN="$(cd "$HERE/.." && pwd)"
@@ -57,6 +61,9 @@ if [[ -z "$id$file$url" ]]; then usage >&2; exit 2; fi
 [[ $shots -eq 1 && -n "$file$url" ]] && die "--shots needs a card id: the screenshots go to the hub state, next to the card"
 [[ "$limit" =~ ^[0-9]+$ && "$limit" -gt 0 ]] || die "--timeout needs a whole number of seconds"
 
+probe_limit="${UI_GATE_PROBE_TIMEOUT:-15}"
+[[ "$probe_limit" =~ ^[0-9]+$ && "$probe_limit" -gt 0 ]] || die "UI_GATE_PROBE_TIMEOUT needs a whole number of seconds"
+
 chrome="$(ui_design_find_chrome)" || exit 2
 
 # uri <text> -- percent-encoded for a query value.
@@ -79,10 +86,9 @@ fi
 if [[ -n "$file" ]]; then
     [[ -f "$file" ]] || die "no file $file"
     abs="$(cd "$(dirname "$file")" && pwd -P)/$(basename "$file")"
-    page_url="$(ui_design_file_url "$chrome" "$abs")"
-    axe="$(ui_design_file_url "$chrome" "$PLUGIN/scripts/vendor/axe.min.js")"
     target="$file"
-    load() { echo "${page_url}?$1&axe=$(uri "$axe")"; }
+    # per load: another Chrome can need another form of the same path (WSL)
+    load() { echo "$(ui_design_file_url "$chrome" "$abs")?$1&axe=$(uri "$(ui_design_file_url "$chrome" "$PLUGIN/scripts/vendor/axe.min.js")")"; }
 elif [[ -n "$url" ]]; then
     target="$url"
     load() { if [[ "$url" == *\?* ]]; then echo "$url&$1"; else echo "$url?$1"; fi; }
@@ -117,16 +123,56 @@ stamp() {
 }
 
 work="$(mktemp -d)"
-trap 'rm -rf "${work:?}"' EXIT
+trap '[[ -z "$UI_DESIGN_RUN_PID" ]] || ui_design_stop_tree "$UI_DESIGN_RUN_PID"; rm -rf "${work:?}"' EXIT
 budget="${UI_GATE_BUDGET:-30000}"
 
-# dump <query> <out> -- one Chrome run; dies on a time limit or an empty DOM.
+# dom_of <chrome> <seconds> <url> <out> -- one Chrome run that dumps the DOM.
+dom_of() {
+    # always reduced motion (N5); ui_design_chrome adds $UI_GATE_CHROME_FLAGS
+    ui_design_chrome "$1" "$2" "$4" "$work/chrome.err" \
+        --dump-dom "--virtual-time-budget=$budget" --force-prefers-reduced-motion "$3"
+}
+
+# probe <chrome> -- does this Chrome print an empty page and exit? When not,
+# returns 1 with the reason in $why.
+why=""
+probe() {
+    local rc
+    dom_of "$1" "$probe_limit" about:blank "$work/probe.html"; rc=$?
+    if [[ $rc -eq 124 ]]; then why="hangs also on an empty page (no exit in ${probe_limit}s)"; return 1; fi
+    if [[ $rc -ne 0 || ! -s "$work/probe.html" ]]; then why="fails also on an empty page (exit $rc)"; return 1; fi
+}
+
+# other_chrome -- after a time limit: returns when $chrome works on an empty
+# page (the page is slow); else sets $chrome to another installed one that
+# works and returns 1; dies when there is none.
+other_chrome() {
+    local c t bad tried=()
+    probe "$chrome" && return 0
+    bad="Chrome timed out after ${limit}s on $target: the browser $chrome $why"
+    tried=("$chrome")
+    while IFS= read -r c; do
+        [[ -n "$c" ]] || continue
+        for t in "${tried[@]}"; do [[ "$c" -ef "$t" ]] && continue 2; done
+        tried+=("$c")
+        if probe "$c"; then
+            echo "GATE NOTE: $bad; using $c for this check" >&2
+            chrome="$c"
+            return 1
+        fi
+        bad="$bad; the browser $c $why"
+    done <<<"$(ui_design_list_chromes)"
+    die "$bad. The page was not checked, and no other installed browser works. Repair or update this browser, or install Chrome or Chromium and set UI_GATE_CHROME to its binary, then gate again"
+}
+
+# dump <query> <out> -- the DOM of the page; dies on a time limit or an empty DOM.
 dump() {
     local rc
-    # always reduced motion (N5); ui_design_chrome adds $UI_GATE_CHROME_FLAGS
-    ui_design_chrome "$chrome" "$limit" "$2" "$work/chrome.err" \
-        --dump-dom "--virtual-time-budget=$budget" --force-prefers-reduced-motion "$(load "$1$extra_q")"; rc=$?
-    [[ $rc -eq 124 ]] && die "Chrome timed out after ${limit}s on $target"
+    dom_of "$chrome" "$limit" "$(load "$1$extra_q")" "$2"; rc=$?
+    if [[ $rc -eq 124 ]] && ! other_chrome; then
+        dom_of "$chrome" "$limit" "$(load "$1$extra_q")" "$2"; rc=$?
+    fi
+    [[ $rc -eq 124 ]] && die "Chrome timed out after ${limit}s on $target: the browser $chrome exits on an empty page, so the page is too slow or never finishes (a longer limit: --timeout SECONDS)"
     if [[ ! -s "$2" ]]; then
         tail -5 "$work/chrome.err" >&2
         die "Chrome printed no DOM for $target (exit $rc)"

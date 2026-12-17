@@ -48,6 +48,8 @@ out="$(UI_GATE_CHROME_NAMES="" UI_GATE_CHROME_PATHS="$_gtmp/apps/Google Chrome.a
 check_rc "finds a Chrome at a fixed path with spaces (the macOS app)" 0 "$rc"
 
 export UI_GATE_CHROME="$STUB"
+# no browser of the host is ever "another installed browser" in these cases
+export UI_GATE_CHROME_NAMES="" UI_GATE_CHROME_PATHS=""
 # --- a clean page -------------------------------------------------------------
 : >"$STUB_CHROME_DIR/args"
 out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" --file "$_gtmp/page.html" 2>"$_gtmp/err")"; rc=$?
@@ -148,6 +150,100 @@ check "and says the page did not load" "no DOM" "$out"
 out="$(STUB_CHROME_DOM="$_gtmp/clean.html" STUB_CHROME_SLEEP=5 UI_GATE_TIMEOUT=1 bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
 check_rc "Chrome over the time limit: exit 2" 2 "$rc"
 check "and says it timed out" "timed out after 1s" "$out"
+
+# --- a browser that does not exit is not a slow page ---------------------------
+# Three fake browsers: one never exits, one exits only on the empty page, one
+# works. The first two wait in a child process and record both process ids.
+mkdir -p "$_gtmp/br"
+cat >"$_gtmp/br/hang" <<'FAKE'
+#!/usr/bin/env bash
+echo "hang ${*: -1}" >>"$STUB_CHROME_DIR/calls"
+sleep 300 &
+echo "$$ $!" >>"$STUB_CHROME_DIR/pids"
+wait
+FAKE
+cat >"$_gtmp/br/slow" <<'FAKE'
+#!/usr/bin/env bash
+echo "slow ${*: -1}" >>"$STUB_CHROME_DIR/calls"
+[[ "${*: -1}" == about:blank ]] && { echo '<html><head></head><body></body></html>'; exit 0; }
+sleep 300 &
+echo "$$ $!" >>"$STUB_CHROME_DIR/pids"
+wait
+FAKE
+cat >"$_gtmp/br/works" <<FAKE
+#!/usr/bin/env bash
+echo "works \${*: -1}" >>"\$STUB_CHROME_DIR/calls"
+exec "$STUB" "\$@"
+FAKE
+chmod +x "$_gtmp/br/hang" "$_gtmp/br/slow" "$_gtmp/br/works"
+ln -s hang "$_gtmp/br/hang-link"
+# browsers <UI_GATE_CHROME> <other known paths> <dom> -- one gate run; sets out, rc, calls.
+browsers() {
+    : >"$STUB_CHROME_DIR/calls"; : >"$STUB_CHROME_DIR/pids"
+    out="$(UI_GATE_CHROME="$1" UI_GATE_CHROME_PATHS="$2" STUB_CHROME_DOM="$3" UI_GATE_TIMEOUT=1 UI_GATE_PROBE_TIMEOUT=1 \
+        bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+    calls="$(cat "$STUB_CHROME_DIR/calls")"
+}
+# alive -- the recorded browser processes that still run (and stops them).
+alive() {
+    local p n=0
+    # shellcheck disable=SC2013  # words are wanted: two process ids on a line
+    for p in $(cat "$STUB_CHROME_DIR/pids"); do kill -0 "$p" 2>/dev/null && { n=$((n + 1)); kill "$p" 2>/dev/null; }; done
+    echo "$n"
+}
+# the user's own copy of the same browser: the gate must leave it alone
+: >"$STUB_CHROME_DIR/pids"
+"$_gtmp/br/hang" own-page >/dev/null 2>&1 & _ownpid=$!
+for _i in 1 2 3 4 5 6 7 8 9 10; do [[ -s "$STUB_CHROME_DIR/pids" ]] && break; sleep 0.2; done
+_own="$(cat "$STUB_CHROME_DIR/pids")"
+
+browsers "$_gtmp/br/hang" "$_gtmp/br/hang-link" "$_gtmp/clean.html"
+check_rc "a browser that never exits: exit 2" 2 "$rc"
+check "it says that the browser hangs also on an empty page" "$_gtmp/br/hang hangs also on an empty page" "$out"
+check "it gives an instruction" "set UI_GATE_CHROME" "$out"
+check_absent "it never passes without a check" "GATE PASS" "$out"
+check_absent "a link to the same browser is not another browser" "hang-link" "$out"
+check_rc "it loads the page once and the empty page once" 2 "$(wc -l <<<"$calls")"
+check_rc "the gate stops the browser and its child processes" 0 "$(alive)"
+
+browsers "$_gtmp/br/slow" "$_gtmp/br/works" "$_gtmp/clean.html"
+check_rc "a page that is too slow: exit 2" 2 "$rc"
+check "it says that the page is too slow" "the page is too slow" "$out"
+check_absent "it does not blame the browser" "hangs also on an empty page" "$out"
+check_absent "it does not change the browser" "works " "$calls"
+check_rc "the gate stops the browser of a slow page" 0 "$(alive)"
+
+browsers "$_gtmp/br/hang" "$_gtmp/br/works" "$_gtmp/clean.html"
+check_rc "another known browser that works does the check: exit 0" 0 "$rc"
+check "it names the browser that hangs" "$_gtmp/br/hang hangs also on an empty page" "$out"
+check "it names the browser that it uses" "using $_gtmp/br/works" "$out"
+check "the other browser loads the real page" "works file://$_gtmp/page.html?audit=all" "$calls"
+check_rc "the gate stops the browser that hangs" 0 "$(alive)"
+browsers "$_gtmp/br/hang" "$_gtmp/br/works" "$_gtmp/bad.html"
+check_rc "the other browser can also fail the page: exit 1" 1 "$rc"
+alive >/dev/null
+
+browsers "$_gtmp/br/hang" "$_gtmp/br/slow" "$_gtmp/clean.html"
+check_rc "a page that is too slow in the other browser: exit 2" 2 "$rc"
+check "it says so for the other browser" "$_gtmp/br/slow exits on an empty page, so the page is too slow" "$out"
+check_rc "the gate stops both browsers" 0 "$(alive)"
+
+browsers "$_gtmp/br/works" "" "$_gtmp/clean.html"
+check_rc "a browser that works passes" 0 "$rc"
+check_absent "a normal run does not load the empty page" "about:blank" "$calls"
+
+: >"$STUB_CHROME_DIR/pids"
+UI_GATE_CHROME="$_gtmp/br/hang" bash "$GATE" --file "$_gtmp/page.html" >/dev/null 2>&1 & _gatepid=$!
+for _i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do [[ -s "$STUB_CHROME_DIR/pids" ]] && break; sleep 0.2; done
+kill "$_gatepid" 2>/dev/null; wait "$_gatepid" 2>/dev/null
+check "the stopped gate had started its browser" " " "$(cat "$STUB_CHROME_DIR/pids")"
+check_rc "a gate that is stopped stops its browser" 0 "$(alive)"
+
+r=ALIVE; for _p in $_own; do kill -0 "$_p" 2>/dev/null || r=STOPPED; done
+check "the gate does not stop a browser that it did not start" ALIVE "$r"
+for _p in $_own; do kill "$_p" 2>/dev/null; done; wait "$_ownpid" 2>/dev/null
+out="$(UI_GATE_PROBE_TIMEOUT=soon bash "$GATE" --file "$_gtmp/page.html" 2>&1)"; rc=$?
+check_rc "UI_GATE_PROBE_TIMEOUT that is not a number: exit 2" 2 "$rc"
 
 # --- a card on the hub ---------------------------------------------------------
 out="$(STUB_CHROME_DOM="$_gtmp/clean.html" bash "$GATE" d1 2>&1)"; rc=$?
@@ -253,5 +349,5 @@ out="$(bash "$GATE" 2>&1)"; rc=$?
 check_rc "no target: exit 2" 2 "$rc"
 check "no target: prints the usage" "ui-gate.sh <id>" "$out"
 
-unset UI_GATE_CHROME UI_HUB_STATE STUB_CHROME_DIR
+unset UI_GATE_CHROME UI_GATE_CHROME_NAMES UI_GATE_CHROME_PATHS UI_HUB_STATE STUB_CHROME_DIR
 rm -rf "${_gtmp:?}"
