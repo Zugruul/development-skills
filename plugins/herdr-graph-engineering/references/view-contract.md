@@ -91,8 +91,8 @@ Rules of a lane entry:
 
 - An open lane is as in `view.json`.
 - A CLOSED lane is its summary (`$defs/laneSlim`), with `slim: true`. The summary leaves out a field that is null. `idea`, `why` and `question` have at most 200 characters. `prs` keep only the checks that do not pass. `nodes` keep only `node`, `status`, `runs_total` and the times of the newest 10 finished runs. `costs` keep only their totals.
-- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`.
-- For the full record of a CLOSED lane, a front end reads the lane's entry in `view.json`.
+- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`. The engine writes `view-panel.json` some seconds after `view.json`: a front end that already shows it may wait up to 30 s for the new one.
+- For the full record of a CLOSED lane, a front end reads the lane's file in `view.d/` (found by `index.json`), or the lane's entry in `view.json` when it has none.
 - The scripts read only `view.json`.
 
 ## view-repos.json
