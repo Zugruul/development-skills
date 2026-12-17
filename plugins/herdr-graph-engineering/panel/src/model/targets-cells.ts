@@ -12,7 +12,7 @@ import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} from './editor-cells.js';
 import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
-import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
+import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import type {Line} from './lines.js';
 import {START_MARK, type Row} from './row-model.js';
@@ -24,6 +24,8 @@ import {type AuditFilter, type ObsTab} from './observe.js';
 import {obsSegments} from './observe-cells.js';
 import type {ReportDoc} from './report-doc.js';
 import type {NodeFile} from './node-file.js';
+import {openAt} from './data-view.js';
+import type {TabData} from './data-tab.js';
 import {standupBadge} from './standup.js';
 import {bannerLines, CHOICES_LEFT, needsChoiceLines, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
 import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
@@ -79,7 +81,7 @@ export interface TabSegment {
   readonly dot?: boolean;
 }
 
-const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability', standup: 'standup'};
+const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability', standup: 'standup', data: 'data'};
 
 /** A tab's badge: the report files, the activity lines, the standup entries not shared; the graph tab shows a dot while the lane asks. */
 function badge(lane: Lane | null, tab: DetailTab): string {
@@ -102,6 +104,7 @@ const cells = (segs: readonly TabSegment[]): number => segs.reduce((n, s) => n +
  */
 export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): TabSegment[] {
   const dot = asksUser(lane);
+  const tabs = tabsOf(lane);
   const mark = (t: DetailTab): string => (t === 'graph' && dot ? '●' : '');
   const seg = (t: DetailTab, text: string): TabSegment => ({text, tab: t, active: t === tab, dot: t === 'graph' && dot});
   const full = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${badge(lane, t)}${mark(t)} `);
@@ -110,13 +113,13 @@ export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): T
   const named = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${mark(t)} `);
   const arrows = (segs: TabSegment[]): TabSegment[] => [{text: '‹', step: -1}, ...segs, {text: '›', step: 1}];
   const forms: TabSegment[][] = [
-    DETAIL_TABS.map(full),
-    arrows(DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t)))),
-    DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t))),
-    DETAIL_TABS.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
-    DETAIL_TABS.map(num),
+    tabs.map(full),
+    arrows(tabs.map((t, i) => (t === tab ? full(t, i) : short(t)))),
+    tabs.map((t, i) => (t === tab ? full(t, i) : short(t))),
+    tabs.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
+    tabs.map(num),
     // the narrowest: each number and one space, the active one too
-    DETAIL_TABS.map((t, i) => seg(t, `${i + 1}${mark(t)} `)),
+    tabs.map((t, i) => seg(t, `${i + 1}${mark(t)} `)),
   ];
   return forms.find((f) => cells(f) <= width) ?? (forms.at(-1) as TabSegment[]);
 }
@@ -142,10 +145,12 @@ export interface TargetState {
   /** The observability tab's sub-tab and audit filter: its sub-tab row and filter chips are targets. */
   readonly obsTab?: ObsTab;
   readonly auditFilter?: AuditFilter;
+  /** The data tab's time window. */
+  readonly dataWindowMs?: number;
 }
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null; readonly nodeFiles?: readonly NodeFile[]}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null; readonly nodeFiles?: readonly NodeFile[]; readonly streams?: TabData | null}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -216,6 +221,15 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
       x = to;
     }
     return null;
+  }
+  // the data tab's body: the [report] of a log line opens its file, as in the data pane
+  if (state.tab === 'data' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
+    const rows = detailBodyRows(d.height);
+    const lines = detailLines(ctx.lane, 'data', ctx.now ?? new Date().toISOString(), d.width, 0, {height: rows, streams: ctx.streams, dataWindowMs: state.dataWindowMs});
+    const win = windowFor(lines.length, rows);
+    if (line - bodyTop >= win.rows) return null;
+    const url = openAt(lines[Math.min(state.detailScroll, win.max) + line - bodyTop], col - d.left);
+    return url === null ? null : {line, from: col, to: col + 1, intent: {type: 'open', url}};
   }
   // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
   if (state.tab === 'graph' && ctx.lane && line >= bodyTop) {

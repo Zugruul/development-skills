@@ -17,7 +17,9 @@ import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Line, Seg} from '../model/lines.js';
 import {asDetail, closeInPlace} from './in-place.js';
-import type {Intent} from './intent.js';
+import {onMonitors} from './epics.js';
+import type {TabData} from '../model/data-tab.js';
+import {shownTab, type Intent} from './intent.js';
 import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
@@ -43,6 +45,8 @@ export interface Context extends DataContext {
   readonly epicsDrawn?: readonly Line[];
   /** The lane whose details are open on the epics or the standup screen (state/in-place.ts). */
   readonly placed?: Lane;
+  /** The data tab: the streams of the monitor as read (source/lane-streams.ts). */
+  readonly streams?: TabData | null | undefined;
   /** The next move card as drawn (state/context.ts): a click on its buttons acts on its move. */
   readonly card?: {readonly top: number; readonly rows: number; readonly lines: readonly CardLine[]};
 }
@@ -205,7 +209,7 @@ function detailTarget(given: PanelState, line: number, col: number, ctx: Context
   const state = ctx.placed ? asDetail(given, ctx.placed).state : given;
   const lane = ctx.placed ?? selectedLane(state, ctx);
   if (!lane) return null;
-  return targetAt({...state, boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {})}, line, col);
+  return targetAt({...state, tab: shownTab(state.tab, lane), boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {}), ...(ctx.streams !== undefined ? {streams: ctx.streams} : {})}, line, col);
 }
 
 /** A click in the detail (or the wide preview): only its targets act (model/targets-cells.ts). */
@@ -216,18 +220,37 @@ function detailHit(state: PanelState, line: number, col: number, ctx: Context): 
   return () => update(state, target.intent, ctx);
 }
 
-/** The piece of the epics screen at a pane line and column, or null. */
-function epicsSeg(state: PanelState, line: number, col: number, ctx: Context): Seg | null {
+/** The line of the epics screen at a pane line, or -1. */
+function epicsLineAt(line: number, ctx: Context): number {
   const e = ctx.epics;
-  if (!e || !ctx.epicsDrawn) return null;
+  if (!e) return -1;
   const win = windowFor(e.total, e.rows);
   const r = line - ctx.layout.listTop;
-  return r < 0 || r >= win.rows ? null : segAt(ctx.epicsDrawn[Math.max(0, Math.min(e.top, win.max)) + r], col);
+  return r < 0 || r >= win.rows ? -1 : Math.max(0, Math.min(e.top, win.max)) + r;
+}
+
+/** The piece of the epics screen at a pane line and column, or null. */
+function epicsSeg(line: number, col: number, ctx: Context): Seg | null {
+  return segAt(ctx.epicsDrawn?.[epicsLineAt(line, ctx)], col);
+}
+
+/** A click on the monitors above the table: what it does on the control screen. */
+function monitorHit(state: PanelState, row: Row, idx: number, line: number, col: number, ctx: Context): Hit | null {
+  const width = ctx.placed ? ctx.layout.listWidth : (ctx.columns ?? 80) - 2;
+  if (col < 0 || col >= width) return null;
+  if (row.kind === 'header') {
+    const b = groupButtons(row, width).find((g) => col >= g.from && col < g.to);
+    return b ? () => onMonitors(state, ctx, (s, c) => foldGroup(s, row.section, b.open, c)) : null;
+  }
+  return isSelectable(row) ? () => onMonitors(state, ctx, (s, c) => rowClick(s, row, idx, line, col, {...ctx, ...c, popup: ctx.popup, layout: {...ctx.layout, listWidth: width}})) : null;
 }
 
 /** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it, the number of a pull request opens it in the browser. */
 function epicsHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
-  const at = epicsSeg(state, line, col, ctx);
+  const idx = epicsLineAt(line, ctx);
+  const monitor = ctx.epics?.monitors[idx];
+  if (monitor) return monitorHit(state, monitor, idx, line, col, ctx);
+  const at = epicsSeg(line, col, ctx);
   if (at?.item === undefined) return null;
   const index = at.item;
   return () => update(state, {type: at.fold !== undefined ? 'epicsFold' : at.open ? 'epicsPr' : 'epicsItem', index}, ctx);
@@ -334,7 +357,7 @@ function linkAt(state: PanelState, line: number, col: number, ctx: Context): str
   const d = ctx.layout.detail;
   const onDetail = d !== null && line >= d.top && col >= d.left;
   // the number of a pull request on the epics screen
-  if (state.screen === 'epics' && !(ctx.placed && onDetail)) return epicsSeg(state, line, col, ctx)?.open ?? null;
+  if (state.screen === 'epics' && !(ctx.placed && onDetail)) return epicsSeg(line, col, ctx)?.open ?? null;
   if (!onDetail) return null;
   const target = detailTarget(state, line, col, ctx);
   return target?.intent.type === 'open' ? target.intent.url : null;

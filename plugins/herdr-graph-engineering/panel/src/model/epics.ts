@@ -5,6 +5,7 @@
 
 import {laneKey, prLabel, prTone, type PrTone} from './derive.js';
 import {cleanText} from './clean.js';
+import type {Row} from './row-model.js';
 import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, PullRequest, Screen} from './types.js';
 
 export type {EpicsRead} from './types.js';
@@ -137,7 +138,17 @@ export interface EpicPrItem {
   readonly url: string;
 }
 
-export type EpicItem =
+/** A row of the MONITORING group above the table (the rows of the control screen) that the cursor stops on. */
+export interface EpicMonitorItem {
+  readonly kind: 'monitor';
+  readonly id: string;
+  readonly row: Row;
+  readonly lane: Lane;
+}
+export const monitorItemId = (rowId: string): string => `m:${rowId}`;
+
+/** A row of the table. */
+export type EpicTableItem =
   | ({readonly kind: 'epic'; readonly id: string; readonly epic: Epic; readonly ready: boolean} & Fold)
   | EpicTaskItem
   | EpicPrItem
@@ -145,8 +156,10 @@ export type EpicItem =
   | ({readonly kind: 'done'; readonly id: string; readonly count: number} & Fold)
   | {readonly kind: 'closed'; readonly id: string; readonly epic: Epic};
 
+export type EpicItem = EpicTableItem | EpicMonitorItem;
+
 /** A line of the screen: an item, or a text between the items (a heading, the "done when" sentence of the epic above it). */
-export type EpicEntry = EpicItem
+export type EpicEntry = EpicTableItem
   | {readonly kind: 'head'; readonly text: string; readonly initiative: boolean}
   | {readonly kind: 'note'; readonly text: string};
 
@@ -162,14 +175,14 @@ export interface EpicsView {
   /** The lines above the list: the warning, the repositories not counted yet, why the last read failed. */
   readonly notes: readonly string[];
   readonly groups: readonly (readonly EpicEntry[])[];
-  /** The rows that the cursor stops on, in order. */
-  readonly items: readonly EpicItem[];
+  /** The rows of the table that the cursor stops on, in order. */
+  readonly items: readonly EpicTableItem[];
   readonly tasks: readonly EpicTask[];
   /** What shows in place of the list while no group shows. */
   readonly empty: readonly string[];
 }
 
-const isItem = (e: EpicEntry): e is EpicItem => e.kind !== 'head' && e.kind !== 'note';
+const isItem = (e: EpicEntry): e is EpicTableItem => e.kind !== 'head' && e.kind !== 'note';
 /** The open and queued tasks of a group: the sum of its open counts. */
 export const openCount = (g: EpicGroup): number => g.open.needs + g.open.working + g.open.landable + g.open.queued + g.open.quiet;
 export const epicItemId = (epicId: string): string => `e:${epicId}`;
@@ -216,6 +229,11 @@ export function taskPrs(task: EpicTaskItem): EpicPrItem[] {
 
 /** The task of a row: the task itself, or the one that a pull request line is under. */
 export const taskOf = (i: EpicItem | undefined): EpicTaskItem | undefined => (i?.kind === 'task' ? i : i?.kind === 'pr' ? i.task : undefined);
+
+/** The lane that the keys act on in a row: a task (also on one of its pull requests) or a monitor. */
+export function laneOf(i: EpicItem | undefined): {readonly key: string; readonly name: string; readonly lane: Lane | null} | undefined {
+  return i?.kind === 'monitor' ? {key: laneKey(i.lane), name: i.lane.lane, lane: i.lane} : taskOf(i);
+}
 
 /** The lanes by key, for the epics screen and for the App: an open lane wins over a closed one with the same name. */
 export function openFirst(lanes: readonly Lane[]): ReadonlyMap<string, Lane> {
@@ -267,7 +285,7 @@ export function epicsScreen(read: EpicsRead, lanes: ReadonlyMap<string, Lane>, f
       return {kind: 'task', id: `t:${refKey(l)}`, key: refKey(l), group, name: l.lane, ref: l, lane, prs: lane?.prs.length ?? 0, fold, ...foldOf(fold, true, false)};
     });
   const keep = (items: readonly EpicTaskItem[]): void => { for (const i of items) tasks.push({key: i.key, group: i.group, lane: i.lane, fold: i.fold}); };
-  const drawn = (items: readonly EpicTaskItem[]): EpicItem[] => items.flatMap((i): EpicItem[] => (i.folded ? [i] : [i, ...taskPrs(i)]));
+  const drawn = (items: readonly EpicTaskItem[]): EpicTableItem[] => items.flatMap((i): EpicTableItem[] => (i.folded ? [i] : [i, ...taskPrs(i)]));
 
   const epicEntries = (e: Epic, parent: boolean): EpicEntry[] => {
     const id = epicItemId(e.id);
@@ -275,7 +293,7 @@ export function epicsScreen(read: EpicsRead, lanes: ReadonlyMap<string, Lane>, f
     const found = f !== '' && e.lanes.some((l) => l.place === 'open' && hit(l.lane));
     if (!named && !found) return [];
     const ready = isReady(e);
-    const item: EpicItem = {kind: 'epic', id, epic: e, ready, ...foldOf(id, ready, found)};
+    const item: EpicTableItem = {kind: 'epic', id, epic: e, ready, ...foldOf(id, ready, found)};
     const under = taskItems(e, id, named);
     keep(under);
     if (item.folded) return [item];
@@ -295,15 +313,15 @@ export function epicsScreen(read: EpicsRead, lanes: ReadonlyMap<string, Lane>, f
   const alone = taskItems(d.none, NONE_ID, !f);
   if (f ? alone.length : openCount(d.none)) {
     keep(alone);
-    const item: EpicItem = {kind: 'none', id: NONE_ID, open: openCount(d.none), ...foldOf(NONE_ID, false, f !== '')};
+    const item: EpicTableItem = {kind: 'none', id: NONE_ID, open: openCount(d.none), ...foldOf(NONE_ID, false, f !== '')};
     groups.push(item.folded ? [item] : [item, ...drawn(alone)]);
   }
   const from = Date.parse(now) - DONE_DAYS * 86_400_000;
   const initiativeOf = (e: Epic): string => d.initiatives.find((i) => i.id === e.initiative)?.name ?? '';
   const done = d.epics.filter((e) => e.state === 'closed' && openCount(e) === 0 && Date.parse(e.closed_at) >= from && (!f || hit(e.name) || hit(initiativeOf(e))));
   if (done.length) {
-    const item: EpicItem = {kind: 'done', id: DONE_ID, count: done.length, ...foldOf(DONE_ID, true, f !== '')};
-    groups.push(item.folded ? [item] : [item, ...done.map((e): EpicItem => ({kind: 'closed', id: `c:${e.id}`, epic: e}))]);
+    const item: EpicTableItem = {kind: 'done', id: DONE_ID, count: done.length, ...foldOf(DONE_ID, true, f !== '')};
+    groups.push(item.folded ? [item] : [item, ...done.map((e): EpicTableItem => ({kind: 'closed', id: `c:${e.id}`, epic: e}))]);
   }
 
   const notes = [
@@ -324,15 +342,16 @@ export interface EpicCursor {
   readonly task?: string;
 }
 
-/** The group that holds an item: the epic (or No epic) of a task and of its pull requests, Done of a closed epic, else the item itself. */
+/** The group that holds an item: the epic (or No epic) of a task and of its pull requests, Done of a closed epic, the monitor of one of its questions, else the item itself. */
 export function groupOf(i: EpicItem): string {
+  if (i.kind === 'monitor') return monitorItemId(`L${laneKey(i.lane)}`);
   return taskOf(i)?.group ?? (i.kind === 'closed' ? DONE_ID : i.id);
 }
 
-/** Where the cursor is: its row; when the row is gone, its task (a pull request), then the epic of that task; when that is gone too, the nearest row. The first row at the start, -1 with no row. */
+/** Where the cursor is: its row; when the row is gone, its task (a pull request), then the epic of that task; when that is gone too, the nearest row. The first row of the table at the start (↑ goes to the monitors above it), -1 with no row. */
 export function epicCursorIndex(items: readonly EpicItem[], c: EpicCursor | null): number {
   if (!items.length) return -1;
-  if (!c) return 0;
+  if (!c) return Math.max(0, items.findIndex((i) => i.kind !== 'monitor'));
   const own = items.findIndex((i) => i.id === c.id);
   if (own >= 0) return own;
   const task = c.task === undefined ? -1 : items.findIndex((i) => i.id === c.task);

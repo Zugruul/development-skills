@@ -6,6 +6,7 @@ import type {MapLayout} from '../source/ui-state.js';
 import {detailBodyRows} from '../model/layout.js';
 import {actionButtons, tabSegments} from '../model/targets-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
+import type {TabData} from '../model/data-tab.js';
 import type {Lane} from '../model/types.js';
 import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
@@ -59,6 +60,9 @@ interface Props {
   readonly obsTab?: ObsTab;
   readonly auditFilter?: AuditFilter;
   readonly events?: ReportDoc | null;
+  /** The data tab: the monitor's streams as read, and the time window. */
+  readonly streams?: TabData | null | undefined;
+  readonly dataWindowMs?: number;
   /** The graph tab: the selected node's files (source/node-files.ts). */
   readonly files?: readonly NodeFile[];
   /** The link target under the mouse pointer (PanelState.hoverLink). */
@@ -102,11 +106,11 @@ function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lan
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, hoverLink = null, files = NO_FILES, drawKey = null}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, streams, dataWindowMs = Number.POSITIVE_INFINITY, hoverLink = null, files = NO_FILES, drawKey = null}: Props) {
   const rows = detailBodyRows(height);
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files}) : []),
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs}) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- drawKey: the Look the renderers read (model/look-cells.ts)
-    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events, files, drawKey]);
+    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs, drawKey]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -117,7 +121,7 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
       <Tabs lane={lane} tab={tab} width={width} />
       {tab === 'observe' ? <SubTabs tab={obsTab} width={width} /> : null}
       <Box flexDirection="column" marginTop={tab === 'observe' ? 0 : 1}>
-        <LinesView lines={lines} scroll={scroll} rows={rows} hoverOpen={hoverLink} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : 'PgUp PgDn ↑↓ wheel'} />
+        <LinesView lines={lines} scroll={scroll} rows={rows} hoverOpen={hoverLink} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : tab === 'data' ? 'PgUp PgDn ↑↓ · w window' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
       <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} />

@@ -1,6 +1,6 @@
 import {pathToFileURL} from 'node:url';
 import {Box, Text} from 'ink';
-import {memo} from 'react';
+import {memo, type ReactNode} from 'react';
 import type {Line} from '../model/lines.js';
 import {windowFor} from '../model/scroll.js';
 import {osc8, PrNumber} from './PrLink.js';
@@ -14,6 +14,8 @@ interface Props {
   readonly keys: string;
   /** The link target under the mouse pointer (PanelState.hoverLink): every piece of that link shows the hover style. */
   readonly hoverOpen?: string | null;
+  /** What draws line `i` in place of its segments (one terminal line); null: its segments. */
+  readonly draw?: (i: number) => ReactNode;
 }
 
 /** The OSC 8 URL of a link target: a URL as it is, an absolute file path as file://, else none. */
@@ -35,13 +37,13 @@ export function SegText({s, hoverOpen = null}: {readonly s: Line[number]; readon
  * A window of lines. When they do not fit, the last row says which lines show
  * and how to scroll, so the user always knows there is more to read.
  */
-export const LinesView = memo(function LinesView({lines, scroll, rows, keys, hoverOpen = null}: Props) {
+export const LinesView = memo(function LinesView({lines, scroll, rows, keys, hoverOpen = null, draw}: Props) {
   const win = windowFor(lines.length, rows);
   const first = Math.max(0, Math.min(scroll, win.max));
   const shown = lines.slice(first, first + win.rows);
   return (
     <Box flexDirection="column">
-      {shown.map((line, i) => (
+      {shown.map((line, i) => draw?.(first + i) ?? (
         <Text key={first + i} wrap="truncate-end">
           {line.length ? line.map((s, j) => (
             <SegText key={j} s={s} hoverOpen={hoverOpen} />

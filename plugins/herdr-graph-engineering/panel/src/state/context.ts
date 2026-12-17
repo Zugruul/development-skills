@@ -11,8 +11,8 @@ import type {RenderedHeading} from '../model/markdown-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, splitWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
-import type {Row} from '../model/rows.js';
-import {isFoldedNeeds, laneMatches} from '../model/row-model.js';
+import {monitorRows, type Row} from '../model/rows.js';
+import {isFoldedNeeds, isSelectable, laneMatches, rowLaneKey} from '../model/row-model.js';
 import {statsLines} from '../model/stats-cells.js';
 import {answerRows, footerChips, popupChoiceRows, type LinesExtent} from '../model/targets-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
@@ -30,8 +30,11 @@ import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type Pane
 import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
 import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
 import type {ReasonLink} from '../model/reason.js';
-import {epicCursorIndex, epicsScreen, epicsTab, openFirst, type EpicFolds, type EpicsRead, type EpicTask} from '../model/epics.js';
+import {epicCursorIndex, epicsScreen, epicsTab, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicsRead, type EpicTask} from '../model/epics.js';
 import {epicsLines} from '../model/epics-cells.js';
+import type {Line} from '../model/lines.js';
+import type {TabData} from '../model/data-tab.js';
+import {shownTab} from './intent.js';
 import {INK_MAP, type Context} from './hit.js';
 
 export interface Inputs {
@@ -49,6 +52,8 @@ export interface Inputs {
   readonly links?: ReadonlyMap<string, ReasonLink>;
   /** The notification log as read (the observability tab's events sub-tab; source/report-reader.ts readTail). */
   readonly events?: ReportDoc | null;
+  /** The data tab: the streams of the monitor as read (source/lane-streams.ts). */
+  readonly streams?: TabData | null | undefined;
   /** The files of a graph node (source/node-files.ts); none without it. */
   readonly filesOf?: (lane: Lane, node: string) => readonly NodeFile[];
 }
@@ -72,6 +77,12 @@ export interface FullContext extends Context {
   /** The state and the lane that the detail view draws: the lane whose details are open on the epics or the standup screen, else control's. */
   readonly detailState: PanelState;
   readonly detailLane: Lane | null;
+  /** The selected monitor row of the epics screen, by its row id. */
+  readonly epicsMonitor: string | null;
+  /** The lane under the cursor: detailLane, but on the epics screen with no details open its selected monitor. The data pane follows it. */
+  readonly cursorLane: Lane | null;
+  /** The monitor whose data tab is on screen (the details, or the wide preview): only then are its streams read. */
+  readonly dataLane: Lane | null;
 }
 
 /** The panel pane's own Herdr tab (Herdr sets it in a pane): its orchestrator gets a CLOSED request first. */
@@ -98,13 +109,22 @@ export function stripRows(state: PanelState, paneRows: number): number {
 /** Rows of the top tabs (control │ standup): the panel's first line, on both screens. */
 export const TOP_TAB_ROWS = 1;
 
-/** The epics screen of a state: its rows, and the lines they take at `width`; for other folds, the whole screen. */
+/** The epics screen of a state: its rows, and the lines they take at `width` (the monitors, whose lines ui/EpicsView.tsx draws from their rows, an empty line, the table); for other folds, the whole screen. */
 function epicsLayout(state: PanelState, inp: Inputs, read: EpicsRead, width: number) {
   const lanes = openFirst(inp.snap.lanes);
   const lay = (folds: EpicFolds, cursor: PanelState['epicsCursor'] | 'none', cols: number) => {
     const view = epicsScreen(read, lanes, folds, state.filter, inp.snap.now);
-    const drawn = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(view.items, cursor), inp.snap.now);
-    return {items: view.items, tasks: view.tasks, ...drawn, total: drawn.lines.length};
+    const monitors = monitorRows(inp.snap, {flipped: state.flipped, allClosed: false, filter: state.filter, width: cols});
+    const above = monitors.flatMap((row, line): {line: number; item: EpicMonitorItem}[] => {
+      const lane = isSelectable(row) ? lanes.get(rowLaneKey(row) ?? '') : undefined;
+      return lane ? [{line, item: {kind: 'monitor', id: monitorItemId(row.id), row, lane}}] : [];
+    });
+    const items = [...above.map((a) => a.item), ...view.items];
+    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now);
+    const top = monitors.length ? monitors.length + 1 : 0;
+    const lines = [...Array.from({length: top}, (): Line => []), ...table.lines.map((l): Line => l.map((s) => (s.item === undefined ? s : {...s, item: s.item + above.length})))];
+    const own = above.map((a) => a.line);
+    return {items, tasks: view.tasks, monitors, lines, itemLines: [...own, ...table.itemLines.map((l) => l + top)], itemLast: [...own, ...table.itemLast.map((l) => l + top)], total: lines.length};
   };
   return {...lay(state.epicsFolds, state.epicsCursor, width), relayout: (folds: EpicFolds) => lay(folds, 'none', inp.columns - 2)};
 }
@@ -116,12 +136,12 @@ function epicsFilter(tasks: readonly EpicTask[], filter: string): (l: Lane) => b
 }
 
 /** The status line's chips that do nothing now, as words: on the standup screen the filter and every kind; else each kind that no item or lane is of (state/update.ts nextKind, state/epics.ts). */
-function chipsOff(state: PanelState, rows: readonly Row[], moves: readonly Move[], tasks: readonly EpicTask[] | undefined): string {
+function chipsOff(state: PanelState, rows: readonly Row[], moves: readonly Move[], epics: {readonly tasks: readonly EpicTask[]; readonly monitors: readonly Row[]} | null): string {
   const kinds: readonly NextKind[] = ['needs', 'blocked', 'failed', 'done'];
   if (state.screen === 'standup') return ['filter', ...kinds].join(' ');
-  const lanes = tasks ? tasks.flatMap((t) => t.lane ?? []) : rows.flatMap((r) => (r.kind === 'lane' ? [r.lane] : []));
+  const lanes = [...(epics?.tasks ?? []).flatMap((t) => t.lane ?? []), ...(epics?.monitors ?? rows).flatMap((r) => (r.kind === 'lane' ? [r.lane] : []))];
   // on the epics screen, and while NEEDS YOU is folded, n steps the card
-  const onCard = tasks !== undefined || rows.some(isFoldedNeeds);
+  const onCard = epics !== null || rows.some(isFoldedNeeds);
   return kinds.filter((k) => !(k === 'needs' && onCard ? moves.some((m) => m.tier === 1) : lanes.some(KIND_TEST[k]))).join(' ');
 }
 
@@ -179,10 +199,11 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
   const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, epicsTab: epicsTab(inp.snap.epics, state.screen === 'epics'), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const own = placed ? asDetail(state, placed) : null;
-  const seen = own?.state ?? state;
   const lane = placed ?? selectedLane(state, base);
+  const tab = shownTab(state.tab, lane);
+  const seen = {...(own?.state ?? state), tab};
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
-  const shownNode = lane && state.tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
+  const shownNode = lane && tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
   const nodeFiles = lane && shownNode && inp.filesOf ? inp.filesOf(lane, shownNode) : NO_FILES;
   let detail: Extent = NO_EXTENT;
   let headings: readonly RenderedHeading[] = [];
@@ -190,14 +211,14 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   if (seen.mode === 'detail' && lane && layout.detail) {
     const d = layout.detail;
     const real = inp.real ?? new Map<string, string>();
-    if (state.tab === 'report') {
+    if (tab === 'report') {
       const view = reportView(lane, d.width, state.fileCursor, report, {real, pending: state.pending, outcomes: state.outcomes, mermaidSource: state.mermaidSource, now: inp.snap.now});
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, state.tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
+      detail = {total: detailLines(lane, tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
         real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
-        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles}).length, rows: detailBodyRows(d.height)};
+        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles, streams: inp.streams, dataWindowMs: state.dataWindowMs}).length, rows: detailBodyRows(d.height)};
     }
   }
   let popup: LinesExtent = NO_EXTENT;
@@ -238,8 +259,9 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};
   }
   const statusLine = inp.paneRows - 1;
-  const off = chipsOff(state, rows, moves, epics?.tasks);
+  const off = chipsOff(state, rows, moves, epics);
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
+  return {...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, epicsMonitor: item?.kind === 'monitor' ? item.row.id : null, cursorLane: !placed && item?.kind === 'monitor' ? item.lane : lane,
+    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
 }
 

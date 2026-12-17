@@ -31,7 +31,8 @@ import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
 import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {applyEdit} from '../model/editor.js';
-import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
+import {shownTab, tabsOf, type DetailTab, type Intent} from './intent.js';
+import {WINDOWS} from '../model/stream-history.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
 import {LOOK_KINDS, stepLook, TODAY, type Look} from '../model/look.js';
@@ -120,6 +121,8 @@ export interface PanelState {
   /** The observability tab's sub-tab (← → , . or a click), and the audit sub-tab's filter (< > or a click). In memory only. */
   readonly obsTab: ObsTab;
   readonly auditFilter: AuditFilter;
+  /** The time window of the data tab's graphs (w), as in the data pane. In memory only. */
+  readonly dataWindowMs: number;
   /** The armed CLOSED header button ([confirm?]) and its arm number (the store's 5 s timer names it), or null. In memory only. */
   readonly armed: {readonly button: ClosedButton; readonly seq: number} | null;
   /** The last arm number given. */
@@ -315,6 +318,7 @@ export const INITIAL: PanelState = {
   strip: true,
   obsTab: 'metrics',
   auditFilter: 'all',
+  dataWindowMs: Number.POSITIVE_INFINITY,
   armed: null,
   armSeq: 0,
   noteArmed: null,
@@ -896,6 +900,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'closedButton' && state.screen !== 'epics') return closedButton(state, intent.button, ctx);
   const lane = selectedLane(state, ctx);
   const row = ctx.rows[cursorIndex(state, ctx.rows)];
+  // the cursor went from a monitor to a lane with no data tab: its graph tab, as drawn
+  if (shownTab(state.tab, lane) !== state.tab) return update({...state, tab: shownTab(state.tab, lane), detailScroll: 0}, intent, ctx);
 
   // A popup takes every intent first (a click on its buttons: state/hit.ts).
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
@@ -945,6 +951,11 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (intent.type === 'boxes') return [boxesView(state), null];
   if (intent.type === 'nodeStep' || intent.type === 'nodeSelect') return [nodePick(state, intent, lane), null];
   if (intent.type === 'nodeFile') return nodeFile(state, intent.key, lane, ctx);
+  // w in the data tab: the next time window of its graphs, as in the data pane
+  if (intent.type === 'why' && state.mode === 'detail' && state.tab === 'data') {
+    const i = WINDOWS.findIndex((w) => w.ms === state.dataWindowMs);
+    return [{...state, dataWindowMs: WINDOWS[(i + 1) % WINDOWS.length]?.ms ?? Number.POSITIVE_INFINITY, message: ''}, null];
+  }
   // w and l act in the graph tab only (keys are per tab)
   if (intent.type === 'why' || intent.type === 'rounds') {
     if (!lane) return [{...state, message: 'select a lane first'}, null];
@@ -1048,6 +1059,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'foldGroup': return foldGroup(state, intent.section, intent.open, ctx);
     case 'tabTo':
+      if (lane && !tabsOf(lane).includes(intent.tab)) return [{...state, message: '7: only a monitor has a data tab'}, null];
       if (state.mode === 'detail') return [intent.tab === state.tab ? state : {...state, tab: intent.tab, detailScroll: 0, fileCursor: 0}, null];
       return lane ? [{...state, mode: 'detail', tab: intent.tab, detailScroll: 0}, null] : [{...state, message: 'select a lane first'}, null];
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
@@ -1093,8 +1105,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return [{...state, zoom: true}, null];
     case 'tab': {
       if (state.mode !== 'detail') return [state, null];
-      const i = DETAIL_TABS.indexOf(state.tab);
-      const next = DETAIL_TABS[(i + intent.delta + DETAIL_TABS.length) % DETAIL_TABS.length] ?? 'graph';
+      const tabs = tabsOf(lane);
+      const next = tabs[(tabs.indexOf(state.tab) + intent.delta + tabs.length) % tabs.length] ?? 'graph';
       return [{...state, tab: next, detailScroll: 0, fileCursor: 0}, null];
     }
     case 'answer': {
