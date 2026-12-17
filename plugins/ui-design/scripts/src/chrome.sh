@@ -14,9 +14,23 @@
 UI_DESIGN_CHROME_NAMES_DEFAULT="google-chrome-stable google-chrome chromium chromium-browser chrome msedge"
 UI_DESIGN_CHROME_PATHS_DEFAULT="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome:/Applications/Chromium.app/Contents/MacOS/Chromium:/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge:/mnt/c/Program Files/Google/Chrome/Application/chrome.exe:/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe:/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
 
+# ui_design_list_chromes -- every installed Chrome of steps 2 and 3, one per line, in order.
+ui_design_list_chromes() {
+    local n p names="${UI_GATE_CHROME_NAMES-$UI_DESIGN_CHROME_NAMES_DEFAULT}"
+    local paths="${UI_GATE_CHROME_PATHS-$UI_DESIGN_CHROME_PATHS_DEFAULT}"
+    for n in $names; do
+        p="$(command -v "$n" 2>/dev/null)" && [[ -n "$p" ]] && echo "$p"
+    done
+    local IFS=:
+    for p in $paths; do
+        [[ -n "$p" && -x "$p" && ! -d "$p" ]] && echo "$p"
+    done
+    return 0
+}
+
 # ui_design_find_chrome -- prints the Chrome binary, or explains on stderr and returns 1.
 ui_design_find_chrome() {
-    local n p names paths
+    local p names paths
     if [[ -n "${UI_GATE_CHROME:-}" ]]; then
         if [[ -x "$UI_GATE_CHROME" && ! -d "$UI_GATE_CHROME" ]]; then echo "$UI_GATE_CHROME"; return 0; fi
         echo "UI_GATE_CHROME=$UI_GATE_CHROME is not an executable file" >&2
@@ -24,13 +38,8 @@ ui_design_find_chrome() {
     fi
     names="${UI_GATE_CHROME_NAMES-$UI_DESIGN_CHROME_NAMES_DEFAULT}"
     paths="${UI_GATE_CHROME_PATHS-$UI_DESIGN_CHROME_PATHS_DEFAULT}"
-    for n in $names; do
-        p="$(command -v "$n" 2>/dev/null)" && [[ -n "$p" ]] && { echo "$p"; return 0; }
-    done
-    local IFS=:
-    for p in $paths; do
-        [[ -n "$p" && -x "$p" && ! -d "$p" ]] && { echo "$p"; return 0; }
-    done
+    p="$(ui_design_list_chromes)"
+    if [[ -n "$p" ]]; then echo "${p%%$'\n'*}"; return 0; fi
     echo "no Chrome found: tried PATH names [$names] and the fixed paths [$paths]; install Chrome or Chromium, or set UI_GATE_CHROME to its binary" >&2
     return 1
 }
@@ -56,25 +65,56 @@ ui_design_file_url() {
     printf '%s\n' "${p// /%20}"
 }
 
+# ui_design_proc_tree <pid> -- the pid and every descendant of it, one per line.
+ui_design_proc_tree() {
+    ps -A -o pid= -o ppid= | awk -v root="$1" '
+        { parent[$1] = $2 }
+        END {
+            tree[root] = 1
+            do {
+                more = 0
+                for (p in parent) if (!(p in tree) && (parent[p] in tree)) { tree[p] = 1; more = 1 }
+            } while (more)
+            for (p in tree) print p
+        }'
+}
+
+# ui_design_stop_tree <pid> -- stops a process that this shell started, with
+# its child processes (a browser has many), and nothing else.
+ui_design_stop_tree() {
+    local tree p
+    tree="$(ui_design_proc_tree "$1")"
+    for p in $tree; do kill -TERM "$p" 2>/dev/null; done
+    sleep 0.5
+    for p in $tree; do kill -KILL "$p" 2>/dev/null; done
+    wait "$1" 2>/dev/null
+}
+
+# The pid of the command that ui_design_run_limit runs now, else empty: a
+# caller's EXIT trap can stop it.
+# shellcheck disable=SC2034  # read by the trap of ui-gate.sh
+UI_DESIGN_RUN_PID=""
+
 # ui_design_run_limit <seconds> <stdout-file> <stderr-file> <cmd...> -- runs the
 # command with a time limit (macOS has no `timeout`); 124 when it ran too long.
+# shellcheck disable=SC2034  # UI_DESIGN_RUN_PID is read by the trap of ui-gate.sh
 ui_design_run_limit() {
     local limit="$1" out="$2" err="$3" pid ticks=0 rc
     shift 3
     "$@" >"$out" 2>"$err" &
     pid=$!
+    UI_DESIGN_RUN_PID="$pid"
     while kill -0 "$pid" 2>/dev/null; do
         if [[ $ticks -ge $((limit * 5)) ]]; then
-            kill -TERM "$pid" 2>/dev/null
-            sleep 0.5
-            kill -KILL "$pid" 2>/dev/null
-            wait "$pid" 2>/dev/null
+            ui_design_stop_tree "$pid"
+            UI_DESIGN_RUN_PID=""
             return 124
         fi
         sleep 0.2
         ticks=$((ticks + 1))
     done
     wait "$pid"; rc=$?
+    UI_DESIGN_RUN_PID=""
     return "$rc"
 }
 

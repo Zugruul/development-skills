@@ -77,6 +77,8 @@ Hermetic: the hub's request handler is driven with raw HTTP on stdin, and a stub
 | Symptom | Cause | Fix |
 | --- | --- | --- |
 | `ui-gate.sh` exits 2: `no Chrome found` | No Chrome or Chromium on PATH or at the usual app paths | Install one, or set `UI_GATE_CHROME` to its binary (on WSL the Windows `chrome.exe` works). `ui-hub.sh doctor` shows what is found. |
+| `ui-gate.sh` exits 2: `hangs also on an empty page` | The browser does not exit, so the page was not checked. After a time limit the gate loads an empty page (limit `UI_GATE_PROBE_TIMEOUT`, default 15 s) and tries each other installed browser that it knows | Repair or update the browser, or set `UI_GATE_CHROME` to one that works. |
+| `ui-gate.sh` exits 2: `the page is too slow or never finishes` | The browser exits on an empty page, but not on this page | Find what keeps the page busy, or raise `--timeout`. |
 | `ui-gate.sh` exits 2: `the hub is not running` | The gate loads `/decision/<id>` from the hub | `ui-hub.sh start`, then gate again; or gate the file with `--file`. |
 | `ui-gate.sh` exits 2: `the page's audit did not finish` | The audit stopped before it wrote its result: it ran out of virtual time, or the URL is not an options page | Raise `UI_GATE_BUDGET` (ms, default 30000) for a large page; check the id or URL. An audit that throws is a gate issue `audit-error` instead. |
 | `ui-gate.sh` exits 2: `answers as another hub` / `another program` | The hub port is held by a stale or foreign hub | `ui-hub.sh doctor`, then `ui-hub.sh stop` and `ui-hub.sh start --port auto`. |
