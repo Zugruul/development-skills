@@ -65,6 +65,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-17
+
+- fix(herdr-graph-engineering): the data rules match pup, the Datadog CLI, as a Datadog command (#1007) (`1aea3e23`)
+
+### v0.138.8 — 2026-12-17
+
+- perf(herdr-graph-engineering): the event pass reads the open lanes only, and a trial never ticks real lanes (#1005) (`fea1c2a0`)
+
+### v0.138.7 — 2026-12-17
+
+- fix(herdr-graph-engineering): closed lanes are not built and written again without need (#1002) (`eccb6a16`)
+
 ### v0.138.6 — 2026-12-17
 
 - fix(herdr-graph-engineering): an answer typed in the agent's own tab clears its question (#1004) (`64d451fe`)
