@@ -124,12 +124,14 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   const cursorRow = rows[cursorIndex(state, rows)];
   const item = epics?.items[epicCursorIndex(epics.items, state.epicsCursor)];
   const taskRow: Row | undefined = item?.kind === 'task' && item.lane ? {kind: 'lane', id: `L${item.key}`, key: item.key, lane: item.lane, folded: true} : undefined;
+  // a task with no lane data yet: every key stops there (state/epics.ts actOn), so no button shows one
+  const noData = item?.kind === 'task' && !item.lane;
   const index = epics ? currentMoveAt(moves, item?.kind === 'task' ? item.key : null, state.cardMove) : currentMove(moves, cursorRow, state.cardMove);
   const current = moves[index];
   const key = current ? handKey(current) : null;
   const shownMove: Move | undefined = current && key && state.handed.has(key) ? {...current, handed: true} : current;
   const buttons = shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(), handed: state.handed,
-    ...(epics ? {keyActs: (key, m, prUrl) => keyActsOnEpics(key, taskRow, m, prUrl)} : {}),
+    ...(epics ? {keyActs: (key, m, prUrl) => !noData && keyActsOnEpics(key, taskRow, m, prUrl)} : {}),
     armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : [];
   const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, inp.columns - 2, inp.paneRows) : 1);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);

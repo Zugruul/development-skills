@@ -66,7 +66,8 @@ In a skill: say what to do without a client's tool, take `../../` paths from the
   6. `run-tests.sh` refuses a section whose state folder is the real one (`~/.local/state/herdr-graph`). At the end of the run, a file in the real state folder that names a test's scratch is a FAIL.
   7. `run_limit` (`scripts/src/proc.sh`) stops its command and its watchdog when the shell that started it is gone. The engine loop's exit trap stops them at once (`run_limit_stop`).
   8. `run-tests.sh --one SECTION-FILE` accepts a relative path. A missing file is `FAIL` with exit 2.
-  9. The suite never builds or downloads the Rust binary. `HERDR_GRAPH_TEST_ENGINE=rust` runs it on a binary that exists (`HERDR_GRAPH_BIN`, else `engine/target/release/herdr-graph`); the default runs every bash body.
+  9. `run-tests.sh` fails a section with a syntax error, a section that ends before its last line (`return`, `exit`), and a section that runs no check. It names the file. A section never uses `return` or `exit` at its top level.
+ 10. The suite never builds or downloads the Rust binary. `HERDR_GRAPH_TEST_ENGINE=rust` runs it on a binary that exists (`HERDR_GRAPH_BIN`, else `engine/target/release/herdr-graph`); the default runs every bash body.
 - **Two manifests, same version.** `.claude-plugin/plugin.json` and `.codex-plugin/plugin.json`, with the same version, and an entry in both `.claude-plugin/marketplace.json` and `.agents/plugins/marketplace.json`. Bump the version when behaviour changes, once, at merge time: never in a lane or feature branch; right before the merge, run `bash plugins/herdr-graph-engineering/scripts/bump-at-merge.sh` in the branch's checkout (it sets both manifests, the marketplace entry and `herdr-plugin.toml`), then push.
 - **Skill descriptions** have no angle brackets (Codex rejects them) and name the triggers a user would type.
 - No AI attribution or `Co-Authored-By` lines in commits, pull requests or files.

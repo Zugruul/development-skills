@@ -4,6 +4,7 @@
 # any section-*.sh is sourced. Not runnable standalone.
 
 check() { # name  expected-substring  actual-output
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if grep -qF -- "$2" <<<"$3"; then
         echo "ok   $1"
     else
@@ -25,6 +26,7 @@ scratch_prune() {
 }
 
 check_rc() { # name  expected-exit-code  actual-exit-code
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if [[ "$2" -eq "$3" ]]; then
         echo "ok   $1"
     else
@@ -34,6 +36,7 @@ check_rc() { # name  expected-exit-code  actual-exit-code
 }
 
 check_eq() { # name  expected-exact-output  actual-output
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if [[ "$2" == "$3" ]]; then
         echo "ok   $1"
     else
@@ -45,6 +48,7 @@ check_eq() { # name  expected-exact-output  actual-output
 }
 
 check_absent() { # name  forbidden-substring  actual-output
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if grep -qF -- "$2" <<<"$3"; then
         echo "FAIL $1 — must NOT contain: $2"
         fails=$((fails + 1))

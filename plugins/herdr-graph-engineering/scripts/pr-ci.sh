@@ -14,7 +14,7 @@
 # Prints one line: CI <state> <url> @<head>: <the checks in words>; facts <n> s old
 # States and exit codes: passed 0, failed 1 (also while other checks still run), running 3, unknown 4
 # (no facts, facts older than HERDR_GRAPH_CI_FACTS_MAX seconds (300), a pull request that the last
-# fetch did not read, a merged or closed one; the last two with no age: it is not known), none 5 (no
+# fetch did not read or GitHub did not return, a merged or closed one; these with no age: it is not known), none 5 (no
 # check reported). 2 usage, 124 TIMEOUT with the last state.
 # The engine loop fills the cache about once a minute. When it does not run, the line says so, and a
 # wait ends at once (exit 4) unless the facts already give the answer.
@@ -76,6 +76,12 @@ was_read() {
               and any((.wants.branches // [])[]; ($c.branches[.] // []) | index($m.k | tonumber) != null))' >/dev/null 2>&1 <<<"$1"
 }
 
+# was_missed FACTS: 0 when the last answer did not hold this pull request, although the fetch asked for
+# it (a partial answer: no access, not found): its entry is of an earlier fetch
+was_missed() {
+    jq -e --arg u "$pr" 'any((.missed // [])[]; ascii_downcase == ($u | ascii_downcase))' >/dev/null 2>&1 <<<"$1"
+}
+
 # look: one read of the cache; sets STATE, LINE, and END=1 when more waiting cannot change the answer
 look() {
     local c pj h want="$head" age stale loop="" pushed st
@@ -106,6 +112,9 @@ look() {
     st="$(jq -r '.state // ""' <<<"$pj")"
     if [ "$st" != OPEN ]; then
         END=1 LINE="CI unknown $pr @${h:0:7}: the pull request is $st, its facts are read no more; last known: $CI_TEXT"; return
+    fi
+    if was_missed "$c"; then
+        LINE="CI unknown $pr @${h:0:7}: GitHub did not return this pull request in the last answer ($(jq -r '.error // "no reason given" | gsub("[\r\n\t]+"; " ")' <<<"$c")); last known: $CI_TEXT$stale$loop"; return
     fi
     if ! was_read "$c"; then
         LINE="CI unknown $pr @${h:0:7}: the last fetch did not read this pull request; a lane must name it (lane.sh pr --add); last known: $CI_TEXT$stale$loop"; return

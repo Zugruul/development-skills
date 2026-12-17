@@ -436,6 +436,39 @@ cp "$HL_TMP/cfg.on" "$HL_CFG"; lists event; printf '[ui]\n' >"$HL_CFG"; lists ev
 check_eq "both lists are gone: no rank too" "0" "$(hs '[.agents[] | select(.tokens.graph_rank != null)] | length')"
 cp "$HL_TMP/cfg.on" "$HL_CFG"; rm -rf "$HL_STATE/sessions"
 
+echo "== herdr lists: an agent that the plugin did not start shows the label of its tab =="
+hl_tab() { hset --arg t "$1" --arg l "$2" '.tabs[$t] = {tab_id: $t, workspace_id: ($t | split(":")[0]), label: $l, number: 9}'; } # TAB LABEL
+hl_in() { hl_agent "$1" "$2" working 1; hset --arg n "$1" --arg t "$3" '.agents[$n].tab_id = $t'; }                               # NAME PANE TAB
+step_of() { hs ".agents[\"$1\"].tokens.task_step"; }
+hl_world; hl_session graph graph wS:p1
+hl_tab wS:t1 orchestrating; hl_tab wS:t2 browser-trial; hl_tab wS:t3 3; hl_tab wS:t4 shop; hl_tab wS2:t1 "work tab"
+hl_in graph wS:p1 wS:t1; hl_in claude-cart-total-impl wS2:p1 wS2:t1
+hl_in own wS:p2 wS:t2; hl_in own-2 wS:p3 wS:t2; hl_in plain wS:p4 wS:t3; hl_in same wS:p5 wS:t4; hl_in lost wS:p6 wS:t99
+hset '.agents.own.name = null'; calls; lists event
+check_eq "an agent opened by hand shows the label of its tab" "browser-trial" "$(step_of own)"
+check_eq "two agents in one tab show the same label" "browser-trial" "$(step_of own-2)"
+check_eq "the orchestrator and the agent of a task keep their texts" "orchestrator impl" "$(step_of graph) $(step_of claude-cart-total-impl)"
+check_eq "a tab with only its number, one named as its space, an unknown tab: nothing" "null null null" "$(step_of plain) $(step_of same) $(step_of lost)"
+check_eq "the labels come with the one snapshot: no call for a tab or an agent" "1 0 0" "$(ncalls 'api snapshot') $(ncalls '^tab ') $(ncalls '^agent ')"
+calls; lists event
+check_eq "nothing changed: no token is written" "0" "$(ncalls report-metadata)"
+hl_tab wS:t2 page-trial; lists event
+check_eq "a renamed tab: the row follows" "page-trial page-trial" "$(step_of own) $(step_of own-2)"
+hset '.agents.own.tab_id = "wS2:t1"'; lists event
+check_eq "the agent moved to another tab: the row follows" "work tab" "$(step_of own)"
+hl_tab wS:t2 2; lists event
+check_eq "the tab lost its label: the text is taken back" "null" "$(step_of own-2)"
+hl_tab wS:t2 "$(printf ' a\tb\037c\033d\n$(id) ')"; lists event
+check_eq "control characters are removed, and the label is only text" 'a b c d $(id)' "$(step_of own-2)"
+hl_tab wS:t2 a-very-long-label-that-no-sidebar-has-the-room-for; lists event
+check_eq "a long label is cut to the row: icon, space, label in 36 columns" "a-very-long-label-that-…" "$(step_of own-2)"
+# the task of this space needs the user: the agent of the task goes up, an agent that only has a label does not
+hl_in helper wS1:p2 wS1:t2; hl_tab wS1:t2 helper-tab; lists event
+check_eq "a label gives no rank" "helper-tab null" "$(step_of helper) $(hs .agents.helper.tokens.graph_rank)"
+printf '{"repo":"%s","lane":"pay-button","node":"review","agent":"helper"}\n' "$HL_TMP/shop" >"$HL_STATE/panes/wS1_p2.lane"; lists event
+check_eq "the agent gets a step: the step wins" "review 1" "$(step_of helper) $(hs .agents.helper.tokens.graph_rank)"
+rm -f "$HL_STATE/panes/wS1_p2.lane"; rm -rf "$HL_STATE/sessions"
+
 echo "== herdr lists: the text in single quotes, or on one line =="
 tr '"' "'" <"$HL_TMP/cfg.on" >"$HL_CFG"; hl_world
 hset '.agents = {a: {name: "claude-cart-total-impl", pane_id: "wS2:p1", workspace_id: "wS2", agent: "claude", agent_status: "working"}}'
@@ -526,7 +559,7 @@ check_eq "a quiet tick starts no more processes with the lists" "$without" "$wit
 echo "== herdr lists: the manifest =="
 mj="$(yq -p=toml -o=json '.' "$PLUGIN/herdr-plugin.toml")"
 check_eq "the lists are written when Herdr starts" "1" "$(jq '[.startup[] | select(.command[1:] == ["scripts/herdr-lists.sh", "startup"])] | length' <<<"$mj")"
-for ev in workspace.created workspace.closed workspace.renamed pane.agent_status_changed pane.closed pane.exited; do
+for ev in workspace.created workspace.closed workspace.renamed tab.renamed pane.moved pane.agent_status_changed pane.closed pane.exited; do
     check_eq "they are written on $ev" "1" "$(jq --arg e "$ev" '[.events[] | select(.on == $e and .command[1:] == ["scripts/herdr-lists.sh", "event"])] | length' <<<"$mj")"
 done
 out="$(lists nonsense)"; rc=$?
