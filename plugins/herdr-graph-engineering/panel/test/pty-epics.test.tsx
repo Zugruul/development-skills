@@ -51,6 +51,15 @@ if (LOG) {
       };
       try {
         await until(/▸ ! paint-fence/);
+        // the empty line between two epics is no row; the rows below it take their own clicks
+        const gap = frame().findIndex((l) => /▾ New fence/.test(l)) - 1;
+        assert.equal((frame()[gap] ?? '?').trim(), '', 'an empty line above the second epic');
+        child.stdin.write(`\x1b[<0;8;${gap + 1}M\x1b[<0;8;${gap + 1}m`);
+        await sleep(200);
+        assert.match(frame().join('\n'), /›▾ Raised beds/, 'a click on the empty line selects nothing');
+        await click(/● post-holes/, 'post-holes');
+        await until(/›.*● post-holes/);
+        assert.doesNotMatch(frame().join('\n'), /\(Esc: back\)/);
         await click(/▸ ! paint-fence/, '▸');
         await until(/▾ ! paint-fence[\s\S]*● #712 · draft/);
         await click(/! paint-fence/, 'paint-fence');
