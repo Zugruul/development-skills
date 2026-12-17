@@ -56,12 +56,14 @@ test('a change of state does not move an epic', () => {
   assert.deepEqual(order('working', 'queued'), order('queued', 'needs'));
 });
 
-test('ready to close: folded by default; open, it shows its "done when" sentence, or that none is set', () => {
+test('closeable: folded by default; open, it shows its "done when" sentence, or that none is set', () => {
   const s: Show = {epics: [epic('a', 'Apples', closedRefs(2, 'pick'), {done: 'The basket is full.'}), epic('b', 'Berries', closedRefs(1, 'wash'))]};
   assert.deepEqual(names(view(s)), ['# No initiative', '> Apples', '> Berries']);
   const open = setFold(setFold(NONE, 'e:a', false, true), 'e:b', false, true);
   assert.deepEqual(names(view(s, {folds: open})), ['# No initiative', 'v Apples', '"done when: The basket is full.', 'v Berries', '"done when: not set']);
-  assert.match(lineOf(text(s), 'Apples'), /ready to close\?\s+██████████ 2\/2\s+check "done when"/);
+  assert.match(lineOf(text(s), 'Apples'), /closeable\s+██████████ 2\/2\s+check "done when"/);
+  const noText: Show = {epics: [epic('a', 'Apples', closedRefs(2, 'pick'), {work_text: ''})]};
+  assert.match(lineOf(text(noText), 'Apples'), /closeable\s+██████████ 2\/2/, 'the same word when the data has no text');
 });
 
 test('an epic with no task is 0/0 and quiet, with no next step; an unknown initiative counts as none', () => {
@@ -158,7 +160,7 @@ test('a long name is cut before the marks, at each width', () => {
 test('the folds: a fold of the user holds when the default changes; the default is not stored', () => {
   const folded = setFold(NONE, 'e:a', true, false);
   assert.equal(isFolded(folded, 'e:a', false), true);
-  assert.equal(isFolded(folded, 'e:a', true), true, 'it became ready to close: still folded');
+  assert.equal(isFolded(folded, 'e:a', true), true, 'it became closeable: still folded');
   assert.equal(setFold(folded, 'e:a', false, false).size, 0);
   assert.equal(isFolded(setFold(NONE, 'done', false, true), 'done', true), false);
 });

@@ -148,7 +148,7 @@ In the orchestrator chat, "task" and "lane" mean the same. (The lane type `task`
 | `park epic E`, `resume epic E` | A parked epic goes below the open ones, and its queued lanes wait. A lane that you paused yourself stays paused |
 | `close epic E` | Closes it, or names its open lanes. With proof of the "done when", the orchestrator closes it and tells you one line |
 | `undo` | Takes the last epic change back, and then the one before |
-| `show the epics`, `what is next` | The epics with their state and counts; at most 3 next steps, and the epics that are "ready to close?" |
+| `show the epics`, `what is next` | The epics with their state and counts; at most 3 next steps, and the epics that are `closeable` |
 
 - **A new lane gets its epic without a question**, and the line about its start shows it. Small repairs go under "No epic". The rules: [the router](references/router.md#7-epics).
 - **The state of the work and the counts are computed** from the lanes of every repository, the closed and cleared ones too. Nobody types them.

@@ -7,7 +7,7 @@ A GREEN GARDEN
     ● post-holes                    working         1h 30m            dig
 
 TOOLS THAT LAST
- ▾ Sharp shears                     ready to close? ██████████ 3/3    check "done when"
+ ▾ Sharp shears                     closeable       ██████████ 3/3    check "done when"
     done when: Each blade cuts paper.
 
 NO INITIATIVE
