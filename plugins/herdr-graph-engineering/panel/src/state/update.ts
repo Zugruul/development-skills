@@ -23,11 +23,12 @@ import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
 import {fileButtonList} from '../model/file-refs.js';
-import {buttonOff} from '../model/button-state.js';
+import {buttonOff, NO_ORCHESTRATOR} from '../model/button-state.js';
 import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, handKey, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
+import {epicsSetupMessage} from '../model/epics-message.js';
 import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {applyEdit} from '../model/editor.js';
@@ -47,6 +48,8 @@ export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
   /** ref: the open request answered (model/requests.ts); cursor: the place in the draft (model/editor.ts), absent: its end. */
   | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  /** The request of [set up epics] on the epics screen: its text box, as the answer's; an empty text is sent too. */
+  | {readonly kind: 'setup'; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
@@ -69,6 +72,10 @@ export type Popup =
   /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
   | {readonly kind: 'files'; readonly buttons: readonly Button[]; readonly cursor: number};
 
+/** A popup with a text box: the same keys, rows and clicks (model/editor.ts). */
+export type TextPopup = Extract<Popup, {kind: 'answer' | 'setup'}>;
+export const isTextPopup = (p: Popup | null | undefined): p is TextPopup => p?.kind === 'answer' || p?.kind === 'setup';
+
 export interface PanelState {
   readonly flipped: ReadonlySet<string>;
   readonly allClosed: boolean;
@@ -76,7 +83,7 @@ export interface PanelState {
   readonly filterEditing: boolean;
   /** The cursor in the filter while it is typed; null: its end. */
   readonly filterCursor: number | null;
-  /** The text of each answer box that Esc closed, by its question (draftKey): the box opens with it again. In memory only. */
+  /** The text of each text box that Esc closed, by its question (draftKey) or SETUP_TARGET: the box opens with it again. In memory only. */
   readonly drafts: ReadonlyMap<string, string>;
   readonly cursorId: string | null;
   readonly scroll: number;
@@ -156,8 +163,8 @@ export interface PanelState {
   /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
    * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
   readonly cardMove: string | null;
-  /** The hand-overs of lane cards that reached their orchestrator (their effect's key, model/targets.ts handTarget), with the
-   * time: the button shows [waiting] and sends nothing again, until the problem changes or HANDED_MS pass. In memory only. */
+  /** The hand-overs of lane cards that reached their orchestrator (their effect's key, model/targets.ts handTarget), and the
+   * request of [set up epics] (SETUP_TARGET), with the time: the button shows [waiting] and sends nothing again, until the problem changes or HANDED_MS pass. In memory only. */
   readonly handed: ReadonlyMap<string, number>;
 }
 
@@ -185,6 +192,8 @@ export type Effect =
   | {readonly type: 'refresh'}
   /** [start]: send the item to its orchestrator (owner), which checks it and asks the user one question. */
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
+  /** The request of [set up epics] (model/epics-message.ts), to the first live orchestrator of targets as closedRequest; text: the user's words. */
+  | {readonly type: 'epicsSetup'; readonly targets: readonly string[]; readonly message: string; readonly text: string}
   /** [N address all] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
   | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
@@ -259,8 +268,6 @@ export interface Context {
   readonly nodeFiles?: readonly NodeFile[];
   /** The standup screen: its summary's items in order, the first line of each, the lines and the rows it shows. */
   readonly standup?: StandupContext;
-  /** The panel has an epics tab (model/epics.ts epicsTab). */
-  readonly epicsTab?: boolean;
   /** The epics screen while it is open: its rows and the lines they take. */
   readonly epics?: EpicsContext;
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
@@ -342,18 +349,21 @@ export const INITIAL: PanelState = {
 /** After this time a hand-over that changed nothing can be sent again: a lost message never leaves a card with no action. */
 export const HANDED_MS = 30 * 60_000;
 
-/** The hand-overs still open: their lane's card is about the same problem, and HANDED_MS did not pass. */
-export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number): PanelState['handed'] {
+/** The key of [set up epics]: its effect, its draft and its sent mark. */
+export const SETUP_TARGET = 'epics-setup';
+
+/** The hand-overs still open: their lane's card is about the same problem (the request of [set up epics]: there is still no epic), and HANDED_MS did not pass. */
+export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false): PanelState['handed'] {
   if (!handed.size) return handed;
   const open = new Set(lanes.flatMap((l) => [handTarget(l), ...(laneNeedsStart(l) ? [needsTarget(laneKey(l))] : [])]));
+  if (empty) open.add(SETUP_TARGET);
   const kept = new Map([...handed].filter(([k, at]) => open.has(k) && now - at < HANDED_MS));
   return kept.size === handed.size ? handed : kept;
 }
 
 /** How long a CLOSED button stays armed with no second press (the store's timer). */
 export const ARM_MS = 5000;
-/** The status lines of a CLOSED request that is not sent. */
-export const NO_ORCHESTRATOR = 'no live orchestrator; start one, or ask in its chat';
+/** The status line of a CLOSED request that is not sent. */
 export const NO_CLOSE_ID = 'some CLOSED lanes have no close id; the engine adds them each tick; if this stays, see the engine log (WARN close_id)';
 const REQUEST_OF: Readonly<Record<ClosedButton, ClosedRequest>> = {all: 'remove-all', some: 'remove-some', configure: 'configure'};
 
@@ -387,6 +397,20 @@ export function closedButton(state: PanelState, button: ClosedButton, ctx: Conte
   return [{...done, message: ''}, {type: 'closedRequest', button, request, targets, message, what: closedWhat(request, lanes, facts)}];
 }
 
+/** The live orchestrators that can take the request of [set up epics], in order. */
+const setupTargets = (ctx: Pick<Context, 'lanes' | 'panelTab' | 'repos'>): readonly string[] => closedTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+
+/** Why [set up epics] does nothing now; '' when it works. */
+export function setupOff(state: PanelState, ctx: Pick<Context, 'lanes' | 'panelTab' | 'repos'>): string {
+  return buttonOff({act: 'setup', running: state.pending.has(SETUP_TARGET), sent: state.handed.has(SETUP_TARGET), targets: setupTargets(ctx).length});
+}
+
+/** [set up epics]: its text box, or the reason why not. */
+export function openSetup(state: PanelState, ctx: Context): [PanelState, Effect | null] {
+  const off = setupOff(state, ctx);
+  return [off ? {...state, message: off} : {...state, message: '', popup: {kind: 'setup', draft: state.drafts.get(SETUP_TARGET) ?? '', scroll: 0}}, null];
+}
+
 /** The one thing an effect acts on: two effects with the same target never run at once. */
 export function effectTarget(e: Effect): string {
   switch (e.type) {
@@ -404,6 +428,7 @@ export function effectTarget(e: Effect): string {
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? needsTarget(laneKey(e.item.lane)) : `start:${itemKey(e.item)}`;
     case 'addressAll': return 'address-all';
+    case 'epicsSetup': return SETUP_TARGET;
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
@@ -440,6 +465,12 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
     else if (mine && popup?.kind === 'answer') popup = {...popup, sending: false, error: outcome.message};
     else if (!popup) popup = {kind: 'answer', key: lk, ref: effect.ref, draft: effect.text, scroll: 0, error: outcome.message};
   }
+  if (effect.type === 'epicsSetup') {
+    const mine = popup?.kind === 'setup' ? popup : null;
+    if (outcome.ok) popup = mine ? null : popup;
+    else if (mine) popup = {...mine, sending: false, error: outcome.message};
+    else if (!popup) popup = {kind: 'setup', draft: effect.text, scroll: 0, error: outcome.message};
+  }
   // only exit 0 addresses an item: it leaves NEEDS YOU at once (a failure keeps it, with its error)
   const item = outcome.ok ? addressedKey(effect) : null;
   const addressed = item ? new Map(state.addressed).set(item, {at: now, how: addressedHow(effect)}) : state.addressed;
@@ -453,8 +484,10 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
   const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
-  const handed = effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs') && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
-  const drafts = effect.type === 'sendAnswer' && outcome.ok ? keepDraft(state.drafts, laneKey(effect.lane), effect.ref, '') : state.drafts;
+  const hands = effect.type === 'epicsSetup' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
+  const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
+  const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
+  const drafts = sent === null ? state.drafts : keepDraft(state.drafts, sent, '');
   return {...state, pending, outcomes, popup, drafts, addressed, standupShared, handed, message};
 }
 
@@ -656,9 +689,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
 /** The question an answer box is about. */
 const draftKey = (key: string, ref: RequestRef): string => `${key}:${refKey(ref)}`;
 
-/** The drafts with the text of this question kept, or forgotten when it is empty or sent. */
-function keepDraft(drafts: PanelState['drafts'], key: string, ref: RequestRef, text: string): PanelState['drafts'] {
-  const k = draftKey(key, ref);
+/** The drafts with the text of this box kept, or forgotten when it is empty or sent. */
+function keepDraft(drafts: PanelState['drafts'], k: string, text: string): PanelState['drafts'] {
   if (text.trim() ? drafts.get(k) === text : !drafts.has(k)) return drafts;
   const next = new Map(drafts);
   if (text.trim()) next.set(k, text); else next.delete(k);
@@ -668,10 +700,10 @@ function keepDraft(drafts: PanelState['drafts'], key: string, ref: RequestRef, t
 /** The text of "Request changes" before what the user typed already. */
 const changesText = (label: string, typed: string): string => (typed.startsWith(`${label}: `) ? typed : `${label}: ${typed}`);
 
-/** A key or a click in the text of the answer box: only its text changes. Null: not such an intent, or the box takes none. */
+/** A key or a click in the text of a text box: only its text changes. Null: not such an intent, or the box takes none. */
 export function editDraft(state: PanelState, intent: Intent): PanelState | null {
   const p = state.popup;
-  if (p?.kind !== 'answer' || p.sending) return null;
+  if (!isTextPopup(p) || p.sending) return null;
   const was = {text: p.draft, cursor: p.cursor ?? p.draft.length};
   const now = applyEdit(was, intent);
   if (!now) return null;
@@ -835,8 +867,6 @@ function inDetail(state: PanelState, intent: Intent, ctx: Context, lane: Lane): 
 export function update(state: PanelState, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   // a click or a hover at a terminal line and column: state/hit.ts maps it (the Ink panel); here it does nothing
   if (intent.type === 'click' || intent.type === 'hover') return [state, null];
-  // the epics went away: the control screen, as drawn (the saved screen stays)
-  if (state.screen === 'epics' && !ctx.epicsTab) return update({...closeInPlace(state), screen: 'control'}, intent, ctx);
   // the details open on the epics or the standup screen take their keys and clicks, as on the control screen
   if (state.inPlace) {
     const open = inPlaceLane(state, ctx.lanes);
@@ -907,7 +937,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.popup) return updatePopup(state, state.popup, intent, ctx);
   if (state.filterEditing) return [updateFilter(state, intent), null];
   // the top tabs: the standup screen takes its own keys; the control screen is the panel as before
-  if (intent.type === 'screen') return switchScreen(state, intent.screen === 'toggle' ? nextScreen(state.screen, ctx.epicsTab === true) : intent.screen);
+  if (intent.type === 'screen') return switchScreen(state, intent.screen === 'toggle' ? nextScreen(state.screen) : intent.screen);
   if (state.screen === 'standup') {
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
@@ -1344,9 +1374,9 @@ function updateFilter(state: PanelState, intent: Intent): PanelState {
 
 export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx: Context): [PanelState, Effect | null] {
   const closed = {...state, popup: null};
-  if (intent.type === 'back') return [popup.kind === 'answer' ? {...closed, drafts: keepDraft(state.drafts, popup.key, popup.ref, popup.draft)} : closed, null];
-  // while its send runs, the answer popup takes no key but Esc
-  if (popup.kind === 'answer' && popup.sending) return [state, null];
+  if (intent.type === 'back') return [isTextPopup(popup) ? {...closed, drafts: keepDraft(state.drafts, popup.kind === 'answer' ? draftKey(popup.key, popup.ref) : SETUP_TARGET, popup.draft)} : closed, null];
+  // while its send runs, a text box takes no key but Esc
+  if (isTextPopup(popup) && popup.sending) return [state, null];
   if (popup.kind === 'outline') {
     const heads = ctx.headings ?? [];
     const move = (to: number): [PanelState, Effect | null] => {
@@ -1428,6 +1458,16 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       // the lane closed since the question, or a closed and an open lane have this name: never act on the other kind
       if (lane && (lane.section === 'closed') !== (popup.verb === 'clear')) return [{...closed, message: `${lane.lane}: ${lane.section === 'closed' ? 'a closed' : 'an open'} lane has the same name; nothing changed, ask for it in the chat`}, null];
       return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
+    }
+    case 'setup': {
+      const edited = editDraft(state, intent);
+      if (edited) return [edited, null];
+      if (intent.type !== 'submit') return [state, null];
+      const off = setupOff(state, ctx);
+      if (off) return [{...state, message: off}, null];
+      const text = popup.draft.trim();
+      const open = [...ctx.lanes.values()].filter((l) => l.section !== 'closed').length;
+      return [{...state, popup: {...popup, sending: true, error: ''}}, {type: 'epicsSetup', targets: setupTargets(ctx), message: epicsSetupMessage(text, ctx.now ?? new Date().toISOString(), open), text}];
     }
     case 'answer': {
       if (intent.type === 'choose') {

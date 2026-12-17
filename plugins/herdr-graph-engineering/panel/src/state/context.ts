@@ -10,7 +10,7 @@ import {selectedNode} from '../model/flow.js';
 import type {RenderedHeading} from '../model/markdown-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, splitWidth} from '../model/layout.js';
-import {alertsPopupLines, answerLines, helpLines} from '../model/popup-lines.js';
+import {alertsPopupLines, answerLines, helpLines, setupLines} from '../model/popup-lines.js';
 import {monitorRows, type Row} from '../model/rows.js';
 import {isFoldedNeeds, isSelectable, laneMatches, rowLaneKey} from '../model/row-model.js';
 import {statsLines} from '../model/stats-cells.js';
@@ -25,14 +25,15 @@ import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
 import {colorLevel, lookKey, lookLines, setDrawLook} from '../model/look-cells.js';
 import {keepLast} from '../model/keep.js';
-import {asDetail, inPlaceLane, shownState} from './in-place.js';
+import {asDetail, inPlaceLane} from './in-place.js';
 import {epicsFocus} from './epics.js';
-import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
+import {chosenNode, cursorIndex, isTextPopup, NO_EXTENT, selectedLane, SETUP_TARGET, setupOff, type Extent, type PanelState} from './update.js';
 import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
 import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
 import type {ReasonLink} from '../model/reason.js';
-import {epicCursorIndex, epicsScreen, epicsTab, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicsRead, type EpicTask} from '../model/epics.js';
-import {epicsLines} from '../model/epics-cells.js';
+import {epicCursorIndex, epicsScreen, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicTask} from '../model/epics.js';
+import {markedLabel} from '../model/targets.js';
+import {epicsLines, type SetupButton} from '../model/epics-cells.js';
 import type {Line} from '../model/lines.js';
 import type {TabData} from '../model/data-tab.js';
 import {shownTab} from './intent.js';
@@ -107,7 +108,7 @@ export function stripRows(state: PanelState, paneRows: number): number {
   return state.strip && state.screen !== 'standup' && paneRows >= STRIP_MIN_ROWS ? 1 : 0;
 }
 
-/** Rows of the top tabs (control │ standup): the panel's first line, on both screens. */
+/** Rows of the top tabs (control │ epics │ standup): the panel's first line, on every screen. */
 export const TOP_TAB_ROWS = 1;
 
 /** The open lanes and the rows of the epics screen, kept: a move of its cursor changes neither. */
@@ -125,13 +126,16 @@ const epicsMonitors = keepLast(2, (snap: ViewSnapshot, lanes: ReadonlyMap<string
 });
 
 /** The epics screen of a state: its rows, and the lines they take at `width` (the monitors, whose lines ui/EpicsView.tsx draws from their rows, an empty line, the table); for other folds, the whole screen. */
-function epicsLayout(state: PanelState, inp: Inputs, read: EpicsRead, width: number) {
+function epicsLayout(state: PanelState, inp: Inputs, width: number) {
   const lanes = openLanes(inp.snap.lanes);
+  const read = inp.snap.epics;
+  const off = setupOff(state, {lanes: inp.lanes, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})});
+  const setup: SetupButton = {text: markedLabel('set up epics', [SETUP_TARGET], state.pending, state.outcomes), off: off !== '', note: off};
   const lay = (folds: EpicFolds, cursor: PanelState['epicsCursor'] | 'none', cols: number) => {
     const view = epicsView(read, lanes, folds, state.filter, inp.snap.now);
     const {rows: monitors, above} = epicsMonitors(inp.snap, lanes, state.flipped, state.filter, cols);
     const items = [...above.map((a) => a.item), ...view.items];
-    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now);
+    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now, setup);
     const top = monitors.length ? monitors.length + 1 : 0;
     const lines = [...Array.from({length: top}, (): Line => []), ...table.lines.map((l): Line => l.map((s) => (s.item === undefined ? s : {...s, item: s.item + above.length})))];
     const own = above.map((a) => a.line);
@@ -160,10 +164,8 @@ function chipsOff(state: PanelState, rows: readonly Row[], moves: readonly Move[
   return kinds.filter((k) => !(k === 'needs' && onCard ? moves.some((m) => m.tier === 1) : lanes.some(KIND_TEST[k]))).join(' ');
 }
 
-export function contextFor(given: PanelState, inp: Inputs): FullContext {
+export function contextFor(state: PanelState, inp: Inputs): FullContext {
   built += 1;
-  // with no epics, the control screen in place of the epics screen
-  const state = shownState(given, inp.snap.epics);
   // the details open on the epics or the standup screen: the list of that screen gets the place of control's list
   const placed = inPlaceLane(state, inp.lanes);
   const screenWidth = placed ? splitWidth(inp.columns).list : inp.columns - 2;
@@ -171,7 +173,7 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   setDrawLook(state.look, colorLevel());
   const rows = inp.rowsFor({snap: inp.snap, flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   // the epics screen: its rows and lines; the card follows its cursor, never the hidden one of control
-  const epics = state.screen === 'epics' && inp.snap.epics ? epicsLayout(state, inp, inp.snap.epics, screenWidth) : null;
+  const epics = state.screen === 'epics' ? epicsLayout(state, inp, screenWidth) : null;
   const shows = epics && state.filter ? epicsFilter(epics.tasks, state.filter) : undefined;
   const alertsAll = alertsFor(inp.snap, rows, state.filter, shows);
   const alerts = alertLines(alertsAll);
@@ -216,7 +218,7 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
     itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: suRows, fullRows: Math.max(1, listHeight - 1), top: top(state.standupScroll, state.standupCursor, screen, screen.lines.length, suRows), roots: su?.roots ?? [], ready: su !== undefined,
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
   };
-  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), epicsTab: epicsTab(inp.snap.epics, state.screen === 'epics'), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const own = placed ? asDetail(state, placed) : null;
   const lane = placed ?? selectedLane(state, base);
   const tab = shownTab(state.tab, lane);
@@ -245,9 +247,9 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   const p = state.popup;
   const tw = popupTextWidth(inp.columns);
   const inner = popupInnerRows(listHeight);
-  if (p?.kind === 'answer') {
-    const pl = inp.lanes.get(p.key);
-    const lines = pl ? answerLines(pl, p.ref, tw) : [];
+  if (isTextPopup(p)) {
+    const pl = p.kind === 'answer' ? inp.lanes.get(p.key) : undefined;
+    const lines = p.kind === 'setup' ? setupLines(tw) : pl ? answerLines(pl, p.ref, tw) : [];
     const space = answerRows(p, inner, popupChoiceRows(p, inp.lanes, inp.real, inp.columns).length, tw);
     popup = {total: lines.length, lines, rows: space.question, draftMax: space.draftMax};
   } else if (p?.kind === 'help') {

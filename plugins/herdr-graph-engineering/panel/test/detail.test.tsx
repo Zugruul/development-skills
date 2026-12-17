@@ -45,7 +45,7 @@ test('side panel: the lane list stays on top with the detail open', async () => 
 
 test('wide pane: the detail opens beside the list, which stays', async () => {
   const lines = await detailFrame(130, 30);
-  assert.match(lines[0] ?? '', /▌control│standup/, 'the top tabs are the first line');
+  assert.match(lines[0] ?? '', /▌control│epics│standup/, 'the top tabs are the first line');
   assert.match(lines[1] ?? '', /● \d+ needs/, 'the overview strip is under them (m hides it)');
   assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card is under the strip (m hides both)');
   assert.match(lines[8] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the card (its Reason takes 2 lines):\n${lines.join('\n')}`);

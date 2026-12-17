@@ -31,34 +31,32 @@ const on = (screen: PanelState['screen']): PanelState => ({...INITIAL, screen});
 
 // ---- the tab line ----
 
-test('the tab line: three names from 22 columns; under it the active name and the first letters; no epics: as before', () => {
-  assert.equal(lineText(topTabLine('epics', undefined, 60, true)), 'control│▌epics│standup  ` switches');
-  assert.equal(lineText(topTabLine('epics', undefined, 22, true)), 'control│▌epics│standup');
-  assert.equal(lineText(topTabLine('epics', undefined, 21, true)), 'c│▌epics│s');
-  assert.equal(lineText(topTabLine('control', undefined, 21, true)), '▌control│e│s');
-  assert.equal(lineText(topTabLine('standup', undefined, 12, true)), 'c│e│▌standup');
-  for (const w of [12, 18, 60]) assert.equal(lineText(topTabLine('control', undefined, w)), lineText(topTabLine('control', undefined, w, false)));
-  assert.equal(lineText(topTabLine('standup', undefined, 18)), 'control│▌standup');
+test('the tab line: three names from 22 columns; under it the active name and the first letters', () => {
+  assert.equal(lineText(topTabLine('epics', undefined, 60)), 'control│▌epics│standup  ` switches');
+  assert.equal(lineText(topTabLine('epics', undefined, 22)), 'control│▌epics│standup');
+  assert.equal(lineText(topTabLine('epics', undefined, 21)), 'c│▌epics│s');
+  assert.equal(lineText(topTabLine('control', undefined, 21)), '▌control│e│s');
+  assert.equal(lineText(topTabLine('standup', undefined, 12)), 'c│e│▌standup');
 });
 
-test('the ` key: control, epics, standup, control; with no epics only two screens', () => {
-  let state = INITIAL;
-  const seen = [];
-  for (let i = 0; i < 3; i += 1) {
-    const [next, effect] = act(state, {type: 'screen', screen: 'toggle'});
-    assert.deepEqual(effect, {type: 'saveScreen', screen: next.screen});
-    seen.push(next.screen);
-    state = next;
+test('the ` key: control, epics, standup, control; with no epics too', () => {
+  for (const snap of [SNAP, NO_EPICS]) {
+    let state = INITIAL;
+    const seen = [];
+    for (let i = 0; i < 3; i += 1) {
+      const [next, effect] = act(state, {type: 'screen', screen: 'toggle'}, snap);
+      assert.deepEqual(effect, {type: 'saveScreen', screen: next.screen});
+      seen.push(next.screen);
+      state = next;
+    }
+    assert.deepEqual(seen, ['epics', 'standup', 'control']);
   }
-  assert.deepEqual(seen, ['epics', 'standup', 'control']);
-  assert.equal(act(INITIAL, {type: 'screen', screen: 'toggle'}, NO_EPICS)[0].screen, 'standup');
-  assert.equal(act(on('standup'), {type: 'screen', screen: 'toggle'}, NO_EPICS)[0].screen, 'control');
 });
 
 test('a click on each tab shows that screen, also in the short form', () => {
   for (const columns of [110, 23]) {
     for (const from of ['control', 'epics', 'standup'] as const) {
-      const line = topTabLine(from, undefined, columns - 2, true);
+      const line = topTabLine(from, undefined, columns - 2);
       for (const to of ['control', 'epics', 'standup'] as const) {
         const col = Array.from({length: lineText(line).length}, (_, c) => c).find((c) => segAt(line, c)?.screen === to);
         assert.notEqual(col, undefined, `${to} at ${columns}`);
@@ -69,13 +67,13 @@ test('a click on each tab shows that screen, also in the short form', () => {
   }
 });
 
-test('the last epic goes away: the control screen is drawn and acts, and epics stays the saved screen', () => {
-  const state = on('epics');
-  assert.equal(ctxOf(state, NO_EPICS).epicsTab, false);
+test('the last epic goes away: the epics screen stays, its cursor on [set up epics]', () => {
+  const state: PanelState = {...on('epics'), epicsCursor: {id: 'e:beds', group: 'e:beds', at: 0}};
   const [next, effect] = act(state, {type: 'move', delta: 1}, NO_EPICS);
-  assert.equal(next.screen, 'control');
-  assert.notEqual(next.cursorId, null, 'the cursor of control moved');
-  assert.equal(effect, null, 'nothing is saved');
+  assert.equal(next.screen, 'epics');
+  assert.equal(next.epicsCursor?.id, 'setup');
+  assert.equal(next.cursorId, null, 'no key acts on the hidden control screen');
+  assert.equal(effect, null);
 });
 
 // ---- what is saved ----

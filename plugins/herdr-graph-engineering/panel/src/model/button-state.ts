@@ -22,7 +22,12 @@ export type ButtonQuery =
   | {readonly act: 'start'; readonly lane: Lane | null; readonly handed?: boolean}
   | {readonly act: 'step'; readonly count: number}
   | {readonly act: 'send'; readonly draft: string}
-  | {readonly act: 'address'; readonly count: number};
+  | {readonly act: 'address'; readonly count: number}
+  /** [set up epics]: its request runs, it was sent, and how many live orchestrators can take it. */
+  | {readonly act: 'setup'; readonly running: boolean; readonly sent: boolean; readonly targets: number};
+
+/** The reason when no orchestrator can take a message of the panel that is of no lane. */
+export const NO_ORCHESTRATOR = 'no live orchestrator; start one, or ask in its chat';
 
 const noOwner = (lane: Lane, how: string): string => (lane.owner ? '' : `no orchestrator owns ${lane.lane}; ${how} in its chat`);
 
@@ -32,6 +37,10 @@ export function buttonOff(q: ButtonQuery): string {
     case 'step': return q.count > 1 ? '' : 'this is the only item on the card';
     case 'send': return q.draft.trim() ? '' : 'type an answer first';
     case 'address': return q.count ? '' : 'no NEEDS YOU item for an orchestrator to address';
+    case 'setup':
+      if (q.running) return 'the request is on its way';
+      if (q.sent) return 'request sent: the orchestrator proposes epics and asks you in its chat';
+      return q.targets ? '' : NO_ORCHESTRATOR;
     case 'start':
       if (!q.lane) return '';
       return q.handed ? `${q.lane.owner} has it already: nothing sent again` : noOwner(q.lane, 'start it');
