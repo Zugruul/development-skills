@@ -41,6 +41,7 @@ check "missing: a built-in vendor command is denied" "rc=2" "$(guard "$(bash_cal
 check "missing: a vendor command after env and sudo is denied" "rc=2" "$(guard "$(bash_call "FOO=1 sudo /usr/bin/sentry-cli issues list")")"
 check "missing: WebFetch of a Sentry host is denied" "rc=2" "$(guard "$(cc WebFetch '{"url":"https://acme.sentry.io/issues/","prompt":"x"}')")"
 check "missing: WebSearch for a vendor host is denied" "rc=2" "$(guard "$(cc WebSearch '{"query":"site:acme.atlassian.net PAY-1"}')")"
+check "missing: pup, the Datadog CLI, is denied" "rc=2" "$(guard "$(bash_call "pup logs search --query x")")"
 check "missing: a repository command passes" "rc=0" "$(guard "$(bash_call "git status && ls")")"
 for c in "bash -c 'sentry-cli info'" "sh -c \"jira issue list\"" "timeout 10 sentry-cli info" "watch sentry-cli info" "npx @sentry/cli info" \
     "nice -n 5 sentry-cli info" "sudo -u bob sentry-cli info" "script -qec 'sentry-cli info' /dev/null" "eval 'sentry-cli info'" "su -c 'sentry-cli info' bob"; do
@@ -237,6 +238,11 @@ check "protected: a verified profile is denied a tag it does not cover" "rc=2" "
 check "protected: a vendor's own host is matched" "rc=2" "$(guard "$(bash_call "curl https://logs.acme.example/q")")"
 check "protected: a marked source instance marks its built-in slug" "rc=2" "$(guard "$(cc mcp__atlassian__getJiraIssue)")"
 check "protected: an unmarked built-in vendor passes" "rc=0" "$(guard "$(cc mcp__sentry__list_issues)")"
+# pup is Datadog's own CLI: a marked datadog gets it from the built-in list, also when its match names other commands
+check "protected: pup, the Datadog CLI, is denied with no profile" "rc=2" "$(guard "$(bash_call "pup logs search --query 'service:web' --from 1h")")"
+check "protected: pup behind a wrapper is denied" "rc=2" "$(guard "$(bash_call "timeout 30 /opt/homebrew/bin/pup slos list")")"
+check "protected: pup passes for a verified profile that covers datadog" "rc=0" "$(guard "$(bash_call "pup slos list")" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-ent.json")"
+check "protected: pup as an argument passes" "rc=0" "$(guard "$(bash_call "echo pup")")"
 yq -i '.marks.vendors.sentry = {"tags": ["pii"]}' "$G_FILE"
 check "unconfirmed: the built-in list and the file's marks deny" "rc=2" "$(guard "$(cc mcp__sentry__list_issues)")"
 check "unconfirmed: a verified profile covers nothing" "rc=2" "$(guard "$(cc mcp__datadog__query)" HERDR_GRAPH_PROFILE=claude-enterprise HERDR_GRAPH_VERIFY_FILE="$G_TMP/verify-ent.json")"
