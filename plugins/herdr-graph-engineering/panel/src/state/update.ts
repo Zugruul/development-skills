@@ -27,7 +27,7 @@ import {cardDismiss, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NON
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
-import {epicsMove, epicsUpdate, focusEpic, openOnControl, type EpicsContext} from './epics.js';
+import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, openOnControl, type EpicsContext} from './epics.js';
 import {DETAIL_TABS, type DetailTab, type Intent} from './intent.js';
 import {AUDIT_FILTERS, OBS_TABS, type AuditFilter, type ObsTab} from '../model/observe.js';
 import type {NodeFile} from '../model/node-file.js';
@@ -786,7 +786,6 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // no row of the epics screen shows: when rows come back, the cursor starts at the first one
   if (state.screen === 'epics' && state.epicsCursor && ctx.epics && !ctx.epics.items.length) return update({...state, epicsCursor: null, epicsScroll: 0}, intent, ctx);
   // i: the card's [dismiss]; s on a row of a lane whose card hands it over: that button. The same as a click on it
-  // (on the epics screen only i: s there is state/epics.ts)
   if ((intent.type === 'cardDismiss' || (intent.type === 'start' && state.screen === 'control')) && !state.popup && !state.filterEditing && state.screen !== 'standup') {
     const at = ctx.rows[cursorIndex(state, ctx.rows)];
     const m = cardMoveOf(state, ctx, at);
@@ -795,6 +794,11 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (intent.type === 'cardDismiss') {
       return m && ctx.cardHeight !== 0 ? update(state, {type: 'card', move: m.ref, act: 'dismiss'}, ctx) : [{...state, message: m ? 'i: the next move card is hidden (m shows it)' : 'nothing to dismiss'}, null];
     }
+  }
+  // the same on the epics screen, by its own cursor (state/epics.ts)
+  if (intent.type === 'start' && state.screen === 'epics' && !state.popup && !state.filterEditing) {
+    const button = epicsHandOver(state, ctx);
+    if (button) return update(state, button, ctx);
   }
   // an armed CLOSED button: its timer, its own second press or click and the mouse moving keep it;
   // Esc only disarms; any other key or click disarms it and then acts (a click: state/hit.ts)

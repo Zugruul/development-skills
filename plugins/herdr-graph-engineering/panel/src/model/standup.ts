@@ -3,6 +3,7 @@
 // Data only (panel/module-kinds.txt): no terminal cells; model/standup-cells.ts draws it.
 
 import {laneKey} from './derive.js';
+import {openFirst} from './epics.js';
 import type {Lane, Standup, StandupEntry} from './types.js';
 
 export const NO_STANDUP: Standup = {entries: [], in_progress: null, shared: null, unshared: 0};
@@ -161,7 +162,7 @@ export function applyStandupShared<T extends {readonly lanes: readonly Lane[]}>(
 /** Only the writes the view does not show yet (a lane gone, or past the timeout, is dropped). */
 export function reconcileStandupShared(map: StandupShared, snap: {readonly lanes: readonly Lane[]}, now = Date.now()): StandupShared {
   if (!map.size) return map;
-  const byKey = new Map(snap.lanes.map((l) => [laneKey(l), l]));
+  const byKey = openFirst(snap.lanes);
   const kept = new Map([...map].filter(([k, o]) => {
     const l = byKey.get(k);
     return l !== undefined && now - o.at < STANDUP_SHARED_TIMEOUT_MS && !agrees(l, o);

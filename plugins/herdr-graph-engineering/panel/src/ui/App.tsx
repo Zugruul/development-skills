@@ -45,7 +45,7 @@ import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
 import {EpicsView} from './EpicsView.js';
 import {StandupView, TopTabs} from './StandupView.js';
-import {drawnState} from '../model/epics.js';
+import {drawnState, openFirst} from '../model/epics.js';
 import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
@@ -111,7 +111,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
-  const lanes = useMemo(() => new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), [snap]);
+  const lanes = useMemo(() => openFirst(snap.lanes), [snap]);
   // the graph tab's node files: looked up once per snapshot and node, never on each key (a stat on a slow
   // disk costs); the same array while they stay the same, so the detail's lines stay cached
   const filesCache = useRef(new Map<string, {snap: ViewSnapshot; files: readonly NodeFile[]}>());
@@ -131,7 +131,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   // the snapshot as shown: addressed NEEDS YOU items hidden until the engine agrees (model/addressed.ts);
   // cached by snapshot, map and a 5 s slot, so the rows cache keeps working
   // and each lane's standup marker as the panel last wrote it, until the view agrees (model/standup.ts)
-  const shownCache = useRef<{snap: ViewSnapshot; addressed: PanelState['addressed']; standupShared: PanelState['standupShared']; slot: number; shown: ViewSnapshot; lanes: Map<string, Lane>} | null>(null);
+  const shownCache = useRef<{snap: ViewSnapshot; addressed: PanelState['addressed']; standupShared: PanelState['standupShared']; slot: number; shown: ViewSnapshot; lanes: ReadonlyMap<string, Lane>} | null>(null);
   const shownFor = useCallback((st: PanelState, inp: Inputs): Inputs => {
     if (!st.addressed.size && !st.standupShared.size) return inp;
     const now = Date.now();
@@ -139,7 +139,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     let c = shownCache.current;
     if (!c || c.snap !== inp.snap || c.addressed !== st.addressed || c.standupShared !== st.standupShared || c.slot !== slot) {
       const shown = applyStandupShared(applyAddressed(inp.snap, st.addressed, now), st.standupShared, now);
-      c = {snap: inp.snap, addressed: st.addressed, standupShared: st.standupShared, slot, shown, lanes: new Map(shown.lanes.map((l) => [laneKey(l), l]))};
+      c = {snap: inp.snap, addressed: st.addressed, standupShared: st.standupShared, slot, shown, lanes: openFirst(shown.lanes)};
       shownCache.current = c;
     }
     return {...inp, snap: c.shown, lanes: c.lanes};

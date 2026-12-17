@@ -144,7 +144,7 @@ export const DONE_ID = 'done';
 export const READING = 'reading the epics …';
 const refKey = (l: EpicLane): string => `${l.root}#${l.lane}`;
 
-/** The lanes by key for the open tasks of the screen: an open lane wins over a closed one with the same name. */
+/** The lanes by key, for the epics screen and for the App: an open lane wins over a closed one with the same name. */
 export function openFirst(lanes: readonly Lane[]): ReadonlyMap<string, Lane> {
   const out = new Map<string, Lane>();
   for (const l of lanes) if (l.section !== 'closed' || !out.has(laneKey(l))) out.set(laneKey(l), l);
@@ -262,9 +262,9 @@ export function epicCursorIndex(items: readonly EpicItem[], c: EpicCursor | null
 
 // ---- the epics of the next move card ----
 
-/** The place of each lane's epic in the order of the user, and its name, by lane key; null with no epic at all. */
+/** The place of each open lane's epic in the order of the user, and its name, by lane key (a closed lane can have the name of an open one); null with no epic at all. */
 export function epicRanks(read: EpicsRead | undefined): ReadonlyMap<string, {readonly at: number; readonly name: string}> | null {
   const epics = read?.data?.epics ?? [];
   if (!epics.length) return null;
-  return new Map(epics.flatMap((e, at) => e.lanes.map((l) => [refKey(l), {at, name: e.name}] as const)));
+  return new Map(epics.flatMap((e, at) => e.lanes.filter((l) => l.place === 'open').map((l) => [refKey(l), {at, name: e.name}] as const)));
 }

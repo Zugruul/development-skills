@@ -674,7 +674,6 @@ export interface UserNote {
   readonly entries: readonly {readonly text: string; readonly at: string}[];
 }
 
-/** One read of every repository's view.json, plus the session needs. */
 /** The top tabs of the panel: the lanes, the epics, the standup. */
 export type Screen = 'control' | 'epics' | 'standup';
 
@@ -748,6 +747,7 @@ export interface EpicsRead {
   readonly error: string;
 }
 
+/** One read of every repository's view.json, plus the session needs. */
 export interface ViewSnapshot {
   readonly lanes: readonly Lane[];
   readonly needs: readonly OrchestratorNeed[];

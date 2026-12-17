@@ -33,6 +33,7 @@ type Result = [PanelState, Effect | null];
 
 const IN_CHAT = 'say it in the chat: "close the epic …", "park the epic …" or "move the task … to the epic …"';
 const HIDDEN = 'the next move card is hidden (m shows it)';
+const HELD = 'the filter holds it open; Esc clears the filter';
 
 /** The cursor on an item. */
 const cursorOn = (i: EpicItem, at: number): EpicCursor => ({id: i.id, group: groupOf(i), at});
@@ -87,7 +88,7 @@ function fold(state: PanelState, ctx: Context, item: EpicItem, open: boolean | n
   if (item.kind === 'task' || item.kind === 'closed') return [state, null];
   const folded = open === null ? !item.folded : !open;
   if (folded === item.folded) return [state, null];
-  if (item.forced) return [{...state, message: 'the filter holds it open; Esc clears the filter'}, null];
+  if (item.forced) return [{...state, message: HELD}, null];
   return withFolds(state, ctx, setFold(state.epicsFolds, item.id, folded, item.byDefault), item.id);
 }
 
@@ -101,12 +102,21 @@ function onTask(state: PanelState, intent: Intent, ctx: Context, lane: Lane): Re
 
 const ACT_OF: Partial<Record<Intent['type'], CardAct>> = {answer: 'answer', goTo: 'focus', openPr: 'openPr', itemFiles: 'files', start: 'start'};
 
-/** A key on the item of the card, as its button. */
+/** s on an item that the card hands to the orchestrator ([fix], [approve merge], [mark ready]): that button, so a second s confirms it as a second click does; null when s does something else. */
+export function epicsHandOver(state: PanelState, ctx: Context): Intent | null {
+  const m = ctx.cardHeight === 0 ? undefined : ctx.moves?.[epicsMove(state, ctx)];
+  const over = m ? handOver(m) : null;
+  const item = epicItemAt(state, ctx);
+  const acts = item?.kind !== 'task' || (item.key === (m ? moveLaneKey(m) : null) && item.lane?.section !== 'ingestion');
+  return m && over && acts ? {type: 'card', move: m.ref, act: over.act} : null;
+}
+
+/** A key on the item of the card, as its button (s on a hand-over: epicsHandOver, before this). */
 function onCard(state: PanelState, intent: Intent, ctx: Context, m: Move | undefined): Result {
   if (ctx.cardHeight === 0) return [{...state, message: HIDDEN}, null];
   const act = ACT_OF[intent.type];
   if (!m || !act) return [{...state, message: 'no item on the card: nothing needs you'}, null];
-  return update(state, {type: 'card', move: m.ref, act: act === 'start' ? handOver(m)?.act ?? 'start' : act}, ctx);
+  return update(state, {type: 'card', move: m.ref, act}, ctx);
 }
 
 /** a f o O s: on a task, that task; on another row, the item of the card. */
@@ -182,7 +192,10 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
     }
     case 'foldGroup': {
       if (!item) return [state, null];
-      const folds = items.reduce<EpicFolds>((f, i) => (i.kind === 'task' || i.kind === 'closed' ? f : setFold(f, i.id, !intent.open, i.byDefault)), state.epicsFolds);
+      // not the groups that the filter holds open: their fold would show only after Esc
+      const groups = items.flatMap((i) => (i.kind === 'task' || i.kind === 'closed' || i.forced ? [] : [i]));
+      if (!groups.length) return [{...state, message: HELD}, null];
+      const folds = groups.reduce<EpicFolds>((f, i) => setFold(f, i.id, !intent.open, i.byDefault), state.epicsFolds);
       return withFolds(state, ctx, folds, item.kind === 'task' && intent.open ? item.id : groupOf(item));
     }
     case 'answer': case 'goTo': case 'openPr': case 'itemFiles': case 'start': return actOn(state, intent, ctx, item);
