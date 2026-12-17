@@ -1,7 +1,7 @@
 // The INGESTION group (an ingest lane: view.json section monitoring, pattern ingest; references/ingest.md):
 // right under MONITORING, rows grouped by source (github, jira, clickup, then custom slugs) under
-// column titles (name / scope, buf, today, fed, fetch), each with its scope line and, when its fetch
-// fails, a red error line; [stop] and x as on a monitor row; s starts the next item, S stops, x
+// column titles (name / scope, buf, today, fed, fetch), each with its scope line when unfolded and,
+// when its fetch fails, a red error line, folded too; [stop] and x as on a monitor row; s starts the next item, S stops, x
 // closes after a confirm. A proposal shows the ingest lane under NEEDS YOU with its start and skip
 // options; a lane it fed shows where it came from.
 import assert from 'node:assert/strict';
@@ -101,12 +101,16 @@ test('the column titles and one line per lane: name, buf, today, fed, fetch, the
   assert.equal(line.text[line.close], 'x');
 });
 
-test('the scope line shows folded; an error adds a red line and marks the fetch time', () => {
-  const rows = buildRows(snapOf([DESIGN, BUGS]), opts);
+test('the scope line shows unfolded only, with one bar; an error adds a red line, folded too, and marks the fetch time', () => {
+  const folded = buildRows(snapOf([DESIGN, BUGS]), opts);
+  assert.ok(!folded.some((r) => r.id.endsWith('scope')), 'a folded ingest lane has no scope line');
+  const keys = snapOf([DESIGN, BUGS]).lanes.map(laneKey);
+  const rows = buildRows(snapOf([DESIGN, BUGS]), {...opts, flipped: new Set(keys)});
   const t = texts(rows);
-  assert.match(t, /│ zugruul\/development-skills · is:open label:bug/);
-  assert.match(t, /│ list "Design Q1"/);
-  const err = rows.find((r) => r.kind === 'attention');
+  assert.match(t, /^zugruul\/development-skills · is:open label:bug$/m, 'the row view draws the one bar');
+  assert.match(t, /^list "Design Q1"/m);
+  assert.ok(!/│/.test(t.split('\n').filter((l) => /Design Q1|zugruul/.test(l)).join('')));
+  const err = folded.find((r) => r.kind === 'attention');
   assert.ok(err && err.kind === 'attention');
   assert.match(err.text, /✗ 401 Unauthorized: CLICKUP_TOKEN expired · 6 fails · next 15:17/);
   const design = snapOf([DESIGN]).lanes[0];
