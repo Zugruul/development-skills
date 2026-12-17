@@ -29,10 +29,12 @@ hfcopy() { # scripts-folder version: a copy with its handover code and the entry
 HF_JQ="$(command -v jq)"
 printf '%s\n' '#!/bin/bash' 'for a in "$@"; do case "$a" in */plugin.json) printf "%s\n" "$a" >>"$HF_LOG" ;; esac; done' "exec \"$HF_JQ\" \"\$@\"" >"$HF_TMP/bin/jq"
 chmod +x "$HF_TMP/bin/jq"
-hfrun() { # command...: in the state of this section, with the logging jq
+# in a folder of the test, never the caller's: the engine also looks for lanes in the current folder
+hfrun() ( # command...: in the state of this section, with the logging jq
+    cd "${HF_CWD:-$HF_TMP}" || exit 1
     : >"$HF_TMP/reads"
     env -u HERDR_GRAPH_USE_LOCAL -u HERDR_GRAPH_IN_TICK HF_LOG="$HF_TMP/reads" PATH="$HF_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$HF_TMP" XDG_CONFIG_HOME="$HF_CFG" XDG_STATE_HOME="$HF_TMP/st" "$@"
-}
+)
 hfprobe() { hfrun bash "$1/probe.sh" 2>&1; }
 hfsearch() { hfrun bash -c 'HERE="$1"; . "$HERE/src/common.sh"; . "$HERE/src/copies.sh"; loop_newest' _ "$1" 2>&1; }
 hfreads() { wc -l <"$HF_TMP/reads" | tr -d ' '; }
@@ -138,7 +140,7 @@ check_eq "the tick after the close settles the lane" "closed" "$(yq -r .state "$
 echo "== hookfast: the stop hook reads the view only for a question not yet put to the user =="
 printf '%s\n' ': >"$HF_TICK.view"' "printf '[]'" >"$HF_SC/status.sh"
 printf 'graph\n' >"$HF_ST/panes/w1_p1.orch"
-hfstophook() { rm -f "$HF_TMP/tick.view"; (cd "$HF_REPO" && hfrun env HF_TICK="$HF_TMP/tick" HERDR_PANE_ID=w1:p1 bash "$HF_SC/hook.sh" stop <<<'{"stop_hook_active": false}' >/dev/null 2>&1); [ -e "$HF_TMP/tick.view" ] && echo read || echo "not read"; }
+hfstophook() { rm -f "$HF_TMP/tick.view"; (HF_CWD="$HF_REPO"; hfrun env HF_TICK="$HF_TMP/tick" HERDR_PANE_ID=w1:p1 bash "$HF_SC/hook.sh" stop <<<'{"stop_hook_active": false}' >/dev/null 2>&1); [ -e "$HF_TMP/tick.view" ] && echo read || echo "not read"; }
 hfrun env HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" new --repo "$HF_REPO" --lane hf2 --pattern solo --idea x --gate true >/dev/null 2>&1
 check_eq "no open question: the view is not read" "not read" "$(hfstophook)"
 yq -i '.questions = [{"id": 1, "text": "which one?", "asked_at": null, "answer": null}]' "$HF_D/hf2.yaml"
