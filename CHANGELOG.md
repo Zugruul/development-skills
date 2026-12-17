@@ -1584,6 +1584,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
+### v0.14.1 — 2026-12-17
+
+- fix(monitors-extended): the ClickUp connector preset may resolve the current user, for a filter such as assigned to me (#1010) (`5db2e6a2`)
+
 ### v0.14.0 — 2026-12-17
 
 - feat: ingest lanes fetch on an allowed agent profile, and a ClickUp preset through the enterprise connector (#1009) (`4b2321bb`)
