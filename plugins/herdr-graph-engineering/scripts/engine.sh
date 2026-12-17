@@ -1746,6 +1746,21 @@ agent_watch() {
     done < <(jq -r '(.nodes // [])[] | select(.status == "running" and (.agent // "") != "") | [.node, .agent, (.live // "" | if . == "" then "-" else . end), (.seq // "-" | tostring), (.ended_at // "" | fromdateiso8601? // 0)] | @tsv' <<<"$ve" 2>/dev/null)
 }
 
+# tab_answers REPO LANE FILE VIEW-ENTRY: the user answered, in its own tab, an agent whose client has no
+# hooks: it works again (another state_change_seq than when its question was recorded, agent_seq) and
+# nothing was sent to it since (src/herdr.sh send_mark). The text is not known; lane.sh tab-answer.
+tab_answers() {
+    local node agent at sent
+    grep -q 'agent_seq:' "$3" 2>/dev/null || return 0
+    while IFS=$'\t' read -r node agent at; do
+        sent="$(cat "$(sent_file "$agent")" "$(sent_file _any)" 2>/dev/null | jq -s 'map(.at) | max // 0' 2>/dev/null)"
+        [ "${sent:-0}" -lt "$at" ] || continue
+        lane_sh tab-answer --repo "$1" --lane "$2" --node "$node" >/dev/null && MOVED=1 && printf 'DID %s question of %s answered in its tab\n' "$2" "$node"
+    done < <(read_json "$3" 2>/dev/null | jq -r --slurpfile ve <(printf '%s' "$4") '[(.questions // [])[] | select(.answer == null and .agent_seq != null) | . as $q
+        | ($ve[0].nodes // [])[] | select(.node == $q.node and .live == "working" and (.seq | tostring) != ($q.agent_seq | tostring))
+        | [.node, .agent, ($q.at | fromdateiso8601)]] | unique_by(.[0])[] | @tsv' 2>/dev/null)
+}
+
 # followup_results REPO LANE FILE VIEW-ENTRY: a round sent to the agent of a node that is not running
 # (brief.sh send records it in <state>/herdr-graph/followups/<agent>.json) is a DO followup-result
 # line at every tick once that agent settled after the send (idle, done, blocked or gone; its
@@ -1912,6 +1927,7 @@ reconcile() {
     [ "$c" -eq 1 ] || { lj="$(read_json "$f" 2>/dev/null)" && gate_stale "$r" "$lj"; }
     [ "$c" -eq 1 ] || agent_watch "$r" "$d" "$n" "$ve"
     [ "$c" -eq 1 ] || followup_results "$r" "$n" "$f" "$ve"
+    [ "$c" -eq 1 ] || tab_answers "$r" "$n" "$f" "$ve"
     # a finished lane held by CI: what it waits for, or what to do
     if [ -n "$hold" ] && [ "$(yq -r '.state // ""' "$f" 2>/dev/null)" = working ]; then
         case "$hold" in
