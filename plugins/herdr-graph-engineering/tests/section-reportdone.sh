@@ -55,7 +55,7 @@ check "the first fail retries (max 1)" "DID sm retry impl" "$(rd engine tick --r
 rdn sm impl --status "done" --result pass
 rdh sm tests --status failed --result fail --exit 1
 out="$(rd engine tick --repo "$RD_REPO" --no-gh 2>&1)"
-check "at the retry limit the DO line stays" "DO sm retry tests: lane.sh retry --lane sm --node tests (reruns impl)" "$out"
+check "at the retry limit the engine records the question of the user" "retry-limit tests" "$(rdl sm '(.questions // [])[0] | .kind + " " + .node')"
 check_absent "and the engine does not retry" "DID sm retry" "$out"
 check "the implementer is not reset" "1" "$(rdl sm '.nodes.impl.retries')"
 

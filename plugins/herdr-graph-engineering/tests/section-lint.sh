@@ -363,7 +363,7 @@ has "orchestrate: the pr node" "$orch" \
     'git ls-remote "$(git remote get-url --push <remote>)" refs/heads/<lane branch>' \
     "**A failure is a question.**" "lane.sh ask --lane L --node N --kind human" "Never use \`--no-verify\`" "Never open a pull request that is not a draft"
 has "orchestrate: a node with no retry edge" "$orch" \
-    "With \`RETRY LIMIT\`, the question is in the lane file. With \`NO RETRY\`, there is none: run \`lane.sh ask --lane L --node N" \
+    "With \`RETRY LIMIT\`, the question is in the lane file. With \`NO RETRY\`, the next tick records one; to ask with your own words, run \`lane.sh ask --lane L --node N" \
     "Run the gate again" "The quick command is wrong" "Accept the broken commit" "Stop the lane" "never rewrites history"
 check_absent "orchestrate: no retry edge no longer claims a question" "or no retry edge: the lane needs the user; the question is already in the lane file" "$orch"
 has "orchestrate: the implementer's commands" "$orch" \

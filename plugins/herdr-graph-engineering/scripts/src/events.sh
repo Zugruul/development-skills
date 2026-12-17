@@ -871,7 +871,10 @@ gate_event() { # repo, lane, node, [kind: gate (default) or recorded], [result: 
 # its event, also one acknowledged (it stays in sent, so it is not delivered again); an action of a
 # ticked lane that the tick did not say again is dropped from open and sent, so its return is new.
 # No event for a record line (its finished-<result> event exists already), nor for a node that has
-# an open event of another kind: that one wakes the orchestrator already.
+# an open event of another kind: that one wakes the orchestrator already (a question that only waits
+# for the user wakes nobody, so it does not cover an ask). An ask-* action (ask-answered,
+# ask-unrecorded: a step waits for the user's word and no question is open) that was acknowledged
+# comes again REARM seconds later while the tick says it.
 # lane_owners REPO LANE...: {"lane": "its owner", ...} for every lane named ("" for one with no file),
 # from one yq for all the lane files (each by itself only when one is not a single document)
 lane_owners() {
@@ -909,9 +912,13 @@ do_events() { # repo
                node: ((.action | split(" "))[1] // "-" | sub(":$"; "") | if . == "" then "-" else . end)}' | jq -cs .)" || return 0
     for s in $(sessions); do
         o="$(orchestrator_name "$s")"
+        [[ "$items" != *'"verb":"ask-'* ]] || state_change "$s" '([$it[] | select(.owner == $o and (.verb | startswith("ask-"))) | $r + "|" + .lane + "|do|" + .action]) as $again
+            | reduce $again[] as $k (.; (.open[$k] // .sent[$k]) as $e
+                | if $e.acked == true and ($now - (.acks[$k].at // $e.closed_at // 0)) >= $rearm then del(.open[$k], .sent[$k], .acks[$k]) else . end)' \
+            --arg o "$o" --arg r "$root" --argjson it "$items" --argjson now "$(clock)" --argjson rearm "$REARM" || continue
         added="$(state_read "$s" | jq --arg o "$o" --arg r "$root" --argjson it "$items" '. as $st
             | [$it[] | select(.owner == $o and .action != "" and (.verb | IN("record", "merge-base", "feedback") | not)) | . as $a
-               | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
+               | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node and (.deliver != false or $a.verb != "ask")) | not)
                | ($r + "|" + .lane + "|do|" + .action)
                | select(($st.open // {})[.] == null and ($st.sent // {})[.] == null and ((test("\\|do\\|followup-result ") and ($st.acks // {})[.] != null) | not))] | unique | length' 2>/dev/null)"
         state_change "$s" '
@@ -922,7 +929,7 @@ do_events() { # repo
             # and a feedback line its feedback-due event (one event each, never two); another open
             # event of the node covers it too
             | [$mine[] | select(.action != "" and (.verb | IN("record", "merge-base", "feedback") | not)) | . as $a
-               | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node) | not)
+               | select(any(($st.open // {})[]; .do != true and .repo == $r and .lane == $a.lane and (.node // "-") == $a.node and (.deliver != false or $a.verb != "ask")) | not)
                | . + {key: ($r + "|" + .lane + "|do|" + .action)}] as $acts
             | [$acts[].key] as $keys
             | def stale: .value.do == true and .value.repo == $r and (.value.lane | IN($ticked[])) and ((.key | IN($keys[])) | not);

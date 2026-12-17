@@ -264,7 +264,7 @@ check "the refusal names the missing input" "MISSING INPUT: pr" "$out"
 g lane new --repo "$REPO" --lane rev-1 --pattern review --idea "look at it" --input pr=https://github.com/o/r/pull/7 >/dev/null
 check "the pull request is filled into the brief" "Review pull request https://github.com/o/r/pull/7" "$(lf '.graph.review.brief' rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node review --status "done" --result pass --ref /tmp/d.md >/dev/null
-check "the human approval comes next" "READY approve human Post the review of https://github.com/o/r/pull/7" "$(g ready --repo "$REPO" --lane rev-1)"
+check "the human approval comes next, its question asked" "open question: Post the review of https://github.com/o/r/pull/7" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node approve --status "done" --result fail >/dev/null
 check "a no skips the posting" "SKIP post (when pass does not hold)" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node post --status skipped >/dev/null

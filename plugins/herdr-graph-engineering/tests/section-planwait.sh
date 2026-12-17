@@ -144,6 +144,15 @@ check "approval_ok in the view" "true" "$(wv pv '.questions[] | select(.purpose 
 pw lane node --repo "$W_REPO" --lane pv --node approve --status "done" --result pass >/dev/null
 check "its approval node recorded done clears the item" "0" "$(wl pv '[.questions[] | select(.answer == null and .purpose == "plan-approval")] | length')"
 
+pw lane new --repo "$W_REPO" --lane pa --pattern preview --idea x --gate true --owner graph >/dev/null
+for n in plan review; do pw lane node --repo "$W_REPO" --lane pa --node "$n" --status "done" --result pass --ref "$D/pv-plan-r1.md" >/dev/null; done
+pw engine tick --repo "$W_REPO" --lane pa --no-gh >/dev/null
+pw lane ask --repo "$W_REPO" --lane pa --node approve --kind human --text "Approve it?" >/dev/null
+check "the orchestrator's text replaces the item's, which stays the approval question" "1 Approve it? plan-approval $D/pv-plan-r1.md" "$(wl pa '"\(.questions | length) \(.questions[0].text) \(.questions[0].purpose) \(.questions[0].ref)"')"
+pw lane answer --repo "$W_REPO" --lane pa --id 1 --text approve >/dev/null
+pw engine tick --repo "$W_REPO" --lane pa --no-gh >/dev/null
+check "an answered plan is not asked a second time" "1" "$(wl pa '.questions | length')"
+
 echo "== plan waits: no plan waiting, no plan item =="
 pw lane new --repo "$W_REPO" --lane np --pattern investigate --idea x --owner graph >/dev/null
 pw lane ask --repo "$W_REPO" --lane np --node investigate --kind agent --text "which order?" >/dev/null
