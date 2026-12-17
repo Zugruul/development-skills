@@ -285,7 +285,7 @@ An epic is one result that two or more lanes make ("Epics" in the plugin's READM
 | Space, ← →, a click on `▾` `▸` | fold, open | `←` folds its epic and selects it |
 | - + | fold, open every group (not one that the filter holds open) | the same |
 | a f o | act on the item of the card | act on this lane |
-| s O | act on the item of the card | act on the card's item of this lane; with none, the footer says so |
+| s O | act on the item of the card | act on the card's item of this lane; with none, the footer says so. On an ingest lane `s` starts its next item, as on control |
 | x | the footer says how to ask in the chat | moves a DONE lane to CLOSED, after a yes |
 | n, b e d | the next item that needs you, the next blocked, failed or done lane; in a folded epic, that epic | the same |
 | /, Esc | filter by the name of a task, an epic or an initiative (a folded epic with a match shows it; the card has the items of the tasks that show); Esc clears the filter, then goes to control | the same |
