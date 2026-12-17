@@ -150,7 +150,7 @@ test('the control screen says why a lane is paused, on one line', () => {
 
 test('the pause of view.json reaches the lane; a bad one is dropped', () => {
   const one = (paused: unknown): Lane['paused'] => parseView(JSON.stringify([{view_version: 1, lane: 'a', section: 'paused', paused}])).lanes[0]?.paused;
-  assert.deepEqual(one({by: 'orchestrator', text: 'x', at: AT, until: {pr: 'https://github.com/acme/garden/pull/3'}}), {by: 'orchestrator', text: 'x', at: AT, until: {pr: 'https://github.com/acme/garden/pull/3'}});
+  assert.deepEqual(one({by: 'orchestrator', text: 'x', at: AT, until: {pr: 'https://forge.invalid/garden/pull/3'}}), {by: 'orchestrator', text: 'x', at: AT, until: {pr: 'https://forge.invalid/garden/pull/3'}});
   assert.deepEqual(one({text: 'x', at: AT}), {by: '', text: 'x', at: AT});
   assert.equal(one(null), undefined);
 });
