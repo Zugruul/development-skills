@@ -141,6 +141,8 @@ cmd_start() {
                 -e "s|{scripts}|$(newest_scripts)|g" -e "s|{id}|$id|g" -e "s|{protected_tmp}|$LDIR/protected/tmp/$id|g" |
             awk -v s="$src" -v w="$(jq -r '.what' <<<"$d")" -v y="$(jq -r '.why' <<<"$d")" '{gsub(/\{source\}/, s); gsub(/\{what\}/, w); gsub(/\{why\}/, y); print}'
         printf '\n## Request\nRequest id: %s. Profile: %s. Tags: %s.\nAnonymizer: %s.\n' "$id" "$prof" "$(jq -r '.tags | join(",")' <<<"$d")" "$(jq -r '.rules // ""' <<<"$d")"
+        # a write upstream (references/data-rules.md, "Protected writes"): this one change, nothing else
+        jq -r 'select(.action != null) | .action | "\n## The write\nThe user allowed this one change upstream, and nothing else: \(.kind) on item \(.item): \(.value)\nMake it with the source'"'"'s own write tool (the connector'"'"'s update or comment tool; for a label, add that label only). Read the item first and keep its old \(.kind) in memory. Do not change any other field or item. Then pipe one JSON line into fetch-write: {\"id\": \"\(.item)\", \"action\": \"\(.kind)\", \"ok\": true or false, \"before\": <the old status, or null>, \"after\": <the new status, or null>}. Never the item'"'"'s text."' <<<"$d"
     } >"$bf.brief.md"
     if ! out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)"; then
         fail_fetch "$id" "the brief could not be sent to the fetch agent"

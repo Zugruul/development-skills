@@ -89,4 +89,10 @@ check "allow-action: weakening from a chat is refused" "WEAKENING" "$out"
 check_rc "allow-action: exit 6" 6 "$rc"
 check_eq "allow-action: nothing is saved" "status,comment" "$(yq -r '.actions.clickup | join(",")' "$W_FILE")"
 
+echo "-- the outcome of a write passes the sanitizer: ids, the action and the statuses only"
+out="$(printf '%s\n' '{"id":"86w001","action":"status","ok":true,"before":"Doing","after":"In review","body":"Call jane@example.org"}' | env XDG_CONFIG_HOME="$W_CFG" HOME="$W_HOME" bash "$PLUGIN/scripts/data-rules.sh" sanitize --source clickup 2>&1)"
+check "outcome: the action and ok stay" '"action":"status","ok":true' "$(jq -c '{action, ok}' <<<"$out" 2>/dev/null)"
+check "outcome: the statuses before and after stay" '"before":"Doing","after":"In review"' "$(jq -c '{before, after}' <<<"$out" 2>/dev/null)"
+check_absent "outcome: free text is still scrubbed" "jane@example.org" "$out"
+
 rm -rf "${W_TMP:?}"
