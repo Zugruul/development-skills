@@ -275,7 +275,7 @@ Scopes, defaults and rules: [Settings](docs/settings.md).
 | [Lanes, patterns and lane types](docs/lane-types.md) | Shipped patterns; queued, atomic, browser-check lanes |
 | [Agents](docs/agents.md) | Agent kinds, dialogs, adopting, limits of the orchestrator |
 | [The engine](docs/engine.md) | Phase goals, gates, results, waking, events |
-| [GitHub calls](docs/github.md) | Rate limits and the facts cache |
+| [GitHub calls](docs/github.md) | Rate limits and the facts cache. When the panel says `rate limited`, look in `~/.local/state/herdr-graph/gh/limits.log` ([what the limit was](docs/github.md#what-the-limit-was)) |
 | [The Herdr panel](docs/panel.md) | Install, shortcut, actions |
 | [Files and state](docs/files-and-state.md) | State files, repositories shown, compaction |
 | [How a lane ends](docs/lane-end.md) | Cleanup and CLOSED |

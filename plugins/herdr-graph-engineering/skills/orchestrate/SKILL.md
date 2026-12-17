@@ -111,7 +111,7 @@ The engine moves every lane; you do what its lines name. After every event, ever
 3. Put every `ASK` line and every open question to the user at once (section "When you need the user yourself"); a `FORWARD` line first ([Reviews](../../references/reviews.md)).
 4. `engine.sh why --lane L` says in one line what a lane waits for and who acts.
 
-**GitHub facts.** No tick, event or panel refresh calls `gh`. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge (`running.md`, "GitHub facts").
+**GitHub facts.** No tick, event or panel refresh calls `gh`. Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge (`running.md`, "GitHub facts"). CI: only `pr-ci.sh`.
 
 **No lane stays blocked.** Before you ask the user anything about a lane, remove the wait yourself when a safe action exists: re-run a stalled or lost gate, merge the base into a branch that fell behind, send a failure or a finding back to the lane's own agent, start what is ready, release what is finished. Ask only for what needs the user's decision, and say which action you already took.
 

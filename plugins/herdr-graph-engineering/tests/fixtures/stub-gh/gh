@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic stand-in for gh. Every call is appended to $GH_STUB_DIR/gh.log; a file
 # $GH_STUB_DIR/gh-fail makes every call fail (its content on stderr).
+#   $GH_STUB_DIR/gh-answer  the raw stdout of every call, with gh-answer.err on stderr and the exit
+#                      code in gh-answer.rc (else 0)
 #   pr list --head B   answers from $GH_STUB_DIR/head-<B, / as _>.json (else [])
 #   pr ready|merge REF change that entry of gh.json
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
@@ -36,6 +38,11 @@ if [ -f "$d/gh-hint" ] && [ -z "${GH_STUB_HINTED:-}" ]; then
 fi
 printf '%s\n' "$*" >>"$d/gh.log"
 [ -f "$d/gh-fail" ] && { cat "$d/gh-fail" >&2; exit 1; }
+if [ -f "$d/gh-answer" ]; then
+    [ ! -f "$d/gh-answer.err" ] || cat "$d/gh-answer.err" >&2
+    cat "$d/gh-answer"
+    exit "$(cat "$d/gh-answer.rc" 2>/dev/null || echo 0)"
+fi
 if [ "${1:-} ${2:-}" = "api -i" ]; then
     shift 2
     inm="" q="" path=""

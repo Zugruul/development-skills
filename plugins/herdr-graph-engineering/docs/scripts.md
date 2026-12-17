@@ -50,6 +50,7 @@ status.sh [--text|--line|--json] [--fetch]              the picture of every lan
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 report.sh --lane L --node N --result R [--ref X] [--run ID]  an agent reports its own result (each role brief ends with it): recorded at once, the orchestrator woken
 wait.sh --timeout S (--pid P | --file F [--contains T] | --gone F)  an agent's one safe wait (each role names it): on a pid or a file, always with a time limit, never pgrep -f on its own command line
+pr-ci.sh --pr URL [--repo DIR] [--head SHA] [--wait --timeout S]   the CI state of a pull request, or a wait for it, from the facts cache alone, with the facts' age; no gh call (each role that meets CI names it)
 check-pattern.sh (FILE | --name P)                      validate a pattern
 video-preflight.sh [--cli CMD]                          browser-check video: install Playwright's bundled ffmpeg, VIDEO READY or VIDEO UNAVAILABLE
 lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first

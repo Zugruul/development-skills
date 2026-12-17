@@ -30,8 +30,10 @@
 #       the tick lock's age (warning past HERDR_GRAPH_SM_LOCK_MAX s, 600), the load, the memory of
 #       the engine's processes, the process spawn rate over HERDR_GRAPH_SM_SPAWN_WINDOW s (2; from
 #       /proc/stat, warning past HERDR_GRAPH_SM_SPAWN_MAX a second, 300; unknown without it), main's
-#       last CI run (gh run list; unknown without gh). First line:
-#       HEALTH ok or HEALTH WARN. Writes nothing, takes no lock, runs no tick.
+#       last CI run (gh run list through gh_call, src/gh.sh: the user's budget and backoff). When the
+#       call waits or fails, the last known state with its age, else unknown. First line:
+#       HEALTH ok or HEALTH WARN. Writes only that last CI state (<state>/herdr-graph/gh/main-ci/),
+#       nothing in a repository; takes no tick lock, runs no tick.
 # Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,6 +41,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -253,21 +259,34 @@ health)
     np="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] && read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.data.tags // []) | length) > 0 and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null; done | grep -c .)"
     [ "$np" -eq 0 ] || add "protected lanes not watched: $np"
     # main's CI: the newest run of each workflow on main (gh lists newest first), the worst of them;
-    # read-only, one gh call; unknown without gh or an answer
+    # read-only, one gh call through the limiter (src/gh.sh). Its last answer is kept for each
+    # repository: a call that waits or fails shows it, with its age, never as the state of now
     main="$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"
     main="${main#origin/}"
     main="${main:-main}"
-    ci=""
-    if command -v gh >/dev/null 2>&1; then
-        ci="$(cd "$r" && { if command -v timeout >/dev/null 2>&1; then timeout 20 gh run list --branch "$main" --limit 30 --json status,conclusion,headSha,workflowName; else gh run list --branch "$main" --limit 30 --json status,conclusion,headSha,workflowName; fi; } 2>/dev/null |
-            jq -r 'reduce .[] as $x ([]; if any(.[]; .workflowName == $x.workflowName) then . else . + [$x] end)
+    ci="" seen="" why="no gh answer"
+    cf="$(gh_state_dir)/main-ci/$(printf '%s %s' "$r" "$main" | cksum | cut -d' ' -f1)"
+    if gh_installed; then
+        of="$(mktemp)" || die "no temporary file" 1
+        main_runs() { gh_read "$r" run list --branch "$main" --limit 30 --json status,conclusion,headSha,workflowName; printf '%s' "$GH_OUT" >"$of"; printf '%s' "$GH_ERR" >"$of.err"; return "$GH_RC"; }
+        run_limit 40 main_runs </dev/null; rc=$?
+        if [ "$rc" -eq 0 ]; then
+            ci="$(jq -r 'reduce .[] as $x ([]; if any(.[]; .workflowName == $x.workflowName) then . else . + [$x] end)
                 | map(. + {rank: (if ((.conclusion // "") | IN("", "success", "skipped", "neutral")) | not then 0 elif (.conclusion // "") == "" then 1 else 2 end)})
-                | (map(.rank) | min) as $m | map(select(.rank == $m)) | .[0] // empty | "\(if (.conclusion // "") != "" then .conclusion else .status end) (\(.workflowName // "?"), \((.headSha // "")[0:7]))"' 2>/dev/null)"
+                | (map(.rank) | min) as $m | map(select(.rank == $m)) | .[0] // empty | "\(if (.conclusion // "") != "" then .conclusion else .status end) (\(.workflowName // "?"), \((.headSha // "")[0:7]))"' "$of" 2>/dev/null)"
+        elif [ "$rc" -eq 124 ]; then why="gh did not answer in 40 s"
+        else why="$(cat "$of.err" 2>/dev/null)"; why="${why% (gh run list)}"; fi
+        rm -f "$of" "$of.err"
+    fi
+    if [ -n "$ci" ]; then
+        mkdir -p "${cf%/*}" 2>/dev/null && printf '%s\t%s\n' "$(date +%s)" "$ci" >"$cf.$$" 2>/dev/null && mv "$cf.$$" "$cf" 2>/dev/null
+    elif { IFS=$'\t' read -r seen ci <"$cf"; } 2>/dev/null && [ -n "$ci" ]; then
+        seen=", read $(($(date +%s) - $(gh_num "$seen" 0))) s ago (${why:-no gh answer})"
     fi
     case "$ci" in
-        "") add "$main CI: unknown (no gh answer)" ;;
-        success* | skipped* | neutral* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci" ;;
-        *) warn=1; add "$main CI: $ci WARN" ;;
+        "") add "$main CI: unknown (${why:-no gh answer})" ;;
+        success* | skipped* | neutral* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci$seen" ;;
+        *) warn=1; add "$main CI: $ci$seen WARN" ;;
     esac
     # the plugin copy: the loop's scripts folder (loop.code) and the one the last hook ran (hook.code,
     # src/copies.sh copy_handover); two folders mean two plugin versions run at once

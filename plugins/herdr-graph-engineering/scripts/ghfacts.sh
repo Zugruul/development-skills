@@ -11,10 +11,10 @@
 #       pull requests are none OPEN (only branches waiting for one) waits HERDR_GRAPH_GH_IDLE_EVERY
 #       seconds instead (150, at least HERDR_GRAPH_GH_EVERY). Nothing runs before
 #       backoff_until. Prints FETCHED <repo> | UNCHANGED <repo> (the ETag gate, below) | SKIP <repo> <why> |
-#       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (exit 4) |
+#       FAILED <repo> lane file F could not be read: <error> (no query; the cache gets error and stale_since; exit 1) | BACKOFF until <time> (<why>) (exit 4) |
 #       BUSY (exit 5, another fetcher holds the lock) | FAILED <why> (exit 1).
 #   ghfacts.sh refresh [--repo DIR]...   a forced fetch now (engine.sh facts --refresh): at most once
-#       per 15 s per repository, never before backoff_until (BACKOFF until T, exit 4). Inside the 15 s it
+#       per 15 s per repository, never before backoff_until (BACKOFF until T (<why>), exit 4). Inside the 15 s it
 #       still fetches a repository whose lanes want a pull request URL its last query did not hold
 #       (a PR just attached to a lane, in any repository: lane.sh pr --add). Waits up to
 #       30 s for a running fetcher.
@@ -43,8 +43,10 @@
 # repository(...) field: still one request per repository per cycle.
 # Backoff: on any failure the whole cycle stops (the limit is per user) and stale_since (the first
 # failure, kept until a success) and backoff_until are written: retry-after when given, else
-# x-ratelimit-reset when x-ratelimit-remaining is 0, else 60 s doubled per failure, at most 15 min
-# for a rate-limit answer (403/429 or "rate limit" in the answer) and 10 min for any other error.
+# x-ratelimit-reset when x-ratelimit-remaining is 0, else 60 s doubled per failure of the same kind.
+# The kind (status.json .kind) and the longest wait: ratelimit 15 min (gh_limit_read, src/gh.sh: never
+# the words of a title, a branch or a check name), network 2 min (no connection, DNS, a timeout, a
+# 5xx), error 10 min (any other).
 # Every repository of the cycle gets stale_since and backoff_until in its cache, also the ones the
 # cycle had not reached when it stopped, and so does a cycle that starts during a backoff.
 # It never retries in the same cycle. A success clears stale_since, and so does a cycle that finds
@@ -267,14 +269,13 @@ mark_stale() {
 fail_cycle() {
     local kind="$1" hdr="$2" msg="$3" st fails delay cap ra rem reset now until
     now="$(epoch)" st="$(status_read)"
-    fails=$(($(jq -r '.fails // 0' <<<"$st") + 1))
-    ra="$(awk -F': *' 'tolower($1) == "retry-after" {gsub(/\r/, "", $2); print $2; exit}' <<<"$hdr")"
-    rem="$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" {gsub(/\r/, "", $2); print $2; exit}' <<<"$hdr")"
-    reset="$(awk -F': *' 'tolower($1) == "x-ratelimit-reset" {gsub(/\r/, "", $2); print $2; exit}' <<<"$hdr")"
+    # the failures in a row of this kind: a limit after network errors starts at 60 s again
+    fails=$(($(jq -r --arg k "$kind" 'if (.kind // $k) == $k then .fails // 0 else 0 end' <<<"$st") + 1))
+    ra="$(gh_header retry-after "$hdr")" rem="$(gh_header x-ratelimit-remaining "$hdr")" reset="$(gh_header x-ratelimit-reset "$hdr")"
     if [ -n "$ra" ] && [ -z "${ra//[0-9]/}" ]; then until=$((now + ra))
     elif [ "$rem" = 0 ] && [ -n "$reset" ] && [ -z "${reset//[0-9]/}" ] && [ "$reset" -gt "$now" ]; then until="$reset"
     else
-        cap=600; [ "$kind" != ratelimit ] || cap=900
+        case "$kind" in ratelimit) cap=900 ;; network) cap=120 ;; *) cap=600 ;; esac
         delay=60 c=1
         while [ "$c" -lt "$fails" ] && [ "$delay" -lt "$cap" ]; do delay=$((delay * 2)) c=$((c + 1)); done
         [ "$delay" -le "$cap" ] || delay="$cap"
@@ -293,28 +294,25 @@ fail_cycle() {
 # fetch_repo REPO NWO WANTS: one query; 0 on success, 1 on failure (FAIL_KIND FAIL_HDR FAIL_MSG set)
 FAIL_KIND="" FAIL_HDR="" FAIL_MSG=""
 fetch_repo() {
-    local r="$1" nwo="$2" w="$3" q out rc hdr body code c now
+    local r="$1" nwo="$2" w="$3" q out rc body c now
     q="$(query_of "$nwo" "$w")"
-    out="$(cd "$r" && HERDR_GRAPH_GH=fetch gh_call api -i graphql -f query="$(jq -r .query <<<"$q")" 2>&1)"
-    rc=$?
+    # stdout alone is the answer; gh's own error text stays apart from it (GH_ERR)
+    HERDR_GRAPH_GH=fetch gh_read "$r" api -i graphql -f query="$(jq -r .query <<<"$q")"
+    rc="$GH_RC" out="$GH_OUT"
     # the per-user budget or backoff of src/gh.sh: nothing was sent
-    if [ "$rc" -eq "$GH_DEFER_EXIT" ]; then FAIL_KIND=deferred FAIL_HDR="" FAIL_MSG="$(grep -m1 "GitHub calls wait" <<<"$out")"; return 3; fi
-    hdr="$(awk '{sub(/\r$/, "")} /^$/ {exit} {print}' <<<"$out")"
-    body="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out")"
-    jq -e 'objects' >/dev/null 2>&1 <<<"$body" || body="$(sed -n '/^{/,$p' <<<"$out")"
-    code="$(head -1 <<<"$hdr" | awk '/^HTTP/ {print $2}')"
+    if [ "$rc" -eq "$GH_DEFER_EXIT" ]; then FAIL_KIND=deferred FAIL_HDR="" FAIL_MSG="$GH_ERR"; return 3; fi
     if [ "$rc" -eq "$GH_REFUSED_EXIT" ]; then FAIL_KIND=refused FAIL_HDR="" FAIL_MSG="gh refused on this path"; return 2; fi
-    if [ "$code" = 403 ] || [ "$code" = 429 ] || grep -qi 'rate limit' <<<"$out" ||
-        jq -e 'any((.errors // [])[]; .type == "RATE_LIMITED")' >/dev/null 2>&1 <<<"$body"; then
-        FAIL_KIND=ratelimit FAIL_HDR="$hdr" FAIL_MSG="$(jq -r '[(.errors // [])[].message, .message] | map(select(.)) | first // empty' <<<"$body" 2>/dev/null)"
-        [ -n "$FAIL_MSG" ] || FAIL_MSG="$(grep -v '^[[:space:]]*$' <<<"$out" | grep -vi '^[a-z0-9-]*:' | head -1)"
-        [ -n "$FAIL_MSG" ] || FAIL_MSG="rate limited (HTTP ${code:-?})"
+    if gh_limit_read "$rc" "$out" "$GH_ERR"; then
+        FAIL_KIND=ratelimit FAIL_HDR="$GH_L_HDR" FAIL_MSG="${GH_L_MSG:-rate limited (HTTP ${GH_L_CODE:-?})}"
         return 1
     fi
+    body="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out")"
+    jq -e 'objects' >/dev/null 2>&1 <<<"$body" || body="$(sed -n '/^{/,$p' <<<"$out")"
     if ! jq -e '.data.r | objects' >/dev/null 2>&1 <<<"$body"; then
-        FAIL_KIND=error FAIL_HDR="$hdr" FAIL_MSG="$(jq -r '[(.errors // [])[].message, .message] | map(select(.)) | first // empty' <<<"$body" 2>/dev/null)"
-        [ -n "$FAIL_MSG" ] || FAIL_MSG="$(grep -v '^[[:space:]]*$' <<<"$out" | tail -1)"
+        # GH_L_* as gh_limit_read left them (a failed call), else the errors of an answer with HTTP 200
+        FAIL_KIND=error FAIL_HDR="$GH_L_HDR" FAIL_MSG="${GH_L_MSG:-$(jq -r '[(.errors // [])[].message, .message] | map(select(.)) | first // empty' <<<"$body" 2>/dev/null)}"
         [ -n "$FAIL_MSG" ] || FAIL_MSG="gh api graphql failed (exit $rc)"
+        case "$GH_L_CODE" in 5[0-9][0-9]) FAIL_KIND=network ;; *) ! gh_network "$FAIL_MSG $GH_ERR" || FAIL_KIND=network ;; esac
         return 1
     fi
     # a pull request number that does not exist gives a null field and an error; the rest stands
@@ -343,7 +341,7 @@ fetch_repo() {
 
 # unchanged REPO NWO WANTS: 0 when the ETag gate proves no pull request changed since the last query
 # (fetched_at moves, nothing else); 1 when the query must run (ETAG holds the new ETag, or empty);
-# 2 on a rate-limit answer (403/429): the cycle backs off without the query
+# 2 on a rate-limit answer: the cycle backs off without the query
 ETAG=""
 unchanged() {
     local r="$1" nwo="$2" w="$3" c old out code args=(api -i)
@@ -357,10 +355,8 @@ unchanged() {
     code="$(head -1 <<<"$out" | awk '/^HTTP/ {print $2}')"
     ETAG="$(awk -F': *' '{sub(/\r$/, "")} /^$/ {exit} tolower($1) == "etag" {print $2; exit}' <<<"$out")"
     # a rate-limit answer stops the cycle here: the query is not sent (FAIL_KIND FAIL_HDR FAIL_MSG set)
-    if [ "$code" = 403 ] || [ "$code" = 429 ]; then
-        FAIL_KIND=ratelimit FAIL_HDR="$(awk '{sub(/\r$/, "")} /^$/ {exit} {print}' <<<"$out")"
-        FAIL_MSG="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out" | jq -r '.message // empty' 2>/dev/null)"
-        [ -n "$FAIL_MSG" ] || FAIL_MSG="rate limited (HTTP $code)"
+    if gh_limit_read "$GH_RC" "$out" "$GH_ERR"; then
+        FAIL_KIND=ratelimit FAIL_HDR="$GH_L_HDR" FAIL_MSG="${GH_L_MSG:-rate limited (HTTP ${GH_L_CODE:-?})}"
         return 2
     fi
     [ "$code" = 304 ] || return 1
@@ -372,18 +368,24 @@ unchanged() {
 
 # cycle FORCE: one fetch cycle over the repositories
 cycle() {
-    local force="$1" st now bu gbu r nwo w c last gap wanted=0 rc=0
+    local force="$1" st now bu gbu r nwo w c last gap why wanted=0 rc=0
     DONE_REPOS=()
     gh_installed || { echo "FAILED gh is not installed"; return 1; }
     now="$(epoch)" st="$(status_read)"
     bu="$(iso_epoch "$(jq -r '.backoff_until // ""' <<<"$st")")"
     # a backoff that a direct gh call set (src/gh.sh) stops the cycle too
     gbu="$(gh_backoff_until)"
-    [ "$gbu" -le "$bu" ] || bu="$gbu"
+    why="$(jq -r '[.kind, .error] | map(strings) | join(": ")' <<<"$st")"
+    if [ "$gbu" -gt "$bu" ]; then
+        bu="$gbu"
+        gh_budget_read
+        why="$(gh_wait_why "$B_WHY")${B_WHY:+: $B_WHY}"
+        st="$(jq -c --arg e "$why" '.error = $e' <<<"$st")"
+    fi
     if [ "$bu" -gt "$now" ]; then
         mark_stale "$(jq -r --arg now "$(epoch_iso "$now")" '.stale_since // $now' <<<"$st")" "$(epoch_iso "$bu")" \
             "$(jq -r '.error // "GitHub calls wait (backoff)"' <<<"$st")"
-        printf 'BACKOFF until %s\n' "$(epoch_iso "$bu")"; return 4
+        printf 'BACKOFF until %s%s\n' "$(epoch_iso "$bu")" "${why:+ ($why)}"; return 4
     fi
     gap="$EVERY"; [ "$force" -eq 0 ] || gap="$GAP"
     while IFS= read -r r; do
@@ -482,10 +484,10 @@ stale-line)
         # a backoff that a direct gh call set (a merge, a ready): the cached facts age meanwhile
         gh_budget_read
         [ "$B_UNTIL" -gt "$(epoch)" ] || exit 0
-        jq -rn --argjson t "$B_UNTIL" --arg w "$B_WHY" '"GitHub facts stale: GitHub limited the calls (\($w)); next try \($t | localtime | strftime("%H:%M"))"'
+        jq -rn --argjson t "$B_UNTIL" --arg y "$(gh_wait_why "$B_WHY")" --arg w "$B_WHY" '"GitHub facts stale: \($y) (\($w)); next try \($t | localtime | strftime("%H:%M"))"'
         exit 0
     fi
     jq -r 'def hm: if . == null or . == "" then "?" else (fromdateiso8601 | localtime | strftime("%H:%M")) end;
-        "GitHub facts stale since \(.stale_since | hm) (\(if .kind == "ratelimit" then "rate limited" else (.error // "error") end); next try \(.backoff_until | hm))"' <<<"$st" ;;
+        "GitHub facts stale since \(.stale_since | hm) (\(if .kind == "ratelimit" then "rate limited" elif .kind == "network" then "network error" else (.error // "error") end); next try \(.backoff_until | hm))"' <<<"$st" ;;
 *) usage "$USAGE" ;;
 esac
