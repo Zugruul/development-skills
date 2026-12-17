@@ -250,7 +250,7 @@ The overview strip (`m`) and the stats popup (`M`) stay where they were: they co
 
 ## Top tabs: control and standup
 
-The first line of the panel is always the top tabs: `▌control│standup`, and `▌control│epics│standup` when there are epics (under 22 columns the active name and the first letter of the others: `c│▌epics│s`). The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
+The first line of the panel is always the top tabs: `▌control│standup`, and `▌control│epics│standup` when there are epics (under 24 columns the active name and the first letter of the others: `c│▌epics│s`). The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
 
 The standup screen shows `view-standup.json`: every change since the start, in plain words, for a standup. "The start" is the oldest started change, at most 14 days back (`su_summary`). The layout is "Day by day" (`docs/ui-options/graph-standup-summary-r3.html`, Option A):
 
@@ -274,7 +274,7 @@ The GUI front end does not have the top tabs yet: they are CLI-only until it is 
 An epic is one result that two or more lanes make ("Epics" in the plugin's README). The tab `epics` is there when there is at least one open, parked or closed epic, or an initiative. With none, the panel is as before: two tabs and the same order on the card. The strip and the next move card stay above the screen. The data is `src/model/epics.ts`, the lines `src/model/epics-cells.ts`, the keys `src/state/epics.ts`, the view `src/ui/EpicsView.tsx`.
 
 - **The order** is the order of the user, never an order by state: each initiative with its open epics, the epics with no initiative, the parked epics, `No epic`, then `Done` (folded at the start).
-- **An epic row** has the state of its work, a bar with the closed and the total count, and the next step. Its open lanes are under it. From 88 columns these are columns; a narrower pane puts the bar and the next step on a second line.
+- **An epic row** has the state of its work, a bar with the closed and the total count, and the next step. Its open lanes are under it. From 90 columns these are columns; a narrower pane puts the bar and the next step on a second line.
 - **The state** of the work and the counts come from `epic.sh show --json`. The panel computes none of them.
 - **Keys**:
 
@@ -283,17 +283,17 @@ An epic is one result that two or more lanes make ("Epics" in the plugin's READM
 | ↑ ↓ j k, PgUp PgDn, g G, the wheel | select, page, first and last, scroll | the same |
 | Enter, a second click | fold or open; on a closed epic the footer shows its "done when" | open it on the control screen, at its graph |
 | Space, ← →, a click on `▾` `▸` | fold, open | `←` folds its epic and selects it |
-| - + | fold, open every group | the same |
+| - + | fold, open every group (not one that the filter holds open) | the same |
 | a f o | act on the item of the card | act on this lane |
 | s O | act on the item of the card | act on the card's item of this lane; with none, the footer says so |
 | x | the footer says how to ask in the chat | moves a DONE lane to CLOSED, after a yes |
 | n, b e d | the next item that needs you, the next blocked, failed or done lane; in a folded epic, that epic | the same |
-| /, Esc | filter by name (a folded epic with a match shows it); Esc clears the filter, then goes to control | the same |
+| /, Esc | filter by the name of a task, an epic or an initiative (a folded epic with a match shows it; the card has the items of the tasks that show); Esc clears the filter, then goes to control | the same |
 
 - A key that acts only on the control screen does nothing here, and the footer says so.
 - **The next move card**: `[‹]` `[›]` and Shift+← → step its item and select the lane of it, or its folded epic. When you select a lane that has an item, the card shows that item. `[show]` opens the lane on the control screen.
 - **The order on the card** is the same on control and epics: an orchestrator need, a lane with the priority `emergency`, then the lanes epic by epic, then the lanes with no epic, then the panel alerts. The card names the epic after the lane. The open NEEDS YOU list on control keeps its own order.
-- **Kept after a restart**: the screen (key `screen`) and the folds (key `epics_folds`, at most 100). When the last epic goes away, the control screen shows; the epics screen comes back with the next epic.
+- **Kept after a restart**: the screen (key `screen`) and the folds (key `epics_folds`, at most 100). When the last epic goes away, the control screen shows. The epics screen stays the saved screen: it opens again after a restart, or with the next epic when no key and no mouse event came before it.
 - To make, change, park or close an epic, say it in the orchestrator chat.
 
 The GUI front end does not have the epics screen yet: it is CLI-only until it is added.
