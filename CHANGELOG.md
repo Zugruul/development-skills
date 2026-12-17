@@ -65,8 +65,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-17
+### v0.138.9 — 2026-12-17
 
+- fix(herdr-graph-engineering): the epics screen has [f focus], and f goes to the agent of the selected lane (#1008) (`2eab7f07`)
 - fix(herdr-graph-engineering): the data rules match pup, the Datadog CLI, as a Datadog command (#1007) (`1aea3e23`)
 
 ### v0.138.8 — 2026-12-17
