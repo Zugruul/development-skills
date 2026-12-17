@@ -1,0 +1,34 @@
+‖ PAUSED 2h 57m  by the orchestrator
+  Reason: waits for dry weather
+  Goes on: when someone resumes it
+
+PULL REQUESTS
+  ● #712 · draft · checks pending
+
+                                                                                                  map │ time
+QUEUED PLANNING PAUSED (was WORKING) LANDABLE                                  MERGED   DONE     DEPLOYED
+       ‖────────○────────○────────○────────○────────○────────○────────○────────○────────○┄┄┄┄┄┄┄┄○
+       paint paused (wa… PR no PR yet      reviews           queue             merge             deployed l…
+                review            CI                ready             bump              done
+
+NOW paint paused (was running)
+NEXT paint: after the pause
+WHY paint-fence: node paint runs
+legend ━ path taken  ─ ahead  ┄ later  ● now  ○ next  ┌×n┐ review loop, retries recorded  └×n┘ gate loop  ×0 never taken
+
+graph (click a box or < > to select a node)
+ ┌─────────┐
+ │ ‖ paint │
+ └────┬────┘
+      │
+      ▼
+┌──────────┐
+│ · review │
+└──────────┘
+
+Node: paint
+status   ‖ paused (was running)
+retries  0
+time     started 2026-03-20T11:00:00Z · 1h 00m
+
+map layout: [auto]  tall  wide

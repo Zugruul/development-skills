@@ -38,6 +38,7 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 - The details of a lane open on the screen where you are. On the epics and the standup screen, Enter or a second click opens them beside the list, or below it in a narrow pane. Esc closes them.
 - The details of a paused lane start, on each tab, with `‖ PAUSED <how long>` and who paused it, when that is known: the orchestrator, you, or the parked epic. Below it are the whole reason (`Reason: not given` when none is stored) and what ends the pause (`Goes on:`).
 - While a lane is paused, no view says that it runs. A node that ran shows `paused (was running)`, and `agent works` when its agent still works. NEXT STEP on the epics screen and a line on the control screen show `paused: <reason>`, cut to the width.
+- The graph tab of the details starts with `PULL REQUESTS`, below the pause when there is one: each open pull request of the lane on its own line, with the words and colours of the lists. A click on a number opens it in the browser. A lane with only merged or closed ones shows them on one grey line, for example `#712 merged`. A lane with no pull request shows nothing there.
 - A result beside a node that has not ended is the result of an earlier run. It shows as `last run: fail`.
 - A blue button works. A grey button does nothing now, and a press on it says why in the footer. This is the same on every screen.
 - An agent that asks something always has `[answer]`, also when its lane is paused.

@@ -5,7 +5,7 @@
 // the marker ▾ ▸ of a group or a task the id of its fold (a click folds it). The lines of a task's pull
 // requests have the pieces of ui/PrLink.tsx (Seg pr). Cell module (panel/module-kinds.txt).
 
-import {duration, fit, prParts, wrap} from './derive.js';
+import {duration, fit, prParts, wrap, type PrTone} from './derive.js';
 import {DONE_DAYS, nextStep, type EpicEntry, type EpicItem, type EpicsView} from './epics.js';
 import {selectedNode} from './flow.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
@@ -63,6 +63,14 @@ function taskCells(i: Extract<EpicItem, {kind: 'task'}>, now: string): {mark: st
   return {mark, state: section === 'needs' ? 'needs you' : section, color: sectionColor(section), age: duration(i.lane?.state_since, now), step};
 }
 
+/** A pull request on one line after `indent` spaces, as ui/PrLink.tsx draws it: the sign, the number (the link), the state words, cut to the width. */
+export function prLine(p: {readonly label: string; readonly tone: PrTone; readonly url: string}, indent: number, width: number): Seg[] {
+  const {num, rest} = prParts(p.label);
+  const used = indent + 2;
+  const number = fit(num, Math.max(1, width - used));
+  return [seg(' '.repeat(indent)), {text: '● ', pr: p.tone}, {text: number, pr: p.tone, ...(p.url ? {open: p.url} : {})}, {text: fit(rest, width - used - number.length), pr: p.tone}];
+}
+
 /** The lines of one item, without its cursor column. */
 function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
   const wide = width >= WIDE_EPICS;
@@ -96,11 +104,7 @@ function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
       const room = width - widthOf(left) - widthOf(right) - 3;
       return [ends(room >= 4 && t.step ? [...left, seg(`  ${fit(t.step, room)}`, 'grey')] : left, right, width)];
     }
-    case 'pr': {
-      const {num, rest} = prParts(i.label);
-      const number = fit(num, Math.max(1, width - 8));
-      return [[seg('      '), {text: '● ', pr: i.tone}, {text: number, pr: i.tone, ...(i.url ? {open: i.url} : {})}, {text: fit(rest, width - 8 - number.length), pr: i.tone}]];
-    }
+    case 'pr': return [prLine(i, 6, width)];
     case 'none': return [[seg(' '), ...caret(i.folded, i.id, 'grey'), seg('No epic', 'fg', true), seg(`  ${i.open} open`, 'grey')]];
     case 'done': return [ends([seg(' '), ...caret(i.folded, i.id, 'grey'), seg('Done', 'grey', true)], [seg(fit(`${i.count} epic${i.count === 1 ? '' : 's'} · ${DONE_DAYS} days`, Math.max(0, width - 9)), 'grey')], width)];
     case 'closed': {
