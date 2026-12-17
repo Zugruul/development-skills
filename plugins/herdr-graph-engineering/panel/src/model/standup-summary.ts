@@ -5,6 +5,7 @@
 // repository, its items by project (no project heading); a block and a group fold (standupItems). What Enter opens and the day labels
 // are decided here, so every front end does the same.
 
+import {keepLast} from './keep.js';
 import {canShareAll} from './standup.js';
 import type {Lane, StandupArchiveCounts, StandupDay, StandupDone, StandupGoing, StandupGroup, StandupLaneRef, StandupPr, StandupStatus, StandupSummary} from './types.js';
 
@@ -264,13 +265,13 @@ export function itemShareLanes(item: StandupGoing | StandupDone, shown: Readonly
 }
 
 /** The share ids of the changes and days with something to share (a [share] shows beside each). */
-export function standupShareable(s: StandupSummary | undefined, shown: ReadonlyMap<string, Lane>): ReadonlySet<string> {
+export const standupShareable = keepLast(2, (s: StandupSummary | undefined, shown: ReadonlyMap<string, Lane>): ReadonlySet<string> => {
   if (!s) return NO_SHARE;
   const out = new Set<string>();
   for (const x of s.still_going) if (itemShareLanes(x, shown).length) out.add(shareIdOf(x));
   for (const d of s.days) for (const x of d.done) if (itemShareLanes(x, shown).length) { out.add(shareIdOf(x)); out.add(shareDayId(d.day)); }
   return out.size ? out : NO_SHARE;
-}
+});
 
 /** The lanes a [share] (or s) at a stop writes: a change its own; a day or a repository heading every change under it. */
 export function stopShareLanes(stop: StandupItem, shown: ReadonlyMap<string, Lane>): Lane[] {

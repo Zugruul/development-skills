@@ -644,6 +644,23 @@ test('the wheel scrolls a zoomed log and a zoomed table; up turns follow off', a
   t.unmount();
 });
 
+test('a key after a wheel notch in the same write acts on the scrolled log', async () => {
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [logStream('api', 200)])]})}, columns: 90, rows: 20});
+  await sleep(50);
+  r.stdin.write('\r');
+  await sleep(50);
+  const range = (): string => /lines \d+–\d+ of 200/.exec(frame(r).join('\n'))?.[0] ?? '';
+  const end = range();
+  assert.match(end, /–200 of 200/);
+  r.stdin.write(`${wheel(false)}g`);
+  await sleep(50);
+  assert.match(range(), /lines 1–/, 'wheel up, then g: the first lines');
+  r.stdin.write(`${wheel(true)}G`);
+  await sleep(50);
+  assert.equal(range(), end, 'wheel down, then G: the last lines');
+  r.unmount();
+});
+
 test('a mouse report is never typed into the filter, and never acts as a key', async () => {
   const r = app({columns: 90, rows: 40});
   await sleep(50);

@@ -111,7 +111,8 @@ HERDR_GRAPH_VIEW_D=0 vw engine tick --repo "$VWR" >/dev/null 2>&1
 check_eq "view.json is the same with and without view.d" "$v_on" "$(cat "$VWD/view.json")"
 check_eq "view-panel.json is the same with and without view.d" "$p_on" "$(cat "$VWD/view-panel.json")"
 check_eq "HERDR_GRAPH_VIEW_D=0 writes no view.d and no view.seq" "none" "$([ -e "$VDD" ] || [ -e "$VWD/view.seq" ] && echo written || echo none)"
-check_eq "the panel's source and bundle hold no view.d read" "" "$(grep -rl 'view\.d' "$PLUGIN/panel/src" "$PLUGIN/panel/dist" 2>/dev/null)"
+# only for the full record of an opened CLOSED lane, with view.json when there is none (panel/test/poll-reads.test.tsx)
+check_eq "one module of the panel reads view.d" "source/file-source.ts" "$(cd "$PLUGIN/panel/src" && grep -rl "'view\.d'" . | sed 's|^\./||')"
 
 echo "== viewd: the view files are no watched file of the skip check =="
 vw engine tick --repo "$VWR" >/dev/null 2>&1

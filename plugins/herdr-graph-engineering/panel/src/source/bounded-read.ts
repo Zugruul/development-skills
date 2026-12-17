@@ -22,10 +22,21 @@ export type Bounded =
   | {readonly ok: false; readonly reason: string};
 
 const FLAGS = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+/** The reason of a file that is not there: the one failed read that says what the file holds (nothing). */
+export const NO_FILE = 'no such file';
 const NOT_REGULAR: Bounded = {ok: false, reason: 'not a regular file'};
 
 /** A file's change stamp, as the sources compare it. */
 export const stampOf = (s: Stats): string => `${s.mtimeMs}:${s.size}:${s.ino}`;
+
+/** A path's stat (it follows a link) without waiting on the main thread; null when it is missing. */
+export const statOf = (path: string): Promise<Stats | null> => stat(path).catch(() => null);
+
+/** A path's change stamp, read the same way; `missing` when there is none. */
+export const stampAt = async (path: string, missing = 'missing'): Promise<string> => {
+  const s = await statOf(path);
+  return s ? stampOf(s) : missing;
+};
 
 /** The first `max` bytes of `buf` as text, cut back to the last whole UTF-8 character. */
 export function cutUtf8(buf: Buffer, max: number): string {
@@ -43,7 +54,7 @@ export function cutUtf8(buf: Buffer, max: number): string {
 
 const reasonOf = (err: unknown): string => {
   const code = (err as NodeJS.ErrnoException).code;
-  if (code === 'ENOENT') return 'no such file';
+  if (code === 'ENOENT') return NO_FILE;
   if (code === 'ELOOP') return 'not a regular file';
   return err instanceof Error ? err.message : String(err);
 };
@@ -153,7 +164,7 @@ async function tailAsync(path: string, max: number): Promise<Bounded> {
   }
 }
 
-/** The same rules without waiting (the view and status files, read in a synchronous poll). */
+/** The same rules, blocking: for the first read at the start, before any key (a poll reads with readBounded). */
 export function readBoundedSync(path: string, max: number): Bounded {
   try {
     const l = lstatSync(path);

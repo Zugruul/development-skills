@@ -74,14 +74,14 @@ test('epics.json alone starts a run too (a name, the order, a state)', async () 
 
 test('an older engine: no epic.sh, or no file of the epics: nothing runs and there are no epics', async () => {
   const t = setup(CAT);
-  t.source.setDirs([t.lanes]);
+  await t.source.setDirs([t.lanes]);
   assert.equal(t.source.current(), undefined);
   t.source.refresh();
   await sleep(50);
   assert.deepEqual(t.runs(), []);
   const gone = setup(CAT, {script: join(root, 'no-such', 'epic.sh')});
   gone.touch('{}');
-  gone.source.setDirs([gone.lanes]);
+  await gone.source.setDirs([gone.lanes]);
   assert.equal(gone.source.current(), undefined);
   t.source.close();
   gone.source.close();
@@ -168,7 +168,7 @@ test('every file of the epics goes away: no epics, so no tab', async () => {
   t.source.setDirs([t.lanes]);
   await until(() => work(t.source) === 'working', 'the first read');
   rmSync(join(t.lanes, 'view-epics.json'));
-  t.source.check();
+  await t.source.check();
   assert.equal(t.source.current(), undefined);
   t.source.close();
 });

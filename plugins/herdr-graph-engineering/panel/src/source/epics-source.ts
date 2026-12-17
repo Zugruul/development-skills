@@ -5,8 +5,8 @@
 // run keeps the last good data and says why. With no epic.sh, or with none of these files (an older
 // engine), nothing runs and there are no epics.
 
-import {existsSync, statSync} from 'node:fs';
 import {join} from 'node:path';
+import {stampAt, statOf} from './bounded-read.js';
 import {parseEpics} from '../model/epics.js';
 import type {EpicsRead} from '../model/types.js';
 import {runGroup} from './proc.js';
@@ -23,16 +23,6 @@ export interface EpicsSourceOptions {
   readonly env?: NodeJS.ProcessEnv;
   readonly timeoutMs?: number;
   readonly maxBytes?: number;
-}
-
-/** A file's change stamp, or empty when it is missing. */
-function stampOf(path: string): string {
-  try {
-    const s = statSync(path);
-    return `${s.mtimeMs}:${s.size}:${s.ino}`;
-  } catch {
-    return '';
-  }
 }
 
 export class EpicsSource {
@@ -53,20 +43,23 @@ export class EpicsSource {
   }
 
   /** The lane folders now: their files are checked at once. */
-  setDirs(dirs: readonly string[]): void {
+  setDirs(dirs: readonly string[]): Promise<void> {
     this.dirs = dirs;
-    this.check();
+    return this.check();
   }
 
   /** One stat per file; a change starts a run. */
-  check(): void {
-    if (this.closed || !this.dirs) return;
-    const files = [...this.dirs.map((d) => join(d, VIEW_FILE)), this.opt.epicsFile];
-    const stamps = files.map(stampOf);
+  async check(): Promise<void> {
+    const dirs = this.dirs;
+    if (this.closed || !dirs) return;
+    const files = [...dirs.map((d) => join(d, VIEW_FILE)), this.opt.epicsFile];
+    const [script, ...stamps] = await Promise.all([statOf(this.opt.script), ...files.map((f) => stampAt(f, ''))]);
+    // other folders while it looked: their own check follows
+    if (this.closed || dirs !== this.dirs) return;
     const stamp = stamps.some(Boolean) ? files.map((f, i) => `${f} ${stamps[i]}`).join('\n') : '';
     if (stamp === this.stamp && (stamp || !this.read)) return;
     this.stamp = stamp;
-    if (!stamp || !existsSync(this.opt.script)) {
+    if (!stamp || !script) {
       this.text = '';
       this.set(undefined);
       return;
@@ -75,8 +68,8 @@ export class EpicsSource {
   }
 
   /** r: reads again, also with no change. */
-  refresh(): void {
-    this.check();
+  async refresh(): Promise<void> {
+    await this.check();
     if (!this.closed && this.read && this.stamp) this.run();
   }
 

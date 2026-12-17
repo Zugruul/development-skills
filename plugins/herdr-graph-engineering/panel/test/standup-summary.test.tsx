@@ -248,19 +248,19 @@ test('c and [c copy for Slack]: the note of what the screen shows, lane.sh stand
   assert.equal(closed.popup, null, 'c again closes it');
 });
 
-test('the source reads view-standup.json beside view.json, on its own stamp', () => {
+test('the source reads view-standup.json beside view.json, on its own stamp', async () => {
   const dir = join(root, 'lanes');
   mkdirSync(dir, {recursive: true});
   writeFileSync(join(dir, 'view.json'), JSON.stringify([]));
   const src = new FileSource([dir], {debounceMs: 5, pollMs: 50, watch: false});
   assert.equal(src.current().standup, undefined, 'no file: no summary (an older engine)');
   writeFileSync(join(dir, 'view-standup.json'), JSON.stringify(FILE));
-  src.refresh();
+  await src.refresh();
   assert.equal(src.current().standup?.still_going.length, 3);
   assert.equal(src.current().standup?.days[0]?.day, '2026-12-09');
 });
 
-test('a failed build: the screen and the keys say why, never that the engine is too old', () => {
+test('a failed build: the screen and the keys say why, never that the engine is too old', async () => {
   const dir = join(root, 'failed');
   mkdirSync(dir, {recursive: true});
   writeFileSync(join(dir, 'view.json'), JSON.stringify([]));
@@ -274,7 +274,7 @@ test('a failed build: the screen and the keys say why, never that the engine is 
   assert.equal(s.standup?.error, why, 'the context carries the reason');
   assert.equal(update(ON, {type: 'standupNote'}, s)[0].message, standupFailedText(why));
   rmSync(join(dir, 'view-standup.error'));
-  src.refresh();
+  await src.refresh();
   assert.equal(src.current().standupError, undefined, 'a good build removes it');
 });
 

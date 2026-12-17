@@ -52,7 +52,7 @@ test('limits: view.json 8 MiB, status.json 64 KiB, session files 1 MiB', () => {
   assert.deepEqual([VIEW_MAX, STATUS_MAX, SESSION_MAX], [8 * 1024 ** 2, 64 * 1024, 1024 ** 2]);
 });
 
-test('a 9 MiB view.json is a file problem; the last good lanes stay', () => {
+test('a 9 MiB view.json is a file problem; the last good lanes stay', async () => {
   const dir = folder();
   try {
     put(join(dir, 'view.json'), JSON.stringify(FIXTURE.lanes));
@@ -60,14 +60,14 @@ test('a 9 MiB view.json is a file problem; the last good lanes stay', () => {
     const before = source.current().lanes.length;
     assert.ok(before > 0);
     put(join(dir, 'view.json'), JSON.stringify([{lane: 'x', section: 'working', pad: 'x'.repeat(9 * 1024 ** 2)}]));
-    source.refresh();
+    await source.refresh();
     const snap = source.current();
     assert.equal(snap.lanes.length, before, 'the last good lanes stay');
     assert.match((snap.problems ?? []).join('\n'), /view\.json over 8 MiB \(last good view kept\)/);
   } finally { rmSync(dir, {recursive: true, force: true}); }
 });
 
-test('a view.json that is a FIFO is refused at once; the last good lanes stay', {skip: !hasMkfifo && 'needs mkfifo'}, () => {
+test('a view.json that is a FIFO is refused at once; the last good lanes stay', {skip: !hasMkfifo && 'needs mkfifo'}, async () => {
   const dir = folder();
   try {
     put(join(dir, 'view.json'), JSON.stringify(FIXTURE.lanes));
@@ -75,7 +75,7 @@ test('a view.json that is a FIFO is refused at once; the last good lanes stay', 
     unlinkSync(join(dir, 'view.json'));
     spawnSync('mkfifo', [join(dir, 'view.json')]);
     const t0 = performance.now();
-    source.refresh();
+    await source.refresh();
     assert.ok(performance.now() - t0 < budget(100));
     assert.equal(source.current().lanes.length, FIXTURE.lanes.length);
     assert.match((source.current().problems ?? []).join('\n'), /not a regular file/);

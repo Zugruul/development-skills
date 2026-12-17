@@ -6,7 +6,7 @@ import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
 import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {applyStandupShared} from '../model/standup.js';
-import {standupShareable} from '../model/standup-summary.js';
+import {NO_SHARE, standupShareable} from '../model/standup-summary.js';
 import {laneKey, laneSignatures} from '../model/derive.js';
 import {buttonOff} from '../model/button-state.js';
 import {itemButtons, needsTarget, reportFiles} from '../model/targets.js';
@@ -26,6 +26,7 @@ import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keyToIntent, splitKeys, type KeyMode} from '../input/keys.js';
 import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {createMouseQueue} from '../input/mouse-queue.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
 import {resolveRealPaths} from '../source/real-paths.js';
@@ -38,7 +39,7 @@ import {holdSnapshots, type Held} from '../source/hold.js';
 import {createScreenState} from '../state/screen-state.js';
 import {useTextKeys} from './useTextKeys.js';
 import type {Intent} from '../state/intent.js';
-import {contextFor, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
+import {createContextCache, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
 import {update} from '../state/hit.js';
 import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, listScroll, type Context, type Effect, type PanelState} from '../state/update.js';
@@ -53,6 +54,7 @@ import {StandupView, TopTabs} from './StandupView.js';
 import {openFirst} from '../model/epics.js';
 import {shownState} from '../state/in-place.js';
 import {gateFrames} from './frame-gate.js';
+import {useLateDetails} from './late-details.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
 import {lookKey, setDrawLook, SPIN_MS} from '../model/look-cells.js';
@@ -68,6 +70,11 @@ export const WANT_REST_MS = 150;
 
 /** The terminal's colour depth, once: the Look's area and ramp need 256 colours (ui/theme.ts). */
 const LEVEL = colorLevel();
+
+/** `prev` when `next` holds the same entries, else `next`. */
+function sameMap<V>(prev: ReadonlyMap<string, V>, next: ReadonlyMap<string, V>): ReadonlyMap<string, V> {
+  return prev.size === next.size && [...next].every(([k, v]) => JSON.stringify(prev.get(k)) === JSON.stringify(v)) ? prev : next;
+}
 
 const NO_SUBSCRIBE = (): (() => void) => () => {};
 const NO_STREAMS = (): undefined => undefined;
@@ -100,7 +107,7 @@ export interface AppProps {
   /** Reads the streams of the monitor whose data tab shows (source/lane-streams.ts); none in --mock. */
   readonly streams?: Pick<LaneStreams, 'want' | 'subscribe' | 'current'> | null;
   /** The Herdr actions next-blocked, next-failed, next-done (source/jump.ts): checked on each poll of the source. */
-  readonly jump?: {readonly check: () => NextKind | null} | null;
+  readonly jump?: {readonly check: () => Promise<NextKind | null>} | null;
 }
 
 export function App({source, effects, size: fixedSize, initial, mouse = true, showTimings = false, onEffect, reports: givenReports, eventsPath = null, eventsReader: givenEvents, filesOf: givenFilesOf, selection = null, streams = null, jump = null}: AppProps) {
@@ -127,7 +134,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const [real, setReal] = useState<ReadonlyMap<string, string>>(() => new Map());
   // and the links of the card's Reason, in the same render
   const [links, setLinks] = useState<ReadonlyMap<string, ReasonLink>>(() => new Map());
-  useEffect(() => { setReal(resolveRealPaths(snap)); setLinks((prev) => resolveReasonLinks(snap, prev)); }, [snap]);
+  // the same map while nothing changed: a new one would build the context and the screen a second time
+  useEffect(() => { setReal((prev) => sameMap(prev, resolveRealPaths(snap))); setLinks((prev) => sameMap(prev, resolveReasonLinks(snap, prev))); }, [snap]);
 
   const listWidth = splitWidth(size.columns).list;
   // never a frame as tall as the pane: Ink would clear the whole screen on each render (model/layout.ts)
@@ -136,6 +144,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
 
   // What the store needs on every intent, kept current without a render.
   const rowsFor = useMemo(() => createRowsCache(), []);
+  const contextFor = useMemo(() => createContextCache(), []);
   const lanes = useMemo(() => openFirst(snap.lanes), [snap]);
   // the graph tab's node files: looked up once per snapshot and node, never on each key (a stat on a slow
   // disk costs); the same array while they stay the same, so the detail's lines stay cached
@@ -177,7 +186,9 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const typing = useMemo(() => createScreenState(store, (p) => `${draftView(p, boxSpace.current.max, boxSpace.current.width).rows.length} ${p.draft.trim() !== ''}`), [store]);
   const stored = useSyncExternalStore(typing.subscribe, typing.screen);
   // with no epics, the control screen in place of the epics screen
-  const state = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
+  const now = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
+  // a click on another task draws its selection first, its details in the next frame
+  const state = useLateDetails(now, lanes);
   useEffect(() => store.reconcile(snap), [snap, store]);
   // the Look the renderers draw with (model/look-cells.ts), before any line of this render is drawn
   const [frame, setFrame] = useState(0);
@@ -185,7 +196,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const view = shownFor(state, inputs);
   const ctx = contextFor(state, view);
   // the changes and days with standup updates not shared yet: each shows [share] on the standup screen
-  const shareable = useMemo(() => standupShareable(view.snap.standup, view.lanes), [view.snap.standup, view.lanes]);
+  const shareable = state.screen === 'standup' ? standupShareable(view.snap.standup, view.lanes) : NO_SHARE;
   const {rows, listHeight, alerts, alertsAll, layout} = ctx;
   boxSpace.current = {width: popupTextWidth(size.columns), max: ctx.popup.draftMax ?? 1};
 
@@ -208,14 +219,15 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   }, [store]);
   // a Herdr action (next-blocked, next-failed, next-done) for this tab: on the next poll the cursor jumps
   useEffect(() => source.onPoll?.(() => {
-    const kind = jump?.check();
-    if (kind) apply({type: 'nextKind', kind, delta: 1});
+    jump?.check().then((kind) => { if (kind) apply({type: 'nextKind', kind, delta: 1}); }, () => undefined);
   }), [source, jump, apply]);
 
   // A stdin that is not a terminal (a pipe, /dev/null) has no raw mode: the panel draws and reads no input.
   const {stdin, internal_eventEmitter: events, isRawModeSupported: rawMode} = useStdin();
   const isRawModeSupported = rawMode === true; // stdin.isTTY is undefined, not false, for a pipe
-  const text = useTextKeys(() => inText(store.getState()), inText(state), (intent) => { held.current?.typed(); apply(intent); });
+  // the mouse reports of one turn, applied together (input/mouse-queue.ts)
+  const mouseQueue = useMemo(() => createMouseQueue(apply), [apply]);
+  const text = useTextKeys(() => inText(store.getState()), inText(state), (intent) => { held.current?.typed(); mouseQueue.flushWheel(); apply(intent); });
   useInput((input, key) => {
     if (text.took.current) return;
     const keys = splitKeys(input, key);
@@ -223,7 +235,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       // a key of this burst opened a text box: the rest is its text
       if (inText(store.getState())) { text.feed(keys.slice(i).map(([ch]) => ch).join('')); return; }
       const intent = keyToIntent(one, k, keyMode(store.getState()));
-      if (intent) apply(intent);
+      if (intent) { mouseQueue.flushWheel(); apply(intent); }
     }
   }, {isActive: isRawModeSupported});
 
@@ -240,17 +252,18 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     const onExit = (): void => ptr?.reset();
     process.once('exit', onExit);
     const onInput = (chunk: string): void => {
-      for (const i of mouseIntents(String(chunk), 1)) apply(i);
+      for (const i of mouseIntents(String(chunk), 1)) mouseQueue.push(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
+      mouseQueue.stop();
       process.off('exit', onExit);
       ptr?.reset();
       pointer.current = null;
       stdout.write(MOUSE_OFF);
     };
-  }, [mouse, stdin, stdout, events, apply, isRawModeSupported, store]);
+  }, [mouse, stdin, stdout, events, mouseQueue, isRawModeSupported, store]);
   useEffect(() => pointer.current?.set(state.pointer), [state.pointer]);
 
   const cursor = cursorIndex(state, rows);

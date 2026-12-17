@@ -274,7 +274,7 @@ function standupHit(state: PanelState, line: number, col: number, ctx: Context):
   const win = windowFor(s.total, s.rows);
   if (r < 0 || r >= win.rows) return null;
   const first = Math.max(0, Math.min(s.top ?? state.standupScroll, win.max));
-  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor, state.standupCollapsed, '', standupShareable(ctx.standupSummary, ctx.lanes)).lines[first + r], col);
+  const at = segAt(standupScreen(ctx.standupSummary, width, state.standupCursor, state.standupCollapsed, s.error ?? '', standupShareable(ctx.standupSummary, ctx.lanes)).lines[first + r], col);
   if (at?.share !== undefined) { const index = at.share; return () => update(state, {type: 'standupShareItem', index}, ctx); }
   if (at?.copyDay) { const day = at.copyDay; return () => update(state, {type: 'standupCopyDay', day}, ctx); }
   if (at?.fold !== undefined && at.item !== undefined) { const index = at.item; return () => update(state, {type: 'standupFold', index}, ctx); }

@@ -23,7 +23,8 @@ import {standupBlockIds, standupItems, standupShareable} from '../model/standup-
 import {keepStop} from '../model/scroll.js';
 import {standupScreen} from '../model/standup-summary-cells.js';
 import {notePopupLines} from '../model/popup-lines.js';
-import {colorLevel, lookLines, setDrawLook} from '../model/look-cells.js';
+import {colorLevel, lookKey, lookLines, setDrawLook} from '../model/look-cells.js';
+import {keepLast} from '../model/keep.js';
 import {asDetail, inPlaceLane, shownState} from './in-place.js';
 import {epicsFocus} from './epics.js';
 import {chosenNode, cursorIndex, NO_EXTENT, selectedLane, type Extent, type PanelState} from './update.js';
@@ -109,16 +110,26 @@ export function stripRows(state: PanelState, paneRows: number): number {
 /** Rows of the top tabs (control │ standup): the panel's first line, on both screens. */
 export const TOP_TAB_ROWS = 1;
 
+/** The open lanes and the rows of the epics screen, kept: a move of its cursor changes neither. */
+const openLanes = keepLast(2, openFirst);
+const epicsView = keepLast(2, epicsScreen);
+
+/** The rows of the monitors above the table, and what the cursor stops at there; kept too. */
+const epicsMonitors = keepLast(2, (snap: ViewSnapshot, lanes: ReadonlyMap<string, Lane>, flipped: ReadonlySet<string>, filter: string, width: number) => {
+  const rows = monitorRows(snap, {flipped, allClosed: false, filter, width});
+  const above = rows.flatMap((row, line): {line: number; item: EpicMonitorItem}[] => {
+    const lane = isSelectable(row) ? lanes.get(rowLaneKey(row) ?? '') : undefined;
+    return lane ? [{line, item: {kind: 'monitor', id: monitorItemId(row.id), row, lane}}] : [];
+  });
+  return {rows, above};
+});
+
 /** The epics screen of a state: its rows, and the lines they take at `width` (the monitors, whose lines ui/EpicsView.tsx draws from their rows, an empty line, the table); for other folds, the whole screen. */
 function epicsLayout(state: PanelState, inp: Inputs, read: EpicsRead, width: number) {
-  const lanes = openFirst(inp.snap.lanes);
+  const lanes = openLanes(inp.snap.lanes);
   const lay = (folds: EpicFolds, cursor: PanelState['epicsCursor'] | 'none', cols: number) => {
-    const view = epicsScreen(read, lanes, folds, state.filter, inp.snap.now);
-    const monitors = monitorRows(inp.snap, {flipped: state.flipped, allClosed: false, filter: state.filter, width: cols});
-    const above = monitors.flatMap((row, line): {line: number; item: EpicMonitorItem}[] => {
-      const lane = isSelectable(row) ? lanes.get(rowLaneKey(row) ?? '') : undefined;
-      return lane ? [{line, item: {kind: 'monitor', id: monitorItemId(row.id), row, lane}}] : [];
-    });
+    const view = epicsView(read, lanes, folds, state.filter, inp.snap.now);
+    const {rows: monitors, above} = epicsMonitors(inp.snap, lanes, state.flipped, state.filter, cols);
     const items = [...above.map((a) => a.item), ...view.items];
     const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now);
     const top = monitors.length ? monitors.length + 1 : 0;
@@ -135,6 +146,10 @@ function epicsFilter(tasks: readonly EpicTask[], filter: string): (l: Lane) => b
   return (l) => (l.section !== 'closed' && keys.has(laneKey(l))) || laneMatches(l, filter);
 }
 
+let built = 0;
+/** How many contexts were built since the start (tests: a burst of input builds few). */
+export const contextBuilds = (): number => built;
+
 /** The status line's chips that do nothing now, as words: on the standup screen the filter and every kind; else each kind that no item or lane is of (state/update.ts nextKind, state/epics.ts). */
 function chipsOff(state: PanelState, rows: readonly Row[], moves: readonly Move[], epics: {readonly tasks: readonly EpicTask[]; readonly monitors: readonly Row[]} | null): string {
   const kinds: readonly NextKind[] = ['needs', 'blocked', 'failed', 'done'];
@@ -146,6 +161,7 @@ function chipsOff(state: PanelState, rows: readonly Row[], moves: readonly Move[
 }
 
 export function contextFor(given: PanelState, inp: Inputs): FullContext {
+  built += 1;
   // with no epics, the control screen in place of the epics screen
   const state = shownState(given, inp.snap.epics);
   // the details open on the epics or the standup screen: the list of that screen gets the place of control's list
@@ -182,22 +198,25 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
     buttons}, inp.columns - 2, cardH) : []};
-  // the standup screen: its lines above its own last line (the legend and buttons)
   const su = inp.snap.standup;
-  const shareable = standupShareable(su, inp.lanes);
-  const screen = standupScreen(su, screenWidth, state.standupCursor, state.standupCollapsed, inp.snap.standupError, shareable);
   const screenHeight = placed ? Math.max(1, layout.listRows) : listHeight;
   const suRows = Math.max(1, screenHeight - 1);
   const top = (scroll: number, at: number, l: {readonly itemLines: readonly number[]; readonly itemLast: readonly number[]}, total: number, rows: number): number =>
     (placed && at >= 0 ? keepStop(scroll, at, l.itemLines, l.itemLast, total, rows) : scroll);
-  const standup = {items: standupItems(su, state.standupCollapsed), blockIds: standupBlockIds(su), ...(su ? {summary: su} : {}),
+  // the standup screen: its lines above its own last line (the legend and buttons). Laid out only when
+  // something reads it: on another screen no key, click or draw pays for it
+  const standupPart = (): NonNullable<Context['standup']> => {
+    const shareable = standupShareable(su, inp.lanes);
+    const screen = standupScreen(su, screenWidth, state.standupCursor, state.standupCollapsed, inp.snap.standupError ?? '', shareable);
+    return {items: standupItems(su, state.standupCollapsed), blockIds: standupBlockIds(su), ...(su ? {summary: su} : {}),
     relayout: (collapsed: ReadonlySet<string>) => {
       const other = standupScreen(su, inp.columns - 2, -1, collapsed, '', shareable);
       return {itemLines: other.itemLines, itemLast: other.itemLast, total: other.lines.length};
     },
-    itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: suRows, fullRows: Math.max(1, listHeight - 1), top: top(state.standupScroll, state.standupCursor, screen, screen.lines.length, suRows), roots: su?.roots ?? [], ready: su !== undefined, lines: screen.lines,
+    itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: suRows, fullRows: Math.max(1, listHeight - 1), top: top(state.standupScroll, state.standupCursor, screen, screen.lines.length, suRows), roots: su?.roots ?? [], ready: su !== undefined,
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
-  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), standup, epicsTab: epicsTab(inp.snap.epics, state.screen === 'epics'), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  };
+  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), epicsTab: epicsTab(inp.snap.epics, state.screen === 'epics'), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const own = placed ? asDetail(state, placed) : null;
   const lane = placed ?? selectedLane(state, base);
   const tab = shownTab(state.tab, lane);
@@ -216,9 +235,10 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
       headings = view.headings;
       detail = {total: view.lines.length, rows: detailBodyRows(d.height)};
     } else {
-      detail = {total: detailLines(lane, tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
+      // counted when something reads it: a click on the list never pays for the details it leaves
+      detail = lazyTotal(() => detailLines(lane, tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
         real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
-        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles, streams: inp.streams, dataWindowMs: state.dataWindowMs}).length, rows: detailBodyRows(d.height)};
+        obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles, streams: inp.streams, dataWindowMs: state.dataWindowMs}).length, detailBodyRows(d.height));
     }
   }
   let popup: LinesExtent = NO_EXTENT;
@@ -261,7 +281,45 @@ export function contextFor(given: PanelState, inp: Inputs): FullContext {
   const statusLine = inp.paneRows - 1;
   const off = chipsOff(state, rows, moves, epics);
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2);
-  return {...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, epicsMonitor: item?.kind === 'monitor' ? item.row.id : null, cursorLane: !placed && item?.kind === 'monitor' ? item.lane : lane,
-    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})};
+  return withStandup({...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, epicsMonitor: item?.kind === 'monitor' ? item.row.id : null, cursorLane: !placed && item?.kind === 'monitor' ? item.lane : lane,
+    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
+}
+
+/** An extent whose total is counted on the first read, and kept. */
+function lazyTotal(count: () => number, rows: number): Extent {
+  let total: number | null = null;
+  return {get total() { return (total ??= count()); }, rows};
+}
+
+/** The context with its standup part made on the first read, and kept. */
+function withStandup(ctx: FullContext, make: () => NonNullable<Context['standup']>): FullContext {
+  let part: NonNullable<Context['standup']> | null = null;
+  return Object.defineProperty(ctx, 'standup', {enumerable: true, configurable: true, get: () => (part ??= make())});
+}
+
+/** How many contexts a cache keeps: the shown state, the one drawn before its details, and the one before. */
+const CONTEXTS_KEPT = 3;
+
+/**
+ * contextFor for one panel, with its last results kept: the store asks for the context of the state that
+ * the render has just drawn, so an input builds one context, not two. Inputs are compared field by field
+ * (the App makes a new object on each render), with the Look the lines are drawn with.
+ */
+export function createContextCache(): (state: PanelState, inp: Inputs) => FullContext {
+  let kept: {readonly state: PanelState; readonly inp: Inputs; readonly look: unknown; readonly out: FullContext}[] = [];
+  return (state, inp) => {
+    setDrawLook(state.look, colorLevel());
+    const look = lookKey();
+    const hit = kept.find((k) => k.state === state && k.look === look && sameInputs(k.inp, inp));
+    if (hit) return hit.out;
+    const out = contextFor(state, inp);
+    kept = [{state, inp, look, out}, ...kept].slice(0, CONTEXTS_KEPT);
+    return out;
+  };
+}
+
+function sameInputs(a: Inputs, b: Inputs): boolean {
+  const keys = Object.keys(a) as (keyof Inputs)[];
+  return keys.length === Object.keys(b).length && keys.every((k) => k in b && Object.is(a[k], b[k]));
 }
 

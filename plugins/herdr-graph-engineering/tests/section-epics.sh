@@ -327,6 +327,23 @@ echo x >"$EP_STATE/note"
 with="$( : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; ticks "$EP_C"); wc -l <"$EP_TMP/proc.count" | tr -d ' ')"
 check "a change in the epics folder makes no full tick ($with)" "skipped" "$([ "$with" -le $((without + 5)) ] && echo skipped || echo "full: $with, $without before")"
 
+echo "== epics: show reads the costs of all lanes with one jq =="
+EP_K="$EP_C/.git/herdr-graph/costs"
+mkdir -p "$EP_K"
+# show_jq: the jq processes of one show --json
+show_jq() { : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; epic show --json >/dev/null); grep -c '^jq$' "$EP_TMP/proc.count"; }
+costs_of() { epic show --json | jq -c '[.epics[] | select(.id == "race-1" or .id == "race-2") | [.id, .cost.usd, .cost.unknown]] | sort'; }
+printf '{"total":{"cost":1.234,"unknown":false}}\n' >"$EP_K/c1.json"
+one="$(show_jq)"
+check_eq "one lane with a cost" '[["race-1",1.23,false],["race-2",null,null]]' "$(costs_of)"
+for i in 2 3 5 6; do printf '{\n  "total": {"cost": %s.25}\n}' "$i" >"$EP_K/c$i.json"; done
+printf '{"total":{"unknown":true}}' >"$EP_K/c4.json"
+six="$(show_jq)"
+check_eq "six lanes with a cost start no more jq than one ($one and $six)" "$one" "$six"
+check_eq "the sums of six lanes" '[["race-1",6.73,false],["race-2",11.5,true]]' "$(costs_of)"
+printf '{ cut' >"$EP_K/c2.json"; : >"$EP_K/c5.json"; printf '[1]' >"$EP_K/c6.json"
+check_eq "a cost file that cannot be read counts for nothing, the others still do" '[["race-1",4.48,false],["race-2",0,true]]' "$(costs_of)"
+
 # the sections below have their own state folder (ep takes it from EP_STATE) and repository
 EP_D="$EP_TMP/lab"
 git init -q -b main "$EP_D" && git -C "$EP_D" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
@@ -661,4 +678,4 @@ check "README: the Epics section" "## Epics" "$(cat "$PLUGIN/README.md")"
 check "orchestrate: reads the epic rules" "Epics" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 rm -rf "${EP_TMP:?}"
-unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost fresh states age ids bad three noappend mid undos nowrite
+unset -f ep epic lane lf ljq ejq hist newlane shut ticks valid ep_cost show_jq costs_of fresh states age ids bad three noappend mid undos nowrite

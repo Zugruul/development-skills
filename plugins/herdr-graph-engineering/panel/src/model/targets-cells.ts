@@ -240,8 +240,8 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     // under the map: a box of the lane graph selects its node; a link of the node's details opens
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
-    const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', mapLayout: state.mapLayout ?? 'auto', peers: ctx.peers ?? [],
-      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null, files: ctx.nodeFiles ?? []});
+    const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', mapLayout: state.mapLayout ?? 'auto', ...(ctx.peers ? {peers: ctx.peers} : {}),
+      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null, ...(ctx.nodeFiles ? {files: ctx.nodeFiles} : {})});
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
       const to = x + s.text.length;

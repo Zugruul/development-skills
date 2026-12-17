@@ -7,7 +7,7 @@
 
 import {homedir} from 'node:os';
 import {join} from 'node:path';
-import {readBoundedSync} from './bounded-read.js';
+import {readBounded} from './bounded-read.js';
 import type {NextKind} from '../model/next-move.js';
 
 const KINDS: readonly NextKind[] = ['needs', 'blocked', 'failed', 'done'];
@@ -26,9 +26,9 @@ export class JumpReader {
 
   constructor(private readonly path: string, private readonly tab: string, private readonly now: () => number = Date.now) {}
 
-  check(): NextKind | null {
+  async check(): Promise<NextKind | null> {
     if (!this.tab) return null;
-    const r = readBoundedSync(this.path, 4096);
+    const r = await readBounded(this.path, 4096);
     if (!r.ok || r.cut) return null;
     let v: {kind?: unknown; at?: unknown; tab?: unknown; id?: unknown};
     try { v = JSON.parse(r.text) as typeof v; } catch { return null; }
