@@ -11,7 +11,7 @@ import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
 import {mockEffects} from '../src/source/effects.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {INITIAL, interactiveAt, settle, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL, interactiveAt, selectedLane, settle, update, type Effect, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
 import {App} from '../src/ui/App.js';
 import {closedRefs, epic, GARDEN, initiative, lane, LANES, lanesOf, question, read, ref, ROOT, SHED, SNAP, snapOf} from './epics-fixture.js';
@@ -243,7 +243,68 @@ test('x while the dismiss of the card is armed never dismisses', () => {
   assert.deepEqual([effect, next.cardArmed], [null, null]);
 });
 
+const landable = (pr: Partial<Lane['prs'][number]>, waits: string): ViewSnapshot => snapOf({epics: [epic('a', 'Apples', [ref('pick', 'landable'), ref('wash', 'working')])]},
+  [lane('pick', 'landable', {prs: [{...PR, ...pr}], next_step: {station: 'merge', kind: 'post', waits_for: waits}}), lane('wash', 'working')]);
+const MERGE = landable({}, 'you: auto-merge is off');
+const DRAFT = landable({isDraft: true}, 'you: the pull request is a draft');
+
+test('s twice confirms [approve merge] and [mark ready], on an epic and on the task', () => {
+  for (const [snap, label, wanted] of [[MERGE, 's approve merge', 'merge'], [DRAFT, 's mark ready', 'ready']] as const) {
+    for (const id of ['e:a', task('pick')]) {
+      const state = on(id, ON, snap);
+      assert.ok(cardText(state, snap).includes(label), cardText(state, snap));
+      const [armed, none] = act(state, {type: 'start'}, snap);
+      assert.deepEqual([none, armed.cardArmed?.act], [null, 'approve'], id);
+      const [sent, effect] = act(armed, {type: 'start'}, snap);
+      assert.equal(effect?.type === 'startItem' && effect.item.kind === 'lane-next' ? effect.item.wanted : '', wanted, id);
+      assert.deepEqual([sent.cardArmed, sent.screen], [null, 'epics']);
+    }
+  }
+});
+
+test('s while [approve merge] is armed: on another task, or with the card hidden, it sends nothing', () => {
+  const [armed] = act(on('e:a', ON, MERGE), {type: 'start'}, MERGE);
+  for (const state of [on(task('wash'), armed, MERGE), {...armed, strip: false}]) {
+    const [next, effect] = act(state, {type: 'start'}, MERGE);
+    assert.deepEqual([effect, next.cardArmed], [null, null]);
+    assert.notEqual(next.message, '');
+  }
+});
+
 // ---- the filter, n b e d, Shift+← →, Esc, the other keys ----
+
+test('a filter on the name of an epic or an initiative: the card has the items of the tasks that show', () => {
+  const need = {session: 'head', id: 1, title: 'Buy seeds', text: 'Buy seeds', prompts: []};
+  const snap = snapOf({...GARDEN, none: [ref('sweep-yard', 'working'), ref('trim-hedge', 'needs')]}, [...FULL, lane('trim-hedge', 'needs', {questions: [question(4)]})], {needs: [need]});
+  for (const filter of ['New fence', 'green garden']) {
+    const state = on(task('paint-fence'), {...ON, filter}, snap);
+    for (const s of [state, {...ON, filter}]) {
+      assert.match(cardText(s, snap), /paint-fence · New fence · question/, filter);
+      assert.equal(act(s, {type: 'start'}, snap)[1]?.type, 'startItem');
+      assert.equal(act(s, {type: 'answer'}, snap)[0].popup?.kind, 'answer');
+      assert.match(act(s, {type: 'nextKind', kind: 'needs', delta: 1}, snap)[0].message, /1 of 1 · paint-fence/, 'not the task of another epic, not the orchestrator');
+    }
+    // the footer counts what the card leaves out: trim-hedge and the orchestrator need
+    for (const needsOpen of [false, true]) assert.deepEqual(ctxOf({...state, needsOpen}, snap).alertsAll, ['2 that need you hidden by the filter (Esc clears it)']);
+    assert.match(cardText({...state, screen: 'control'}, snap), /nothing needs you/, 'control filters as before');
+  }
+  assert.match(cardText({...ON, filter: 'trim'}, snap), /trim-hedge/);
+  assert.match(cardText({...ON, filter: 'feat/paint'}, snap), /paint-fence/, 'a lane by its branch, as on control');
+});
+
+test('- and + under a filter leave the groups that it holds open, and save nothing', () => {
+  for (const folds of [[], ['-e:fence']]) {
+    const state: PanelState = {...ON, filter: 'paint', epicsFolds: new Set(folds)};
+    for (const open of [false, true]) {
+      const [next, effect] = act(state, {type: 'foldGroup', section: null, open});
+      assert.deepEqual([[...next.epicsFolds], effect], [folds, null]);
+      assert.match(next.message, /the filter holds/);
+    }
+  }
+  // an epic that the filter finds by its own name is not held open
+  const [named, saved] = act({...ON, filter: 'New fence'}, {type: 'foldGroup', section: null, open: false});
+  assert.deepEqual([[...named.epicsFolds], saved], [['-e:fence'], {type: 'saveEpicsFold', folds: ['-e:fence']}]);
+});
 
 test('/ filters by name; a match in a folded epic shows; the cursor starts at the first row; the folds stay', () => {
   const folded = act(on(FENCE), {type: 'activate'})[0];
@@ -494,12 +555,46 @@ test('a closed task with the same name: the epics screen shows and opens the ope
   assert.deepEqual(asked.popup, {kind: 'confirm', key: `${ROOT}#pick`, verb: 'close'});
 });
 
-test('a yes never acts on the other task of that name: "to closed" clears no closed task, "clear" closes no open one', () => {
+test('Enter on a task and [show] open the open task, not the closed one with its name, in both orders', () => {
+  const open = lane('pick', 'needs', {attention: ['blocked'], question: 'Look at it', manual: true});
+  for (const lanes of [[open, TWIN_CLOSED], [TWIN_CLOSED, open]]) {
+    const snap = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'needs')])]}, lanes);
+    for (const [next] of [act(on(task('pick'), ON, snap), {type: 'activate'}, snap), clickCard(ON, '[show]', snap)]) {
+      assert.equal(next.screen, 'control');
+      assert.equal(selectedLane(next, ctxOf(next, snap))?.section, 'needs');
+    }
+  }
+});
+
+test('a yes never acts on the other task of that name: "to closed" closes the open one, "clear" closes no open one', () => {
   const asked = act(on(task('pick'), ON, TWINS), {type: 'close'}, TWINS)[0];
-  const [next, effect] = act(asked, {type: 'submit'}, TWINS);
-  assert.deepEqual([effect, next.popup], [null, null]);
-  assert.match(next.message, /pick.*same name/);
+  const [, effect] = act(asked, {type: 'submit'}, TWINS);
+  assert.equal(effect?.type === 'closeLane' ? effect.lane.section : '', 'done');
+  // the open one went away since the question: the closed one is not cleared
+  const [gone, nothing] = act(asked, {type: 'submit'}, snapOf({epics: []}, [TWIN_CLOSED]));
+  assert.deepEqual([nothing, gone.popup], [null, null]);
+  assert.match(gone.message, /pick.*same name/);
   const open = snapOf({epics: []}, [TWIN_CLOSED, lane('pick', 'done')]);
   const [kept, none] = act({...INITIAL, popup: {kind: 'confirm', key: `${ROOT}#pick`, verb: 'clear'}}, {type: 'submit'}, open);
   assert.deepEqual([none, kept.popup], [null, null]);
+});
+
+test('the App: Enter on a task shows the detail of the open one, in both orders, also while a standup write runs', async () => {
+  const station = (name: string): Lane['nodes'] => [{...(LANES[1]?.nodes[0] as Lane['nodes'][number]), node: name}];
+  const open = lane('pick', 'working', {nodes: station('open-node')});
+  const old = {...TWIN_CLOSED, nodes: station('old-node')};
+  for (const lanes of [[open, old], [old, open]]) {
+    for (const standupShared of [INITIAL.standupShared, new Map([[`${ROOT}#pick`, {shared: 2, at: Date.now()}]])]) {
+      const snap = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'working')])]}, lanes);
+      const app = render(<App source={new MockSource(snap)} effects={mockEffects} size={{columns: 110, rows: 50}} initial={{...on(task('pick'), ON, snap), standupShared}} mouse={false} />);
+      await tick();
+      app.stdin.write('\r');
+      await tick();
+      const frame = plain(app.lastFrame());
+      app.unmount();
+      assert.match(frame, /▌control/);
+      assert.match(frame, /open-node/);
+      assert.doesNotMatch(frame, /old-node/);
+    }
+  }
 });

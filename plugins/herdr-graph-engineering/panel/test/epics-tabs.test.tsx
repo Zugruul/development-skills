@@ -155,6 +155,14 @@ test('the card names the epic after the task; a narrow card cuts the epic, never
   assert.match(head(40, long), /paint-fence/);
 });
 
+test('a closed task with the name of an open one gives it no epic on the card, and no place', () => {
+  const twins = [ask('x-one', 1), ask('pick', 2), lane('pick', 'closed', {closed: '2026-03-01T00:00:00Z'})];
+  const was = epic('b', 'Berries', [ref('pick', 'closed'), ref('x-one', 'needs')]);
+  const named = (snap: ViewSnapshot): string[] => moves(snap, '').map((m) => `${m.name}/${m.epic ?? ''}`);
+  assert.deepEqual(named(snapOf({epics: [epic('a', 'Apples', [ref('pick', 'needs')]), was]}, twins)), ['pick/Apples', 'x-one/Berries']);
+  assert.deepEqual(named(snapOf({epics: [epic('c', 'Cherries', [ref('pick', 'closed')]), was], none: [ref('pick', 'needs')]}, twins)), ['x-one/Berries', 'pick/']);
+});
+
 test('the list of control is the same with and without epics: its rows and their order', () => {
   for (const needsOpen of [false, true]) {
     for (const lanes of [LANES, ASKS]) {

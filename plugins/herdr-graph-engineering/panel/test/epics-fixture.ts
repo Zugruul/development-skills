@@ -1,7 +1,6 @@
 // Invented epics for the tests of the epics screen: a small garden. No real name is in it.
-import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {parseEpics, type EpicsRead} from '../src/model/epics.js';
+import {openFirst, parseEpics, type EpicsRead} from '../src/model/epics.js';
 import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
 
 export const NOW = '2026-03-20T12:00:00Z';
@@ -75,6 +74,7 @@ export const LANES: readonly Lane[] = [
   lane('dig-pond', 'queued'),
   lane('draw-maze', 'paused'),
 ];
-export const lanesOf = (ls: readonly Lane[]): ReadonlyMap<string, Lane> => new Map(ls.map((l) => [laneKey(l), l]));
+/** The lanes by key, as the App makes the map. */
+export const lanesOf = openFirst;
 export const SNAP: ViewSnapshot = {...FIXTURE, lanes: LANES, needs: [], notes: [], now: NOW, writtenAt: NOW, epics: read(GARDEN)};
 export const snapOf = (s: Show, lanes: readonly Lane[] = LANES, extra: Partial<ViewSnapshot> = {}): ViewSnapshot => ({...SNAP, lanes, epics: read(s), ...extra});
