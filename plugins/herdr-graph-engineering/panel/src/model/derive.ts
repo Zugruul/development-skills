@@ -28,6 +28,7 @@ export function nodeMark(n: GraphNode): string {
   switch (n.status) {
     case 'done': return '✓';
     case 'starting': case 'running': return '⟳';
+    case 'paused': return '‖';
     case 'failed': return '✗';
     case 'blocked': return '?';
     case 'skipped': return '–';
@@ -106,6 +107,12 @@ export function prLabel(p: PullRequest): string {
   if (typeof p.checks === 'string') words.push(`checks ${p.checks}`);
   else if (Array.isArray(p.checks) && p.checks.length) words.push(`checks ${p.checks.map(checkText).join(', ')}`);
   return words.join(' · ');
+}
+
+/** The two parts of prLabel: the number (the link) and the state words after it. */
+export function prParts(label: string): {readonly num: string; readonly rest: string} {
+  const cut = label.indexOf(' ');
+  return cut < 0 ? {num: label, rest: ''} : {num: label.slice(0, cut), rest: label.slice(cut)};
 }
 
 /** A gate's counts for the chain: "12✓ 1✗", and "exit 1" when it finished with a failure. No total: the engine has none. */

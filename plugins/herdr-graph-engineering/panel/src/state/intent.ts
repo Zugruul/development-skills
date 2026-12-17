@@ -2,14 +2,21 @@
 // Keys (input/keys.ts) and the mouse (input/mouse.ts) both produce intents;
 // state/update.ts turns an intent into the next state.
 
-import type {Screen, Section} from '../model/types.js';
+import type {EditOp} from '../model/editor.js';
+import type {Lane, Screen, Section} from '../model/types.js';
 import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
 import type {LookKind} from '../model/look.js';
 import type {CardAct, MoveRef, NextKind} from '../model/next-move.js';
 
-export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe' | 'standup';
+export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe' | 'standup' | 'data';
+/** The tabs of every lane. */
 export const DETAIL_TABS: readonly DetailTab[] = ['graph', 'report', 'activity', 'info', 'observe', 'standup'];
+const MONITOR_TABS: readonly DetailTab[] = [...DETAIL_TABS, 'data'];
+/** The tabs of a lane: a monitor has one more, its graphs. */
+export const tabsOf = (lane: Pick<Lane, 'monitor'> | null): readonly DetailTab[] => (lane?.monitor ? MONITOR_TABS : DETAIL_TABS);
+/** The tab as it shows for a lane: the graph tab in place of one that the lane does not have. */
+export const shownTab = (tab: DetailTab, lane: Pick<Lane, 'monitor'> | null): DetailTab => (lane && !tabsOf(lane).includes(tab) ? 'graph' : tab);
 
 export type Intent =
   | {readonly type: 'move'; readonly delta: number}
@@ -28,7 +35,7 @@ export type Intent =
   /** Fold (open false) or unfold every lane card of a section; null: the section of the selected row. */
   | {readonly type: 'foldGroup'; readonly section: Section | null; readonly open: boolean}
   | {readonly type: 'tab'; readonly delta: number}
-  /** Show this tab (keys 1-6, a click on its name); from the list it opens the selected lane's detail. */
+  /** Show this tab (keys 1-7, a click on its name); from the list it opens the selected lane's detail. */
   | {readonly type: 'tabTo'; readonly tab: DetailTab}
   | {readonly type: 'answer'}
   | {readonly type: 'goTo'}
@@ -42,8 +49,12 @@ export type Intent =
   | {readonly type: 'help'}
   | {readonly type: 'alerts'}
   | {readonly type: 'filterStart'}
+  /** Typed or pasted text of a text box, at its cursor; a paste has its line ends. */
   | {readonly type: 'text'; readonly text: string}
-  | {readonly type: 'erase'}
+  /** An edit of a text box (model/editor.ts), `count` times. */
+  | {readonly type: 'edit'; readonly op: EditOp; readonly count: number}
+  /** A click in the text of the answer box: the cursor there (an offset in the text). */
+  | {readonly type: 'caret'; readonly at: number}
   | {readonly type: 'submit'}
   | {readonly type: 'wheel'; readonly lines: number}
   | {readonly type: 'click'; readonly line: number; readonly col: number}
@@ -85,7 +96,7 @@ export type Intent =
   | {readonly type: 'nodeSelect'; readonly node: string}
   /** P H R J U F T L: open one file of the graph tab's selected node (plan md, plan html, report, result, summary, findings, posting, gate log). */
   | {readonly type: 'nodeFile'; readonly key: string}
-  /** w: the why popup of the graph tab (the engine's why line, what the merge waits for). */
+  /** w: the why popup of the graph tab (the engine's why line, what the merge waits for); in the data tab: the next time window. */
   | {readonly type: 'why'}
   /** l: the kept rounds of the station under the map's cursor, with [open lane history]. */
   | {readonly type: 'rounds'}
@@ -115,6 +126,8 @@ export type Intent =
   | {readonly type: 'epicsItem'; readonly index: number}
   /** A click on the marker ▾ ▸ of group `index` of the epics screen: it selects it and folds or opens it. */
   | {readonly type: 'epicsFold'; readonly index: number}
+  /** A click on the number of a pull request line of the epics screen: it opens in the browser. */
+  | {readonly type: 'epicsPr'; readonly index: number}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'; readonly all?: true}
   /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */

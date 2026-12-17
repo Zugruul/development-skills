@@ -10,21 +10,23 @@ import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
 import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
-import {detailBodyRows, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
-import {DETAIL_TABS, type DetailTab, type Intent} from '../state/intent.js';
+import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} from './editor-cells.js';
+import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
+import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import type {Extent, Popup} from '../state/update.js';
 import type {Line} from './lines.js';
 import {START_MARK, type Row} from './row-model.js';
-import {detailLines, graphHead, reportView} from './detail-lines.js';
+import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
 import type {GraphView} from './flow.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {switchAt} from './flow-cells.js';
 import {type AuditFilter, type ObsTab} from './observe.js';
-import {obsSegments, observeLines} from './observe-cells.js';
+import {obsSegments} from './observe-cells.js';
 import type {ReportDoc} from './report-doc.js';
 import type {NodeFile} from './node-file.js';
+import {openAt} from './data-view.js';
+import type {TabData} from './data-tab.js';
 import {standupBadge} from './standup.js';
-import {standupLines} from './standup-cells.js';
 import {bannerLines, CHOICES_LEFT, needsChoiceLines, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
 import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
 
@@ -33,6 +35,8 @@ export {CHOICES_LEFT};
 /** A scrollable view's rows with its lines (a popup's LinesView), so a click and the hover find the links in them. */
 export interface LinesExtent extends Extent {
   readonly lines?: readonly Line[];
+  /** The answer popup: the most rows its text takes (answerRows). */
+  readonly draftMax?: number;
 }
 
 type Marks = ReadonlyMap<string, unknown>;
@@ -77,7 +81,7 @@ export interface TabSegment {
   readonly dot?: boolean;
 }
 
-const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability', standup: 'standup'};
+const TAB_NAME: Readonly<Record<DetailTab, string>> = {graph: 'graph', report: 'report', activity: 'act', info: 'info', observe: 'observability', standup: 'standup', data: 'data'};
 
 /** A tab's badge: the report files, the activity lines, the standup entries not shared; the graph tab shows a dot while the lane asks. */
 function badge(lane: Lane | null, tab: DetailTab): string {
@@ -100,6 +104,7 @@ const cells = (segs: readonly TabSegment[]): number => segs.reduce((n, s) => n +
  */
 export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): TabSegment[] {
   const dot = asksUser(lane);
+  const tabs = tabsOf(lane);
   const mark = (t: DetailTab): string => (t === 'graph' && dot ? '●' : '');
   const seg = (t: DetailTab, text: string): TabSegment => ({text, tab: t, active: t === tab, dot: t === 'graph' && dot});
   const full = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${badge(lane, t)}${mark(t)} `);
@@ -108,13 +113,13 @@ export function tabSegments(lane: Lane | null, tab: DetailTab, width: number): T
   const named = (t: DetailTab, i: number): TabSegment => seg(t, ` ${i + 1} ${TAB_NAME[t]}${mark(t)} `);
   const arrows = (segs: TabSegment[]): TabSegment[] => [{text: '‹', step: -1}, ...segs, {text: '›', step: 1}];
   const forms: TabSegment[][] = [
-    DETAIL_TABS.map(full),
-    arrows(DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t)))),
-    DETAIL_TABS.map((t, i) => (t === tab ? full(t, i) : short(t))),
-    DETAIL_TABS.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
-    DETAIL_TABS.map(num),
+    tabs.map(full),
+    arrows(tabs.map((t, i) => (t === tab ? full(t, i) : short(t)))),
+    tabs.map((t, i) => (t === tab ? full(t, i) : short(t))),
+    tabs.map((t, i) => (t === tab ? named(t, i) : num(t, i))),
+    tabs.map(num),
     // the narrowest: each number and one space, the active one too
-    DETAIL_TABS.map((t, i) => seg(t, `${i + 1}${mark(t)} `)),
+    tabs.map((t, i) => seg(t, `${i + 1}${mark(t)} `)),
   ];
   return forms.find((f) => cells(f) <= width) ?? (forms.at(-1) as TabSegment[]);
 }
@@ -140,10 +145,12 @@ export interface TargetState {
   /** The observability tab's sub-tab and audit filter: its sub-tab row and filter chips are targets. */
   readonly obsTab?: ObsTab;
   readonly auditFilter?: AuditFilter;
+  /** The data tab's time window. */
+  readonly dataWindowMs?: number;
 }
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
-export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null; readonly nodeFiles?: readonly NodeFile[]}, line: number, col: number): Target | null {
+export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout; readonly lane: Lane | null; readonly report?: ReportDoc | null; readonly real?: ReadonlyMap<string, string>; readonly now?: string; readonly peers?: readonly Lane[]; readonly events?: ReportDoc | null; readonly nodeFiles?: readonly NodeFile[]; readonly streams?: TabData | null}, line: number, col: number): Target | null {
   const d = ctx.layout.detail;
   if (!d || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
   if (line === d.top + d.height - 1 && ctx.lane) {
@@ -181,7 +188,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (state.tab === 'observe' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
-    const lines = observeLines(ctx.lane, ctx.now ?? new Date().toISOString(), d.width, {obsTab: state.obsTab ?? 'metrics', auditFilter: state.auditFilter ?? 'all', events: ctx.events ?? null, peers: ctx.peers ?? []});
+    const lines = detailLines(ctx.lane, 'observe', ctx.now ?? new Date().toISOString(), d.width, 0, {obsTab: state.obsTab ?? 'metrics', auditFilter: state.auditFilter ?? 'all', events: ctx.events ?? null, peers: ctx.peers ?? []});
     const scroll = Math.min(state.detailScroll, windowFor(lines.length, rows).max);
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
@@ -199,7 +206,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   if (state.tab === 'standup' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
-    const lines = standupLines(ctx.lane, ctx.now ?? new Date().toISOString(), d.width, {pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS});
+    const lines = detailLines(ctx.lane, 'standup', ctx.now ?? new Date().toISOString(), d.width, 0, {pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS});
     const scroll = Math.min(state.detailScroll, windowFor(lines.length, rows).max);
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
@@ -215,9 +222,18 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     }
     return null;
   }
+  // the data tab's body: the [report] of a log line opens its file, as in the data pane
+  if (state.tab === 'data' && ctx.lane && line >= bodyTop && state.mode === 'detail') {
+    const rows = detailBodyRows(d.height);
+    const lines = detailLines(ctx.lane, 'data', ctx.now ?? new Date().toISOString(), d.width, 0, {height: rows, streams: ctx.streams, dataWindowMs: state.dataWindowMs});
+    const win = windowFor(lines.length, rows);
+    if (line - bodyTop >= win.rows) return null;
+    const url = openAt(lines[Math.min(state.detailScroll, win.max) + line - bodyTop], col - d.left);
+    return url === null ? null : {line, from: col, to: col + 1, intent: {type: 'open', url}};
+  }
   // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
   if (state.tab === 'graph' && ctx.lane && line >= bodyTop) {
-    const head = graphHead(ctx.lane, d.width).length;
+    const head = graphHead(ctx.lane, d.width, ctx.now ?? new Date().toISOString()).length;
     const scroll = state.mode === 'detail' ? state.detailScroll : 0;
     const view = scroll + line - bodyTop === head ? switchAt(col - d.left, d.width) : null;
     if (view) return {line, from: d.left + (view === 'map' ? d.width - 10 : d.width - 4), to: d.left + (view === 'map' ? d.width - 7 : d.width), intent: {type: 'graphView', view}};
@@ -242,7 +258,8 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   if (state.tab === 'report' && ctx.lane && line >= bodyTop) {
     // the approval banners (model/approval.ts, drawn by model/approval-cells.ts) sit above the file line; the report view draws the same lines
-    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false};
+    const marks = {real: ctx.real ?? NO_REAL, pending: state.pending ?? NO_MARKS, outcomes: state.outcomes ?? NO_MARKS, mermaidSource: state.mermaidSource ?? false, now: ctx.now ?? new Date().toISOString()};
+    const above = pauseLines(ctx.lane, d.width, marks.now).length;
     const banner = bannerLines(ctx.lane, d.width, marks.real, marks.pending, marks.outcomes);
     const lines = reportView(ctx.lane, d.width, state.fileCursor ?? 0, ctx.report ?? null, marks).lines;
     const win = windowFor(lines.length, detailBodyRows(d.height));
@@ -250,8 +267,8 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     if (row >= win.rows) return null;
     const scroll = state.mode === 'detail' ? Math.min(state.detailScroll, win.max) : 0;
     const at = scroll + row;
-    if (at < banner.length) {
-      const b = (banner[at]?.buttons ?? []).find((x) => col >= d.left + x.from && col < d.left + x.to);
+    if (at >= above && at < above + banner.length) {
+      const b = (banner[at - above]?.buttons ?? []).find((x) => col >= d.left + x.from && col < d.left + x.to);
       return b ? {text: b.text, line, from: d.left + b.from, to: d.left + b.to, intent: b.intent} : null;
     }
     // below them, the segment under the click: the file line's ‹ › and path, a link or a path in the text
@@ -293,6 +310,8 @@ export interface PopupBox {
   readonly choiceLine: number;
   readonly choices: readonly Button[];
   readonly choiceRows: readonly (readonly PlacedButton[])[];
+  /** The answer popup: its text, right above the buttons. */
+  readonly draft: EditorView | null;
 }
 
 /** Rows a LinesView takes for `total` lines in `rows` rows (model/scroll.ts): the shown lines, and the indicator. */
@@ -318,6 +337,18 @@ export function popupChoiceRows(popup: Popup, lanes: ReadonlyMap<string, Lane> |
   return placeButtons(popupChoices(popup, lanes, real), popupTextWidth(columns));
 }
 
+/** The rows of the answer popup inside its border: for the question, and the most for the text typed (it grows, the question gives). */
+export function answerRows(p: {readonly draft: string; readonly cursor?: number}, inner: number, choiceRows: number, textWidth: number): {readonly question: number; readonly draftMax: number} {
+  const free = Math.max(1, inner - POPUP_FIXED_ROWS.answer - choiceRows);
+  const draftMax = Math.min(EDITOR_MAX_ROWS, free);
+  return {question: free - (draftView(p, draftMax, textWidth).rows.length - 1), draftMax};
+}
+
+/** The text of an answer popup as its rows on screen. */
+export function draftView(p: {readonly draft: string; readonly cursor?: number}, max: number, textWidth: number): EditorView {
+  return editorRows({text: p.draft, cursor: p.cursor ?? p.draft.length}, editorWidth(textWidth), max);
+}
+
 /** The popup's box: 2 lines down, 2 columns in (ui/Popup.tsx draws it there), a border, one column of padding. */
 export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly popup: LinesExtent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number): PopupBox | null {
   const p = state.popup;
@@ -327,18 +358,20 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   const tw = popupTextWidth(columns);
   const choices = popupChoices(p, ctx.lanes, ctx.real);
   const choiceRows = placeButtons(choices, tw);
+  const draft = p.kind === 'answer' ? draftView(p, ctx.popup.draftMax ?? EDITOR_MAX_ROWS, tw) : null;
+  const draftRows = draft?.rows.length ?? 1;
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': case 'note': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
-    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 3 + choiceRows.length; break;
+    case 'answer': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
     case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
   }
   const buttonLine = top + content;
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
-    choiceLine: choiceRows.length ? buttonLine - 1 - choiceRows.length : -1, choices, choiceRows};
+    choiceLine: choiceRows.length ? buttonLine - draftRows - choiceRows.length : -1, choices, choiceRows, draft};
 }
 
 /** The files popup's first line on screen: the window that keeps the cursor's line in view. */
@@ -404,6 +437,8 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   }
   const link = popupLinkAt(state, ctx, columns, line, col);
   if (link) return {type: 'open', url: link};
+  // a click in the text: the cursor goes there (after the › mark and its space)
+  if (box.draft && line < box.buttonLine && line >= box.buttonLine - box.draft.rows.length) return {type: 'caret', at: caretAtCell(box.draft, line - box.buttonLine + box.draft.rows.length, col - box.textLeft - 2)};
   if (line !== box.buttonLine) return null;
   let x = box.textLeft;
   for (const b of box.buttons) {
@@ -421,6 +456,8 @@ export interface StatusPart {
   readonly tone: 'red' | 'amber' | 'grey' | 'dim' | 'chip';
   readonly bold?: boolean;
   readonly intent?: Intent;
+  /** The chip does nothing now: it is grey. */
+  readonly off?: boolean;
 }
 
 /** What the status line shows besides its chips. */
@@ -431,15 +468,18 @@ export interface StatusFacts {
   readonly filterEditing: boolean;
   readonly writtenAt: string;
   readonly facts: string;
+  /** The chips that do nothing now (state/context.ts chipsOff): words of their ids. */
+  readonly off?: string;
 }
 
-const CHIPS: readonly {readonly text: string; readonly intent: Intent}[] = [
+/** The chips of the status line; id: how state/context.ts chipsOff names it. */
+const CHIPS: readonly {readonly text: string; readonly intent: Intent; readonly id?: 'filter' | 'needs' | 'blocked' | 'failed' | 'done'}[] = [
   {text: '[? keys]', intent: {type: 'help'}},
-  {text: '[/ filter]', intent: {type: 'filterStart'}},
-  {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}},
-  {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}},
-  {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}},
-  {text: '[d]', intent: {type: 'nextKind', kind: 'done', delta: 1}},
+  {text: '[/ filter]', intent: {type: 'filterStart'}, id: 'filter'},
+  {text: '[n next]', intent: {type: 'nextKind', kind: 'needs', delta: 1}, id: 'needs'},
+  {text: '[b]', intent: {type: 'nextKind', kind: 'blocked', delta: 1}, id: 'blocked'},
+  {text: '[e]', intent: {type: 'nextKind', kind: 'failed', delta: 1}, id: 'failed'},
+  {text: '[d]', intent: {type: 'nextKind', kind: 'done', delta: 1}, id: 'done'},
 ];
 
 /** The status line, left to right: needs, alerts, filter, the view stamp (local time, as every time the panel draws: clockText) and facts age, then the chips. */
@@ -449,7 +489,8 @@ export function statusParts(f: StatusFacts): StatusPart[] {
   if (f.alertsOrMore) parts.push({text: '! all  ', tone: 'red', bold: true});
   if (f.filter && !f.filterEditing) parts.push({text: `filter: ${f.filter}  `, tone: 'amber'});
   parts.push({text: `view ${clockText(f.writtenAt, false, true)}`, tone: 'grey'}, {text: ` · ${f.facts}`, tone: 'grey'}, {text: '  ', tone: 'dim'});
-  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent}));
+  const off = new Set((f.off ?? '').split(' '));
+  CHIPS.forEach((c, i) => parts.push({text: i ? ` ${c.text}` : c.text, tone: 'chip', intent: c.intent, ...(c.id && off.has(c.id) ? {off: true} : {})}));
   return parts;
 }
 

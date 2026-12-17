@@ -1,5 +1,5 @@
 // PR 1 targets: numbered tabs (graph · report · act · info) drawn and hit-tested from one
-// model, keys 1-6, badges, the narrow form with arrows, the report tab's file list, and the
+// model, keys 1-7, badges, the narrow form with arrows, the report tab's file list, and the
 // click origin taken from the layout.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
@@ -120,9 +120,10 @@ test('report tab: a click on the file line opens that file', () => {
   assert.deepEqual(effect, {type: 'openUrl', url: '/abs/tests.md'});
 });
 
-test('graph tab: the goal line is at the top; the goals tab is gone', () => {
-  const first = lineText(detailLines(lane('rate-limit'), 'graph', FIXTURE.now, 80)[0] ?? []);
-  assert.match(first, /◎ tests: The gate passes with the new limiter on/);
+test('graph tab: the goal line is at the top, under the pull requests; the goals tab is gone', () => {
+  const lines = detailLines(lane('rate-limit'), 'graph', FIXTURE.now, 80).map(lineText);
+  assert.equal(lines[0], 'PULL REQUESTS');
+  assert.match(lines[lines.indexOf('') + 1] ?? '', /◎ tests: The gate passes with the new limiter on/);
 });
 
 test('mounted: the tab bar shows the numbered tabs; key 2 shows the report tab', async () => {

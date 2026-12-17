@@ -29,8 +29,9 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
  ○ shop · orchestrator
  ● pay-button · impl
  ● banner-models-3d · impl
- ● cart-total · review
  ○ search-index-impl · impl
+ ● cart-total · review
+ ○ shop · browser-trial
 ```
 
 | Sign | Meaning |
@@ -44,14 +45,15 @@ You need the Herdr plugin ([The Herdr panel](panel.md)) and Herdr 0.9.5 or later
 
 - The epics are in your order (`epic E first`). Parked epics come after the open ones. "No epic" is last.
 - The order of the tasks in an epic is the order of the spaces. You can drag them.
-- Each row of the agents list is the space and the step of the agent, for example `impl`. The row of an orchestrator says `orchestrator`. An agent that is neither shows only its space.
+- Each row of the agents list is the space and the step of the agent, for example `impl`. The row of an orchestrator says `orchestrator`. An agent that is neither, for example one that you opened by hand, shows the label of its tab. A tab with no label of its own (only a number), or with the same label as the space, adds nothing: the row shows only the space.
 - The agents list shows every agent, also a quiet one and one that you closed and resumed. A pane with no agent is not in it. The order:
   1. The orchestrator, whatever it does. Several orchestrators are in the order of their session names.
   2. The agents that need you: those of a task with `!` in the spaces list (only when you use that list too), then those that wait for an answer.
-  3. The agents that are done and that you did not look at yet.
+  3. The agents of open tasks that stopped, also when you did not look at them yet.
   4. The agents that work.
-  5. The quiet agents, then those whose status Herdr does not know.
-- Agents with the same status are in the order of their spaces, so a new event does not move them.
+  5. The quiet agents of no open task, also when you did not look at them yet. Then those whose status Herdr does not know.
+- In one group the agents are in the order of their spaces.
+- A look at an agent (a click, a key, the focus) never moves its row. Herdr's sign and colour still show which one is new. A row moves only when the agent starts, stops or asks, or when its task or its tab ends.
 - A repository with no epics shows its tasks without headings. A space that is not a task shows its own name.
 
 ## Turn it on
@@ -68,7 +70,7 @@ Remove the text, or put your own rows back. Then run `herdr server reload-config
 
 ## When the lists change
 
-The plugin writes them when Herdr starts, after a new, renamed or closed space, after each change of an agent, after a pass of the engine that changed a lane, and after a change of the epics. It writes only the texts that changed, and sets the order of the agents list each time.
+The plugin writes them when Herdr starts, after a new, renamed or closed space, after a renamed tab, after a pane moved to another tab, after each change of an agent, after a pass of the engine that changed a lane, and after a change of the epics. It writes only the texts that changed, and sets the order of the agents list each time.
 
 - An agent's question shows at once. A need that only the engine finds, for example a failed check, shows after the next pass of the engine.
 - Herdr sends no event when you drag the edge of the sidebar. The names get the new width at the next change.

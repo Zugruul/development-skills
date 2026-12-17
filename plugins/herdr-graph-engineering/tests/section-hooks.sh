@@ -150,7 +150,7 @@ check "a Stop hook arms the waiter" 'await.sh\" --hook' "$w"
 check "waking the chat" '"asyncRewake":true' "$w"
 check "with a long enough timeout" '"timeout":86400' "$w"
 # the events Herdr 0.9.5 was seen to run plugin hooks for
-H_VERIFIED=" pane.agent_status_changed pane.closed pane.exited tab.closed workspace.closed workspace.created workspace.renamed worktree.removed "
+H_VERIFIED=" pane.agent_status_changed pane.closed pane.exited pane.moved tab.closed tab.renamed workspace.closed workspace.created workspace.renamed worktree.removed "
 bad=""
 while IFS= read -r ev; do
     case "$H_VERIFIED" in *" $ev "*) ;; *) bad="$bad $ev" ;; esac

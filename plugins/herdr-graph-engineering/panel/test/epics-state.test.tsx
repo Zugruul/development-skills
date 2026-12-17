@@ -11,7 +11,7 @@ import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
 import {mockEffects} from '../src/source/effects.js';
 import {contextFor, type FullContext} from '../src/state/context.js';
-import {INITIAL, interactiveAt, selectedLane, settle, update, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL, interactiveAt, settle, update, type Effect, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
 import {App} from '../src/ui/App.js';
 import {closedRefs, epic, GARDEN, initiative, lane, LANES, lanesOf, question, read, ref, ROOT, SHED, SNAP, snapOf} from './epics-fixture.js';
@@ -96,12 +96,12 @@ test('Enter: an epic, No epic and Done fold or open, and the fold is saved', () 
   }
 });
 
-test('Enter on a task opens it on control, graph tab, with no filter and NEEDS YOU open', () => {
+test('Enter on a task opens its details on this screen, graph tab; the filter, the list and control stay', () => {
   const [next, effect] = act({...on(task('paint-fence')), filter: 'fence'}, {type: 'activate'});
-  assert.deepEqual(effect, {type: 'saveScreen', screen: 'control'});
-  assert.deepEqual([next.screen, next.mode, next.tab, next.cursorId, next.filter, next.needsOpen], ['control', 'detail', 'graph', `L${ROOT}#paint-fence`, '', true]);
-  const ctx = ctxOf(next);
-  assert.ok(ctx.rows.some((r) => r.id === next.cursorId), 'the task is in the list');
+  assert.equal(effect, null);
+  assert.deepEqual([next.screen, next.mode, next.tab, next.cursorId, next.filter, next.needsOpen], ['epics', 'list', 'graph', null, 'fence', false]);
+  assert.equal(ctxOf(next).detailLane?.lane, 'paint-fence');
+  assert.equal(at(next), task('paint-fence'));
   const [gone, none] = act(on(task('sweep-yard')), {type: 'activate'}, {...SNAP, lanes: LANES.filter((l) => l.lane !== 'sweep-yard')});
   assert.equal(none, null);
   assert.equal(gone.screen, 'epics');
@@ -433,7 +433,7 @@ test('a click selects a row; a second click acts as Enter; a click on ▾ folds 
   assert.deepEqual([at(folded), [...folded.epicsFolds]], [FENCE, ['-e:fence']]);
   const [onTask] = click(ON, 'sweep-yard');
   assert.equal(at(onTask), task('sweep-yard'));
-  assert.equal(click(onTask, 'sweep-yard')[0].screen, 'control');
+  assert.deepEqual([click(onTask, 'sweep-yard')[0].screen, click(onTask, 'sweep-yard')[0].inPlace?.key], ['epics', `${ROOT}#sweep-yard`]);
   assert.equal(at(click(ON, 'answer paint-fence')[0]), FENCE, 'each part of the row');
   for (const text of ['A GREEN GARDEN', 'EPIC  ']) assert.deepEqual(click(ON, text), [ON, null]);
 });
@@ -451,7 +451,7 @@ test('the pointer is a hand only where a click acts; no row of control takes a h
   }
 });
 
-test('each button of the card acts on its item and the screen stays; [show] opens control on that task', () => {
+test('each button of the card acts on its item and the screen stays; [show] opens the details of that task on this screen', () => {
   const [answer] = clickCard(ON, '[a answer]', RICH);
   assert.deepEqual([answer.popup?.kind, answer.screen], ['answer', 'epics']);
   assert.equal(clickCard(ON, '[s start]', RICH)[1]?.type, 'startItem');
@@ -465,9 +465,8 @@ test('each button of the card acts on its item and the screen stays; [show] open
   assert.deepEqual(clickCard(ON, '#7', ready)[1], {type: 'openUrl', url: PR.url});
   const stuck = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'needs')])]}, [lane('pick', 'needs', {attention: ['blocked'], question: 'Look at it', manual: true})]);
   const [shown, effect] = clickCard({...ON, filter: 'pick'}, '[show]', stuck);
-  assert.deepEqual(effect, {type: 'saveScreen', screen: 'control'});
-  assert.deepEqual([shown.screen, shown.mode, shown.tab, shown.needsOpen, shown.filter, shown.cursorId], ['control', 'detail', 'graph', true, '', `L${ROOT}#pick`]);
-  assert.ok(ctxOf(shown, stuck).rows.some((r) => r.id === shown.cursorId));
+  assert.equal(effect, null);
+  assert.deepEqual([shown.screen, shown.mode, shown.tab, shown.filter, shown.inPlace?.key, at(shown, stuck)], ['epics', 'list', 'graph', 'pick', `${ROOT}#pick`, task('pick')]);
 });
 
 test('the card follows a selected task that has an item; on another row it keeps its own item', () => {
@@ -584,8 +583,8 @@ test('Enter on a task and [show] open the open task, not the closed one with its
   for (const lanes of [[open, TWIN_CLOSED], [TWIN_CLOSED, open]]) {
     const snap = snapOf({epics: [epic('a', 'Apples', [ref('pick', 'needs')])]}, lanes);
     for (const [next] of [act(on(task('pick'), ON, snap), {type: 'activate'}, snap), clickCard(ON, '[show]', snap)]) {
-      assert.equal(next.screen, 'control');
-      assert.equal(selectedLane(next, ctxOf(next, snap))?.section, 'needs');
+      assert.equal(next.screen, 'epics');
+      assert.equal(ctxOf(next, snap).detailLane?.section, 'needs');
     }
   }
 });
@@ -616,7 +615,8 @@ test('the App: Enter on a task shows the detail of the open one, in both orders,
       await tick();
       const frame = plain(app.lastFrame());
       app.unmount();
-      assert.match(frame, /▌control/);
+      assert.match(frame, /▌epics/);
+      assert.match(frame, /\(Esc: back\)/);
       assert.match(frame, /open-node/);
       assert.doesNotMatch(frame, /old-node/);
     }

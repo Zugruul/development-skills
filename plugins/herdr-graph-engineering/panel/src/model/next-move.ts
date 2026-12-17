@@ -7,7 +7,8 @@ import {cardDismissed, cardId, failingPrs, laneAsks, laneFailed, laneNext, prFai
 import {approvalBanners, approvalOf, optionButtons} from './approval.js';
 import {openRequests, refKey, requestLine, type OpenRequest, type RequestRef} from './requests.js';
 import {defaultFolded, isFoldedNeeds, laneMatches, rowLaneKey, titleRowId, WAITING_MARK, type Dismiss, type Row} from './row-model.js';
-import {handTarget, markedLabel, needsTarget, sendTarget, startTarget, type Button} from './targets.js';
+import {handTarget, markedLabel, needsTarget, sendTarget, startTarget, waits, type Button} from './targets.js';
+import {buttonOff} from './button-state.js';
 import {fileButtonList} from './file-refs.js';
 import {waitingText} from './flow.js';
 import {closableMonitor} from './monitor.js';
@@ -19,9 +20,9 @@ import type {Lane, OrchestratorNeed, ViewSnapshot} from './types.js';
 /** The kinds of the next-by-kind keys: n waiting, b blocked, e failed, d done. */
 export type NextKind = 'needs' | 'blocked' | 'failed' | 'done';
 
-/** A lane that waits on the user (NEEDS YOU). */
+/** A lane that waits on the user: in NEEDS YOU, or an agent of it asks something while it stands in another section (paused, landable; not CLOSED). */
 export function isWaiting(l: Lane): boolean {
-  return l.section === 'needs';
+  return l.section === 'needs' || (l.section !== 'closed' && openRequests(l).length > 0);
 }
 
 /** A paused lane, or a lane outside NEEDS YOU (and not CLOSED) with a node of status blocked. */
@@ -168,7 +169,7 @@ let memo: {snap: ViewSnapshot; filter: string; out: readonly Move[]} | null = nu
 
 /**
  * Every move, in card order: tier 1 the orchestrator needs (only without a filter, as the list) then each
- * open request of each NEEDS YOU lane (byEpic: in list order while there are no epics), then the panel alerts; tier 2 failed lanes; tier 3 landable; tier 4
+ * open request of each waiting lane, NEEDS YOU first (byEpic: in list order while there are no epics), then the panel alerts; tier 2 failed lanes; tier 3 landable; tier 4
  * merged and done, but those the engine finishes by itself (view.json finish). Only what the user can act on: a lane
  * where the engine, CI, an agent or the orchestrator acts next stays in the list only, until a problem stays unhandled
  * for longer than the stuck limit (model/lane-next.ts laneAsks, unhandled). A lane card the user dismissed is left out
@@ -187,6 +188,8 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
     if (reqs.length) for (const r of reqs) out.push(requestMove(l, r));
     else if (needsUser(l) || unhandled(l, snap.now)) card(l, 'needs-lane', 1);
   }
+  // an agent that asks always has its [answer], also while its lane stands in another section (paused, landable)
+  for (const l of byEpic(lanes.filter((x) => x.section !== 'needs' && isWaiting(x)), ranks)) for (const r of openRequests(l)) out.push(requestMove(l, r));
   // a panel alert is information: after everything that waits for an answer
   if (!filter) for (const n of snap.needs) if (n.alert) out.push(needMove(n));
   for (const l of lanes) if (isFailed(l) && laneAsks(l, snap.now)) card(l, 'failed', 2);
@@ -374,6 +377,8 @@ export interface CardButton {
   /** An option button (plan approval): never shortened, never dropped. */
   readonly option?: string;
   readonly bold: boolean;
+  /** Why it does nothing now (cardOff): it is grey, and a press says this. */
+  readonly off?: string;
   /** A PR button: the PR it opens, and its "#943" drawn in the colour of the PR's state. */
   readonly pr?: {readonly url: string; readonly num: string; readonly tone: PrTone};
   /** [+N more]: the N PRs without a button of their own; it opens the lane view (act show). */
@@ -389,7 +394,7 @@ export function moreButton(n: number): CardButton {
 }
 
 type Marks = ReadonlyMap<string, unknown>;
-type Outcomes = ReadonlyMap<string, {readonly ok: boolean}>;
+type Outcomes = ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>;
 export interface ButtonInputs {
   readonly row: Row | undefined;
   /** The epics screen: whether a key there does the act of the card's button; missing: keyActsOnMove with the row. */
@@ -411,8 +416,32 @@ export function moveFiles(m: Move): Button[] {
   return m.need ? fileButtonList(m.need.files, undefined) : fileButtonList(m.request?.files, m.request?.options);
 }
 
-/** The card's buttons of a move, first (bold) first, in the order of the plan's table 1.3. */
+/** Why a button of the card does nothing now, or '' (model/button-state.ts): the card draws it grey, and a press says this (state/update.ts cardAct). handed: its hand-over is open. */
+export function cardOff(m: Move, act: CardAct, handed = false): string {
+  const lane = m.lane;
+  switch (act) {
+    case 'answer': case 'choose': return buttonOff({act: 'answer', lane, ...(m.ref.kind === 'request' ? {ref: m.ref.ref} : {})});
+    case 'focus': return buttonOff({act: 'focus', lane});
+    case 'start': return m.kind === 'ui' ? '' : buttonOff({act: 'start', lane, handed});
+    case 'fix': case 'approve': return buttonOff({act: 'start', lane, handed});
+    case 'toDone': return buttonOff({act: 'toDone', lane});
+    case 'toClosed': return buttonOff({act: 'close', lane});
+    default: return '';
+  }
+}
+
+/** The card's buttons of a move, each with why it does nothing now, when it does nothing. */
 export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
+  const key = handKey(m);
+  const handed = key !== null && inp.handed?.has(key) === true;
+  return labelledButtons(m, inp).map((b) => {
+    const off = cardOff(m, b.act, handed);
+    return off ? {...b, off} : b;
+  });
+}
+
+/** The card's buttons of a move, first (bold) first, in the order of the plan's table 1.3. */
+function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
   const lk = moveLaneKey(m);
   const title = moveTitleRow(m);
   const hides = title?.dismiss ?? cardDismiss(m);
@@ -461,10 +490,15 @@ export function moveButtons(m: Move, inp: ButtonInputs): CardButton[] {
       return [...options, ...html, ...files, answer(), start(), dismiss()];
     }
     case 'question': return [answer(true), ...files, start(), focus(), dismiss()];
-    case 'live': return [focus(true), ...files, answer(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
+    case 'live': return [answer(true), ...files, focus(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
     // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [dismiss], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
-    case 'need-prompt': return [keyed('s', 'send', 'start', title ? [sendTarget(title) ?? ''] : [], true), ...files, dismiss()];
+    case 'need-prompt': {
+      // a queued prompt reads [waiting], as in the list: a press cancels it
+      const send = title ? sendTarget(title) ?? '' : '';
+      const queued = !inp.pending.has(send) && waits(inp.outcomes.get(send));
+      return [queued ? {text: WAITING_MARK, act: 'start', bold: true} : keyed('s', 'send', 'start', [send], true), ...files, dismiss()];
+    }
     case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), ...files, dismiss()];
     // a panel alert is information: only [dismiss]
     case 'alert': return [dismiss()];

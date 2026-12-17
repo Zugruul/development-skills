@@ -407,7 +407,7 @@ echo "== reviewposts: a review lane keeps its approve and poster =="
 rp lane new --repo "$RP_REPO" --lane rv --pattern review --idea x --input pr="$RP_PR" >/dev/null
 rpn --lane rv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
 out="$(rpready rv)"
-check "the approve node comes first" "READY approve human" "$out"
+check "the approve node comes first, its question asked" "open question: Post the review of" "$out"
 check_absent "its poster is no post step" "READY post " "$out"
 
 echo "== reviewposts: AFK and auto-merge keep their rules =="
@@ -457,7 +457,10 @@ rp session automerge off >/dev/null
 out="$(rpready ap)"
 check "AFK alone: posting waits for the user" "AFK review-post: posting waits for the user (tier 3)" "$out"
 check "the tick asks, and does not start it" "DO ap ask review-post" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
+check "and the question to post is in the lane (NEEDS YOU)" "human afk-waits blocked Post the round of review to $RP_PR?" "$(rpl ap '([.questions[] | select(.node == "review-post" and .answer == null)][0] | .kind + " " + .source) + " " + .nodes["review-post"].status + " " + ([.questions[] | select(.node == "review-post" and .answer == null)][0].text)')"
 rp session afk off >/dev/null
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
 
 
 echo "== reviewposts: the threads of a pull request are read once, for every reviewer (F5b) =="

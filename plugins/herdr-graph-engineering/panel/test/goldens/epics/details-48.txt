@@ -1,0 +1,42 @@
+ control│▌epics│standup  ` switches
+ ●1 ●1 ●2 ●1 ●1 · ask 1h 00m
+ ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [a answer] [s start] [f focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ A GREEN GARDEN
+  ▾ Raised beds                         working
+    ██████░░ 4/5  fill-beds runs
+     ● fill-beds  review-code  reviewing 1h 30m
+
+  ▾ New fence !1 ↔2                   needs you
+    ████░░░░ 2/4  answer paint-fence
+ › ▾ ! paint-fence  pick       needs you 1h 30m
+       ● #712 · draft · checks pending
+  ↓ lines 1–9 of 30 · ↑↓ PgUp PgDn
+ ──────────────────────────────────────────────
+ paint-fence  needs · pair  (Esc: back)
+ ‹ gra●  rep  act  4 info  obs  sta ›
+
+ state   needs for 1h 30m
+ pattern pair
+ branch  feat/paint-fence
+ repo    garden
+ owner   head
+ PR      #712 · draft · checks pending
+         https://github.com/acme/garden/pull/71
+         2
+ PR      #715 · merged
+         https://github.com/acme/garden/pull/71
+         5
+
+ idea
+   Mock idea for rate-limit.
+
+
+
+
+
+ [a answer] [f focus] [o open PR #712] [z zoom]
+ ──────────────────────────────────────────────
+

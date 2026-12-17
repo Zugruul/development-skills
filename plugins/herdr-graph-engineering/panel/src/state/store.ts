@@ -6,11 +6,12 @@
 import {reconcile} from '../model/addressed.js';
 import {reconcileStandupShared} from '../model/standup.js';
 import {cleanText} from '../model/clean.js';
-import {laneSignature} from '../model/derive.js';
+import {laneKey, laneSignature} from '../model/derive.js';
 import type {ViewSnapshot} from '../model/types.js';
 import type {Effects} from '../source/effects.js';
+import {closeInPlace} from './in-place.js';
 import type {Intent} from './intent.js';
-import {ARM_MS, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {ARM_MS, editDraft, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
 import {closedAvailable} from '../model/row-model.js';
 import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
@@ -104,6 +105,9 @@ export function createStore(
       return () => listeners.delete(listener);
     },
     dispatch(intent) {
+      // a key in the answer box changes only its text: the rows behind it are not built for it
+      const edited = editDraft(state, intent);
+      if (edited) { set(edited); return; }
       const ctx = contextOf(state);
       const [next, effect] = (options.update ?? update)(state, intent, ctx);
       // a key press or a click is a look: what is on screen now is seen (built once per lanes map)
@@ -123,6 +127,9 @@ export function createStore(
       // the panel's own standup marker, until the view agrees
       const shared = reconcileStandupShared(state.standupShared, snap);
       if (shared !== state.standupShared) set({...state, standupShared: shared});
+      // the details open on the epics or the standup screen: their lane is gone, so they close and say why
+      const key = state.inPlace?.key;
+      if (key !== undefined && !snap.lanes.some((l) => laneKey(l) === key)) set({...closeInPlace(state), message: `${key.slice(key.lastIndexOf('#') + 1)} was cleared: its details closed`});
       // a refresh keeps an armed CLOSED button while it still acts (whatever the lane count), else disarms it
       if (state.armed && !closedAvailable(snap.lanes, state.armed.button, snap.repos)) set({...state, armed: null});
     },
