@@ -228,9 +228,10 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     const text = `queued: ${l.start.text}` + (l.start.error ? `; its start failed: ${l.start.error}` : '');
     wrap(text, w - 2).forEach((piece, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}start${i ? `:${i}` : ''}`, key, text: piece, first: i === 0}));
   }
-  // an ingest lane in its group (model/ingest.ts): its scope, folded or not, and its error in red
+  // an ingest lane in its group (model/ingest.ts): unfolded, its scope (the row view draws the bar before
+  // it); its error in red, folded or not; then its mode, buffer and fetch. Its board is in the detail only
   if (l.section === 'ingestion' && l.ingest) {
-    rows.push({kind: 'last', id: `L${key}${ID_SEP}scope`, key, text: fit(`│ ${scopeText(l)}`, w), first: true});
+    if (!folded) rows.push({kind: 'last', id: `L${key}${ID_SEP}scope`, key, text: fit(scopeText(l), w - 2), first: true});
     const err = errorText(l);
     if (err) wrap(err, w - 2).forEach((p, i) => rows.push({kind: 'attention', id: `L${key}${ID_SEP}err${i ? `:${i}` : ''}`, key, text: p, first: i === 0}));
     if (folded) return rows;

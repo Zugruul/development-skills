@@ -12,6 +12,7 @@ import {standupShareable} from '../model/standup-summary.js';
 import {windowFor} from '../model/scroll.js';
 import {ingestLine} from '../model/ingest-cells.js';
 import {graphHead, mapHeight} from '../model/detail-lines.js';
+import {NO_BOARD_UI} from '../model/ingest-board.js';
 import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
@@ -54,8 +55,9 @@ export interface Context extends DataContext {
 /** The graph tab's map as the Ink panel draws it (model/flow-cells.ts): the lines above it, then its rows. */
 export const INK_MAP: MapDrawing = {
   wide: wideFits,
-  stationLine: (lane, now, width, rows, station, layout) => {
-    const head = graphHead(lane, width, now).length;
+  // the board's lines above the map depend on its folds and choices only, never on the other lanes or the epics
+  stationLine: (lane, now, width, rows, station, layout, board = NO_BOARD_UI) => {
+    const head = graphHead(lane, width, now, {ui: board, lanes: []}).length;
     return head + stationLine(lane, now, width, mapHeight(head, rows), station, layout);
   },
 };

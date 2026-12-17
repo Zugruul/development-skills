@@ -242,7 +242,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     } else {
       // counted when something reads it: a click on the list never pays for the details it leaves
       detail = lazyTotal(() => detailLines(lane, tab, inp.snap.now, d.width, 0, {graphView: state.graphView, mapLayout: state.mapLayout, peers: inp.snap.lanes,
-        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane),
+        real, pending: state.pending, outcomes: state.outcomes, height: detailBodyRows(d.height), station: state.station, graphNode: chosenNode(state, lane), board: state.board,
         obsTab: state.obsTab, auditFilter: state.auditFilter, events: inp.events ?? null, files: nodeFiles, streams: inp.streams, dataWindowMs: state.dataWindowMs}).length, detailBodyRows(d.height));
     }
   }

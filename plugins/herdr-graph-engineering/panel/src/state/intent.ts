@@ -8,6 +8,7 @@ import type {AuditFilter, ObsTab} from '../model/observe.js';
 import type {ClosedButton} from '../model/row-model.js';
 import type {LookKind} from '../model/look.js';
 import type {CardAct, MoveRef, NextKind} from '../model/next-move.js';
+import type {BoardAct} from '../model/ingest-board.js';
 
 export type DetailTab = 'graph' | 'report' | 'activity' | 'info' | 'observe' | 'standup' | 'data';
 /** The tabs of every lane. */
@@ -86,6 +87,10 @@ export type Intent =
   | {readonly type: 'timeView'}
   /** A click on the graph tab's map │ time switch. */
   | {readonly type: 'graphView'; readonly view: 'map' | 'time'}
+  /** A click on a lane of an ingest board: the cursor on that lane (by name, in the repository of the selected lane first). */
+  | {readonly type: 'laneTo'; readonly lane: string}
+  /** A click on an ingest board of the details: a fold, a task (its epic, initiative and lanes), an owner choice. */
+  | {readonly type: 'board'; readonly act: BoardAct}
   /** A click on the map layout control at the bottom of the graph tab's map (no key). */
   | {readonly type: 'mapLayout'; readonly layout: 'auto' | 'tall' | 'wide'}
   /** v: the report tab shows mermaid drawings or their source (elsewhere it does nothing). */
@@ -126,7 +131,7 @@ export type Intent =
   | {readonly type: 'epicsItem'; readonly index: number}
   /** A click on the marker ▾ ▸ of group `index` of the epics screen: it selects it and folds or opens it. */
   | {readonly type: 'epicsFold'; readonly index: number}
-  /** A click on the number of a pull request line of the epics screen: it opens in the browser. */
+  /** A click on the number of a pull request line of the epics screen, or on the board task id of a task (⇠ 86c5): it opens in the browser. */
   | {readonly type: 'epicsPr'; readonly index: number}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'; readonly all?: true}
