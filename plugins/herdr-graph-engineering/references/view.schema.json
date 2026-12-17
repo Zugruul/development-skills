@@ -939,6 +939,7 @@
       "properties": {
         "statuses": {"type": "array", "items": {"type": "string"}},
         "at": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "discovered": {"description": "Every status of the tracker list, from the adapter's workflow line (a name only when the placeholders leave it as it is): its group and its order in the tracker. Empty when the adapter prints none.", "type": "array", "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "group": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/ingestGroup"}]}, "order": {"anyOf": [{"type": "null"}, {"type": "number"}]}}}},
         "items": {"type": "array", "items": {"$ref": "#/$defs/ingestBoardTask"}},
         "me": {"description": "The handle of the user on the source: the owner filter's me. Optional; null or absent: the filter starts at everyone.", "anyOf": [{"type": "null"}, {"type": "string"}]},
         "done_days": {"description": "The finished tasks the fetch keeps: those of the last done_days days. Optional.", "anyOf": [{"type": "null"}, {"type": "integer", "minimum": 1}]},

@@ -237,10 +237,10 @@ def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0
 # source name; "*" for any other source. sources.<name>.keep in the rule file replaces them. Changed
 # only by a plugin PR.
 DR_KEEP_BUILTIN='{
-  "*":       ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent"],
-  "clickup": ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "custom_id", "list_id", "folder_id", "space_id"],
-  "jira":    ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "key", "issue_type", "project_key"],
-  "github":  ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "number", "repository"]
+  "*":       ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group"],
+  "clickup": ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "custom_id", "list_id", "folder_id", "space_id"],
+  "jira":    ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "key", "issue_type", "project_key"],
+  "github":  ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "number", "repository"]
 }'
 # The free-text fields: always kept, through the placeholders; never a keep field. children: the
 # items of an epic, each sanitized the same way.
@@ -1264,8 +1264,16 @@ cmd_sanitize() {
     # a dropped line is counted, never echoed: DROPPED on stderr (exit 0) when some lines are items,
     # NO ITEM LINE (exit 1) when none is, so a broken adapter fails the fetch instead of giving 0 items
     jq -nrR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"'
+        # the adapter'"'"'s workflow line (references/ingest.md, "The board"): the login'"'"'s handle only in a
+        # handle shape, and each status name only when the placeholders leave it as it is
+        def metasan: ._meta | objects
+          | {_meta: {me: (.me | if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") then . else null end),
+                     statuses: [(.statuses // [])[] | objects | select((.name | type) == "string" and (.name | scrub([])) == .name)
+                                | {name, group: (.group | if IN("not-started", "active", "done", "closed") then . else null end),
+                                   order: (.order | if type == "number" then . else null end)}]}};
         [inputs | select(test("\\S"))] as $l
-        | [$l[] | (fromjson? // null) | objects | (try (san($keep; $txt) | tojson) catch null) | select(. != null)] as $ok
+        | [$l[] | (fromjson? // null) | objects
+           | (if has("_meta") then (try (metasan | tojson) catch null) else (try (san($keep; $txt) | tojson) catch null) end) | select(. != null)] as $ok
         | ($l | length) as $n | ($n - ($ok | length)) as $bad
         | if $n > 0 and ($ok | length) == 0 then
             "NO ITEM LINE: \($n) line(s), none of them a JSON object the sanitizer could read (one item each line)\n" | halt_error(1)

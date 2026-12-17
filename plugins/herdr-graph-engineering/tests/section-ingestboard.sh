@@ -80,11 +80,11 @@ ibx ingest stop --repo "$IB_REPO" --lane ing-team >/dev/null 2>&1
 
 echo "-- status groups, owners, the workflow line of the adapter"
 # a generic tracker: the adapter prints its items with status_group and assignees, and one workflow
-# line to INGEST_META (every status of the list with its group and order, and the login's handle)
+# line on stdout, {"_meta": ...} (every status of the list with its group and order, and the login's handle)
 cat >"$IB_FIX/adapter2.sh" <<'EOF'
 #!/bin/sh
 d="$(dirname "$0")"
-[ -z "${INGEST_META-}" ] || cat "$d/meta.json" >"$INGEST_META"
+printf '{"_meta": %s}\n' "$(tr -d '\n' <"$d/meta.json")"
 echo "$INGEST_DONE_DAYS" >"$d/done-days"
 cat "$d/items2.jsonl"
 EOF
@@ -110,10 +110,10 @@ check "groups: an unknown group is refused" "BAD VALUE statuses=@started" "$out"
 check_rc "groups: an unknown group exits 2" 2 "$rc"
 ibx ingest fetch --repo "$IB_REPO" --lane ing-grp >/dev/null
 check_eq "done-days: the adapter gets it" "7" "$(cat "$IB_FIX/done-days" 2>/dev/null)"
-check_eq "groups: each item keeps its group" "not-started,active,active,done,closed," "$(jq -r '[.board.items[].group // ""] | join(",")' <<<"$(st2)")"
+check_eq "groups: each item keeps its group" "not-started,active,active,done,closed," "$(jq -r '[.board.items[] | .group // ""] | join(",")' <<<"$(st2)")"
 check_eq "owners: each item keeps its assignee handles" '["sam.lee"]' "$(jq -c '.board.items[0].assignees' <<<"$(st2)")"
 check_eq "workflow: the login's handle is me" "sam.lee" "$(jq -r '.board.me' <<<"$(st2)")"
-check_eq "workflow: every status of the list, in order" "Backlog,Ready,Doing,Blocked,In review,Shipped,Archived" "$(jq -r '[.board.workflow[].name] | join(",")' <<<"$(st2)")"
+check_eq "workflow: every status of the list, in order" "Backlog,Ready,Doing,Blocked,In review,Shipped,Archived" "$(jq -r '[.board.discovered[].name] | join(",")' <<<"$(st2)")"
 check_eq "sections: a name, then each group as its statuses in workflow order" '[{"label":"Ready","group":"not-started","statuses":["Ready"]},{"label":"@active","group":"active","statuses":["Doing","Blocked","In review"]},{"label":"@done","group":"done","statuses":["Shipped"]}]' "$(jq -c '.board.sections' <<<"$(st2)")"
 check_eq "done-days: on the board" "7" "$(jq -r '.board.done_days' <<<"$(st2)")"
 check_eq "owner: proposals are the login's own tasks by default" "tasks/grp:g1" "$(ibx ingest items --repo "$IB_REPO" --lane ing-grp | cut -f1 | head -1)"
@@ -128,7 +128,7 @@ echo "-- a workflow line that is no safe shape is left out"
 printf '%s' '{"me": "Jane Roewen <jane@example.org>", "statuses": [{"name": "Call jane@example.org", "group": "active", "order": 0}, {"name": "Doing", "group": "active", "order": 1}]}' >"$IB_FIX/meta.json"
 ibx ingest fetch --repo "$IB_REPO" --lane ing-grp >/dev/null
 check_eq "workflow: a me that is no handle is dropped" "null" "$(jq -r '.board.me' <<<"$(st2)")"
-check_eq "workflow: a status name with a PII shape is dropped" "Doing" "$(jq -r '[.board.workflow[].name] | join(",")' <<<"$(st2)")"
+check_eq "workflow: a status name with a PII shape is dropped" "Doing" "$(jq -r '[.board.discovered[].name] | join(",")' <<<"$(st2)")"
 check_absent "workflow: no file holds the email" "jane@example.org" "$(grep -rl 'jane@example.org' "$IB_ING" 2>/dev/null)"
 
 echo "-- the intake sanitizer keeps the group and the handles"
