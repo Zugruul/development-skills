@@ -65,8 +65,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-17
+### v0.138.0 — 2026-12-17
 
+- feat(herdr-graph-engineering): a lane can run a role on agy (Antigravity CLI) when the user names it (#987) (`81e72d1d`)
 - fix(herdr-graph-engineering): the epoch test knows trial.sh as an exception with its reason (#998) (`50ecfe67`)
 
 ### v0.137.0 — 2026-12-17
