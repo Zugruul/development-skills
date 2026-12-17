@@ -262,6 +262,17 @@ test('s twice confirms [approve merge] and [mark ready], on an epic and on the t
   }
 });
 
+test('s on an ingest task starts its next item, as on control: the card shows no s for its [fix] there', () => {
+  const ingest = {source: 'github', scope: 'r', query: '', buffer: {size: 1, next: {id: '#7', title: 'Feed item'}}, proposals: {open: 0}} as unknown as NonNullable<Lane['ingest']>;
+  const failed = {...(LANES[1]?.nodes[0] as Lane['nodes'][number]), status: 'failed', started_at: '2026-03-20T01:00:00Z', ended_at: '2026-03-20T02:00:00Z'} as Lane['nodes'][number];
+  const feed = (extra: Partial<Lane> = {}): ViewSnapshot => snapOf({epics: [epic('a', 'Apples', [ref('feed', 'ingestion')])]}, [lane('feed', 'ingestion', {ingest, state_since: '2026-03-20T00:00:00Z', ...extra})]);
+  const broken = feed({nodes: [failed]});
+  for (const snap of [feed(), broken]) assert.equal(act(on(task('feed'), ON, snap), {type: 'start'}, snap)[1]?.type, 'startIngest');
+  assert.match(cardText(on(task('feed'), ON, broken), broken), /\[fix\]/);
+  assert.match(cardText(on('e:a', ON, broken), broken), /\[s fix\]/);
+  assert.equal(act(on('e:a', ON, broken), {type: 'start'}, broken)[1]?.type, 'startItem');
+});
+
 test('s while [approve merge] is armed: on another task, or with the card hidden, it sends nothing', () => {
   const [armed] = act(on('e:a', ON, MERGE), {type: 'start'}, MERGE);
   for (const state of [on(task('wash'), armed, MERGE), {...armed, strip: false}]) {
