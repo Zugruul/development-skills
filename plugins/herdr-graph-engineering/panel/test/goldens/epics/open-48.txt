@@ -2,6 +2,7 @@ A GREEN GARDEN
  ▾ Raised beds                         working
    ██████░░ 4/5  fill-beds runs
     ● fill-beds  review-code  reviewing 1h 30m
+
 ›▾ New fence !1 ↔2                   needs you
    ████░░░░ 2/4  answer paint-fence
     ! paint-fence  pick       needs you 1h 30m
@@ -20,7 +21,7 @@ NO INITIATIVE
 PARKED
  ▾ Hedge maze                           parked
    ░░░░░░░░ 0/1
-    ○ draw-maze                  paused 1h 30m
+    ○ draw-maze  paused: reason… paused 1h 30m
 
  ▾ No epic  1 open
     ● sweep-yard  impl          working 1h 30m

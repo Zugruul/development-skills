@@ -2,12 +2,14 @@
 // more an epic is one line: its name with !n (tasks that need the user) and ↔n (repositories), its
 // state, the bar with closed/total, the next step. In a narrower pane it takes two lines. A name is
 // cut before its marks. Every piece of a row carries the index of its item (a click selects it), and
-// the marker ▾ ▸ the id of its group (a click folds it). Cell module (panel/module-kinds.txt).
+// the marker ▾ ▸ of a group or a task the id of its fold (a click folds it). The lines of a task's pull
+// requests have the pieces of ui/PrLink.tsx (Seg pr). Cell module (panel/module-kinds.txt).
 
-import {duration, fit, wrap} from './derive.js';
+import {duration, fit, prParts, wrap} from './derive.js';
 import {DONE_DAYS, nextStep, type EpicEntry, type EpicItem, type EpicsView} from './epics.js';
 import {selectedNode} from './flow.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {pauseLine} from './pause.js';
 import {openRequests} from './requests.js';
 import {SECTION_COLOR} from './tones.js';
 import type {Epic, EpicWork, Section} from './types.js';
@@ -57,7 +59,7 @@ function taskCells(i: Extract<EpicItem, {kind: 'task'}>, now: string): {mark: st
   const section = i.lane?.section ?? i.ref.section;
   const mark = section === 'needs' ? '!' : ['landable', 'merged', 'done', 'closed'].includes(section) ? '✓' : section === 'queued' || section === 'paused' ? '○' : '●';
   const runs = ['needs', 'planning', 'working', 'reviewing', 'monitoring'].includes(section);
-  const step = i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
+  const step = i.lane && section === 'paused' ? pauseLine(i.lane) : i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
   return {mark, state: section === 'needs' ? 'needs you' : section, color: sectionColor(section), age: duration(i.lane?.state_since, now), step};
 }
 
@@ -81,7 +83,8 @@ function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
     }
     case 'task': {
       const t = taskCells(i, now);
-      const mark = [seg('    '), seg(t.mark, t.color), seg(' ')];
+      // the marker stands in the indent: the name has the same column with and without it
+      const mark = [...(i.prs ? [seg('  '), ...caret(i.folded, i.fold, 'grey')] : [seg('    ')]), seg(t.mark, t.color), seg(' ')];
       if (wide) {
         const row = padTo([...padTo([...padTo([...mark, seg(fit(i.name, STATE_AT - 7))], STATE_AT), seg(t.state, t.color)], DONE_AT), seg(t.age, 'grey')], NEXT_AT);
         return [[...row, seg(fit(t.step, width - widthOf(row)), 'grey')]];
@@ -92,6 +95,11 @@ function itemLines(i: EpicItem, width: number, now: string): Seg[][] {
       const left = [...mark, seg(fit(i.name, Math.max(1, width - 7 - widthOf(right))))];
       const room = width - widthOf(left) - widthOf(right) - 3;
       return [ends(room >= 4 && t.step ? [...left, seg(`  ${fit(t.step, room)}`, 'grey')] : left, right, width)];
+    }
+    case 'pr': {
+      const {num, rest} = prParts(i.label);
+      const number = fit(num, Math.max(1, width - 8));
+      return [[seg('      '), {text: '● ', pr: i.tone}, {text: number, pr: i.tone, ...(i.url ? {open: i.url} : {})}, {text: fit(rest, width - 8 - number.length), pr: i.tone}]];
     }
     case 'none': return [[seg(' '), ...caret(i.folded, i.id, 'grey'), seg('No epic', 'fg', true), seg(`  ${i.open} open`, 'grey')]];
     case 'done': return [ends([seg(' '), ...caret(i.folded, i.id, 'grey'), seg('Done', 'grey', true)], [seg(fit(`${i.count} epic${i.count === 1 ? '' : 's'} · ${DONE_DAYS} days`, Math.max(0, width - 9)), 'grey')], width)];
@@ -133,7 +141,11 @@ export function epicsLines(view: EpicsView, width: number, cursor: number, now: 
   };
   view.groups.forEach((g, i) => {
     if (i) lines.push([]);
-    g.forEach(add);
+    g.forEach((e, n) => {
+      // an empty line between two epics; it has no item, so the cursor and a click pass it
+      if (e.kind === 'epic' && n && g[n - 1]?.kind !== 'head') lines.push([]);
+      add(e);
+    });
   });
   return {lines, itemLines: first, itemLast: last};
 }

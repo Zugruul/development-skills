@@ -10,13 +10,15 @@ interface Props {
   readonly width: number;
   readonly height: number;
   readonly scroll: number;
+  /** The URL of the pull request under the mouse pointer. */
+  readonly hoverOpen?: string | null;
 }
 
-/** Each initiative with its epics, their state, count, next step and open tasks; under them the parked epics, the tasks with no epic, and Done. */
-export const EpicsView = memo(function EpicsView({lines, width, height, scroll}: Props) {
+/** Each initiative with its epics, their state, count, next step and open tasks (an open one with its pull requests); under them the parked epics, the tasks with no epic, and Done. */
+export const EpicsView = memo(function EpicsView({lines, width, height, scroll, hoverOpen = null}: Props) {
   return (
     <Box flexDirection="column" height={height} width={width}>
-      <LinesView lines={lines} scroll={scroll} rows={height} keys="↑↓ PgUp PgDn" />
+      <LinesView lines={lines} scroll={scroll} rows={height} keys="↑↓ PgUp PgDn" hoverOpen={hoverOpen} />
     </Box>
   );
 });

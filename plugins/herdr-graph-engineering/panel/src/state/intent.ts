@@ -115,6 +115,8 @@ export type Intent =
   | {readonly type: 'epicsItem'; readonly index: number}
   /** A click on the marker ▾ ▸ of group `index` of the epics screen: it selects it and folds or opens it. */
   | {readonly type: 'epicsFold'; readonly index: number}
+  /** A click on the number of a pull request line of the epics screen: it opens in the browser. */
+  | {readonly type: 'epicsPr'; readonly index: number}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'; readonly all?: true}
   /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */

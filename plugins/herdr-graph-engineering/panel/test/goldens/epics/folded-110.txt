@@ -1,6 +1,7 @@
 EPIC                                STATE           DONE              NEXT STEP
 A GREEN GARDEN
 ›▸ Raised beds                      working         ████████░░ 4/5    fill-beds runs
+
  ▾ New fence !1 ↔2                  needs you       █████░░░░░ 2/4    answer paint-fence
     ! paint-fence                   needs you       1h 30m            pick
     ● post-holes                    working         1h 30m            dig
@@ -14,7 +15,7 @@ NO INITIATIVE
 
 PARKED
  ▾ Hedge maze                       parked          ░░░░░░░░░░ 0/1
-    ○ draw-maze                     paused          1h 30m
+    ○ draw-maze                     paused          1h 30m            paused: reason not given
 
  ▸ No epic  1 open
 

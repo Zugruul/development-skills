@@ -11,6 +11,7 @@
 import {duration, fit, seconds} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {checkTone, ciVerdict, loopNote, OLD_ENGINE, PHASES, waitingText, type FlowLoop, type FlowModel, type Phase, type Station} from './flow.js';
+import {isPaused} from './pause.js';
 import {viewSwitch, roundMark, STATUS_MARK} from './flow-cells.js';
 import {SECTION_COLOR} from './tones.js';
 import {spinnerCell} from './look-cells.js';
@@ -39,6 +40,16 @@ export function phaseTime(p: Phase, states: readonly StateSpan[], now: string): 
     if (Number.isFinite(d) && d > 0) ms += d;
   }
   return ms > 0 ? duration(new Date(0).toISOString(), new Date(ms).toISOString()) : '';
+}
+
+/** The section the maps mark as the current one: of a paused lane, the state it was paused in. */
+export function phaseSection(lane: Lane): Section {
+  return lane.section === 'paused' ? (lane.state ?? 'working') as Section : lane.section;
+}
+
+/** The heading of the phase a lane is in: "WORKING 2h 05m"; on a paused lane "PAUSED (was WORKING 2h 05m)". */
+export function currentTitle(lane: Lane, name: string): string {
+  return isPaused(lane) ? `PAUSED (was ${name})` : name;
 }
 
 /** The phase the lane is in now (the colour of its heading). */
@@ -147,20 +158,21 @@ function build(lane: Lane, f: FlowModel, now: string, width: number, cursor: num
   if (f.old) head.push(...fitSegs([seg(`${OLD_ENGINE} · no loop counts, no post-PR steps`, 'amber')], width));
 
   const rows: Row[] = [];
-  const cur = currentPhase(lane.section);
+  const cur = currentPhase(phaseSection(lane));
   for (const p of PHASES) {
     const idx = f.stations.map((s, i) => ({s, i})).filter((x) => x.s.phase === p);
     if (!idx.length) continue;
     if (o.fold.has(p)) { rows.push({segs: foldedPhase(p, idx.map((x) => x.s), f, now, width), station: -1}); continue; }
     const time = phaseTime(p, f.states, now);
     const asOf = p === 'LANDABLE' && f.asOf ? ` · ${f.asOf}` : '';
-    const title = `${' '.repeat(GUTTER)}${phaseName(p, f.states)}${time ? ` ${time}` : ''}${asOf} `;
+    const name = `${phaseName(p, f.states)}${time ? ` ${time}` : ''}`;
+    const title = `${' '.repeat(GUTTER)}${p === cur ? currentTitle(lane, name) : name}${asOf} `;
     rows.push({segs: [seg(fit(title, width), p === cur ? SECTION_COLOR[lane.section] : 'grey', p === cur), seg('─'.repeat(Math.max(0, width - title.length)), 'dim')], station: -1});
     for (const {s, i} of idx) {
       rows.push({segs: stationRow(s, i, width, cursor), station: i});
       const sub = ' '.repeat(GUTTER + 2);
       const n = s.node;
-      if (n?.gate && s.status === 'now') {
+      if (n?.gate && (s.status === 'now' || s.status === 'paused')) {
         const g = n.gate;
         rows.push(...fitSegs([seg(`${sub}gate ${g.ok} ok · ${g.fail} fail${g.elapsedS !== null ? ` · ${seconds(g.elapsedS)}` : ''}${g.busy ? ' · quiet, using the CPU' : ''}${g.last ? ` · last: ${g.last}` : ''}`, g.fail > 0 ? 'amber' : 'grey')], width, sub.length).map((l) => ({segs: [...l], station: -1})));
         for (const name of g.failedNames.slice(0, GATE_NAMES)) rows.push({segs: [seg(fit(`${sub}✗ ${name}`, width), 'red')], station: -1});

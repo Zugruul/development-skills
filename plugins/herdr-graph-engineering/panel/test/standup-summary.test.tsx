@@ -180,17 +180,25 @@ test('the missing file: the screen says the summary needs a newer engine; the ta
   assert.equal(update(ON, {type: 'back'}, s)[0].screen, 'control');
 });
 
-test('Enter opens the first listed lane on the control screen at its standup tab; a cleared one says so', () => {
+test('Enter opens the first listed lane on this screen at its standup tab; Esc closes it; a cleared one says so', () => {
   const ctx = ctxOf(ON);
   assert.deepEqual(standupItems(SUMMARY).map((i) => i.kind), ['block', 'group', 'going', 'going', 'going', 'block', 'group', 'done', 'block', 'group', 'done'],
     'the stops: each heading, then its changes');
   const first = {...ON, standupCursor: 2};
   const [opened, e] = update(first, {type: 'activate'}, ctx);
-  assert.equal(opened.screen, 'control');
-  assert.equal(opened.mode, 'detail');
-  assert.equal(opened.tab, 'standup');
-  assert.equal(opened.cursorId, `L${laneKey(open)}`);
-  assert.deepEqual(e, {type: 'saveScreen', screen: 'control'});
+  assert.deepEqual([opened.screen, opened.mode, opened.tab, opened.cursorId, e], ['standup', 'list', 'standup', null, null]);
+  assert.equal(ctxOf(opened).detailLane?.lane, open.lane);
+  const [shut, e1] = update(opened, {type: 'back'}, ctxOf(opened));
+  assert.deepEqual([shut, e1], [first, null], 'Esc: the same screen, the same item, the tab of control as before');
+  for (const columns of [60, 130]) {
+    const c = ctxOf(opened, SNAP, columns);
+    const title = c.standup?.itemLines[2] ?? -1;
+    assert.ok(title >= (c.standup?.top ?? 0) && title < (c.standup?.top ?? 0) + c.layout.listRows, 'the list is beside or above the details');
+    assert.equal(update(opened, {type: 'click', line: (c.layout.detail?.top ?? 0) + 1, col: (c.layout.detail?.left ?? 0) + 2}, c)[0].screen, 'standup');
+    // a click on a heading of the list folds it; the details stay
+    const [folded] = update(opened, {type: 'click', line: c.layout.listTop - (c.standup?.top ?? 0) + (c.standup?.itemLines[1] ?? 0), col: 3}, c);
+    assert.deepEqual([folded.inPlace?.key, folded.standupCollapsed.size], [laneKey(open), 1]);
+  }
   const [moved] = update(first, {type: 'move', delta: 1}, ctx);
   assert.equal(moved.standupCursor, 3);
   const [cleared, e2] = update(moved, {type: 'activate'}, ctxOf(moved));
@@ -206,8 +214,8 @@ test('a click on an item selects it, a second click opens it; a click on #N open
   // line 0: the top tabs; the screen starts on line 1: Still going, the project heading, then item 2 on line 3, its now line 4, item 3 on line 5
   const [sel] = update(ON, {type: 'click', line: 5, col: 7}, ctx);
   assert.equal(sel.standupCursor, 3);
-  const [, open2] = update({...ON, standupCursor: 2}, {type: 'click', line: 3, col: 7}, ctx);
-  assert.deepEqual(open2, {type: 'saveScreen', screen: 'control'}, 'a click on the selected item opens its lane');
+  const [open2, none2] = update({...ON, standupCursor: 2}, {type: 'click', line: 3, col: 7}, ctx);
+  assert.deepEqual([open2.screen, open2.inPlace?.key, none2], ['standup', laneKey(open), null], 'a click on the selected item opens its lane here');
   const prLine = standupScreen(SUMMARY, 58, 0).lines.findIndex((l) => lineText(l).endsWith('#900'));
   const col = lineText(standupScreen(SUMMARY, 58, 0).lines[prLine] ?? []).indexOf('#900');
   const [, pr] = update(ON, {type: 'click', line: 1 + prLine, col: col + 1}, ctx);

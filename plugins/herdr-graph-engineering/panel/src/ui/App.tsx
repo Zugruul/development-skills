@@ -3,7 +3,7 @@
 // a process or reads a file in the render path.
 
 import {Box, Text, useInput, useStdin, useStdout, type DOMElement} from 'ink';
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode} from 'react';
 import {applyAddressed} from '../model/addressed.js';
 import {applyStandupShared} from '../model/standup.js';
 import {standupShareable} from '../model/standup-summary.js';
@@ -16,6 +16,7 @@ import {ReportReader} from '../source/report-reader.js';
 import {EVENTS_MAX, readTail} from '../source/bounded-read.js';
 import {factsStatus} from '../model/facts.js';
 import {frameRows, splitWidth} from '../model/layout.js';
+import {isPaused} from '../model/pause.js';
 import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
@@ -36,7 +37,7 @@ import type {Intent} from '../state/intent.js';
 import {contextFor, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
 import {update} from '../state/hit.js';
-import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, listScroll, selectedLane, type Context, type Effect, type PanelState} from '../state/update.js';
+import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, listScroll, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
 import {linkHint} from '../model/lines.js';
@@ -45,7 +46,8 @@ import {ListView} from './ListView.js';
 import {Popup} from './Popup.js';
 import {EpicsView} from './EpicsView.js';
 import {StandupView, TopTabs} from './StandupView.js';
-import {drawnState, openFirst} from '../model/epics.js';
+import {openFirst} from '../model/epics.js';
+import {shownState} from '../state/in-place.js';
 import {gateFrames} from './frame-gate.js';
 import {noteCause, noteFrame} from './render-log.js';
 import {color, colorLevel, theme} from './theme.js';
@@ -61,7 +63,7 @@ export const WANT_REST_MS = 150;
 /** The terminal's colour depth, once: the Look's area and ramp need 256 colours (ui/theme.ts). */
 const LEVEL = colorLevel();
 
-const running = (l: Lane): boolean => l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
+const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
 export interface AppProps {
   readonly source: ViewSource;
@@ -149,7 +151,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     [effects]); // eslint-disable-line react-hooks/exhaustive-deps -- one store for the app's life
   const stored = useSyncExternalStore(store.subscribe, store.getState);
   // with no epics, the control screen in place of the epics screen
-  const state = useMemo(() => drawnState(stored, snap.epics), [stored, snap.epics]);
+  const state = useMemo(() => shownState(stored, snap.epics), [stored, snap.epics]);
   useEffect(() => store.reconcile(snap), [snap, store]);
   // the Look the renderers draw with (model/look-cells.ts), before any line of this render is drawn
   const [frame, setFrame] = useState(0);
@@ -218,13 +220,14 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   useEffect(() => pointer.current?.set(state.pointer), [state.pointer]);
 
   const cursor = cursorIndex(state, rows);
-  const lane = selectedLane(state, ctx);
+  // the lane of the detail: the selected one, or the one whose details are open on the epics or the standup screen
+  const lane = ctx.detailLane;
   // the motion spinner: one timer, only while the style is spinner and the selected lane runs a node on the
   // screen (its row in the list window, or its detail); the motion budget's fallbacks (2 frames a second,
   // the selected lane only: chart-styles plan, section 4)
   const top = listScroll(state, ctx);
-  const spinning = state.look.motion === 'spinner' && state.screen === 'control' && Boolean(lane && running(lane))
-    && (cursor >= top && cursor < top + layout.listRows || Boolean(layout.detail));
+  const spinning = state.look.motion === 'spinner' && (state.screen === 'control' || ctx.placed !== undefined) && Boolean(lane && running(lane))
+    && (!ctx.placed && cursor >= top && cursor < top + layout.listRows || Boolean(layout.detail));
   useEffect(() => {
     if (!spinning) return undefined;
     const t = setInterval(() => setFrame((f) => (f + 1) % 1000), SPIN_MS);
@@ -278,15 +281,20 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
     return () => gate?.remove();
   }, []);
 
+  // the list of the epics or the standup screen; with details open it has the place of control's list
+  const width = ctx.placed ? layout.listWidth : size.columns - 2;
+  const height = ctx.placed ? layout.listRows : listHeight;
+  const own = state.screen === 'standup'
+    ? <StandupView summary={snap.standup} width={width} height={height} cursor={state.standupCursor} scroll={ctx.standup?.top ?? state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} shareable={shareable} />
+    : ctx.epicsDrawn ? <EpicsView lines={ctx.epicsDrawn} width={width} height={height} scroll={ctx.epics?.top ?? state.epicsScroll} hoverOpen={state.hoverLink} /> : null;
+
   return (
     <Box ref={rootBox} flexDirection="column" width={size.columns} height={rowsDrawn} paddingX={1}>
       <TopTabs screen={state.screen} summary={snap.standup} width={size.columns - 2} epics={ctx.epicsTab === true} />
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
-      {state.screen === 'standup'
-        ? <StandupView summary={snap.standup} width={size.columns - 2} height={listHeight} cursor={state.standupCursor} scroll={state.standupScroll} hoverOpen={state.hoverLink} collapsed={state.standupCollapsed} error={snap.standupError} shareable={shareable} />
-        : ctx.epicsDrawn ? <EpicsView lines={ctx.epicsDrawn} width={size.columns - 2} height={listHeight} scroll={state.epicsScroll} />
-        : <ListArea state={state} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
+      {own && !ctx.placed ? own
+        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} />}
       <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} alerts={alerts} more={alertsAll.length > alerts.length}
         layoutMs={showTimings ? layoutMs : null} />
@@ -340,6 +348,8 @@ function choiceTexts(rows: Context['rows'], lanes: ReadonlyMap<string, Lane>, wi
 }
 
 interface ListAreaProps {
+  /** The list of another screen in the place of control's list: its details are open there. */
+  readonly own: ReactNode;
   readonly state: PanelState;
   readonly lanes: ReadonlyMap<string, Lane>;
   readonly real: ReadonlyMap<string, string>;
@@ -362,7 +372,7 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files}: ListAreaProps) {
+function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
@@ -370,7 +380,7 @@ function ListArea({state, lanes, real, rows, cursor, scroll, lane, now, layout, 
   const starts = useMemo(() => startTexts(rows, layout.listWidth, state.pending, state.outcomes), [rows, layout.listWidth, state.pending, state.outcomes]);
   const choices = useMemo(() => choiceTexts(rows, lanes, layout.listWidth, state.pending, state.outcomes), [rows, lanes, layout.listWidth, state.pending, state.outcomes]);
   const drawKey = lookKey();
-  const list = layout.listRows > 0 && <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />;
+  const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} real={real}

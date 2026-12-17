@@ -20,6 +20,7 @@ const name = (e: EpicEntry): string => {
     case 'note': return `"${e.text}`;
     case 'epic': return `${e.folded ? '>' : 'v'} ${e.epic.name}`;
     case 'task': return `- ${e.name}`;
+    case 'pr': return `  ${e.label}`;
     case 'none': return `${e.folded ? '>' : 'v'} No epic`;
     case 'done': return `${e.folded ? '>' : 'v'} Done ${e.count}`;
     case 'closed': return `x ${e.epic.name}`;
@@ -214,6 +215,32 @@ test('the cursor: its item, else the epic of its task, else the nearest row; the
   assert.equal(epicCursorIndex(items.filter((i) => i.id !== c.id), c), items.findIndex((i) => i.id === 'e:fence'));
   assert.equal(epicCursorIndex(items.slice(0, 2), c), 1);
   assert.equal(epicCursorIndex([], c), -1);
+});
+
+test('one empty line between two epics, open or folded; none after a heading, none at the end, never two', () => {
+  const s: Show = {
+    initiatives: [initiative('green', 'A green garden')],
+    epics: [epic('a', 'Apples', [ref('pick', 'working')], {initiative: 'green'}), epic('b', 'Berries', closedRefs(1, 'wash'), {initiative: 'green'}), epic('c', 'Cherries', closedRefs(1, 'dry'), {initiative: 'green'}), epic('d', 'Dates', [ref('sort', 'queued')])],
+  };
+  for (const [what, show] of [['epics', s], ['garden', GARDEN]] as const) {
+    for (const folds of [NONE, setFold(setFold(NONE, 'e:a', true, false), 'e:b', false, true)]) {
+      for (const width of [46, 108]) {
+        const v = view(show, {folds});
+        const out = epicsLines(v, width, -1, NOW);
+        const lines = out.lines.map((l) => lineText(l).trim());
+        const note = `${what} at ${width}:\n${lines.join('\n')}`;
+        assert.notEqual(lines.at(-1), '', note);
+        lines.forEach((l, i) => { if (l === '') { assert.notEqual(lines[i - 1], '', note); assert.deepEqual(out.lines[i], [], 'an empty line has no row'); } });
+        v.items.forEach((item, i) => {
+          if (item.kind !== 'epic') return;
+          const above = lines[(out.itemLines[i] ?? 0) - 1] ?? '';
+          const first = v.groups.some((g) => g[0]?.kind === 'head' && g[1] === item);
+          if (first) assert.notEqual(above, '', note);
+          else assert.equal(above, '', note);
+        });
+      }
+    }
+  }
 });
 
 // ---- the golden files: what the screen draws at 48 and 110 columns (the pane has 2 columns of padding) ----

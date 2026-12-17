@@ -65,6 +65,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.136.10 — 2026-12-17
+
+- fix(herdr-graph-engineering): a look at an agent in Herdr's agents list never moves its row (#991) (`2690dc7a`)
+
+### v0.136.9 — 2026-12-17
+
+- fix(herdr-graph-engineering): the epics screen has an empty line between two epics (#989) (`3adb1b30`)
+
+### v0.136.8 — 2026-12-17
+
+- fix(herdr-graph-engineering): the epics screen shows the pull requests of a task, and details open on the screen where you are (#988) (`7712d8f1`)
+
 ### v0.136.7 — 2026-12-17
 
 - fix(herdr-graph-engineering): an agent that the plugin did not start shows the label of its tab in Herdr's agents list (#986) (`4bd25c82`)
