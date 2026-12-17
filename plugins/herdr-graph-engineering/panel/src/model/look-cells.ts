@@ -72,9 +72,9 @@ export function eighthsBar(cells: number, full = '█'): string {
  * The lane row's Look part: ` · ⠋` while a node runs (motion spinner; only on the selected lane, the
  * motion budget's second fallback), ` ◑ 4/8` (nodes done of all, eighths+pie); '' for neither.
  */
-export function laneLook(lane: {readonly nodes: readonly {readonly status: string}[]}, selected = true): string {
+export function laneLook(lane: {readonly section?: string; readonly paused?: unknown; readonly nodes: readonly {readonly status: string}[]}, selected = true): string {
   const spin = selected ? spinnerCell() : null;
-  const running = spin !== null && lane.nodes.some((n) => n.status === 'running' || n.status === 'starting');
+  const running = spin !== null && lane.section !== 'paused' && !lane.paused && lane.nodes.some((n) => n.status === 'running' || n.status === 'starting');
   const done = lane.nodes.filter((n) => n.status === 'done').length;
   const pie = current.look.bars === 'eighths+pie' && lane.nodes.length > 0 ? `${pieGlyph(done / lane.nodes.length)} ${done}/${lane.nodes.length}` : '';
   const parts = [running ? spin : '', pie].filter(Boolean);

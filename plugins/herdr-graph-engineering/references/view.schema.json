@@ -787,9 +787,10 @@
     },
     "prRef": {"type": "object", "required": ["number", "url"], "properties": {"number": {"type": "integer"}, "url": {"type": "string"}}},
     "paused": {
-      "description": "The user's pause.",
+      "description": "The pause of the lane: by (orchestrator, epic or user; missing when it is not known), its reason, its time, and the lane or the pull request whose merge it waits for.",
       "type": "object",
-      "properties": {"by": {"type": "string"}, "text": {"type": "string"}, "at": {"type": "string"}, "until": {"type": "string"}}
+      "properties": {"by": {"type": "string"}, "text": {"type": "string"}, "at": {"type": "string"},
+        "until": {"type": "object", "properties": {"lane": {"type": "string"}, "pr": {"type": "string"}}}}
     },
     "start": {
       "description": "A queued lane's start condition: its condition, as words, its brief, a failed start.",

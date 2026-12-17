@@ -20,8 +20,9 @@ export type Section =
   | 'done'
   | 'closed';
 
-/** 'starting': the engine claimed the node and its agent is starting (lane.sh); drawn as running. */
-export type NodeStatus = 'waiting' | 'starting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
+/** 'starting': the engine claimed the node and its agent is starting (lane.sh); drawn as running.
+ * 'paused': panel only (model/pause.ts shownLane), a running node of a paused lane; view.json never has it. */
+export type NodeStatus = 'waiting' | 'starting' | 'running' | 'paused' | 'done' | 'failed' | 'blocked' | 'skipped';
 
 /**
  * A gate run as the panel shows it, from the engine's heartbeat (scripts/gate.sh,
@@ -193,7 +194,7 @@ export interface IngestFacts {
 export interface Run {
   readonly s: string | null;
   readonly e: string | null;
-  /** pass, fail, changes, done, failed, skipped, running, or unknown (no end recorded). */
+  /** pass, fail, changes, done, failed, skipped, running, or unknown (no end recorded); panel only: paused (model/pause.ts). */
   readonly result: string;
   /** The run's number in the node's whole history (PR 6); missing in an older view. */
   readonly n?: number;
@@ -441,6 +442,14 @@ export interface RepoFacts {
   readonly keeps: readonly {readonly root: string; readonly value: string; readonly from: string}[];
 }
 
+/** The pause of a lane (view.json paused): who set it ('' when not known), its reason, its time, and the lane or pull request it waits for. */
+export interface Pause {
+  readonly by: string;
+  readonly text: string;
+  readonly at: string;
+  readonly until?: {readonly lane?: string; readonly pr?: string};
+}
+
 /** Who moves a merged or done lane on (view.json finish, src/afk.sh finish_owner). */
 export interface LaneFinish {
   readonly by: 'engine' | 'user';
@@ -472,6 +481,8 @@ export interface Lane {
   /** Each ui-design hub decision an agent of the lane waits on (view.json ui_asks[]): its card id and title,
    * its hub page and when it was asked; missing in an older view. */
   readonly ui_asks?: readonly UiAsk[];
+  /** The lane is paused (view.json paused); missing when it is not, or in an older view. */
+  readonly paused?: Pause | undefined;
   /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
   readonly base_section?: Section;
   /** Who finishes a merged or done lane (view.json finish); missing in an older view (the lane is then the user's). */

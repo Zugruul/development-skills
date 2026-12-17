@@ -8,7 +8,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 H_TMP="$(mktemp -d)"
 H_REPO="$H_TMP/repo"
 git init -q -b main "$H_REPO" && git -C "$H_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-hd() { local s="$1"; shift; (cd "$H_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$H_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
+hd() { local s="$1"; shift; (cd "$H_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && { [ -z "${H_PANE:-}" ] || export HERDR_PANE_ID="$H_PANE"; } && export XDG_CONFIG_HOME="$H_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$H_TMP" GH_STUB_DIR="$H_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 hl() { if [ -f "$H_REPO/.git/herdr-graph/$1.yaml" ]; then yq -r "$2" "$H_REPO/.git/herdr-graph/$1.yaml"; else yq -r "$2" "$H_REPO/.git/herdr-graph/closed/$1.yaml"; fi; }
 printf '{}' >"$H_TMP/state.json"; printf '{}' >"$H_TMP/gh.json"
 cat >"$H_TMP/hp.yaml" <<'YAML'
@@ -50,8 +50,19 @@ check "x is merged" "MERGED" "$(hl x .facts.pr.state)"
 check "one question to lift the hold" "1" "$(hl h '[.questions[] | select(.kind == "hold-release" and .answer == null)] | length')"
 check "it names the hold" "wait for lane x to merge" "$(hl h '[.questions[] | select(.kind == "hold-release") | .text] | join("")')"
 check "now the user must act: NEEDS YOU" "needs" "$(hd status --json --repo "$H_REPO" --no-gh | jq -r '.[] | select(.lane == "h") | .section')"
-check "AFK does not lift it" "user" "$(hl h '.paused.by')"
+check "AFK does not lift it" "wait for lane x to merge" "$(hl h '.paused.text')"
 hd session afk off >/dev/null 2>&1
 
+echo "== pause: who paused it, only when it is known =="
+check "a pause from no known pane names nobody" "null" "$(hl h '.paused.by')"
+hd lane new --repo "$H_REPO" --lane p --pattern solo --idea p --gate true --branch feat/p >/dev/null
+hd session set --key pane --value w7:p1 >/dev/null 2>&1
+hp() { local H_PANE="$1"; shift; hd engine pause --repo "$H_REPO" --lane p "$@" >/dev/null 2>&1; }
+hp w7:p1 --text "wait for rain"
+check "a pause from the pane of an orchestrator" "orchestrator wait for rain" "$(hl p '.paused.by + " " + .paused.text')"
+check "view.json carries who and why" "orchestrator wait for rain" "$(hd status --json --repo "$H_REPO" --no-gh | jq -r '.[] | select(.lane == "p") | .paused | .by + " " + .text')"
+hp w7:p2
+check "a pause from another pane, without a reason" "nobody no reason given" "$(hl p '(.paused.by // "nobody") + " " + .paused.text')"
+
 rm -rf "$H_TMP"
-unset -f hd hl
+unset -f hd hl hp

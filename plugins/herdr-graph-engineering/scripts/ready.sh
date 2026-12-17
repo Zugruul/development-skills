@@ -96,7 +96,7 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
             elif $g.run then "READY \($n) step \($g.run)"
             else "READY \($n) human \($g.human)" end ] as $next
     | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
-      elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"
+      elif ($l.paused // null) != null then "NOTHING READY (paused: \($l.paused.text))"
       # a monitor lane watches with its questions open (a finding waits for the user, not the watch):
       # only a question on a node holds it (that node is blocked)
       elif ($l.question // "") != "" and ($l.pattern // "") != "monitor" then "NOTHING READY (open question: \($l.question))"

@@ -274,8 +274,10 @@
 #                                                 lane merged or done. lane.sh node --ref and report.sh attach
 #                                                 each PR URL of a result the same way. Leaves a facts refresh
 #                                                 request (ghfacts.sh request). Prints PR ADDED|REMOVED|SAME L URL
-#   lane.sh pause --lane L --value pause|resume [--text WHY] [--until LANE|PR-URL]   the user's pause (engine.sh pause|resume):
-#                                                 a paused lane is shown, never advanced, never closed
+#   lane.sh pause --lane L --value pause|resume [--text WHY] [--until LANE|PR-URL]   pause a lane (engine.sh pause|resume):
+#                                                 a paused lane is shown, never advanced, never closed. It keeps
+#                                                 who paused it when that is known: an orchestrator (its pane) or
+#                                                 --by epic (the park of an epic)
 #   lane.sh migrate --lane L [--closed]           an old lane file without .state: map its fields once (status,
 #                                                 cleanup, node states) to state, paused and close permission. No gh,
 #                                                 no herdr. A second run changes nothing (MIGRATED NOTHING)
@@ -2177,9 +2179,14 @@ facts)
 pause)
     need_lane
     case "$value" in
-    pause) update '.paused = ({by: "user", text: (if $t == "" then "paused by the user" else $t end), at: $now}
+    pause)
+        # who paused it, only when it is known: --by epic (the park of an epic, src/epics.sh), or the pane of
+        # an orchestrator; else no name, never "user" for a pause that the user may not have made
+        case "$by" in '' | epic) ;; *) die "--by must be epic" 2 ;; esac
+        if [ -z "$by" ] && [ -n "${HERDR_PANE_ID:-}" ] && bash "$HERE/session.sh" find --pane "$HERDR_PANE_ID" >/dev/null 2>&1; then by=orchestrator; fi
+        update '.paused = ((if $by == "" then {} else {by: $by} end) + {text: (if $t == "" then "no reason given" else $t end), at: $now}
                 + (if $u == "" then {} elif ($u | test("^https?://")) then {until: {pr: $u}} else {until: {lane: $u}} end))' \
-               "paused${text:+: $text}${huntil:+ (until $huntil merges)}" --arg t "$text" --arg u "$huntil"; echo "PAUSED $lane" ;;
+               "paused${text:+: $text}${huntil:+ (until $huntil merges)}" --arg t "$text" --arg u "$huntil" --arg by "$by"; echo "PAUSED $lane" ;;
     resume) update 'del(.paused)' "resumed" ; echo "RESUMED $lane" ;;
     *) die "--value must be pause or resume" 2 ;;
     esac ;;

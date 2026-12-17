@@ -207,7 +207,7 @@ epics_sync_parks() {
         while IFS=$'\x1f' read -r act root l id; do
             if [ "$act" = pause ]; then
                 # no tick of its own: the next pass sees the pause
-                HERDR_GRAPH_IN_TICK=1 bash "$HERE_/lane.sh" pause --repo "$root" --lane "$l" --value pause --text "epic $id is parked" </dev/null >/dev/null 2>&1 ||
+                HERDR_GRAPH_IN_TICK=1 bash "$HERE_/lane.sh" pause --repo "$root" --lane "$l" --value pause --by epic --text "epic $id is parked" </dev/null >/dev/null 2>&1 ||
                     printf 'WARNING: lane %s is not paused: it can start while epic %s is parked\n' "$l" "$id" >&2
             else
                 bash "$HERE_/lane.sh" pause --repo "$root" --lane "$l" --value resume </dev/null >/dev/null 2>&1 ||

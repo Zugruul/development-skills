@@ -51,7 +51,7 @@ export interface Context extends DataContext {
 export const INK_MAP: MapDrawing = {
   wide: wideFits,
   stationLine: (lane, now, width, rows, station, layout) => {
-    const head = graphHead(lane, width).length;
+    const head = graphHead(lane, width, now).length;
     return head + stationLine(lane, now, width, mapHeight(head, rows), station, layout);
   },
 };

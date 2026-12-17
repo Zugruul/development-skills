@@ -4,7 +4,7 @@
 
 import {SECTION_ORDER} from '../model/derive.js';
 import {toFiles} from '../model/file-refs.js';
-import type {AnswerStats, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -374,6 +374,14 @@ function toNodeRuns(n: Raw): {runs?: readonly Run[]; runs_total?: number} {
   return {...(runs ? {runs} : {}), ...(count(total) ? {runs_total: total} : {})};
 }
 
+/** The pause of a lane, or undefined when it has none or a bad one. */
+function toPause(v: unknown): Pause | undefined {
+  if (!isObject(v)) return undefined;
+  const u = isObject(v['until']) ? v['until'] : {};
+  const until = {...(str(u['lane']) ? {lane: str(u['lane'])} : {}), ...(str(u['pr']) ? {pr: str(u['pr'])} : {})};
+  return {by: str(v['by']), text: str(v['text']), at: str(v['at']), ...(Object.keys(until).length ? {until} : {})};
+}
+
 function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
   const rawSection = str(raw['section']) as Section;
@@ -382,6 +390,7 @@ function toLane(raw: unknown): Lane | null {
   const baseSection = ingestSection(str(raw['base_section']) as Section, str(raw['pattern_name']));
   return {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
+    ...((p) => (p ? {paused: p} : {}))(toPause(raw['paused'])),
     ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map(toAsk)} : {}),
     ...(Array.isArray(raw['ui_asks']) ? {ui_asks: raw['ui_asks'].filter(isObject).filter((a) => typeof a['id'] === 'string' && /^https?:\/\//.test(str(a['url'])))
       .map((a) => ({id: str(a['id']), title: str(a['title']), url: str(a['url']), created: typeof a['created'] === 'number' ? a['created'] : 0}))} : {}),

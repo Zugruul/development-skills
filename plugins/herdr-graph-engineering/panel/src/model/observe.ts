@@ -18,7 +18,7 @@ export const ms = (iso: string | null | undefined): number => (iso ? Date.parse(
 /** A run's length in seconds, or null with no end record (a running run counts to now). */
 export function runSeconds(r: Run, nowMs: number): number | null {
   const s = ms(r.s);
-  const e = r.e ? ms(r.e) : r.result === 'running' ? nowMs : NaN;
+  const e = r.e ? ms(r.e) : r.result === 'running' || r.result === 'paused' ? nowMs : NaN;
   const d = (e - s) / 1000;
   return Number.isFinite(d) && d >= 0 ? Math.round(d) : null;
 }

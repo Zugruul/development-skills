@@ -5,6 +5,7 @@
 import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
 import {hasLiveRequest, laneReason, openRequests, requestLine} from './requests.js';
 import {fileSegs} from './file-cells.js';
+import {pauseFacts, isPaused, resultText, shownLane, statusText} from './pause.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
 import type {GateView, GraphNode, Lane} from './types.js';
@@ -31,6 +32,8 @@ import {drawLook} from './look-cells.js';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
+  /** The snapshot's now, for reportView (detailLines has it as an argument). */
+  readonly now?: string;
   readonly graphView?: GraphView;
   /** The map's layout (auto, tall or wide), set with the control at the bottom of the map view. */
   readonly mapLayout?: MapLayout;
@@ -105,7 +108,7 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
     seg(pad + (depth ? '└ ' : ''), 'dim'),
     seg(`${nodeMark(n)} `, STATUS_COLOR[n.status]),
     seg(n.node, undefined, true),
-    seg(`  ${n.status}${n.result ? `: ${n.result}` : ''}${t ? `  ${t}` : ''}${n.retries ? `  ↺${n.retries}` : ''}`, 'grey'),
+    seg(`  ${statusText(n)}${n.result ? `${resultText(n) === n.result ? ':' : ' ·'} ${resultText(n)}` : ''}${t ? `  ${t}` : ''}${n.retries ? `  ↺${n.retries}` : ''}`, 'grey'),
   ];
   // over twice the median of earlier runs of the same node name (model/stats.ts slowNode); t shows why
   if (slow) head.push(seg('  ⏱', 'amber'));
@@ -121,7 +124,7 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
 
 /** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
 function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {}): Line[] {
-  const out = graphHead(lane, width);
+  const out = graphHead(lane, width, now);
   if (opts.graphView === 'time') out.push([seg(' '.repeat(Math.max(0, width - 10))), ...viewSwitch('time')], ...timeLines(lane, now, width, opts.peers ?? []));
   // the map: the lane flow, every station of its state machine (the node rows of before are its stations)
   else out.push(...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1, opts.mapLayout ?? 'auto'));
@@ -155,9 +158,22 @@ export function mapHeight(head: number, height: number | undefined): number {
   return Math.max(8, (height ?? 40) - head);
 }
 
-/** The goal line and the questions in full: the lines above the graph tab's view. */
-export function graphHead(lane: Lane, width: number): Line[] {
-  const out: Line[] = [];
+/** The first lines of every tab of a paused lane: since when and who, the whole reason, what ends it, a blank line. None for any other lane. */
+export function pauseLines(lane: Lane, width: number, now: string): Line[] {
+  if (!isPaused(lane)) return [];
+  const p = pauseFacts(lane, now);
+  const fact = (key: string, v: Seg): Line[] => fitSegs([seg(`  ${key}: `, 'grey'), v], width, width < 40 ? 2 : key.length + 4);
+  return [
+    ...fitSegs([seg(`‖ PAUSED${p.age ? ` ${p.age}` : ''}`, 'amber', true), ...(p.by ? [seg(`  ${p.by}`, 'grey')] : [])], width, 2),
+    ...fact('Reason', seg(p.reason, 'amber', true)),
+    ...fact('Goes on', seg(p.goesOn, 'grey')),
+    [],
+  ];
+}
+
+/** The pause, the goal line and the questions in full: the lines above the graph tab's view. */
+export function graphHead(lane: Lane, width: number, now = ''): Line[] {
+  const out: Line[] = pauseLines(lane, width, now);
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
   if (requests.length) {
@@ -185,8 +201,8 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number, files:
   const key = width < 30 ? 0 : 9;
   const fact = (k: string, v: Seg[]): Line[] => fitSegs([seg(key ? k.padEnd(key) : `${k} `, 'grey'), ...v], width, key || 2);
   const out: Line[] = fitSegs([seg('Node: ', 'grey', true), seg(n.node, STATUS_COLOR[n.status], true)], width, 2);
-  out.push(...fact('status', [seg(`${nodeMark(n)} ${n.status}`, STATUS_COLOR[n.status])]));
-  if (n.result) out.push(...fact('result', [seg(n.result)]));
+  out.push(...fact('status', [seg(`${nodeMark(n)} ${statusText(n)}`, STATUS_COLOR[n.status])]));
+  if (n.result) out.push(...fact('result', [seg(resultText(n))]));
   out.push(...fact('retries', [seg(String(n.retries))]));
   if (n.agent) out.push(...fact('agent', [seg(`${n.agent} (${n.live || 'gone'})`)]));
   const t = nodeTime(n, now);
@@ -301,8 +317,8 @@ function fileLine(files: readonly ReportFile[], at: number, width: number): Line
  * the reader's doc, used only when it is the selected file's. Headings are in tab lines.
  */
 export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
-  // the approval banners first (model/approval.ts, drawn by model/approval-cells.ts): the same lines a click is tested against
-  const banner = reportBanner(lane, width, opts);
+  // the pause, then the approval banners (model/approval.ts, drawn by model/approval-cells.ts): the same lines a click is tested against
+  const banner = [...pauseLines(lane, width, opts.now ?? ''), ...reportBanner(lane, width, opts)];
   const view = fileView(lane, width, cursor, doc, opts.mermaidSource ?? false);
   if (!banner.length) return view;
   return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
@@ -410,10 +426,16 @@ export function reviewLines(lane: Lane, width: number): Line[] {
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
-export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
+/** The lines of a detail tab; a paused lane's start with its pause (pauseLines). */
+export function detailLines(given: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
+  const lane = shownLane(given);
+  if (tab === 'graph') return graphLines(lane, now, width, opts);
+  if (tab === 'report') return reportView(lane, width, fileCursor, opts.report ?? null, {...opts, now}).lines as Line[];
+  return [...pauseLines(lane, width, now), ...tabLines(lane, tab, now, width, opts)];
+}
+
+function tabLines(lane: Lane, tab: Exclude<DetailTab, 'graph' | 'report'>, now: string, width: number, opts: DetailOpts): Line[] {
   switch (tab) {
-    case 'graph': return graphLines(lane, now, width, opts);
-    case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
     case 'activity': return activityLines(lane, now, width);
     case 'info': return infoLines(lane, now, width);
     case 'observe': return observeLines(lane, now, width, {obsTab: opts.obsTab ?? 'metrics', auditFilter: opts.auditFilter ?? 'all', events: opts.events ?? null, peers: opts.peers ?? []});

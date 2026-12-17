@@ -1,0 +1,33 @@
+‖ PAUSED 2h 57m
+  Reason: the gardener looks at the first sketch
+  Goes on: when dig-pond merges and someone resumes it
+
+                                                                                                  map │ time
+QUEUED PLANNING PAUSED (was WORKING) LANDABLE                                  MERGED   DONE     DEPLOYED
+       ‖────────○────────○────────○────────○────────○────────○────────○────────○────────○┄┄┄┄┄┄┄┄○
+       sketch paused (w… PR no PR yet      reviews           queue             merge             deployed l…
+                choose            CI                ready             bump              done
+
+NOW sketch paused (was running)
+NEXT sketch: after the pause
+WHY draw-maze: paused since 2026-03-20T09:03:00Z; current node sketch; before the merge: node sketch not pa…
+legend ━ path taken  ─ ahead  ┄ later  ● now  ○ next  ┌×n┐ review loop, retries recorded  └×n┘ gate loop  ×0 never taken
+
+graph (click a box or < > to select a node)
+┌──────────┐
+│ ‖ sketch │
+└─────┬────┘
+      │
+      ▼
+┌──────────┐
+│ · choose │
+└──────────┘
+
+Node: sketch
+status   ‖ paused (was running)
+result   last run: fail
+retries  0
+agent    claude-maze-sketch (done)
+time     started 2026-03-20T09:30:00Z · 2h 30m
+
+map layout: [auto]  tall  wide

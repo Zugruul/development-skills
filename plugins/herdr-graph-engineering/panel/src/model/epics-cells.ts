@@ -9,6 +9,7 @@ import {duration, fit, prParts, wrap} from './derive.js';
 import {DONE_DAYS, nextStep, type EpicEntry, type EpicItem, type EpicsView} from './epics.js';
 import {selectedNode} from './flow.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
+import {pauseLine} from './pause.js';
 import {openRequests} from './requests.js';
 import {SECTION_COLOR} from './tones.js';
 import type {Epic, EpicWork, Section} from './types.js';
@@ -58,7 +59,7 @@ function taskCells(i: Extract<EpicItem, {kind: 'task'}>, now: string): {mark: st
   const section = i.lane?.section ?? i.ref.section;
   const mark = section === 'needs' ? '!' : ['landable', 'merged', 'done', 'closed'].includes(section) ? '✓' : section === 'queued' || section === 'paused' ? '○' : '●';
   const runs = ['needs', 'planning', 'working', 'reviewing', 'monitoring'].includes(section);
-  const step = i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
+  const step = i.lane && section === 'paused' ? pauseLine(i.lane) : i.lane && runs ? (section === 'needs' ? openRequests(i.lane)[0]?.node : '') || selectedNode(i.lane, null)?.node || '' : '';
   return {mark, state: section === 'needs' ? 'needs you' : section, color: sectionColor(section), age: duration(i.lane?.state_since, now), step};
 }
 
