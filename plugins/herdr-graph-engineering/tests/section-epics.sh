@@ -665,6 +665,8 @@ rt="$(cat "$PLUGIN/references/router.md")"
 vc="$(cat "$PLUGIN/references/view-contract.md")"
 for c in make rename merge order park open close undo restore show; do check "skill: epic.sh $c" "epic.sh\" $c" "$sk"; done
 check "skill: 'task' is the user's word for lane" "a task is a lane" "$sk"
+check "skill: the request of [set up epics] in the panel" "Epics setup request v1" "$sk"
+check "skill: the panel sends that name" "Epics setup request v1" "$(cat "$PLUGIN/panel/src/model/epics-message.ts")"
 check "router: one answer for the list of an epic" "One answer settles the lane types of every lane in the list" "$rt"
 check "router: the rule outside a list stays" "One lane type question per lane" "$rt"
 check "router: small repairs get no epic" "small repair" "$rt"

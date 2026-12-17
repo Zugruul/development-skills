@@ -1,4 +1,4 @@
-// The text of the answer box: its rows with the cursor. It reads the typed text itself
+// The text of a text box (the answer, [set up epics]): its rows with the cursor. It reads the typed text itself
 // (state/screen-state.ts), so a key draws these rows and nothing else of the panel; the frame gate
 // writes them to the terminal without an Ink frame (ui/frame-gate.ts).
 
@@ -7,11 +7,11 @@ import {useLayoutEffect, useRef, useSyncExternalStore} from 'react';
 import {editorRows, editorWidth} from '../model/editor-cells.js';
 import {graphemes} from '../model/editor.js';
 import type {ScreenState} from '../state/screen-state.js';
-import type {Popup} from '../state/update.js';
+import type {TextPopup} from '../state/update.js';
 import {markLive} from './frame-gate.js';
 
 interface Props {
-  readonly popup: Extract<Popup, {kind: 'answer'}>;
+  readonly popup: TextPopup;
   readonly typing?: ScreenState;
   /** The popup's text width, and the most rows this takes. */
   readonly width: number;

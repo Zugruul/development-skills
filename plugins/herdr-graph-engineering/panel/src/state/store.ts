@@ -12,6 +12,7 @@ import type {Effects} from '../source/effects.js';
 import {closeInPlace} from './in-place.js';
 import type {Intent} from './intent.js';
 import {ARM_MS, editDraft, effectTarget, openHanded, settle, update, type Context, type Effect, type PanelState} from './update.js';
+import {noEpics} from '../model/epics.js';
 import {closedAvailable} from '../model/row-model.js';
 import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
@@ -122,7 +123,7 @@ export function createStore(
     reconcile(snap) {
       const kept = reconcile(state.addressed, snap);
       if (kept !== state.addressed) set({...state, addressed: kept});
-      const handed = openHanded(state.handed, snap.lanes, Date.now());
+      const handed = openHanded(state.handed, snap.lanes, Date.now(), noEpics(snap.epics));
       if (handed !== state.handed) set({...state, handed});
       // the panel's own standup marker, until the view agrees
       const shared = reconcileStandupShared(state.standupShared, snap);

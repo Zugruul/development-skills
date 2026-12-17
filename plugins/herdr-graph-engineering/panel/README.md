@@ -85,7 +85,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 
 | Key | Action |
 | --- | --- |
-| ` (backtick), a click on a top tab | top tabs: the control screen, the epics screen (only when there are epics) and the standup screen (see "Top tabs: control and standup" and "The epics screen") |
+| ` (backtick), a click on a top tab | top tabs: the control screen, the epics screen and the standup screen (see "Top tabs: control and standup" and "The epics screen") |
 | Space, ← →, Enter, a click on a heading (standup screen) | fold, unfold a day or a project under it; `←` on a change folds its project |
 | - + (standup screen), `[- collapse all]` `[+ expand all]` | collapse every day, expand everything |
 | c on a day heading, `[copy]` (standup screen) | copy that day only (`lane.sh standup copy --day`) |
@@ -276,7 +276,7 @@ The overview strip (`m`) and the stats popup (`M`) stay where they were: they co
 
 ## Top tabs: control and standup
 
-The first line of the panel is always the top tabs: `▌control│standup`, and `▌control│epics│standup` when there are epics (under 24 columns the active name and the first letter of the others: `c│▌epics│s`). The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
+The first line of the panel is always the top tabs: `▌control│epics│standup` (under 24 columns the active name and the first letter of the others: `c│▌epics│s`). The active name is bold with `▌`. `` ` `` (backtick) or a click on a name switches; on the standup screen the line also says `since <Mon D>`. The choice is kept in `panel-ui.json` (key `screen`, beside `graph_view`; see "Remembered view"), so a restart opens the same screen. The control screen is the panel as before, under this line. The data is `src/model/standup-summary.ts`, the lines `src/model/standup-summary-cells.ts`, the view `src/ui/StandupView.tsx`.
 
 The standup screen shows `view-standup.json`: every change since the start, in plain words, for a standup. "The start" is the oldest started change, at most 14 days back (`su_summary`). The layout is "Day by day" (`docs/ui-options/graph-standup-summary-r3.html`, Option A):
 
@@ -297,8 +297,9 @@ The GUI front end does not have the top tabs yet: they are CLI-only until it is 
 
 ## The epics screen
 
-An epic is one result that two or more lanes make ("Epics" in the plugin's README). The tab `epics` is there when there is at least one open, parked or closed epic, or an initiative. With none, the panel is as before: two tabs and the same order on the card. The strip and the next move card stay above the screen. The data is `src/model/epics.ts`, the lines `src/model/epics-cells.ts`, the keys `src/state/epics.ts`, the view `src/ui/EpicsView.tsx`.
+An epic is one result that two or more lanes make ("Epics" in the plugin's README). The tab `epics` is always there, also with no epic and no lane. The strip and the next move card stay above the screen. The data is `src/model/epics.ts`, the lines `src/model/epics-cells.ts`, the keys `src/state/epics.ts`, the view `src/ui/EpicsView.tsx`.
 
+- **No epic and no initiative** (`noEpics` in `src/model/epics.ts`): the screen says what they are and has the button `[set up epics]`. The cursor starts on it. Enter or a click opens a text box with an example. Enter sends one message to a live orchestrator (the order of a CLOSED request), with the words of the user (`src/model/epics-message.ts`). An empty text is sent too: then the orchestrator proposes. Esc sends nothing and keeps the text. After the send the screen says so, and a press sends nothing more, until the first epic or for 30 minutes. With no live orchestrator the button is grey and says why. The lanes with no epic stay below it. A parked or closed epic counts as an epic: then the normal screen shows.
 - **The monitors** stand above the table: the MONITORING group of the control screen, with the same rows, folds, keys and clicks (`monitorRows` in `src/model/rows.ts`, drawn by `ui/RowView.tsx`). One empty line stands between the group and the table. With no monitor there is no heading and no empty line. A key or a click on a monitor runs the code of the control screen for it (`onMonitors` in `src/state/epics.ts`): Enter or a second click unfolds it, `S` stops it, `x` closes it after a yes, `D` opens the data pane. `1`-`7` open its details on this screen. The cursor starts on the first epic; `↑` and `g` go to the monitors. A monitor that is in an epic is also a task of that epic, and its bar counts it as before. A monitor with no epic is in no group of the table.
 - **The order** is the order of the user, never an order by state: each initiative with its open epics, the epics with no initiative, the parked epics, `No epic`, then `Done` (folded at the start).
 - **An epic row** has the state of its work, a bar with the closed and the total count, and the next step. Its open lanes are under it. A closed lane has no row: the bar counts it. From 90 columns these are columns; a narrower pane puts the bar and the next step on a second line. One empty line stands between two epics, also when they are folded. It is no row: the cursor and a click pass it.
@@ -324,7 +325,7 @@ An epic is one result that two or more lanes make ("Epics" in the plugin's READM
 - **A second click**: the first click selects, the second one opens. A click on a marker or on a number is never the first one.
 - **The next move card**: `[‹]` `[›]` and Shift+← → step its item and select the lane of it, or its folded epic. When you select a lane that has an item, the card shows that item. `[show]` opens the details of the lane on this screen.
 - **The order on the card** is the same on control and epics: an orchestrator need, a lane with the priority `emergency`, then the lanes epic by epic, then the lanes with no epic, then the panel alerts. The card names the epic after the lane. The open NEEDS YOU list on control keeps its own order.
-- **Kept after a restart**: the screen (key `screen`) and the folds (key `epics_folds`, at most 100; an open task is `+t:<repository folder>#<lane>`, and it goes away with its task). When the last epic goes away, the control screen shows. The epics screen stays the saved screen: it opens again after a restart, or with the next epic when no key and no mouse event came before it.
+- **Kept after a restart**: the screen (key `screen`) and the folds (key `epics_folds`, at most 100; an open task is `+t:<repository folder>#<lane>`, and it goes away with its task). When the last epic goes away, the screen stays and shows `[set up epics]`.
 - To make, change, park or close an epic, say it in the orchestrator chat.
 
 The GUI front end does not have the epics screen yet: it is CLI-only until it is added.
