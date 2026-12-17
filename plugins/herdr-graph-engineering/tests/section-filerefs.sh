@@ -189,7 +189,10 @@ printf 'exit 1\n' >>"$F_BIN/explorer.exe"
 # shellcheck disable=SC2016  # the stub's own variables
 printf '#!/usr/bin/env bash\n[ "$1" = -w ] && shift; printf "%%s\\n" "\\\\\\\\wsl.localhost\\\\Test${1//\\//\\\\}"\n' >"$F_BIN/wslpath"
 chmod +x "$F_BIN"/*
-fo() { local os="$1"; shift; : >"$F_LOG"; (cd "$F_REPO" && env -u HERDR_GRAPH_TEST_RUN -u HERDR_GRAPH_OPEN_CMD PATH="$F_BIN:$PATH" HERDR_GRAPH_SYSTEM="$os" ${F_ED:+HERDR_GRAPH_EDITOR="$F_ED"} bash "$PLUGIN/scripts/open-files.sh" "$@" 2>&1); }
+# as for the user: the guard is on, so the state folder is outside the temporary folder, and each call starts
+# with no earlier one for the limit
+mkdir -p "$F_TMP/tmp"
+fo() { local os="$1"; shift; : >"$F_LOG"; rm -f "${XDG_STATE_HOME:?}/herdr-graph/opens.log"; (cd "$F_REPO" && env -u HERDR_GRAPH_TEST_RUN -u HERDR_GRAPH_OPEN_CMD TMPDIR="$F_TMP/tmp" PATH="$F_BIN:$PATH" HERDR_GRAPH_SYSTEM="$os" ${F_ED:+HERDR_GRAPH_EDITOR="$F_ED"} bash "$PLUGIN/scripts/open-files.sh" "$@" 2>&1); }
 win() { printf '\\\\wsl.localhost\\Test%s' "${1//\//\\}"; }
 out="$(fo wsl open "$A/rain.png")"
 check "wsl: an image opens by its Windows path" "explorer.exe [$(win "$A/rain.png")]" "$(cat "$F_LOG")"

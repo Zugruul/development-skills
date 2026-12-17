@@ -20,6 +20,7 @@ import {fileUrl, resolveReasonLinks} from '../src/source/reason-links.js';
 import {contextFor} from '../src/state/context.js';
 import {INITIAL, update} from '../src/state/hit.js';
 import {NextMove} from '../src/ui/NextMove.js';
+import {livePane} from './live-pane.js';
 
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const ROOT = '/work/example-app';
@@ -164,7 +165,7 @@ test('a click on the link goes through open-files.sh, also for a folder; the ter
     assert.deepEqual(effect, {type: 'openFiles', paths: [dir]});
     // the panel's browser opener is never reached: open-files.sh gets the path, and its refusal is the message
     writeFileSync(join(dir, 'open-files.sh'), 'echo "NOT OPENED $3: $1 $2 refused"; exit 1\n');
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: 'true'}});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir), GRAPH_BROWSER: 'true'}});
     assert.equal((await fx.run({type: 'openFiles', paths: [dir]})).message, `could not open ${dir}: open -- refused`);
     assert.match((await fx.run({type: 'openUrl', url: dir})).message, /not a regular file/);
     const app = render(<NextMove lines={ctx.card.lines} />);

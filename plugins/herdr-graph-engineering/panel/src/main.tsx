@@ -100,10 +100,12 @@ async function runData(): Promise<void> {
   const w = Number(flag('--width') ?? 0);
   const h = Number(flag('--height') ?? 0);
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
+  // one for the life of the pane: it holds the limit on opened links (source/open-guard.ts)
+  const dataEffects = mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(stateDir, 'herdr-graph', 'sessions')});
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
       size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal} look={look}
-      onOpen={(url) => (mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph', 'sessions')})).run({type: 'openUrl', url}).then((o) => o.message)} />,
+      onOpen={(url) => dataEffects.run({type: 'openUrl', url}).then((o) => o.message)} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
   const exitAfter = Number(flag('--exit-after') ?? 0);

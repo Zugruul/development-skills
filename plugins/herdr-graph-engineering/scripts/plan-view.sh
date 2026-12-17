@@ -144,7 +144,7 @@ open)
     target="$md"; [ "$view" = md ] || target="$html"
     if [ -n "${HERDR_ENV:-}" ] && herdr_bin && [ -n "${HERDR_WORKSPACE_ID:-}" ]; then
         if [ "$view" = md ]; then hx tab create --workspace "$HERDR_WORKSPACE_ID" --label "$lane plan" --command "less $target" >/dev/null 2>&1
-        else open_in_browser "$target" || true; fi
+        else open_in_browser "$target" || printf 'NOT OPENED: %s\n' "$OPEN_WHY"; fi
     fi
     # the plan it opens is the lane's waiting plan in NEEDS YOU (lane.sh plan; a repeat changes nothing)
     if rec="$(cd "${prepo:-.}" 2>/dev/null && bash "$HERE/lane.sh" plan --repo "$(pwd)" --lane "$lane" --ref "$md" 2>&1)"; then printf '%s\n' "$(tail -1 <<<"$rec")"
