@@ -58,6 +58,12 @@ STATE_JQ='
         then [($l.graph[$p].needs // [])[] | select(($l.graph[.].agent // "") == "reviewer")][0] else null end;
     def lane_pr: .pr // .facts.pr.url // "";
     def pr_open: lane_pr != "" and ((.facts.pr.state // "OPEN") == "OPEN");
+    # the pull requests of the lane still open ("#N" each): its pr: and every attached one, OPEN in the
+    # facts (.facts.pr, .facts.mentioned); a draft counts, a merged or closed one does not
+    def open_prs: ([(.pr // empty), (.attached_prs // [])[]] | map(ascii_downcase)) as $mine
+        | [(.facts.pr // {} | select((.error // null) == null)), (.facts.mentioned // [])[]]
+        | map(select(.state == "OPEN" and ((.url // "" | ascii_downcase) as $u | $mine | index($u)) != null))
+        | unique_by(.url | ascii_downcase) | map("#\(.number)");
     def round_done($r): (.nodes[$r].status // "") == "done" and ((.nodes[$r].result // "") | IN("", "pass", "changes"));
     def post_holds($r): . as $l | round_done($r) and pr_open and (isplan($r) | not)
         and any(.graph | keys_unsorted[]; . as $p | ($l | post_of($p)) == $r
@@ -132,6 +138,12 @@ STATE_JQ='
           elif $cur != null then stage_of($cur)
           elif report_lane then "done"
           else "landable" end;
+    # a lane the engine made done (close-on-merge, auto-done) under a definition that ends at the merge
+    # while one of its pull requests is still open: not done, the engine moves it back. Never a lane
+    # the user made done (engine.sh done) or restored, a report lane or a monitor lane
+    def reopen_done: (.state // "") == "done" and ((.definition.pr // "merged") == "merged")
+        and (.user_done // "") == "" and (.restored // null) == null
+        and (report_lane | not) and (monitor_lane | not) and (open_prs | length) > 0;
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
@@ -164,6 +176,8 @@ STATE_JQ='
                 # re-opened work: from any open state to the state of the new work
                 or (($l | reworked) and ($a | IN("planning", "working", "reviewing", "landable", "merged"))
                     and ($b | IN("planning", "working", "reviewing", "landable")))
+                # done while a pull request of the lane is still open (reopen_done): back to its state
+                or ($a == "done" and ($l | reopen_done) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
