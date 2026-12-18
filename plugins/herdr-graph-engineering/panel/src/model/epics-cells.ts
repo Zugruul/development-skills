@@ -129,8 +129,25 @@ function itemLines(i: EpicTableItem, width: number, now: string): Seg[][] {
   }
 }
 
-/** The screen at `width`, with › on the item at `cursor`. */
+/** Every line of the item at `cursor` (its first to its last line) filled to `width` on the selected row's background, as the lane list draws its selected row. */
+function selectItem(out: EpicsLines, width: number, cursor: number): EpicsLines {
+  const from = out.itemLines[cursor];
+  const to = out.itemLast[cursor];
+  if (from === undefined || to === undefined) return out;
+  const lines = out.lines.map((l, n): Line => {
+    if (n < from || n > to) return l;
+    const filled = widthOf(l) < width ? [...l, seg(' '.repeat(width - widthOf(l)))] : l;
+    return filled.map((s) => ({...s, bg: 'select'}));
+  });
+  return {...out, lines};
+}
+
+/** The screen at `width`, with › and the selected row's background on the item at `cursor`. */
 export function epicsLines(view: EpicsView, width: number, cursor: number, now: string, setup: SetupButton = SETUP): EpicsLines {
+  return selectItem(epicsRows(view, width, cursor, now, setup), width, cursor);
+}
+
+function epicsRows(view: EpicsView, width: number, cursor: number, now: string, setup: SetupButton): EpicsLines {
   const lines: Line[] = view.notes.flatMap((n) => wrap(n, width).map((l): Line => [seg(l, 'amber')]));
   const first: number[] = [];
   const last: number[] = [];
