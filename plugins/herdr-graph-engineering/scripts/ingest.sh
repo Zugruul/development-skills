@@ -105,7 +105,7 @@ ing_open() {
     IDIR="$(ingest_root "$repo")/$ISRC/$IINST"
     LY="$IDIR/lane.yaml"
     [ -f "$LY" ] || die "NO INGEST FOLDER: $IDIR/lane.yaml is missing" 6
-    S="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + (.settings // {})' <(yq -o=json '.' "$LY"))"
+    S="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + (.settings // {}) | if .writeback == "off" then .writeback = "lifecycle" else . end' <(yq -o=json '.' "$LY"))"
 }
 setting() { jq -r --arg k "$1" '.[$k] | tostring' <<<"$S"; }
 
@@ -240,13 +240,13 @@ write_status() {
         "$IDIR/board.json" 2>/dev/null)" || board=""
     [ -n "$board" ] || board="$(jq -cn --arg st "$(setting statuses)" '{statuses: ($st | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))), at: null, items: []}')"
     old="$(cat "$IDIR/status.json" 2>/dev/null)"; [ -n "$old" ] || old='{}'
-    new="$(jq -n --argjson o "$old" --argjson s "$S" --arg lane "$lane" --arg src "$ISRC" --arg inst "$IINST" \
+    new="$(jq -n --argjson o "$old" --argjson s "$S" --arg lane "$lane" --arg src "$ISRC" --arg inst "$IINST" --argjson writes "$(writes_json)" \
         --argjson ly "$(yq -o=json '.' "$LY")" --argjson buf "${buf:-0}" --argjson rf "${rf:-[]}" --argjson fed "$fed" --argjson today "${today:-0}" \
         --argjson prop "$prop" --argjson board "$board" --arg state "$LSTATE" --arg now "$(ingest_iso "$NOW")" --argjson poll "$(ingest_secs "$(setting poll-every)")" '
         $o + {lane: $lane, source: $src, preset: ($ly.preset // ""), instance: $inst, scope: ($ly.scope // ""), query: ($ly.query // ""),
               mode: $s.mode, state: $state, stopped: ($state != "monitoring"),
               buffer: {count: $buf, size: $s["buffer-size"], refill_below: $s["refill-below"], refused: ($rf | length), refused_ids: $rf},
-              today: $today, fed: $fed, proposal: $prop, board: $board, updated: ($o.updated // $now),
+              today: $today, fed: $fed, proposal: $prop, board: $board, writes: $writes, updated: ($o.updated // $now),
               next_fetch: (if ($o.last_try // "") == "" then $now else (($o.last_try | fromdate) + $poll | todate) end)}
         | .error = ($o.error // null) | .fails = ($o.fails // 0)
         | if (. | del(.updated)) == ($o | del(.updated)) then . else .updated = $now end')"
@@ -1117,7 +1117,7 @@ do_workflow() {
                 else V="$v" K="$k" yq -i '.settings[strenv(K)] = (strenv(V) | from_yaml)' "$LY"; fi
             done
             V="$(basename "$f")" yq -i '.workflow_file = strenv(V)' "$LY"
-            S="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + (.settings // {})' <(yq -o=json '.' "$LY"))"; NOW="$(ingest_now)"
+            S="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + (.settings // {}) | if .writeback == "off" then .writeback = "lifecycle" else . end' <(yq -o=json '.' "$LY"))"; NOW="$(ingest_now)"
             ev workflow "$(jq -cn --arg f "$(basename "$f")" '{file: $f}')"
             write_status
             printf 'IMPORTED %s %s\n' "$lane" "$(basename "$f")" ;;
@@ -1239,15 +1239,28 @@ do_purge() {
     printf 'PURGED %s: %s item files and %s briefs removed; the ids stay in archive/seen.jsonl\n' "$lane" "$n" "$nb"
 }
 
+# writes_json: who writes the statuses of this lane's tasks back (the writeback setting): the repository's
+# lifecycle when it writes to this source (references/lifecycle.md), else none, with why
+writes_json() {
+    local name tr
+    [ "$(setting writeback)" != none ] || { jq -cn '{mode: "none", why: "writeback none"}'; return 0; }
+    name="$(bash "$HERE/lifecycle.sh" for --repo "$repo" 2>/dev/null)" ||
+        { jq -cn --arg r "$repo" '{mode: "none", why: "no lifecycle uses this repository: lifecycle.sh use NAME --repo \($r)"}'; return 0; }
+    tr="$(bash "$HERE/lifecycle.sh" show "$name" --json 2>/dev/null | jq -r '.tracker // ""')"
+    [ "$tr" = "$ISRC" ] || { jq -cn --arg n "$name" --arg t "$tr" '{mode: "none", why: "lifecycle \($n) writes to \(if $t == "" then "no tracker" else $t end), not this source"}'; return 0; }
+    jq -cn --arg n "$name" '{mode: "lifecycle", lifecycle: $n}'
+}
+
 do_status() {
     [ -n "$lane" ] || usage "ingest.sh status --lane L [--json]"
     ing_open "$lane"
-    [ -f "$IDIR/status.json" ] || { NOW="$(ingest_now)"; write_status; }
+    NOW="$(ingest_now)"; write_status
     if [ "$json" -eq 1 ]; then cat "$IDIR/status.json"; return 0; fi
     jq -r '"\(.lane) \(.source)/\(.instance) \(.state) buffer \(.buffer.count)/\(.buffer.size) today \(.today) mode \(.mode)"
         + (if (.fed | length) > 0 then "\nfed: \([.fed[] | "\(.lane) (\(.id))"] | join(", "))" else "" end)
         + (if .proposal then "\nproposal: \(.proposal.id) waits for the user (question \(.proposal.question))" else "" end)
         + "\nlast fetch: \(.last_fetch // "never")  next: \(.next_fetch // "-")"
+        + (if .writes then "\nwrites: \(if .writes.mode == "lifecycle" then "lifecycle \(.writes.lifecycle)" else "none (\(.writes.why))" end)" else "" end)
         + (if .error then "\nERROR (\(.error.fails) in a row): \(.error.text)" else "" end)' "$IDIR/status.json"
 }
 

@@ -1291,7 +1291,7 @@ INGEST_STATUS_JQ='map(. as $l
     | ([$isf[] | select(.root == $l.root and .s.lane == $l.lane) | .s][0]) as $st
     | ([$isf[] | select(.root == $l.root) | .s as $s | ($s.fed // [])[] | select(.lane == $l.lane) | {lane: $s.lane, id}][0]) as $from
     | (if $st != null and (($l.pattern_name // $l.pattern // "") == "ingest")
-       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal, board: (.board // null),
+       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal, board: (.board // null), writes: (.writes // null),
                               last_fetch: (.last_fetch // null), next_fetch: (.next_fetch // null), error: (.error // null)})
        else . end)
     | (if $from != null then .ingest_from = $from else . end))'
