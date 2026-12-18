@@ -18,8 +18,11 @@
 # command below CMD inherits it.
 # With --gap-max M after --gap S, the gap is as long as the last run took, at least S and at most M
 # seconds (S when M is smaller): a slow run is followed by a longer wait. A gap of 0 stays 0.
-# Folder: <state>/herdr-graph/coalesce/NAME.{run,again,last}; the lock holds `pid` and `since` (epoch s),
-# NAME.last the end of the last run and the seconds it took.
+# Folder: <state>/herdr-graph/coalesce/NAME.{run,again,last,jsonl}; the lock holds `pid` and `since` (epoch s).
+# After each run, NAME.last holds "END WORK WAIT": the end of the run (epoch s), the seconds the command
+# took and the seconds the holder waited for the gap before it, with the lock held. NAME.jsonl keeps the
+# last COALESCE_KEEP (50) runs, one line each, {"end": epoch s, "work_ms": N, "wait_ms": N}, so the
+# plugin-health monitor gives real percentiles of the work and of the wait apart.
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
 . "${BASH_SOURCE[0]%/*}/testguard.sh"
 # shellcheck source=lockid.sh
@@ -29,9 +32,32 @@
 # and the waiter's own look (await.sh): under 60 s while a pass takes up to 10 s
 # shellcheck disable=SC2034  # read by notify.sh and signal.sh
 SIGNAL_GAP_MAX=10
+COALESCE_KEEP=50
+
+# coalesce_ms: CO_MS, the time now in ms (bash 5 EPOCHREALTIME; bash 3.2: SECONDS, whole seconds)
+coalesce_ms() {
+    if [ -n "${EPOCHREALTIME:-}" ]; then
+        local e="${EPOCHREALTIME/[.,]/}"
+        CO_MS=$((10#$e / 1000))
+    else
+        CO_MS=$((SECONDS * 1000))
+    fi
+}
+
+# coalesce_log LAST WORK-MS WAIT-MS: NAME.last ("END WORK WAIT", seconds) and one line of NAME.jsonl,
+# which keeps its last COALESCE_KEEP lines
+coalesce_log() {
+    local now h="${1%.last}.jsonl"
+    now="$(date +%s)"
+    printf '%s %s %s\n' "$now" "$(($2 / 1000))" "$(($3 / 1000))" >"$1" 2>/dev/null
+    printf '{"end":%s,"work_ms":%s,"wait_ms":%s}\n' "$now" "$2" "$3" >>"$h" 2>/dev/null || return 0
+    tail -n "$COALESCE_KEEP" "$h" >"$h.tmp.$$" 2>/dev/null && mv -f "$h.tmp.$$" "$h" 2>/dev/null
+    rm -f "$h.tmp.$$"
+    return 0
+}
 
 coalesce() { # [--gap S [--gap-max M]] name cmd...
-    local dir name lock flag pid me max gap=0 gmax=0 last="" p t0
+    local dir name lock flag pid me max gap=0 gmax=0 last="" p w0 w1 CO_MS
     if [ "$1" = --gap ]; then gap="$2"; shift 2; fi
     if [ "$1" = --gap-max ]; then gmax="$2"; shift 2; fi
     name="$1"
@@ -53,14 +79,16 @@ coalesce() { # [--gap S [--gap-max M]] name cmd...
         lock_pid_write "$lock" "$me"
         date +%s >"$lock/since"
         while [ -e "$flag" ]; do
+            coalesce_ms; w0=$CO_MS
             coalesce_wait "$last" "$gap" "$gmax"
+            coalesce_ms; w1=$CO_MS
             # taken over during the run or the wait (past the maximum age): that holder runs on
             p=""; { read -r p <"$lock/pid"; } 2>/dev/null
             [ "$p" = "$me" ] || return 0
             rm -f "$flag"
-            t0=$SECONDS
             "$@"
-            [ "$gap" -eq 0 ] || printf '%s %s\n' "$(date +%s)" "$((SECONDS - t0))" >"$last" 2>/dev/null
+            coalesce_ms
+            coalesce_log "$last" "$((CO_MS - w1))" "$((w1 - w0))"
         done
         # taken over while CMD ran (past the maximum age): that holder runs the pending flag
         [ "$(cat "$lock/pid" 2>/dev/null)" = "$me" ] || return 0
@@ -79,7 +107,7 @@ coalesce() { # [--gap S [--gap-max M]] name cmd...
 coalesce_wait() {
     local t="" took="" gap="$2" w now
     [ "$gap" -gt 0 ] || return 0
-    { read -r t took <"$1"; } 2>/dev/null
+    { read -r t took _ <"$1"; } 2>/dev/null
     case "$t" in '' | *[!0-9]*) return 0 ;; esac
     case "$took" in '' | *[!0-9]*) took=0 ;; esac
     [ "$took" -le "${3:-0}" ] || took="${3:-0}"

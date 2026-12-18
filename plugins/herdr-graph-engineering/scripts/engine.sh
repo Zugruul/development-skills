@@ -55,6 +55,9 @@
 #       Ready and land run only in the loop's own tick (engine.sh loop passes --act) or from a
 #       command that asks for them: --act (the orchestrator's tick, resume.sh --fetch) and
 #       engine.sh facts --refresh. Any other tick (lane.sh, status.sh, the events) skips them.
+#       Land (the merge sweep, its merges, bumps and pushes) runs as a detached job outside the tick
+#       lock: the tick starts it, waits for it up to HERDR_GRAPH_LAND_WAIT seconds (1) and else prints
+#       its lines at the next tick (E.6 land).
 #       Each tick run appends its timings to <lane folder>/ticktime.jsonl (src/ticktime.sh):
 #       its total, its phases and each lane step; HERDR_GRAPH_TICKTIME=calls also times each
 #       external call (one more fork per call), 0 turns it off.
@@ -4107,18 +4110,68 @@ fail_route() {
 # pushed (never forced), a conflict that is not in the version lines only goes back to the
 # implementer, everything else is merge.sh's own verdict. A gate or review that passed on an older head
 # whose own diff changed is rerun by the tick itself (rerun_stale).
+# The merge, the bump and its push take from seconds to minutes, so they run as a detached job outside
+# the tick lock (land_job), like the standup archive: the tick only starts it and reads its result.
+# The lock folder DIR/.land keeps a second job from starting while one runs, so a lane merges once.
+# The job writes its lines to DIR/land.out.PID when it ends; the tick waits up to HERDR_GRAPH_LAND_WAIT
+# seconds (1) for it, so a quick sweep still shows its lines in the same tick, and else the next tick
+# prints them (land_take). merge.sh moves a lane it merged at once (engine.sh merged), so the lane does
+# not wait for that tick.
 land() {
-    local r="$1" d="$2" f any=0 line ln wt out br url pre s
+    local r="$1" d="$2" f any=0 g="$2/.land" w n=0
+    land_take "$r" "$d"
     for f in "$d"/*.yaml; do
         [ -f "$f" ] || continue
         [ "$(yq -r '.state // ""' "$f")" = landable ] || continue
         case "$(toggle_state automerge "$(lane_session "" "$(yq -r '.owner // ""' "$f")")" "$r" "$(path_base "$f" .yaml)")" in "on "*) any=1 ;; esac
     done
     [ "$any" -eq 1 ] || return 0
+    lock_mkdir "$g" || { lock_reap "$g" && lock_mkdir "$g"; } || return 0
+    ( (
+        exec </dev/null >/dev/null 2>&1
+        # the copies of the caller's output that bash keeps for the tick's redirections (fd 10 and
+        # up): kept open, a caller that reads the tick's output would wait for the whole merge
+        for n in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $n>&-"; done
+        self_pid
+        lock_pid_write "$g" "$SELF_PID"
+        land_job "$r" "$d" >"$d/.land-out.$SELF_PID" 2>/dev/null
+        mv -f "$d/.land-out.$SELF_PID" "$d/land.out.$SELF_PID"
+        rm -f "$g/pid" "$g/ident"
+        lock_rmdir "$g"
+    ) & )
+    w="${HERDR_GRAPH_LAND_WAIT:-1}"
+    case "$w" in "" | *[!0-9]*) w=1 ;; esac
+    while [ -d "$g" ] && [ "$n" -lt $((w * 10)) ]; do sleep 0.1; n=$((n + 1)); done
+    land_take "$r" "$d"
+}
+
+# land_take REPO DIR: the lines of each land job that ended (DIR/land.out.PID), into the tick's output:
+# a DID line moves the view (MOVED); a stale pass is rerun by the tick, under its lock (rerun_stale),
+# for a lane that is still open
+land_take() {
+    local r="$1" d="$2" o line ln
+    for o in "$d"/land.out.[0-9]*; do
+        [ -f "$o" ] || continue
+        while IFS= read -r line; do
+            ln="$(awk '{print $2}' <<<"$line")"
+            case "$line" in
+            WAIT\ *"passed on an older commit than the branch head"*"; next: rerun "*) [ ! -f "$d/$ln.yaml" ] || rerun_stale "$r" "$d" "$ln" "$line" ;;
+            DID\ *) printf '%s\n' "$line"; MOVED=1 ;;
+            ?*) printf '%s\n' "$line" ;;
+            esac
+        done <"$o"
+        rm -f "$o"
+    done
+}
+
+# land_job REPO DIR: the merge sweep (merge.sh sweep, the only merge path) and the bumps, outside the
+# tick lock; it prints the lines that land_take shows
+land_job() {
+    local r="$1" d="$2" line ln wt out br url pre s
     while IFS= read -r line; do
         ln="$(awk '{print $2}' <<<"$line")"
         case "$line" in
-        MERGED\ *) printf 'DID %s merged %s\n' "$ln" "${line#MERGED "$ln" }"; MOVED=1 ;;
+        MERGED\ *) printf 'DID %s merged %s\n' "$ln" "${line#MERGED "$ln" }" ;;
         WAIT\ *"the version is not set"*)
             br="$(yq -r '.branch // ""' "$d/$ln.yaml")"
             wt="$(yq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned" and (.extra | not))][-1].path // ""' "$d/$ln.yaml")"
@@ -4133,13 +4186,12 @@ land() {
                 git -C "$wt" reset -q --hard "$pre"
                 printf 'WAIT %s the pull request is %s: the bump taken back, no push; next: engine.sh tick settles it\n' "$ln" "$s"
             elif git -C "$wt" push -q origin "HEAD:refs/heads/$br" 2>/dev/null; then
-                printf 'DID %s bump: %s, pushed\n' "$ln" "$(grep -m1 '^BUMP' <<<"$out")"; MOVED=1
+                printf 'DID %s bump: %s, pushed\n' "$ln" "$(grep -m1 '^BUMP' <<<"$out")"
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
             printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
         # a gate or review that passed on an older head whose own diff changed: the tick reruns it
-        # itself (the node back to waiting, recorded), then starts what is ready (a gate: gate.sh --detach)
-        WAIT\ *"passed on an older commit than the branch head"*"; next: rerun "*) rerun_stale "$r" "$d" "$ln" "$line" ;;
+        # itself (land_take: the node back to waiting, recorded), then starts what is ready
         WAIT\ *) printf '%s\n' "$line" ;;
         esac
     done < <(bash "$HERE/merge.sh" sweep --repo "$r" 2>&1)
