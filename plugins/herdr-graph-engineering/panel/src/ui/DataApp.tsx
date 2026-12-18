@@ -4,6 +4,7 @@
 // the feed), and persists nothing of its own: focus, zoom, window and filter stay in memory. It reads the
 // Look (panel-ui.json, the graph panel's Look popup) at start and on each change (source/look-source.ts).
 
+import {PCTL_WINDOWS, pctlKinds} from '../model/pctl.js';
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
@@ -215,6 +216,16 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
         setView((s) => ({...s, windowMs: WINDOWS[(i + 1) % WINDOWS.length]?.ms ?? Number.POSITIVE_INFINITY}));
         return;
       }
+      case 'J':
+      case 'K': {
+        // the focused command time table (pctl): the next or previous row
+        const x = shown[focus];
+        if (!x || x.stream.kind !== 'pctl') return;
+        const n = pctlKinds(x.stream.pctl, view.pctlWin ?? '1h').length;
+        if (n) setView((s) => ({...s, pctlRow: ((s.pctlRow ?? 0) + (input === 'J' ? 1 : n - 1)) % n}));
+        return;
+      }
+      case 'h': setView((s) => ({...s, pctlWin: PCTL_WINDOWS[(PCTL_WINDOWS.indexOf(s.pctlWin ?? '1h') + 1) % PCTL_WINDOWS.length]})); return;
       case 'p': setPaused((p) => !p); return;
       case '/': setTyping(true); setView((s) => ({...s, filter: '', filterCursor: 0})); return;
       case 'L': setView((s) => ({...s, minLevel: LEVELS[(LEVELS.indexOf(s.minLevel) + 1) % LEVELS.length] as Level})); return;

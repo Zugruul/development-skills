@@ -5028,7 +5028,7 @@ done)
     printf 'DONE %s (%s)\n' "$lane" "$why" ;;
 ticktime) ticktime_report ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
-close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; close_lane ;;
+close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; ot_begin; close_lane; ot_end close ;;
 start)
     [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR] [--force]"
     r="$(repo_list | head -1)"

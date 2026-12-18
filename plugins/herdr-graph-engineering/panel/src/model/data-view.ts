@@ -12,6 +12,8 @@ import {CHART_KINDS} from './charts.js';
 import {chartBodyRows, chartLines, gaugeLine} from './charts-cells.js';
 import {styleOf} from './chart-style.js';
 import {renderMarkdown} from './markdown-cells.js';
+import {pctlBodyRows, pctlLines} from './pctl-cells.js';
+import type {PctlWindow} from './pctl.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
 import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
 import {cleanText} from './clean.js';
@@ -42,6 +44,9 @@ export interface DataViewState {
   readonly embedded?: boolean;
   /** The protected stream r revealed, and until when (epoch ms): the data rules, phase 5. */
   readonly revealed?: {readonly lane: string; readonly stream: string; readonly until: number};
+  /** A pctl stream's selected row (J K) and window (h): 0 and the last hour when absent. */
+  readonly pctlRow?: number;
+  readonly pctlWin?: PctlWindow;
 }
 
 /** How long r reveals a protected stream. */
@@ -305,6 +310,9 @@ function streamBodyKeys(h: StreamHistory, v: DataViewState, nowMs: number, width
       if (lines.length) return {lines, keys, firsts};
       break;
     }
+    case 'pctl':
+      if (h.pctl.length) lines.push(...pctlLines(h, {row: v.pctlRow ?? 0, win: v.pctlWin ?? '1h'}, width));
+      break;
     case 'frame':
       lines.push([seg('a pre-drawn picture: not drawn in this version', 'grey')]);
       break;
@@ -326,7 +334,8 @@ export function streamLabel(h: StreamHistory, v: DataViewState, nowMs: number, c
   const cover = h.kind === 'log' || h.kind === 'trace' ? logLabel(h)
     : h.state ? stateLabel(h)
       : h.points.size ? pointLabel(h, v.windowMs, nowMs)
-        : h.kind === 'alert' ? `${h.alertTotal} alert${h.alertTotal === 1 ? '' : 's'}` : '';
+        : h.kind === 'alert' ? `${h.alertTotal} alert${h.alertTotal === 1 ? '' : 's'}`
+          : h.kind === 'pctl' && h.pctl.length ? `updated ${hhmm(h.pctl[h.pctl.length - 1]?.ts ?? 0)}` : '';
   const del = deletedLabel(h, counts?.[h.id]);
   // the open scan of a large stream takes a moment: the card says so while it runs (plan section 3)
   return [h.loading ? `loading ${h.id}…` : '', h.kind === 'unknown' ? '' : h.kind, cover, del, h.skipped ? `${h.skipped} bad lines skipped` : ''].filter(Boolean).join(' · ');
@@ -342,6 +351,7 @@ export function streamTitle(h: StreamHistory): string {
 /** The lines a card of this stream wants: the title, then its body (a chart: as tall as its style asks). */
 export function cardHeight(h: StreamHistory): number {
   if (h.kind === 'log' || h.kind === 'trace') return LOG_H;
+  if (h.kind === 'pctl') return Math.max(CARD_H, 1 + pctlBodyRows(h) + (h.alerts.length ? 1 : 0));
   return isChart(h) ? Math.max(CARD_H, 1 + chartBodyRows(h) + (h.alerts.length ? 1 : 0)) : CARD_H;
 }
 
@@ -564,6 +574,7 @@ export const DATA_KEYS: readonly (readonly [string, string])[] = [
   ['0', 'the All tab'],
   ['Enter / Esc', 'zoom the focused stream (a log: [see all]) / back to the grid'],
   ['w', 'time window: 5m, 1h, 24h, all in memory'],
+  ['J K h', 'command times (pctl): the next or previous row, the window (last hour, since the start)'],
   ['p', 'pause redraws (records still arrive)'],
   ['/ L F', 'log: filter text, lowest level, follow on or off'],
   ['g G', 'zoomed log or table: first or last row'],

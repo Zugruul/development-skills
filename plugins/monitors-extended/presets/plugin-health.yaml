@@ -128,6 +128,9 @@ streams:
   - {id: tick-lock, kind: gauge, title: Tick lock age (sampled), unit: s, from: "the tick lock age at each 5 s sample, 0 when free: a stuck lock stays high; no tick time", writeback: none}
   - {id: tick-seconds, kind: line, title: Tick time, unit: s, from: "each full tick of ticktime.jsonl once, at its end: series tick (total_ms / 1000) and slowest-<phase> (its slowest phase)", writeback: none}
   - {id: tick-phases, kind: bar, title: Tick phases (last run), unit: ms, from: tick-phases as one bar per phase, writeback: none}
+  # op-times: the command time percentiles (p50 p75 p95 p99 and n per kind, for the last hour and since the
+  # start) from herdr-graph-engineering's operation time log, one pctl record every 5 min
+  - {id: op-times, kind: pctl, title: Command times, unit: ms, from: "optime.jsonl of herdr-graph-engineering: per kind (full-tick, lane-tick, hook:NAME, lane-write, resume, close, notify, brief-send) p50 p75 p95 p99 and n, for the last hour (1h) and since the start (all)", writeback: none}
   - {id: alerts, kind: alert, title: Findings, unit: "", from: one alert record for each raised finding, writeback: finding}
 # feeders: plain readings of graph: health, which reads files and ps, takes no lock and runs no tick;
 # the agent judges the same values with its probes at its own cadence
@@ -140,4 +143,16 @@ feeders:
   # restart), at the tick's own time, in s, with its slowest phase as a second series
   - {stream: tick-seconds, read: "cmd: tail -n 50 '{gcd}/herdr-graph/ticktime.jsonl'", parse: 'jq:select(.scope == "full" and (.total_ms | type) == "number") | {t: "pts", ts: (.ts * 1000), y: ({tick: (.total_ms / 100 | round / 10)} + ((.phases // {}) | to_entries | max_by(.value) | if . == null then {} else {("slowest-" + .key): (.value / 100 | round / 10)} end))}', as: json, after: .ts, every: 10}
   - {stream: tick-phases, read: "graph: health", parse: 'jq:select(.tick_phases != null) | {t: "bar", cats: .tick_phases}', as: json, changes: true, every: 30}
+  # the percentiles of every timed command of the operation time log (one line per command, the last
+  # 20000; a line that is no JSON, such as one cut by a writer, is skipped), nearest rank, in ms, per kind:
+  # the last hour and since the monitor's start ({start_epoch})
+  - stream: op-times
+    read: >-
+      cmd: tail -n 20000 '{graph_state}/optime.jsonl' | jq -cRs 'def pc(p): .[(length * p / 100 | ceil) - 1];
+      def win(f): map(select(f)) | group_by(.op) | map({key: .[0].op, value: (map(.ms) | sort | {p50: pc(50), p75: pc(75), p95: pc(95), p99: pc(99), n: length})}) | .[:32] | from_entries;
+      [split("\n")[] | fromjson? | select(type == "object" and (.op | type) == "string" and (.ms | type) == "number" and (.ts | type) == "number")]
+      | {t: "pctl", wins: {"1h": win(.ts >= now - 3600), all: win(.ts >= {start_epoch})}}'
+    parse: "jq:."
+    as: json
+    every: 300
 approvals: []

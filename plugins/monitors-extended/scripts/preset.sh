@@ -65,7 +65,8 @@
 # Option types beyond the first seven: names, ids and match (each may be empty: no filter), choice
 # (with choices: VALUE -> {FIELD: TEXT}, filling {KEY_FIELD}) and stamp (a past time; fills
 # {KEY_epoch} and {KEY_utc}; after: OTHER makes it later than OTHER, a day past the start when
-# empty). {window_s} and {window_m} are the interval plus 60 s.
+# empty). {window_s} and {window_m} are the interval plus 60 s. {graph_state} is herdr-graph-engineering's state
+# folder; {start_epoch} is the render time (epoch seconds).
 # Exit codes: 0 done, 2 usage or refused, 3 no such preset.
 # Environment: HERDR_PRESET_NOW (epoch seconds) fixes the clock for until. HERDR_PRESET_TOOL_PATH
 # (default PATH) is where requires: looks for tools, and HERDR_PRESET_ROOT (default /) is the root
@@ -183,7 +184,7 @@ check_json() {
           ((.probes // [])[]? | select(has("save") and (.save | type) != "boolean") | "probes: \(.name): save is true or false (monitor.sh writes the read to the reads folder of the lane, never to a path)"),
           ((.streams // []) | if length > 32 then "streams: at most 32" else empty end),
           ((.streams // [])[]? | . as $e | select((.id // "" | if $e.each then gsub("\\{n\\}"; "1") else . end | test("^[a-z0-9][a-z0-9_-]{0,63}$")) | not) | "streams: a bad id: \(.id)"),
-          ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),
+          ((.streams // [])[]? | select(.kind | among(["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame","pctl"]) | not) | "streams: \(.id): an unknown kind \(.kind)"),
           ((.streams // [])[]? | select(.writeback != null and (.writeback | among(["none","summary","finding"]) | not)) | "streams: \(.id): writeback is none, summary or finding"),
           ((.streams // [])[]? | select(.agent_series != null and ((.agent_series | type) != "array" or any(.agent_series[]; type != "string" or (test("^[A-Za-z0-9_.-]+$") | not)))) | "streams: \(.id): agent_series is a list of series ids (the probes whose series the agent pushes)"),
           ((.streams // [])[]? | select(.each != null and $types[.each] != "names") | "streams: \(.id): each names no names option"),
@@ -486,6 +487,9 @@ render)
     [ -n "$views" ] || views="'$gcd/herdr-graph/view.json'"
     [ -z "$(unsafe "$reg")" ] || reg=""
     der="$(jq -c --arg v "$views" --arg r "$reg" '. + {panel_views: $v, panel_registry: $r}' <<<"$der")"
+    # {graph_state}: herdr-graph-engineering's state folder (its operation time log, optime.jsonl);
+    # {start_epoch}: the render time in epoch seconds, the start of a since-the-start window
+    der="$(jq -c --arg g "${reg%/repos}" --arg n "$now" '. + {graph_state: $g, start_epoch: $n}' <<<"$der")"
 
     # files_of GLOBS: the readable files (at most 40) the globs match under the root, single-quoted
     # and joined by spaces; a file with an unsafe name, a quote or a backslash is left out
