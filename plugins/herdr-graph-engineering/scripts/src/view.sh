@@ -156,9 +156,11 @@ view_cache_drop() { rm -f "$1/view-closed.json" "$1/view-closed-slim.json" "$1/v
 # view_cache_stats: "<key>\t<lane file>" for each closed lane file of folder $d; the key is the inode,
 # mtime and size of the file, then "+" the same of its cost file when it has one. One stat for them all
 view_cache_stats() {
-    local f files=()
-    for f in "$d"/closed/*.yaml "$d"/costs/*.json; do [ -f "$f" ] && files+=("$f"); done
-    [ ${#files[@]} -gt 0 ] || return 0
+    local files=()
+    # the globs alone, no test per file (each is a stat, slow on a Windows drive under WSL): a
+    # pattern that matched nothing stays as it is, and stat drops it with no line
+    files=("$d"/closed/*.yaml "$d"/costs/*.json)
+    case "${files[*]}" in "$d/closed/*.yaml $d/costs/*.json") return 0 ;; esac
     # GNU stat, else BSD stat (macOS); the folders reach awk through the environment (awk -v would
     # read their backslashes as escapes)
     { if stat -c %i "$d" >/dev/null 2>&1; then stat -c '%i.%Y.%s %n' ${files[@]+"${files[@]}"}
@@ -528,7 +530,7 @@ view_agents() {
 }
 
 view_build() {
-    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons lf ff fo mt m out clock plan vc_plans="" files=() built=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -576,11 +578,14 @@ view_build() {
                 jq -Rcn --arg d "$d" '[inputs | select(. != "") | split("\t")] | {d: $d, keep: [.[] | select(.[0] == "K") | .[1]],
                     keys: ([.[] | select(.[0] == "S") | {key: .[2], value: .[1]}] | from_entries)}' 2>/dev/null)" && vc_plans="$vc_plans$plan"$'\n'
         fi
+        # the lanes built this run (VC_LANES): only their cost, gate and claim files are read. A glob
+        # over every lane's files reads each lane's folder, slow on a Windows drive under WSL
+        built=()
+        while IFS= read -r n; do [ -z "$n" ] || built+=("$n"); done <<<"${VC_LANES//|/$'\n'}"
         # the cost caches of the lanes built (costs.sh), one jq for the folder
         files=()
-        for g in "$d"/costs/*.json; do
-            [ -f "$g" ] || continue
-            n="${g##*/}"; ! view_cache_built "${n%.json}" || files+=("$g")
+        for n in ${built[@]+"${built[@]}"}; do
+            [ ! -f "$d/costs/$n.json" ] || files+=("$d/costs/$n.json")
         done
         [ ${#files[@]} -eq 0 ] || costs="$costs$(jq -c --arg r "$r" '{root: $r, c: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         prs="{}"
@@ -593,9 +598,11 @@ view_build() {
         # each gate run's heartbeat with its live facts (src/gatefile.sh), by lane and node
         # (one record per gate file, one jq for them all at the end)
         gates="{}" recs=""
-        for g in "$d"/gates/*/*.json; do
-            [ -f "$g" ] || continue
-            n="${g%/*}"; view_cache_built "${n##*/}" || continue
+        files=()
+        for n in ${built[@]+"${built[@]}"}; do
+            for g in "$d/gates/$n"/*.json; do [ ! -f "$g" ] || files+=("$g"); done
+        done
+        for g in ${files[@]+"${files[@]}"}; do
             gf="$(gate_facts "$g")" || continue
             # a log that went quiet: the CPU says whether the run still works (src/gatefile.sh);
             # only a live run can be one (gate_facts writes "alive":true for it)
@@ -610,8 +617,8 @@ view_build() {
         # the old way, one file at a time
         claims="{}"
         files=()
-        for g in "$d"/claims/*/*.json; do
-            n="${g%/*}"; [ -f "$g" ] && view_cache_built "${n##*/}" && files+=("$g")
+        for n in ${built[@]+"${built[@]}"}; do
+            for g in "$d/claims/$n"/*.json; do [ ! -f "$g" ] || files+=("$g"); done
         done
         if [ ${#files[@]} -gt 0 ]; then
             claims="$(jq -cn 'reduce inputs as $c ({s: {}, c: {}}; input_filename as $fn
@@ -642,8 +649,14 @@ view_build() {
             done
         fi
         # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
-        if compgen -G "$d/*-status.json" >/dev/null; then
-            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
+        # (only the lanes built: monitor.sh names the file after its monitor, the lane, and a closed
+        # monitor's file can be megabytes)
+        files=()
+        for n in ${built[@]+"${built[@]}"}; do
+            [ ! -f "$d/$n-status.json" ] || files+=("$d/$n-status.json")
+        done
+        if [ ${#files[@]} -gt 0 ]; then
+            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "${files[@]}" 2>/dev/null)"$'\n'
         fi
         # a second line: the agent names of the running and blocked nodes (names_back)
         out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs 'add | ., ([.[] | select(.closed_file | not) | (.nodes // {})[]

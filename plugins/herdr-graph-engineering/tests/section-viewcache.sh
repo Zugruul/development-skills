@@ -219,6 +219,16 @@ check_eq "skip_init: a branch named logs/... is still a change" "0" "$(vc_same r
 check_eq "skip_init: a checkout's HEAD is still a change" "0" "$(vc_same worktrees/w/HEAD)"
 check_eq "skip_init: a session file is still a change" "0" "$(vc_same state:/sessions/graph.yaml)"
 check_eq "skip_init: a claim is still a change" "0" "$(vc_same herdr-graph/claims/l/impl.json)"
+# the files a live lane's own tick writes on every tick (each agent's call clock, a monitor's feeder
+# cursor), and the cost caches only the view reads: on a real host one of them changed on every tick,
+# so no lane was ever skipped (0 of the last 300 full ticks)
+check_eq "skip_init: the call clocks, the feeder cursors and the cost caches are no change" "1" \
+    "$(vc_same herdr-graph/calls/claude-l-impl.json herdr-graph/feeders/m/tick-seconds.cursor herdr-graph/costs/l.json herdr-graph/costs/usage/claude-1.jsonl)"
+check_eq "skip_init: a file of the lane folder is still a change" "0" "$(vc_same herdr-graph/late/l.json)"
+check_eq "skip_init: a gate heartbeat in a deep folder is still a change" "0" "$(vc_same herdr-graph/gates/l/impl/x.json)"
+check_eq "skip_init: a file at the top of the lane folder is still a change" "0" "$(vc_same herdr-graph/top.txt)"
+check_eq "skip_init: a user pattern in the config folder is still a change" "0" \
+    "$( (cd "$VR" && XDG_STATE_HOME="$VC_TMP/state" XDG_CONFIG_HOME="$VC_TMP/config" bash -c 'source "$1"; mkdir -p "$3/herdr-graph/patterns"; skip_init "$2"; sleep 1; echo x >"$3/herdr-graph/patterns/p.yaml"; skip_init "$2"; printf %s "$SKIP_SAME"' _ "$SC/src/tickskip.sh" "$VD" "$VC_TMP/config") 2>&1)"
 
 echo "== viewcache: folder maps past the 128 KiB argument limit =="
 # a folder's claims map past 128 KiB (one argument's limit) stopped jq from starting: view.json was []
