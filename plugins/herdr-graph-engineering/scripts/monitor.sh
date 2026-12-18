@@ -431,6 +431,35 @@ do_sweep() {
 }
 
 findings_file() { printf '%s' "$dir/reports/$mon-findings.md"; }
+# finding_question FINDING-JSON ID ROUND NOTE: the user-facing text of a finding question, in plain
+# sections: what is wrong, why it matters, numbered options (recommended first), short details and
+# a pointer to the full record. The raw fields stay in the status file and the findings file.
+finding_question() {
+    jq -r --arg id "$2" --arg r "$3" --arg n "$4" --arg mon "$mon" --arg ff "$(findings_file)" '
+        def cut($k): if length > $k then .[0:$k - 1] + "…" else . end;
+        def none: (. // "" | ascii_downcase | gsub("^\\s+|[\\s.]+$"; "")) as $x | ($x == "" or $x == "none" or $x == "-");
+        (.action // "") as $a
+        | ([(.evidence // "") | splits("\n| \\| |; ")] | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $ev
+        | (if ($a | none) then ["start a fix lane: a lane finds and fixes the cause", "dismiss: close the finding, nothing changes"]
+           else ["fix it (recommended): \($a | cut(200))", "watch it longer: the monitor raises it again if it still holds", "dismiss: close the finding, nothing changes"] end) as $o
+        | "Finding \($id) needs your decision (monitor \($mon), round \($r)).",
+          "",
+          "What is wrong: \(.symptom // "" | cut(300))",
+          "Why it matters: \(if .tier == "user" then "only you can decide this, because the fix changes something outside the lanes." else "the work it watches may stall or go wrong until someone acts." end)",
+          "",
+          "What we can do (answer with the number or the option text):",
+          ($o | to_entries[] | "\(.key + 1). \(.value)"),
+          "",
+          "Details:",
+          ($ev[0:2][] | "- \(cut(120))"),
+          "- confidence \(.confidence // "unknown"), tier \(.tier // "unknown"), undo: \(.undo // "none" | cut(80))\(if $n != "" then "; note: \($n | gsub("\n"; " ") | cut(160))" else "" end)",
+          "Full evidence: \($ff) (finding \($id), round \($r))."' <<<"$1"
+}
+# finding_options FINDING-JSON: the --option arguments of the question, one label a line (lane.sh ask)
+finding_options() {
+    jq -r '(.action // "" | ascii_downcase | gsub("^\\s+|[\\s.]+$"; "")) as $x
+        | if ($x == "" or $x == "none" or $x == "-") then "start a fix lane", "dismiss" else "fix it (recommended)", "watch it longer", "dismiss" end' <<<"$1"
+}
 finding_append() { # line
     local ff
     ff="$(findings_file)"
@@ -867,10 +896,10 @@ do_finding() {
             user)
                 src="$id"
                 [ "$round" -le 1 ] || src="$id-r$round"
-                qtext="$note
-
-Finding $id (monitor $mon, round $round): $(jq -r '"\(.symptom) | evidence: \(.evidence) | proposed: \(.action) (tier \(.tier), confidence \(.confidence)) | undo: \(.undo)"' <<<"$f")"
-                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" 2>&1)" || die "$out" 6
+                qtext="$(finding_question "$f" "$id" "$round" "$note")"
+                local qopts=() o
+                while IFS= read -r o; do qopts+=(--option "$o"); done < <(finding_options "$f")
+                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" "${qopts[@]}" 2>&1)" || die "$out" 6
                 q="$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | head -1)" ;;
             act)
                 [ "$(jq -r .tier <<<"$f")" != user ] || die "USER TIER: finding $id is tier user: route it --to user" 6

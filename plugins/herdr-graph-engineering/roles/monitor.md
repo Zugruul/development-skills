@@ -38,8 +38,8 @@ Run `pwd` and read the brief. Read the current watched set: `bash {scripts}/moni
 
 ## Findings
 A finding is a symptom with a proposal. Give it:
-- the symptom, in one sentence;
-- the evidence: a lane file line, the engine's why, pane lines, a probe line, a log line, or command output;
+- the symptom, in one or two plain sentences a non-expert understands: what is wrong, never file names, percentiles or raw numbers (they go in the evidence; the user reads the symptom first);
+- the evidence: the key numbers first, then a lane file line, the engine's why, pane lines, a probe line, a log line, or command output;
 - the proposed action, and the rule, script or role step you suspect failed;
 - the tier: `safe` (the orchestrator may do it itself: a retry, a rerun, a prompt) or `user` (only the user may decide: anything that changes a system outside the lanes, a merge, a deploy);
 - your confidence: `low`, `medium` or `high`;
