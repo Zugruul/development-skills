@@ -204,6 +204,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
 | Set what must pass before a lane is done | `/herdr-graph-engineering:gate-policy strict` |
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
+| Set your own stages from start to production (tracker statuses, lanes kept open until the last stage) | `/herdr-graph-engineering:lifecycle` ([Lifecycles](references/lifecycle.md)) |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
 | Get the state back after a compaction | `bash scripts/resume.sh` |
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |

@@ -2,6 +2,7 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
+import {lifecycleRowText} from './lifecycle.js';
 import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
@@ -320,6 +321,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   // an ingest lane outside its group (NEEDS YOU, DONE), and a lane an ingest lane fed
   if (l.ingest) wrapped('last', `L${key}${ID_SEP}ingest`, ingestSummary(l));
   if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
+  // a lane under a lifecycle: its stage, n of N, and how long it has waited for the user (days, often)
+  const life = lifecycleRowText(l, now);
+  if (life) wrapped('last', `L${key}${ID_SEP}lifecycle`, life);
   // a paused lane: why, one line cut to the width; then an agent that still works
   if (l.section === 'paused') rows.push({kind: 'last', id: `L${key}${ID_SEP}paused`, key, text: fit(pauseLine(l), w), first: true});
   const works = worksText(shownLane(l));

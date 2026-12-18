@@ -5,6 +5,7 @@
 // the Ink panel's (state/hit.ts maps it to the same transitions); where a transition needs the drawing
 // of the graph tab's map, it asks ctx.map.
 
+import {markText} from '../model/lifecycle.js';
 import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
@@ -55,7 +56,7 @@ export type Popup =
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
-  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest'; readonly questions?: number}
+  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest' | 'lifecycle'; readonly questions?: number; readonly event?: string; readonly text?: string}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number}
   /** The report tab's outline: the file's headings; Enter jumps to the one at the cursor. */
@@ -189,6 +190,8 @@ export type Effect =
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
   /** s on an INGESTION row: ingest.sh start, the open proposal or the next buffered item, now. */
   | {readonly type: 'startIngest'; readonly lane: Lane}
+  /** [validated], [deployed], [problem] of a lane's lifecycle, after its confirm: lifecycle.sh mark. */
+  | {readonly type: 'lifecycleMark'; readonly lane: Lane; readonly event: string}
   /** D on a monitor row: panel-action.sh data-toggle (the data pane beside this panel). */
   | {readonly type: 'dataToggle'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
@@ -437,6 +440,7 @@ export function effectTarget(e: Effect): string {
     case 'doneLane': return `done:${laneKey(e.lane)}`;
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
     case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
+    case 'lifecycleMark': return `lifecycle:${e.event}:${laneKey(e.lane)}`;
     case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? needsTarget(laneKey(e.item.lane)) : `start:${itemKey(e.item)}`;
@@ -991,6 +995,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // an ingest lane's board, in the details on any screen: [+done], and a lane of a task
   if (intent.type === 'board') return boardClick(state, intent.act, state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane);
   if (intent.type === 'laneTo') return laneTo(state, intent.lane, state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane, ctx);
+  // a lifecycle button of the lane in the details: a confirm first (a mark writes the tracker's status)
+  if (intent.type === 'lifecycleMark') {
+    const at = state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane;
+    if (!at?.lifecycle) return [state, null];
+    return [{...state, popup: {kind: 'confirm', key: laneKey(at), verb: 'lifecycle', event: intent.event, text: markText(at, intent.event)}}, null];
+  }
   if (state.screen === 'standup') {
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
@@ -1522,6 +1532,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       // the lane closed since the question, or a closed and an open lane have this name: never act on the other kind
       if (lane && (lane.section === 'closed') !== (popup.verb === 'clear')) return [{...closed, message: `${lane.lane}: ${lane.section === 'closed' ? 'a closed' : 'an open'} lane has the same name; nothing changed, ask for it in the chat`}, null];
       if (lane && popup.verb === 'stop-ingest') return [closed, {type: 'stopMonitor', lane}];
+      if (popup.verb === 'lifecycle') return lane && popup.event ? [closed, {type: 'lifecycleMark', lane, event: popup.event}] : [closed, null];
       return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
     }
     case 'setup': {

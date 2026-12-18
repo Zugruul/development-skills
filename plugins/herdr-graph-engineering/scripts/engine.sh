@@ -793,6 +793,19 @@ dispose_held() {
     esac
 }
 
+# lifecycle_bound REPO LANE: 0 when the lane has joined a lifecycle, or its repository uses one
+# (lifecycle.sh for, read once per repository per tick)
+lifecycle_bound() {
+    [ ! -f "$(lane_dir "$1")/lifecycle/$2.json" ] || return 0
+    case "${LC_REPOS:-}" in *"|$1=1|"*) return 0 ;; *"|$1=0|"*) return 1 ;; esac
+    if bash "$HERE/lifecycle.sh" for --repo "$1" >/dev/null 2>&1; then LC_REPOS="${LC_REPOS:-}|$1=1|"; return 0; fi
+    LC_REPOS="${LC_REPOS:-}|$1=0|"; return 1
+}
+# lifecycle_wait STAGE-JSON: what a lifecycle lane waits for, one line
+lifecycle_wait() {
+    jq -r '"lifecycle \(.name): \(.stage // "no stage yet")\(if .status then " (\(.status))" else "" end)\(if .problem then ", PROBLEM at \(.problem.stage)" else "" end); next: \(if .next then "\(.next.id), on \(.next.on)\(if .next.by == "me" then " (the user: [\(.next.on)] in the panel, or lifecycle.sh mark --event \(.next.on))" else "" end)" else "the close" end)\(if .deploy_window then "; deploy window \(.deploy_window)" else "" end)"' <<<"$1"
+}
+
 # close_on_merge REPO FILE SESSION: a MERGED lane under close-on-merge (on by default) with nothing
 # planned after the merge: the pull request MERGED in the facts cache (no gh call); every unmet criterion superseded by
 # the merge; the lane's own agents disposed of; DONE, then the done step closes it. Returns 1 when the
@@ -955,12 +968,26 @@ owned_gone() {
 }
 
 act() { # repo file
-    local r="$1" f="$2" n lj st sess out pend paused pattern opn
+    local r="$1" f="$2" n lj st sess out pend paused pattern opn lcof=""
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     # the lane's scalar fields as act read the file, from one jq (lane_fields)
     lane_fields "$lj"; n="$LF_LANE" st="$LF_STATE" paused="$LF_PAUSED" pattern="$LF_PATTERN"
     case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj"; late_results "$r" "$n" "$lj" ;; esac
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
+    # the lane's lifecycle (lifecycle.sh, references/lifecycle.md): its stages move with the lane, and
+    # a lifecycle lane stays open after the merge until its last stage (the merged and done steps below)
+    case "$st" in
+        planning | working | reviewing | landable | merged | done)
+            if [ "$paused" = null ] && lifecycle_bound "$r" "$n"; then
+                out="$(bash "$HERE/lifecycle.sh" step --repo "$r" --lane "$n" 2>&1)"
+                if [ -n "$out" ]; then
+                    out="$(sed -E 's/^STAGE ([^ ]+) /DID \1 lifecycle stage /; s/^(WRITE|LABEL|ASK) ([^ ]+) /DID \2 lifecycle \1 /; s/^WAIT ([^ ]+) /WAIT \1 lifecycle /' <<<"$out")"
+                    printf '%s\n' "$out"
+                    case "$out" in *"DID "*) MOVED=1 ;; esac
+                fi
+                lcof="$(bash "$HERE/lifecycle.sh" stage --repo "$r" --lane "$n" --json 2>/dev/null)" || lcof=""
+            fi ;;
+    esac
     case "$st" in
     queued)
         [ "$paused" = null ] || { hold_release "$r" "$(lane_dir "$r")" "$f"; return 0; }
@@ -1036,6 +1063,22 @@ act() { # repo file
         fi
         # a paused lane holds: no close-on-merge, no auto-done (the engine's own read of the pause)
         [ "$paused" = null ] || return 0
+        # a lifecycle lane: never close-on-merge; at its stage with lane: done its agents are released
+        # and it goes DONE (it stays open for the stages after); before that it waits
+        if [ -n "$lcof" ]; then
+            # another pull request of the lane still open: it does not go done yet, as below
+            opn="$(jq -r "$STATE_JQ"' open_prs | join(", ")' <<<"$lj")"
+            if [ -n "$opn" ]; then printf 'WAIT %s merged, but PR %s still open; next: it merges or closes\n' "$n" "$opn"; return 0; fi
+            case "$(jq -r '.lane // ""' <<<"$lcof")" in
+                done | closed)
+                    # shellcheck disable=SC2015
+                    out="$(bash "$HERDR_GRAPH_SCRIPTS/dispose.sh" --repo "$r" --lane "$n" 2>&1)" && { printf 'DID %s %s\n' "$n" "$out"; MOVED=1
+                        lane_sh transition --repo "$r" --lane "$n" --to "done" --reason "merged; its lifecycle keeps it open: $(lifecycle_wait "$lcof")" >/dev/null && act "$r" "$f"; } ||
+                        dispose_held "$r" "$n" "$out" "the lifecycle's done stage releases them" ;;
+                *) printf 'WAIT %s %s\n' "$n" "$(lifecycle_wait "$lcof")" ;;
+            esac
+            return 0
+        fi
         # who moves it on: finish_owner, the rule the view's finish field shows (settings only: each
         # stop has its own line below)
         out="$(finish_owner "$sess" "$r" "$n" "$lj" settings)"
@@ -1073,6 +1116,19 @@ act() { # repo file
         action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
         if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+        # a lifecycle lane closes at its last stage (lane: closed), never before: no close question
+        if [ -n "$lcof" ]; then
+            if [ "$(jq -r '.lane // ""' <<<"$lcof")" = closed ]; then
+                if out="$(IN_ACT=1 CLOSE_PERM="lifecycle on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
+                    printf 'DID %s %s at the last stage of its lifecycle\n' "$n" "$out"; MOVED=1
+                else
+                    printf 'WAIT %s %s; next: the user\n' "$n" "$(head -1 <<<"$out")"
+                fi
+            else
+                printf 'WAIT %s %s\n' "$n" "$(lifecycle_wait "$lcof")"
+            fi
+            return 0
+        fi
         local why=""
         # who closes it: finish_owner, the rule the view's finish field shows (settings only): close-on-merge
         # (the merge was verified, nothing is planned after it), else auto-close. A lane whose only done
@@ -4911,6 +4967,9 @@ close_lane() {
         lane_sh note --repo "$r" --lane "$n" --text "close: $perm" >/dev/null
     elif [ "$(jq -r '.close_permission.by // ""' <<<"$lj")" != "" ]; then
         :
+    elif [ "${CLOSE_PERM:-}" = "lifecycle on" ] && [ "$(bash "$HERE/lifecycle.sh" stage --repo "$r" --lane "$n" --json 2>/dev/null | jq -r '.lane // ""')" = closed ]; then
+        # the lane's lifecycle reached its last stage (lane: closed), each stage after the merge the user's
+        perm="lifecycle: its last stage"; lane_sh note --repo "$r" --lane "$n" --text "close: its lifecycle reached its last stage" >/dev/null
     elif [ "${CLOSE_PERM:-}" = "afk cleanup" ]; then
         # cleanup.sh run --afk, after the nine checks of an AFK worktree removal held
         perm="AFK worktree removal"; lane_sh note --repo "$r" --lane "$n" --text "close: AFK worktree removal: its nine checks held (cleanup.sh run --afk)" >/dev/null

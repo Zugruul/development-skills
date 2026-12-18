@@ -36,6 +36,8 @@ const MAPPED: Record<string, readonly string[]> = {
   IngestBoard: ['ingestBoard'],
   BoardTask: ['ingestBoardTask'],
   BoardSection: ['ingestBoardSection'],
+  LaneLifecycle: ['lifecycle'],
+  LifecycleStage: ['lifecycleStage'],
   StatsWindow: ['statsWindow'],
   AnswerStats: ['answerStats'],
   Entered: ['entered'],

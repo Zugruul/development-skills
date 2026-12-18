@@ -2,6 +2,7 @@
 // checked for the fields the panel needs, and optional ones get defaults.
 // A bad entry is skipped and counted, never thrown.
 
+import {toLifecycle} from '../model/lifecycle.js';
 import {SECTION_ORDER} from '../model/derive.js';
 import {toFiles} from '../model/file-refs.js';
 import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
@@ -468,6 +469,7 @@ function toLane(raw: unknown): Lane | null {
     ...((m) => (m ? {monitor: m} : {}))(toMonitor(raw['monitor'])),
     ...((g) => (g ? {ingest: g} : {}))(toIngest(raw['ingest'])),
     ...(isObject(raw['ingest_from']) ? {ingest_from: {lane: str(raw['ingest_from']['lane']), id: str(raw['ingest_from']['id'])}} : {}),
+    ...((lc) => (lc ? {lifecycle: lc} : {}))(toLifecycle(raw['lifecycle'])),
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),
     ...toStats(raw),

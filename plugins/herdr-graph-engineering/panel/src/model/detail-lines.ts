@@ -2,6 +2,7 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
+import {lifecycleLines} from './lifecycle.js';
 import {duration, fit, nodeMark, nodeTime, prLabel, prParts, prTone, seconds, splitRecent} from './derive.js';
 import {lanePrs} from './epics.js';
 import {prLine} from './epics-cells.js';
@@ -225,6 +226,8 @@ export function graphHead(lane: Lane, width: number, now = '', board: BoardOpts 
   } else if (laneReason(lane)) {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
+  // a lane under a lifecycle: every stage, when and by whom, and the user's next step as a button
+  out.push(...lifecycleLines(lane, width, now));
   // an ingest lane's tasks by status, under its question (a proposal) and above its map: what the user reads first
   const tasks = boardLines(lane, width, board.ui, board.lanes, board.epics);
   if (tasks.length) out.push(...tasks, []);

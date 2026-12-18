@@ -150,6 +150,7 @@ A change of confirmed rules is **weakening** when it is one of these (`data-rule
 - a `declared.sources` or `declared.probes` entry that reads `none` or a system with no mark (new, or with a new command), or that reads a system with fewer tags than before;
 - a new `declared.releases` entry, a new label in it, or a change of its `vendor` or read.
 - a new kind of write in `actions.<source>` (`allow-action`, section "Protected writes");
+- a lifecycle's writes allowed in `lifecycle_writes.<source>.<name>`, new or for a changed file (`allow-lifecycle`, section "Protected writes");
 - a sanitizer allow-list (`sources.<name>.keep`) that keeps a field more than the list in force, also a removed list when the built-in list is wider (section "The intake sanitizer").
 
 Every change of rules that are not confirmed (`missing`, `unconfirmed`) counts as weakening.
@@ -381,6 +382,7 @@ The same command asks for **one write upstream** on a marked source: a status ch
 - **The allow-list.** Only an action kind in `actions.<source>` of the confirmed rules (`actions: {clickup: [status, comment]}`). Else `ACTION NOT ALLOWED <kind> on <source>` (exit 6), and no lane. `data-rules.sh allow-action --source S --action KIND` adds a kind: it is weakening, so only the user's typed line in a terminal adds it (`I confirm: the orchestrator may ask for KIND writes to S, each one after my allow.`); `--words` is refused. `--remove` takes a kind off (stricter).
 - **A comment only from a template.** `--value template:NAME` names `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/action-templates/NAME.md`, the user's own file; `--var KEY=VALUE` fills each `{KEY}`. Free text is refused (exit 2), a missing template is `NO TEMPLATE` (exit 6), a field left is `TEMPLATE FIELDS LEFT` (exit 6). The item, the value and each variable get the same PII scan as the request (`PROTECTED TEXT`).
 - **Every write waits for the user.** The request records `action: {kind, item, value}` and its NEEDS YOU question starts `WRITE to <source>: ...`. A standing fetch rule (`allow-fetch`) never skips a write. Under AFK it waits.
+- **A lifecycle's writes** ([lifecycle.md](lifecycle.md)): `protected-request ... --lifecycle NAME --lane L` is the status a lane's lifecycle stage sets. The item must be a task lane L works on (the item an ingest lane fed it, or an `ingest.sh link`), else `NOT LINKED` (exit 6). It is allowed without a question (`allowed by the lifecycle rule`, the request's `by: lifecycle NAME`) only when the user ran `data-rules.sh allow-lifecycle --source S --lifecycle NAME` in a terminal (weakening: the typed line `I confirm: lifecycle NAME may set its statuses on S tasks without asking me each time.`; `--words` is refused), the lifecycle file still writes the same (the allow keeps the hash of its name, tracker and statuses, `lifecycle.sh writes NAME --source S --sha`), and the value is one of its statuses. Any other case asks, as every write. `--remove` takes the allow back.
 - **The fetch agent** gets a section "The write" in its brief: it makes that one change with the source's own write tool, nothing else, and pipes one line into `fetch-write`: `{id, action, ok, before, after}`. These four fields are on every built-in allow-list; the item's text is never written back.
 - The lane's node ends as for a read: `pass` with the inbox file (the outcome), or `fail` with the reason.
 
@@ -445,6 +447,8 @@ data-rules.sh request --lane L [--node N] (--source S --what W --why Y | --line 
 data-rules.sh protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]
 data-rules.sh protected-request --source S --action status|label|comment --item ID --value V [--var K=V]... --why Y [--workspace WS] [--repo DIR]
 data-rules.sh allow-action --source S --action status|label|comment [--remove] [--words W]
+data-rules.sh protected-request --source S --lifecycle NAME --lane L --action status --item ID --value V --why Y [--workspace WS] [--repo DIR]
+data-rules.sh allow-lifecycle --source S --lifecycle NAME [--remove] [--words W]
 data-rules.sh allow|deny --lane L --id ID --words W [--repo DIR]
 data-rules.sh allow-fetch --lane L --source S [--words W]
 data-rules.sh sanitize --check
