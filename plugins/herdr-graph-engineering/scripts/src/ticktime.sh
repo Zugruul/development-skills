@@ -131,6 +131,8 @@ tt_write() {
         rm -f "$f.tmp.$$"
     fi
     [ -z "$TT_CALLS" ] || rm -f "$TT_CALLS"
+    # the same run time in the operation time log (src/optime.sh), for the plugin-health percentiles
+    if [ -z "${lane:-}" ]; then ot_add full-tick "$((TT_MS - TT_T0))" "$1"; else ot_add lane-tick "$((TT_MS - TT_T0))" "$1"; fi
     TT_CALLS="" TT_WAIT=0
     return 0
 }
