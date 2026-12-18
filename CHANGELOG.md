@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.5 — 2026-12-18
+
+- fix(herdr-graph-engineering): a monitor finding reaches the user as a short, plain question with options (#1034) (`c570fade`)
+
 ### v0.145.4 — 2026-12-18
 
 - fix(herdr-graph-engineering): a full tick does less fixed work, and the time log covers the client hooks and the panel refresh (#1033) (`2ea0ea08`)
