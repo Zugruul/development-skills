@@ -1,6 +1,9 @@
  ▌control│epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
- ▸ NEEDS YOU (1) · paint-fence
+ ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [answer] [start] [focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  NEEDS YOU (1) ▸ on the card a… [N address all]
 
  MONITORING (2)                        [expand]
@@ -18,9 +21,6 @@
  ‹ gra  rep  act  inf  obs  sta  7 data ›
 
  no data yet: this monitor has no data streams
-
-
-
 
 
 

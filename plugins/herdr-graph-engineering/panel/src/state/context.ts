@@ -201,7 +201,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
-  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}), folded: !state.cardOpen,
+  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
     buttons}, inp.columns - 2, cardH) : []};
   const su = inp.snap.standup;
   const screenHeight = placed ? Math.max(1, layout.listRows) : listHeight;

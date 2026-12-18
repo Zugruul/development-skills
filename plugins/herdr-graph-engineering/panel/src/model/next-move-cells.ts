@@ -40,9 +40,9 @@ export type CardLine = readonly CardSeg[];
  * waits or the pane is short; else 3 and the Reason's lines (reasonRows), and one more with the also: line (two or more
  * items need you).
  */
-export function cardRows(state: {readonly strip: boolean; readonly screen: Screen; readonly cardOpen?: boolean}, paneRows: number, hasMoves: boolean, also = false, reason = 1): number {
+export function cardRows(state: {readonly strip: boolean; readonly screen: Screen}, paneRows: number, hasMoves: boolean, also = false, reason = 1): number {
   if (!state.strip || state.screen === 'standup' || paneRows < CARD_MIN_ROWS) return 0;
-  if (!hasMoves || state.cardOpen === false) return 1;
+  if (!hasMoves) return 1;
   return paneRows >= CARD_FULL_ROWS ? 3 + reason + (also ? 1 : 0) : 1;
 }
 
@@ -131,8 +131,6 @@ export interface CardView {
   readonly also?: CardAlso | null;
   /** The references that exist, with their links (source/reason-links.ts). */
   readonly links?: ReadonlyMap<string, ReasonLink>;
-  /** Folded (the default): one header line, its count and the lane of its move; a click on it opens the card. */
-  readonly folded?: boolean;
 }
 
 const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
@@ -216,11 +214,6 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const stepBtn = (text: string, delta: 1 | -1): CardSeg => ({text, tone: stepTone, intent: step(delta)});
   const age = ageText(m.since, view.now);
   const tail = `${m.label}${age ? ` · ${age}` : ''}`;
-  if (view.folded) {
-    const count = m.tier === 1 ? view.moves.filter((x) => x.tier === 1).length : view.moves.length;
-    const text = fit(`▸ ${m.tier === 1 ? 'NEEDS YOU' : 'NEXT'} (${count}) · ${m.name}`, width);
-    return [[mv(text, {bold: true, intent: {type: 'cardFold', open: true}}), {text: ' '.repeat(Math.max(0, width - text.length)), tone: 'dim'}]];
-  }
   if (rows === 1) {
     const one = m.ref.kind === 'request' && m.kind !== 'ui' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons[0] : view.buttons.find((b) => b.act !== 'dismiss');
     const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), stepBtn('[›]', 1)];
@@ -240,7 +233,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const epic = m.epic && epicRoom >= Math.min(6, m.epic.length) ? ` · ${fit(m.epic, epicRoom)}` : '';
   const headText = fit(`${m.name}${epic} · ${tail}`, headRoom);
   const pad = Math.max(1, width - 2 - nextWord.length - headText.length - rightLen);
-  const line1: CardLine = [bar, mv(nextWord, {bold: true, intent: {type: 'cardFold', open: false}}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
+  const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
     {text: counter, tone: 'grey'}, stepBtn('[‹]', -1), stepBtn('[›]', 1)];
   const also = rows >= 5 ? view.also : null;
   const shown = fitButtons(view.buttons, width - 2);

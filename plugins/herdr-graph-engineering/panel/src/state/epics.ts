@@ -294,7 +294,7 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
       if (state.filter) return [{...state, filter: '', epicsScroll: 0, message: 'filter cleared'}, null];
       return switchScreen(state, 'control');
     case 'help': case 'alerts': case 'stats': case 'look': case 'lookStep': case 'lookReset': case 'strip': case 'refresh': case 'open': case 'openFiles': case 'openPlan':
-    case 'choose': case 'disarm': case 'filterStart': case 'card': case 'cardStep': case 'cardFold': case 'cardDismiss': case 'text': case 'edit': case 'caret': return null;
+    case 'choose': case 'disarm': case 'filterStart': case 'card': case 'cardStep': case 'cardDismiss': case 'text': case 'edit': case 'caret': return null;
     default: return [{...state, message: 'that key acts on the control screen (` switches the screen)'}, null];
   }
 }
