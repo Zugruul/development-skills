@@ -749,10 +749,26 @@ push() { # session
 # so two passes never send it twice; a failed send gives the claim back. Another client kind is
 # marked done: the self-update report tells the user what to do there.
 # /reload-plugins is a client command and starts no turn, so a wake follows it (reload_wake).
-RELOAD_WAIT="${HERDR_GRAPH_RELOAD_WAIT:-60}" RELOAD_POLL="${HERDR_GRAPH_RELOAD_POLL:-1}"
+# A reload the user typed is seen on the screen (reload_manual) and gets the same wake.
+RELOAD_WAIT="${HERDR_GRAPH_RELOAD_WAIT:-60}" RELOAD_POLL="${HERDR_GRAPH_RELOAD_POLL:-1}" RELOAD_RECHECK="${HERDR_GRAPH_RELOAD_RECHECK:-5}"
+RELOAD_RESUME="Resume: run the after-a-compaction steps (engine.sh loop --ensure, resume.sh), then handle the open events (notify.sh list)."
 reload_file() { printf '%s/reload.want\n' "$(session_dir)"; }
+# The screen shows Claude Code's "Reloaded:" line; styles are removed first, as they can split it.
+reload_seen() { # screen text with ANSI styles
+    printf '%s' "$1" | jq -Rse 'gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | test("Reloaded:")' >/dev/null 2>&1
+}
+# The last prompt above the input box is /reload-plugins, with its "Reloaded:" line: nothing ran since.
+reload_last() { # screen text with ANSI styles
+    printf '%s' "$1" | jq -Rse '
+        [split("\n")[] | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\r"; "")] as $l
+        | [range(0; $l | length) as $i | select($l[$i] | test("^\\s*[❯›]")) | $i] as $p
+        | ($p | length) >= 2
+          and ($l[$p[-2]] | test("^\\s*[❯›][\\s ]*/reload-plugins\\s*$"))
+          and ([$l[($p[-2] + 1):$p[-1]][] | select(test("Reloaded:"))] | length > 0)' >/dev/null 2>&1
+}
 reload_push() { # session
     local s="$1" want agent kind status name old
+    reload_manual "$s"
     want="$(cat "$(reload_file)" 2>/dev/null)" || return 0
     [ -n "$want" ] || return 0
     if [ "$(state_read "$s" | jq -r '.reloaded // ""')" = "$want" ]; then
@@ -779,7 +795,8 @@ reload_push() { # session
 }
 
 # Waits at most RELOAD_WAIT seconds for the reload to finish (the "Reloaded:" line, the agent idle
-# with an empty input box), then sends the wake. Not finished in time: the wake still goes, and says so.
+# with an empty input box), then sends the wake. Not seen in time: one more check RELOAD_RECHECK
+# seconds later; then the wake still goes, and says so.
 reload_wake() { # session, update
     local s="$1" want="$2" end agent name screen
     end=$(($(date +%s) + RELOAD_WAIT))
@@ -788,31 +805,63 @@ reload_wake() { # session, update
         agent="$(orchestrator_agent "$s")" || continue
         case "$(jq -r '.agent_status // ""' <<<"$agent")" in idle | done) ;; *) continue ;; esac
         name="$(jq -r .name <<<"$agent")" screen="$(orchestrator_screen "$name")"
-        case "$screen" in *Reloaded:*) box_empty "$screen" claude && break ;; esac
+        reload_seen "$screen" && box_empty "$screen" claude && break
     done
     reload_wake_send "$s" "$want"
+    [ $? -ne 3 ] || { sleep "$RELOAD_RECHECK"; reload_wake_send "$s" "$want"; }
 }
 
 # The wake, once per update, only into an idle or done orchestrator with an empty input box.
+# A first call that does not see the "Reloaded:" line sends nothing and returns 3: the next call,
+# RELOAD_RECHECK seconds or more later, sends the wake with what the screen shows then.
 reload_wake_send() { # session, update
-    local s="$1" want="$2" agent name screen old text
+    local s="$1" want="$2" agent name screen old text st
     [ "$(state_read "$s" | jq -r '.woken // ""')" != "$want" ] || return 0
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
     case "$(jq -r '.agent_status // ""' <<<"$agent")" in idle | done) ;; *) return 0 ;; esac
     name="$(jq -r .name <<<"$agent")" screen="$(orchestrator_screen "$name")"
     box_empty "$screen" claude || return 0
+    if reload_seen "$screen"; then
+        text="${EVENT_PREFIX}plugins reloaded after an update."
+    else
+        st="$(state_read "$s")"
+        if [ "$(jq -r '.reload_checked // ""' <<<"$st")" != "$want" ]; then
+            state_change "$s" '.reload_checked = $v | .reload_checked_at = $now' --arg v "$want" --argjson now "$(clock)"
+            return 3
+        fi
+        [ $(($(clock) - $(jq -r '.reload_checked_at // 0' <<<"$st"))) -ge "$RELOAD_RECHECK" ] || return 3
+        text="${EVENT_PREFIX}/reload-plugins was typed after an update; the reload was not confirmed: if the new version is not loaded, ask the user to type /reload-plugins in this chat."
+    fi
     state_lock "$s" || return 0
     old="$(state_read "$s")"
     if [ "$(jq -r '.woken // ""' <<<"$old")" = "$want" ]; then state_unlock; return 0; fi
-    state_write "$s" "$(jq -c --arg v "$want" '.woken = $v' <<<"$old")"
+    state_write "$s" "$(jq -c --arg v "$want" --argjson now "$(clock)" '.woken = $v | .reload_woke_at = $now' <<<"$old")"
     state_unlock
-    case "$screen" in
-        *Reloaded:*) text="${EVENT_PREFIX}plugins reloaded after an update." ;;
-        *) text="${EVENT_PREFIX}/reload-plugins was typed after an update; the reload was not confirmed." ;;
-    esac
-    text="$text Resume: run the after-a-compaction steps (engine.sh loop --ensure, resume.sh), then handle the open events (notify.sh list)."
-    hx agent prompt "$name" "$text" >/dev/null 2>&1 || state_change "$s" '.woken = ""'
+    hx agent prompt "$name" "$text $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.woken = "" | .reload_woke_at = 0'
+}
+
+# A reload typed by the user (or one the auto-update wake has not covered): an idle Claude Code
+# orchestrator with an empty input box whose last prompt is /reload-plugins with its "Reloaded:"
+# line gets one wake. Signal: the screen, as Claude Code runs no hook on /reload-plugins. One wake
+# per RELOAD_WAIT seconds (two reloads close together wake once); after the wake its prompt is
+# the last one, so the same reload is not seen again. A pending auto-update wake owns the reload.
+reload_manual() { # session
+    local s="$1" agent name screen want st old
+    agent="$(orchestrator_agent "$s")" || return 0
+    [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
+    case "$(jq -r '.agent_status // ""' <<<"$agent")" in idle | done) ;; *) return 0 ;; esac
+    name="$(jq -r .name <<<"$agent")" screen="$(orchestrator_screen "$name")"
+    box_empty "$screen" claude && reload_last "$screen" || return 0
+    want="$(cat "$(reload_file)" 2>/dev/null)" || want=""
+    st="$(state_read "$s")"
+    if [ -n "$want" ] && [ "$(jq -r '.reloaded // ""' <<<"$st")" = "$want" ] && [ "$(jq -r '.woken // ""' <<<"$st")" != "$want" ]; then return 0; fi
+    state_lock "$s" || return 0
+    old="$(state_read "$s")"
+    if [ $(($(clock) - $(jq -r '.reload_woke_at // 0' <<<"$old"))) -lt "$RELOAD_WAIT" ]; then state_unlock; return 0; fi
+    state_write "$s" "$(jq -c --argjson now "$(clock)" '.reload_woke_at = $now' <<<"$old")"
+    state_unlock
+    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.reload_woke_at = 0'
 }
 
 list_events() { # session
