@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.143.2 — 2026-12-18
+
+- fix(herdr-graph-engineering): the next move card never folds; only the sections do (#1022) (`edf181a7`)
+
 ### v0.143.1 — 2026-12-18
 
 - fix(herdr-graph-engineering): resume reads the current view without a tick (#1021) (`430cb552`)
