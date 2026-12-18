@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.143.3 — 2026-12-18
+
+- fix(herdr-graph-engineering): resume prints at once after a lane change (#1023) (`25ee243e`)
+
 ### v0.143.2 — 2026-12-18
 
 - fix(herdr-graph-engineering): the next move card never folds; only the sections do (#1022) (`edf181a7`)

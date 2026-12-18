@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # run-tests: alone
 # section-resumefast.sh -- sourced by run-tests.sh; do not run standalone.
-# resume.sh with many lanes (6 repositories, 15 open lanes, 60 closed ones): while the engine loop
+# resume.sh with many lanes (6 repositories, 15 open lanes, 180 closed ones): while the engine loop
 # runs and each view.json is newer than its open lane files and live.json, resume reads the view as
 # it is: it runs no tick, ends within a time limit and prints the same block as a run that ticks.
-# A lane file or a live.json newer than the view, or no live loop, makes it tick as before.
+# A lane file or a live.json newer than the view (the slow path): resume prints the block from the
+# view at once, marks each changed lane "changed since the last tick", and starts the tick in the
+# background. No live loop, or --fetch, makes it tick first as before.
 # It runs alone (a timing bench).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
@@ -25,7 +27,7 @@ jq -cn --arg t "$RF_TMP" '{agents: {o: {name: "graph", pane_id: "w1:p1", agent: 
 rf lane new --repo "$RF_TMP/repo1" --lane l1a --pattern solo --idea "idea 1a" --owner graph --gate true --branch feat/l1a >/dev/null 2>&1
 rf lane note --repo "$RF_TMP/repo1" --lane l1a --text "a note" >/dev/null
 RF_SRC="$RF_TMP/repo1/.git/herdr-graph/l1a.yaml"
-# the other lanes are copies of it: 15 open (3 in repositories 1 to 3, 2 in 4 to 6), 10 closed per repository
+# the other lanes are copies of it: 15 open (3 in repositories 1 to 3, 2 in 4 to 6), 30 closed per repository
 for i in 1 2 3 4 5 6; do
     d="$RF_TMP/repo$i/.git/herdr-graph"
     mkdir -p "$d/closed"
@@ -33,12 +35,12 @@ for i in 1 2 3 4 5 6; do
         [ "$i" -le 3 ] || [ "$j" != c ] || continue
         [ "$i$j" = 1a ] || sed -e "s/l1a/l$i$j/g" -e "s#/repo1\$#/repo$i#" -e "s/idea 1a/idea $i$j/" "$RF_SRC" >"$d/l$i$j.yaml"
     done
-    for k in 0 1 2 3 4 5 6 7 8 9; do
+    for k in $(seq 10 39); do
         sed -e "s/l1a/c$i$k/g" -e "s#/repo1\$#/repo$i#" -e 's/^state: working$/state: closed/' "$RF_SRC" >"$d/closed/c$i$k.yaml"
     done
 done
 check "the fixture has 15 open lanes" "15" "$(find "$RF_TMP"/repo*/.git/herdr-graph -maxdepth 1 -name '*.yaml' | wc -l | tr -d ' ')"
-check "and 60 closed ones" "60" "$(find "$RF_TMP"/repo*/.git/herdr-graph/closed -name '*.yaml' | wc -l | tr -d ' ')"
+check "and 180 closed ones" "180" "$(find "$RF_TMP"/repo*/.git/herdr-graph/closed -name '*.yaml' | wc -l | tr -d ' ')"
 # ticks so far: each tick run of a lane folder adds one line to its ticktime.jsonl
 rfticks() { cat "$RF_TMP"/repo*/.git/herdr-graph/ticktime.jsonl 2>/dev/null | wc -l | tr -d ' '; }
 # the block without its first line (the RESUME line holds the time)
@@ -65,23 +67,43 @@ got="$(rfblock)"
 secs=$(($(date +%s) - t0))
 check "no tick ran" "$n0" "$(rfticks)"
 check_eq "the block is the same as the one a tick gives" "$want" "$got"
-check "resume with 15 open and 60 closed lanes ends within $RF_LIMIT s (${secs}s)" "fast" "$([ "$secs" -lt "$RF_LIMIT" ] && echo fast || echo "${secs}s")"
+check "resume with 15 open and 180 closed lanes ends within $RF_LIMIT s (${secs}s)" "fast" "$([ "$secs" -lt "$RF_LIMIT" ] && echo fast || echo "${secs}s")"
 
-echo "== resumefast: a lane file or live.json newer than the view makes it tick =="
+echo "== resumefast: a lane file or live.json newer than the view: the block at once, the changed lanes marked, the tick in the background =="
+# the background tick of a resume: wait for it (at most 120 s), so the next read sees its view
+rfbg() { local k=0; while [ -e "$RF_ST/resume-tick.pid" ] && [ "$k" -lt 1200 ]; do sleep 0.1; k=$((k + 1)); done; }
+rfslow() { # name of the case: one resume, timed, into $got and $secs
+    local t0
+    t0="$(date +%s)"
+    got="$(rfblock)"
+    secs=$(($(date +%s) - t0))
+    check "$1: resume ends within $RF_LIMIT s (${secs}s)" "fast" "$([ "$secs" -lt "$RF_LIMIT" ] && echo fast || echo "${secs}s")"
+}
 sleep 1
 touch "$RF_TMP/repo4/.git/herdr-graph/l4a.yaml"
+rfslow "a lane file newer than its view.json"
+check "the block names the changed lane" "  changed since the last tick: its lane file" "$(awk '/^lane / {on = ($2 == "l4a")} on' <<<"$got")"
+check "the block shows the 15 open lanes" "LANES (15 open" "$got"
+check "its header says a tick runs in the background" "a tick runs in the background" "$got"
+check_eq "only that lane is marked" "1" "$(grep -c '^  changed since the last tick' <<<"$got")"
+rfbg
+check "the background tick ran" "no pid" "$([ -e "$RF_ST/resume-tick.pid" ] && echo "still running" || echo "no pid")"
 n0="$(rfticks)"
 got="$(rfblock)"
-check "a lane file newer than its view.json: resume ticks" "ticked" "$([ "$(rfticks)" -gt "$n0" ] && echo ticked || echo "no tick")"
-check_eq "with the same block" "$want" "$got"
-n0="$(rfticks)"
-rfblock >/dev/null
 check "after that tick the view is current again: no tick" "$n0" "$(rfticks)"
+check_eq "and the block is the one a tick gives" "$want" "$got"
 sleep 1
 printf '{"fetched": 1, "agents": {}}\n' >"$RF_TMP/repo2/.git/herdr-graph/live.json"
-n0="$(rfticks)"
-rfblock >/dev/null
-check "a live.json newer than its view.json: resume ticks" "ticked" "$([ "$(rfticks)" -gt "$n0" ] && echo ticked || echo "no tick")"
+rfslow "a live.json newer than its view.json"
+check_eq "each lane of that repository is marked" "3" "$(grep -c "^  changed since the last tick: the agents' live state" <<<"$got")"
+rfbg
+sleep 1
+sed -e "s/l1a/l6z/g" -e "s#/repo1\$#/repo6#" -e "s/idea 1a/idea 6z/" "$RF_SRC" >"$RF_TMP/repo6/.git/herdr-graph/l6z.yaml"
+rfslow "a new lane file the view does not have yet"
+check "the block names the new lane" "lane l6z (repo $RF_TMP/repo6): new since the last tick" "$got"
+rfbg
+rm -f "$RF_TMP/repo6/.git/herdr-graph/l6z.yaml"
+rf engine tick --repo "$RF_TMP/repo6" >/dev/null 2>&1
 n0="$(rfticks)"
 rf resume --session graph --fetch >/dev/null 2>&1
 check "--fetch always ticks" "ticked" "$([ "$(rfticks)" -gt "$n0" ] && echo ticked || echo "no tick")"
