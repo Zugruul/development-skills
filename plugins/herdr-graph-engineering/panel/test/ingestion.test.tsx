@@ -96,7 +96,7 @@ test('the column titles and one line per lane: name, buf, today, fed, fetch, the
   assert.ok(head?.kind === 'lane' && head.folded, 'an ingest lane starts folded');
   const line = ingestLine(head.lane, true, WIDTH);
   assert.equal(line.text.length, WIDTH);
-  assert.match(line.text, /^▸ ↓ ingest-devskills-bugs\s+7\/10\s+1\s+fix-panel-wrap\s+15:02\s+\[stop\] x$/);
+  assert.match(line.text, /^▸ ingest-devskills-bugs\s+7\/10\s+1\s+fix-panel-wrap\s+15:02\s+\[stop\] x$/);
   assert.equal(line.text.slice(line.stop, line.stopTo), '[stop]');
   assert.equal(line.text[line.close], 'x');
 });
