@@ -1063,6 +1063,9 @@ act() { # repo file
         # a lifecycle lane: never close-on-merge; at its stage with lane: done its agents are released
         # and it goes DONE (it stays open for the stages after); before that it waits
         if [ -n "$lcof" ]; then
+            # another pull request of the lane still open: it does not go done yet, as below
+            opn="$(jq -r "$STATE_JQ"' open_prs | join(", ")' <<<"$lj")"
+            if [ -n "$opn" ]; then printf 'WAIT %s merged, but PR %s still open; next: it merges or closes\n' "$n" "$opn"; return 0; fi
             case "$(jq -r '.lane // ""' <<<"$lcof")" in
                 done | closed)
                     # shellcheck disable=SC2015
