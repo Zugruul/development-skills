@@ -13,6 +13,7 @@ import {findRequest, openRequests, refKey, type RequestRef} from '../model/reque
 import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
+import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
 import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
@@ -67,7 +68,7 @@ export type Popup =
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
   /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
    * title archive: A, the standup archive as lane.sh standup archive printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive'}
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert'}
   /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
   | {readonly kind: 'look'; readonly cursor: number}
   /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
@@ -163,8 +164,6 @@ export interface PanelState {
   readonly cardArmed: {readonly move: string; readonly act: CardAct; readonly seq: number} | null;
   /** The NEEDS YOU section drawn open; false: folded to its header under the next move card. Kept in panel-ui.json. */
   readonly needsOpen: boolean;
-  /** The next move card drawn open (its Reason and buttons); false, the default: one header line. In memory only. */
-  readonly cardOpen: boolean;
   /** The next move card's own move (model/next-move.ts moveKey), set by [‹][›], Shift+← →, n and [show]: the card
    * keeps it while the cursor is on no row of a move (model/next-move.ts currentMove). In memory only. */
   readonly cardMove: string | null;
@@ -232,6 +231,8 @@ export type Effect =
   | {readonly type: 'standupExclude'; readonly lane: Lane; readonly id: number; readonly exclude: boolean}
   /** [share all] or [share]: lane.sh standup share --all of each lane (the marker at its newest entry). what: the change, for the footer. */
   | {readonly type: 'standupShare'; readonly lanes: readonly Lane[]; readonly what: string}
+  /** [fix] of a panel alert: one prompt to the first live orchestrator of targets (model/alert-why.ts); key: alertFixKey. The panel runs no fix. */
+  | {readonly type: 'alertFix'; readonly key: string; readonly title: string; readonly targets: readonly string[]; readonly message: string}
   | {readonly type: 'closedRequest'; readonly button: ClosedButton; readonly request: ClosedRequest; readonly targets: readonly string[]; readonly message: string; readonly what: string};
 
 /**
@@ -350,7 +351,6 @@ export const INITIAL: PanelState = {
   look: TODAY,
   cardArmed: null,
   needsOpen: false,
-  cardOpen: false,
   cardMove: null,
   handed: new Map(),
 };
@@ -361,12 +361,16 @@ export const HANDED_MS = 30 * 60_000;
 /** The key of [set up epics]: its effect, its draft and its sent mark. */
 export const SETUP_TARGET = 'epics-setup';
 
-/** The hand-overs still open: their lane's card is about the same problem (the request of [set up epics]: there is still no epic), and HANDED_MS did not pass. */
-export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false): PanelState['handed'] {
+/**
+ * The hand-overs still open: their lane's card is about the same problem (the request of [set up epics]: there is still no epic), and HANDED_MS did not pass.
+ * alerts: the [fix] keys of the panel alerts shown now (alertFixKey): one stays as long as its alert, however long.
+ */
+export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false, alerts: readonly string[] = []): PanelState['handed'] {
   if (!handed.size) return handed;
+  const live = new Set(alerts);
   const open = new Set(lanes.flatMap((l) => [handTarget(l), ...(laneNeedsStart(l) ? [needsTarget(laneKey(l))] : [])]));
   if (empty) open.add(SETUP_TARGET);
-  const kept = new Map([...handed].filter(([k, at]) => open.has(k) && now - at < HANDED_MS));
+  const kept = new Map([...handed].filter(([k, at]) => live.has(k) || (open.has(k) && now - at < HANDED_MS)));
   return kept.size === handed.size ? handed : kept;
 }
 
@@ -449,6 +453,7 @@ export function effectTarget(e: Effect): string {
     case 'saveNeedsFold': return 'save-needs-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
+    case 'alertFix': return e.key;
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
     case 'standupExclude': return `${standupTargetPrefix(e.lane)}x${e.id}`;
@@ -494,7 +499,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
   const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
-  const hands = effect.type === 'epicsSetup' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
+  const hands = effect.type === 'epicsSetup' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
   const drafts = sent === null ? state.drafts : keepDraft(state.drafts, sent, '');
@@ -601,10 +606,10 @@ export function foldGroup(state: PanelState, section: Section | null, open: bool
   return flipped === state.flipped ? [state, null] : [{...state, flipped}, null];
 }
 
-/** The NEEDS YOU section open or folded, the next move card with it, the cursor on its header, and the section fold saved. */
+/** The NEEDS YOU section open or folded, the cursor on its header, and the fold saved. The next move card never folds. */
 export function needsFold(state: PanelState, open: boolean): [PanelState, Effect | null] {
-  if (state.needsOpen === open) return state.cardOpen === open ? [state, null] : [{...state, cardOpen: open}, null];
-  return [{...state, needsOpen: open, cardOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
+  if (state.needsOpen === open) return [state, null];
+  return [{...state, needsOpen: open, cursorId: NEEDS_HEADER_ID, message: ''}, {type: 'saveNeedsFold', open}];
 }
 
 /** The card's move (ctx.moves) as the card shows it: by the cursor row, else the card's own move. */
@@ -625,6 +630,15 @@ export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>,
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
 }
 
+/** [fix] of a panel alert: its facts to the first live orchestrator, once per occurrence; the panel runs no fix itself. */
+function alertFix(state: PanelState, n: OrchestratorNeed, ctx: Context): [PanelState, Effect | null] {
+  const key = alertFixKey(n);
+  if (state.handed.has(key)) return [{...state, message: 'the fix is asked already: nothing sent again'}, null];
+  const targets = closedTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+  if (!targets.length) return [{...state, message: NO_ORCHESTRATOR}, null];
+  return [{...state, message: ''}, {type: 'alertFix', key, title: n.title ?? shortTitle('', n.text), targets, message: alertFixMessage(n, [...ctx.lanes.values()])}];
+}
+
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
@@ -640,7 +654,11 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
     return go({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
   }
   if (row?.kind === 'title' && row.dismiss.kind === 'orch') {
-    if (row.dismiss.alert) return [{...state, message: 'nothing to start here; x dismisses it'}, null];
+    if (row.dismiss.alert) {
+      const {session: as, id: aid} = row.dismiss;
+      const n = ctx.needs?.find((x) => x.session === as && x.id === aid);
+      return n ? alertFix(state, n, ctx) : [{...state, message: 'that item is gone'}, null];
+    }
     const {session, id} = row.dismiss;
     // [send]: a prompt only the user can send is typed into the orchestrator's pane and submitted, as its prompt line's Enter
     if (row.prompt !== undefined) return [state, {type: 'typePrompt', session, entry: id, index: 0, text: row.prompt}];
@@ -983,8 +1001,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (intent.type === 'nextKind') return [nextNeeds(state, ctx, undefined, intent.delta), null];
   }
   if (intent.type === 'card') return cardAct(state, intent, ctx);
+  // w on a panel alert's title, or on the folded NEEDS YOU header that holds it: its [why]
+  if (intent.type === 'why' && state.mode === 'list' && (isFoldedNeeds(row) || row?.kind === 'title')) {
+    const m = isFoldedNeeds(row) ? cardMoveOf(state, ctx, row) : ctx.moves?.find((x) => x.kind === 'alert' && moveTitleRow(x)?.id === row?.id);
+    if (m?.kind === 'alert') return cardAct(state, {type: 'card', move: m.ref, act: 'why'}, ctx);
+  }
   if (intent.type === 'cardStep') return cardStep(state, intent.delta, ctx);
-  if (intent.type === 'cardFold') return [state.cardOpen === intent.open ? state : {...state, cardOpen: intent.open}, null];
   // the folded NEEDS YOU header holds the card's item: a, s and x act on it, as its buttons do
   if (isFoldedNeeds(row) && state.mode === 'list' && (intent.type === 'answer' || intent.type === 'start' || intent.type === 'close' || intent.type === 'itemFiles')) {
     const m = cardMoveOf(state, ctx, row);
@@ -1327,7 +1349,11 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return lane && m.ref.kind === 'request' ? answerPopup(state, lane, m.ref.ref) : [{...state, message: 'nothing to answer here'}, null];
     case 'start':
       return startOf(state, moveTitleRow(m) ?? undefined, lane, ctx);
+    case 'why':
+      return m.kind === 'alert' && m.need ? [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'alert', text: alertWhyText(m.need, [...ctx.lanes.values()]), scroll: 0}}, null]
+        : [{...state, message: 'nothing to explain here'}, null];
     case 'fix': case 'approve': {
+      if (m.kind === 'alert' && m.need) return alertFix({...state, cardArmed: null}, m.need, ctx);
       const next = lane ? laneNext(lane) : null;
       const over = handOver(m);
       if (!lane || !next?.wanted || over?.act !== intent.act) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
@@ -1482,7 +1508,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
     case 'note':
-      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
+      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];

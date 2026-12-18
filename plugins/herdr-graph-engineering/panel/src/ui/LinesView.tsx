@@ -27,11 +27,15 @@ export function linkUrl(open: string): string {
 
 /** One segment; a link (`open`) is underlined, an OSC 8 hyperlink, and bold + inverse under the pointer; a lane or an epic a click selects (an ingest board) is underlined. */
 export function SegText({s, hoverOpen = null}: {readonly s: Line[number]; readonly hoverOpen?: string | null}) {
-  if (s.pr) return s.open ? <PrNumber text={s.text} url={s.open} hovered={s.open === hoverOpen} /> : <Text color={prColor[s.pr]}>{s.text}</Text>;
-  if (!s.open && (s.lane || s.epic)) return <Text color={color(s.color)} bold={s.bold} underline>{s.text}</Text>;
-  if (!s.open) return s.bg ? <Text color={color(s.color)} backgroundColor={color(s.bg)} bold={s.bold} inverse={s.inverse}>{s.text}</Text> : <Text color={color(s.color)} bold={s.bold} inverse={s.inverse}>{s.text}</Text>;
+  const bg = s.bg === 'select' ? theme.selectBg : color(s.bg);
+  if (s.pr) {
+    const pr = s.open ? <PrNumber text={s.text} url={s.open} hovered={s.open === hoverOpen} /> : <Text color={prColor[s.pr]}>{s.text}</Text>;
+    return bg ? <Text backgroundColor={bg}>{pr}</Text> : pr;
+  }
+  if (!s.open && (s.lane || s.epic)) return <Text color={color(s.color)} backgroundColor={bg} bold={s.bold} underline>{s.text}</Text>;
+  if (!s.open) return bg ? <Text color={color(s.color)} backgroundColor={bg} bold={s.bold} inverse={s.inverse}>{s.text}</Text> : <Text color={color(s.color)} bold={s.bold} inverse={s.inverse}>{s.text}</Text>;
   const hovered = s.open === hoverOpen;
-  return <Text color={color(s.color)} bold={s.bold || hovered} inverse={s.inverse || hovered} underline>{osc8(linkUrl(s.open), s.text)}</Text>;
+  return <Text color={color(s.color)} backgroundColor={bg} bold={s.bold || hovered} inverse={s.inverse || hovered} underline>{osc8(linkUrl(s.open), s.text)}</Text>;
 }
 
 /**

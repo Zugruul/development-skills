@@ -145,6 +145,11 @@ function laneCause(lane: Lane): {readonly says: string; readonly act: string; re
   return {says: 'This lane needs you, but no cause is recorded.', act: 'Open the lane to see its state.', user: true, refs: []};
 }
 
+/** Whether a step of the lane stopped (its agent gone or failed, or its result not recorded): the engine cannot move it on by itself. */
+export function stepStopped(lane: Lane): boolean {
+  return lane.attention.some((a) => (causeOf(lane, a)?.rank ?? 9) <= 2);
+}
+
 /** Whether a NEEDS YOU lane with no open request waits for the user; else the orchestrator acts next. */
 export function needsUser(lane: Lane): boolean {
   return laneCause(lane).user;

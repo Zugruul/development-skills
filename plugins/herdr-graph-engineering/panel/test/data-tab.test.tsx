@@ -24,7 +24,7 @@ import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
 import {INITIAL as START, update, type PanelState} from '../src/state/hit.js';
 // the card starts folded (collapsed-default.test.tsx); these tests read it open
-const INITIAL = {...START, cardOpen: true};
+const INITIAL = {...START};
 import type {Intent} from '../src/state/intent.js';
 import {App} from '../src/ui/App.js';
 import {GARDEN, LANES, lanesOf, monitor, MONITORS, NOW, ROOT, snapOf} from './epics-fixture.js';
@@ -45,7 +45,7 @@ test('the cards are those of the data pane on the tab of this monitor', () => {
   for (const width of [61, 130]) {
     const pane = gridLines([DATA, {...DATA, lane: 'other'}], {tab: 'watch-soil', focus: -1, zoom: false, windowMs: 3_600_000, filter: '', minLevel: 'debug', follow: true, rowScroll: 0}, T, width, 30);
     const mine = text(FULL, width, {dataWindowMs: 3_600_000});
-    assert.match(mine[0] ?? '', /^watch-soil · 8 streams · updated 12:00/);
+    assert.match(mine[0] ?? '', /^watch-soil · 9 streams · updated 12:00/);
     assert.equal(mine[1], 'window 1h · w changes it');
     assert.deepEqual(mine.slice(3), pane.lines.slice(0, -1).map((l) => lineText(l).trimEnd().replace('  [see all]', '')));
   }

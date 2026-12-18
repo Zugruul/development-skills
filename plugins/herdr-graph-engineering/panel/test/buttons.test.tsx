@@ -16,7 +16,7 @@ import type {GraphNode, Lane, LiveAsk, OrchestratorNeed, PullRequest, Question, 
 import {contextFor} from '../src/state/context.js';
 import {INITIAL as START, update, type PanelState} from '../src/state/hit.js';
 // the card starts folded (collapsed-default.test.tsx); these tests read it open
-const INITIAL = {...START, cardOpen: true};
+const INITIAL = {...START};
 import {ButtonText} from '../src/ui/ButtonText.js';
 import {StartButton} from '../src/ui/StartButton.js';
 import {NO_COLOR, theme} from '../src/ui/theme.js';

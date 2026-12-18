@@ -22,7 +22,7 @@ import type {Intent} from '../src/state/intent.js';
 import {createStore} from '../src/state/store.js';
 import type {Effect} from '../src/state/update.js';
 
-const INITIAL: PanelState = {...FOLDED, needsOpen: true, cardOpen: true};
+const INITIAL: PanelState = {...FOLDED, needsOpen: true};
 const base = FIXTURE.lanes.find((l) => l.lane === 'rate-limit') as Lane;
 const {flow: baseFlow, ...bare} = base;
 const mk = (section: Lane['section'], extra: Partial<Lane> = {}): Lane => ({

@@ -1,9 +1,9 @@
-// The panel opens with everything collapsed: every lane row in every section shows ▸, and the
-// NEEDS YOU card is one header line (its count and the first lane name), not the full card with
-// its Reason and buttons. A click opens and folds the card; n still steps it while it is folded.
+// The panel opens with every lane row in every section folded (▸). The NEEDS YOU / NEXT card never
+// folds: it always shows its title line, Reason, buttons and pager, whatever the NEEDS YOU section's fold.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {laneKey} from '../src/model/derive.js';
+import {NEEDS_HEADER_ID} from '../src/model/row-model.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {splitWidth} from '../src/model/layout.js';
@@ -41,27 +41,38 @@ test('every lane row of every section starts folded, queued lanes too', () => {
   assert.deepEqual(lanes.filter(([, folded]) => !folded).map(([name]) => name), [], 'no lane row is open by default');
 });
 
-test('the NEEDS YOU card starts as one header line with its count and the first lane name, and a click opens it', () => {
-  const ctx = ctxFor(INITIAL);
-  assert.equal(ctx.card.rows, 1, 'the folded card takes one row');
-  const [line] = cardText(INITIAL);
-  assert.match(line ?? '', /▸ NEEDS YOU \(1\) · ask-lane/);
-  assert.doesNotMatch(line ?? '', /\[answer\]|\[focus\]|\[dismiss\]|Question 7 text/, 'no Reason and no buttons while folded');
-  const open = ctx.card.lines[0]?.find((s) => s.intent);
-  assert.deepEqual(open?.intent, {type: 'cardFold', open: true}, 'the header line opens the card');
-  const opened = act(INITIAL, {type: 'cardFold', open: true});
-  assert.ok(ctxFor(opened).card.rows > 1, 'the open card shows its Reason and buttons');
-  assert.match(cardText(opened).join('\n'), /NEEDS YOU/);
-  const head = ctxFor(opened).card.lines[0]?.find((s) => s.intent?.type === 'cardFold');
-  assert.deepEqual(head?.intent, {type: 'cardFold', open: false}, 'the open card folds again from its head');
-  assert.equal(ctxFor(act(opened, {type: 'cardFold', open: false})).card.rows, 1);
+const full = (state: PanelState, what: string): void => {
+  const ctx = ctxFor(state);
+  assert.ok(ctx.card.rows > 1, `${what}: the card shows in full, not one header line`);
+  const text = cardText(state).join('\n');
+  assert.match(text, /NEEDS YOU {2}ask-lane/, `${what}: the title line`);
+  assert.match(text, /Reason: /, `${what}: the Reason line`);
+  assert.match(text, /\[(a )?answer\]/, `${what}: the buttons`);
+  assert.match(text, /1 of \d+ \[‹\]\[›\]/, `${what}: the pager`);
+  assert.doesNotMatch(text, /▸ NEEDS YOU/, `${what}: no folded card`);
+  assert.ok(!ctx.card.lines.flat().some((s) => (s.intent?.type as string) === 'cardFold'), `${what}: nothing on the card folds it`);
+};
+
+test('the NEEDS YOU card always shows in full: at start, under a folded or opened NEEDS YOU section, and after the fold key on that section', () => {
+  assert.equal(INITIAL.needsOpen, false, 'the NEEDS YOU section starts folded');
+  full(INITIAL, 'at start');
+  const onHeader: PanelState = {...INITIAL, cursorId: NEEDS_HEADER_ID};
+  const opened = act(onHeader, {type: 'fold', open: true});
+  assert.equal(opened.needsOpen, true, 'the section opens');
+  full(opened, 'NEEDS YOU section open');
+  const folded = act(opened, {type: 'fold', open: false});
+  assert.equal(folded.needsOpen, false, 'the fold key folds the section');
+  full(folded, 'after the fold key on the NEEDS YOU section');
+  full(act(onHeader, {type: 'fold', open: null}), 'after Space on the NEEDS YOU section');
+  full({...INITIAL, screen: 'epics'}, 'on the epics screen');
+  assert.ok(!('cardOpen' in INITIAL), 'the card has no fold state');
 });
 
-test('a new NEEDS YOU item does not open the card by itself, and n keeps working while it is folded', () => {
+test('a new NEEDS YOU item keeps the card in full, and n steps it', () => {
   const more: ViewSnapshot = {...SNAP, needs: [{session: 'graph', id: 1, title: 'Bump the version', text: 'Bump the version now', prompts: []}]};
   const ctx = contextFor(INITIAL, {snap: more, lanes: new Map(more.lanes.map((l) => [laneKey(l), l])), columns: COLS, paneRows: ROWS,
     listWidth: splitWidth(COLS).list, rowsFor: createRowsCache()});
-  assert.equal(ctx.card.rows, 1);
+  assert.ok(ctx.card.rows > 1);
   const stepped = update(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, ctx)[0];
-  assert.equal(stepped.cardOpen, false, 'n steps the card without opening it');
+  assert.notEqual(stepped.cardMove, INITIAL.cardMove, 'n steps the card');
 });

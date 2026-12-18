@@ -1,6 +1,9 @@
  control│▌epics│standup  ` switches
  ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
- ▸ NEEDS YOU (1) · paint-fence
+ ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [answer] [start] [focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  MONITORING (2)                            [expand] │ watch-soil  monitoring · monitor  (Esc: back)
      name          check  find until                │ ‹ gra  rep  act  inf  obs  sta  7 data ›
  ▸ ◉ watch-soil    11:50  2    the rain …  [stop] x │
@@ -36,9 +39,6 @@
   ▸ Done                           1 epic · 14 days │   11:59:45 warn  api request batch 10 served
                                                     │   11:59:50 info  api request batch 11 served
                                                     │   11:59:55 info  api request batch 12 served
-                                                    │
-                                                    │
-                                                    │
                                                     │
                                                     │
                                                     │

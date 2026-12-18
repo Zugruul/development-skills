@@ -18,8 +18,8 @@ export const mixColor = (name: ColorName, step: number): ColorName => `${name.sp
 export interface Seg {
   readonly text: string;
   readonly color?: ColorName;
-  /** The cell background (the Look's half blocks: ▀ with the top pixel as colour and the bottom one as background). */
-  readonly bg?: ColorName;
+  /** The cell background (the Look's half blocks: ▀ with the top pixel as colour and the bottom one as background); 'select': the selected row's background (ui/theme.ts selectBg). */
+  readonly bg?: ColorName | 'select';
   readonly bold?: boolean;
   readonly inverse?: boolean;
   /** A click opens this URL or file (a link in a report, the report file itself). */

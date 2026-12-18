@@ -34,6 +34,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/result.sh"
 # shellcheck source=src/epoch.sh
 . "$HERE/src/epoch.sh"
+# shellcheck source=src/optime.sh
+. "$HERE/src/optime.sh"
+ot_begin
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -55,6 +58,8 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$agent" ] && [ -n "$file" ] || usage "$USAGE"
+# the send time in the operation time log (src/optime.sh), every way it ends
+trap 'ot_end brief-send' EXIT
 command -v jq >/dev/null 2>&1 || die "MISSING TOOL: jq is not on PATH" 2
 herdr_bin || die "$HERDR_BIN_ERROR" 2
 [ -f "$file" ] && [ -r "$file" ] || die "NOT SENT: no readable file at $file" 1

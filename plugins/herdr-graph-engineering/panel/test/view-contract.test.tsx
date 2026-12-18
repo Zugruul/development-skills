@@ -86,6 +86,7 @@ const NOT_MAPPED: Record<string, string> = {
   OrchestratorNeed: 'from the session files, not from a view file',
   UserNote: 'from the session files, not from a view file',
   AlertRef: 'the panel names its own alerts (live-source.ts), from no view file',
+  AlertDetail: 'the facts of a panel alert, from gh/status.json (source/gh-stale.ts), no view file',
   EpicsRead: 'the last read of epic.sh show --json and why it failed (source/epics-source.ts), from no view file',
   ViewSnapshot: 'the panel read of every view file and session file together',
 };

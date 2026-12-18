@@ -13,6 +13,9 @@
 # The storage epoch fence (epoch_guard): every script that writes or acts calls it.
 # shellcheck source=epoch.sh
 . "${BASH_SOURCE[0]%/*}/epoch.sh"
+# The operation time log (ot_begin, ot_end, ot_add): optime.jsonl for the plugin-health monitor.
+# shellcheck source=optime.sh
+. "${BASH_SOURCE[0]%/*}/optime.sh"
 PLUGIN_ROOT="$(cd "${BASH_SOURCE[0]%/*}/../.." && pwd)"
 INTERVAL="${HERDR_GRAPH_INTERVAL:-2}"
 # The settings a lane agent of kind claude starts and resumes with (claude --settings): no idle
