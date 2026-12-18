@@ -43,7 +43,7 @@ test('the view: the lifecycle is parsed, every stage with when and by whom', () 
   assert.ok(lc);
   assert.equal(lc.stages.length, 4);
   assert.equal(lc.next?.by, 'me');
-  assert.equal(lc.deployWindow, '21:00 UTC');
+  assert.equal(lc.deploy_window, '21:00 UTC');
   assert.equal(toLifecycle({}), null);
   assert.equal(snapOf([LANE]).lanes[0]?.lifecycle?.stage, 'merged');
 });

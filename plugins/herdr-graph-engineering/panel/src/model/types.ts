@@ -868,5 +868,5 @@ export interface LaneLifecycle {
   readonly stages: readonly LifecycleStage[];
   readonly next: {readonly id: string; readonly on: string; readonly by: 'plugin' | 'me'; readonly status: string | null} | null;
   readonly problem: {readonly stage: string; readonly at: string | null} | null;
-  readonly deployWindow: string | null;
+  readonly deploy_window: string | null;
 }

@@ -40,7 +40,7 @@ export function toLifecycle(raw: unknown): LaneLifecycle | null {
     stages,
     next,
     problem,
-    deployWindow: s(raw['deploy_window']),
+    deploy_window: s(raw['deploy_window']),
   };
 }
 
@@ -85,7 +85,7 @@ export function lifecycleLines(lane: Lane, width: number, now: string): Line[] {
   const fileName = lc.file ? lc.file.split('/').pop() ?? lc.file : lc.name;
   const head: Seg[] = [seg('LIFECYCLE ', 'grey', true), {...seg(fileName, 'cyan'), ...(lc.file ? {open: lc.file} : {})}];
   if (lc.items.length) head.push(seg(` · task ${lc.items.join(', ')}`, 'grey'));
-  if (lc.deployWindow) head.push(seg(` · deploy window ${lc.deployWindow}`, 'grey'));
+  if (lc.deploy_window) head.push(seg(` · deploy window ${lc.deploy_window}`, 'grey'));
   const out: Line[] = [...fitSegs(head, width, 2)];
   const idW = Math.min(14, Math.max(...lc.stages.map((st) => st.id.length)) + 2);
   const stW = Math.min(24, Math.max(...lc.stages.map((st) => (st.status ?? '-').length)) + 2);

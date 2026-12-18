@@ -166,14 +166,7 @@
         "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
         "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
         "ingest_from": {"description": "Present on a lane an ingest lane fed.", "type": "object", "required": ["lane", "id"], "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}},
-        "lifecycle": {"description": "Present on a lane that joined a lifecycle (references/lifecycle.md): its stage, the tracker status it set, the lane effect reached (done: kept open; closed: the end), the next stage and who acts, a problem the user marked, the deploy window.", "type": "object", "required": ["name", "stage", "next"],
-          "properties": {"name": {"type": "string"}, "file": {"type": "string", "description": "The lifecycle file (the panel opens it)."}, "items": {"type": "array", "items": {"type": "string"}, "description": "The tracker tasks the lane works on."},
-            "index": {"type": "integer"}, "count": {"type": "integer"}, "since": {"type": ["string", "null"], "description": "When the lane entered its stage; a stage may last days."},
-            "stages": {"type": "array", "items": {"type": "object", "required": ["id", "on", "by", "done"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}, "lane": {"enum": ["done", "closed", null]}, "done": {"type": "boolean"}, "at": {"type": ["string", "null"]}, "who": {"type": ["string", "null"]}}}},
-            "stage": {"type": ["string", "null"]}, "status": {"type": ["string", "null"]}, "lane": {"enum": ["done", "closed", null]},
-            "next": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["id", "on", "by"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}}}]},
-            "problem": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"stage": {"type": "string"}, "at": {"type": "string"}, "by": {"type": "string"}}}]},
-            "deploy_window": {"type": ["string", "null"]}}},
+        "lifecycle": {"$ref": "#/$defs/lifecycle"},
         "review": {"description": "The newest review summary of an open lane; null or missing when none.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/review"}]}
       }
     },
@@ -969,6 +962,17 @@
       "description": "The group of an upstream status: a done or closed section folds by default in the panel.",
       "anyOf": [{"type": "null"}, {"enum": ["not-started", "active", "done", "closed"]}]
     },
+    "lifecycle": {"description": "Present on a lane that joined a lifecycle (references/lifecycle.md): its stage, the tracker status it set, the lane effect reached (done: kept open; closed: the end), the next stage and who acts, a problem the user marked, the deploy window.", "type": "object", "required": ["name", "stage", "next"],
+          "properties": {"name": {"type": "string"}, "file": {"type": "string", "description": "The lifecycle file (the panel opens it)."}, "items": {"type": "array", "items": {"type": "string"}, "description": "The tracker tasks the lane works on."},
+            "index": {"type": "integer"}, "count": {"type": "integer"}, "since": {"type": ["string", "null"], "description": "When the lane entered its stage; a stage may last days."},
+            "stages": {"type": "array", "items": {"$ref": "#/$defs/lifecycleStage"}},
+            "stage": {"type": ["string", "null"]}, "status": {"type": ["string", "null"]}, "lane": {"enum": ["done", "closed", null]},
+            "next": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["id", "on", "by"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}}}]},
+            "problem": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"stage": {"type": "string"}, "at": {"type": "string"}, "by": {"type": "string"}}}]},
+            "deploy_window": {"type": ["string", "null"]}}},
+
+    "lifecycleStage": {"type": "object", "required": ["id", "on", "by", "done"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}, "lane": {"enum": ["done", "closed", null]}, "done": {"type": "boolean"}, "at": {"type": ["string", "null"]}, "who": {"type": ["string", "null"]}}},
+
     "ingestBoardTask": {
       "description": "One task of an ingest board: sanitized fields only. status: the upstream status name, null when the adapter gives none; state: open or closed; lanes: the names of the lanes that work on it.",
       "type": "object",
