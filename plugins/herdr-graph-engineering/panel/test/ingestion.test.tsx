@@ -85,7 +85,7 @@ test('rows are ordered by source: github, jira, clickup, then custom slugs, with
   assert.deepEqual(ingestOrder(snapOf([SENTRY, BUGS]).lanes).map((l) => l.lane), ['ingest-devskills-bugs', 'ingest-prod-api']);
 });
 
-test('the header line holds the two column titles, buf and fetch; one line per lane: name, buf, fetch, then [stop] x', () => {
+test('the header line holds the two column titles, buf and fetch; one line per lane: name, buf, fetch, then x ([stop] is in the detail view)', () => {
   const rows = buildRows(snapOf([BUGS]), opts);
   assert.ok(!rows.some((r) => r.id === 'Hingestion-cols'), 'no column title row');
   const header = rows.find((r) => r.kind === 'header' && r.section === 'ingestion');
@@ -97,8 +97,8 @@ test('the header line holds the two column titles, buf and fetch; one line per l
   assert.ok(head?.kind === 'lane' && head.folded, 'an ingest lane starts folded');
   const line = ingestLine(head.lane, true, WIDTH);
   assert.equal(line.text.length, WIDTH);
-  assert.match(line.text, /^▸ ingest-devskills-bugs\s+7\/10\s+15:02\s+\[stop\] x$/);
-  assert.equal(line.text.slice(line.stop, line.stopTo), '[stop]');
+  assert.match(line.text, /^▸ ingest-devskills-bugs\s+7\/10\s+15:02\s+x$/);
+  assert.ok(!line.text.includes('[stop]'), 'no [stop] on the row');
   assert.equal(line.text[line.close], 'x');
 });
 
@@ -184,18 +184,15 @@ test('s starts the next item, S stops after a confirm, x closes after a confirm;
   assert.match(labels, /x move to closed/);
 });
 
-test('a click on [stop] asks to stop, and on x asks to close', () => {
+test('a click on x asks to close; the row has no [stop] (the detail view has it)', () => {
   const snap = snapOf([BUGS]);
   const rows = ctxFor(INITIAL, snap).rows;
   const line = laneLine(rows, 'ingest-devskills-bugs');
   const head = rows[line];
   assert.ok(head?.kind === 'lane');
   const marks = ingestLine(head.lane, true, WIDTH);
-  for (let col = marks.stop; col < marks.stopTo; col++) {
-    const [asked, none] = update(INITIAL, {type: 'click', line, col}, ctxFor(INITIAL, snap));
-    assert.equal(none, null, `a click at column ${col} of [stop] stops nothing at once`);
-    assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'stop-ingest', `a click at column ${col} of [stop] asks`);
-  }
+  const [left] = update(INITIAL, {type: 'click', line, col: marks.close - 3}, ctxFor(INITIAL, snap));
+  assert.ok(left.popup?.kind !== 'confirm', 'left of x stops nothing');
   const [asked] = update(INITIAL, {type: 'click', line, col: marks.close}, ctxFor(INITIAL, snap));
   assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-ingest');
 });

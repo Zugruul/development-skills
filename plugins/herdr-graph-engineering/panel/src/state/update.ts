@@ -839,6 +839,8 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
 function boardClick(state: PanelState, act: BoardAct, lane: Lane | null): [PanelState, Effect | null] {
   if (!lane) return [state, null];
   const key = laneKey(lane);
+  // [stop] of the board's header: the same confirm as S
+  if (act.kind === 'stop') return [{...state, popup: {kind: 'confirm', key, verb: 'stop-ingest'}}, null];
   const next = {...state, board: boardAct(state.board, key, act), message: ''};
   return [next, act.kind === 'owner' ? {type: 'saveBoardOwner', key, owner: act.owner} : null];
 }

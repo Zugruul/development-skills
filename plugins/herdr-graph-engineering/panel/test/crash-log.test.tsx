@@ -9,10 +9,33 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {test} from 'node:test';
-import {actionText, appendCrash, CRASH_MAX, crashEntry, crashLogPath, installCrashLog, noteAction} from '../src/source/crash-log.js';
+import {Writable} from 'node:stream';
+import {render, Text} from 'ink';
+import {actionText, appendCrash, CLOSED_PANE_EXIT, CRASH_MAX, crashEntry, crashLogPath, guardClosedPane, installCrashLog, noteAction} from '../src/source/crash-log.js';
 
 const child = process.env['CRASH_CHILD'];
-if (child) {
+if (child === 'eio' || child === 'eacces') {
+  // F24: the pane closed, so the last frame Ink writes at unmount fails on the terminal. A fake
+  // stdout: frames go through until the pane "closes", then every write fails with EIO (or EACCES,
+  // a real error). CRASH_WRITES gets the count of writes that reached it after the close.
+  installCrashLog({path: process.env['CRASH_PATH'] ?? '', version: '9.9.9', mode: 'data'});
+  let closed = false;
+  let after = 0;
+  const out = new Writable({
+    write(_chunk, _enc, cb) {
+      if (!closed) { cb(); return; }
+      after++;
+      const code = child === 'eio' ? 'EIO' : 'EACCES';
+      cb(Object.assign(new Error(`write ${code}`), {code, syscall: 'write'}));
+    },
+  });
+  Object.assign(out, {columns: 80, rows: 24, isTTY: true});
+  guardClosedPane(out);
+  process.on('exit', () => { try { writeFileSync(process.env['CRASH_WRITES'] ?? '', String(after)); } catch { /* none */ } });
+  const app = render(<Text>data pane</Text>, {stdout: out as unknown as NodeJS.WriteStream, patchConsole: false, exitOnCtrlC: false});
+  setTimeout(() => { closed = true; app.unmount(); }, 50);
+  setTimeout(() => process.exit(0), 2000);
+} else if (child) {
   // the child half of the process tests: install the log, note an action, then fail as asked
   installCrashLog({path: process.env['CRASH_PATH'] ?? '', version: '9.9.9', mode: 'panel'});
   noteAction('click lane needs-x-click');
@@ -66,6 +89,37 @@ if (child) {
   });
 
   const BUNDLE = fileURLToPath(import.meta.url);
+  test('F24: a write EIO at unmount (a closed pane) exits 129, logs nothing, and no frame follows it', () => {
+    const path = join(dir(), 'panel-crash.log');
+    const status = join(dir(), 'status');
+    const writes = join(dir(), 'writes');
+    const r = spawnSync(process.execPath, [BUNDLE], {env: {...process.env, CRASH_CHILD: 'eio', CRASH_PATH: path, CRASH_WRITES: writes, HERDR_GRAPH_PANEL_STATUS: status}, encoding: 'utf8', timeout: 10_000});
+    assert.equal(r.status, CLOSED_PANE_EXIT, `exit 129, a closed pane (stderr: ${r.stderr})`);
+    assert.equal(CLOSED_PANE_EXIT, 129);
+    assert.equal(readFileSync(status, 'utf8').trim(), '129', 'panel-ink.sh logs no crash for 129');
+    assert.ok(!existsSync(path), 'no crash entry');
+    assert.equal(readFileSync(writes, 'utf8'), '1', 'only the failed write: no Ink frame after it');
+    assert.doesNotMatch(r.stderr, /EIO/);
+  });
+
+  test('F24: another stdout error (EACCES) is still a crash: logged, exit 1', () => {
+    const path = join(dir(), 'panel-crash.log');
+    const status = join(dir(), 'status');
+    const r = spawnSync(process.execPath, [BUNDLE], {env: {...process.env, CRASH_CHILD: 'eacces', CRASH_PATH: path, CRASH_WRITES: join(dir(), 'w'), HERDR_GRAPH_PANEL_STATUS: status}, encoding: 'utf8', timeout: 10_000});
+    assert.equal(r.status, 1, `exit 1 (stderr: ${r.stderr})`);
+    assert.match(readFileSync(path, 'utf8'), /uncaughtException pid \d+ version 9\.9\.9 mode data\n[^\n]*\nError: write EACCES/);
+    assert.equal(readFileSync(status, 'utf8').trim(), '1');
+  });
+
+  test('guardClosedPane: EPIPE is a closed pane too', () => {
+    const out = new Writable({write(_c, _e, cb) { cb(); }});
+    let code = -1;
+    guardClosedPane(out, (c) => { code = c; });
+    out.emit('error', Object.assign(new Error('write EPIPE'), {code: 'EPIPE'}));
+    assert.equal(code, 129);
+    assert.equal(out.write('frame'), true, 'later writes are dropped');
+  });
+
   for (const how of ['throw', 'reject'] as const) {
     test(`a process with the log installed: an uncaught ${how === 'throw' ? 'exception' : 'rejection'} is logged with its stack, printed, and exits 1`, () => {
       const path = join(dir(), 'panel-crash.log');
