@@ -351,7 +351,7 @@ if (SHOT) document.documentElement.classList.add('shot');
 // window.__a11yIssueObjects. A page whose banner shows (in either theme) must
 // NOT be served to the human. ?audit=all (ui-gate.sh) loops both themes and
 // every language in one load and writes the result into #audit-result.
-const UI_OPTIONS_TEMPLATE_VERSION = 3;
+const UI_OPTIONS_TEMPLATE_VERSION = 4;
 const AUDIT_ALL = _qp.get('audit') === 'all';
 // rule id -> [score category, WCAG reference]
 const RULES = {
@@ -442,6 +442,14 @@ function _ratio(fg, bg) { const l1 = _lum(_over(fg, bg)), l2 = _lum(bg); return 
 // Opened as a plain file, axe is skipped and the Score panel says so.
 const _axeSrc = _qp.get('axe') || (location.pathname.startsWith('/decision/') ? '/vendor/axe.min.js' : null);
 let _axeLoad = null, _axeState = 'skipped';
+// axe refuses a second run while one is going ("Axe is already running"), and a theme toggle or a
+// language switch during an audit starts another audit: every run waits for the one before it
+let _axeQueue = Promise.resolve();
+function axeRunQueued(ctx, opts) {
+  const run = _axeQueue.then(() => axe.run(ctx, opts));
+  _axeQueue = run.catch(() => {});
+  return run;
+}
 function loadAxe() {
   if (!_axeSrc) return Promise.resolve(null);
   if (!_axeLoad) _axeLoad = new Promise(res => {
@@ -804,7 +812,7 @@ async function axeSweep() {
         // N8: WCAG 2.0-2.2 A/AA tags; best-practice (landmarks, headings) only for
         // page-level mocks. color-contrast and target-size: the audit's own checks.
         const tags = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'].concat(scopeOf(p.querySelector('.preview') || p) === 'page' ? ['best-practice'] : []);
-        const res = await axe.run(p, { resultTypes: ['violations'], runOnly: { type: 'tag', values: tags },
+        const res = await axeRunQueued(p, { resultTypes: ['violations'], runOnly: { type: 'tag', values: tags },
                                        rules: { 'color-contrast': { enabled: false }, 'target-size': { enabled: false }, ...AXE_DOCUMENT_RULES_OFF } });
         for (const v of res.violations) {
           const nodes = v.nodes.slice(0, 3);
