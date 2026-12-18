@@ -104,7 +104,7 @@ stages:
   - {id: started, on: lane-started, status: Doing, by: plugin}
   - {id: review, on: review-started, status: In review, by: plugin}
 EOF
-we lane new --repo "$W_REPO" --lane fix-export --pattern solo --idea "fix the export" --owner graph >/dev/null
+we lane new --repo "$W_REPO" --lane fix-export --pattern solo --idea "fix the export" --gate true --owner graph >/dev/null
 printf '{"lane":"fix-export","id":"86w001"}' >"$W_DIR/ingest/clickup/team/consumed/86w001.json"
 out="$(we data-rules allow-lifecycle --source clickup --lifecycle work --words "yes let it write" 2>&1)"; rc=$?
 check "allow-lifecycle: weakening from a chat is refused" "WEAKENING" "$out"

@@ -69,8 +69,9 @@
 #   lane.sh tab-closed --lane L --node N          record that the node's tab was closed (by close-done.sh)
 #   lane.sh retry --lane L --node N               N failed: rerun its retry target; exit 7 at the limit, or when
 #                                                  the edge's on (fail or changes) is not N's result
-#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed|finding|proposal|ingest-error] [--source TEXT]
-#                                                 --kind finding (monitor.sh finding raise) needs --source, the finding id:
+#   lane.sh ask --lane L --text Q [--title T] [--node N] [--kind agent|human|cleanup|merged-early|failed|finding|proposal|ingest-error|lifecycle] [--source TEXT]
+#                                                 --kind finding (monitor.sh finding raise) and --kind lifecycle (lifecycle.sh: the
+#                                                 stage and what it asks) need --source, the finding id:
 #                                                 raised once; a second ask with that id prints QUESTION <id> (already raised)
 #                                                 --kind proposal and --kind ingest-error (ingest.sh) need --source, the item id or
 #                                                 "fetch": one open question per source; a second ask prints QUESTION <id> (already raised)
@@ -1404,12 +1405,12 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, cleanup or merged-early" 2 ;; esac
     # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
     # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
-    if [ "$kind" = finding ]; then
-        [ -n "$source" ] || die "--kind finding needs --source (the finding id)" 2
-        had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "finding" and .source == $s) | .id][0] // ""')"
+    if [ "$kind" = finding ] || [ "$kind" = lifecycle ]; then
+        [ -n "$source" ] || die "--kind $kind needs --source (the finding id; for lifecycle, the stage and what it asks)" 2
+        had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "'"$kind"'" and .source == $s) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     elif [ "$kind" = proposal ] || [ "$kind" = ingest-error ] || [ "$kind" = data-request ]; then
         [ -n "$source" ] || die "--kind $kind needs --source (the item id, fetch, or the data request id)" 2

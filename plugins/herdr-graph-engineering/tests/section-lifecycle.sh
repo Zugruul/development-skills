@@ -153,13 +153,14 @@ out="$(lcx lifecycle writes flow)"
 check_eq "writes: one status write per status, in order" "Doing,Blocked,Review,Ready for QA,In QA,QA blocked,Ready to merge,Staged,Shipped,Finished" "$(jq -r '[.[] | select(.kind == "status") | .value] | join(",")' <<<"$out")"
 
 echo "-- step: a lane moves through the stages"
-lcx lane new --repo "$LC_REPO" --lane fix-export --pattern solo --idea "fix the export" --owner graph >/dev/null
+# the item the lane works on is there first; a tick that lane new starts may take the first step
 mkdir -p "$LC_DIR/ingest/tasks/team/consumed"
 printf '{"lane":"fix-export","id":"t1","title":"x"}' >"$LC_DIR/ingest/tasks/team/consumed/t1.json"
+lcx lane new --repo "$LC_REPO" --lane fix-export --pattern solo --idea "fix the export" --gate true --owner graph >/dev/null
 yq -i '.state = "working"' "$LC_DIR/fix-export.yaml"
-out="$(lcx lifecycle step --repo "$LC_REPO" --lane fix-export)"
-check "step: lane started" "STAGE fix-export started" "$out"
-check "step: the task's status, written directly under rules none" "WRITE fix-export t1 Doing direct" "$out"
+lcx lifecycle step --repo "$LC_REPO" --lane fix-export >/dev/null
+check_eq "step: lane started" "started" "$(lst fix-export '.history[0].stage')"
+check_eq "step: the task's status, written directly under rules none" "t1 Doing direct" "$(lst fix-export '.writes[0] | "\(.item) \(.value) \(.result)"')"
 check_eq "step: the stage is kept" "started" "$(lst fix-export .stage)"
 out="$(lcx lifecycle step --repo "$LC_REPO" --lane fix-export)"
 check_absent "step: no stage twice" "STAGE fix-export started" "$out"
@@ -209,7 +210,7 @@ check_eq "stage: nothing next" "null" "$(lst fix-export .next)"
 check_eq "history: every stage, in order" "started,review,pr-open,preview,qa-ok,merged,shipped,live-ok" "$(lst fix-export '[.history[].stage] | join(",")')"
 
 echo "-- the engine: a done lane under a lifecycle waits for its last stage"
-lcx lane new --repo "$LC_REPO" --lane ship-it --pattern solo --idea "ship it" --owner graph >/dev/null
+lcx lane new --repo "$LC_REPO" --lane ship-it --pattern solo --idea "ship it" --gate true --owner graph >/dev/null
 yq -i '.state = "done"' "$LC_DIR/ship-it.yaml"
 mkdir -p "$LC_DIR/lifecycle"
 printf '{"name":"flow","stage":"merged","history":[{"stage":"merged","at":"2026-12-18T10:00:00Z","by":"plugin"}]}' >"$LC_DIR/lifecycle/ship-it.json"
