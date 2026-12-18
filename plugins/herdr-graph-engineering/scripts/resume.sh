@@ -12,6 +12,9 @@
 # (state queued, with their start condition; old session entries not migrated yet). Then the session
 # file: standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
+# While the engine loop runs and each repository's view.json is newer than its open lane files and
+# live.json (view_current below), the view is read as it is, with no drift.sh and no tick: the same
+# block in a few seconds. Else (and with --fetch) drift.sh and a tick run first, as above.
 # Without --session, the session is the one whose pane is $HERDR_PANE_ID (session.sh find).
 #   --hook pre-compact     write a fresh block to <session folder>/<session>.resume.md
 #   --hook session-start   the same, and print it as Claude Code additionalContext JSON
@@ -201,14 +204,37 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-if [ "$fetch" -eq 1 ]; then
-    # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
-    bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
-    bash "$HERE/engine.sh" tick --act ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+# view_current: 0 when the engine loop runs and each repository's view.json is newer than its open
+# lane files and its live.json (drift.sh rebuilds the view after a read that changed it). A tick
+# touches view.json also when its text is the same (src/view.sh view_put), so its time says when the
+# view was last current; the loop ticks every minute and the hooks and lane writes start a tick at
+# once. Then the view is read as it is: a tick of every repository here took most of resume's time.
+view_current() {
+    local i r d f
+    loop_pid_live || return 1
+    for ((i = 1; i < ${#rargs[@]}; i += 2)); do
+        r="${rargs[$i]}"
+        d="$(lane_dir "$r" 2>/dev/null)" || return 1
+        compgen -G "$d/*.yaml" >/dev/null || continue
+        [ -f "$d/view.json" ] || return 1
+        for f in "$d"/*.yaml "$d/live.json"; do
+            [ ! -e "$f" ] || [ "$d/view.json" -nt "$f" ] || return 1
+        done
+    done
+}
+# only the open lanes (status.sh --open): the block shows no closed lane, and a repository keeps hundreds
+if [ "$fetch" -eq 0 ] && view_current; then
+    view="$(bash "$HERE/status.sh" --json --open --cached ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
+else
+    if [ "$fetch" -eq 1 ]; then
+        # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
+        bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+        bash "$HERE/engine.sh" tick --act ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+    fi
+    # what finished agents printed as their RESULT line (drift.sh writes only its cache)
+    herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+    view="$(bash "$HERE/status.sh" --json --open --wait ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 fi
-# what finished agents printed as their RESULT line (drift.sh writes only its cache)
-herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
-view="$(bash "$HERE/status.sh" --json --wait ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 [ -n "$view" ] || view="[]"
 
 # Add each open lane's own facts that status.sh leaves out: done checks, extra ones, notes.
