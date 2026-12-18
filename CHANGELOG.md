@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.140.0 — 2026-12-18
+
+- feat: an ingest lane's board of tasks by status, owner and linked lanes, in its detail view, with importable workflow files (#1013) (`7aeeed74`)
+
 ### v0.139.2 — 2026-12-17
 
 - perf(herdr-graph-engineering): hooks, lane writes and closes no longer wait for a search of all copies or a tick (#1006) (`9e2543f2`)
@@ -1591,6 +1595,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.15.0 — 2026-12-18
+
+- feat: an ingest lane's board of tasks by status, owner and linked lanes, in its detail view, with importable workflow files (#1013) (`7aeeed74`)
 
 ### v0.14.1 — 2026-12-17
 
