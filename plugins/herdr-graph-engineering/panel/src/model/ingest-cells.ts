@@ -8,8 +8,8 @@ import {checkText} from './monitor.js';
 import {fedText} from './ingest.js';
 import type {Lane} from './types.js';
 
-/** The lead of an ingest line: its caret, a space, the ingest mark and a space. */
-const LEAD = 4;
+/** The lead of an ingest line: its fold caret and a space (one arrow, as a lane row). */
+const LEAD = 2;
 const BUF_W = 6;
 const TODAY_W = 6;
 const FED_W = 18;
@@ -57,7 +57,7 @@ export function ingestLine(l: Lane, folded: boolean, width: number): IngestLine 
   const g = l.ingest;
   const fetch = checkText(g?.last_fetch ?? null) + (g?.error ? '!' : '');
   const buf = g ? `${g.buffer.count}/${g.buffer.size}` : '';
-  const body = `${folded ? '▸' : '▾'} ↓ ` + cell(l.lane, c.name) + cell(buf, c.buf) + cell(String(g?.today ?? 0), c.today)
+  const body = `${folded ? '▸' : '▾'} ` + cell(l.lane, c.name) + cell(buf, c.buf) + cell(String(g?.today ?? 0), c.today)
     + cell(fedText(l), c.fed) + cell(fetch, c.fetch);
   const room = Math.max(0, width - MARKS.length);
   const text = fit(body.trimEnd(), room).padEnd(room) + MARKS;
