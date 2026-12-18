@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.144.0 — 2026-12-18
+
+- feat(monitors-extended): command time percentiles in the plugin-health monitor and the data pane (#1024) (`34e69c84`)
+
 ### v0.143.3 — 2026-12-18
 
 - fix(herdr-graph-engineering): resume prints at once after a lane change (#1023) (`25ee243e`)
@@ -1629,6 +1633,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.16.0 — 2026-12-18
+
+- feat(monitors-extended): command time percentiles in the plugin-health monitor and the data pane (#1024) (`34e69c84`)
 
 ### v0.15.1 — 2026-12-18
 
