@@ -71,6 +71,7 @@ function mockLine(effect: Effect): string {
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'stopMonitor': return closableIngest(effect.lane) ? `mock: ingest.sh stop --lane ${effect.lane.lane}` : `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
       case 'startIngest': return `mock: ingest.sh start --lane ${effect.lane.lane}`;
+      case 'lifecycleMark': return `mock: lifecycle.sh mark --lane ${effect.lane.lane} --event ${effect.event}`;
       case 'dataToggle': return `mock: panel-action.sh data-toggle --lane ${effect.lane.lane} --repo ${effect.lane.root}`;
       case 'closeLane':
         if (effect.lane.section !== 'closed' && closableMonitor(effect.lane)) return `mock: monitor.sh close --monitor ${effect.lane.lane} --yes`;
@@ -362,6 +363,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {lane, root} = effect.lane;
           const {code, out} = await script('ingest.sh', ['start', '--repo', root, '--lane', lane]);
           return code === 0 ? ok(lastLine(out) || `started the next item of ${lane}`) : bad(`could not start an item of ${lane}: ${firstLine(out) || `exit ${code}`}`);
+        }
+        case 'lifecycleMark': {
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('lifecycle.sh', ['mark', '--repo', root, '--lane', lane, '--event', effect.event]);
+          return code === 0 ? ok(`${lane}: ${firstLine(out) || effect.event}`) : bad(`could not mark ${lane} ${effect.event}: ${firstLine(out) || `exit ${code}`}`);
         }
         case 'dataToggle': {
           // this panel's own pane id: the data pane follows this panel's selection and opens right of it

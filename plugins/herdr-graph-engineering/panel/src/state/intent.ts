@@ -91,6 +91,7 @@ export type Intent =
   | {readonly type: 'laneTo'; readonly lane: string}
   /** A click on an ingest board of the details: a fold, a task (its epic, initiative and lanes), an owner choice. */
   | {readonly type: 'board'; readonly act: BoardAct}
+  | {readonly type: 'lifecycleMark'; readonly event: string}
   /** A click on the map layout control at the bottom of the graph tab's map (no key). */
   | {readonly type: 'mapLayout'; readonly layout: 'auto' | 'tall' | 'wide'}
   /** v: the report tab shows mermaid drawings or their source (elsewhere it does nothing). */

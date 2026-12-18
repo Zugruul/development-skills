@@ -256,6 +256,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
         if (s.lane) return {line, from: x, to, intent: {type: 'laneTo', lane: s.lane}};
         if (s.epic) return {line, from: x, to, intent: {type: 'screen', screen: 'epics'}};
         if (s.board) return {line, from: x, to, intent: {type: 'board', act: s.board}};
+        if (s.mark) return {line, from: x, to, intent: {type: 'lifecycleMark', event: s.mark}};
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
         return null;
       }
@@ -329,7 +330,8 @@ function linesRows(total: number, rows: number): number {
 }
 
 /** The confirm popup's explanation, as lines of the popup's text width. */
-export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest', width: number, questions = 0): string[] {
+export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest' | 'lifecycle', width: number, questions = 0, text = ''): string[] {
+  if (verb === 'lifecycle') return wrap(text, width);
   if (verb === 'stop-ingest') return wrap('Stops fetching and proposing: the lane goes to DONE, its files stay; ingest.sh resume brings it back.', width);
   if (verb === 'close-ingest') {
     return wrap(`Stops the ingest lane and closes it: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; its buffer and archive files stay.`, width);
@@ -371,7 +373,7 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
   let content: number;
   switch (p.kind) {
     case 'help': case 'alerts': case 'stats': case 'why': case 'rounds': case 'note': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
-    case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0).length + 1; break;
+    case 'confirm': content = 1 + confirmLines(p.verb, tw, p.questions ?? 0, p.text ?? '').length + 1; break;
     case 'answer': case 'setup': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
