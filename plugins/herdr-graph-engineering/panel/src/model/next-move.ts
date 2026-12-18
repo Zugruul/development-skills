@@ -13,7 +13,7 @@ import {fileButtonList} from './file-refs.js';
 import {waitingText} from './flow.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
-import {needsUser} from './reason.js';
+import {needsUser, stepStopped} from './reason.js';
 import {epicRanks} from './epics.js';
 import {alertFixKey} from './alert-why.js';
 import type {Lane, OrchestratorNeed, ViewSnapshot} from './types.js';
@@ -195,7 +195,11 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   if (!filter) for (const n of snap.needs) if (n.alert) out.push(needMove(n));
   for (const l of lanes) if (isFailed(l) && laneAsks(l, snap.now)) card(l, 'failed', 2);
   for (const l of lanes) if (l.section === 'landable' && !isFailed(l) && laneAsks(l, snap.now)) card(l, 'landable', 3);
-  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l) && !engineFinishes(l)) card(l, l.section, 4);
+  // the engine finishes it, but a step of it stopped (an after-merge assert whose agent is gone): that step is the move, never [move to DONE]
+  for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l)) {
+    if (!engineFinishes(l)) card(l, l.section, 4);
+    else if (stepStopped(l)) card(l, 'needs-lane', 4);
+  }
   const named = ranks ? out.map((m) => { const epic = m.lane ? ranks.get(laneKey(m.lane))?.name : undefined; return epic ? {...m, epic} : m; }) : out;
   memo = {snap, filter, out: named};
   return named;
