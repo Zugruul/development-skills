@@ -49,6 +49,8 @@ export interface LiveSourceOptions {
   readonly clockMs: number;
   /** The epics: epic.sh and its file; without it the panel has none. */
   readonly epics?: EpicsSourceOptions;
+  /** After each refresh of the lane folders that read a changed file (FileSource onRefresh). */
+  readonly onRefresh?: (startMs: number, endMs: number) => void;
 }
 
 interface SessionState {
@@ -136,7 +138,7 @@ export class LiveSource implements ViewSource {
   private closed = false;
 
   constructor(private readonly opt: LiveSourceOptions) {
-    this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch});
+    this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch, ...(opt.onRefresh ? {onRefresh: opt.onRefresh} : {})});
     this.epics = opt.epics ? new EpicsSource(opt.epics, () => this.emit()) : null;
     this.ghStamp = stampNow(opt.ghStatusPath);
     if (this.ghStamp !== 'missing') this.takeGh(readBoundedSync(opt.ghStatusPath, STATUS_MAX));

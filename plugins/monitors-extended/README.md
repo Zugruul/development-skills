@@ -21,7 +21,7 @@ The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the las
 
 ### Command times (`plugin-health`, stream `op-times`)
 
-The `op-times` stream holds the time the engine's commands take, against the target of 5 s for one operation. Every 5 min a feeder reads the last 20,000 lines of herdr-graph-engineering's operation time log, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` (one line per timed command, of every repository: `{"ts", "op", "ms", "dir"}`; herdr-graph-engineering `references/monitor.md`, "The operation time log"). It pushes one `pctl` record:
+The `op-times` stream holds the time the engine's commands take, against the target of 5 s for one operation. Every 5 min a feeder reads the last 20,000 lines of herdr-graph-engineering's operation time log, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` (one line per timed command, of every repository: `{"ts", "start", "op", "ms", "dir"}`; herdr-graph-engineering `references/monitor.md`, "The operation time log"). It pushes one `pctl` record:
 
 ```jsonc
 {"t":"pctl","wins":{
@@ -31,8 +31,7 @@ The `op-times` stream holds the time the engine's commands take, against the tar
 
 - `wins.1h`: the samples of the last hour. `wins.all`: the samples since the monitor's start (`{start_epoch}`, the render time), as far as the log keeps them (its last 20,000 lines).
 - Per kind: `p50`, `p75`, `p95`, `p99` in ms, nearest rank (the value at place `ceil(p / 100 × n)` of the sorted samples), and `n`, the sample count. At most 32 kinds a window.
-- The kinds with a timing source: `full-tick` and `lane-tick` (each tick run), `hook:<name>` (each event hook run), `lane-write` (each `lane.sh` command that takes the lane lock), `resume`, `close` (`engine.sh close`), `notify` (`notify.sh reconcile`) and `brief-send`.
-- No source yet: the panel refresh. `panel-action.sh refresh` only asks the engine loop for facts and a tick and returns at once; the tick that follows is a `full-tick`.
+- The kinds with a timing source: `full-tick` and `lane-tick` (each tick run), `hook:<name>` (each event hook run), `agent-hook:<event>` (each client hook of a graph pane), `lane-write` (each `lane.sh` command that takes the lane lock), `resume`, `close` (`engine.sh close`), `notify` (`notify.sh reconcile`), `brief-send` and `panel-refresh` (each refresh of the Ink panel's view that read a changed file).
 - A line that is no JSON (one cut by a writer) is skipped.
 
 The data pane draws it as a table, one row per kind: p50, p75, p95, p99 and n, each value with a small bar on one shared scale and the 5 s target as a marked line. Over 5 s is red and marked `!`; from 2.5 s to 5 s amber and `^`; with n under 20, p95 and p99 are dim and `~`. Under it, a sparkline of p50 and p95 of the selected row over the checks, with the 5 s line. `J` and `K` move the row, `h` switches the window. At 100 columns:

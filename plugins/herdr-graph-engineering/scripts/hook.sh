@@ -32,6 +32,8 @@
 #           panel ([start], an answer, a close) is the user, there for that item: one question dialog
 #           with previews for it, and AFK stays on
 HERE="${BASH_SOURCE[0]%/*}"
+# the start, for the operation time log (src/optime.sh): a builtin, before the first exit
+HOOK_T0="${EPOCHREALTIME:-}"
 [ -n "${HERDR_PANE_ID:-}" ] || exit 0
 key="${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
 panes="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
@@ -50,6 +52,11 @@ HERE="$(cd "$HERE" 2>/dev/null && pwd)" || exit 0
 . "$HERE/src/copies.sh"
 # started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
 copy_handover hook.sh "$@"
+# one line a hook run of a graph pane in the operation time log (src/optime.sh), from its start:
+# agent-hook:<event>
+ot_begin
+[ -z "$OT_T0" ] || [ -z "$HOOK_T0" ] || OT_T0="${HOOK_T0/[.,]/}"
+trap 'ot_end "agent-hook:${1:-}"' EXIT
 # a hook runs on every agent turn: it never calls gh (src/gh.sh refuses it on this path)
 export HERDR_GRAPH_PANEL=1
 # shellcheck source=src/result.sh

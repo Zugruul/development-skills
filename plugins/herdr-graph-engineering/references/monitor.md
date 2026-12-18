@@ -404,19 +404,21 @@ One appended record a check: the command time percentiles of a monitor, per wind
 
 ### The operation time log
 
-`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` holds one JSON line per timed command (`scripts/src/optime.sh`): `{"ts": <end, epoch s>, "op": "<kind>", "ms": <run time>, "dir": "<lane folder>" | null}`. The lane folder is `<git common dir>/herdr-graph`; `null` when the command has no single repository. It costs no process: the clock is bash 5 `EPOCHREALTIME` and one appended line. Bash 3.2 times nothing. `HERDR_GRAPH_TICKTIME=0` turns it off with the tick timings. The file keeps its last 20,000 lines.
+`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` holds one JSON line per timed command (`scripts/src/optime.sh`): `{"ts": <end, epoch s>, "start": <start, epoch s with ms>, "op": "<kind>", "ms": <run time>, "dir": "<lane folder>" | null}`. The start is the end less the run time. The lane folder is `<git common dir>/herdr-graph`; `null` when the command has no single repository. It costs no process: the clock is bash 5 `EPOCHREALTIME` and one appended line. Bash 3.2 times nothing. `HERDR_GRAPH_TICKTIME=0` turns it off with the tick timings. The file keeps its last 20,000 lines.
 
 | Kind | Where | Lane folder |
 | --- | --- | --- |
 | `full-tick`, `lane-tick` | each tick run (`src/ticktime.sh`, the same `total_ms` as `ticktime.jsonl`) | yes |
 | `hook:<name>` | each event hook run (`hook-run.sh`), also a failed or timed-out one | no |
+| `agent-hook:<event>` | each client hook of a graph pane (`hook.sh stop`, `prompt`, `ask`, ...), from its start; a pane that is no graph pane's writes none | no |
 | `lane-write` | each `lane.sh` command that takes the lane lock (not `show`, `list` and the other reads) | yes |
 | `resume` | `resume.sh` (not `--hook`, not `--settings`) | no |
 | `close` | `engine.sh close` that ends normally | no |
 | `notify` | `notify.sh reconcile` | no |
 | `brief-send` | `brief.sh send`, every way it ends | no |
+| `panel-refresh` | each refresh of the Ink panel's view that read a changed file, from the look at the files to the new view handed on (`panel/src/source/optime.ts`); a poll that finds no change writes none | no |
 
-The panel refresh has no source: `panel-action.sh refresh` only asks the engine loop for new facts and a tick, and returns at once. The tick that follows is a `full-tick`.
+`panel-action.sh refresh` (the panel's `r`) only asks the engine loop for new facts and a tick, and returns at once: the tick that follows is a `full-tick`, and the read of its view a `panel-refresh`.
 
 ### Caps
 
