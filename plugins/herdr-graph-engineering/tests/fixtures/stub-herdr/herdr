@@ -184,12 +184,14 @@ case "$cmd" in
                 # The new pane joins pane_list in the target's tab, untitled (its title comes later). The
                 # data pane (entrypoint data, a split) and its popup (data-popup) get their own ids
                 # (state.data_pane_id, state.popup_pane_id) and terminal ids, labelled "Data"; the data
-                # split also splits the graph pane's area 50/50 in state.lay (see "pane layout").
+                # split also splits the graph pane's area 50/50 in state.lay (see "pane layout"). A panel
+                # split from the graph panel of state.lay takes its place there (restart closes the old one).
                 save "$(st | jq -c --arg e "$ep" --arg t "$target" --argjson env "$envs" --argjson nf "$nf" '
                     ([(.pane_list // [])[] | select(.pane_id == $t)][0].tab_id // ([(.agents // {})[] | select(.pane_id == $t)][0].tab_id) // "w1:t1") as $tab
                     | ((.data_opens // 0) + 1) as $n | .data_opens = (if $e == "data" or $e == "data-popup" then $n else (.data_opens // 0) end)
                     | .opened += [{entrypoint: $e, target: $t, env: $env, focus: (if $nf then "no-focus" else "focus" end)}]
                     | if $e == "panel" then .pane_list = ((.pane_list // []) + [{pane_id: "w9:p9", tab_id: $tab}])
+                        | (if .lay != null and .lay.graph == $t then .lay.graph = "w9:p9" else . end)
                       elif $e == "data" then .pane_list = ((.pane_list // []) + [{pane_id: (.data_pane_id // "w1:p7"), tab_id: $tab, label: "Data", terminal_id: "term_d\($n)"}])
                         | (if .lay != null then .lay.r1 = 0.5 | .lay.data = (.data_pane_id // "w1:p7") else . end)
                       elif $e == "data-popup" then .popup_open = true
