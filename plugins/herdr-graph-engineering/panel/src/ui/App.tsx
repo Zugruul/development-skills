@@ -25,7 +25,7 @@ import type {NextKind} from '../model/next-move.js';
 import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
 import {keyToIntent, splitKeys, type KeyMode} from '../input/keys.js';
-import {MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import {createMouseQueue} from '../input/mouse-queue.js';
 import {createPointer, pointerEnabled, type Pointer} from '../input/pointer.js';
 import type {Effects} from '../source/effects.js';
@@ -226,6 +226,8 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
   const mouseQueue = useMemo(() => createMouseQueue(apply), [apply]);
   const text = useTextKeys(() => inText(store.getState()), inText(state), (intent) => { held.current?.typed(); mouseQueue.flushWheel(); apply(intent); });
   useInput((input, key) => {
+    // the mouse handler reads it; never a key, never text: a click that opened a text box is not its text
+    if (isMouseReport(input)) return;
     if (text.took.current) return;
     const keys = splitKeys(input, key);
     for (const [i, [one, k]] of keys.entries()) {
