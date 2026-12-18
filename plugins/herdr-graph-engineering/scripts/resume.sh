@@ -13,8 +13,11 @@
 # file: standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
 # While the engine loop runs and each repository's view.json is newer than its open lane files and
-# live.json (view_current below), the view is read as it is, with no drift.sh and no tick: the same
-# block in a few seconds. Else (and with --fetch) drift.sh and a tick run first, as above.
+# live.json (view_changes below), the view is read as it is, with no drift.sh and no tick: the same
+# block in a few seconds. While the loop runs and a lane file or live.json is newer than its view, the
+# view is read at once too: each lane it changed says "changed since the last tick", a lane file the
+# view lacks is named, and drift.sh and a tick run in the background. Else (no loop, no view, and
+# with --fetch) drift.sh and a tick run first, as above.
 # Without --session, the session is the one whose pane is $HERDR_PANE_ID (session.sh find).
 #   --hook pre-compact     write a fresh block to <session folder>/<session>.resume.md
 #   --hook session-start   the same, and print it as Claude Code additionalContext JSON
@@ -204,12 +207,15 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-# view_current: 0 when the engine loop runs and each repository's view.json is newer than its open
-# lane files and its live.json (drift.sh rebuilds the view after a read that changed it). A tick
-# touches view.json also when its text is the same (src/view.sh view_put), so its time says when the
-# view was last current; the loop ticks every minute and the hooks and lane writes start a tick at
-# once. Then the view is read as it is: a tick of every repository here took most of resume's time.
-view_current() {
+# view_changes: 1 (a tick must run first) unless the engine loop runs and each repository with open
+# lane files has a view.json. Else it prints what is newer than a repository's view.json, one line
+# "<path><TAB><what><TAB><repository>" each: a lane file, or the lane folder for its live.json (the
+# agents' live state of each lane there); nothing when the view is current (drift.sh rebuilds the
+# view after a read that changed it). A tick touches view.json also when its text is the same
+# (src/view.sh view_put), so its time says when the view was last current; the loop ticks every
+# minute and the hooks and lane writes start a tick at once. The view is read as it is: a tick of
+# every repository here took most of resume's time (84 s on a host with 6 repositories).
+view_changes() {
     local i r d f
     loop_pid_live || return 1
     for ((i = 1; i < ${#rargs[@]}; i += 2)); do
@@ -217,15 +223,35 @@ view_current() {
         d="$(lane_dir "$r" 2>/dev/null)" || return 1
         compgen -G "$d/*.yaml" >/dev/null || continue
         [ -f "$d/view.json" ] || return 1
-        for f in "$d"/*.yaml "$d/live.json"; do
-            [ ! -e "$f" ] || [ "$d/view.json" -nt "$f" ] || return 1
+        [ ! -e "$d/live.json" ] || [ "$d/view.json" -nt "$d/live.json" ] || printf '%s\t%s\t%s\n' "$d" "the agents' live state" "$r"
+        for f in "$d"/*.yaml; do
+            [ "$d/view.json" -nt "$f" ] || printf '%s\t%s\t%s\n' "$f" "its lane file" "$r"
         done
     done
 }
+# bg_tick: what the slow path ran first (drift.sh, then a tick), detached, one at a time: the next
+# event or resume brings the new picture. Its pid file is written before it starts and removed
+# last, by the tick's own process.
+bg_tick() {
+    local pf pid drift=0
+    pf="$(dirname "$(session_dir)")/resume-tick.pid"
+    pid="$(cat "$pf" 2>/dev/null)"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+    mkdir -p "$(dirname "$pf")" 2>/dev/null
+    printf '%s\n' "$$" >"$pf"
+    herdr_bin && drift=1
+    bash -c 'pf="$1" here="$2" drift="$3"; shift 3; printf "%s\n" "$$" >"$pf"
+        [ "$drift" -eq 0 ] || bash "$here/drift.sh" --quiet "$@"
+        bash "$here/engine.sh" tick --wait --no-gh "$@"
+        rm -f "$pf"' _ "$pf" "$HERE" "$drift" ${rargs[@]+"${rargs[@]}"} </dev/null >/dev/null 2>&1 &
+}
 # only the open lanes (status.sh --open): the block shows no closed lane, and a repository keeps hundreds
-if [ "$fetch" -eq 0 ] && view_current; then
+changes=""
+if [ "$fetch" -eq 0 ] && changes="$(view_changes)"; then
     view="$(bash "$HERE/status.sh" --json --open --cached ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
+    [ -z "$changes" ] || bg_tick
 else
+    changes=""
     if [ "$fetch" -eq 1 ]; then
         # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
         bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
@@ -238,16 +264,23 @@ fi
 [ -n "$view" ] || view="[]"
 
 # Add each open lane's own facts that status.sh leaves out: done checks, extra ones, notes.
-lanes="[]"
+lanes="[]" seenfiles=""
 while IFS="$(printf '\t')" read -r root lane; do
     [ -n "$lane" ] || continue
     f="$(lane_file "$root" "$lane")"
     extra='{}'
     [ -f "$f" ] && extra="$(read_json "$f" | jq -c '{cleanup: (.cleanup // ""), done: (.done // []), done_extra: (.done_extra // []), notes: (.notes // []), open_goals: [(.goals // [])[] | select(.ended == null) | {node, text}]}')"
+    # what changed after the view: the lines of this lane come from the view before it
+    changed="$(awk -F "\t" -v f="$f" -v d="$(dirname "$f")" '$1 == f || $1 == d {print $2}' <<<"$changes")"
+    [ -f "$f" ] || changed="its lane file is gone (closed or removed)"
+    extra="$(jq -c --arg c "$changed" '. + {changed: ($c | split("\n") | map(select(. != "")))}' <<<"$extra")"
+    seenfiles="$seenfiles|$f|"
     # the view and one lane's notes can be larger than one argument may be: they go through files
     lanes="$(jq -c --slurpfile v <(printf '%s' "$view") --slurpfile e <(printf '%s' "$extra") --arg r "$root" --arg l "$lane" \
         '$e[0] as $e | $v[0] as $v | . + [($v[] | select(.root == $r and .lane == $l)) + $e]' <<<"$lanes")"
 done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"$view")
+# lane files the view does not hold yet: a lane made after the last tick
+newlanes="$(awk -F "\t" -v seen="$seenfiles" '$1 ~ /\.yaml$/ && index(seen, "|" $1 "|") == 0 {n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print "lane " n " (repo " $3 "): new since the last tick, not in the view yet; the tick in the background adds it"}' <<<"$changes")"
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
 LANE_JQ="$RETRY_TEXT_JQ"'
@@ -303,6 +336,7 @@ def next:
 def block:
     "lane \(.lane)  [\(.section)]  \(.pattern)  repo \(.root)" + (if .branch != "" then "  branch \(.branch)" else "" end)
       + (if .workspace != "" then "  workspace \(.workspace)" else "" end) + (if .owner != "" then "  owner \(.owner)" else "" end),
+    ((.changed // [])[] | "  changed since the last tick: \(.); the lines of this lane are from the view before it"),
     "  idea: \(.idea | one)",
     "  nodes: \([.nodes[] | "\(.node) \(.status)" + (if .result != "" then " \(.result)" else "" end)
                  + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
@@ -327,6 +361,7 @@ render() {
         printf 'RESUME at %s: no session file%s; record one with session.sh set --key pane --value "$HERDR_PANE_ID"\n' "$(now)" "${HERDR_PANE_ID:+ for pane $HERDR_PANE_ID}"
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
+    [ -z "$changes" ] || printf 'VIEW: %s change(s) since the last tick, marked "changed since the last tick" below; a tick runs in the background, and the next event or resume.sh brings the new picture.\n' "$(grep -c . <<<"$changes")"
     echo
     settings_block "${name:-graph}"
     echo
@@ -354,6 +389,7 @@ render() {
         printf '  next: %s\n' "$nx"
     done
     [ "$n" -gt 0 ] || echo "  (no open lanes)"
+    [ -z "$newlanes" ] || printf '%s\n' "$newlanes" | sed 's/^/  /'
     echo
     echo "QUEUED LANES (state queued: the engine starts each when its start condition holds)"
     jq -r '[.[] | select((.start // null) != null)] | if length == 0 then "  (none)" else .[] | "  \(.lane): \(.start.text)" + (if .start.brief != "" then " brief \(.start.brief)" else "" end) + (if .start.error != "" then "; its start failed: \(.start.error)" else "" end) end' <<<"$lanes"
