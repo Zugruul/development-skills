@@ -170,4 +170,24 @@ out="$(ibx ingest workflow import "$IB_TMP/bad.yaml" --repo "$IB_REPO" --lane in
 check "import: a key it does not take is refused" "BAD WORKFLOW" "$out"
 check_rc "import: a bad file exits 2" 2 "$rc"
 for l in ing-grp ing-imp; do ibx ingest stop --repo "$IB_REPO" --lane "$l" >/dev/null 2>&1; done
+echo "-- a stopped ingest lane resumes, with its buffer and board"
+ibx ingest new --repo "$IB_REPO" --source tasks --instance res --command "$IB_CMD" --gate true --lane ing-res >/dev/null
+ibx ingest fetch --repo "$IB_REPO" --lane ing-res >/dev/null
+nb="$(jq -r '.buffer.count' "$IB_ING/tasks/res/status.json")"
+ibx ingest stop --repo "$IB_REPO" --lane ing-res >/dev/null
+check_eq "resume: the lane was stopped" "done" "$(ibx ingest status --repo "$IB_REPO" --lane ing-res --json | jq -r '.state')"
+out="$(ibx ingest resume --repo "$IB_REPO" --lane ing-res)"; rc=$?
+check "resume: it says so" "RESUMED ing-res" "$out"
+check_rc "resume: exit 0" 0 "$rc"
+check_eq "resume: the lane is monitoring again" "monitoring" "$(ibx ingest status --repo "$IB_REPO" --lane ing-res --json | jq -r '.state')"
+check_eq "resume: its buffer stays" "$nb" "$(jq -r '.buffer.count' "$IB_ING/tasks/res/status.json")"
+check_eq "resume: its board stays" "4" "$(jq -r '.board.items | length' "$IB_ING/tasks/res/status.json")"
+out="$(ibx ingest resume --repo "$IB_REPO" --lane ing-res)"; rc=$?
+check "resume: a running lane is refused" "NOT STOPPED" "$out"
+check_rc "resume: a running lane exits 6" 6 "$rc"
+ibx ingest close --repo "$IB_REPO" --lane ing-res --yes >/dev/null 2>&1
+out="$(ibx ingest resume --repo "$IB_REPO" --lane ing-res)"; rc=$?
+check "resume: a closed lane is refused" "NOT STOPPED" "$out"
+check_rc "resume: a closed lane exits 6" 6 "$rc"
+
 rm -rf "${IB_TMP:?}"
