@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.144.2 — 2026-12-18
+
+- fix(herdr-graph-engineering): the selected row on the epics screen gets a line background (#1026) (`9ecb5cd7`)
+
+### v0.144.1 — 2026-12-18
+
+- fix(herdr-graph-engineering): a merged lane the engine finishes shows no move-to-DONE card (#1025) (`906f986c`)
+
 ### v0.144.0 — 2026-12-18
 
 - feat(monitors-extended): command time percentiles in the plugin-health monitor and the data pane (#1024) (`34e69c84`)

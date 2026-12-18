@@ -264,3 +264,25 @@ for (const [what, c] of Object.entries(CASES)) {
     });
   }
 }
+
+// ---- the selected row: the lane list's line background (theme.selectBg), on every line of its item ----
+test('the selected item: each of its lines full width on the selected row background, no other line', () => {
+  const v = epicsScreen(read(GARDEN), lanesOf(LANES), setFold(NONE, 'e:shears', false, true), '', NOW);
+  const widthOf = (l: readonly {text: string}[]): number => l.reduce((n, s) => n + s.text.length, 0);
+  const kinds = new Set<string>();
+  for (const width of [46, 108]) {
+    for (const [cursor, item] of v.items.entries()) {
+      const out = epicsLines(v, width, cursor, NOW);
+      const [from, to] = [out.itemLines[cursor] ?? -1, out.itemLast[cursor] ?? -1];
+      if (width === 46 && item.kind === 'epic') assert.ok(to > from, 'a narrow epic has its bar line');
+      kinds.add(item.kind);
+      out.lines.forEach((l, n) => {
+        const inside = n >= from && n <= to;
+        assert.equal(l.length > 0 && l.every((s) => s.bg === 'select'), inside, `${item.kind} ${cursor} line ${n}: ${lineText(l)}`);
+        if (inside) assert.equal(widthOf(l), width, `full width: ${lineText(l)}`);
+        if (!inside) assert.ok(l.every((s) => s.bg !== 'select'), `not selected: ${lineText(l)}`);
+      });
+    }
+  }
+  for (const k of ['epic', 'task']) assert.ok(kinds.has(k), `the fixture has a ${k} row`);
+});
