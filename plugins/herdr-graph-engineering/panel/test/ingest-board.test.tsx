@@ -145,7 +145,7 @@ test('the table: header with the owner filter, statuses and workflow lines folde
   for (const width of [64, 100]) {
     const lines = boardLines(INGEST, width, NO_BOARD_UI, SNAP.lanes, EPICS);
     const t = texts(lines);
-    assert.match(t[0] ?? '', /^ingest-team · clickup · 8\/10 · fetched 15:02\s+owner \[me ▾\]$/);
+    assert.match(t[0] ?? '', /^ingest-team · clickup · 8\/10 · fetched 15:02\s+\[stop\]  owner \[me ▾\]$/);
     assert.equal(t[1], '▸ statuses: Ready, @active, @done');
     assert.equal(t[2], '▸ workflow: team-kanban.yaml');
     assert.match(t[3] ?? '', /^TASK\s+TITLE\s+STATUS\s+OWN\s+LANES$/);
@@ -300,4 +300,17 @@ test('the epics screen does not show the board: no task names a lane there', () 
   const ingest = gardenLane('ingest-garden', 'ingestion', {pattern_name: 'ingest', ingest: {...INGEST.ingest!, board: {...B, items: [{...B.items[0]!, lanes: ['fill-beds']}]}}});
   const out = epicsLines(epicsScreen(read(GARDEN), lanesOf([...LANES, ingest]), new Set(), '', GARDEN_NOW), 108, -1, GARDEN_NOW);
   assert.ok(!out.lines.some((l) => /⇠|t-101/.test(lineText(l))));
+});
+
+test('[stop] is in the header of the board, not on the row; a click asks first', () => {
+  const lines = boardLines(INGEST, 100, NO_BOARD_UI, SNAP.lanes, EPICS);
+  const stop = lines[0]?.find((s) => s.text === '[stop]');
+  assert.deepEqual(stop?.board, {kind: 'stop'});
+  const raw = ING(BOARD) as {ingest: Record<string, unknown>};
+  const stopped = snapOf([{...raw, ingest: {...raw.ingest, stopped: true}}]).lanes[0] as Lane;
+  assert.ok(!boardLines(stopped, 100, NO_BOARD_UI, []).flat().some((s) => s.text === '[stop]'), 'a stopped lane has no [stop]');
+  const s: PanelState = {...INITIAL, cursorId: ctxFor(INITIAL, SNAP).rows.find((r) => r.kind === 'lane' && r.lane.lane === 'ingest-team')?.id ?? null};
+  const [asked, none] = update(s, {type: 'board', act: {kind: 'stop'}}, ctxFor(s, SNAP));
+  assert.equal(none, null, 'nothing stops at once');
+  assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'stop-ingest');
 });
