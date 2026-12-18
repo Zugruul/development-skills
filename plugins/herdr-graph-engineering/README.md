@@ -165,6 +165,8 @@ Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Wit
 
 Left: the orchestrator chat. Middle: the graph panel, with the lanes by group and the detail of one lane. Right: the data pane, with the streams of the monitor lanes. Every screen, tab and popup: [What it looks like](docs/screenshots.md).
 
+A lane row, folded or open and in every group, shows its pull request numbers after its pattern and repository (`dev-up-dist-race  solo · monorepo #3627`): the main one first, as many whole numbers as fit, and `+N` for the rest when that fits too. Each number is a link: one plain click opens its pull request. A lane without a pull request shows none.
+
 ![The lane list with the graph tab of a reviewing lane](docs/images/graph-graph.png)
 
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items; the card starts folded too, as one line with the count and the first lane. Space, Enter or a click on the header opens both. Every lane row starts folded, in every section. `[N address all]` on its header (or `N`) hands every open item to its orchestrator in one message.

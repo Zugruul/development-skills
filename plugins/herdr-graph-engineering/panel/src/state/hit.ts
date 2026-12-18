@@ -5,7 +5,8 @@
 // where they are drawn. Ink-only (panel/module-kinds.txt: cell): a front end that draws no terminal
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
-import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
+import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadPrs, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
+import {laneSignature} from '../model/derive.js';
 import {monitorLine} from '../model/monitor-cells.js';
 import {segAt, standupFooterLine, standupScreen, topTabLine} from '../model/standup-summary-cells.js';
 import {standupShareable} from '../model/standup-summary.js';
@@ -306,6 +307,13 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   if (target.kind === 'pr') {
     const link = prLinkCols(target.label);
     if (col >= link.from && col < link.to) return update(next, {type: 'open', url: target.url}, ctx);
+  }
+  // the pull request numbers of a lane head are links: one plain click opens one, also on an unselected row
+  if (target.kind === 'lane' && !(target.lane.section === 'monitoring' && target.lane.monitor) && !(target.lane.section === 'ingestion' && target.lane.ingest)) {
+    const changed = state.seen ? state.seen.get(target.key) !== laneSignature(target.lane) : false;
+    const start = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes)?.text;
+    const link = laneHeadPrs(target.lane, listWidth, changed, start || undefined).prs.find((p) => col >= p.from && col < p.to);
+    if (link) return update(next, {type: 'open', url: link.url}, ctx);
   }
   // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
   if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
