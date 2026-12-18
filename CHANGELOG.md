@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.1 — 2026-12-18
+
+- fix(herdr-graph-engineering): the merge runs as a job outside the tick lock, and coalesce keeps a time history (#1029) (`6a488b6c`)
+
 ### v0.145.0 — 2026-12-18
 
 - feat(herdr-graph-engineering): lifecycles: your own stages from start to production, tracker statuses, lanes kept open until the last stage (#1028) (`232d45d6`)
