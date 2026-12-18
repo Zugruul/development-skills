@@ -166,6 +166,11 @@
         "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
         "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
         "ingest_from": {"description": "Present on a lane an ingest lane fed.", "type": "object", "required": ["lane", "id"], "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}},
+        "lifecycle": {"description": "Present on a lane that joined a lifecycle (references/lifecycle.md): its stage, the tracker status it set, the lane effect reached (done: kept open; closed: the end), the next stage and who acts, a problem the user marked, the deploy window.", "type": "object", "required": ["name", "stage", "next"],
+          "properties": {"name": {"type": "string"}, "stage": {"type": ["string", "null"]}, "status": {"type": ["string", "null"]}, "lane": {"enum": ["done", "closed", null]},
+            "next": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["id", "on", "by"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}}}]},
+            "problem": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"stage": {"type": "string"}, "at": {"type": "string"}, "by": {"type": "string"}}}]},
+            "deploy_window": {"type": ["string", "null"]}}},
         "review": {"description": "The newest review summary of an open lane; null or missing when none.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/review"}]}
       }
     },

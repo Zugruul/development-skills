@@ -528,7 +528,7 @@ view_agents() {
 }
 
 view_build() {
-    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons lf ff fo mt m out clock plan vc_plans="" files=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -634,6 +634,12 @@ view_build() {
         # each ingest lane's status file (ingest.sh, <lane folder>/ingest/<source>/<instance>/status.json), applied below
         if compgen -G "$d/ingest/*/*/status.json" >/dev/null; then
             istat="$istat$(jq -c --arg r "$r" 'objects | select((.lane // "") != "") | {root: $r, s: .}' "$d"/ingest/*/*/status.json 2>/dev/null)"$'\n'
+        fi
+        # each lane's lifecycle (lifecycle.sh, <lane folder>/lifecycle/<lane>.json): its .view, applied below
+        if compgen -G "$d/lifecycle/*.json" >/dev/null; then
+            for lf in "$d"/lifecycle/*.json; do
+                lcst="$lcst$(jq -c --arg r "$r" --arg l "$(path_base "$lf" .json)" 'select(.view != null) | {root: $r, lane: $l, v: .view}' "$lf" 2>/dev/null)"$'\n'
+            done
         fi
         # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
         if compgen -G "$d/*-status.json" >/dev/null; then
@@ -1182,6 +1188,10 @@ view_build() {
     # lanes it fed, the open proposal, the last fetch, the error), and on each lane it fed
     # .ingest_from {lane, id} (references/ingest.md, "The view")
     if [ -n "$istat" ] && v2="$(jq -c --slurpfile isf <(printf '%s' "$istat") "$INGEST_STATUS_JQ" <<<"$view")"; then view="$v2"; fi
+    # a lane's lifecycle (references/lifecycle.md): .lifecycle {name, stage, status, lane, next, problem,
+    # deploy_window}; the panel shows the stage and the user's next step
+    if [ -n "$lcst" ] && v2="$(jq -c --slurpfile lc <(printf '%s' "$lcst") 'map(. as $l | ([$lc[] | select(.root == $l.root and .lane == $l.lane) | .v][0]) as $v
+        | if $v == null then . else .lifecycle = $v end)' <<<"$view")"; then view="$v2"; fi
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says

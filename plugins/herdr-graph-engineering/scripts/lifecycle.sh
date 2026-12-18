@@ -113,7 +113,7 @@ lc_writes() {
 lc_sha() { # JSON SOURCE -> the hash of what the lifecycle writes to SOURCE
     local h=(sha256sum)
     command -v sha256sum >/dev/null 2>&1 || h=(shasum -a 256)
-    jq -cS -n --arg n "$LC_NAME" --arg t "$(jq -r '.tracker // ""' <<<"$1")" --argjson w "$(lc_writes "$1" "$2")" '{name: $n, tracker: $t, writes: $w}' | "${h[@]}" | cut -d' ' -f1
+    jq -cS -n --arg n "$LC_NAME" --arg t "$(jq -r '.tracker // ""' <<<"$1")" --argjson w "$(lc_writes "$1" "$2")" '{name: $n, tracker: $t, writes: $w}' | ${h[@]+"${h[@]}"} | cut -d' ' -f1
 }
 
 lc_for() { # REPO -> the lifecycle name that lists it
@@ -146,7 +146,7 @@ lc_items() {
 }
 
 # ---- the lane's state ----
-LJ="" LS="" LSF=""
+LJ="" LS="" LSF="" LC=""
 lc_lane_open() { # REPO LANE -> LJ (lane JSON); LSF (state file); LS (state JSON or "")
     repo="$(repo_or_home "${1:-$(pwd)}")"
     [ -n "$2" ] || usage "$USAGE"
@@ -157,7 +157,8 @@ lc_lane_open() { # REPO LANE -> LJ (lane JSON); LSF (state file); LS (state JSON
     LSF="$(lc_state_file "$repo" "$2")"
     LS=""; [ ! -f "$LSF" ] || LS="$(cat "$LSF")"
 }
-lc_save() { # the lane's state, through a temporary file
+lc_save() { # the lane's state, through a temporary file, with .view: what the panel shows (lc_stage_json)
+    [ -z "${LC:-}" ] || LS="$(jq -c --argjson v "$(lc_stage_json)" '.view = ($v | del(.history, .writes))' <<<"$LS")"
     mkdir -p "$(dirname "$LSF")" && jq . <<<"$LS" >"$LSF.tmp.$$" && mv -f "$LSF.tmp.$$" "$LSF"
 }
 lc_index() { jq -r --arg s "$(jq -r '.stage // ""' <<<"$LS")" '[(.stages // [])[] | .id] | index($s) // -1' <<<"$LC"; }

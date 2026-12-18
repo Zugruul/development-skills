@@ -218,4 +218,5 @@ out="$(lcx engine tick --repo "$LC_REPO" --lane ship-it --no-gh --wait)"
 check "engine: says what the lane waits for" "lifecycle flow: merged" "$out"
 check_eq "engine: no close question" "0" "$(yq -r '[(.questions // [])[] | select(.kind == "close")] | length' "$LC_DIR/ship-it.yaml")"
 check_eq "engine: the lane stays done" "done" "$(yq -r '.state' "$LC_DIR/ship-it.yaml")"
+lcx engine tick --repo "$LC_REPO" --lane ship-it --no-gh --wait >/dev/null  # the view of this tick holds what the last one saved
 check_eq "view: the lane's lifecycle stage and next step" "merged deployed me" "$(jq -r '.[] | select(.lane == "ship-it") | .lifecycle | "\(.stage) \(.next.on) \(.next.by)"' "$LC_DIR/view.json")"
