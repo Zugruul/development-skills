@@ -291,8 +291,8 @@ test('the inline rows stay: folded, no scope line; unfolded, the scope with one 
   const open = buildRows(SNAP, {flipped: new Set([KEY]), allClosed: false, filter: '', width: 74});
   const scope = open.find((r) => r.id.endsWith('scope'));
   assert.ok(scope && 'text' in scope);
-  assert.equal(scope.text, 'list "Team" · assignee me', 'the row draws the bar: the text has none');
-  assert.ok(open.some((r) => 'text' in r && r.text.startsWith('└ clickup/team · mode propose')));
+  assert.equal(scope.text, 'clickup · list "Team" · assignee me', 'the row draws the bar: the text has none');
+  assert.ok(open.some((r) => 'text' in r && r.text.startsWith('propose · today ')));
   assert.ok(!open.some((r) => 'text' in r && /statuses:|t-105/.test(r.text)), 'the board is in the detail, not in the list');
 });
 

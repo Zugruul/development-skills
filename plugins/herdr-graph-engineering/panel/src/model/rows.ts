@@ -40,6 +40,7 @@ export function prLinkCols(label: string): {readonly from: number; readonly to: 
 /** The left text of a section header: "WORKING (2)" (CLOSED: closedHeaderParts). */
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
   const title = `${row.title} (${row.count})`;
+  if (row.cols) return (title + row.cols.slice(title.length)).trimEnd();
   return row.needs === 'folded' ? `${title} ▸ ${NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
 }
 
@@ -229,19 +230,20 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     wrap(text, w - 2).forEach((piece, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}start${i ? `:${i}` : ''}`, key, text: piece, first: i === 0}));
   }
   // an ingest lane in its group (model/ingest.ts): folded, one row (a failing fetch shows in its red fetch
-  // time); unfolded, its scope (the row view draws the bar before it), its error in red, then its mode,
-  // buffer and fetch. Its board is in the detail only
+  // time); unfolded, its source and scope (the row view draws the bar before it), its error in red, then its
+  // mode, today, the lanes it fed and the next fetch. Its board is in the detail only
   if (l.section === 'ingestion' && l.ingest) {
     if (folded) return rows;
-    rows.push({kind: 'last', id: `L${key}${ID_SEP}scope`, key, text: fit(scopeText(l), w - 2), first: true});
+    rows.push({kind: 'last', id: `L${key}${ID_SEP}scope`, key, text: fit(`${l.ingest.source} · ${scopeText(l)}`, w - 2), first: true});
     const err = errorText(l);
     if (err) wrap(err, w - 2).forEach((p, i) => rows.push({kind: 'attention', id: `L${key}${ID_SEP}err${i ? `:${i}` : ''}`, key, text: p, first: i === 0}));
     const g = l.ingest;
     const leaf = (id: string, text: string): void => {
       wrap(text, w - 2).forEach((p, i) => rows.push({kind: 'last', id: i ? `${id}:${i}` : id, key, text: p, first: i === 0}));
     };
-    leaf(`L${key}${ID_SEP}mode`, `└ ${g.source}/${g.instance} · mode ${g.mode} · buffer ${g.buffer.count}/${g.buffer.size} (refill below ${g.buffer.refill_below}) · next fetch ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}`);
-    for (const f of g.fed) leaf(`L${key}${ID_SEP}fed${f.lane}`, `└ fed ${f.lane} · ${f.id}`);
+    // the facts the folded row left out (option C of docs/ui-options/ingest-row-compact.html): mode, today, fed, next fetch
+    const fed = g.fed.length === 0 ? 'none' : g.fed[0]!.lane + (g.fed.length > 1 ? ` +${g.fed.length - 1}` : '');
+    leaf(`L${key}${ID_SEP}mode`, `${g.mode} · today ${g.today} · fed ${fed} · next ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}`);
     for (const r of openRequests(l)) {
       const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
       wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));
@@ -351,10 +353,9 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     const foldedNeeds = section === 'needs' && opt.needsOpen === false;
     rows.push({kind: 'header', id: `H${section}`, section, title: SECTION_TITLE[section], count: lanes.length + needs.length,
       collapse: !foldedNeeds && folds.some((f) => !f), expand: !foldedNeeds && folds.some((f) => f),
-      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const, ...(addressable(snap) ? {} : {addressOff: true})} : {})});
+      ...(section === 'closed' ? {closed: {keep}} : {}), ...(section === 'ingestion' ? {cols: ingestHead(opt.width)} : {}), ...(section === 'needs' ? {needs: foldedNeeds ? 'folded' as const : 'open' as const, ...(addressable(snap) ? {} : {addressOff: true})} : {})});
     if (foldedNeeds) continue;
     if (section === 'monitoring') rows.push({kind: 'cols', id: 'Hmonitoring-cols', text: monitorHead(opt.width)});
-    if (section === 'ingestion') rows.push({kind: 'cols', id: 'Hingestion-cols', text: ingestHead(opt.width)});
     for (const n of needs) {
       // a grouped need (a lane's action items) is one title, folded by default; unfolded, its text
       // (the report, once) and one line per item, each with its own [send]
@@ -383,12 +384,6 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       n.prompts.forEach((p, i) => rows.push({kind: 'prompt', id: `O${n.session}:${n.id}:${i}`, session: n.session, entry: n.id, index: i, text: p}));
     }
     shown.forEach((l, i) => {
-      // INGESTION: a label before each source group, with its count
-      const src = l.ingest?.source ?? '';
-      if (section === 'ingestion' && (i === 0 || (shown[i - 1]?.ingest?.source ?? '') !== src)) {
-        const n = shown.filter((o) => (o.ingest?.source ?? '') === src).length;
-        rows.push({kind: 'cols', id: `Hingestion-g-${src}`, text: `  ${src || 'other'} (${n})`});
-      }
       rows.push(...laneRows(l, folds[i] ?? defaultFolded(section), opt.width, snap.now));
     });
     const hidden = sorted.length - shown.length;

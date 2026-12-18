@@ -138,7 +138,7 @@ test('Enter unfolds the source and scope, then the mode, today, the lanes it fed
   const s = select(snap, 'ingest-devskills-bugs');
   const [open] = update(s, {type: 'activate'}, ctxFor(s, snap));
   const t = flat(ctxFor(open, snap).rows);
-  assert.match(t, /^propose · today 1 · fed fix-panel-wrap · next 15:17$/m);
+  assert.match(t, /github · zugruul\/development-skills · is:open label:bug propose · today 1 · fed fix-panel-wrap · next 15:17/);
 });
 
 test('a proposal shows the ingest lane under NEEDS YOU, a answers it, and its row facts show', () => {
