@@ -169,7 +169,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['z', 'narrow pane: the detail takes the whole pane, or gives the list back'],
   ['t', 'graph tab: the lane flow map or the time view (run bars, lane states and post-PR steps on one axis, │ now), remembered · report tab: the outline · observability tab: the timeline sub-tab'],
   ['↑↓ ←→ Enter', 'graph tab map: move the station cursor (tall ↑↓, wide ←→); Enter opens the station: its report, the PR, a check'],
-  ['w', 'graph tab: why the lane is where it is, what the merge waits for'],
+  ['w', 'graph tab: why the lane is where it is, what the merge waits for; on a panel alert: why it happened'],
   ['l', 'graph tab: the kept rounds of the station with their causes, and [open lane history]'],
   ['< >', 'graph tab: previous, next node of the boxes under the map; a click on a box selects it too · audit sub-tab: previous, next filter'],
   ['P H R J U F T L', 'graph tab: open a file of the selected node: plan md, plan html, report, result, summary, findings, posting, gate log (the Node box lists them; a click opens one too)'],

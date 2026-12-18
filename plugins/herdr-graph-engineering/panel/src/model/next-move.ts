@@ -15,6 +15,7 @@ import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
 import {needsUser} from './reason.js';
 import {epicRanks} from './epics.js';
+import {alertFixKey} from './alert-why.js';
 import type {Lane, OrchestratorNeed, ViewSnapshot} from './types.js';
 
 /** The kinds of the next-by-kind keys: n waiting, b blocked, e failed, d done. */
@@ -297,7 +298,7 @@ function closesWithX(m: Move): boolean {
 }
 
 /** The keys of the card's buttons. */
-export type CardKey = 'a' | 's' | 'f' | 'o' | 'x' | 'O';
+export type CardKey = 'a' | 's' | 'f' | 'o' | 'x' | 'O' | 'w';
 
 /**
  * Whether a key on the epics screen does the act of the card's button (state/epics.ts): on a selected task
@@ -305,6 +306,8 @@ export type CardKey = 'a' | 's' | 'f' | 'o' | 'x' | 'O';
  * a o O s act on the card, f and x do not.
  */
 export function keyActsOnEpics(key: CardKey, row: Row | undefined, m: Move, prUrl?: string): boolean {
+  // w opens the why of a lane there (state/epics.ts), never the why of a panel alert
+  if (key === 'w') return false;
   if (row) return rowLaneKey(row) === moveLaneKey(m) && (key === 's' ? m.lane?.section !== 'ingestion' : key === 'O' || keyActsOnMove(key, row, m, prUrl));
   return key === 'a' ? m.ref.kind === 'request' : key === 'o' ? prUrl === movePrUrl(m.lane) : key !== 'x' && key !== 'f';
 }
@@ -329,6 +332,8 @@ export function keyActsOnMove(key: CardKey, row: Row | undefined, m: Move, prUrl
     case 's': return onTitle || (ofLane && handOver(m) !== null && m.lane?.section !== 'ingestion'); // there s starts the next item
     case 'O': return onTitle || (ofLane && m.lane !== null && openRequests(m.lane).length === 1);
     case 'f': return ofLane;
+    // a panel alert's title: w shows [why], s sends [fix] (state/update.ts startOf)
+    case 'w': return onTitle && m.kind === 'alert';
     case 'x': return ofLane && row.kind !== 'title' && row.kind !== 'note' && closesWithX(m);
     case 'o': {
       if (!ofLane || !m.lane) return false;
@@ -368,7 +373,7 @@ export function moveColour(m: Move): CardColour {
 }
 
 /** What a card button does (state/update.ts resolves it against the move, never against the cursor row). */
-export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'fix' | 'approve' | 'focus' | 'dismiss' | 'openPr' | 'files' | 'show' | 'step' | 'toDone' | 'toClosed';
+export type CardAct = 'choose' | 'openHtml' | 'answer' | 'start' | 'fix' | 'why' | 'approve' | 'focus' | 'dismiss' | 'openPr' | 'files' | 'show' | 'step' | 'toDone' | 'toClosed';
 
 export interface CardButton {
   /** As drawn: "[a answer]", "[answer]", "[Approve]", "[dismiss]", with its marks. A narrow card drops it whole, never shortens it. */
@@ -411,6 +416,9 @@ export interface ButtonInputs {
 /** An armed card button ([dismiss], [approve merge], [mark ready], [move to DONE], [move to CLOSED]). */
 export const CARD_CONFIRM = '[confirm?]';
 
+/** [fix] of a panel alert once it was sent: until the alert ends. */
+export const FIX_ASKED = '[fix asked]';
+
 /** The open buttons of the files a move is about (model/file-refs.ts). */
 export function moveFiles(m: Move): Button[] {
   return m.need ? fileButtonList(m.need.files, undefined) : fileButtonList(m.request?.files, m.request?.options);
@@ -423,7 +431,8 @@ export function cardOff(m: Move, act: CardAct, handed = false): string {
     case 'answer': case 'choose': return buttonOff({act: 'answer', lane, ...(m.ref.kind === 'request' ? {ref: m.ref.ref} : {})});
     case 'focus': return buttonOff({act: 'focus', lane});
     case 'start': return m.kind === 'ui' ? '' : buttonOff({act: 'start', lane, handed});
-    case 'fix': case 'approve': return buttonOff({act: 'start', lane, handed});
+    case 'fix': return m.kind === 'alert' ? '' : buttonOff({act: 'start', lane, handed});
+    case 'approve': return buttonOff({act: 'start', lane, handed});
     case 'toDone': return buttonOff({act: 'toDone', lane});
     case 'toClosed': return buttonOff({act: 'close', lane});
     default: return '';
@@ -500,8 +509,11 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
       return [queued ? {text: WAITING_MARK, act: 'start', bold: true} : keyed('s', 'send', 'start', [send], true), ...files, dismiss()];
     }
     case 'need': case 'need-group': return [keyed('s', 'start', 'start', title ? [startTarget(title)] : [], true), ...files, dismiss()];
-    // a panel alert is information: only [dismiss]
-    case 'alert': return [dismiss()];
+    // a panel alert: [why] shows its facts, [fix] asks an orchestrator (once: then [fix asked] until the alert ends), [dismiss]
+    case 'alert': {
+      const fk = m.need ? alertFixKey(m.need) : '';
+      return [keyed('w', 'why', 'why', []), inp.handed?.has(fk) ? {text: FIX_ASKED, act: 'fix', bold: false} : keyed('s', 'fix', 'fix', [fk]), dismiss()];
+    }
     case 'needs-lane': return [lk && inp.handed?.has(needsTarget(lk)) ? {text: WAITING_MARK, act: 'start', bold: true} : start(true), focus(), show, dismiss()];
     case 'failed': return [...hand(), focus(), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show, dismiss()];
     case 'landable': return [...hand(), ...openPr(), show, dismiss()];

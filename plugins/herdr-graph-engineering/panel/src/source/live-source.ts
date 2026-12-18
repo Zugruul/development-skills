@@ -324,7 +324,7 @@ export class LiveSource implements ViewSource {
         stale = this.ghStale; // a half-written, refused or too large file keeps the last line
       }
     }
-    if (stale?.line === this.ghStale?.line && stale?.since === this.ghStale?.since) return false;
+    if (stale?.line === this.ghStale?.line && stale?.since === this.ghStale?.since && JSON.stringify(stale?.detail) === JSON.stringify(this.ghStale?.detail)) return false;
     this.ghStale = stale;
     return true;
   }
@@ -357,13 +357,13 @@ export class LiveSource implements ViewSource {
     // the alerts that ask something of the user: `of` names this occurrence, `line` its footer lines
     const newer = lanes.viewNewer;
     const alerts = [
-      ...(this.ghStale ? [{id: 1, key: 'gh-facts', of: this.ghStale.since, at: this.ghStale.since, title: 'GitHub facts are stale', text: this.ghStale.text, line: this.ghStale.line}] : []),
+      ...(this.ghStale ? [{id: 1, key: 'gh-facts', of: this.ghStale.since, at: this.ghStale.since, title: 'GitHub facts are stale', text: this.ghStale.text, line: this.ghStale.line, detail: this.ghStale.detail}] : []),
       ...(newer ? [{id: 2, key: 'view-newer', of: String(newer), title: 'Update the plugin', text: `The engine writes view.json version ${newer}, which this panel does not know. The panel can miss new data. Update the plugin and restart the panel.`, line: newerLine(newer)}] : []),
       ...(this.discoverProblem === NO_FOLDER ? [{id: 3, key: 'no-lane-folder', of: this.registryStamp, title: 'No lane folder found', text: 'The panel found no lane folder, so it shows no lane. Start a lane, or start the panel with --view-dir.', line: NO_FOLDER}] : []),
     ];
     const hidden = alerts.filter((a) => this.dismissed[a.key] === a.of);
     const items = alerts.flatMap((a): OrchestratorNeed[] => (hidden.includes(a) ? [] : [{session: ALERT_SESSION, id: a.id, title: a.title, text: a.text, prompts: [],
-      ...(a.at ? {at: a.at} : {}), alert: {key: a.key, of: a.of}}]));
+      ...(a.at ? {at: a.at} : {}), alert: {key: a.key, of: a.of, ...('detail' in a && a.detail ? {detail: a.detail} : {})}}]));
     const epics = this.epics?.current();
     return {
       ...lanes,
