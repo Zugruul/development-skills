@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.141.0 — 2026-12-18
+
+- feat(herdr-graph-engineering): lane rows show their pull request numbers as links (#1017) (`fb5e89e3`)
+
 ### v0.140.0 — 2026-12-18
 
 - feat: an ingest lane's board of tasks by status, owner and linked lanes, in its detail view, with importable workflow files (#1013) (`7aeeed74`)
