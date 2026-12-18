@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.3 — 2026-12-18
+
+- fix(herdr-graph-engineering): a closed data pane exits 129, not a crash, and restart replaces the data pane too (#1031) (`86350073`)
+
 ### v0.145.2 — 2026-12-18
 
 - fix(herdr-graph-engineering): an ingest lane's [stop] is in its detail view, not on its row (#1030) (`f8923990`)
