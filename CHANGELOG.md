@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.6 — 2026-12-18
+
+- fix(herdr-graph-engineering): a plugin reload wakes the orchestrator, also one the user types, and a missed first check is checked again (#1035) (`6eea509d`)
+
 ### v0.145.5 — 2026-12-18
 
 - fix(herdr-graph-engineering): a monitor finding reaches the user as a short, plain question with options (#1034) (`c570fade`)
