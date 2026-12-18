@@ -326,12 +326,19 @@ lc_load_for_lane() { # -> 0 with LC loaded (the lane's own lifecycle, else its r
 }
 
 lc_stage_json() {
-    local i
+    local i items='[]'
     i="$(lc_index)"
-    jq -c --argjson i "$i" --argjson ls "${LS:-null}" --arg auto "$LC_AUTO" --arg n "$LC_NAME" '
+    if [ -n "${lane:-}" ] && [ -n "${repo:-}" ]; then items="$(lc_items "$repo" "$lane" | cut -f2 | jq -R . | jq -sc .)"; fi
+    jq -c --argjson i "$i" --argjson ls "${LS:-null}" --arg auto "$LC_AUTO" --arg n "$LC_NAME" --arg file "${LC_FILE:-}" \
+        --argjson items "${items:-[]}" '
         def by: .by // (if ($auto | contains(" \(.on) ")) then "plugin" else "me" end);
         (.stages // []) as $st
-        | {name: $n, stage: ($ls.stage // null), status: (if $i >= 0 then $st[$i].status // null else null end),
+        | (($ls.history // []) | map({key: .stage, value: .}) | from_entries) as $h
+        | {name: $n, file: $file, items: ($items // []), index: $i, count: ($st | length),
+           since: ($h[($ls.stage // "")].at // null),
+           stages: [$st | to_entries[] | .key as $k | .value | {id, on, by: by, status: (.status // null), manual: (.manual // false), lane: (.lane // null),
+                    done: ($k <= $i), at: ($h[.id].at // null), who: ($h[.id].by // null)}],
+           stage: ($ls.stage // null), status: (if $i >= 0 then $st[$i].status // null else null end),
            lane: ([$st[0:($i + 1)][] | .lane // empty] | last // null),
            next: (if ($i + 1) < ($st | length) then ($st[$i + 1] | {id, on, by: by, status: (.status // null), manual: (.manual // false)}) else null end),
            problem: ($ls.problem // null), history: ($ls.history // []), writes: ($ls.writes // []),

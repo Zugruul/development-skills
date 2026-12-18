@@ -570,6 +570,8 @@ export interface Lane {
   readonly ingest?: IngestFacts;
   /** The ingest lane and item a lane was fed from (view.json ingest_from); absent for every other lane. */
   readonly ingest_from?: {readonly lane: string; readonly id: string};
+  /** The lane's lifecycle (view.json lifecycle, model/lifecycle.ts); absent when the lane joined none. */
+  readonly lifecycle?: LaneLifecycle;
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
   /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
@@ -837,4 +839,34 @@ export interface ViewSnapshot {
   readonly standupError?: string;
   /** The epics; missing when nothing gives them (an older engine, no file of the epics yet). */
   readonly epics?: EpicsRead;
+}
+
+/** One stage of a lane's lifecycle (view.json lifecycle.stages). */
+export interface LifecycleStage {
+  readonly id: string;
+  readonly on: string;
+  readonly by: 'plugin' | 'me';
+  readonly status: string | null;
+  readonly manual: boolean;
+  readonly lane: 'done' | 'closed' | null;
+  readonly done: boolean;
+  /** When the lane entered it, and who moved it (plugin, me, catch-up). */
+  readonly at: string | null;
+  readonly who: string | null;
+}
+
+/** A lane's lifecycle (view.json lifecycle, references/lifecycle.md). */
+export interface LaneLifecycle {
+  readonly name: string;
+  readonly file: string | null;
+  readonly items: readonly string[];
+  readonly stage: string | null;
+  readonly status: string | null;
+  readonly lane: 'done' | 'closed' | null;
+  /** When the lane entered its stage: a stage may take days. */
+  readonly since: string | null;
+  readonly stages: readonly LifecycleStage[];
+  readonly next: {readonly id: string; readonly on: string; readonly by: 'plugin' | 'me'; readonly status: string | null} | null;
+  readonly problem: {readonly stage: string; readonly at: string | null} | null;
+  readonly deployWindow: string | null;
 }

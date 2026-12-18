@@ -112,4 +112,4 @@ It shows the statuses the lifecycle writes and asks for a typed confirmation lin
 
 ## The view
 
-A lane that joined a lifecycle has `.lifecycle` in the view ([view-contract.md](view-contract.md)): `{name, stage, status, lane, next: {id, on, by, status, manual}, problem, deploy_window}`. The panel shows the stage, and your next step as a button when `next.by` is `me`.
+A lane that joined a lifecycle has `.lifecycle` in the view ([view-contract.md](view-contract.md)): `{name, file, items, index, count, since, stages: [{id, on, by, status, manual, lane, done, at, who}], stage, status, lane, next: {id, on, by, status, manual}, problem, deploy_window}`. The panel shows the stage, and your next step as a button when `next.by` is `me`.
