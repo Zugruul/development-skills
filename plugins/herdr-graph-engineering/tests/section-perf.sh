@@ -170,5 +170,62 @@ check "one reconcile lists the agents at most 13 times (17 with its two more tic
 check "and it still records the finished agent's event" "a investigate finished-pass" \
     "$(jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json" 2>/dev/null)"
 
+echo "== perf: an event ticks only the repositories whose inputs changed since their view =="
+# a signal or a look ran a full tick of every repository (2 s each, 280 ms a running lane): now only
+# a repository with a changed lane folder or agent state, or an old view.json, is ticked
+P_REPO2="$P_TMP/repo2"
+git init -q -b main "$P_REPO2" && git -C "$P_REPO2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+pg lane new --repo "$P_REPO2" --lane d --pattern investigate --idea x --owner graph >/dev/null
+pg lane node --repo "$P_REPO2" --lane d --node investigate --status running --agent claude-d --goal "look into x" >/dev/null
+jq '.agents.d = {name: "claude-d", pane_id: "w4:p1", agent: "claude", agent_status: "working", state_change_seq: 3, screen: ""}' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+P_EV="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
+pev() { jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$P_EV" 2>/dev/null | sort; }
+# the repositories the last event tick ran (event-tick:N in the time log, src/optime.sh)
+pet() { jq -r 'select(.op | startswith("event-tick:")) | .op' "$XDG_STATE_HOME/herdr-graph/optime.jsonl" 2>/dev/null | tail -1; }
+ptn() { grep -c . "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/ticktime.jsonl" 2>/dev/null | tr -d ' '; }
+P_LD2="$(git -C "$P_REPO2" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+pg notify reconcile --session graph >/dev/null 2>&1
+pg notify reconcile --session graph >/dev/null 2>&1
+want="$(pev)"
+check_eq "nothing changed: the event ticks no repository" "event-tick:0" "$(pet)"
+check_eq "and the events are the same (a finished agent, a gone one)" "$(printf "a investigate finished-pass\nc investigate gone")" "$want"
+check_eq "golden: a full tick of every repository (the old path) gives the same events" "$want" \
+    "$(HERDR_GRAPH_EVENT_TICK_ALL=1 pg notify reconcile --session graph >/dev/null 2>&1; pev)"
+check_eq "that run ticked every repository" "event-tick:all" "$(pet)"
+pg notify reconcile --session graph >/dev/null 2>&1
+n1="$(ptn "$P_REPO")" n2="$(ptn "$P_REPO2")"
+sleep 1; touch "$P_LD2/d.yaml"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a changed lane file: only its repository ticks" "event-tick:1" "$(pet)"
+check_eq "the second repository ticked once" "$((n2 + 1))" "$(ptn "$P_REPO2")"
+check_eq "the first not at all" "$n1" "$(ptn "$P_REPO")"
+# an agent that finished: its state (status, seq) is not the one its view shows
+jq '.agents.b.agent_status = "idle" | .agents.b.state_change_seq = 4 | .agents.b.screen = "NODE investigate RESULT: pass abc1234"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+n1="$(ptn "$P_REPO")" n2="$(ptn "$P_REPO2")"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a changed agent state: only its repository ticks" "event-tick:1" "$(pet)"
+check_eq "the first repository ticked once" "$((n1 + 1))" "$(ptn "$P_REPO")"
+check_eq "the second not at all" "$n2" "$(ptn "$P_REPO2")"
+want="$(printf "a investigate finished-pass\nb investigate finished-pass\nc investigate gone")"
+check_eq "and its event is there" "$want" "$(pev)"
+check_eq "golden: the old path gives the same events" "$want" \
+    "$(HERDR_GRAPH_EVENT_TICK_ALL=1 pg notify reconcile --session graph >/dev/null 2>&1; pev)"
+# the same claims read again keep live.json's time: it is newer than view.json only for new claims
+P_LD1="$(git -C "$P_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+touch -t 200001010000 "$P_LD1/live.json"
+touch -t 200001020000 "$P_TMP/ref.stamp"
+HERDR_GRAPH_DRIFT_AGE=0 pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "the same claims read again: live.json keeps its time" "old" "$([ "$P_LD1/live.json" -nt "$P_TMP/ref.stamp" ] && echo new || echo old)"
+check_eq "and no repository ticks" "event-tick:0" "$(pet)"
+# a new claim (a node's agent printed another result) is newer than the view: its repository ticks
+jq '.agents.a.screen = "NODE investigate RESULT: fail abc1234"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+HERDR_GRAPH_DRIFT_AGE=0 pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a new claim: its repository ticks" "event-tick:1" "$(pet)"
+check "and its event follows the new claim" "a investigate finished-fail" "$(pev)"
+# a view.json older than the event tick age is ticked again
+touch -t 200001010000 "$P_LD2/view.json"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "an old view: its repository ticks" "event-tick:1" "$(pet)"
+
 export XDG_STATE_HOME="$P_STATE_OLD"
 rm -rf "${P_TMP:?}"
