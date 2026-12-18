@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.4 — 2026-12-18
+
+- fix(herdr-graph-engineering): a full tick does less fixed work, and the time log covers the client hooks and the panel refresh (#1033) (`2ea0ea08`)
+
 ### v0.145.3 — 2026-12-18
 
 - fix(herdr-graph-engineering): a closed data pane exits 129, not a crash, and restart replaces the data pane too (#1031) (`86350073`)
@@ -1661,6 +1665,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### Unreleased — 2026-12-18
+
+- fix(herdr-graph-engineering): a full tick does less fixed work, and the time log covers the client hooks and the panel refresh (#1033) (`2ea0ea08`)
 
 ### v0.16.0 — 2026-12-18
 
