@@ -927,9 +927,53 @@
         "today": {"type": "integer"},
         "fed": {"type": "array", "items": {"type": "object", "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}}},
         "proposal": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"id": {"type": "string"}, "title": {"type": "string"}, "question": {"type": "integer"}}}]},
+        "board": {"description": "Every task of the last fetch, not only the buffer: its upstream status and the lanes that work on it (the lane it fed and the linked ones). statuses: the statuses the panel shows, in order (the setting statuses; empty: all). Sanitized fields only, never a body; at most 200 items.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/ingestBoard"}]},
         "last_fetch": {"$ref": "#/$defs/time"},
         "next_fetch": {"$ref": "#/$defs/time"},
         "error": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"text": {"type": "string"}, "fails": {"type": "integer"}}}]}
+      }
+    },
+    "ingestBoard": {
+      "description": "An ingest lane's board (ingestFacts.board, references/ingest.md The board).",
+      "type": "object",
+      "properties": {
+        "statuses": {"type": "array", "items": {"type": "string"}},
+        "at": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "discovered": {"description": "Every status of the tracker list, from the adapter's workflow line (a name only when the placeholders leave it as it is): its group and its order in the tracker. Empty when the adapter prints none.", "type": "array", "items": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "group": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/ingestGroup"}]}, "order": {"anyOf": [{"type": "null"}, {"type": "number"}]}}}},
+        "items": {"type": "array", "items": {"$ref": "#/$defs/ingestBoardTask"}},
+        "me": {"description": "The handle of the user on the source: the owner filter's me. Optional; null or absent: the filter starts at everyone.", "anyOf": [{"type": "null"}, {"type": "string"}]},
+        "done_days": {"description": "The finished tasks the fetch keeps: those of the last done_days days. Optional.", "anyOf": [{"type": "null"}, {"type": "integer", "minimum": 1}]},
+        "workflow": {"description": "The workflow file the sections come from. Optional.", "anyOf": [{"type": "null"}, {"type": "string"}]},
+        "sections": {"description": "The sections of the board in order, each with the upstream statuses it holds. Optional; absent: one section per name of statuses (or per status present when statuses is empty).", "type": "array", "items": {"$ref": "#/$defs/ingestBoardSection"}}
+      }
+    },
+    "ingestBoardSection": {
+      "description": "One section of an ingest board: its label, the group of its statuses and the upstream statuses it holds.",
+      "type": "object",
+      "required": ["label", "statuses"],
+      "properties": {
+        "label": {"type": "string"},
+        "group": {"$ref": "#/$defs/ingestGroup"},
+        "statuses": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "ingestGroup": {
+      "description": "The group of an upstream status: a done or closed section folds by default in the panel.",
+      "anyOf": [{"type": "null"}, {"enum": ["not-started", "active", "done", "closed"]}]
+    },
+    "ingestBoardTask": {
+      "description": "One task of an ingest board: sanitized fields only. status: the upstream status name, null when the adapter gives none; state: open or closed; lanes: the names of the lanes that work on it.",
+      "type": "object",
+      "required": ["id", "title", "lanes"],
+      "properties": {
+        "id": {"type": "string"},
+        "title": {"type": "string"},
+        "url": {"type": "string"},
+        "status": {"anyOf": [{"type": "null"}, {"type": "string"}]},
+        "state": {"type": "string"},
+        "lanes": {"type": "array", "items": {"type": "string"}},
+        "assignees": {"description": "The upstream handles of its assignees. Optional.", "type": "array", "items": {"type": "string"}},
+        "group": {"$ref": "#/$defs/ingestGroup"}
       }
     },
     "costs": {

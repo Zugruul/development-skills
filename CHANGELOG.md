@@ -65,6 +65,23 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-18
+
+- fix(herdr-graph-engineering): a stopped ingest lane resumes, and the panel asks before it stops one (#1016) (`acb4b3b2`)
+- feat(herdr-graph-engineering): the orchestrator asks for one allow-listed write upstream through a protected lane, each after the user's allow (#1015) (`14f9ba81`)
+
+### v0.142.0 — 2026-12-18
+
+- feat(herdr-graph-engineering): the orchestrator asks for protected data through a protected lane, read only (#1014) (`4fc3eac2`)
+
+### v0.141.0 — 2026-12-18
+
+- feat(herdr-graph-engineering): lane rows show their pull request numbers as links (#1017) (`fb5e89e3`)
+
+### v0.140.0 — 2026-12-18
+
+- feat: an ingest lane's board of tasks by status, owner and linked lanes, in its detail view, with importable workflow files (#1013) (`7aeeed74`)
+
 ### v0.139.2 — 2026-12-17
 
 - perf(herdr-graph-engineering): hooks, lane writes and closes no longer wait for a search of all copies or a tick (#1006) (`9e2543f2`)
@@ -1592,6 +1609,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
+### v0.15.0 — 2026-12-18
+
+- feat: an ingest lane's board of tasks by status, owner and linked lanes, in its detail view, with importable workflow files (#1013) (`7aeeed74`)
+
 ### v0.14.1 — 2026-12-17
 
 - fix(monitors-extended): the ClickUp connector preset may resolve the current user, for a filter such as assigned to me (#1010) (`5db2e6a2`)
@@ -1692,6 +1713,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### Unreleased — 2026-12-18
+
+- fix(ui-design): the options page runs axe one at a time (#1011) (`91926765`)
 
 ### v0.4.2 — 2026-12-16
 

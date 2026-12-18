@@ -141,6 +141,8 @@ cmd_start() {
                 -e "s|{scripts}|$(newest_scripts)|g" -e "s|{id}|$id|g" -e "s|{protected_tmp}|$LDIR/protected/tmp/$id|g" |
             awk -v s="$src" -v w="$(jq -r '.what' <<<"$d")" -v y="$(jq -r '.why' <<<"$d")" '{gsub(/\{source\}/, s); gsub(/\{what\}/, w); gsub(/\{why\}/, y); print}'
         printf '\n## Request\nRequest id: %s. Profile: %s. Tags: %s.\nAnonymizer: %s.\n' "$id" "$prof" "$(jq -r '.tags | join(",")' <<<"$d")" "$(jq -r '.rules // ""' <<<"$d")"
+        # a write upstream (references/data-rules.md, "Protected writes"): this one change, nothing else
+        jq -r 'select(.action != null) | .action | "\n## The write\nThe user allowed this one change upstream, and nothing else: \(.kind) on item \(.item): \(.value)\nMake it with the source'"'"'s own write tool (the connector'"'"'s update or comment tool; for a label, add that label only). Read the item first and keep its old \(.kind) in memory. Do not change any other field or item. Then pipe one JSON line into fetch-write: {\"id\": \"\(.item)\", \"action\": \"\(.kind)\", \"ok\": true or false, \"before\": <the old status, or null>, \"after\": <the new status, or null>}. Never the item'"'"'s text."' <<<"$d"
     } >"$bf.brief.md"
     if ! out="$(bash "$HERE/brief.sh" send --agent "$name" --pane "$pane" --file "$bf.brief.md" 2>&1)"; then
         fail_fetch "$id" "the brief could not be sent to the fetch agent"
@@ -171,6 +173,21 @@ cmd_deliver() {
     while IFS=$'\t' read -r rid node; do
         [ -n "$rid" ] || continue
         tell="$(req "$rid" tell)"
+        # a protected lane (references/data-rules.md, "Protected requests") has no requesting agent: its
+        # node ends with the outcome, the checked inbox file as its ref, which is all the orchestrator reads
+        if [ "$(lj | jq -r '.pattern // ""')" = protected ]; then
+            local st ib
+            st="$(req "$rid" state)" ib="$(req "$rid" inbox)"
+            case "$st" in
+                handed-over) bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result pass --ref "$ib" >/dev/null ;;
+                denied | failed) bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result fail \
+                    --ref "data request $rid: $(if [ "$st" = denied ]; then echo "denied by the user"; else req "$rid" reason; fi)" >/dev/null ;;
+                *) continue ;;
+            esac
+            reqw "$(jq -cn --arg id "$rid" --arg at "$(now)" '{id: $id, told_at: $at}')" "data request $rid: protected lane $lane finished ($st)"
+            printf 'TOLD %s %s\n' "$rid" "$lane"
+            continue
+        fi
         agent="$(lj | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
         [ -n "$agent" ] || continue
         pane="$(lj | jq -r --arg a "$agent" '[(.owned // [])[] | select(.kind == "agent" and .status == "owned" and .name == $a) | .pane // empty][-1] // ""')"

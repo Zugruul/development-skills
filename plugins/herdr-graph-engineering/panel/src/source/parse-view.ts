@@ -4,7 +4,7 @@
 
 import {SECTION_ORDER} from '../model/derive.js';
 import {toFiles} from '../model/file-refs.js';
-import type {AnswerStats, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -176,8 +176,32 @@ function toIngest(raw: unknown): IngestFacts | undefined {
     last_fetch: typeof raw['last_fetch'] === 'string' ? raw['last_fetch'] : null,
     next_fetch: typeof raw['next_fetch'] === 'string' ? raw['next_fetch'] : null,
     error: isObject(e) ? {text: str(e['text']), fails: n(e['fails'])} : null,
+    ...((b) => (b ? {board: b} : {}))(toBoard(raw['board'])),
   };
 }
+
+/** An ingest lane's board (src/view.sh ingest.board), or undefined: null, or none from an older engine. */
+function toBoard(raw: unknown): IngestBoard | undefined {
+  if (!isObject(raw)) return undefined;
+  const items = arr<unknown>(raw['items']).filter(isObject).map((t): BoardTask => ({
+    id: str(t['id']), title: str(t['title']), url: str(t['url']),
+    status: typeof t['status'] === 'string' && t['status'] !== '' ? t['status'] : null,
+    state: str(t['state'], 'open'),
+    lanes: names(t['lanes']),
+    assignees: names(t['assignees']),
+    group: orNull(t['group']),
+  }));
+  const sections = arr<unknown>(raw['sections']).filter(isObject).map((s): BoardSection => ({label: str(s['label']), group: orNull(s['group']), statuses: names(s['statuses'])}))
+    .filter((s) => s.label !== '');
+  const days = raw['done_days'];
+  return {statuses: names(raw['statuses']), at: orNull(raw['at']), items, me: orNull(raw['me']),
+    done_days: typeof days === 'number' && Number.isFinite(days) && days > 0 ? Math.floor(days) : null, workflow: orNull(raw['workflow']),
+    ...(sections.length ? {sections} : {})};
+}
+/** The non-empty strings of a list. */
+const names = (v: unknown): string[] => arr<unknown>(v).filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+/** A non-empty string, else null. */
+const orNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** An ingest lane in MONITORING shows in its own INGESTION group (references/ingest.md). */
 function ingestSection(s: Section, pattern: string): Section {

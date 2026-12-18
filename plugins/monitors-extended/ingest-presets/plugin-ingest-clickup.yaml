@@ -21,4 +21,5 @@ command: |
       title: .name, url, body: (.text_content // .description // ""),
       priority: (.priority.id? // null | if . == null then null else tonumber end), labels: [.tags[]?.name],
       updated_at: (.date_updated // null | if . == null then null else (tonumber / 1000 | floor | todate) end),
-      state: (if (.status.type? // "") == "closed" or (.status.type? // "") == "done" then "closed" else "open" end)}'
+      status: (.status.status? // null), status_group: ({"open": "not-started", "custom": "active", "done": "done", "closed": "closed"}[.status.type? // ""] // null),
+      assignees: [.assignees[]?.username | strings], state: (if (.status.type? // "") == "closed" or (.status.type? // "") == "done" then "closed" else "open" end)}'

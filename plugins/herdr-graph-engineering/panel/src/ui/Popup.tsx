@@ -145,7 +145,7 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       })()}
       {popup.kind === 'confirm' && lane && (
         <>
-          <Text bold color={theme.red} wrap="truncate-end">{popup.verb === 'clear' ? 'Clear' : 'Close'} {lane.lane}?</Text>
+          <Text bold color={theme.red} wrap="truncate-end">{popup.verb === 'clear' ? 'Clear' : popup.verb === 'stop-ingest' ? 'Stop' : 'Close'} {lane.lane}?</Text>
           {confirmLines(popup.verb, tw, popup.questions ?? 0).map((l, i) => <Text key={i} color={theme.grey}>{l}</Text>)}
           <Buttons popup={popup} />
         </>

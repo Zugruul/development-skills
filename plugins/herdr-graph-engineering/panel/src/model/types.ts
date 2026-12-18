@@ -188,6 +188,47 @@ export interface IngestFacts {
   readonly last_fetch: string | null;
   readonly next_fetch: string | null;
   readonly error: {readonly text: string; readonly fails: number} | null;
+  /** Every task of the last fetch by upstream status (view.json ingest.board); absent from an older engine. */
+  readonly board?: IngestBoard;
+}
+
+/** One task of an ingest board: sanitized fields only (references/ingest.md "The board"). */
+export interface BoardTask {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  /** The upstream status name (a ClickUp or Jira status), or null when the adapter gives none. */
+  readonly status: string | null;
+  /** open or closed. */
+  readonly state: string;
+  /** The names of the lanes that work on it: the lane it fed and every linked lane. */
+  readonly lanes: readonly string[];
+  /** The upstream handles of its assignees; empty when none or from an older engine. */
+  readonly assignees: readonly string[];
+  /** The group of its status (not-started, active, done, closed), or null when none is known. */
+  readonly group: string | null;
+}
+
+/** A section of an ingest board: a label, its group and the upstream statuses it holds, in the order of the board. */
+export interface BoardSection {
+  readonly label: string;
+  readonly group: string | null;
+  readonly statuses: readonly string[];
+}
+
+/** An ingest lane's board (view.json ingest.board). statuses: the ones to show, in order; empty: every status present. */
+export interface IngestBoard {
+  readonly statuses: readonly string[];
+  readonly at: string | null;
+  readonly items: readonly BoardTask[];
+  /** The handle of the user on the source (the owner filter's me), or null. */
+  readonly me: string | null;
+  /** The finished tasks the fetch keeps: those of the last done_days days, or null. */
+  readonly done_days: number | null;
+  /** The workflow file the sections come from, or null. */
+  readonly workflow: string | null;
+  /** The sections in order; absent: one per status of `statuses`. */
+  readonly sections?: readonly BoardSection[];
 }
 
 /** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */

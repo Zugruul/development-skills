@@ -36,6 +36,7 @@ The setting `writeback` (a comment or a label upstream) stays off: it is not bui
 | a setting | `bash "../../scripts/ingest.sh" set --repo <repo> --lane L --key KEY --value V` (the table is in `../../references/ingest.md`); `mode auto` only on the user's word |
 | fetch now | `bash "../../scripts/ingest.sh" fetch --repo <repo> --lane L` |
 | stop it | `bash "../../scripts/ingest.sh" stop --repo <repo> --lane L`: DONE, its files stay |
+| run a stopped one again | `bash "../../scripts/ingest.sh" resume --repo <repo> --lane L`: MONITORING again, its buffer and board as they were |
 | close it | `bash "../../scripts/ingest.sh" close --repo <repo> --lane L --yes`, after the user's yes: stopped first, then CLOSED |
 
 Under AFK a proposal is never answered for the user: it waits. An ingest lane never stops or closes by itself, also with auto-close on.

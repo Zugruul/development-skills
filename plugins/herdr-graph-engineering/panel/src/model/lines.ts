@@ -3,6 +3,7 @@
 // of them and say how many there are: nothing the user must read is cut off.
 
 import type {PrTone} from './derive.js';
+import type {BoardAct} from './ingest-board.js';
 import type {LookKind} from './look.js';
 import type {Screen} from './types.js';
 
@@ -61,6 +62,12 @@ export interface Seg {
   readonly shareAll?: true;
   /** A click on this [share] of the standup screen shares every update of the change or day at this stop (its index in standupItems). */
   readonly share?: number;
+  /** A click selects the lane of this name (a lane of an ingest board, model/ingest-board-cells.ts). */
+  readonly lane?: string;
+  /** A click shows the epics screen (the epic of a task of an ingest board). */
+  readonly epic?: string;
+  /** A click acts on an ingest board: a fold, a task, an owner choice (model/ingest-board.ts). */
+  readonly board?: BoardAct;
   /** A click on this ‹ or › of the Look popup steps that kind's style (model/look-cells.ts lookLines). */
   readonly lookStep?: {readonly kind: LookKind; readonly delta: -1 | 1};
 }

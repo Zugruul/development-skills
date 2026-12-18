@@ -149,6 +149,7 @@ A change of confirmed rules is **weakening** when it is one of these (`data-rule
 - a mark removed, a tag removed from a mark, or a `match` entry removed from a vendor;
 - a `declared.sources` or `declared.probes` entry that reads `none` or a system with no mark (new, or with a new command), or that reads a system with fewer tags than before;
 - a new `declared.releases` entry, a new label in it, or a change of its `vendor` or read.
+- a new kind of write in `actions.<source>` (`allow-action`, section "Protected writes");
 - a sanitizer allow-list (`sources.<name>.keep`) that keeps a field more than the list in force, also a removed list when the built-in list is wider (section "The intake sanitizer").
 
 Every change of rules that are not confirmed (`missing`, `unconfirmed`) counts as weakening.
@@ -230,7 +231,7 @@ An ingest (intake) lane pulls items from a source, for example ClickUp tasks. On
 
    | Built-in list | Fields |
    | --- | --- |
-   | any source | `id`, `qualified_id`, `url`, `state`, `status`, `priority`, `labels`, `tags`, `updated_at`, `created_at`, `due_date`, `start_date`, `closed_at`, `assignee`, `assignees`, `parent` |
+   | any source | `id`, `qualified_id`, `url`, `state`, `status`, `status_group`, `priority`, `labels`, `tags`, `updated_at`, `created_at`, `due_date`, `start_date`, `closed_at`, `assignee`, `assignees`, `parent`, `action`, `ok`, `before`, `after` (the outcome of a protected write) |
    | `clickup` | the list above, and `custom_id`, `list_id`, `folder_id`, `space_id` |
    | `jira` | the list above, and `key`, `issue_type`, `project_key` |
    | `github` | the list above, and `number`, `repository` |
@@ -256,7 +257,7 @@ An ingest (intake) lane pulls items from a source, for example ClickUp tasks. On
 3. **The check.** The sanitized item must not hold a value of a dropped field (each text or number of 4 characters or more, case ignored). A value that is also in a kept field that is no text, label or tag (for example the same handle as the assignee) does not count. On a hit the item is refused: the buffer gets only its `id`, `qualified_id`, `state`, the labels that hold no dropped value, the title `[refused by sanitizer]`, no body text, and `refused: true`. Ingest never proposes or starts a refused item (`ingest.sh start` says `REFUSED`, exit 6); the user skips it and reads it at the source.
 4. **No model.** No model sees the raw text in these steps. There is no model pass.
 
-A line that is not a JSON object is dropped, never passed. An item the sanitizer cannot read is dropped too. A dropped line is counted, never shown: when some lines are items, `sanitize` prints `DROPPED: <n> of <m> line(s)` on stderr and exits 0, and the fetch line says `<n> line(s) dropped`. When no line is an item (an adapter that prints a JSON array, or pretty-printed JSON), it prints `NO ITEM LINE: <m> line(s) ...` on stderr and exits 1, so the fetch fails ("the sanitizer failed") and keeps nothing: a broken adapter shows as an error, never as 0 new items. Each sanitized item has `sanitized: true`.
+An adapter's workflow line (`{"_meta": {...}}`, [Ingest lanes](ingest.md#adapters)) is no item: it keeps only `me` in a handle shape, and each status's `name` (only when the placeholders leave it as it is), `group` (one of the four groups) and `order`; the ingest keeps nothing else of it. A line that is not a JSON object is dropped, never passed. An item the sanitizer cannot read is dropped too. A dropped line is counted, never shown: when some lines are items, `sanitize` prints `DROPPED: <n> of <m> line(s)` on stderr and exits 0, and the fetch line says `<n> line(s) dropped`. When no line is an item (an adapter that prints a JSON array, or pretty-printed JSON), it prints `NO ITEM LINE: <m> line(s) ...` on stderr and exits 1, so the fetch fails ("the sanitizer failed") and keeps nothing: a broken adapter shows as an error, never as 0 new items. Each sanitized item has `sanitized: true`.
 
 ### The limit
 
@@ -358,6 +359,31 @@ On allow, `fetch.sh start --lane L --id ID` starts the fetch agent (role `fetche
 
 Each text for the requesting agent (direct read, refused, denied, failed, handed over) waits in the request's `tell` until `fetch.sh deliver` sends it, once (`told_at`).
 
+### Protected requests (from the orchestrator)
+
+The orchestrator itself may run on a profile that may not read a marked source (an engineering account, while only an enterprise account covered by a BAA reads ClickUp or Datadog). It asks with no lane of its own:
+
+`data-rules.sh protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]`
+
+1. The same checks as a lane's request: the rules must be confirmed (`NOT CONFIRMED`, exit 3), and the text names ids and fields only (`PROTECTED TEXT`, exit 6).
+2. Nothing to ask: rules `none`, or a source with no mark: `DATA DIRECT S: ... read it directly` (exit 0). No allowed profile may read it: `NO PROFILE` (exit 6). In both cases no lane is made.
+3. Else it makes a **protected lane**, `protected-<source>-<n>` (pattern `protected`), marked with the source's tags, with the orchestrator's workspace (`WS`, default the caller's `HERDR_WORKSPACE_ID`): the fetch agent's tab opens there. Its one node, `request`, runs from the start and waits; the engine never asks it.
+4. It raises the data request on that node: the NEEDS YOU item (Allow once, Deny) that only the user decides, never under AFK; a standing rule (`allow-fetch`) for that lane name and source skips the question. It prints `PROTECTED REQUEST <lane> <id> asked` (or `allowed by the standing rule`).
+5. The fetch runs as for any request: the fetch agent on the allowed profile, read only (its role: a vendor CLI only with its read commands and its read-only flag, such as `pup --read-only`; logs as counts, ids, statuses and a summary, never a line as it is), `fetch-write` through the sanitizer and the refusal check, then the hand-off check.
+6. The lane's node ends with the outcome: handed over, `pass` with the inbox file as its ref; denied or failed, `fail` with the reason. The orchestrator reads only that inbox file, never the source.
+
+### Protected writes (from the orchestrator)
+
+The same command asks for **one write upstream** on a marked source: a status change, a label, or a comment from a template.
+
+`data-rules.sh protected-request --source S --action status|label|comment --item ID --value V [--var KEY=VALUE]... --why Y [--workspace WS]`
+
+- **The allow-list.** Only an action kind in `actions.<source>` of the confirmed rules (`actions: {clickup: [status, comment]}`). Else `ACTION NOT ALLOWED <kind> on <source>` (exit 6), and no lane. `data-rules.sh allow-action --source S --action KIND` adds a kind: it is weakening, so only the user's typed line in a terminal adds it (`I confirm: the orchestrator may ask for KIND writes to S, each one after my allow.`); `--words` is refused. `--remove` takes a kind off (stricter).
+- **A comment only from a template.** `--value template:NAME` names `${XDG_CONFIG_HOME:-~/.config}/herdr-graph/action-templates/NAME.md`, the user's own file; `--var KEY=VALUE` fills each `{KEY}`. Free text is refused (exit 2), a missing template is `NO TEMPLATE` (exit 6), a field left is `TEMPLATE FIELDS LEFT` (exit 6). The item, the value and each variable get the same PII scan as the request (`PROTECTED TEXT`).
+- **Every write waits for the user.** The request records `action: {kind, item, value}` and its NEEDS YOU question starts `WRITE to <source>: ...`. A standing fetch rule (`allow-fetch`) never skips a write. Under AFK it waits.
+- **The fetch agent** gets a section "The write" in its brief: it makes that one change with the source's own write tool, nothing else, and pipes one line into `fetch-write`: `{id, action, ok, before, after}`. These four fields are on every built-in allow-list; the item's text is never written back.
+- The lane's node ends as for a read: `pass` with the inbox file (the outcome), or `fail` with the reason.
+
 ### The audit
 
 Each request, each allow or deny (with the user's words), the fetch and the hand-off is one line in the lane history and one `decide.sh` record of class `data-request` (`--by data-rules`), ids only. `decide.sh list` shows them.
@@ -416,6 +442,9 @@ data-rules.sh sanitize --text [--source NAME] [--own ID]...
 data-rules.sh purge --repo DIR --lane L
 data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
 data-rules.sh request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR]
+data-rules.sh protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]
+data-rules.sh protected-request --source S --action status|label|comment --item ID --value V [--var K=V]... --why Y [--workspace WS] [--repo DIR]
+data-rules.sh allow-action --source S --action status|label|comment [--remove] [--words W]
 data-rules.sh allow|deny --lane L --id ID --words W [--repo DIR]
 data-rules.sh allow-fetch --lane L --source S [--words W]
 data-rules.sh sanitize --check

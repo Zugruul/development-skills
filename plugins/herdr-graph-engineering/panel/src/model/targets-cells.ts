@@ -29,6 +29,7 @@ import type {TabData} from './data-tab.js';
 import {standupBadge} from './standup.js';
 import {bannerLines, CHOICES_LEFT, needsChoiceLines, optionLines, placeButtons, type PlacedButton} from './approval-cells.js';
 import {actionList, asksUser, laneBadges, needCount, laneNeedsStart, laneStartTarget, markedLabel, popupButtons, popupChoices, reportFiles, type Button} from './targets.js';
+import {NO_BOARD_UI, type BoardUi} from './ingest-board.js';
 
 export {CHOICES_LEFT};
 
@@ -147,6 +148,8 @@ export interface TargetState {
   readonly auditFilter?: AuditFilter;
   /** The data tab's time window. */
   readonly dataWindowMs?: number;
+  /** What the user opened or chose on an ingest lane's board: its lines above the map. */
+  readonly board?: BoardUi;
 }
 
 /** The target under a pane line and column, or null: a tab, a step arrow, a report file, a button. */
@@ -233,7 +236,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
   }
   // the graph tab's map │ time switch: the right edge of the first line under the goal and the questions
   if (state.tab === 'graph' && ctx.lane && line >= bodyTop) {
-    const head = graphHead(ctx.lane, d.width, ctx.now ?? new Date().toISOString()).length;
+    const head = graphHead(ctx.lane, d.width, ctx.now ?? new Date().toISOString(), {ui: state.board ?? NO_BOARD_UI, lanes: ctx.peers ?? []}).length;
     const scroll = state.mode === 'detail' ? state.detailScroll : 0;
     const view = scroll + line - bodyTop === head ? switchAt(col - d.left, d.width) : null;
     if (view) return {line, from: d.left + (view === 'map' ? d.width - 10 : d.width - 4), to: d.left + (view === 'map' ? d.width - 7 : d.width), intent: {type: 'graphView', view}};
@@ -241,7 +244,7 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
     const rows = detailBodyRows(d.height);
     if (line - bodyTop >= rows) return null;
     const lines = detailLines(ctx.lane, 'graph', ctx.now ?? new Date().toISOString(), d.width, 0, {graphView: state.graphView ?? 'map', mapLayout: state.mapLayout ?? 'auto', ...(ctx.peers ? {peers: ctx.peers} : {}),
-      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null, ...(ctx.nodeFiles ? {files: ctx.nodeFiles} : {})});
+      height: rows, station: state.mode === 'detail' ? state.station ?? -1 : -1, graphNode: state.boxNode ?? null, ...(ctx.nodeFiles ? {files: ctx.nodeFiles} : {}), board: state.board ?? NO_BOARD_UI});
     let x = d.left;
     for (const s of lines[scroll + line - bodyTop] ?? []) {
       const to = x + s.text.length;
@@ -249,6 +252,10 @@ export function targetAt(state: TargetState, ctx: {readonly layout: PanelLayout;
         if (s.node) return {line, from: x, to, intent: {type: 'nodeSelect', node: s.node}};
         if (s.files) return {line, from: x, to, intent: {type: 'openFiles', paths: s.files}};
         if (s.layout) return s.layout === state.mapLayout ? null : {line, from: x, to, intent: {type: 'mapLayout', layout: s.layout}};
+        // an ingest lane's board (model/ingest-board-cells.ts): a lane, an epic, a fold, a task, an owner
+        if (s.lane) return {line, from: x, to, intent: {type: 'laneTo', lane: s.lane}};
+        if (s.epic) return {line, from: x, to, intent: {type: 'screen', screen: 'epics'}};
+        if (s.board) return {line, from: x, to, intent: {type: 'board', act: s.board}};
         if (s.open) return {line, from: x, to, intent: {type: 'open', url: s.open}};
         return null;
       }
@@ -322,7 +329,8 @@ function linesRows(total: number, rows: number): number {
 }
 
 /** The confirm popup's explanation, as lines of the popup's text width. */
-export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest', width: number, questions = 0): string[] {
+export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest', width: number, questions = 0): string[] {
+  if (verb === 'stop-ingest') return wrap('Stops fetching and proposing: the lane goes to DONE, its files stay; ingest.sh resume brings it back.', width);
   if (verb === 'close-ingest') {
     return wrap(`Stops the ingest lane and closes it: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; its buffer and archive files stay.`, width);
   }
