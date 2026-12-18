@@ -10,18 +10,23 @@ options:
   - {key: cpus, default: auto, type: int, help: load bar; auto is the CPU count}
   - {key: ticks_max, default: "3", type: int, help: top-level ticks of this repository and the engine loop at once}
   - {key: lock_max_s, default: "120", type: int, help: longest tick lock hold in seconds}
-  - {key: tick_p50_max_s, default: "45", type: int, help: bar in s for the median full tick of the tick window}
+  - {key: tick_p50_max_s, default: "30", type: int, help: bar in s for the median full tick of the tick window; about 2 times the normal median (about 15 s)}
+  - {key: op_max_s, default: "5", type: int, help: target in s for the median one-lane tick (engine.sh tick --lane L), the orchestrator's target for one operation}
   - {key: tick_window_min, default: "15", type: int, help: minutes of full ticks the median covers; at most about 60, the read takes the last 500 ticks}
   - {key: load_checks, default: "3", type: int, help: checks in a row above cpus before a finding}
   - {key: panel_rss_mb, default: "500", type: mb, help: graph panel memory bar}
   - {key: panel_rise_mb, default: "50", type: mb, help: re-raise bar for panel memory}
   - {key: no_tick_min, default: "5", type: int, help: minutes with no new view while lanes are open}
+  - {key: restart_grace_s, default: "60", type: int, help: a panel crash entry this many s or less from the last self-update is its panel restart, no crash}
 targets:
   # the top-level engine loop count; a target read holds no ";" (monitor.sh splits targets on it)
   - "cmd: ps -u {user} -o pid=,ppid=,args= | awk '$NF == \"loop\" && $(NF-1) ~ /engine\\.sh$/ {p[$1] = $2} END {for (k in p) if (!(p[k] in p)) n++} END {print n+0}'"
 probes:
+  # the live loops of graph: health: a test run's loop (HERDR_GRAPH_TEST_RUN, or its own state folder)
+  # is no live loop
   - name: engine-loops
-    read: "cmd: ps -u {user} -o pid=,ppid=,args= | awk '$NF == \"loop\" && $(NF-1) ~ /engine\\.sh$/ {p[$1] = $2} END {for (k in p) if (!(p[k] in p)) n++} END {print n+0}'"
+    read: "graph: health"
+    parse: "jq:.live_loops // .loops"
     test: "== 1"
     stage: engine
   - name: engine-loop-lines
@@ -45,6 +50,13 @@ probes:
     read: "cmd: tail -n 500 '{gcd}/herdr-graph/ticktime.jsonl' | jq -s '[.[] | select(.scope == \"full\" and .ts >= (now - {tick_window_min} * 60)) | .total_ms] | sort | if length < 2 then 0 else (.[length / 2 | floor] / 1000 | floor) end'"
     parse: "jq:."
     test: "<= {tick_p50_max_s}"
+    stage: engine
+  # the same median for the one-lane ticks (scope lane: engine.sh tick --lane L), against the
+  # orchestrator's target for one operation, {op_max_s} s
+  - name: lane-tick-p50
+    read: "cmd: tail -n 500 '{gcd}/herdr-graph/ticktime.jsonl' | jq -s '[.[] | select(.scope == \"lane\" and .ts >= (now - {tick_window_min} * 60)) | .total_ms] | sort | if length < 2 then 0 else (.[length / 2 | floor] / 1000 | floor) end'"
+    parse: "jq:."
+    test: "<= {op_max_s}"
     stage: engine
   # the last tick run's phases in ms (graph: health), to name the slowest one in a finding
   - name: tick-phases
@@ -78,29 +90,31 @@ probes:
   # node exit with its stderr): the agent raises a new entry, whole, as a finding
   - name: panel-crash
     read: "graph: health"
-    parse: "jq:.panel_crash // \"none\""
+    parse: "jq:if .panel_crash == null then \"none\" elif .self_update_epoch != null and .panel_crash_epoch != null and ((.panel_crash_epoch - .self_update_epoch) | if . < 0 then -. else . end) <= {restart_grace_s} then \"self-update restart\" else .panel_crash end"
     stage: panel
 checks: |
   Run monitor.sh probe on the probes file at each check. Probes with no test give their output; apply the option named here.
-  - engine-loops must be 1. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding.
+  - engine-loops: the live loops of graph: health, which must be 1; a test run's loop (HERDR_GRAPH_TEST_RUN in its environment, or its own XDG_STATE_HOME) is no live loop and no finding. engine-loop-lines: fold a child line (same args, its ppid a listed pid) into its parent, then check the script path of each top-level loop; a loop that runs from a lane worktree is a finding, unless it is a test run's loop: while the engine-loops read gives a test loop (test_loops of graph: health above 0), read the environment of a lane-worktree loop (ps e -ww -o args= -p PID; ps -E on macOS) before a finding; HERDR_GRAPH_TEST_RUN or its own XDG_STATE_HOME there is no finding.
   - engine-ticks: top-level ticks of this repository and of the engine loop (a tick with no --repo), at most {ticks_max}.
   - tick-lock: the lock age in s (0 when free), at most {lock_max_s}.
   - tick-p50: the median run time in s of the full ticks that ended in the last {tick_window_min} min (0 with fewer than 2), at most {tick_p50_max_s}. One slow tick is no finding. tick-phases: the last run's phases in ms; name the slowest phase in a finding.
+  - lane-tick-p50: the same median for the one-lane ticks (engine.sh tick --lane L), at most {op_max_s} s, the target for one operation of the orchestrator.
   - tick-lock: a sampled lock age, not a tick time: ticks run back to back, so a sample inside a tick is any value from 0 to that tick's length. Only an age past {lock_max_s} (a stuck lock) counts.
   - view-age: the view age in s (null when there is no view yet); older than {no_tick_min} min while lanes are open is a finding.
   - load1 below {cpus}; a finding only after {load_checks} checks in a row above it while fewer than 2 gates run.
   - orphans: engine and gate processes whose parent is no process of this user (the parent is gone, so init or a reaper took the process), other than the loop and top-level ticks. An engine command that an agent shell or a script runs (close, loop --ensure, why, start, release) has a live parent and is not listed. A line is an orphan only when the same pid is listed at two checks in a row: raise the finding then, never at the first check.
   - zombies: none expected.
   - panel-rss: fold child lines into the top-level panel process, take its RSS (KB) in MB, compare with {panel_rss_mb}.
-  - panel-crash: "none", or the graph panel's newest crash entry: its header line ("=== <UTC time> uncaughtException ..." or "=== <UTC time> panel-ink.sh: node exit <code> ..."), then the stack or the stderr. A header not seen at an earlier check is a new crash.
+  - panel-crash: "none"; "self-update restart" when the newest entry is {restart_grace_s} s or less from the last self-update (its panel restart ends the old panel: no crash, no finding); or the graph panel's newest crash entry: its header line ("=== <UTC time> uncaughtException ..." or "=== <UTC time> panel-ink.sh: node exit <code> ..."), then the stack or the stderr. A header not seen at an earlier check is a new crash.
 findings: |
-  - The engine loop count is not 1, or a loop runs from a lane worktree (tier user).
+  - The live engine loop count is not 1 (engine-loops; a test run's loop does not count), or a loop runs from a lane worktree (tier user).
   - More than {ticks_max} top-level ticks of this repository and the engine loop at once (tier safe).
   - The tick lock is held past {lock_max_s} s (tier safe; confidence low when it ended by itself).
   - The median full tick of the last {tick_window_min} min took more than {tick_p50_max_s} s (tick-p50); name the slowest phase from tick-phases and `engine.sh ticktime` (tier safe). One slow tick, or a median at or under the bar, is no finding.
+  - The median one-lane tick of the last {tick_window_min} min took more than {op_max_s} s (lane-tick-p50): an operation of the orchestrator is past its target (tier safe).
   - Load above {cpus} for {load_checks} checks in a row while fewer than 2 gates run (tier user).
   - Graph panel memory above {panel_rss_mb} MB; raise it again only past the last raised value plus {panel_rise_mb} MB (tier user).
-  - The graph panel crashed: a new panel-crash entry; put the entry whole in the finding, its header and its stack or stderr (tier user).
+  - The graph panel crashed: a new panel-crash entry, not "self-update restart"; put the entry whole in the finding, its header and its stack or stderr (tier user).
   - The view is older than {no_tick_min} min while lanes are open (tier safe).
   - An orphan engine or gate process (the same pid in orphans at two checks in a row), or zombies (tier safe).
 streams:
