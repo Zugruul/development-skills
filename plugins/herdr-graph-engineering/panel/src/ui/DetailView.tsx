@@ -7,7 +7,8 @@ import {detailBodyRows} from '../model/layout.js';
 import {actionButtons, tabSegments} from '../model/targets-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import type {TabData} from '../model/data-tab.js';
-import type {Lane} from '../model/types.js';
+import type {EpicsShow, Lane} from '../model/types.js';
+import {NO_BOARD_UI, type BoardUi} from '../model/ingest-board.js';
 import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
 import {ButtonText} from './ButtonText.js';
@@ -69,6 +70,9 @@ interface Props {
   readonly hoverLink?: string | null;
   /** The Look as drawn (model/look-cells.ts lookKey): a change draws the lines again. */
   readonly drawKey?: unknown;
+  /** What the user opened or chose on an ingest lane's board, and the epics as read (the epic and initiative of a task). */
+  readonly board?: BoardUi;
+  readonly epics?: EpicsShow | null;
 }
 
 const NO_PEERS: readonly Lane[] = [];
@@ -106,11 +110,11 @@ function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lan
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, streams, dataWindowMs = Number.POSITIVE_INFINITY, hoverLink = null, files = NO_FILES, drawKey = null}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, streams, dataWindowMs = Number.POSITIVE_INFINITY, hoverLink = null, files = NO_FILES, drawKey = null, board = NO_BOARD_UI, epics = null}: Props) {
   const rows = detailBodyRows(height);
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs}) : []),
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs, board, epics}) : []),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- drawKey: the Look the renderers read (model/look-cells.ts)
-    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs, drawKey]);
+    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs, drawKey, board, epics]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">

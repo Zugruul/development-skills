@@ -4,7 +4,8 @@
 // {"graph_view": "map", "map_layout": "auto"}, with the top tab (screen) and the collapsed standup
 // days and repositories (standup_collapsed, at most 100 fold ids), the folds of the epics screen
 // (epics_folds, at most 100 ids), and the Look (look: a drawing style per
-// chart kind, model/look.ts). Read once at start with the bounded reader;
+// chart kind, model/look.ts) and the owner filter of each ingest board (board_owner: lane key -> owner,
+// model/ingest-board.ts). Read once at start with the bounded reader;
 // the dismissed panel alerts (dismissed_alerts: alert key -> the occurrence dismissed) are also read when the
 // file changes (source/live-source.ts). It is written only when the user changes one (t or a click), atomically (a temporary file in the
 // same folder, then a rename), never on a poll. A write keeps the other key of the file.
@@ -121,8 +122,25 @@ export function readLook(path: string): Look {
   return parseLook(readState(path)['look']);
 }
 
+/** At most this many owner choices of ingest boards are kept: one per lane key. */
+const MAX_OWNERS = 50;
+
+/** The saved owner choices of the ingest boards, lane key -> owner (model/ingest-board.ts BoardUi.owners); none when the file is missing, broken or holds anything else. */
+export function readBoardOwners(path: string): Readonly<Record<string, string>> {
+  const v = readState(path)['board_owner'];
+  if (typeof v !== 'object' || v === null || Array.isArray(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '' && e[0].length <= 600).slice(-MAX_OWNERS));
+}
+
+/** Writes the owner choice of one lane's board and keeps every other key. */
+export function writeBoardOwner(path: string, key: string, owner: string): void {
+  const owners = {...readBoardOwners(path)};
+  delete owners[key];
+  writeState(path, {graph_view: readGraphView(path), map_layout: readMapLayout(path), board_owner: Object.fromEntries(Object.entries({...owners, [key]: owner}).slice(-MAX_OWNERS))});
+}
+
 /** Writes the keys atomically, with the saved screen, standup folds, look, NEEDS YOU fold and dismissed alerts kept; throws on a failure (the caller says so once in the footer). */
-function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: Screen; standup_collapsed?: readonly string[]; epics_folds?: readonly string[]; look?: Look; needs_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>}): void {
+function writeState(path: string, state: {graph_view: SavedView; map_layout: MapLayout; screen?: Screen; standup_collapsed?: readonly string[]; epics_folds?: readonly string[]; look?: Look; needs_open?: boolean; dismissed_alerts?: Readonly<Record<string, string>>; board_owner?: Readonly<Record<string, string>>}): void {
   mkdirSync(dirname(path), {recursive: true});
   const tmp = `${path}.${process.pid}.tmp`;
   // the screen key only once it was chosen (the file of an older panel stays as it was)
@@ -134,10 +152,11 @@ function writeState(path: string, state: {graph_view: SavedView; map_layout: Map
   const look = state.look ?? (readState(path)['look'] !== undefined ? readLook(path) : undefined);
   const needsOpen = state.needs_open ?? (typeof readState(path)['needs_open'] === 'boolean' ? readNeedsOpen(path) : undefined);
   const alerts = state.dismissed_alerts ?? readDismissedAlerts(path);
+  const owners = state.board_owner ?? readBoardOwners(path);
   const full = {graph_view: state.graph_view, map_layout: state.map_layout, ...(screen ? {screen} : {}), ...(needsOpen !== undefined ? {needs_open: needsOpen} : {}),
     ...(folds ? {standup_collapsed: folds.filter((x) => x.length > 0 && x.length <= 120).slice(0, MAX_FOLDS)} : {}),
     ...(epics ? {epics_folds: epicFolds(epics)} : {}),
-    ...(look ? {look} : {}), ...(Object.keys(alerts).length ? {dismissed_alerts: alerts} : {})};
+    ...(look ? {look} : {}), ...(Object.keys(alerts).length ? {dismissed_alerts: alerts} : {}), ...(Object.keys(owners).length ? {board_owner: owners} : {})};
   try {
     writeFileSync(tmp, `${JSON.stringify(full)}\n`, {mode: 0o600});
     renameSync(tmp, path);

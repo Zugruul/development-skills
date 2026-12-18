@@ -23,6 +23,7 @@ data model/file-refs.ts
 data model/facts.ts
 data model/monitor.ts
 data model/ingest.ts
+data model/ingest-board.ts
 data model/stream-history.ts
 data model/scroll.ts
 data model/geometry.ts
@@ -81,6 +82,7 @@ cell model/costs-cells.ts
 cell model/markdown-cells.ts
 cell model/monitor-cells.ts
 cell model/ingest-cells.ts
+cell model/ingest-board-cells.ts
 cell model/standup-cells.ts
 cell model/standup-summary-cells.ts
 cell model/look-cells.ts

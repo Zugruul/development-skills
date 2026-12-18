@@ -17,7 +17,7 @@ import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeDismissedAlert, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
 import {weekdayText} from '../model/standup-summary.js';
 
@@ -87,6 +87,7 @@ function mockLine(effect: Effect): string {
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
+      case 'saveBoardOwner': return `mock: board owner ${effect.owner} (not saved in --mock)`;
       case 'saveLook': return `mock: look ${LOOK_KINDS.map((k) => `${k} ${effect.look[k]}`).join(', ')} (not saved in --mock)`;
       case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
@@ -523,6 +524,19 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             if (saveFailed) return ok('');
             saveFailed = true;
             return bad(`look (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveBoardOwner': {
+          // an ingest board's owner filter: the same file as D7, atomically; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad(`owner ${effect.owner} (not saved: plugin too old for the state folder; update the plugin)`);
+          try {
+            writeBoardOwner(uiStatePath(env), effect.key, effect.owner);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`owner ${effect.owner} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
         case 'saveScreen': {

@@ -8,6 +8,7 @@
 import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
+import {boardAct, laneNamed, NO_BOARD_UI, type BoardAct, type BoardUi} from '../model/ingest-board.js';
 import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
 import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
@@ -117,6 +118,8 @@ export interface PanelState {
   readonly savedView: 'map' | 'time';
   /** The graph map's layout: auto (by the detail's width, the default), tall or wide; set by a click, kept in panel-ui.json. */
   readonly mapLayout: MapLayout;
+  /** The ingest boards of the details: their folds and the selected task in memory; the owner choice per lane kept in panel-ui.json. */
+  readonly board: BoardUi;
   /** The map's station cursor: an index into flowOf(lane).stations. */
   readonly station: number;
   /** The report tab shows a mermaid fence's source instead of its drawing (v). In memory only. */
@@ -206,6 +209,8 @@ export type Effect =
   | {readonly type: 'saveLook'; readonly look: Look}
   /** ` or a top tab: keep the screen across restarts (source/ui-state.ts). */
   | {readonly type: 'saveScreen'; readonly screen: Screen}
+  /** An owner choice of an ingest board: keep it for that lane across restarts (source/ui-state.ts). */
+  | {readonly type: 'saveBoardOwner'; readonly key: string; readonly owner: string}
   /** c on the standup screen: lane.sh standup summary --note of each repository; the popup shows it.
    * day: [copy] of a day heading (or c on it): lane.sh standup copy --day of each repository, that day only; items: its change count, for the footer. */
   | {readonly type: 'standupNote'; readonly roots: readonly string[]; readonly day?: string; readonly items?: number}
@@ -237,7 +242,7 @@ export type Effect =
 export interface MapDrawing {
   readonly wide: (lane: Lane, width: number, layout: MapLayout) => boolean;
   /** The detail line of station `station` in the graph tab (the lines above the map included), at the detail's width and body rows. */
-  readonly stationLine: (lane: Lane, now: string, width: number, rows: number, station: number, layout: MapLayout) => number;
+  readonly stationLine: (lane: Lane, now: string, width: number, rows: number, station: number, layout: MapLayout, board?: BoardUi) => number;
 }
 
 /** What update needs besides the state: the rows on screen and the list's height. */
@@ -321,6 +326,7 @@ export const INITIAL: PanelState = {
   graphView: 'map',
   savedView: 'map',
   mapLayout: 'auto',
+  board: NO_BOARD_UI,
   station: 0,
   mermaidSource: false,
   graphNode: null,
@@ -435,6 +441,7 @@ export function effectTarget(e: Effect): string {
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
+    case 'saveBoardOwner': return 'save-board-owner';
     case 'saveLook': return 'save-look';
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
@@ -801,9 +808,31 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
   const d = ctx.layout.detail;
   const width = d?.width ?? 80;
   const rows = ctx.detail.rows;
-  const line = ctx.map.stationLine(lane, now, width, rows, station, state.mapLayout);
+  const line = ctx.map.stationLine(lane, now, width, rows, station, state.mapLayout, state.board);
   const scroll = line < state.detailScroll ? line : line >= state.detailScroll + rows ? line - rows + 1 : state.detailScroll;
   return {...state, station, detailScroll: clampWindow(scroll, ctx.detail.total, rows), message: ''};
+}
+
+/** A click on the board of the lane in the details: the fold or the task changes; an owner choice is kept across restarts. */
+function boardClick(state: PanelState, act: BoardAct, lane: Lane | null): [PanelState, Effect | null] {
+  if (!lane) return [state, null];
+  const key = laneKey(lane);
+  const next = {...state, board: boardAct(state.board, key, act), message: ''};
+  return [next, act.kind === 'owner' ? {type: 'saveBoardOwner', key, owner: act.owner} : null];
+}
+
+/**
+ * A lane of an ingest board clicked: the cursor on that lane on the control screen (from the epics or
+ * the standup screen too), the details following it as they follow the cursor. By name, the lane in the
+ * repository of the board's lane first.
+ */
+function laneTo(state: PanelState, name: string, near: Lane | null, ctx: Context): [PanelState, Effect | null] {
+  const target = laneNamed(name, [...ctx.lanes.values()], near);
+  if (!target) return [{...state, message: `no lane ${name} in the view`}, null];
+  const [control, effect] = switchScreen(state, 'control');
+  const at = ctx.rows.findIndex((r) => r.kind === 'lane' && r.key === laneKey(target));
+  if (at < 0) return [{...control, message: `${name} is not in the list: the filter or a fold hides it`}, effect];
+  return [moveTo(control, ctx, at), effect];
 }
 
 /** v: the report tab shows its mermaid diagrams drawn or as source. The graph tab draws its boxes inline: there v does nothing. */
@@ -941,6 +970,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.filterEditing) return [updateFilter(state, intent), null];
   // the top tabs: the standup screen takes its own keys; the control screen is the panel as before
   if (intent.type === 'screen') return switchScreen(state, intent.screen === 'toggle' ? nextScreen(state.screen) : intent.screen);
+  // an ingest lane's board, in the details on any screen: [+done], and a lane of a task
+  if (intent.type === 'board') return boardClick(state, intent.act, state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane);
+  if (intent.type === 'laneTo') return laneTo(state, intent.lane, state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane, ctx);
   if (state.screen === 'standup') {
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;

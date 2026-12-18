@@ -42,7 +42,8 @@ export type Row =
   /** needs (NEEDS YOU only): the section is open (its rows drawn) or folded to this one line under the next move card. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
      /** NEEDS YOU: [N address all] has no item to send. */ readonly addressOff?: boolean;
-     readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded'}
+     readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded';
+     /** INGESTION: its column titles, at their columns (model/ingest-cells.ts ingestHead), drawn after the title. */ readonly cols?: string}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
