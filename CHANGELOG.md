@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.142.0 — 2026-12-18
+
+- feat(herdr-graph-engineering): the orchestrator asks for protected data through a protected lane, read only (#1014) (`4fc3eac2`)
+
 ### v0.141.0 — 2026-12-18
 
 - feat(herdr-graph-engineering): lane rows show their pull request numbers as links (#1017) (`fb5e89e3`)
@@ -1704,6 +1708,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### Unreleased — 2026-12-18
+
+- fix(ui-design): the options page runs axe one at a time (#1011) (`91926765`)
 
 ### v0.4.2 — 2026-12-16
 
