@@ -1072,7 +1072,7 @@
       "type": "object",
       "required": ["kind", "v", "stream", "created"],
       "properties": {
-        "kind": {"enum": ["line", "bar", "spark", "scatter", "heatmap", "gauge", "log", "trace", "table", "kv", "md", "progress", "alert", "frame"]},
+        "kind": {"enum": ["line", "bar", "spark", "scatter", "heatmap", "gauge", "log", "trace", "table", "kv", "md", "progress", "alert", "frame", "pctl"]},
         "v": {"const": 1},
         "stream": {"type": "string"},
         "created": {"type": "string"},
@@ -1096,7 +1096,7 @@
       "description": "One line of streams/lanes/<lane>/s/<stream>/active.jsonl or old.jsonl: an appended record. A line cut by a stopped writer is no JSON: a reader skips it.",
       "anyOf": [
         {"$ref": "#/$defs/recPt"}, {"$ref": "#/$defs/recPts"}, {"$ref": "#/$defs/recCell"}, {"$ref": "#/$defs/recLog"},
-        {"$ref": "#/$defs/recSpan"}, {"$ref": "#/$defs/recAlert"}
+        {"$ref": "#/$defs/recSpan"}, {"$ref": "#/$defs/recAlert"}, {"$ref": "#/$defs/recPctl"}
       ]
     },
     "recPt": {"type": "object", "required": ["t", "ts", "y"], "properties": {"t": {"const": "pt"}, "ts": {"$ref": "#/$defs/ts"}, "s": {"type": "string"}, "y": {"type": "number"}}},
@@ -1109,6 +1109,11 @@
       "t": {"const": "span"}, "ts": {"$ref": "#/$defs/ts"}, "trace": {"type": "string"}, "span": {"type": "string"}, "parent": {"type": "string"},
       "name": {"type": "string"}, "start": {"$ref": "#/$defs/ts"}, "end": {"$ref": "#/$defs/ts"}, "status": {"type": "string"},
       "attrs": {"type": "object", "additionalProperties": {"type": "string"}}}},
+    "recPctl": {"type": "object", "required": ["t", "ts", "wins"], "properties": {"t": {"const": "pctl"}, "ts": {"$ref": "#/$defs/ts"},
+      "wins": {"type": "object", "description": "Per window (1h: the last hour, all: since the monitor's start), per command kind, the percentiles in ms and the sample count.",
+        "properties": {"1h": {"$ref": "#/$defs/pctlWin"}, "all": {"$ref": "#/$defs/pctlWin"}}}}},
+    "pctlWin": {"type": "object", "maxProperties": 32, "additionalProperties": {"type": "object", "required": ["p50", "p75", "p95", "p99", "n"],
+      "properties": {"p50": {"type": "number"}, "p75": {"type": "number"}, "p95": {"type": "number"}, "p99": {"type": "number"}, "n": {"type": "number"}}}},
     "recAlert": {"type": "object", "required": ["t", "ts", "tone", "text"], "properties": {"t": {"const": "alert"}, "ts": {"$ref": "#/$defs/ts"}, "tone": {"$ref": "#/$defs/tone"}, "text": {"type": "string"}}},
     "recTable": {"type": "object", "required": ["t", "ts", "cols", "rows"], "properties": {
       "t": {"const": "table"}, "ts": {"$ref": "#/$defs/ts"}, "cols": {"type": "array", "items": {"type": "string"}},

@@ -26,6 +26,7 @@ data model/monitor.ts
 data model/ingest.ts
 data model/ingest-board.ts
 data model/stream-history.ts
+data model/pctl.ts
 data model/scroll.ts
 data model/geometry.ts
 data model/row-model.ts
@@ -77,6 +78,7 @@ cell model/file-cells.ts
 cell model/flow-cells.ts
 cell model/observe-cells.ts
 cell model/charts-cells.ts
+cell model/pctl-cells.ts
 cell model/stats-cells.ts
 cell model/mermaid-cells.ts
 cell model/costs-cells.ts

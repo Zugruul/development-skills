@@ -65,6 +65,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.144.3 — 2026-12-18
+
+- fix(herdr-graph-engineering): a lane with an open PR is not done when another of its PRs merges (#1027) (`b6ab1234`)
+
+### v0.144.2 — 2026-12-18
+
+- fix(herdr-graph-engineering): the selected row on the epics screen gets a line background (#1026) (`9ecb5cd7`)
+
+### v0.144.1 — 2026-12-18
+
+- fix(herdr-graph-engineering): a merged lane the engine finishes shows no move-to-DONE card (#1025) (`906f986c`)
+
+### v0.144.0 — 2026-12-18
+
+- feat(monitors-extended): command time percentiles in the plugin-health monitor and the data pane (#1024) (`34e69c84`)
+
 ### v0.143.3 — 2026-12-18
 
 - fix(herdr-graph-engineering): resume prints at once after a lane change (#1023) (`25ee243e`)
@@ -1629,6 +1645,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.16.0 — 2026-12-18
+
+- feat(monitors-extended): command time percentiles in the plugin-health monitor and the data pane (#1024) (`34e69c84`)
 
 ### v0.15.1 — 2026-12-18
 

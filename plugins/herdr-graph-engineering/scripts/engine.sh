@@ -708,13 +708,14 @@ target() {
                elif $s == "closed" then (if (.restored // null) != null then "monitoring" else "" end)
                elif $s | IN("planning", "working", "reviewing", "landable", "merged") then "monitoring"
                else "" end)
-          elif $s == "done" then ""
+          # done while a pull request of the lane is still open: back to the state its nodes give
+          elif $s == "done" then (if reopen_done then (node_state | if . == "done" then "landable" else . end) else "" end)
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
           # re-opened work (references/rework.md): the new work sets the state until a new own PR exists
           elif rework_open then rework_state($v.followup)
-          elif $s == "merged" and (reworked | not) then (if ($v.disposed // false) and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
+          elif $s == "merged" and (reworked | not) then (if ($v.disposed // false) and (open_prs | length) == 0 and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
           else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
@@ -731,6 +732,7 @@ reason_for() {
             (if .restored != null then "restored by the user" else "a monitor lane watches its targets (MONITORING)" end)
         elif monitor_lane and $to == "done" and (.stop // null) != null then "stopped by the user; its final report is recorded"
         elif monitor_lane and $to == "done" then "every target met its until; its final report is recorded"
+        elif reopen_done then "not done: PR \(open_prs | join(", ")) still open"
         elif $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif rework_open and ($to | IN("planning", "working", "reviewing")) then
@@ -818,8 +820,10 @@ close_on_merge() {
         ([.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
           | select(($l.graph[.].after_merge // false) != true)][0] // "" | if . != "" then "node \(.) runs" else "" end) end' <<<"$lj")"
     if [ -n "$out" ]; then printf 'WAIT %s close-on-merge: %s; next: that work ends\n' "$n" "$out"; return 0; fi
-    url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
+    # the lane's pr: first (PR_JQ), else the PR the facts read
+    url="$(jq -r "($PR_JQ) as \$p | if \$p != \"\" then \$p else .facts.pr.url // \"\" end" <<<"$lj")"
     [ -n "$url" ] || return 1
+    num="${url##*/pull/}"
     # the merge, as the facts cache has it now (the batched query reads mergedBy; no gh call)
     gh_cache_load "$r"
     out="$(cache_pr "$url")"
@@ -961,7 +965,7 @@ owned_gone() {
 }
 
 act() { # repo file
-    local r="$1" f="$2" n lj st sess out pend paused pattern lcof=""
+    local r="$1" f="$2" n lj st sess out pend paused pattern opn lcof=""
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     # the lane's scalar fields as act read the file, from one jq (lane_fields)
     lane_fields "$lj"; n="$LF_LANE" st="$LF_STATE" paused="$LF_PAUSED" pattern="$LF_PATTERN"
@@ -1042,6 +1046,15 @@ act() { # repo file
                 if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0
             fi
             [ "$paused" != null ] || start_ready "$r" "$f"
+            # an after-merge node whose agent is gone or stopped holds the lane: say so, with the action
+            view_entry "$n" "{}"
+            out="$(jq -r '[(.nodes // [])[] | select(.status == "running" and ((.drift.kind // "") | IN("gone", "stopped", "agent-failed")))] | first // empty
+                | "\(.node) agent \(if .drift.kind == "gone" then "gone" else "stopped" end)\u001f\(.node)"' <<<"$VE" 2>/dev/null)" || out=""
+            if [ -n "$out" ]; then
+                printf 'DO %s after the merge: %s; next: record its result (lane.sh node --lane %s --node %s) or start it again (engine.sh start --lane %s --node %s --force)\n' \
+                    "$n" "${out%%$'\x1f'*}" "$n" "${out#*$'\x1f'}" "$n" "${out#*$'\x1f'}"
+                return 0
+            fi
             printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
             return 0
         fi
@@ -1064,6 +1077,10 @@ act() { # repo file
         # stop has its own line below)
         out="$(finish_owner "$sess" "$r" "$n" "$lj" settings)"
         stuck "$r" "$f" "$st"
+        # another pull request of the lane still open (pr: or attached): neither close-on-merge nor
+        # auto-done makes it done
+        opn="$(jq -r "$STATE_JQ"' open_prs | join(", ")' <<<"$lj")"
+        if [ -n "$opn" ]; then printf 'WAIT %s merged, but PR %s still open; next: it merges or closes\n' "$n" "$opn"; return 0; fi
         # close_on_merge checks again (the setting, the work planned after the merge, which it names,
         # and the merge in the facts cache); when it does not act, auto-done goes on as finish_owner says
         ! close_on_merge "$r" "$f" "$sess" || return 0
@@ -5075,7 +5092,7 @@ done)
     printf 'DONE %s (%s)\n' "$lane" "$why" ;;
 ticktime) ticktime_report ;;
 why) [ -n "$lane" ] || usage "engine.sh why --lane L [--repo DIR]"; why_lane ;;
-close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; close_lane ;;
+close) [ -n "$lane" ] || usage "engine.sh close --lane L [--repo DIR] [--yes] [--abandon [--text WHY]] [--force --yes [--text WORDS]]"; ot_begin; close_lane; ot_end close ;;
 start)
     [ -n "$lane" ] && [ -n "$node" ] || usage "engine.sh start --lane L --node N [--kind K] [--repo DIR] [--force]"
     r="$(repo_list | head -1)"

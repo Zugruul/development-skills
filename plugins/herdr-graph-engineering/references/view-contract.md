@@ -186,7 +186,7 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 | --- | --- | --- |
 | `meta.json` | One object | The meta record as stored: no `t` field; the writer adds `v` (1), `stream` and `created` |
 | `state.json` | One object | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` (the last one wins) |
-| `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert` |
+| `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` |
 | `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
 
 - The writer stamps every record with `ts`, in epoch milliseconds.

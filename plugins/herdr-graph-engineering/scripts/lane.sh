@@ -375,6 +375,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+ot_begin
 # shellcheck source=src/panes.sh
 . "$HERE/src/panes.sh"
 # shellcheck source=src/pattern.sh
@@ -920,7 +921,7 @@ settle_question() { # answer, history text, extra fields (JSON object)
 
 case "$cmd:$sub" in
 show:* | list:* | item:* | transition:* | migrate:* | standup:show | standup:copy | standup:summary) exit_hook() { :; } ;;
-*) trap 'unlock; exit_hook' EXIT ;;
+*) trap 'unlock; exit_hook; ot_end lane-write "$dir"' EXIT ;;
 esac
 
 case "$cmd" in
