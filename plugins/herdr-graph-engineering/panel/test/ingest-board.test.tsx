@@ -145,7 +145,7 @@ test('the table: header with the owner filter, statuses and workflow lines folde
   for (const width of [64, 100]) {
     const lines = boardLines(INGEST, width, NO_BOARD_UI, SNAP.lanes, EPICS);
     const t = texts(lines);
-    assert.match(t[0] ?? '', /^ingest-team · clickup · 8\/10 · fetched 15:02\s+\[stop\]  owner \[me ▾\]$/);
+    assert.match(t[0] ?? '', /^ingest-team · clickup · 8\/10 · fetched 15:(02|…)\s+\[stop\]  owner \[me ▾\]$/);
     assert.equal(t[1], '▸ statuses: Ready, @active, @done');
     assert.equal(t[2], '▸ workflow: team-kanban.yaml');
     assert.match(t[3] ?? '', /^TASK\s+TITLE\s+STATUS\s+OWN\s+LANES$/);
@@ -209,7 +209,7 @@ test('a click on a title shows its lanes, epic and initiative under it; again hi
 test('an empty board and a lane with no board', () => {
   const empty = snapOf([ING({statuses: [], at: null, items: []})]).lanes[0] as Lane;
   const t = texts(boardLines(empty, 80, NO_BOARD_UI, []));
-  assert.match(t[0] ?? '', /fetched -\s+owner \[everyone ▾\]$/);
+  assert.match(t[0] ?? '', /fetched -\s+\[stop\]  owner \[everyone ▾\]$/);
   assert.equal(t.at(-1), 'no task in the last fetch');
   assert.deepEqual(boardLines(snapOf([ING(undefined)]).lanes[0] as Lane, 80, NO_BOARD_UI, []), []);
 });

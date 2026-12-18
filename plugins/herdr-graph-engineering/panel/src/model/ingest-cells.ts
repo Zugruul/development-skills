@@ -1,5 +1,6 @@
 // The INGESTION group as a one-line table in terminal cells: column titles under the header, one
-// line per ingest lane, and the [stop] and x (close) marks at the right end, as on a monitor row.
+// line per ingest lane, and the x (close) mark at the right end; [stop] is in the lane's detail view
+// (the board's header, model/ingest-board-cells.ts), away from the fetch time.
 // Pure: the rows, the row view and the click test read the same columns, so a click on a mark
 // always hits what is drawn. The cells' text is data: model/ingest.ts.
 
@@ -11,8 +12,8 @@ import type {Lane} from './types.js';
 const LEAD = 2;
 const BUF_W = 6;
 const FETCH_W = 7;
-/** The marks at the right end: " [stop] x". */
-const MARKS = ' [stop] x';
+/** The mark at the right end: " x". */
+const MARKS = ' x';
 
 export interface IngestCols {
   readonly name: number;
@@ -40,13 +41,11 @@ export interface IngestLine {
   readonly buf: readonly [number, number];
   readonly fed: readonly [number, number];
   readonly fetch: readonly [number, number];
-  /** [stop] from stop up to stopTo (not included), x at close. */
-  readonly stop: number;
-  readonly stopTo: number;
+  /** x at close. */
   readonly close: number;
 }
 
-/** One ingest line at a list width, with the columns of its cells and of its [stop] and x marks. */
+/** One ingest line at a list width, with the columns of its cells and of its x mark. */
 export function ingestLine(l: Lane, folded: boolean, width: number): IngestLine {
   const c = ingestCols(width);
   const g = l.ingest;
@@ -62,5 +61,5 @@ export function ingestLine(l: Lane, folded: boolean, width: number): IngestLine 
   // the fed cell moved to the unfolded lines (option C): an empty range keeps the row view's colours simple
   const fed = at(x, 0);
   const fetchAt = at(x, c.fetch);
-  return {text, name, buf: bufAt, fed, fetch: fetchAt, stop: width - 8, stopTo: width - 2, close: width - 1};
+  return {text, name, buf: bufAt, fed, fetch: fetchAt, close: width - 1};
 }

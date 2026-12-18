@@ -297,10 +297,9 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
-  // the [stop] and x marks of an ingest row in its group
+  // the x mark of an ingest row in its group ([stop] is in its detail view)
   if (target.kind === 'lane' && target.lane.section === 'ingestion' && target.lane.ingest) {
     const marks = ingestLine(target.lane, target.folded, listWidth);
-    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
   // the PR number of a PR row is a link: one plain click opens it, also on an unselected row
