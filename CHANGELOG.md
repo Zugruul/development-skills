@@ -65,6 +65,11 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-18
+
+- fix(herdr-graph-engineering): a stopped ingest lane resumes, and the panel asks before it stops one (#1016) (`acb4b3b2`)
+- feat(herdr-graph-engineering): the orchestrator asks for one allow-listed write upstream through a protected lane, each after the user's allow (#1015) (`14f9ba81`)
+
 ### v0.142.0 — 2026-12-18
 
 - feat(herdr-graph-engineering): the orchestrator asks for protected data through a protected lane, read only (#1014) (`4fc3eac2`)
