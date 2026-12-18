@@ -1,6 +1,9 @@
  ▌control│epics│standup  ` switches
  ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
- ▸ NEEDS YOU (1) · paint-fence
+ ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
+ ▌ Reason: Question 3 text
+ ▌ [answer] [start] [focus] [dismiss]
+ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  NEEDS YOU (1) ▸ on the card above… [N address all] │ watch-soil  monitoring · monitor  (Esc: back)
                                                     │ ‹ gra  rep  act  inf  obs  sta  7 data ›
  MONITORING (2)                            [expand] │
@@ -20,9 +23,6 @@
                                                     │
  QUEUED (1)                                [expand] │
  ▸ dig-pond  pair · garden                          │
-                                                    │
-                                                    │
-                                                    │
                                                     │
                                                     │
                                                     │

@@ -146,7 +146,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['n', 'next NEEDS YOU item: while the section is folded, it puts the next waiting item on the card (the cursor on the NEEDS YOU header); unfolded, it jumps the cursor to the next lane that waits on you; each wraps'],
   ['b e d', 'jump the cursor to the next lane that is blocked (paused, a blocked node), failed (a failed node or a failed check of an open PR), or is done (landable, merged, done); each wraps. They move the list cursor; they do not step the card (Shift+← → does)'],
   ['Enter', 'detail · open PR · answer · type prompt · report tab: open the file · a MONITORING or INGESTION row, a note: unfold, fold'],
-  ['← → Space', 'fold, unfold, toggle; on the NEEDS YOU header: the section (folded, its items are on the next move card)'],
+  ['← → Space', 'fold, unfold, toggle; on the NEEDS YOU header: the section (folded, its items are on the next move card). The next move card itself never folds: it always shows its title, Reason, buttons and pager'],
   ['- +', 'collapse, expand every lane of the group'],
   ['Tab [ ] 1-7', 'detail tabs: graph, report, act, info, observability, standup; a monitor has a 7th, data'],
   ['6', 'standup tab: In progress, then the entries; a click on [ ] marks it and every older entry shared, on [x] moves the marker back; [share all] shares every entry'],

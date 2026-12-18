@@ -24,7 +24,7 @@ import {MockSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
 import {INITIAL as START, update, type PanelState} from '../src/state/hit.js';
 // the card starts folded (collapsed-default.test.tsx); these tests read it open
-const INITIAL = {...START, cardOpen: true};
+const INITIAL = {...START};
 import type {Intent} from '../src/state/intent.js';
 import {App} from '../src/ui/App.js';
 import {GARDEN, LANES, lanesOf, monitor, MONITORS, NOW, ROOT, snapOf} from './epics-fixture.js';
