@@ -65,8 +65,21 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-18
+### v0.143.1 — 2026-12-18
 
+- fix(herdr-graph-engineering): resume reads the current view without a tick (#1021) (`430cb552`)
+
+### v0.143.0 — 2026-12-18
+
+- feat(herdr-graph-engineering): panel alerts get [why] and [fix] (#1020) (`f61aa291`)
+
+### v0.142.2 — 2026-12-18
+
+- fix(herdr-graph-engineering): a click that opens the answer box is not its text (#1019) (`8bdd63ca`)
+
+### v0.142.1 — 2026-12-18
+
+- fix(monitors-extended): monitor presets skip self-update restarts and test loops, and fit the faster engine (#1018) (`2c4976af`)
 - fix(herdr-graph-engineering): a stopped ingest lane resumes, and the panel asks before it stops one (#1016) (`acb4b3b2`)
 - feat(herdr-graph-engineering): the orchestrator asks for one allow-listed write upstream through a protected lane, each after the user's allow (#1015) (`14f9ba81`)
 
@@ -1608,6 +1621,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-datadog): add a generic Datadog SLO monitor preset (#871) (`efe25d30`)
 
 ## monitors-extended
+
+### v0.15.1 — 2026-12-18
+
+- fix(monitors-extended): monitor presets skip self-update restarts and test loops, and fit the faster engine (#1018) (`2c4976af`)
 
 ### v0.15.0 — 2026-12-18
 
