@@ -19,6 +19,10 @@ Needs: `herdr-graph-engineering`, `bash`, `jq`, `yq`, `git`.
 
 The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the last tick run time and its phases, the view age and the load through the read kind `graph: health` of herdr-graph-engineering (one stable JSON object, version 1), never through its file layout. One read is the exception: the tick time (the `tick-seconds` stream and the `tick-p50` probe) reads the engine's tick log, `<git common dir>/herdr-graph/ticktime.jsonl` (one JSON record a tick run, documented as "Tick timings" in herdr-graph-engineering), because a sample of the last tick misses ticks and repeats others. An older herdr-graph-engineering without that read kind gives those probes an `error` (unknown read kind): update it.
 
+`plugin-health` defaults fit the engine as it is now. The median full tick bar (`tick_p50_max_s`) is 30 s, about 2 times the normal median of about 15 s. The median one-lane tick (`lane-tick-p50`, `engine.sh tick --lane L`) has the orchestrator's target for one operation, `op_max_s`, 5 s. A panel crash entry `restart_grace_s` (60 s) or less from the last self-update is its panel restart (`self_update_epoch` of `graph: health`): no finding. `engine-loops` counts the live loops of `graph: health`: a test run's loop (`HERDR_GRAPH_TEST_RUN` in its environment, or its own `XDG_STATE_HOME`) does not count. `plugin-perf` counts no test run's processes as live load.
+
+Every preset with more than one probe tells its agent to run the probes in parallel, one `monitor.sh probe --name` each, so a check ends inside its 60 s limit.
+
 `plugin-panel-truth` compares the panel's `CLOSED (N)` with the closed lanes of every repository the panel shows, not only this one. At render, `preset.sh` reads the repository registry of herdr-graph-engineering (`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/repos`, one primary checkout per line); the probe `view-closed-all` sums the `view.json` of this repository and of each registered one that has a view. The probe `panel-repos` reads the registry at each check, so a repository registered after the start is noticed and counted with an ad-hoc probe.
 
 ## Use
