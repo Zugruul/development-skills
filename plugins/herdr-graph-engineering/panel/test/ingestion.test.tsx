@@ -204,3 +204,12 @@ test('the effects: ingest.sh start, stop and close --yes', async () => {
   assert.deepEqual(await mockEffects.run({type: 'stopMonitor', lane}), {ok: true, message: 'mock: ingest.sh stop --lane ingest-devskills-bugs'});
   assert.deepEqual(await mockEffects.run({type: 'closeLane', lane}), {ok: true, message: 'mock: ingest.sh close --lane ingest-devskills-bugs --yes'});
 });
+
+test('the unfolded line says who writes the tasks back: the lifecycle, or read only', () => {
+  const life = snapOf([ING('ingest-life', 'clickup', {}, {writes: {mode: 'lifecycle', lifecycle: 'work'}})]);
+  const ro = snapOf([ING('ingest-ro', 'clickup', {}, {writes: {mode: 'none', why: 'no lifecycle uses this repository'}})]);
+  const open = (snap: ViewSnapshot): string => flat(buildRows(snap, {...opts, flipped: new Set(snap.lanes.map(laneKey))}));
+  assert.match(open(life), /propose · today 1 · fed fix-panel-wrap · next 15:17 · writes: lifecycle work/);
+  assert.match(open(ro), /next 15:17 · read only/);
+  assert.equal(snapOf([BUGS]).lanes[0]?.ingest?.writes, undefined, 'an older engine: nothing said');
+});

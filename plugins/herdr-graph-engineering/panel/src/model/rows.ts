@@ -282,7 +282,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     };
     // the facts the folded row left out (option C of docs/ui-options/ingest-row-compact.html): mode, today, fed, next fetch
     const fed = g.fed.length === 0 ? 'none' : g.fed[0]!.lane + (g.fed.length > 1 ? ` +${g.fed.length - 1}` : '');
-    leaf(`L${key}${ID_SEP}mode`, `${g.mode} · today ${g.today} · fed ${fed} · next ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}`);
+    // who writes its tasks back: the repository's lifecycle, or nobody (read only)
+    const writes = g.writes ? (g.writes.mode === 'lifecycle' ? ` · writes: lifecycle ${g.writes.lifecycle ?? ''}` : ' · read only') : '';
+    leaf(`L${key}${ID_SEP}mode`, `${g.mode} · today ${g.today} · fed ${fed} · next ${g.next_fetch ? g.next_fetch.slice(11, 16) : '-'}${writes}`);
     for (const r of openRequests(l)) {
       const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
       wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));

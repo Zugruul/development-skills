@@ -178,6 +178,9 @@ function toIngest(raw: unknown): IngestFacts | undefined {
     next_fetch: typeof raw['next_fetch'] === 'string' ? raw['next_fetch'] : null,
     error: isObject(e) ? {text: str(e['text']), fails: n(e['fails'])} : null,
     ...((b) => (b ? {board: b} : {}))(toBoard(raw['board'])),
+    ...(isObject(raw['writes']) ? {writes: {mode: raw['writes']['mode'] === 'lifecycle' ? ('lifecycle' as const) : ('none' as const),
+      ...(typeof raw['writes']['lifecycle'] === 'string' ? {lifecycle: raw['writes']['lifecycle']} : {}),
+      ...(typeof raw['writes']['why'] === 'string' ? {why: raw['writes']['why']} : {})}} : {}),
   };
 }
 

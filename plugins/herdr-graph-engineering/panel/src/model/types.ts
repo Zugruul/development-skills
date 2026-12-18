@@ -190,6 +190,8 @@ export interface IngestFacts {
   readonly error: {readonly text: string; readonly fails: number} | null;
   /** Every task of the last fetch by upstream status (view.json ingest.board); absent from an older engine. */
   readonly board?: IngestBoard;
+  /** Who writes its tasks' statuses back (the writeback setting): the repository's lifecycle, or none; absent from an older engine. */
+  readonly writes?: {readonly mode: 'lifecycle' | 'none'; readonly lifecycle?: string; readonly why?: string};
 }
 
 /** One task of an ingest board: sanitized fields only (references/ingest.md "The board"). */
