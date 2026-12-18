@@ -618,6 +618,7 @@ render)
           on_demand: $ondemand,
           approvals: $approvals,
           idea: ("Monitor preset \(.name) (monitors-extended): \(.summary)\n\n"
+            + (if ($probes | length) > 1 then "Probe time: run the probes in parallel, so the check ends inside its 60 s limit: one monitor.sh probe --monitor \($lane) --repo REPO --name NAME for each probe, all started at once (&, then wait), never one after the other.\n\n" else "" end)
             + "Each check:\n\($checks)\n"
             + "Findings (each with the symptom, the evidence: ps lines, times from date -u, numbers; the suspected cause, the action, the tier, the confidence and the undo):\n\($findings)\n"
             + "Re-raise: a routed finding is raised again only when its value passes the last raised value plus its bar, never for small rises. A TELL from the orchestrator that says do not re-raise holds until the condition it names changes.\n\n"
