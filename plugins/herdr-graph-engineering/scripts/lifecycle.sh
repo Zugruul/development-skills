@@ -77,7 +77,9 @@ lc_open() { # NAME|FILE -> LC_FILE, LC (JSON), LC_NAME
     LC_NAME="$(jq -r '.name // ""' <<<"$LC")"
     [ -n "$LC_NAME" ] || LC_NAME="$(path_base "$LC_FILE" .yaml)"
 }
+# shellcheck disable=SC2088  # the ~ is written into the file, for a person to read
 lc_tilde() { case "$1" in "$HOME"/*) printf '~/%s\n' "${1#"$HOME"/}" ;; *) printf '%s\n' "$1" ;; esac; }
+# shellcheck disable=SC2088  # a literal ~ of the file
 lc_untilde() { case "$1" in "~/"*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;; "~") printf '%s\n' "$HOME" ;; *) printf '%s\n' "$1" ;; esac; }
 lc_real() { (cd "$(lc_untilde "$1")" 2>/dev/null && pwd -P) || printf '%s\n' "$1"; }
 
@@ -263,7 +265,7 @@ lc_cond() {
                 echo yes; else echo "wait review has not started"; fi ;;
         pr-opened) if [ -n "$(lc_pr_url)" ]; then echo yes; else echo "wait no pull request yet"; fi ;;
         pr-merged)
-            if [ "$state" = merged ] || { [ "$state" = done ] && [ "$(jq -r '.facts.pr.state // ""' <<<"$LJ")" = MERGED ]; }; then echo yes
+            if [ "$state" = merged ] || { [ "$state" = "done" ] && [ "$(jq -r '.facts.pr.state // ""' <<<"$LJ")" = MERGED ]; }; then echo yes
             else echo "wait the pull request is not merged (your merge)"; fi ;;
         check)
             ask="$(jq -r '.ask // ""' <<<"$s")"
