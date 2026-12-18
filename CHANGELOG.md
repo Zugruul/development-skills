@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.0 — 2026-12-18
+
+- feat(herdr-graph-engineering): lifecycles: your own stages from start to production, tracker statuses, lanes kept open until the last stage (#1028) (`232d45d6`)
+
 ### v0.144.3 — 2026-12-18
 
 - fix(herdr-graph-engineering): a lane with an open PR is not done when another of its PRs merges (#1027) (`b6ab1234`)
