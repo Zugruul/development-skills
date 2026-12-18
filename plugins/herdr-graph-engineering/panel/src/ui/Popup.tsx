@@ -90,9 +90,9 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       )}
       {popup.kind === 'note' && (
         <>
-          <Text bold>{popup.title === 'archive' ? 'Standup archive: older and shared updates' : 'Standup note: select it and copy it into Slack'}</Text>
+          <Text bold>{popup.title === 'archive' ? 'Standup archive: older and shared updates' : popup.title === 'alert' ? 'Why this panel alert happened' : 'Standup note: select it and copy it into Slack'}</Text>
           <LinesView lines={notePopupLines(popup.text, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.note} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
-          <Text color={theme.dim}>{popup.title === 'archive' ? 'Esc or A closes' : 'Esc or c closes'}</Text>
+          <Text color={theme.dim}>{popup.title === 'archive' ? 'Esc or A closes' : popup.title === 'alert' ? 'Esc or w closes' : 'Esc or c closes'}</Text>
         </>
       )}
       {popup.kind === 'outline' && (

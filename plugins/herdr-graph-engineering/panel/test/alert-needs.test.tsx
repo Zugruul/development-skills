@@ -1,6 +1,6 @@
 // A red footer alert that asks something of the user also stands under NEEDS YOU and on the next
 // move card, as one item with a dismiss (source/live-source.ts): stale GitHub facts, a view newer
-// than the panel, no lane folder. It is information: no [start], and never a message to an orchestrator.
+// than the panel, no lane folder. It is information: no [start]; its card adds [why] and [fix] (test/alert-why.test.tsx).
 import assert from 'node:assert/strict';
 import {mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -21,7 +21,8 @@ import {addressAllOf, INITIAL, startOf, update, type Context, type Effect, type 
 
 const OPT = {flipped: new Set<string>(), allClosed: false, filter: '', width: 70};
 const SINCE = '2026-12-01T01:13:00Z';
-const NEXT = '2026-12-01T02:02:00Z';
+// a backoff that is still ahead: one whose time passed reads "the next fetch" (test/alert-why.test.tsx)
+const NEXT = '2999-12-01T02:02:00Z';
 const hm = (iso: string): string => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const stale = (since: string, next = NEXT): object => ({stale_since: since, backoff_until: next, kind: 'error', error: 'check your internet connection'});
 
@@ -84,7 +85,7 @@ test('stale GitHub facts stand once under NEEDS YOU and on the card, with the re
     const m = moves(snap, '')[0]!;
     assert.equal(m.name, '● GitHub facts are stale');
     assert.equal(m.since, SINCE);
-    assert.deepEqual(moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()}).map((b) => b.act), ['dismiss']);
+    assert.deepEqual(moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()}).map((b) => b.act), ['why', 'fix', 'dismiss']);
     const buttons = moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()});
     const short = cardLines({moves: [m], index: 0, buttons, now: snap.now, filter: '', working: []}, 90, 1);
     assert.ok(short[0]!.some((x) => x.text === '[dismiss]' && x.intent?.type === 'card' && x.intent.act === 'dismiss'), 'the one-line card can dismiss it too');
@@ -105,7 +106,7 @@ test('on the card an alert comes after every item that waits for an answer', () 
   assert.equal(tier1.at(-1)!.kind, 'alert');
 });
 
-test('an alert item is never put to an orchestrator: no [start], not in [address all]', () => {
+test('an alert item is not in [address all]; s on it sends only its [fix], which needs a live orchestrator', () => {
   const s = setup();
   try {
     s.status(stale(SINCE));
@@ -116,7 +117,7 @@ test('an alert item is never put to an orchestrator: no [start], not in [address
     assert.ok(row);
     const [st, effect] = startOf(INITIAL as PanelState, row, null, ctxOf(snap));
     assert.equal(effect, null);
-    assert.match(st.message, /x dismisses it/);
+    assert.match(st.message, /no live orchestrator/);
     assert.equal(addressAllOf(INITIAL as PanelState, ctxOf(snap))[1], null);
   } finally { s.end(); }
 });

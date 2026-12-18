@@ -185,6 +185,27 @@ check "the hint and a network error: the error is gh's" "(network: error connect
 rm -f "$K_GH/gh-fail" "$K_GH/gh-hint-err"; klift
 kx ghfacts fetch >/dev/null 2>&1
 
+echo "== gh facts: the panel's [why] facts - the first error of the episode, each try, cleared by a success =="
+echo "Could not resolve hostname github.com" >"$K_GH/gh-fail"
+kold a b; kx ghfacts fetch >/dev/null 2>&1; klift
+echo "dial tcp: lookup api.github.com: no such host" >"$K_GH/gh-fail"
+kold a b; kx ghfacts fetch >/dev/null 2>&1
+check "the first error of the episode stays" "Could not resolve hostname github.com" "$(kst '.first_error // ""')"
+check "the last error is the newest" "no such host" "$(kst '.error // ""')"
+check "each try with its time and its error" "[2]" "[$(kst '[.tries[] | select(.at != null and .error != null)] | length')]"
+check "the tries in order" "Could not resolve hostname github.com|dial tcp: lookup api.github.com: no such host" "$(kst '[.tries[].error] | join("|")')"
+# a direct gh call backs off longer than the fetcher: the next try the panel shows is that later time
+klift
+later=$(( $(date -u +%s) + 900 ))
+printf '5000 %s %s 1 ratelimit: limited\n' "$(date -u +%s)" "$later" >"$K_STATE/herdr-graph/gh/budget"
+kold a b; kx ghfacts fetch >/dev/null 2>&1
+check "the next try follows the later gh backoff" "$(jq -rn --argjson s "$later" '$s | todate')" "$(kst '.backoff_until // ""')"
+rm -f "$K_GH/gh-fail"; klift
+kold a b; kx ghfacts fetch >/dev/null 2>&1
+check "a success clears the stale mark (the alert ends by itself)" "[]" "[$(kst '.stale_since // ""')]"
+check "and the first error" "[]" "[$(kst '.first_error // ""')]"
+check "and the tries" "[0]" "[$(kst '.tries | length')]"
+
 echo "== gh facts: one repo view per repository (repo_nwo) =="
 krepo c "" 3
 kpr c 11 OPEN

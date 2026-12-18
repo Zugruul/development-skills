@@ -102,6 +102,7 @@ function mockLine(effect: Effect): string {
         ? `mock: lane.sh standup mark --lane ${effect.lane.lane} --id ${effect.write.id}`
         : `mock: lane.sh standup unmark --lane ${effect.lane.lane}`;
       case 'closedRequest': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (${effect.what})`;
+      case 'alertFix': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (fix ${effect.title})`;
     }
 }
 
@@ -480,6 +481,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         }
         // references/closing.md, "Closed lanes request"
         case 'closedRequest': return askFirst(effect.targets, effect.message, effect.what);
+        // [fix] of a panel alert: the orchestrator finds the cause with the user (references/start-item.md, "Panel alert fix request")
+        case 'alertFix': return askFirst(effect.targets, effect.message, `fix "${effect.title}"`);
         // the epic skill, "Epics setup request"
         case 'epicsSetup': return askFirst(effect.targets, effect.message, 'set up epics');
         case 'startItem': {

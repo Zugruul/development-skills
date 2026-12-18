@@ -710,7 +710,7 @@ export interface OrchestratorNeed {
   readonly orchestrator?: string;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
-  /** A panel alert, not an orchestrator's entry (source/live-source.ts): information with only a dismiss. */
+  /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */
   readonly alert?: AlertRef;
 }
 
@@ -718,6 +718,18 @@ export interface OrchestratorNeed {
 export interface AlertRef {
   readonly key: string;
   readonly of: string;
+  /** What the fetcher got, for [why] and [fix] (model/alert-why.ts); only the stale GitHub facts have it. */
+  readonly detail?: AlertDetail;
+}
+
+/** The facts of a GitHub fetch fault (gh/status.json): the raw error texts and the times of the tries. */
+export interface AlertDetail {
+  readonly error: string;
+  readonly firstError?: string;
+  readonly kind?: string;
+  readonly since?: string;
+  readonly nextAt?: string;
+  readonly tries?: readonly {readonly at: string; readonly error: string}[];
 }
 
 /** A note of the user's (the note skill, session.sh idea): a name and its entries, oldest first. Not a lane. */
