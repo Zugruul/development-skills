@@ -5,7 +5,8 @@ import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {laneKey, shortTitle} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {buildRows, isSelectable, type Row} from '../src/model/rows.js';
+import {buildRows, isSelectable, laneHeadPrs, type Row} from '../src/model/rows.js';
+import {laneHeadStart} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mouseIntents} from '../src/input/mouse.js';
 import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
@@ -288,15 +289,20 @@ test('in the detail, [x] of a NEEDS YOU item withdraws it and [start] starts it,
   }
 });
 
-test('no click on a list row opens a link or a path (only a PR number opens its pull request), in the list and the detail', () => {
+test('no click on a list row opens a link or a path (only a PR number opens its pull request, also on a lane head), in the list and the detail', () => {
   for (const columns of [80, 130]) {
     for (const mode of ['list', 'detail'] as const) {
       const ctx = layoutCtx(columns, mode);
       for (const state of [INITIAL, laneState(ctx, mode)]) {
         for (let line = 0; line < Math.min(ctx.rows.length, ctx.layout.listRows); line++) {
-          if (ctx.rows[line]?.kind === 'pr') continue;
-          for (let col = 0; col < ctx.layout.listWidth; col++) {
+          const row = ctx.rows[line];
+          if (row?.kind === 'pr') continue;
+          const w = ctx.layout.listWidth;
+          const heads = row?.kind === 'lane' ? laneHeadPrs(row.lane, w, false, laneHeadStart(row.lane, w, state.pending, state.outcomes)?.text).prs : [];
+          for (let col = 0; col < w; col++) {
             const e = update(state, {type: 'click', line, col}, ctx)[1];
+            const own = heads.find((p) => col >= p.from && col < p.to);
+            if (own) { assert.deepEqual(e, {type: 'openUrl', url: own.url}); continue; }
             assert.notEqual(e?.type, 'openUrl', `${columns} ${mode} line ${line} (${ctx.rows[line]?.kind}) col ${col}: ${JSON.stringify(e)}`);
           }
         }

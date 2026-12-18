@@ -2,7 +2,7 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
-import {chainText, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
+import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
@@ -14,6 +14,7 @@ import {ingestHead} from './ingest-cells.js';
 import {keepSeen} from './closed-message.js';
 import {clockText, laneOverDay} from './stats.js';
 import {waitingText} from './flow.js';
+import {laneBadges} from './targets.js';
 import {pauseLine, shownLane, worksText} from './pause.js';
 import type {Lane, Section, ViewSnapshot} from './types.js';
 import {closedAvailable, defaultFolded, DISMISS_MARK, ID_SEP, isSelectable, laneMatches, rowLaneKey, SEND_MARK, START_MARK, titleRowId, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from './row-model.js';
@@ -35,6 +36,43 @@ export const CARET_COLS = 2;
 export function prLinkCols(label: string): {readonly from: number; readonly to: number} {
   const cut = label.indexOf(' ');
   return {from: 6, to: 6 + (cut < 0 ? label.length : cut)};
+}
+
+/** A pull request number on a lane head: "#N", its URL, and its columns on the row. */
+export interface HeadPr {
+  readonly text: string;
+  readonly url: string;
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * The pull request numbers of a lane head (ui/LaneHead.tsx), right after "<pattern> · <repo>"; state/hit.ts
+ * reads the same columns for its clicks. The lane's main pull request first (flow.post.pr, else its own one),
+ * then the others in their order: as many whole " #N" as fit before the failing tag's short form, [start] and
+ * the badges, and " +N" for the hidden ones when that fits too. None for a lane without a pull request.
+ */
+export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: string | undefined): {readonly prs: readonly HeadPr[]; readonly more: string} {
+  const right = laneBadges(lane);
+  const repo = lane.repo.split('/').at(-1) ?? '';
+  const head = `▸ ${changed ? '• ' : ''}${lane.lane}  ${lane.pattern_name} · ${repo}`.length;
+  // 2 columns kept for the NO_COLOR ◂ mark, so the numbers do not change when the cursor comes
+  const tail = (right ? right.length + 1 : 0) + 2 + (start ? start.length + 1 : 0);
+  const short = failingTag(lane, 0);
+  const end = width - tail - 1 - (short ? short.length + 3 : 0);
+  const main = lane.flow?.post.pr?.url ?? lane.prs.find((p) => p.headRefOid)?.url;
+  const ordered = [...lane.prs.filter((p) => p.url === main), ...lane.prs.filter((p) => p.url !== main)];
+  const prs: HeadPr[] = [];
+  let at = head;
+  for (const p of ordered) {
+    const text = `#${p.number}`;
+    if (at + 1 + text.length > end) break;
+    prs.push({text, url: p.url, from: at + 1, to: at + 1 + text.length});
+    at += 1 + text.length;
+  }
+  const hidden = ordered.length - prs.length;
+  const more = hidden > 0 && at + ` +${hidden}`.length <= end ? ` +${hidden}` : '';
+  return {prs, more};
 }
 
 /** The left text of a section header: "WORKING (2)" (CLOSED: closedHeaderParts). */
