@@ -6,7 +6,8 @@
 # The kinds: full-tick, lane-tick (src/ticktime.sh tt_write), hook:<name> (hook-run.sh, one line per
 # event hook run), agent-hook:<event> (hook.sh, a client hook of a graph pane), lane-write (lane.sh,
 # each command that takes the lane lock), resume (resume.sh), close (engine.sh close), notify
-# (notify.sh reconcile), brief-send (brief.sh send), panel-refresh (the Ink panel, one line per
+# (notify.sh reconcile), event-tick:N (drift.sh on the event path: its tick of N repositories; all
+# when it ticked every one), brief-send (brief.sh send), panel-refresh (the Ink panel, one line per
 # refresh of its view: panel/src/source/optime.ts).
 # The plugin-health monitor reads it for its p50, p75, p95 and p99 per kind (stream op-times).
 # Builtins only (bash 5 EPOCHREALTIME): no process, one appended line. Bash 3.2 has no
