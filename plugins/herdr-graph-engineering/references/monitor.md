@@ -355,7 +355,7 @@ Per monitor, the write-backs it owes at each wake-up:
 
 | Class | Types | Where |
 | --- | --- | --- |
-| Appended | `pt`, `pts`, `cell`, `log`, `span`, `alert` | A line in `active.jsonl` |
+| Appended | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` | A line in `active.jsonl` |
 | State (the last wins) | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` | `state.json` |
 | Meta | `meta` | `meta.json` |
 
@@ -379,11 +379,44 @@ One JSON object a line. `t` is the type. `ts` is epoch milliseconds or RFC 3339 
 {"t":"progress","done":42,"total":100,"label":"migration"}              // state
 {"t":"alert","tone":"red","text":"5xx above 1% for 5m"}                 // any stream
 {"t":"frame","text":"<a pre-drawn picture, SGR colours only>"}          // state; see the note
+{"t":"pctl","wins":{"1h":{"full-tick":{"p50":2100,"p75":2900,"p95":4800,"p99":6100,"n":60}},"all":{}}}  // pctl; see below
 ```
 
-- `kind` is one of `line`, `bar`, `spark`, `scatter`, `heatmap`, `gauge`, `log`, `trace`, `table`, `kv`, `md`, `progress`, `alert`, `frame`. Without `--kind` or a meta record, the first record type sets it. A record type that does not fit the kind is dropped (`kind`).
+- `kind` is one of `line`, `bar`, `spark`, `scatter`, `heatmap`, `gauge`, `log`, `trace`, `table`, `kv`, `md`, `progress`, `alert`, `frame`, `pctl`. Without `--kind` or a meta record, the first record type sets it. A record type that does not fit the kind is dropped (`kind`).
 - Tones: `cyan`, `amber`, `red`, `green`, `grey`. `meta.style` keeps only known keys (`height`, `padding`, `format`, `line`, `colors`, `box`, `title_pos`, `unit_pos`, `spark`, `bar`, `gauge`, `heatmap`, `decimals`), finite numbers and text of at most 16 characters.
+- `pctl` is one check of command time percentiles (see "The pctl record" below).
 - `frame` is accepted by the writer. Whether the pane shows it is decided when the pane's renderers are built; if a frame cannot really be shown there, the writer will refuse frame records.
+
+### The pctl record
+
+One appended record a check: the command time percentiles of a monitor, per window and per command kind. The plugin-health preset of monitors-extended pushes it (stream `op-times`) from the operation time log below.
+
+```jsonc
+{"t":"pctl","ts":1797578400000,"wins":{
+  "1h": {"full-tick":{"p50":2100,"p75":2900,"p95":4800,"p99":6100,"n":60}, "hook:standup":{"p50":300,"p75":410,"p95":900,"p99":950,"n":7}},
+  "all":{"full-tick":{"p50":1900,"p75":2600,"p95":4100,"p99":5600,"n":980}}}}
+```
+
+- `wins`: the windows `1h` (the last hour) and `all` (since the monitor's start). The writer keeps only these two, and drops any other key.
+- Each window: at most 32 kinds. A kind is `^[A-Za-z0-9:._-]{1,64}$`. Each kind has `p50`, `p75`, `p95`, `p99` (ms) and `n` (the sample count), all finite numbers of 0 or more. A record with any other kind or value is dropped (`pctl`).
+- The percentiles are nearest-rank: the value at place `ceil(p / 100 × n)` of the sorted samples.
+- A window with no samples is an empty object. The pane says "no samples in this window".
+
+### The operation time log
+
+`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` holds one JSON line per timed command (`scripts/src/optime.sh`): `{"ts": <end, epoch s>, "op": "<kind>", "ms": <run time>, "dir": "<lane folder>" | null}`. The lane folder is `<git common dir>/herdr-graph`; `null` when the command has no single repository. It costs no process: the clock is bash 5 `EPOCHREALTIME` and one appended line. Bash 3.2 times nothing. `HERDR_GRAPH_TICKTIME=0` turns it off with the tick timings. The file keeps its last 20,000 lines.
+
+| Kind | Where | Lane folder |
+| --- | --- | --- |
+| `full-tick`, `lane-tick` | each tick run (`src/ticktime.sh`, the same `total_ms` as `ticktime.jsonl`) | yes |
+| `hook:<name>` | each event hook run (`hook-run.sh`), also a failed or timed-out one | no |
+| `lane-write` | each `lane.sh` command that takes the lane lock (not `show`, `list` and the other reads) | yes |
+| `resume` | `resume.sh` (not `--hook`, not `--settings`) | no |
+| `close` | `engine.sh close` that ends normally | no |
+| `notify` | `notify.sh reconcile` | no |
+| `brief-send` | `brief.sh send`, every way it ends | no |
+
+The panel refresh has no source: `panel-action.sh refresh` only asks the engine loop for new facts and a tick, and returns at once. The tick that follows is a `full-tick`.
 
 ### Caps
 
@@ -431,6 +464,7 @@ At write, for every text value and key: whole escape sequences are removed (CSI,
 - A stream of a marked lane is `protected` (locked until `r` reveals it for 5 minutes) or `released` (`class.json`; references/data-rules.md, "Monitor marks"). `--from-read` on a push names the feeder's read for a release.
 - It reads `meta.json`, `state.json`, then `old.jsonl` and `active.jsonl`, and afterwards only the appended bytes (by inode and offset, so a rotation repeats no line). It keeps the last 2,000 raw points a series and a 1-minute summary (24 h), the last 2,000 log lines and the last 50 alerts. A deleted file keeps what was read, labelled `older data deleted (lane cap)` or `(age)`.
 - Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`.
+- `pctl` is drawn as a table: one row per command kind, columns p50, p75, p95, p99 and n, of the newest check. Each value has a small bar on one shared scale (from 0 to the largest value, at least 7 s, in whole seconds), with the 5 s target as a marked line (`┃`). A value over 5 s is red and marked `!`; from 2.5 s to 5 s amber and marked `^`. With n under 20, p95 and p99 are dim and marked `~`. Under the table, for the selected row (`>`), a sparkline of p50 (`█`) and p95 (`▒`) over the checks, with the 5 s line (`─`). `J` and `K` move the row, `h` switches the window (last hour, since the start). A narrow card drops the bars first, then shortens the kind names. The details tab of the monitor shows the first row and the last hour.
 - Chart kinds are drawn too: `line` (on `asciichart`, at most 4 series with a legend, y labels, the time axis below; or `"style":{"line":"braille"}`), `spark` (one row a series), `bar`, `gauge` (its tone from `thresholds`), `heatmap` (a row per `yk`, a column per `x`), `scatter` (braille dots). A chart draws the window's raw points where they cover it, else the 1-minute summary, downsampled to its width with the min and the max of each column, so a spike stays visible. `w` changes the window. A chart card is as tall as its `style.height` asks (8 by default); `Enter` zooms it to the whole pane.
 - The look of every chart is in `panel/src/model/chart-style.ts`; `meta.style` overrides its names per stream (`height`, `padding`, `format` `auto` `fixed` `si`, `decimals`, `colors`, `line` `asciichart` `braille`, `box`, `title_pos` `top` `bottom`, `unit_pos` `title` `label` `none`, `spark`, `bar`, `gauge`, `heatmap`). The pane ignores any other key or value. `node panel/dist/panel.mjs --data --mock-streams` draws every chart kind from a fixture, with no repository, to see a look change.
 - The user's Look (the graph panel's Look popup, `V`; `panel-ui.json` key `look`) picks a style per chart kind: line `today` `axes` `area` `area+axes`, bars and gauges `today` `eighths` `eighths+pie`, spark `today` `marks`, heatmap `today` `ramp`. Precedence: today's look, then the Look, then the stream's `meta.style`: a key the stream sets wins. `marks` reads `thresholds`: `≥n` shows the smallest `gte` in its tone, and each cell takes the tone of the highest `gte` it reaches. The data pane reads `look` at start and on each change of the file; it writes nothing.

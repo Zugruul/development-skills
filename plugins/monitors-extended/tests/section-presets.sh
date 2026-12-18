@@ -75,10 +75,10 @@ for os in linux macos; do
         check "render $p ($os): save stays a boolean in the probes file" "[]" \
             "$(probes_of "$j" | jq -c '[.[] | select(has("save") and (.save | type) != "boolean") | .name]')"
         s="$(jq -c '.streams' <<<"$j")"
-        check_rc "render $p ($os): at most 7 streams" 0 "$(jq 'length > 7 | if . then 1 else 0 end' <<<"$s")"
+        check_rc "render $p ($os): at most 8 streams" 0 "$(jq 'length > 8 | if . then 1 else 0 end' <<<"$s")"
         # the count in a variable first: bash 3.2 brace-expands the "{0,63}" of the program inside a
         # "$( )" that is a command's argument
-        bad="$(jq '[.[] | select((.id | test("^[a-z0-9][a-z0-9_-]{0,63}$") | not) or ((.kind as $k | ["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame"] | index($k)) == null))] | length' <<<"$s")"
+        bad="$(jq '[.[] | select((.id | test("^[a-z0-9][a-z0-9_-]{0,63}$") | not) or ((.kind as $k | ["line","bar","spark","scatter","heatmap","gauge","log","trace","table","kv","md","progress","alert","frame","pctl"] | index($k)) == null))] | length' <<<"$s")"
         check_rc "render $p ($os): stream ids and kinds the data streams accept" 0 \
             "$bad"
         check "render $p ($os): an alerts stream" '"alerts"' "$s"
@@ -494,7 +494,7 @@ o="$(run_read "$(feeder_read "$jp" top-procs | sed 's/^cmd: //')")"
 check "feeders: top-procs is one table record" '"t":"table"' "$o"
 check "feeders: top-procs gives rss in MB" '"159"' "$o"
 jh="$(pr render plugin-health --os linux)"
-check "feeders: plugin-health feeds its numeric streams from graph: health" '["engine-rss","load","engine-procs","tick-lock","tick-seconds","tick-phases"]' "$(feeders_of "$jh" | jq -c '[.[].stream]')"
+check "feeders: plugin-health feeds its numeric streams from graph: health" '["engine-rss","load","engine-procs","tick-lock","tick-seconds","tick-phases","op-times"]' "$(feeders_of "$jh" | jq -c '[.[].stream]')"
 check "feeders: the tick lock gauge carries the lock bar" "max: 120" "$(feeders_of "$jh" | jq -r '.[] | select(.stream == "tick-lock") | .parse')"
 check "feeders: the load feeder carries the CPU count" "cpus: " "$(feeders_of "$jh" | jq -r '.[] | select(.stream == "load") | .parse')"
 # the tick time: each full tick of ticktime.jsonl once, at its own time, with its slowest phase
@@ -526,6 +526,23 @@ check_eq "tick-p50: the median of the window's full ticks, in whole s" "20" "$(t
 check_eq "tick-p50: one slow tick does not move it" "19" "$(tp50 18000 19000 63000)"
 check_eq "tick-p50: slow ticks that stay give a value over the bar" "50" "$(tp50 48000 50000 52000 19000)"
 check_eq "tick-p50: fewer than 2 ticks in the window give 0" "0" "$(tp50 70000)"
+# the command time percentiles: one pctl record from the operation time log of herdr-graph-engineering
+of="$(feeders_of "$jh" | jq -c '.[] | select(.stream == "op-times")')"
+check_eq "op-times: a pctl stream in ms, every 5 min, as json" '{"kind":"pctl","unit":"ms","as":"json","every":300}' "$(jq -c '{kind, unit, as, every}' <<<"$of")"
+check "op-times: it reads the state folder's optime.jsonl" "cmd: tail -n 20000 '$ME_TMP/state/herdr-graph/optime.jsonl' | jq -cRs" "$(jq -r .read <<<"$of")"
+check "op-times: since the start is from the render time ({start_epoch})" "win(.ts >= 1796083200)" "$(jq -r .read <<<"$of")"
+ot="$ME_TMP/optime.jsonl"
+r="$(jq -r .read <<<"$of")"; r="${r#cmd: }"; r="${r//$ME_TMP\/state\/herdr-graph\/optime.jsonl/$ot}"
+{
+    for i in $(seq 1 100); do printf '{"ts":%s,"op":"full-tick","ms":%s,"dir":null}\n' "$((nw - 60))" "$i"; done
+    printf '{"ts":%s,"op":"hook:standup","ms":%s,"dir":null}\n' "$((nw - 7200))" 300 "$((nw - 7200))" 6200 "$((nw - 7200))" 900
+    printf '{"ts":%s,"op":"resume","ms":9000,"dir":null}\n' 1796000000
+    printf '%s\n' 'not json' '{"ts":1,"op":"x"}'
+} >"$ot"
+o="$(bash -c "$r" 2>&1)"
+check_eq "op-times: nearest-rank p50 p75 p95 p99 and n per kind, the last hour" '{"full-tick":{"p50":50,"p75":75,"p95":95,"p99":99,"n":100}}' "$(jq -c '.wins["1h"]' <<<"$o" 2>&1)"
+check_eq "op-times: since the start holds the older samples too, never one before the start" '{"full-tick":{"p50":50,"p75":75,"p95":95,"p99":99,"n":100},"hook:standup":{"p50":900,"p75":6200,"p95":6200,"p99":6200,"n":3}}' "$(jq -c '.wins.all' <<<"$o" 2>&1)"
+check_eq "op-times: a pctl record" "pctl" "$(jq -r .t <<<"$o" 2>&1)"
 check "plugin-health: a finding only when the median stays over the bar" "median full tick" "$(jq -r '.idea' <<<"$jh")"
 check_absent "plugin-health: no finding for one slow tick" "The last tick run took more than" "$(jq -r '.idea' <<<"$jh")"
 check "plugin-health: the tick lock gauge says it is a sampled age" '"title":"Tick lock age (sampled)"' "$(jq -c '.streams[] | select(.id == "tick-lock")' <<<"$jh")"

@@ -801,6 +801,17 @@ check_eq "20 pushes of 200 KiB into a full lane keep it within 16 MiB" "1" "$(( 
 check_eq "each file of the section is bounded at 16 MiB" "16384" "$(ulimit -f)"
 check_eq "the section's scratch folder stays within 256 MiB" "1" "$(( $(du -sk "$ST_TMP" | cut -f1) <= 262144 ))"
 
+echo "== streams: the pctl record (command time percentiles) =="
+st_reset
+PC="$ST_ROOT/lanes/mon/s/op"
+printf '%s\n' '{"t":"pctl","wins":{"1h":{"full-tick":{"p50":2100,"p75":2900,"p95":6100,"p99":7000,"n":60,"x":1}},"all":{"lane-tick":{"p50":800,"p75":900,"p95":1500,"p99":2300,"n":7}},"5m":{}},"junk":1}' | push --monitor mon --stream op >/dev/null 2>&1
+check_eq "a pctl stream takes the kind pctl from its first record" "pctl" "$(jq -r .kind "$PC/meta.json" 2>/dev/null)"
+check_eq "a pctl record is appended, with only its known fields and windows" '{"1h":{"full-tick":{"p50":2100,"p75":2900,"p95":6100,"p99":7000,"n":60}},"all":{"lane-tick":{"p50":800,"p75":900,"p95":1500,"p99":2300,"n":7}}}' "$(jq -c .wins "$PC/active.jsonl" 2>/dev/null)"
+printf '%s\n' '{"t":"pctl","wins":{"1h":{"full-tick":{"p50":-1,"p75":1,"p95":1,"p99":1,"n":1}}}}' '{"t":"pctl","wins":{"1h":{"a b":{"p50":1,"p75":1,"p95":1,"p99":1,"n":1}}}}' '{"t":"pctl","wins":{"1h":{"k":{"p50":1,"p75":1,"p95":1,"n":1}}}}' '{"t":"pt","y":1}' | push --monitor mon --stream op >/dev/null 2>&1
+check_eq "a negative value, a kind with a space, a missing percentile and a point are dropped from a pctl stream" "1" "$(wc -l <"$PC/active.jsonl" | tr -d ' ')"
+out="$(push --monitor mon --stream op2 --kind pctl --title "Command times" --unit ms </dev/null 2>&1)"; rc=$?
+check_rc "--kind pctl is a known kind" 0 "$rc"
+
 echo "== streams: one push's cost =="
 rm -rf "${ST_ROOT:?}"
 mkdir -p "$ST_TMP/jqw"

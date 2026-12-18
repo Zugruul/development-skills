@@ -30,6 +30,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+ot_begin
 # shellcheck source=src/copies.sh
 . "$HERE/src/copies.sh"
 # started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
@@ -55,6 +56,8 @@ $2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
+# the resume time in the operation time log (src/optime.sh); a hook or --settings run is no resume
+[ -n "$hook" ] || [ "$settings" -eq 1 ] || trap 'ot_end resume' EXIT
 
 write_file() { # path, text: temporary file, then rename
     local tmp
