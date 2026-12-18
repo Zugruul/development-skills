@@ -70,6 +70,22 @@ export function fatal(kind: CrashFacts['kind'], error: unknown): never {
   process.exit(1);
 }
 
+/** The exit code of a closed pane (a hangup): panel-ink.sh logs no crash for it. */
+export const CLOSED_PANE_EXIT = 129;
+
+/**
+ * A write to a closed terminal (the pane closed while Ink wrote its last frame at unmount) fails
+ * with EIO or EPIPE: that is a closed pane, no crash. Every later write is dropped (no Ink frame
+ * goes to the closed terminal) and the process ends with exit 129. Any other stream error is fatal.
+ */
+export function guardClosedPane(stream: NodeJS.WritableStream, exit: (code: number) => void = (c) => process.exit(c)): void {
+  stream.on('error', (e: NodeJS.ErrnoException) => {
+    if (e?.code !== 'EIO' && e?.code !== 'EPIPE') fatal('uncaughtException', e);
+    (stream as {write: unknown}).write = () => true;
+    exit(CLOSED_PANE_EXIT);
+  });
+}
+
 /**
  * Installs the handlers once. HERDR_GRAPH_PANEL_STATUS (set by panel-ink.sh): the file that gets the
  * exit code, so the launcher, which exec'd node, knows a non-zero exit.
@@ -79,6 +95,7 @@ export function installCrashLog(o: CrashLogOptions): void {
   opts = o;
   process.on('uncaughtException', (e) => fatal('uncaughtException', e));
   process.on('unhandledRejection', (e) => fatal('unhandledRejection', e));
+  guardClosedPane(process.stdout);
   const status = process.env['HERDR_GRAPH_PANEL_STATUS'];
   if (status) {
     process.on('exit', (code) => {
