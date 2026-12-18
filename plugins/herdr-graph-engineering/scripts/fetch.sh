@@ -171,6 +171,21 @@ cmd_deliver() {
     while IFS=$'\t' read -r rid node; do
         [ -n "$rid" ] || continue
         tell="$(req "$rid" tell)"
+        # a protected lane (references/data-rules.md, "Protected requests") has no requesting agent: its
+        # node ends with the outcome, the checked inbox file as its ref, which is all the orchestrator reads
+        if [ "$(lj | jq -r '.pattern // ""')" = protected ]; then
+            local st ib
+            st="$(req "$rid" state)" ib="$(req "$rid" inbox)"
+            case "$st" in
+                handed-over) bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result pass --ref "$ib" >/dev/null ;;
+                denied | failed) bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status "done" --result fail \
+                    --ref "data request $rid: $(if [ "$st" = denied ]; then echo "denied by the user"; else req "$rid" reason; fi)" >/dev/null ;;
+                *) continue ;;
+            esac
+            reqw "$(jq -cn --arg id "$rid" --arg at "$(now)" '{id: $id, told_at: $at}')" "data request $rid: protected lane $lane finished ($st)"
+            printf 'TOLD %s %s\n' "$rid" "$lane"
+            continue
+        fi
         agent="$(lj | jq -r --arg n "$node" '.nodes[$n].agent // ""')"
         [ -n "$agent" ] || continue
         pane="$(lj | jq -r --arg a "$agent" '[(.owned // [])[] | select(.kind == "agent" and .status == "owned" and .name == $a) | .pane // empty][-1] // ""')"

@@ -2620,6 +2620,61 @@ Allow once starts a fetch agent on that profile in its own tab; the lane gets on
     printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; NEEDS YOU question %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$q"
 }
 
+# protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]: the orchestrator's own
+# request for protected data, with no lane of its own (references/data-rules.md, "Protected requests").
+# It makes a protected lane (pattern protected), marks it with the tags of S, gives it the workspace of
+# the orchestrator (the fetch agent's tab opens there), and raises the data request on its node. Nothing
+# to ask: DATA DIRECT (exit 0) or NO PROFILE (exit 6), and no lane.
+cmd_protected_request() {
+    local repo="" src="" what="" why="" pws="${HERDR_WORKSPACE_ID:-}" tags tw prof n lane out scan
+    repo="$(pwd)"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --source) need_value "$1" $#; src="$2"; shift 2 ;;
+            --what) need_value "$1" $#; what="$2"; shift 2 ;;
+            --why) need_value "$1" $#; why="$2"; shift 2 ;;
+            --workspace) need_value "$1" $#; pws="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$src" ] && [ -n "$what" ] && [ -n "$why" ] || usage "$USAGE (protected-request needs --source, --what and --why)"
+    [[ "$src" =~ $DR_NAME_RE ]] || usage "$USAGE (the source '$src' is not a source or vendor name)"
+    repo="$(repo_or_home "$repo")"
+    dr_load
+    case "$DR_STATE" in
+        missing | unconfirmed) printf 'NOT CONFIRMED: Set the data rules first (state %s). Run: /herdr-graph-engineering:data-rules. Nothing is asked.\n' "$DR_STATE"; exit 3 ;;
+    esac
+    if scan="$(printf '%s\n%s\n%s\n' "$src" "$what" "$why" | dr_leak_scan)" && ! looks_secret "$what $why"; then :; else
+        printf 'PROTECTED TEXT: the request holds a protected value (%s); name ids and fields only. Nothing is asked and no lane is made.\n' \
+            "$(awk '{sub(/^PROTECTED TEXT line [0-9]*: /, ""); printf "%s%s", (NR > 1 ? ", " : ""), $0}' <<<"${scan:-a key}")"
+        exit 6
+    fi
+    tags="$(dr_req_tags "$src")" tw="$(jq -r 'join(",")' <<<"$tags")"
+    if [ "$DR_STATE" = none ] || [ "$tags" = "[]" ]; then
+        if [ "$DR_STATE" = none ]; then printf 'DATA DIRECT %s: rules none: read it directly. No lane is made.\n' "$src"
+        else printf 'DATA DIRECT %s: it has no mark: read it directly. No lane is made.\n' "$src"; fi
+        return 0
+    fi
+    prof="$(dr_fetch_profile "$tw")" || prof=""
+    [ -n "$prof" ] || { printf 'NO PROFILE %s (%s): no allowed profile may read it, so nothing is asked and no lane is made. Allow a profile for %s (/herdr-graph-engineering:data-rules, in a terminal).\n' "$src" "$tw" "$tw"; exit 6; }
+    n=1
+    while [ -f "$(lane_dir "$repo")/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ] || [ -f "$(lane_dir "$repo")/closed/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ]; do n=$((n + 1)); done
+    lane="protected-$(slug "$src" | cut -c1-12)-$n"
+    out="$(HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern protected --idea "Protected request to $src: $what" \
+        --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
+    bash "$HERE/lane.sh" mark --repo "$repo" --lane "$lane" --tags "$tw" --from "protected request to $src" >/dev/null || die "the lane $lane could not be marked" 1
+    # the node waits for the request: the engine never asks it as a human node
+    bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node request --status running --note "waits for data request $lane-dr1" >/dev/null 2>&1 || true
+    out="$(bash "$HERE/data-rules.sh" request --repo "$repo" --lane "$lane" --node request --source "$src" --what "$what" --why "$why" 2>&1)" ||
+        { printf '%s\n' "$out"; exit 6; }
+    case "$out" in
+        *"allowed by the standing rule"*) printf 'PROTECTED REQUEST %s %s-dr1 allowed by the standing rule; the engine starts its fetch\n' "$lane" "$lane" ;;
+        *"asked"*) printf 'PROTECTED REQUEST %s %s-dr1 asked: it waits for the user in NEEDS YOU\n' "$lane" "$lane" ;;
+        *) printf 'PROTECTED REQUEST %s: %s\n' "$lane" "$(head -1 <<<"$out")" ;;
+    esac
+}
+
 # dr_req_noprofile REPO LANE ID PROFILE SOURCE TAGS: no allowed profile: the request fails with NO PROFILE
 # (the lane is told, the user is told by the output); status 1
 dr_req_noprofile() {
@@ -2884,6 +2939,7 @@ case "${1:-}" in
     fetch-write) shift; cmd_fetch_write "$@" ;;
     handoff) dr_refuse_lane_agent "$1"; shift; cmd_handoff "$@" ;;
     request) shift; cmd_request "$@" ;;
+    protected-request) shift; cmd_protected_request "$@" ;;
     allow) dr_refuse_lane_agent "$1"; shift; cmd_decide_request allow "$@" ;;
     deny) dr_refuse_lane_agent "$1"; shift; cmd_decide_request deny "$@" ;;
     allow-fetch) dr_refuse_lane_agent "$1"; shift; cmd_allow_fetch "$@" ;;

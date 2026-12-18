@@ -358,6 +358,19 @@ On allow, `fetch.sh start --lane L --id ID` starts the fetch agent (role `fetche
 
 Each text for the requesting agent (direct read, refused, denied, failed, handed over) waits in the request's `tell` until `fetch.sh deliver` sends it, once (`told_at`).
 
+### Protected requests (from the orchestrator)
+
+The orchestrator itself may run on a profile that may not read a marked source (an engineering account, while only an enterprise account covered by a BAA reads ClickUp or Datadog). It asks with no lane of its own:
+
+`data-rules.sh protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]`
+
+1. The same checks as a lane's request: the rules must be confirmed (`NOT CONFIRMED`, exit 3), and the text names ids and fields only (`PROTECTED TEXT`, exit 6).
+2. Nothing to ask: rules `none`, or a source with no mark: `DATA DIRECT S: ... read it directly` (exit 0). No allowed profile may read it: `NO PROFILE` (exit 6). In both cases no lane is made.
+3. Else it makes a **protected lane**, `protected-<source>-<n>` (pattern `protected`), marked with the source's tags, with the orchestrator's workspace (`WS`, default the caller's `HERDR_WORKSPACE_ID`): the fetch agent's tab opens there. Its one node, `request`, runs from the start and waits; the engine never asks it.
+4. It raises the data request on that node: the NEEDS YOU item (Allow once, Deny) that only the user decides, never under AFK; a standing rule (`allow-fetch`) for that lane name and source skips the question. It prints `PROTECTED REQUEST <lane> <id> asked` (or `allowed by the standing rule`).
+5. The fetch runs as for any request: the fetch agent on the allowed profile, read only (its role: a vendor CLI only with its read commands and its read-only flag, such as `pup --read-only`; logs as counts, ids, statuses and a summary, never a line as it is), `fetch-write` through the sanitizer and the refusal check, then the hand-off check.
+6. The lane's node ends with the outcome: handed over, `pass` with the inbox file as its ref; denied or failed, `fail` with the reason. The orchestrator reads only that inbox file, never the source.
+
 ### The audit
 
 Each request, each allow or deny (with the user's words), the fetch and the hand-off is one line in the lane history and one `decide.sh` record of class `data-request` (`--by data-rules`), ids only. `decide.sh list` shows them.
@@ -416,6 +429,7 @@ data-rules.sh sanitize --text [--source NAME] [--own ID]...
 data-rules.sh purge --repo DIR --lane L
 data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
 data-rules.sh request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR]
+data-rules.sh protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]
 data-rules.sh allow|deny --lane L --id ID --words W [--repo DIR]
 data-rules.sh allow-fetch --lane L --source S [--words W]
 data-rules.sh sanitize --check
