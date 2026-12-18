@@ -54,7 +54,7 @@ export type Popup =
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
-  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest'; readonly questions?: number}
+  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest'; readonly questions?: number}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number}
   /** The report tab's outline: the file's headings; Enter jumps to the one at the cursor. */
@@ -1197,6 +1197,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'refresh': return [state, {type: 'refresh'}];
     case 'stopMonitor':
       if (!lane || !(lane.monitor || closableIngest(lane)) || lane.state !== 'monitoring') return [{...state, message: 'S stops a MONITORING lane or an INGESTION lane'}, null];
+      // an ingest lane stops after a yes: its [stop] sits next to its fetch time, a stray click must not stop it
+      if (lane.ingest && !lane.monitor) return [{...state, popup: {kind: 'confirm', key: laneKey(lane), verb: 'stop-ingest'}}, null];
       return [state, {type: 'stopMonitor', lane}];
     case 'dataPane':
       if (!lane || !lane.monitor) return [{...state, message: 'D: select a monitor lane'}, null];
@@ -1493,6 +1495,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       const lane = ctx.lanes.get(popup.key);
       // the lane closed since the question, or a closed and an open lane have this name: never act on the other kind
       if (lane && (lane.section === 'closed') !== (popup.verb === 'clear')) return [{...closed, message: `${lane.lane}: ${lane.section === 'closed' ? 'a closed' : 'an open'} lane has the same name; nothing changed, ask for it in the chat`}, null];
+      if (lane && popup.verb === 'stop-ingest') return [closed, {type: 'stopMonitor', lane}];
       return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
     }
     case 'setup': {

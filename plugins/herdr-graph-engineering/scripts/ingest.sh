@@ -39,6 +39,7 @@
 #       in archive/seen.jsonl (PURGE WAITS, 6, while it runs or a lane it fed is open)
 #   ingest.sh status --lane L [--json]              the lane's status (status.json)
 #   ingest.sh workflow export|import FILE|NAME --lane L   a team's tracker setup (statuses, owner, done days, query, profile): print it, or apply it
+#   ingest.sh resume --lane L   a stopped (DONE) ingest lane runs again, its files as they were: RESUMED L
 #   ingest.sh link|unlink --lane L --item ID --to LANE   a lane works on a task of the board, or no longer: LINKED|UNLINKED ID LANE
 #   ingest.sh items --lane L [--stage buffered|consumed|archived]   one line each: id TAB title (TAB lane)
 #   ingest.sh list                                  every ingest lane: lane TAB source/instance TAB state TAB buffer
@@ -52,7 +53,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 
-USAGE="ingest.sh new|set|fetch|tick|start|skip|link|unlink|workflow|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
+USAGE="ingest.sh new|set|fetch|tick|start|skip|resume|link|unlink|workflow|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
 repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" to="" json=0 yes=0
 sets=()
@@ -1146,6 +1147,25 @@ do_link() {
     if [ "$how" = link ]; then printf 'LINKED %s %s\n' "$itemid" "$to"; else printf 'UNLINKED %s %s\n' "$itemid" "$to"; fi
 }
 
+# resume --lane L: a stopped ingest lane (DONE, not closed) runs again: MONITORING, its buffer, board and
+# archive as they were; its buffered items are claimed again, and the next tick fetches
+do_resume() {
+    local out it
+    [ -n "$lane" ] || usage "ingest.sh resume --lane L"
+    [ ! -f "$(lane_dir "$repo")/closed/$lane.yaml" ] || [ -f "$(lane_dir "$repo")/$lane.yaml" ] ||
+        die "NOT STOPPED: lane $lane is closed; only a stopped (DONE) ingest lane resumes" 6
+    ing_open "$lane"; NOW="$(ingest_now)"
+    [ "$LSTATE" = "done" ] || die "NOT STOPPED: lane $lane is $LSTATE; only a stopped (DONE) ingest lane resumes" 6
+    rules_set || die "DATA RULES NOT SET (state $RULES_STATE): $RULES_WHY" 6
+    lock_in "$(ingest_root "$repo")"
+    out="$(lsh restart --lane "$lane" --reason "resumed with ingest.sh resume" 2>&1)" || die "NOT RESUMED: $(head -1 <<<"$out")" 6
+    LSTATE=monitoring
+    while IFS= read -r it; do [ -z "$it" ] || claim claim "$it"; done < <(items_of buffer | jq -r '.[].id')
+    ev resumed
+    write_status
+    printf 'RESUMED %s: it fetches on the next tick\n' "$lane"
+}
+
 do_stop() {
     local out q
     [ -n "$lane" ] || usage "ingest.sh stop --lane L"
@@ -1272,6 +1292,7 @@ case "$cmd" in
     workflow) do_workflow ;;
     link) do_link link ;;
     unlink) do_link unlink ;;
+    resume) do_resume ;;
     stop) do_stop ;;
     close) do_close ;;
     purge) do_purge ;;

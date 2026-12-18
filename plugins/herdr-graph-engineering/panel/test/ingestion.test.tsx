@@ -160,12 +160,16 @@ test('a lane an ingest lane fed shows where it came from', () => {
   assert.match(flat(rows), /⇠ from ingest-devskills-bugs · github:zugruul\/development-skills#905/);
 });
 
-test('s starts the next item, S stops, x closes after a confirm; the buttons name them', () => {
+test('s starts the next item, S stops after a confirm, x closes after a confirm; the buttons name them', () => {
   const snap = snapOf([BUGS]);
   const s = select(snap, 'ingest-devskills-bugs');
   const [, start] = update(s, {type: 'start'}, ctxFor(s, snap));
   assert.equal(start?.type, 'startIngest');
-  const [, stop] = update(s, {type: 'stopMonitor'}, ctxFor(s, snap));
+  const [stopAsked, none] = update(s, {type: 'stopMonitor'}, ctxFor(s, snap));
+  assert.equal(none, null, 'S stops nothing at once');
+  assert.ok(stopAsked.popup?.kind === 'confirm' && stopAsked.popup.verb === 'stop-ingest');
+  assert.match(confirmLines('stop-ingest', 60).join(' '), /Stops fetching and proposing: the lane goes to DONE, its files stay; ingest\.sh resume brings it back/);
+  const [, stop] = update(stopAsked, {type: 'submit'}, ctxFor(stopAsked, snap));
   assert.equal(stop?.type, 'stopMonitor');
   const [asked] = update(s, {type: 'close'}, ctxFor(s, snap));
   assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-ingest');
@@ -180,7 +184,7 @@ test('s starts the next item, S stops, x closes after a confirm; the buttons nam
   assert.match(labels, /x move to closed/);
 });
 
-test('a click on [stop] stops and on x asks to close', () => {
+test('a click on [stop] asks to stop, and on x asks to close', () => {
   const snap = snapOf([BUGS]);
   const rows = ctxFor(INITIAL, snap).rows;
   const line = laneLine(rows, 'ingest-devskills-bugs');
@@ -188,8 +192,9 @@ test('a click on [stop] stops and on x asks to close', () => {
   assert.ok(head?.kind === 'lane');
   const marks = ingestLine(head.lane, true, WIDTH);
   for (let col = marks.stop; col < marks.stopTo; col++) {
-    const [, stop] = update(INITIAL, {type: 'click', line, col}, ctxFor(INITIAL, snap));
-    assert.equal(stop?.type, 'stopMonitor', `a click at column ${col} of [stop]`);
+    const [asked, none] = update(INITIAL, {type: 'click', line, col}, ctxFor(INITIAL, snap));
+    assert.equal(none, null, `a click at column ${col} of [stop] stops nothing at once`);
+    assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'stop-ingest', `a click at column ${col} of [stop] asks`);
   }
   const [asked] = update(INITIAL, {type: 'click', line, col: marks.close}, ctxFor(INITIAL, snap));
   assert.ok(asked.popup?.kind === 'confirm' && asked.popup.verb === 'close-ingest');

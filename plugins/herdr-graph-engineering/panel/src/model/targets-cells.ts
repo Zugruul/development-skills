@@ -329,7 +329,8 @@ function linesRows(total: number, rows: number): number {
 }
 
 /** The confirm popup's explanation, as lines of the popup's text width. */
-export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest', width: number, questions = 0): string[] {
+export function confirmLines(verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest', width: number, questions = 0): string[] {
+  if (verb === 'stop-ingest') return wrap('Stops fetching and proposing: the lane goes to DONE, its files stay; ingest.sh resume brings it back.', width);
   if (verb === 'close-ingest') {
     return wrap(`Stops the ingest lane and closes it: ${questions} open question${questions === 1 ? ' is' : 's are'} withdrawn; its buffer and archive files stay.`, width);
   }

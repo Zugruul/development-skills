@@ -219,7 +219,7 @@
 #                                                 status (open or done); the record only, never a worktree or branch.
 #                                                 A monitor lane comes back open (MONITORING), not paused, its monitor
 #                                                 node waiting with its old run closed, in the same update
-#   lane.sh restart --lane L --reason WHY [--targets LIST] [--until COND]   a DONE monitor lane back to
+#   lane.sh restart --lane L --reason WHY [--targets LIST] [--until COND]   a DONE monitor (or ingest) lane back to
 #                                                 MONITORING in one locked update (monitor.sh, inside a tick): new
 #                                                 targets or until, .stop cleared, the monitor node waiting, its old
 #                                                 run in .closed_runs (report.sh refuses it), the close question
@@ -2022,16 +2022,17 @@ restart)
     # MONITORING in one update under the lane lock (no marker, no order of two writes): the new
     # targets or until, the stop and any pause cleared, the monitor node waiting with its old run closed (a late
     # result of it is refused: report.sh NOT CURRENT), the open close question withdrawn, the state.
-    # The engine then starts a new run (start_ready). Only monitor.sh calls it, inside a tick.
+    # The engine then starts a new run (start_ready). Only monitor.sh and ingest.sh (resume) call it, inside a tick.
     need_lane
     [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "lane.sh restart is run only by monitor.sh restart (the user's word)" 6
     [ -n "$reason" ] || usage "lane.sh restart --lane L --reason WHY [--targets LIST] [--until COND]"
     [ -z "$targets" ] || ! looks_secret "$targets" || die "SECRET: that looks like a token, key or password; it is never stored" 2
     lock "$repo"
     lj="$(read_json "$file")" || { unlock; die "could not read $file"; }
-    [ "$(jq -r '.pattern // ""' <<<"$lj")" = monitor ] || { unlock; die "NOT A MONITOR: lane $lane is no monitor lane" 6; }
+    # a monitor lane (monitor.sh restart) or an ingest lane (ingest.sh resume)
+    case "$(jq -r '.pattern // ""' <<<"$lj")" in monitor | ingest) ;; *) unlock; die "NOT A MONITOR: lane $lane is no monitor or ingest lane" 6 ;; esac
     st="$(jq -r '.state // ""' <<<"$lj")"
-    [ "$st" = "done" ] || { unlock; die "NOT DONE: lane $lane is $st; only a done monitor lane restarts" 6; }
+    [ "$st" = "done" ] || { unlock; die "NOT DONE: lane $lane is $st; only a done monitor or ingest lane restarts" 6; }
     out="$(jq -c --arg now "$(now)" --arg t "$targets" --arg u "$huntil" --arg why "$reason" "$QJQ"'
         (.inputs.targets // "") as $ot | (.inputs.until // "") as $ou
         | (if $t != "" then .inputs.targets = $t
