@@ -1,10 +1,12 @@
 // The answer box and the filters as state: one editor (model/editor.ts), the text Esc keeps, the place a
 // click gives, the rows the text takes; and new data that waits while the user types.
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
+import {render as inkRender} from 'ink';
 import {render} from 'ink-testing-library';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
@@ -15,7 +17,7 @@ import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import type {Effects} from '../src/source/effects.js';
 import {FileSource} from '../src/source/file-source.js';
 import {TYPING_REST_MS} from '../src/source/hold.js';
-import type {ViewSource} from '../src/source/view-source.js';
+import {MockSource, type ViewSource} from '../src/source/view-source.js';
 import {contextFor} from '../src/state/context.js';
 import {effectTarget, INITIAL, settle, update, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
@@ -113,4 +115,54 @@ test('file source: while the user types no view is read; the last one is read af
     off();
     rmSync(dir, {recursive: true, force: true});
   }
+});
+
+/** A terminal pair for Ink with the mouse on: each `send` is one read; `box` is the answer line as last drawn. */
+function terminal() {
+  let frame = '';
+  let box = '';
+  const plain = (s: string): string => s.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b[78]/g, '');
+  const write = (s: string): boolean => {
+    if (s.includes('\n')) { frame = strip(s); box = /› [^│]*/.exec(frame)?.[0] ?? ''; }
+    else if (s.startsWith('\x1b7')) box = /› .*/.exec(plain(s))?.[0] ?? box; // the box redraws its text line in place
+    return true;
+  };
+  const out = Object.assign(new EventEmitter(), {columns: 130, rows: 40, isTTY: true, write});
+  const pending: string[] = [];
+  const stdin = Object.assign(new EventEmitter(), {isTTY: true, setEncoding() {}, setRawMode() {}, ref() {}, unref() {}, read: () => pending.shift() ?? null});
+  return {out, stdin, frame: () => frame, box: () => box.trimEnd(), send: (s: string) => { pending.push(s); stdin.emit('readable'); }};
+}
+
+test('mounted: the click that opens the answer box, and mouse reports after it, are never its text', async () => {
+  const t = terminal();
+  const app = inkRender(<App source={new MockSource(FIXTURE)} effects={quiet} size={{columns: 130, rows: 40}} initial={{needsOpen: true, cursorId: `L${laneKey(asks)}`}} />,
+    {stdout: t.out as unknown as NodeJS.WriteStream, stdin: t.stdin as unknown as NodeJS.ReadStream, debug: true, patchConsole: false, exitOnCtrlC: false});
+  try {
+    await rest(50);
+    t.send('j'); // a key, then one back: the panel draws again, as it does all the time
+    await rest(30);
+    t.send('k');
+    await rest(30);
+    const lines = t.frame().split('\n');
+    const y = lines.findIndex((l) => l.includes('[a answer]'));
+    assert.ok(y >= 0, `an answer button on screen:\n${t.frame()}`);
+    const at = `${(lines[y] ?? '').indexOf('[a answer]') + 2};${y + 1}`;
+    t.send(`\x1b[<0;${at}M`); // the press opens the box
+    await rest(30);
+    assert.match(t.frame(), /Answer checkout-retry/, 'the click opens the box');
+    assert.equal(t.box(), '›', 'the click is no text');
+    const reports: readonly string[] = [
+      `\x1b[<0;${at}m`, // its release
+      `\x1b[<35;${at}M\x1b[<64;${at}M\x1b[<65;${at}M`, // a move, the wheel
+      '\x1b[<0;8', ';6M', // a report split over two reads
+      '\x1b[M !!', // the old X10 form: ESC [ M and 3 bytes
+      '\x1b[M', '#!!', // and split after its code
+      '\x1b[M #', '!', // and inside its bytes
+    ];
+    for (const r of reports) { t.send(r); await rest(30); }
+    assert.equal(t.box(), '›', 'no mouse report is text');
+    t.send('ok');
+    await rest(30);
+    assert.equal(t.box(), '› ok', 'typing still works');
+  } finally { app.unmount(); }
 });

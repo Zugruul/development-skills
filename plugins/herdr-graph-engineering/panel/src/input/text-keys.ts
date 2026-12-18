@@ -81,6 +81,7 @@ function csi(params: string, final: string, alt: boolean): TextIntent | null {
 const PARTIAL = /^\x1b{1,2}(?:\[[0-?]*[ -/]*|O)?$/;
 const CODE = /^(\x1b{1,2})(?:\[([0-?]*)[ -/]*([@-~])|O([@-~]))/;
 const PASTE_END = '\x1b[201~';
+const X10 = '\x1b[M';
 
 export interface TextKeys {
   /** One input event of Ink (a text, a whole escape code or the part of one that came). */
@@ -143,6 +144,13 @@ export function createTextKeys(emit: (intent: TextIntent) => void, later: Later 
         return out;
       }
       if (s[0] === '\x1b') {
+        // an old X10 mouse report, ESC [ M and 3 bytes: no key, also when its bytes come in a later read
+        if (s.startsWith(X10)) {
+          const bytes = [...s.slice(X10.length)].slice(0, 3);
+          if (bytes.length < 3) { rest = s; return out; }
+          s = s.slice(X10.length + bytes.join('').length);
+          continue;
+        }
         if (PARTIAL.test(s)) { rest = s; return out; }
         const m = CODE.exec(s);
         if (m) {

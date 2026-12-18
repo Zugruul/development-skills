@@ -15,6 +15,19 @@ mkdir -p "$GH_DIR" "$GH_TMP/bin" "$GH_TMP/state/herdr-graph"
 # loop of another user's shape is not here; vim is no engine process.
 cat >"$GH_TMP/bin/ps" <<'EOF'
 #!/usr/bin/env bash
+# ps ... -p PID with e or -E: that process's args and environment. 104 is a test run's loop with
+# GH_TEST_LOOP (HERDR_GRAPH_TEST_RUN), a loop on another state folder with GH_STATE_LOOP.
+case " $* " in
+*" -p "*)
+    pid="${!#}"
+    case "$pid" in
+    104) if [ -n "${GH_TEST_LOOP:-}" ]; then printf 'bash /q/scripts/engine.sh loop HOME=/h HERDR_GRAPH_TEST_RUN=/tmp/t\n'
+         elif [ -n "${GH_STATE_LOOP:-}" ]; then printf 'bash /q/scripts/engine.sh loop HOME=/h XDG_STATE_HOME=/tmp/t/state\n'
+         else printf 'bash /q/scripts/engine.sh loop HOME=/h\n'; fi ;;
+    *) printf 'bash /p/scripts/engine.sh loop HOME=/h XDG_STATE_HOME=%s\n' "$XDG_STATE_HOME" ;;
+    esac
+    exit 0 ;;
+esac
 printf '%s\n' " 101 1 2048 bash /p/scripts/engine.sh loop" " 105 101 1024 bash /p/scripts/engine.sh loop" \
     " 102 1 3072 bash /p/scripts/engine.sh tick --act" " 103 1 500 vim notes"
 [ -z "${GH_TWO_LOOPS:-}" ] || printf '%s\n' " 104 1 2048 bash /q/scripts/engine.sh loop"
@@ -44,6 +57,8 @@ check "the lock is free" '"tick_lock_held":false' "$v"
 check "a free lock has no age" '"lock_age_s":null' "$v"
 check "no loop tick yet" '"last_tick":null' "$v"
 check "no view yet" '"view_age_s":null' "$v"
+check "one live loop, no test loop" '"live_loops":1,' "$v"
+check "no test loop" '"test_loops":0' "$v"
 check "the engine's memory in MB (6144 KB)" '"engine_rss_mb":6' "$v"
 check "the engine's processes" '"engine_procs":3' "$v"
 check "load1 is a number" "number" "$(jq -r '.load1 | type' <<<"$v")"
@@ -51,7 +66,7 @@ check "load5 and load15 too" "number number" "$(jq -r '"\(.load5 | type) \(.load
 check "the CPU count" "number" "$(jq -r '.cpus | type' <<<"$v")"
 check "no panel crash yet" '"panel_crash":null,"panel_crash_epoch":null' "$v"
 check "no tick timing yet" '"tick_ms":null' "$v"
-check "every key of the contract" '["cpus","engine_procs","engine_rss_mb","last_tick","last_tick_epoch","load1","load15","load5","lock_age_s","lock_pid","loops","panel_crash","panel_crash_epoch","tick_at","tick_lock_held","tick_ms","tick_phases","tick_scope","tick_slowest","tick_wait_ms","time","version","view_age_s"]' "$(jq -c 'keys' <<<"$v")"
+check "every key of the contract" '["cpus","engine_procs","engine_rss_mb","last_tick","last_tick_epoch","live_loops","load1","load15","load5","lock_age_s","lock_pid","loops","panel_crash","panel_crash_epoch","self_update_epoch","test_loops","tick_at","tick_lock_held","tick_ms","tick_phases","tick_scope","tick_slowest","tick_wait_ms","time","version","view_age_s"]' "$(jq -c 'keys' <<<"$v")"
 check_eq "the read writes nothing" "$before" "$(find "$GH_DIR" "$GH_TMP/state" -exec cksum {} + 2>/dev/null | sort)"
 
 echo "== graph: health: a held lock, a view, a loop tick =="
@@ -68,6 +83,19 @@ check "the view's age (120 s)" "true" "$(jq -r '.view_age_s >= 120 and .view_age
 check "the last loop tick in epoch s" "\"last_tick_epoch\":$((now - 60))" "$v"
 check "and in UTC" "$(utc_at "$((now - 60))")" "$(jq -r .last_tick <<<"$v")"
 check "two loops are counted" '"loops":2' "$(GH_TWO_LOOPS=1 gh_val)"
+check "two live loops are counted" '"live_loops":2,' "$(GH_TWO_LOOPS=1 gh_val)"
+v="$(GH_TWO_LOOPS=1 GH_TEST_LOOP=1 gh_val)"
+check "a test run's loop (HERDR_GRAPH_TEST_RUN) is no live loop" '"live_loops":1,' "$v"
+check "it counts as a test loop" '"test_loops":1' "$v"
+check "loops still counts every top-level loop" '"loops":2,' "$v"
+check "a loop on another state folder is no live loop" '"live_loops":1,' "$(GH_TWO_LOOPS=1 GH_STATE_LOOP=1 gh_val)"
+
+echo "== graph: health: the last self-update =="
+check "no self-update yet" '"self_update_epoch":null' "$(gh_val)"
+mkdir -p "$GH_TMP/state/herdr-graph/sessions" && echo 1 >"$GH_TMP/state/herdr-graph/sessions/reload.want"
+touch_at "$((now - 30))" "$GH_TMP/state/herdr-graph/sessions/reload.want"
+check "the last self-update that changed a plugin (reload.want) in epoch s" "\"self_update_epoch\":$((now - 30))" "$(gh_val)"
+rm -f "$GH_TMP/state/herdr-graph/sessions/reload.want"
 
 echo "== graph: health: the graph panel's last crash record =="
 # a real crash log (panel/src/source/crash-log.ts and panel-ink.sh record_crash): the panel's own
@@ -103,7 +131,7 @@ check "monitor.md names the read kind" '`graph: health`' "$M_DOC"
 check "monitor.md gives the contract's version" '"version": 1' "$M_DOC"
 check "monitor.md says it is stable" "stable contract" "$M_DOC"
 gh_ex="$(awk '/^## The read kind graph: health/ {s = 1} s && /^```json/ {j = 1; next} j && /^```/ {exit} j' <<<"$M_DOC")"
-check "the contract example is one JSON object with every key" '["cpus","engine_procs","engine_rss_mb","last_tick","last_tick_epoch","load1","load15","load5","lock_age_s","lock_pid","loops","panel_crash","panel_crash_epoch","tick_at","tick_lock_held","tick_ms","tick_phases","tick_scope","tick_slowest","tick_wait_ms","time","version","view_age_s"]' "$(jq -c keys <<<"$gh_ex" 2>&1)"
+check "the contract example is one JSON object with every key" '["cpus","engine_procs","engine_rss_mb","last_tick","last_tick_epoch","live_loops","load1","load15","load5","lock_age_s","lock_pid","loops","panel_crash","panel_crash_epoch","self_update_epoch","test_loops","tick_at","tick_lock_held","tick_ms","tick_phases","tick_scope","tick_slowest","tick_wait_ms","time","version","view_age_s"]' "$(jq -c keys <<<"$gh_ex" 2>&1)"
 check "the example's last_tick_epoch is its last_tick" "true" "$(jq -r '(.last_tick | fromdateiso8601) == .last_tick_epoch' <<<"$gh_ex" 2>&1)"
 check "the example's ages are not after its time" "true" "$(jq -r '(.time | fromdateiso8601) as $t | ($t - .lock_age_s) <= $t and (.last_tick | fromdateiso8601) <= $t and .view_age_s >= 0' <<<"$gh_ex" 2>&1)"
 check "monitor.sh usage names it" "graph: health" "$(sed -n 1,60p "$PLUGIN/scripts/monitor.sh")"
