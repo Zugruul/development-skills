@@ -38,6 +38,8 @@
 #        missed: [the URLs of wants that the last answer did not hold: their entries are old]}
 #   ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/gh/status.json   per user:
 #       {ok_at, stale_since, backoff_until, error, fails, next_at,
+#        first_error: the error of the first failure of this episode, tries: [{at, kind, error}] the
+#        last 10 failed tries of this episode (both cleared by a success; the panel's [why] and [fix]),
 #        rate_limit: {cost remaining resetAt at}: the query's own rateLimit field, from the last query}
 #   .../gh/fetch.lock (one fetcher at a time; the stale rule of lock_reap), .../gh/refresh.request
 # Pull requests of other repositories that a lane mentions go in the same query, as another
@@ -284,7 +286,9 @@ fail_cycle() {
     fi
     msg="$(printf '%s' "$msg" | tr '\r\n\t' '   ' | cut -c1-300)"
     st="$(jq -c --arg now "$(epoch_iso "$now")" --arg until "$(epoch_iso "$until")" --arg e "$msg" --arg k "$kind" --argjson f "$fails" \
-        '. + {stale_since: (.stale_since // $now), backoff_until: $until, next_at: $until, error: $e, kind: $k, fails: $f}' <<<"$st")"
+        '. + {stale_since: (.stale_since // $now), backoff_until: $until, next_at: $until, error: $e, kind: $k, fails: $f,
+            first_error: (if .stale_since then (.first_error // $e) else $e end),
+            tries: ((if .stale_since then (.tries // []) else [] end) + [{at: $now, kind: $k, error: $e}])[-10:]}' <<<"$st")"
     status_write "$st"
     # every gh call of the user waits as long (src/gh.sh), not only the next cycle
     gh_backoff_set "$until" "$kind: $msg" same
@@ -386,6 +390,9 @@ cycle() {
         gh_budget_read
         why="$(gh_wait_why "$B_WHY")${B_WHY:+: $B_WHY}"
         st="$(jq -c --arg e "$why" '.error = $e' <<<"$st")"
+        # the panel shows the true next try: the later backoff of the direct gh call, not the fetcher's own
+        [ "$(jq -r '.stale_since // ""' <<<"$st")" = "" ] ||
+            status_write "$(jq -c --arg u "$(epoch_iso "$gbu")" '.backoff_until = $u | .next_at = $u' <<<"$(status_read)")"
     fi
     if [ "$bu" -gt "$now" ]; then
         mark_stale "$(jq -r --arg now "$(epoch_iso "$now")" '.stale_since // $now' <<<"$st")" "$(epoch_iso "$bu")" \
@@ -457,10 +464,10 @@ cycle() {
     done < <(repo_list)
     if [ ${#DONE_REPOS[@]} -gt 0 ]; then
         status_write "$(jq -c --arg now "$(now)" --arg next "$(epoch_iso $(($(epoch) + EVERY)))" \
-            '. + {ok_at: $now, stale_since: null, backoff_until: null, error: null, kind: null, fails: 0, next_at: $next}' <<<"$(status_read)")"
+            '. + {ok_at: $now, stale_since: null, backoff_until: null, error: null, kind: null, fails: 0, next_at: $next, first_error: null, tries: []}' <<<"$(status_read)")"
     elif [ "$wanted" -eq 0 ] && [ -z "$repos" ] && [ "$(jq -r '.stale_since // ""' <<<"$st")" != "" ]; then
         # no repository wants facts any more: the panel's stale alert clears, no later fetch would do it
-        status_write "$(jq -c '. + {stale_since: null, backoff_until: null, error: null, kind: null, fails: 0}' <<<"$(status_read)")"
+        status_write "$(jq -c '. + {stale_since: null, backoff_until: null, error: null, kind: null, fails: 0, first_error: null, tries: []}' <<<"$(status_read)")"
     fi
     return "$rc"
 }
