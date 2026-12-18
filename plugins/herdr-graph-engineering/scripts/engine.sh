@@ -1015,6 +1015,15 @@ act() { # repo file
                 if over_budget; then tick_defer "$(lane_dir "$r")" "$lane"; else act "$r" "$f"; fi; return 0
             fi
             [ "$paused" != null ] || start_ready "$r" "$f"
+            # an after-merge node whose agent is gone or stopped holds the lane: say so, with the action
+            view_entry "$n" "{}"
+            out="$(jq -r '[(.nodes // [])[] | select(.status == "running" and ((.drift.kind // "") | IN("gone", "stopped", "agent-failed")))] | first // empty
+                | "\(.node) agent \(if .drift.kind == "gone" then "gone" else "stopped" end)\u001f\(.node)"' <<<"$VE" 2>/dev/null)" || out=""
+            if [ -n "$out" ]; then
+                printf 'DO %s after the merge: %s; next: record its result (lane.sh node --lane %s --node %s) or start it again (engine.sh start --lane %s --node %s --force)\n' \
+                    "$n" "${out%%$'\x1f'*}" "$n" "${out#*$'\x1f'}" "$n" "${out#*$'\x1f'}"
+                return 0
+            fi
             printf 'WAIT %s after the merge: %s first\n' "$n" "$pend"
             return 0
         fi

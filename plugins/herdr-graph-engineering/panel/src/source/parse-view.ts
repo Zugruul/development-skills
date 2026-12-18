@@ -386,6 +386,9 @@ function toFlowFields(raw: Raw): Partial<Lane> {
   if (typeof raw['why'] === 'string') out.why = raw['why'].slice(0, 400);
   if (typeof raw['lane_file'] === 'string') out.lane_file = raw['lane_file'];
   if (typeof raw['waiting_merge'] === 'string') out.waiting_merge = raw['waiting_merge'];
+  // who moves a merged or done lane on (src/afk.sh finish_owner): the next move card hides the engine's
+  const fin = raw['finish'];
+  if (isObject(fin) && (fin['by'] === 'engine' || fin['by'] === 'user')) out.finish = {by: fin['by'], why: str(fin['why'])};
   const ns = raw['next_step'];
   if (ns === null) out.next_step = null;
   else if (isObject(ns) && typeof ns['station'] === 'string') out.next_step = {station: ns['station'], ...(ns['kind'] === 'node' || ns['kind'] === 'post' ? {kind: ns['kind']} : {}), waits_for: str(ns['waits_for'])};

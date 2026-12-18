@@ -12,6 +12,8 @@ import {currentMove, keyActsOnMove, moveButtons, moves, unfolded, type CardButto
 import {cardLines, cardRows, cardTargetAt, fitButtons, type CardSeg} from '../src/model/next-move-cells.js';
 import type {GraphNode, Lane, OrchestratorNeed, PullRequest, Question, ViewSnapshot} from '../src/model/types.js';
 import {MockSource} from '../src/source/view-source.js';
+import {parseView} from '../src/source/parse-view.js';
+import {reasonOf} from '../src/model/reason.js';
 import {contextFor} from '../src/state/context.js';
 import {cursorIndex, INITIAL as INITIAL_FOLDED, update, type PanelState} from '../src/state/hit.js';
 import type {Intent} from '../src/state/intent.js';
@@ -560,4 +562,28 @@ test('a merged or done lane the engine finishes by itself is no move; the user\'
   assert.equal(stopped.text, 'merged · auto-done (lane), but agent entries not confirmed', 'line 2 says why it came back to the user');
   const mine = moves(snap, '').find((m) => m.lane?.lane === 'mine') as Move;
   assert.equal(mine.text, 'merged', 'a lane the settings give to the user: line 2 as before');
+});
+
+test('view.json finish reaches the lane: a merged lane with auto-done on, all nodes done, is no move', () => {
+  const entry = (lane: string, section: string, finish: object) => ({view_version: 1, lane, repo: '/r/app', root: '/r/app', pattern_name: 'hotfix', section, branch: `fix/${lane}`, idea: 'x', nodes: [], finish});
+  const lanes = parseView(JSON.stringify([
+    entry('auto-done', 'merged', {by: 'engine', why: 'auto-done (repo)'}),
+    entry('auto-close', 'done', {by: 'engine', why: 'auto-close (repo)'}),
+    entry('mine', 'merged', {by: 'user', why: 'auto-done off'}),
+  ])).lanes;
+  assert.deepEqual(lanes.map((l) => l.finish), [{by: 'engine', why: 'auto-done (repo)'}, {by: 'engine', why: 'auto-close (repo)'}, {by: 'user', why: 'auto-done off'}]);
+  assert.deepEqual(ids(moves({...SNAP, needs: [], lanes}, '')), ['4:merged:mine']);
+});
+
+test('a merged lane whose after-merge step lost its agent: the card says so, never [move to DONE]', () => {
+  const assertNode = {...(base.nodes[0] as GraphNode), node: 'assert', status: 'running'} as GraphNode;
+  const held = mk('held', 'merged', {finish: {by: 'engine', why: 'after-merge work'}, nodes: [assertNode],
+    attention: ['PR #1 merged; the engine releases its agents, then the lane is done', 'assert: agent claude-assert is gone']});
+  const snap: ViewSnapshot = {...SNAP, needs: [], lanes: [held, mk('runs', 'merged', {finish: {by: 'engine', why: 'after-merge work'}, nodes: [assertNode]})]};
+  const ms = moves(snap, '');
+  assert.deepEqual(ids(ms), ['4:needs-lane:held'], 'a running after-merge step with a live agent stays no move');
+  const reason = reasonOf(ms[0] as Move).text;
+  assert.match(reason, /The assert step has no running agent\./);
+  assert.doesNotMatch(reason, /move it to DONE/);
+  assert.ok(!moveButtons(ms[0] as Move, NO_MARKS).some((b) => /move to DONE/.test(b.text)), 'no [move to DONE] button');
 });
