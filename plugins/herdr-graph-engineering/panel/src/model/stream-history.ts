@@ -2,11 +2,12 @@
 // stream folder s/<id>/ (meta.json, state.json, old.jsonl, active.jsonl; references/monitor.md, "Data
 // streams"). The reader (source/stream-reader.ts) feeds it one record at a time; the views read it.
 // Kept: the last 2,000 raw points a series and a 1-minute summary of 1,440 buckets (24 h); the last
-// 2,000 log lines or spans; the last 50 alerts; the latest state (state.json itself). A reader ignores
+// 2,000 log lines or spans; the last 50 alerts; the last 500 checks of a pctl stream; the latest state (state.json itself). A reader ignores
 // unknown fields and skips unknown record types (schema v1).
 
 import {cleanText} from './clean.js';
 import {platform} from '../platform/index.js';
+import {parsePctl, PCTL_MAX, type PctlCheck} from './pctl.js';
 
 export const RAW_MAX = 2000;
 export const SUMMARY_MAX = 1440;
@@ -15,7 +16,7 @@ export const ALERT_MAX = 50;
 /** One record line, meta.json and state.json: larger is skipped (the writer's cap). */
 export const LINE_MAX = 4096;
 
-export const KINDS = ['line', 'bar', 'spark', 'scatter', 'heatmap', 'gauge', 'log', 'trace', 'table', 'kv', 'md', 'progress', 'alert', 'frame'] as const;
+export const KINDS = ['line', 'bar', 'spark', 'scatter', 'heatmap', 'gauge', 'log', 'trace', 'table', 'kv', 'md', 'progress', 'alert', 'frame', 'pctl'] as const;
 export type StreamKind = (typeof KINDS)[number];
 /** The kinds this pane draws as text (slice S2); the chart kinds are drawn by model/charts-cells.ts (S3). */
 export const TEXT_KINDS: readonly StreamKind[] = ['kv', 'table', 'log', 'md', 'progress', 'alert'];
@@ -23,7 +24,7 @@ export const TEXT_KINDS: readonly StreamKind[] = ['kv', 'table', 'log', 'md', 'p
 const STATE_TYPES = new Set(['table', 'kv', 'bar', 'gauge', 'progress', 'md', 'frame']);
 const KIND_OF_TYPE: Readonly<Record<string, StreamKind>> = {
   pt: 'line', pts: 'line', cell: 'heatmap', log: 'log', span: 'trace', alert: 'alert',
-  table: 'table', kv: 'kv', bar: 'bar', gauge: 'gauge', progress: 'progress', md: 'md', frame: 'frame',
+  table: 'table', kv: 'kv', bar: 'bar', gauge: 'gauge', progress: 'progress', md: 'md', frame: 'frame', pctl: 'pctl',
 };
 
 /** A raw point; a heatmap cell keeps its column label x. */
@@ -51,6 +52,8 @@ export interface StreamHistory {
   logTotal: number;
   alerts: AlertEntry[];
   alertTotal: number;
+  /** The checks of a pctl stream (model/pctl.ts), oldest first: the last 500. */
+  pctl: PctlCheck[];
   /** Lines that did not parse, or were over 4 KiB. */
   skipped: number;
   /** Set when data the pane had read was deleted on disk (eviction, age, a drop). */
@@ -69,7 +72,7 @@ export interface StreamHistory {
 
 export function emptyHistory(id: string): StreamHistory {
   return {id, kind: 'unknown', title: id, unit: '', created: null, meta: null, state: null, stateTs: null,
-    points: new Map(), summary: new Map(), pointTotal: 0, logs: [], logTotal: 0, alerts: [], alertTotal: 0,
+    points: new Map(), summary: new Map(), pointTotal: 0, logs: [], logTotal: 0, alerts: [], alertTotal: 0, pctl: [],
     skipped: 0, deleted: null, gone: false, updated: null, version: 0, protection: null};
 }
 
@@ -184,6 +187,13 @@ export function applyRecord(h: StreamHistory, r: Record<string, unknown>): void 
       h.alerts.push({ts, tone: str(r['tone'], 16) || 'amber', text: str(r['text'])});
       if (h.alerts.length > ALERT_MAX) h.alerts.splice(0, h.alerts.length - ALERT_MAX);
       h.alertTotal++;
+      break;
+    }
+    case 'pctl': {
+      const c = parsePctl(r, ts);
+      if (!c) return;
+      h.pctl.push(c);
+      if (h.pctl.length > PCTL_MAX) h.pctl.splice(0, h.pctl.length - PCTL_MAX);
       break;
     }
     default: return;

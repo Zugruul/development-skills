@@ -150,7 +150,9 @@ case "$cmd" in reconcile | signal | tick | sweep) low_priority ;; esac
 case "$cmd" in
 reconcile)
     export HERDR_GRAPH_EVENT=1
-    if [ -n "$session" ]; then reconcile "$session" "$full"; else for s in $(sessions); do reconcile "$s" "$full"; done; fi ;;
+    ot_begin
+    if [ -n "$session" ]; then reconcile "$session" "$full"; else for s in $(sessions); do reconcile "$s" "$full"; done; fi
+    ot_end notify ;;
 take) [ -n "$session" ] || usage "$USAGE"; take "$session" ;;
 pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
 push) [ -n "$session" ] || usage "$USAGE"; push "$session"; reload_push "$session" ;;

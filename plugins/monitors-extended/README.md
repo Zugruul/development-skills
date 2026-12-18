@@ -4,7 +4,7 @@ Ready-made monitor lanes for the `monitor` pattern of `herdr-graph-engineering`.
 
 | Preset | Watches | Default interval |
 | --- | --- | --- |
-| `plugin-health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the run time of each tick and the median of the last 15 min, the last tick's phases, the view age, load, orphans, zombies, the graph panel's memory | 15m |
+| `plugin-health` | the herdr-graph engine of this repository: one loop, top-level ticks, the tick lock, the run time of each tick and the median of the last 15 min, the last tick's phases, the view age, load, orphans, zombies, the graph panel's memory, and the command time percentiles (p50 p75 p95 p99 per command kind) | 15m |
 | `plugin-panel-truth` | the graph panel's screen against `view.json`: every open lane once, in the right group, true counts, a fresh view | 30m |
 | `plugin-perf` | host and process performance of the processes you name: CPU, RSS, process counts, load, memory, zombies, disk growth | 5m |
 | `monitor-system-metrics` (alias `monitor-system-health`) | host metrics and health on Linux, macOS, WSL (the Linux VM and its Windows host) and Windows (Git Bash): CPU, memory, swap or page file, disk per mount, disk health, load, temperatures, GPU, uptime and pending reboot; n/a where a platform has no such metric | 5m |
@@ -18,6 +18,39 @@ The plugin never copies the monitor pattern, its role or `monitor.sh`, and never
 Needs: `herdr-graph-engineering`, `bash`, `jq`, `yq`, `git`.
 
 The presets `plugin-health` and `plugin-panel-truth` read the tick lock, the last tick run time and its phases, the view age and the load through the read kind `graph: health` of herdr-graph-engineering (one stable JSON object, version 1), never through its file layout. One read is the exception: the tick time (the `tick-seconds` stream and the `tick-p50` probe) reads the engine's tick log, `<git common dir>/herdr-graph/ticktime.jsonl` (one JSON record a tick run, documented as "Tick timings" in herdr-graph-engineering), because a sample of the last tick misses ticks and repeats others. An older herdr-graph-engineering without that read kind gives those probes an `error` (unknown read kind): update it.
+
+### Command times (`plugin-health`, stream `op-times`)
+
+The `op-times` stream holds the time the engine's commands take, against the target of 5 s for one operation. Every 5 min a feeder reads the last 20,000 lines of herdr-graph-engineering's operation time log, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` (one line per timed command, of every repository: `{"ts", "op", "ms", "dir"}`; herdr-graph-engineering `references/monitor.md`, "The operation time log"). It pushes one `pctl` record:
+
+```jsonc
+{"t":"pctl","wins":{
+  "1h": {"full-tick":{"p50":2100,"p75":2900,"p95":4800,"p99":6100,"n":60}, "lane-write":{"p50":180,"p75":240,"p95":900,"p99":1400,"n":310}},
+  "all":{"full-tick":{"p50":1900,"p75":2600,"p95":4100,"p99":5600,"n":980}}}}
+```
+
+- `wins.1h`: the samples of the last hour. `wins.all`: the samples since the monitor's start (`{start_epoch}`, the render time), as far as the log keeps them (its last 20,000 lines).
+- Per kind: `p50`, `p75`, `p95`, `p99` in ms, nearest rank (the value at place `ceil(p / 100 × n)` of the sorted samples), and `n`, the sample count. At most 32 kinds a window.
+- The kinds with a timing source: `full-tick` and `lane-tick` (each tick run), `hook:<name>` (each event hook run), `lane-write` (each `lane.sh` command that takes the lane lock), `resume`, `close` (`engine.sh close`), `notify` (`notify.sh reconcile`) and `brief-send`.
+- No source yet: the panel refresh. `panel-action.sh refresh` only asks the engine loop for facts and a tick and returns at once; the tick that follows is a `full-tick`.
+- A line that is no JSON (one cut by a writer) is skipped.
+
+The data pane draws it as a table, one row per kind: p50, p75, p95, p99 and n, each value with a small bar on one shared scale and the 5 s target as a marked line. Over 5 s is red and marked `!`; from 2.5 s to 5 s amber and `^`; with n under 20, p95 and p99 are dim and `~`. Under it, a sparkline of p50 and p95 of the selected row over the checks, with the 5 s line. `J` and `K` move the row, `h` switches the window. At 100 columns:
+
+```
+window last hour · 30 checks
+  kind                        p50                 p75                 p95                 p99   n
+> full-tick    █████·┃····   3.5s^ ██████┃····   4.8s^ ██████┃█···   6.1s! ██████┃███·   6.9s! 60
+  lane-tick    █·····┃····  800ms  ██····┃····   1.1s  ██····┃····   1.5s  ███···┃····   2.3s  40
+  hook:standup ······┃····  300ms  ████··┃····   3.3s^ ██████┃██··  ~6.2s! ██████┃███·  ~7.0s!  7
+scale 0-8.0s · ┃ 5s target · ! over 5s · ^ over 2.5s · ~ n under 20
+full-tick over the checks
+ 7.0s │
+   5s ┤────────▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒
+      │▒▒▒▒▒▒▒▒▒▒▒▒▒█████████████████
+    0 │██████████████████████████████
+       █ p50 3.5s^  ▒ p95 6.1s!  ─ 5s
+```
 
 `plugin-health` defaults fit the engine as it is now. The median full tick bar (`tick_p50_max_s`) is 30 s, about 2 times the normal median of about 15 s. The median one-lane tick (`lane-tick-p50`, `engine.sh tick --lane L`) has the orchestrator's target for one operation, `op_max_s`, 5 s. A panel crash entry `restart_grace_s` (60 s) or less from the last self-update is its panel restart (`self_update_epoch` of `graph: health`): no finding. `engine-loops` counts the live loops of `graph: health`: a test run's loop (`HERDR_GRAPH_TEST_RUN` in its environment, or its own `XDG_STATE_HOME`) does not count. `plugin-perf` counts no test run's processes as live load.
 
@@ -146,7 +179,7 @@ Put a file `NAME.yaml` in one of these folders. The first match wins:
 | `feeders` | background reads that push one stream each, every few seconds (herdr-graph-engineering `feeder.sh`): `stream` (an id of `streams`), `read` (`cmd:`, `file:` or `graph: health`), `parse` (`jq:` or `regex:`), `as` (`value`, `lines` or `json`), `every` (5 to 3600 s, or `{KEY}` of an `int` option), `limit`, `stale`, `changes`, `series`, and `os`, `when`, `unless`, `requires` (a tool that is not installed drops the feeder: its stream stays with the agent), `absent` (a tool that is installed drops the feeder: a fallback reader), `files` (globs found at render time fill `{files}`, single-quoted; with no readable file the feeder is dropped, as its read would fail each time), `each: NAMES-OPTION` (one feeder per name, for the stream of the same name) and `approve: true` (the read joins `approvals`) as for probes. The feeder takes the kind, title and unit of its stream |
 | `approvals` | reads that need the user's approval once, as exact commands (a string, or `cmd` with `os` and `when`) |
 
-Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`), `{files}` (with `files:`), every option key, `{KEY_FIELD}` for each field of the chosen value of a `choice`, `{KEY_epoch}` and `{KEY_utc}` (`YYYY-MM-DD HH:MM:SS+0000`) of a `stamp` (empty when it is), and `{window_s}` and `{window_m}`: the interval plus 60 s, in seconds and in whole minutes, for a read of the window since the last check. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
+Placeholders in braces are filled at render time: `{user}`, `{gcd}` (the git common dir), `{repo}`, `{ps}` (`-u USER`, or `-e` with `all_users=true`), `{files}` (with `files:`), every option key, `{KEY_FIELD}` for each field of the chosen value of a `choice`, `{KEY_epoch}` and `{KEY_utc}` (`YYYY-MM-DD HH:MM:SS+0000`) of a `stamp` (empty when it is), and `{window_s}` and `{window_m}`: the interval plus 60 s, in seconds and in whole minutes, for a read of the window since the last check. `{graph_state}` is the state folder of herdr-graph-engineering (`${XDG_STATE_HOME:-~/.local/state}/herdr-graph`), and `{start_epoch}` the render time in epoch seconds, for a window since the start. Write a path placeholder inside single quotes (`'{gcd}/herdr-graph'`), so a path with a space stays one word. render refuses a repository path with a quote, a backslash or a control character.
 
 ```yaml
 name: disk
@@ -175,7 +208,7 @@ A stream has one of two feed modes, or both (**mixed**: a feeder pushes its seri
 
 | Preset | Feeder streams | Agent streams |
 | --- | --- | --- |
-| `plugin-health` | engine-rss, load, engine-procs (10 s), tick-lock (5 s, a sampled lock age for a stuck lock), tick-phases (30 s, on change), all from `graph: health`; tick-seconds (10 s, each new full tick of `ticktime.jsonl` once, with `after: .ts`, at its own time, with its slowest phase) | alerts |
+| `plugin-health` | engine-rss, load, engine-procs (10 s), tick-lock (5 s, a sampled lock age for a stuck lock), tick-phases (30 s, on change), all from `graph: health`; tick-seconds (10 s, each new full tick of `ticktime.jsonl` once, with `after: .ts`, at its own time, with its slowest phase); op-times (300 s, the command time percentiles of `optime.jsonl`) | alerts |
 | `plugin-panel-truth` | none | panel-diff, mismatches, alerts |
 | `plugin-perf` | rss, cpu, load (10 s), mem (30 s, Linux), top-procs (30 s) | disk (`du` is costly), alerts; mem on macOS |
 | `monitor-system-metrics` | load (10 s, Linux and macOS), mem (10 s, Linux; on WSL mixed: the agent pushes the Windows host series win-mem), temp-history (30 s, WSL: the Windows host temperatures) | cpu (a change between two reads), disk, temps, gpu, health, log, alerts; every stream on Windows |
