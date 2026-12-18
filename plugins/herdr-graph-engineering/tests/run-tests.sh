@@ -550,6 +550,10 @@ export HERDR_GRAPH_NO_LOOP_ENSURE=1
 # step can pass that by load alone, and its "DO look" event is then noise in a section that tests
 # something else; section-handoff.sh and section-autorecord.sh set their own budgets to test them
 export HERDR_GRAPH_LANE_BUDGET="${HERDR_GRAPH_LANE_BUDGET:-300}" HERDR_GRAPH_TICK_BUDGET="${HERDR_GRAPH_TICK_BUDGET:-300}"
+# a tick waits up to HERDR_GRAPH_LAND_WAIT seconds (1) for its land job (engine.sh land), else the next
+# tick prints its lines: the sections expect them in the same tick, so a long wait here; section-land.sh
+# sets 0 to test the job outside the tick lock
+export HERDR_GRAPH_LAND_WAIT="${HERDR_GRAPH_LAND_WAIT:-300}"
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 mkdir -p "$TEST_STATE/agents"

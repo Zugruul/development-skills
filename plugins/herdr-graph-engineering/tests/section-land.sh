@@ -62,7 +62,50 @@ check "the line says so" "DID on merged" "$out"
 ld engine tick --repo "$L_REPO" >/dev/null 2>&1
 check "the lane is merged" "merged" "$(ll on .state)"
 
+echo "== land: the merge runs as a job outside the tick lock; the tick only starts it and reads its result =="
+# the tick does not wait for its land job; the stub gh holds pr merge while merge-hold is there, so
+# the job outlives the tick
+L_LW="${HERDR_GRAPH_LAND_WAIT:-}"; export HERDR_GRAPH_LAND_WAIT=0
+lbumped() { # lane number: its change carries a version above the base, so merge.sh merges it at once
+    for f in .claude-plugin .codex-plugin; do printf '{"name": "demo", "version": "0.9.0"}\n' | jq . >"$L_TMP/wt-$1/plugins/demo/$f/plugin.json"; done
+    jq '.plugins[0].version = "0.9.0"' "$L_REPO/.claude-plugin/marketplace.json" >"$L_TMP/wt-$1/.claude-plugin/marketplace.json"
+    git -C "$L_TMP/wt-$1" add -A && git -C "$L_TMP/wt-$1" commit -qm "chore: 0.9.0" && git -C "$L_TMP/wt-$1" push -q origin "feat/$1" 2>/dev/null
+    lpr "$1" "$2"
+}
+lout() { ls "$L_DIR"/land.out.* >/dev/null 2>&1 && echo yes || echo no; }
+lwait_out() { local i=0; while [ "$i" -lt 300 ] && { [ -d "$L_DIR/.land" ] || [ "$(lout)" = no ]; }; do sleep 0.1; i=$((i + 1)); done; }
+llane bg 7
+lbumped bg 7
+: >"$L_TMP/gh.log"; : >"$L_TMP/merge-hold"
+ld session automerge on --repo "$L_REPO" --lane bg >/dev/null 2>&1
+out="$(ld engine tick --repo "$L_REPO" 2>&1)"
+check "the tick returns while the merge still runs: the job holds its lock" "yes" "$([ -d "$L_DIR/.land" ] && echo yes || echo no)"
+check_absent "and its output has no merge line yet" "DID bg merged" "$out"
+ld engine tick --repo "$L_REPO" >/dev/null 2>&1
+rm -f "$L_TMP/merge-hold"
+lwait_out
+check "the job ends and leaves its result" "no yes" "$([ -d "$L_DIR/.land" ] && echo yes || echo no) $(lout)"
+out="$(ld engine tick --repo "$L_REPO" 2>&1)"
+check "the next tick prints the job's line" "DID bg merged" "$out"
+check "the result is read once" "no" "$(lout)"
+check "a second tick while the job ran started no second merge: the pull request is merged once" "1" "$(grep -c 'pr merge https://github.com/o/r/pull/7' "$L_TMP/gh.log")"
+check "the lane is merged" "merged" "$(ll bg .state)"
+
+echo "== land: a merge the job could not make is reported by the tick =="
+llane bad 8
+lbumped bad 8
+echo "merge refused by the test" >"$L_TMP/merge-fail"
+ld session automerge on --repo "$L_REPO" --lane bad >/dev/null 2>&1
+ld engine tick --repo "$L_REPO" >/dev/null 2>&1
+lwait_out
+out="$(ld engine tick --repo "$L_REPO" 2>&1)"
+check "the failed merge is in the next tick's output" "merge refused by the test" "$out"
+check "the lane stays landable" "landable" "$(ll bad .state)"
+lwait_out
+rm -f "$L_TMP/merge-fail" "$L_DIR"/land.out.*
+if [ -n "$L_LW" ]; then export HERDR_GRAPH_LAND_WAIT="$L_LW"; else unset HERDR_GRAPH_LAND_WAIT; fi
+
 for w in "$L_TMP"/wt-*; do git -C "$L_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "$L_TMP"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-unset -f ld ll lpr llane
+unset -f ld ll lpr llane lbumped lout lwait_out

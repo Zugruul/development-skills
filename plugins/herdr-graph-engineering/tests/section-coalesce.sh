@@ -147,7 +147,23 @@ check_eq "no --gap-max: the gap is the minimum" "yes" "$(near "$(waits 40 --gap 
 check_eq "a gap of 0 stays 0" "none" "$(waits 40 --gap 0 --gap-max 10)"
 reset
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t sleep 2)
-check_eq "a run records the seconds it took" "yes" "$(read -r _ took <"$C_LAST"; [ "${took:-0}" -ge 1 ] && echo yes || echo "no (${took:-})")"
+check_eq "a run records the seconds it took" "yes" "$(read -r _ took _ <"$C_LAST"; [ "${took:-0}" -ge 1 ] && echo yes || echo "no (${took:-})")"
+check_eq "a last line with the wait (END WORK WAIT) still gives the gap of the work" "yes" "$(near "$(reset; rm -f "$C_SLEPT"; echo "$(date +%s) 8 3" >"$C_LAST"; (export XDG_STATE_HOME="$C_TMP" PATH="$C_FAKE:$PATH"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 5 --gap-max 10 t true); w="$(slept)"; echo "${w% }")" 9)"
+
+echo "== coalesce: NAME.last holds the work and the wait apart, NAME.jsonl the last 50 runs =="
+C_HIST="$C_TMP/herdr-graph/coalesce/t.jsonl"
+reset
+date +%s >"$C_LAST"
+# a gap of 1 s right after a run: the holder waits about 2 s, then the command works 1 s
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t sleep 1)
+check_eq "NAME.last: the work of 1 s and the wait of 1 s or more, apart" "yes" "$(read -r _ work wait <"$C_LAST"; [ "${work:-x}" = 1 ] && [ "${wait:-0}" -ge 1 ] && echo yes || echo "no ($work $wait)")"
+check_eq "NAME.jsonl: one line with work_ms and wait_ms" "true" "$(jq -s 'length == 1 and (.[0].work_ms >= 1000 and .[0].work_ms < 1900) and .[0].wait_ms >= 1000 and (.[0].end | type) == "number"' "$C_HIST")"
+reset
+crun
+check_eq "no --gap: the run is recorded too, with no wait" "true" "$(jq -s 'length == 1 and .[0].wait_ms < 500' "$C_HIST")"
+for _ in $(seq 1 54); do crun; done
+check_eq "the history keeps the last 50 runs" "50" "$(wc -l <"$C_HIST" | tr -d ' ')"
+check_eq "every line is JSON" "50" "$(jq -s 'length' "$C_HIST")"
 # the pass of the event chain: 8 s after a pass of 8 s, and an event of the wait is not lost
 mkdir -p "$C_TMP/ns2/herdr-graph/coalesce"
 echo "$(date +%s) 8" >"$C_TMP/ns2/herdr-graph/coalesce/notify-signal.last"
