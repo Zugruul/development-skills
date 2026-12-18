@@ -20,7 +20,7 @@ import {frameRows, popupTextWidth, splitWidth} from '../model/layout.js';
 import {isPaused} from '../model/pause.js';
 import {overviewLine} from '../model/stats-cells.js';
 import {createRowsCache} from '../model/rows-cache.js';
-import type {Lane, ViewSnapshot} from '../model/types.js';
+import type {EpicsShow, Lane, ViewSnapshot} from '../model/types.js';
 import type {NextKind} from '../model/next-move.js';
 import {NextMove} from './NextMove.js';
 import type {PanelLayout} from '../model/layout.js';
@@ -342,7 +342,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {own && !ctx.placed ? own
-        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} />}
+        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} epics={view.snap.epics?.data ?? null} />}
       <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length}
         layoutMs={showTimings ? layoutMs : null} />
@@ -424,6 +424,8 @@ interface ListAreaProps {
   readonly events: ReportDoc | null;
   readonly files?: readonly NodeFile[];
   readonly streams?: TabData | null | undefined;
+  /** The epics as read: the epic and initiative names of an ingest board's task. */
+  readonly epics?: EpicsShow | null;
 }
 
 /**
@@ -431,7 +433,7 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files, streams}: ListAreaProps) {
+function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files, streams, epics = null}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
@@ -444,7 +446,7 @@ function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, lay
   const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} real={real}
-    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} streams={streams} dataWindowMs={state.dataWindowMs} hoverLink={state.hoverLink} drawKey={drawKey} {...(files ? {files} : {})} />;
+    obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} streams={streams} dataWindowMs={state.dataWindowMs} hoverLink={state.hoverLink} drawKey={drawKey} board={state.board} epics={epics} {...(files ? {files} : {})} />;
   if (d && d.left > 0) {
     return (
       <Box flexDirection="row" height={listHeight}>

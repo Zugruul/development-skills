@@ -38,6 +38,8 @@
 #   ingest.sh purge --lane L                        the stored items of a stopped lane go; their ids stay
 #       in archive/seen.jsonl (PURGE WAITS, 6, while it runs or a lane it fed is open)
 #   ingest.sh status --lane L [--json]              the lane's status (status.json)
+#   ingest.sh workflow export|import FILE|NAME --lane L   a team's tracker setup (statuses, owner, done days, query, profile): print it, or apply it
+#   ingest.sh link|unlink --lane L --item ID --to LANE   a lane works on a task of the board, or no longer: LINKED|UNLINKED ID LANE
 #   ingest.sh items --lane L [--stage buffered|consumed|archived]   one line each: id TAB title (TAB lane)
 #   ingest.sh list                                  every ingest lane: lane TAB source/instance TAB state TAB buffer
 #   ingest.sh slug-check NAME                       SLUG OK NAME, or BAD SLUG NAME: why (2)
@@ -50,9 +52,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 
-USAGE="ingest.sh new|set|fetch|tick|start|skip|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
+USAGE="ingest.sh new|set|fetch|tick|start|skip|link|unlink|workflow|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
-repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" json=0 yes=0
+repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" to="" json=0 yes=0
 sets=()
 pos=()
 while [ $# -gt 0 ]; do
@@ -71,6 +73,7 @@ while [ $# -gt 0 ]; do
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
         --item) need_value "$1" $#; itemid="$2"; shift 2 ;;
         --reason) need_value "$1" $#; reason="$2"; shift 2 ;;
+        --to) need_value "$1" $#; to="$2"; shift 2 ;;
         --stage) need_value "$1" $#; stage="$2"; shift 2 ;;
         --json) json=1; shift ;;
         --yes) yes=1; shift ;;
@@ -213,7 +216,7 @@ nbuf() { set -- "$IDIR"/buffer/*.json; if [ -e "$1" ]; then echo "$#"; else echo
 # fact changed (updated is the time of the last change): a file in the lane folder that is newer than
 # the last tick turns off the engine's tick-skip cache for every lane (src/tickskip.sh)
 write_status() {
-    local buf fed today prop old day new rf
+    local buf fed today prop old day new rf board
     buf="$(nbuf)"
     # the refused items: their ids only, never a title (the sanitizer kept none)
     rf="$(items_of buffer | jq -c '[.[] | select(.refused == true) | .id] | sort')"
@@ -221,14 +224,28 @@ write_status() {
     day="$(jq -rn --argjson t "$NOW" '$t | strftime("%Y-%m-%d")')"
     today="$( [ -f "$IDIR/events.jsonl" ] && jq -s --arg d "$day" '[.[] | select(.event == "consumed" and (.at | startswith($d)))] | length' "$IDIR/events.jsonl" 2>/dev/null || echo 0)"
     prop="null"; [ ! -f "$IDIR/proposal.json" ] || prop="$(jq -c '{id, title, question}' "$IDIR/proposal.json")"
+    # the board (fetch_collect) with the lanes on each task: the lane it fed, and the linked ones
+    board="$(jq -c --argjson dd "$(setting board-done-days)" --arg wf "$(yq -r '.workflow_file // ""' "$LY")" --argjson fed "$fed" --argjson l "$( [ -f "$IDIR/links.json" ] && cat "$IDIR/links.json" || echo '{}')" --arg st "$(setting statuses)" '
+        {statuses: ($st | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))), at: (.at // null),
+         me: (.me // null), discovered: (.discovered // []), done_days: $dd, workflow: ($wf | if . == "" then null else . end),
+         items: [(.items // [])[] | . as $it | . + {lanes: ((($l[$it.id] // []) + [$fed[] | select(.id == $it.id) | .lane]) | unique)}]}
+        # the sections the detail shows, in the order of the setting: a name is one status; @group is every
+        # status of that group in the discovered order (else as the items show them, first seen first)
+        | .sections = (if (.statuses | length) == 0 then null else [.statuses[] as $sel
+            | if ($sel | startswith("@")) then ($sel[1:]) as $g
+                | {label: $sel, group: $g, statuses: ((if any(.discovered[]; .group == $g) then [.discovered[] | select(.group == $g) | .name]
+                    else [.items[] | select(.group == $g) | .status | strings] end) | reduce .[] as $x ([]; if index([$x]) then . else . + [$x] end))}
+              else {label: $sel, group: (([.discovered[] | select(.name == $sel) | .group] + [.items[] | select(.status == $sel) | .group])[0] // null), statuses: [$sel]} end] end)' \
+        "$IDIR/board.json" 2>/dev/null)" || board=""
+    [ -n "$board" ] || board="$(jq -cn --arg st "$(setting statuses)" '{statuses: ($st | split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))), at: null, items: []}')"
     old="$(cat "$IDIR/status.json" 2>/dev/null)"; [ -n "$old" ] || old='{}'
     new="$(jq -n --argjson o "$old" --argjson s "$S" --arg lane "$lane" --arg src "$ISRC" --arg inst "$IINST" \
         --argjson ly "$(yq -o=json '.' "$LY")" --argjson buf "${buf:-0}" --argjson rf "${rf:-[]}" --argjson fed "$fed" --argjson today "${today:-0}" \
-        --argjson prop "$prop" --arg state "$LSTATE" --arg now "$(ingest_iso "$NOW")" --argjson poll "$(ingest_secs "$(setting poll-every)")" '
+        --argjson prop "$prop" --argjson board "$board" --arg state "$LSTATE" --arg now "$(ingest_iso "$NOW")" --argjson poll "$(ingest_secs "$(setting poll-every)")" '
         $o + {lane: $lane, source: $src, preset: ($ly.preset // ""), instance: $inst, scope: ($ly.scope // ""), query: ($ly.query // ""),
               mode: $s.mode, state: $state, stopped: ($state != "monitoring"),
               buffer: {count: $buf, size: $s["buffer-size"], refill_below: $s["refill-below"], refused: ($rf | length), refused_ids: $rf},
-              today: $today, fed: $fed, proposal: $prop, updated: ($o.updated // $now),
+              today: $today, fed: $fed, proposal: $prop, board: $board, updated: ($o.updated // $now),
               next_fetch: (if ($o.last_try // "") == "" then $now else (($o.last_try | fromdate) + $poll | todate) end)}
         | .error = ($o.error // null) | .fails = ($o.fails // 0)
         | if (. | del(.updated)) == ($o | del(.updated)) then . else .updated = $now end')"
@@ -359,7 +376,7 @@ fetch_start() {
     while IFS= read -r kv; do [ -z "$kv" ] || penv+=("$kv"); done <<<"$PROF_ENV"
     [ -z "$PROF" ] || penv+=("HERDR_GRAPH_PROFILE=$PROF" "HERDR_GRAPH_VERIFY_FILE=$PROF_VF")
     ( INGEST_SOURCE="$ISRC" INGEST_INSTANCE="$IINST" INGEST_SCOPE="$(yq -r '.scope // ""' "$LY")" INGEST_QUERY="$(yq -r '.query // ""' "$LY")" \
-        INGEST_LANE="$lane" INGEST_LIMIT=200 env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_LANE_AGENT ${penv[@]+"${penv[@]}"} nohup bash -c '
+        INGEST_LANE="$lane" INGEST_LIMIT=200 INGEST_DONE_DAYS="$(setting board-done-days)" env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_LANE_AGENT ${penv[@]+"${penv[@]}"} nohup bash -c '
             set -o pipefail
             run() { if command -v timeout >/dev/null 2>&1; then timeout "$1" bash -c "$2"; else bash -c "$2"; fi; }
             { { run "$1" "$2" </dev/null; echo "$?" >"$3/arc"; } 2>&1 1>&4 4>&- |
@@ -521,22 +538,53 @@ fetch_collect() {
     # dropped lines are counted, never shown: the sanitizer's DROPPED count, and the lines of out that
     # are no item with an id and a title (with the rules none, out is the adapter's own output)
     ndl="$(sed -n 's/^DROPPED: \([0-9][0-9]*\) of .*/\1/p' "$fd/san" 2>/dev/null | head -1)"
-    ndl=$(( ${ndl:-0} + $(jq -R 'select(test("\\S")) | (fromjson? // null) | select((type == "object" and .id != null and .title != null) | not) | 1' "$out" 2>/dev/null | grep -c .) ))
+    ndl=$(( ${ndl:-0} + $(jq -R 'select(test("\\S")) | (fromjson? // null) | select((type == "object" and ((.id != null and .title != null) or has("_meta"))) | not) | 1' "$out" 2>/dev/null | grep -c .) ))
     F="$(jq -cR 'fromjson? // empty | objects | select(.id != null and .title != null)' "$out" | jq -sc --arg s "$ISRC" --arg i "$IINST" --arg e "$(setting epic-expand)" '
         def qid: .qualified_id // "\($s)/\($i):\(.id | tostring)";
         def norm($p): {id: qid, title: (.title | tostring), url: (.url // ""), body: (.body // ""),
             priority: (if (.priority | type) == "number" then .priority else null end),
             labels: ((.labels // []) | if type == "array" then map(select(. != null)) else [.] end), source: $s,
-            updated_at: (.updated_at // ""), state: (.state // "open"), aid: (.id | tostring)}
+            updated_at: (.updated_at // ""), state: (.state // "open"), aid: (.id | tostring),
+            status: (.status | if type == "string" then . else null end),
+            group: (.status_group | if IN("not-started", "active", "done", "closed") then . else null end),
+            assignees: [(.assignees // []) | if type == "array" then .[] else empty end | strings | select(test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"))]}
             + (if .sanitized == true then {sanitized: true} else {} end) + (if .refused == true then {refused: true} else {} end) + (if $p != null then {parent: $p} else {} end);
         [.[] | if $e == "on" and ((.children // []) | length) > 0 then qid as $pid | .children[] | select(.id != null and .title != null) | norm($pid) else norm(null) end]
         | to_entries | map(.value + {rank: .key})
         | reduce .[] as $x ([]; if any(.[]; .id == $x.id) then . else . + [$x] end)')"
+    # the adapter's workflow line, the last one: {"_meta": {me, statuses: [{name, group, order}]}}
+    local meta names scrubbed okn prev who
+    meta="$(jq -cR 'fromjson? // empty | objects | select(has("_meta")) | ._meta | objects' "$out" 2>/dev/null | tail -1)"
     fetch_clear
+    # a workflow line is kept only in safe shapes, in every state: me a handle, a status name that the
+    # placeholders leave as it is (with the rules none, out is the adapter's own output)
+    if [ -n "$meta" ]; then
+        names="$(jq -r '[(.statuses // [])[] | objects | .name | strings] | .[]' <<<"$meta" 2>/dev/null)"
+        scrubbed="$(printf '%s\n' "$names" | bash "$HERE/data-rules.sh" scrub 2>/dev/null)"
+        okn="$(jq -nc --arg a "$names" --arg b "$scrubbed" '($a | split("\n")) as $x | ($b | split("\n")) as $y
+            | [range(0; $x | length) | select($x[.] != "" and $x[.] == $y[.]) | $x[.]]' 2>/dev/null)" || okn='[]'
+        meta="$(jq -c --argjson ok "${okn:-[]}" '{me: (.me | if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") then . else null end),
+            discovered: ([(.statuses // [])[] | objects | select(.name as $n | $ok | index($n)) | {name,
+                group: (.group | if IN("not-started", "active", "done", "closed") then . else null end),
+                order: (.order | if type == "number" then . else null end)}] | sort_by(.order // 1e9))}' <<<"$meta" 2>/dev/null)" || meta=""
+    fi
+    prev="$(cat "$IDIR/board.json" 2>/dev/null)"; [ -n "$prev" ] || prev='{}'
+    # the board: every task of this fetch, not only the buffer, with its upstream status, group and
+    # owners (what the lane's detail shows); the same sanitized fields as the items, never a body. The
+    # discovered statuses and me stay from the last fetch that printed a workflow line.
+    jq -c --arg now "$(ingest_iso "$NOW")" --argjson p "$prev" --argjson m "${meta:-null}" \
+        '{at: $now, me: (if $m != null then $m.me else ($p.me // null) end), discovered: (if $m != null then $m.discovered else ($p.discovered // []) end),
+          items: [.[:200][] | {id, title, url, status, state, group, assignees}]}' <<<"$F" | write_json "$IDIR/board.json"
+    # whose tasks feed the buffer (setting owner): me is the login's handle (unknown: no filter)
+    case "$(setting owner)" in
+        me) who="$(jq -r '.me // ""' "$IDIR/board.json" 2>/dev/null)" ;;
+        everyone | null | "") who="" ;;
+        *) who="$(setting owner)" ;;
+    esac
     B="$(items_of buffer)"
     known="$(known_ids)"
     claims="$(claims_map)"
-    plan="$(jq -nc --argjson F "$F" --argjson B "$B" --argjson k "$known" --argjson c "$claims" --arg l "$lane" --arg o "$(setting order)" \
+    plan="$(jq -nc --argjson F "$F" --argjson B "$B" --argjson k "$known" --argjson c "$claims" --arg l "$lane" --arg o "$(setting order)" --arg who "$who" \
         --argjson size "$(setting buffer-size)" "$ITEM_ORDER_JQ"'
         ($F | map({key: .id, value: .}) | from_entries) as $fm
         | [$B[] | . as $b | $fm[$b.id] as $f
@@ -551,7 +599,7 @@ fetch_collect() {
         | ([$old[] | select(.act == "drop") | .id]) as $gone
         # a refused item takes no slot, so it never blocks the feed; the tick names it until it is skipped
         | ($size - ([$B[] | select(.id | IN($gone[]) | not) | select((. as $b | ($fm[$b.id] // $b) | .refused) != true)] | length)) as $free
-        | ([$F[] | select(.state != "closed" and (.id | IN($k[]) | not))] | item_order($o)) as $cand
+        | ([$F[] | select(.state != "closed" and (.id | IN($k[]) | not)) | select($who == "" or ((.assignees // []) | index($who)) != null)] | item_order($o)) as $cand
         | (reduce $cand[] as $x ({free: $free, out: []};
             ($c[$x.id] // "") as $owner
             | if $owner != "" and $owner != $l then .out += [{act: "skip", item: $x, reason: "claimed by \($owner)"}]
@@ -1027,6 +1075,77 @@ do_skip() {
     printf 'SKIPPED %s %s: %s\n' "$lane" "$itemid" "$reason"
 }
 
+# workflow export|import: a team's way of working with its tracker, as a small YAML file kept by the
+# team (never in this plugin): the statuses the board shows, whose tasks feed the buffer, the done
+# days, the query and the profile. export prints the lane's; import FILE|NAME applies one (a NAME is
+# ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/ingest-workflows/NAME.yaml). Each value goes through the
+# same checks as ingest.sh set; any other key (a command, a gate) is refused: BAD WORKFLOW, exit 2.
+WORKFLOW_KEYS="statuses owner board-done-days poll-every profile query"
+do_workflow() {
+    local act="${pos[0]:-}" src="${pos[1]:-}" f j k v bad
+    [ -n "$lane" ] || usage "ingest.sh workflow export|import FILE --lane L"
+    ing_open "$lane"
+    case "$act" in
+        export)
+            jq -rn --argjson s "$S" --arg q "$(yq -r '.query // ""' "$LY")" --arg src "$ISRC" '
+                "# ingest workflow: the way a team works with its tracker (ingest.sh workflow import FILE --lane L)",
+                "source: \($src)", "query: \($q | tojson)", "statuses: \($s.statuses // "")", "owner: \($s.owner // "me")",
+                "board-done-days: \($s["board-done-days"] // 14)", "poll-every: \($s["poll-every"] // "15m")", "profile: \($s.profile // "off")"' ;;
+        import)
+            [ -n "$src" ] || usage "ingest.sh workflow import FILE|NAME --lane L"
+            f="$src"
+            case "$f" in */* | *.yaml | *.yml) ;; *) f="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/ingest-workflows/$src.yaml" ;; esac
+            [ -f "$f" ] || die "NO WORKFLOW: $src (a file, or a name in ${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/ingest-workflows/)" 6
+            j="$(yq -o=json '.' "$f" 2>/dev/null)" || j=""
+            jq -e 'type == "object"' >/dev/null 2>&1 <<<"$j" || die "BAD WORKFLOW $src: no YAML object" 2
+            bad="$(jq -r --arg ok "$WORKFLOW_KEYS source" 'keys[] | select(. as $k | ($ok | split(" ")) | index($k) | not)' <<<"$j" | paste -sd, -)"
+            [ -z "$bad" ] || die "BAD WORKFLOW $src: it may set only $WORKFLOW_KEYS (not $bad)" 2
+            v="$(jq -r '.source // ""' <<<"$j")"
+            [ -z "$v" ] || [ "$v" = "$ISRC" ] || die "BAD WORKFLOW $src: it is for source $v, not $ISRC" 2
+            for k in $WORKFLOW_KEYS; do
+                v="$(jq -r --arg k "$k" '.[$k] // empty | if type == "array" then join(", ") else tostring end' <<<"$j")"
+                [ -n "$v" ] || continue
+                ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+                [ "$k" = query ] || check_set "$k" "$v"
+            done
+            lock_in "$(ingest_root "$repo")"
+            for k in $WORKFLOW_KEYS; do
+                v="$(jq -r --arg k "$k" '.[$k] // empty | if type == "array" then join(", ") else tostring end' <<<"$j")"
+                [ -n "$v" ] || continue
+                if [ "$k" = query ]; then V="$v" yq -i '.query = strenv(V)' "$LY"
+                else V="$v" K="$k" yq -i '.settings[strenv(K)] = (strenv(V) | from_yaml)' "$LY"; fi
+            done
+            V="$(basename "$f")" yq -i '.workflow_file = strenv(V)' "$LY"
+            S="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + (.settings // {})' <(yq -o=json '.' "$LY"))"; NOW="$(ingest_now)"
+            ev workflow "$(jq -cn --arg f "$(basename "$f")" '{file: $f}')"
+            write_status
+            printf 'IMPORTED %s %s\n' "$lane" "$(basename "$f")" ;;
+        *) usage "ingest.sh workflow export|import FILE --lane L" ;;
+    esac
+}
+
+# link|unlink --lane L --item ID --to LANE: lane LANE works on task ID of the board (one task, any
+# number of lanes), or no longer. The lane a task fed is on it by itself; this is for any other lane.
+do_link() {
+    local how="$1" links
+    [ -n "$lane" ] && [ -n "$itemid" ] && [ -n "$to" ] || usage "ingest.sh $how --lane L --item ID --to LANE"
+    ing_open "$lane"; NOW="$(ingest_now)"
+    lock_in "$(ingest_root "$repo")"
+    if ! { [ -f "$IDIR/board.json" ] && jq -e --arg i "$itemid" 'any((.items // [])[]; .id == $i)' "$IDIR/board.json" >/dev/null 2>&1; }; then
+        die "NO ITEM $itemid: it is not on the board of $lane (the tasks of its last fetch)" 6
+    fi
+    if [ "$how" = link ]; then
+        if [ "$(slug "$to")" != "$to" ] || { [ ! -f "$(lane_dir "$repo")/$to.yaml" ] && [ ! -f "$(lane_dir "$repo")/closed/$to.yaml" ]; }; then die "NO LANE $to" 6; fi
+    fi
+    links="$( [ -f "$IDIR/links.json" ] && cat "$IDIR/links.json" || echo '{}')"
+    jq --arg i "$itemid" --arg t "$to" --arg h "$how" \
+        'if $h == "link" then .[$i] = (((.[$i] // []) + [$t]) | unique) else .[$i] = ((.[$i] // []) - [$t]) | if .[$i] == [] then del(.[$i]) else . end end' \
+        <<<"$links" | write_json "$IDIR/links.json"
+    ev "${how}ed" "$(jq -cn --arg i "$itemid" --arg t "$to" '{id: $i, lane: $t}')"
+    write_status
+    if [ "$how" = link ]; then printf 'LINKED %s %s\n' "$itemid" "$to"; else printf 'UNLINKED %s %s\n' "$itemid" "$to"; fi
+}
+
 do_stop() {
     local out q
     [ -n "$lane" ] || usage "ingest.sh stop --lane L"
@@ -1150,6 +1269,9 @@ case "$cmd" in
     tick) do_tick ;;
     start) do_start ;;
     skip) do_skip ;;
+    workflow) do_workflow ;;
+    link) do_link link ;;
+    unlink) do_link unlink ;;
     stop) do_stop ;;
     close) do_close ;;
     purge) do_purge ;;

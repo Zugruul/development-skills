@@ -21,7 +21,7 @@ const rgb = (hex: string | undefined): string => {
 const BASE = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;
 const [IMPL, TESTS, REVIEW] = BASE.nodes as [GraphNode, GraphNode, GraphNode];
 const GATE: GraphNode = {...TESTS, status: 'failed', result: 'fail', role: 'gate'};
-const withNodes = (nodes: readonly GraphNode[]): Lane => ({...BASE, lane: 'data-pane-mouse', section: 'working', questions: [], nodes});
+const withNodes = (nodes: readonly GraphNode[]): Lane => ({...BASE, lane: 'data-pane-mouse', section: 'working', questions: [], prs: [], nodes});
 
 const head = (lane: Lane, folded = false, width = 100): string =>
   render(<LaneHead lane={lane} folded={folded} selected={false} width={width} />).lastFrame() ?? '';
