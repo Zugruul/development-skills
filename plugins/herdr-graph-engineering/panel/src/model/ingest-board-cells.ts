@@ -109,7 +109,9 @@ function headLines(lane: Lane, board: IngestBoard, key: string, ui: BoardUi, wid
   const owner = ownerOf(ui, key, board);
   const open = flipped(ui, key, 'owners');
   const button = `[${ownerLabel(board, owner)} ${open ? '▴' : '▾'}]`;
-  const right = [seg('owner ', 'grey'), act(seg(button, TONE_COLOR[buttonTone(button)]), {kind: 'flip', what: 'owners'})];
+  // [stop] here, in the detail view, not on the list row next to the fetch time (a stopped lane has none)
+  const stop = g && !g.stopped && lane.section === 'ingestion' ? [act(seg('[stop]', 'red'), {kind: 'stop'}), seg('  ')] : [];
+  const right = [...stop, seg('owner ', 'grey'), act(seg(button, TONE_COLOR[buttonTone(button)]), {kind: 'flip', what: 'owners'})];
   const facts = g ? ` · ${g.source} · ${g.buffer.count}/${g.buffer.size} · fetched ${board.at ? board.at.slice(11, 16) : '-'}` : '';
   const room = Math.max(1, width - widthOf(right) - 1);
   const name = fit(lane.lane, room);

@@ -119,7 +119,9 @@ export const NO_BOARD_UI: BoardUi = {owners: {}, flips: new Set(), task: null};
 export type BoardAct =
   | {readonly kind: 'flip'; readonly what: string}
   | {readonly kind: 'task'; readonly id: string}
-  | {readonly kind: 'owner'; readonly owner: string};
+  | {readonly kind: 'owner'; readonly owner: string}
+  /** [stop] in the header: stop the ingest lane, after a confirm. */
+  | {readonly kind: 'stop'};
 
 const at = (key: string, what: string): string => `${key}\n${what}`;
 /** Whether `what` of the lane's board differs from its default. */
@@ -139,6 +141,7 @@ export function boardAct(ui: BoardUi, key: string, act: BoardAct): BoardUi {
     flips.delete(at(key, 'owners'));
     return {...ui, owners: {...ui.owners, [key]: act.owner}, flips};
   }
+  if (act.kind === 'stop') return ui;
   const flips = new Set(ui.flips);
   if (!flips.delete(at(key, act.what))) flips.add(at(key, act.what));
   return {...ui, flips};
