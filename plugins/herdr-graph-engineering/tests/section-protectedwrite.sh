@@ -95,4 +95,34 @@ check "outcome: the action and ok stay" '"action":"status","ok":true' "$(jq -c '
 check "outcome: the statuses before and after stay" '"before":"Doing","after":"In review"' "$(jq -c '{before, after}' <<<"$out" 2>/dev/null)"
 check_absent "outcome: free text is still scrubbed" "jane@example.org" "$out"
 
+echo "-- a lifecycle's writes: allowed once in a terminal, only while the lifecycle file writes the same"
+mkdir -p "$W_CFG/herdr-graph/lifecycles" "$W_DIR/ingest/clickup/team/consumed"
+cat >"$W_CFG/herdr-graph/lifecycles/work.yaml" <<'EOF'
+name: work
+tracker: clickup
+stages:
+  - {id: started, on: lane-started, status: Doing, by: plugin}
+  - {id: review, on: review-started, status: In review, by: plugin}
+EOF
+we lane new --repo "$W_REPO" --lane fix-export --pattern solo --idea "fix the export" --owner graph >/dev/null
+printf '{"lane":"fix-export","id":"86w001"}' >"$W_DIR/ingest/clickup/team/consumed/86w001.json"
+out="$(we data-rules allow-lifecycle --source clickup --lifecycle work --words "yes let it write" 2>&1)"; rc=$?
+check "allow-lifecycle: weakening from a chat is refused" "WEAKENING" "$out"
+check_rc "allow-lifecycle: exit 6" 6 "$rc"
+W_SHA="$(we lifecycle writes work --source clickup --sha)"
+W_SHA="$W_SHA" yq -i '.lifecycle_writes.clickup.work = {"sha": strenv(W_SHA), "at": "2026-12-08T09:12:44Z"}' "$W_FILE"
+w_confirm
+out="$(we data-rules protected-request --repo "$W_REPO" --source clickup --lifecycle work --lane fix-export --action status --item 86w001 --value "In review" --why "lifecycle work: review" --workspace w-orch 2>&1)"
+check "lifecycle write: allowed by the lifecycle rule, no question" "allowed by the lifecycle rule" "$out"
+W_PL="$(sed -n 's/^PROTECTED REQUEST \([^ ]*\) .*/\1/p' <<<"$out")"
+check_eq "lifecycle write: the request is allowed" "allowed lifecycle work" "$(wl "$W_PL" '.data_requests[0] | "\(.state) \(.by)"')"
+out="$(we data-rules protected-request --repo "$W_REPO" --source clickup --lifecycle work --lane fix-export --action status --item 86w001 --value "Shipped" --why "x" --workspace w-orch 2>&1)"
+check "lifecycle write: a value the lifecycle does not write is asked" "asked" "$out"
+out="$(we data-rules protected-request --repo "$W_REPO" --source clickup --lifecycle work --lane fix-export --action status --item 86w999 --value "Doing" --why "x" --workspace w-orch 2>&1)"; rc=$?
+check "lifecycle write: a task the lane does not work on is refused" "NOT LINKED 86w999" "$out"
+check_rc "lifecycle write: exit 6" 6 "$rc"
+yq -i '.stages += [{"id": "shipped", "on": "deployed", "status": "Shipped", "by": "me"}]' "$W_CFG/herdr-graph/lifecycles/work.yaml"
+out="$(we data-rules protected-request --repo "$W_REPO" --source clickup --lifecycle work --lane fix-export --action status --item 86w001 --value "Doing" --why "x" --workspace w-orch 2>&1)"
+check "lifecycle write: a changed lifecycle file asks again" "asked" "$out"
+
 rm -rf "${W_TMP:?}"
