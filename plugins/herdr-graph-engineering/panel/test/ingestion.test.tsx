@@ -1,6 +1,6 @@
 // The INGESTION group (an ingest lane: view.json section monitoring, pattern ingest; references/ingest.md):
-// right under MONITORING, rows grouped by source (github, jira, clickup, then custom slugs) under
-// column titles (name / scope, buf, today, fed, fetch), each with its scope line when unfolded and,
+// right under MONITORING, rows ordered by source (github, jira, clickup, then custom slugs), the two column
+// titles (buf, fetch) on the header line, each row name, buf and fetch, with its scope line when unfolded and,
 // when its fetch fails, a red error line when unfolded (folded: the red fetch time alone); [stop] and x as on a monitor row; s starts the next item, S stops, x
 // closes after a confirm. A proposal shows the ingest lane under NEEDS YOU with its start and skip
 // options; a lane it fed shows where it came from.
@@ -9,7 +9,7 @@ import {test} from 'node:test';
 import {laneKey, SECTION_ORDER, SECTION_TITLE} from '../src/model/derive.js';
 import {bufferTone, fedText, ingestOrder} from '../src/model/ingest.js';
 import {ingestHead, ingestLine} from '../src/model/ingest-cells.js';
-import {buildRows, type Row} from '../src/model/rows.js';
+import {buildRows, headerLeft, type Row} from '../src/model/rows.js';
 import {actionButtons, confirmLines} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mockEffects} from '../src/source/effects.js';
@@ -77,26 +77,27 @@ test('INGESTION sits right under MONITORING', () => {
   assert.deepEqual(rows.flatMap((r) => (r.kind === 'header' ? [r.section] : [])), ['monitoring', 'ingestion', 'working']);
 });
 
-test('rows are grouped by source: github, jira, clickup, then custom slugs, each with its count', () => {
+test('rows are ordered by source: github, jira, clickup, then custom slugs, with no source label rows', () => {
   const rows = buildRows(snapOf([SENTRY, DESIGN, EPIC, STORE, BUGS]), opts);
-  const labels = rows.flatMap((r) => (r.kind === 'cols' && r.id.startsWith('Hingestion-g-') ? [r.text.trim()] : []));
-  assert.deepEqual(labels, ['github (2)', 'jira (1)', 'clickup (1)', 'sentry-errors (1)']);
+  assert.ok(!rows.some((r) => r.id.startsWith('Hingestion-g-')), 'no source label row');
   const names = rows.flatMap((r) => (r.kind === 'lane' ? [r.lane.lane] : []));
   assert.deepEqual(names, ['ingest-devskills-bugs', 'ingest-storefront-ready', 'ingest-q1-checkout-epic', 'ingest-design-q1', 'ingest-prod-api']);
   assert.deepEqual(ingestOrder(snapOf([SENTRY, BUGS]).lanes).map((l) => l.lane), ['ingest-devskills-bugs', 'ingest-prod-api']);
 });
 
-test('the column titles and one line per lane: name, buf, today, fed, fetch, then [stop] x', () => {
+test('the header line holds the two column titles, buf and fetch; one line per lane: name, buf, fetch, then [stop] x', () => {
   const rows = buildRows(snapOf([BUGS]), opts);
-  const cols = rows.find((r) => r.kind === 'cols' && r.id === 'Hingestion-cols');
-  assert.ok(cols && cols.kind === 'cols');
-  assert.match(cols.text, /name \/ scope\s+buf\s+today\s+fed\s+fetch/);
-  assert.equal(cols.text, ingestHead(WIDTH));
+  assert.ok(!rows.some((r) => r.id === 'Hingestion-cols'), 'no column title row');
+  const header = rows.find((r) => r.kind === 'header' && r.section === 'ingestion');
+  assert.ok(header && header.kind === 'header');
+  assert.match(headerLeft(header), /^INGESTION \(1\)\s+buf\s+fetch\s*$/);
+  assert.equal(header.cols, ingestHead(WIDTH));
+  assert.ok(!/today|fed/.test(ingestHead(WIDTH)));
   const head = rows[laneLine(rows, 'ingest-devskills-bugs')];
   assert.ok(head?.kind === 'lane' && head.folded, 'an ingest lane starts folded');
   const line = ingestLine(head.lane, true, WIDTH);
   assert.equal(line.text.length, WIDTH);
-  assert.match(line.text, /^▸ ingest-devskills-bugs\s+7\/10\s+1\s+fix-panel-wrap\s+15:02\s+\[stop\] x$/);
+  assert.match(line.text, /^▸ ingest-devskills-bugs\s+7\/10\s+15:02\s+\[stop\] x$/);
   assert.equal(line.text.slice(line.stop, line.stopTo), '[stop]');
   assert.equal(line.text[line.close], 'x');
 });
@@ -108,8 +109,8 @@ test('a folded ingest lane is one row: no scope or error line under it, its erro
   const keys = snapOf([DESIGN, BUGS]).lanes.map(laneKey);
   const rows = buildRows(snapOf([DESIGN, BUGS]), {...opts, flipped: new Set(keys)});
   const t = texts(rows);
-  assert.match(t, /^zugruul\/development-skills · is:open label:bug$/m, 'the row view draws the one bar');
-  assert.match(t, /^list "Design Q1"/m);
+  assert.match(t, /^github · zugruul\/development-skills · is:open label:bug$/m, 'the row view draws the one bar');
+  assert.match(t, /^clickup · list "Design Q1"/m);
   assert.ok(!/│/.test(t.split('\n').filter((l) => /Design Q1|zugruul/.test(l)).join('')));
   const err = rows.find((r) => r.kind === 'attention');
   assert.ok(err && err.kind === 'attention');
@@ -132,13 +133,12 @@ test('the buffer is amber below refill-below; the fed cell names the lane, or th
   assert.equal(fedText(prop), '1 waits in NEEDS');
 });
 
-test('Enter unfolds the source, the mode, the buffer, the next fetch and the lanes it fed', () => {
+test('Enter unfolds the source and scope, then the mode, today, the lanes it fed and the next fetch', () => {
   const snap = snapOf([BUGS]);
   const s = select(snap, 'ingest-devskills-bugs');
   const [open] = update(s, {type: 'activate'}, ctxFor(s, snap));
   const t = flat(ctxFor(open, snap).rows);
-  assert.match(t, /└ github\/devskills-bugs · mode propose · buffer 7\/10 \(refill below 3\) · next fetch 15:17/);
-  assert.match(t, /└ fed fix-panel-wrap · github:zugruul\/development-skills#905/);
+  assert.match(t, /^propose · today 1 · fed fix-panel-wrap · next 15:17$/m);
 });
 
 test('a proposal shows the ingest lane under NEEDS YOU, a answers it, and its row facts show', () => {
