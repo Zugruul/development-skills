@@ -65,6 +65,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.21 — 2026-12-19
+
+- fix(herdr-graph-engineering): a failed monitor check card has [dismiss] and names its check (#1049) (`f3788485`)
+
+### v0.145.20 — 2026-12-19
+
+- fix(herdr-graph-engineering): an AFK second opinion may be the same agent kind, and AFK waits only when strictly needed (#1050) (`72e81b50`)
+
+### v0.145.19 — 2026-12-19
+
+- fix(herdr-graph-engineering): post-check.sh accepts none with a reason and nested Verified by lists (#1048) (`05892f5d`)
+
+### v0.145.18 — 2026-12-19
+
+- fix(herdr-graph-engineering): the orchestrator's look reads the cached view and runs no tick (#1047) (`6f6c357e`)
+
 ### v0.145.17 — 2026-12-19
 
 - fix(herdr-graph-engineering): a session need linked to a lane waits under it while the lane works (#1043) (`95c6abba`)
