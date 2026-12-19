@@ -147,6 +147,7 @@ done
 check "every accent of the palette passes in both schemes (8 of them)" "8 ok" "$(wc -w <<<"$pal" | tr -d ' ') ${bad:-ok}"
 
 echo "== plan view: a preferred presentation (plan-format) comes first =="
+# shellcheck disable=SC2016  # the $1 is for the written script
 printf '#!/usr/bin/env bash\nprintf "<html>custom %%s</html>\\n" "$(basename "$1")"\n' >"$V_TMP/fmt.sh"
 check "the user's command renders the view" "custom tp-plan-r3.md" "$(pv plan-view render --lane tp --dir "$D" >/dev/null; HERDR_GRAPH_PLAN_FORMAT="command:bash $V_TMP/fmt.sh" bash -c 'cd "$1" && bash "$2/scripts/plan-view.sh" render --lane tp --dir "$3" >/dev/null' _ "$V_REPO" "$PLUGIN" "$D"; cat "$D/tp-plan-r3.html")"
 mkdir -p "$V_REPO/.herdr-graph"; printf 'plan-format: "command:bash %s"\n' "$V_TMP/fmt.sh" >"$V_REPO/.herdr-graph/settings.yaml"
