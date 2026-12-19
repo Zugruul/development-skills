@@ -3452,6 +3452,11 @@ start_node() {
     local dtags
     dtags="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
     [ -z "$dtags" ] || kargs+=(--data "$dtags")
+    # the model override (lane.sh --input model.<node>=M, else model=M): the node's entry wins over the
+    # lane's, the lane's over the role's model: (kind.sh --model); read at each start, retry and reopen
+    local lmodel
+    lmodel="$(jq -r --arg n "$node" '(.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end' <<<"$lj")"
+    [ -z "$lmodel" ] || kargs+=(--model "$lmodel")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
