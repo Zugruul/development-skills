@@ -14,7 +14,7 @@ import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} 
 import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import {isTextPopup, type Extent, type Popup} from '../state/update.js';
-import type {Line} from './lines.js';
+import type {Line, Seg} from './lines.js';
 import {START_MARK, type Row} from './row-model.js';
 import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
 import type {GraphView} from './flow.js';
@@ -396,6 +396,11 @@ export function fileScroll(total: number, rows: number, cursor: number): number 
  * LinesView scrolls them.
  */
 export function popupLinkAt(state: {readonly popup: Popup | null}, ctx: {readonly popup: LinesExtent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): string | null {
+  return popupSegAt(state, ctx, columns, line, col)?.open ?? null;
+}
+
+/** The segment of a popup's scrollable lines at a pane line and column, or null (popupLinkAt). */
+function popupSegAt(state: {readonly popup: Popup | null}, ctx: {readonly popup: LinesExtent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): Seg | null {
   const p = state.popup;
   const lines = ctx.popup.lines;
   const box = popupBox(state, ctx, columns);
@@ -406,7 +411,7 @@ export function popupLinkAt(state: {readonly popup: Popup | null}, ctx: {readonl
   if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
   let x = box.textLeft;
   for (const s of lines[first + at] ?? []) {
-    if (col >= x && col < x + s.text.length) return s.open ?? null;
+    if (col >= x && col < x + s.text.length) return s;
     x += s.text.length;
   }
   return null;
@@ -445,8 +450,10 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);
     return b ? b.intent : null;
   }
-  const link = popupLinkAt(state, ctx, columns, line, col);
-  if (link) return {type: 'open', url: link};
+  const hit = popupSegAt(state, ctx, columns, line, col);
+  // a file of the answer popup opens as the card's buttons do; the popup and its text stay
+  if (hit?.files) return {type: 'openFiles', paths: hit.files};
+  if (hit?.open) return {type: 'open', url: hit.open};
   // a click in the text: the cursor goes there (after the › mark and its space)
   if (box.draft && line < box.buttonLine && line >= box.buttonLine - box.draft.rows.length) return {type: 'caret', at: caretAtCell(box.draft, line - box.buttonLine + box.draft.rows.length, col - box.textLeft - 2)};
   if (line !== box.buttonLine) return null;

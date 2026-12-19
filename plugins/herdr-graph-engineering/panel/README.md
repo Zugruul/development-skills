@@ -159,11 +159,13 @@ The answer box, the filter (`/`) and the filter of the data pane have one editor
 | Ctrl+Delete, Alt+D | the word after the cursor |
 | Ctrl+U · Ctrl+K | all before · after the cursor in the line |
 | Ctrl+J, Alt+Enter | a new line (answer box) |
+| Alt+1 to Alt+9 | open that file of the question (answer box) |
 | Enter · Esc | send or keep · close |
 
 - Some terminals send the same byte (`08`) for Ctrl+Backspace and for Ctrl+H. The panel reads it as Ctrl+Backspace: it deletes a word.
 - A paste goes in at the cursor, with its lines. A paste never sends the answer.
 - A long answer wraps to 5 rows at most, then scrolls with the cursor in view. A click sets the cursor.
+- The answer box lists the files of its question under the question, one line each, numbered. A click on a line, or Alt+<number>, opens that file as the card's open buttons do (`open-files.sh`; a file that never opens gives its folder). A long path keeps its end on screen and opens in full. The box and its text stay.
 - Esc closes the answer box and keeps the text. The text is there again when you open the same question, until the panel stops.
 - Esc acts after 100 ms: a slow connection can cut an Alt key in two, and its first half is an Esc.
 - A key in the answer box draws only the box (the first character also draws the screen once, as `[Enter send]` turns blue). New data waits until no key arrives for 500 ms. `node bench/answer-bench.mjs` measures it.

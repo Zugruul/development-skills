@@ -25,7 +25,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {fileButtonList} from '../model/file-refs.js';
+import {fileButtonList, fileTarget} from '../model/file-refs.js';
 import {buttonOff, NO_ORCHESTRATOR} from '../model/button-state.js';
 import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, handKey, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
@@ -1165,6 +1165,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'openFiles': return [state, {type: 'openFiles', paths: intent.paths}];
+    // Alt+<n> outside the answer popup: no file to open
+    case 'answerFile': return [state, null];
     case 'itemFiles': {
       // no row selected yet: the item of the next move card
       const m = row ? undefined : cardMoveOf(state, ctx, row);
@@ -1554,6 +1556,13 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
         if (isRequestChanges(intent.label)) return [{...state, popup: {...popup, draft: changesText(intent.label, popup.draft), cursor: undefined}}, null];
         const [next, effect] = choose(state, intent, ctx);
         return effect ? [{...next, popup: {...popup, draft: intent.label, cursor: undefined, sending: true, error: ''}}, effect] : [next, null];
+      }
+      // a file of the question (a click on its line, Alt+<n>): it opens as the card's buttons open it; the popup and its text stay
+      if (intent.type === 'openFiles') return [state, {type: 'openFiles', paths: intent.paths}];
+      if (intent.type === 'answerFile') {
+        const lane = ctx.lanes.get(popup.key);
+        const f = lane ? findRequest(lane, popup.ref)?.files?.[intent.index] : undefined;
+        return f ? [state, {type: 'openFiles', paths: [fileTarget(f)]}] : [{...state, message: `no file ${intent.index + 1} with this question`}, null];
       }
       const edited = editDraft(state, intent);
       if (edited) return [edited, null];
