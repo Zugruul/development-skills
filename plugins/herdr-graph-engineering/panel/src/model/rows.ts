@@ -80,10 +80,10 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
   const title = `${row.title} (${row.count})`;
   if (row.cols) return (title + row.cols.slice(title.length)).trimEnd();
-  return row.needs === 'folded' ? `${title} ▸ ${NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
+  return row.needs === 'folded' ? `${title} ▸ ${row.item !== undefined ? `${row.item} · n next` : NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
 }
 
-/** The words after the folded NEEDS YOU header's count: its items are on the card; n steps it. */
+/** The words after the folded NEEDS YOU header's count while the card is drawn: its items are on the card; n steps it. */
 export const NEEDS_FOLDED_TEXT = 'on the card above · n next';
 
 /** The part of a header the [N address all] must leave room for: the folded NEEDS YOU header's words are cut first. */

@@ -43,6 +43,7 @@ export type Row =
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
      /** NEEDS YOU: [N address all] has no item to send. */ readonly addressOff?: boolean;
      readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded';
+     /** NEEDS YOU folded while no card is drawn (m, a short pane): the current item, shown on the header in place of "on the card above". */ readonly item?: string;
      /** INGESTION: its column titles, at their columns (model/ingest-cells.ts ingestHead), drawn after the title. */ readonly cols?: string}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */

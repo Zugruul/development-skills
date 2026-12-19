@@ -12,6 +12,7 @@ import type {Key} from 'ink';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
+import {headerLeft, NEEDS_FOLDED_TEXT} from '../src/model/rows.js';
 import {splitWidth} from '../src/model/layout.js';
 import {titleRowId, type Row} from '../src/model/row-model.js';
 import {currentMove, moveButtons, moves, type Move} from '../src/model/next-move.js';
@@ -126,6 +127,29 @@ test('cardStep: no card says so; no move says so', () => {
   assert.equal(act({...INITIAL, strip: false}, SHIFT_R)[0].message, 'Shift+← →: the next move card is hidden (m shows it)');
   const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('busy', 'working')]};
   assert.equal(act(INITIAL, SHIFT_R, quiet)[0].message, 'nothing to step: nothing needs you');
+});
+
+test('folded with 8 items: the card shows the first and n steps it; with no card drawn the header shows the item, never "on the card above"', () => {
+  const eight: ViewSnapshot = {...SNAP, needs: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => need(i, `Need ${i}`)), lanes: [mk('busy', 'working')]};
+  const n: Intent = {type: 'nextKind', kind: 'needs', delta: 1};
+  const head = (state: PanelState, rows: number): string => {
+    const r = ctxFor(state, eight, rows).rows.find((x) => x.id === 'Hneeds');
+    assert.ok(r?.kind === 'header' && r.needs === 'folded');
+    return headerLeft(r);
+  };
+  // the card drawn (a tall pane and a short one): its first item, and the header points at it
+  for (const rows of [40, 12]) {
+    assert.match(cardText(INITIAL, eight, rows)[0] ?? '', /Need 1/, `${rows} rows: the card holds the first item`);
+    assert.equal(head(INITIAL, rows), `NEEDS YOU (8) ▸ ${NEEDS_FOLDED_TEXT}`);
+  }
+  // no card: m hid it, or the pane is too short; the header names the item n is on
+  for (const [state, rows] of [[{...INITIAL, strip: false}, 40], [INITIAL, 8]] as const) {
+    assert.equal(ctxFor(state, eight, rows).card.rows, 0);
+    assert.equal(head(state, rows), 'NEEDS YOU (8) ▸ ● Need 1 · n next', `${rows} rows, strip ${state.strip}`);
+    const next = update(state, n, ctxFor(state, eight, rows))[0];
+    assert.equal(next.message, 'waiting 2 of 8 · ● Need 2');
+    assert.equal(head(next, rows), 'NEEDS YOU (8) ▸ ● Need 2 · n next', 'n shows the next item');
+  }
 });
 
 test('folded: n steps the card and says waiting k of n · name; nothing waiting: nothing needs you', () => {
