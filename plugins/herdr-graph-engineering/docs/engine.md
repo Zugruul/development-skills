@@ -256,7 +256,8 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
   - Reminder times are checked against stored timestamps, not by the sweep.
 - **Reminders.**
   - A reminder comes after 5 minutes and after 15 minutes unhandled. It goes to the orchestrator and shows as a Herdr notification.
-  - With the second reminder, at 15 minutes, the panel marks the lane **‼ needs manual intervention**.
+  - With the second reminder, at 15 minutes, an event that waits for the user marks the lane **‼ needs manual intervention** under NEEDS YOU. An event of the orchestrator adds an **‼ orchestrator:** line to the lane in its own section, out of the NEEDS YOU count.
+  - A `gate-*` or `recorded-*` event never escalates. It closes by itself (`auto-acked: superseded by <what>`) when the lane state supersedes it, or once it was delivered and the next tick left no DO line for its node.
   - A question that waits for you reminds only you.
   - Herdr can show no notification. Its config key `ui.toast.delivery` decides. Then `herdr notification show` answers `shown: false`, and `notify.sh list` says so.
 - **Questions** go to you at once, in a dialog, one decision per question.

@@ -32,6 +32,7 @@ const MAPPED: Record<string, readonly string[]> = {
   FlowPost: ['flowPost'],
   Flow: ['flow'],
   MonitorFacts: ['monitorFacts'],
+  MonitorCheckFailed: ['monitorCheckFailed'],
   IngestFacts: ['ingestFacts'],
   IngestBoard: ['ingestBoard'],
   BoardTask: ['ingestBoardTask'],

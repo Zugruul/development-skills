@@ -9,6 +9,7 @@ import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
 import {laneReason, openRequests, refKey, requestLine} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
+import {checkFailed, checkFailedLine} from './monitor-check.js';
 import {monitorHead} from './monitor-cells.js';
 import {errorText, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {ingestHead} from './ingest-cells.js';
@@ -303,6 +304,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     sourceLines(l.monitor).forEach((s, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}from${i ? `:${i}` : ''}`, key, text: fit(`${i ? ' ' : '└'} ${s.label}: ${s.path}`, w), first: true, ...(s.open ? {open: s.open} : {})}));
     const recent = l.recent.at(-1);
     if (recent) rows.push({kind: 'last', id: `L${key}${ID_SEP}last`, key, text: fit(`└ last: ${splitRecent(recent).text}`, w), first: true});
+    // a failed check (model/monitor-check.ts): part of the row, folded with it; its item is on the card
+    const cf = checkFailed(l);
+    if (cf) wrap(`└ ${checkFailedLine(cf)}`, w - 2).forEach((p, i) => rows.push({kind: 'attention', id: `L${key}${ID_SEP}check${i ? `:${i}` : ''}`, key, text: p, first: i === 0}));
     for (const r of openRequests(l)) {
       const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
       wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));

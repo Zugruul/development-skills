@@ -6,7 +6,9 @@
 # the newest one and never edits it; the HTML beside it is rendered, never edited.
 # Usage:
 #   plan-view.sh newest   --lane L --dir D               the newest revision's path
-#   plan-view.sh render   --lane L --dir D               write <lane>-plan-r<N>.html; print its path
+#   plan-view.sh render   --lane L --dir D               write <lane>-plan-r<N>.html; print its path: the preferred
+#       presentation (plan-format: HERDR_GRAPH_PLAN_FORMAT, else the repository file), else the default
+#       template src/plan-html.awk (header, plain-words part, technical part, SVG diagrams, offline)
 #   plan-view.sh render-file --file F.md               write the HTML view beside any Markdown plan; print its path
 #       (lane.sh plan renders a recorded Markdown plan with it)
 #   plan-view.sh question --lane L --dir D [--no-retry] [--plain]
@@ -78,22 +80,42 @@ newest() {
     printf '%s\n' "$best"
 }
 
-render() { # md -> html path
-    local md="$1" html="${1%.md}.html"
-    {
-        printf '<!doctype html>\n<html><head><meta charset="utf-8"><title>%s plan</title>\n' "$lane"
-        printf '<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>\n'
-        printf '<script>mermaid.initialize({startOnLoad: true});</script>\n'
-        printf '<style>body{font-family:sans-serif;max-width:60rem;margin:2rem auto}pre{white-space:pre-wrap}</style></head><body>\n'
-        awk 'function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); return s }
-             /^```mermaid/ { if (open) print "</pre>"; open = 0; print "<pre class=\"mermaid\">"; m = 1; next }
-             m && /^```/ { print "</pre>"; m = 0; next }
-             m { print esc($0); next }
-             !open { print "<pre>"; open = 1 }
-             { print esc($0) }
-             END { if (open) print "</pre>" }' "$md"
-        printf '</body></html>\n'
-    } >"$html.$$" && mv "$html.$$" "$html"
+# The accent pairs of the default template (light, dark, soft light, soft dark), one per lane by a
+# hash of its name: the layout stays, the colour follows the subject. Each pair keeps WCAG AA
+# contrast (tests/section-planview.sh checks every one).
+PLAN_ACCENTS="#0a58ca,#79b8ff,#e7f0fd,#12243d #0f6e6e,#5fd4d4,#e3f4f4,#0e2a2a #1a7f37,#6fdd8b,#e6f4ea,#10281a #6f42c1,#c8a2ff,#f1ebfb,#231a3a #a3246e,#f59ac8,#fbe9f3,#351327 #9a4a00,#ffb366,#fcefe3,#33210e #b42318,#ff9b91,#fdecea,#3a1513 #3d5a80,#9fc1e8,#e9eef5,#18212e"
+
+plan_format() { # -> the preferred plan presentation: default | skill:NAME | command:CMD (with its source)
+    local v repo
+    if [ -n "${HERDR_GRAPH_PLAN_FORMAT:-}" ]; then printf 'user\t%s\n' "$HERDR_GRAPH_PLAN_FORMAT"; return; fi
+    repo="${prepo:-}"
+    [ -n "$repo" ] || case "$dir" in */.git/*) repo="${dir%%/.git/*}" ;; *) repo="$(pwd)" ;; esac
+    v="$(repo_setting plan-format "$repo" 2>/dev/null)"
+    printf 'repo\t%s\n' "${v:-default}"
+}
+
+render() { # md -> html path; the preferred presentation first (plan-format), else the default template
+    local md="$1" html="${1%.md}.html" pf src fmt note="" rev acc n
+    pf="$(plan_format)"; src="${pf%%$'\t'*}"; fmt="${pf#*$'\t'}"
+    case "$fmt" in
+    "" | default) ;;
+    skill:*) # the planner wrote the view with that skill: keep it while it is not older than the plan
+        if [ -f "$html" ] && ! grep -q 'name="generator" content="herdr-graph plan-view"' "$html" && ! [ "$html" -ot "$md" ]; then printf '%s\n' "$html"; return 0; fi
+        note="The preferred presentation (${fmt}) wrote no view for this revision: this is the default view." ;;
+    command:*)
+        if [ "$src" != user ]; then note="The repository's plan-format names a command; a command runs only from your own HERDR_GRAPH_PLAN_FORMAT: this is the default view."
+        elif bash -c "${fmt#command:}"' "$1"' plan-format "$md" >"$html.$$" 2>/dev/null && [ -s "$html.$$" ]; then mv "$html.$$" "$html"; printf '%s\n' "$html"; return 0
+        else rm -f "$html.$$"; note="The preferred presentation command failed: this is the default view."; fi ;;
+    *) note="plan-format \"$fmt\" is not default, skill:NAME or command:CMD: this is the default view." ;;
+    esac
+    rev="$(sed -n 's/.*-r\([0-9][0-9]*\)\.md$/\1/p' <<<"$md")"
+    n="$(printf '%s' "$lane" | cksum | cut -d' ' -f1)"
+    # shellcheck disable=SC2086  # the list is split on purpose
+    set -- $PLAN_ACCENTS; shift $((n % $#)); acc="$1"
+    awk -v lane="$lane" -v rev="${rev:-1}" -v date="$(date -r "$md" +%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)" \
+        -v al="${acc%%,*}" -v ad="$(cut -d, -f2 <<<"$acc")" -v sl="$(cut -d, -f3 <<<"$acc")" -v sd="${acc##*,}" \
+        -v badge="$(printf '%s' "$lane" | cut -c1 | tr '[:lower:]' '[:upper:]')" -v note="$note" -v src_name="$(basename "$md")" \
+        -f "$HERE/src/plan-html.awk" "$md" >"$html.$$" && mv "$html.$$" "$html"
     printf '%s\n' "$html"
 }
 

@@ -47,7 +47,7 @@ A front end also reads files that are not in this contract: the session files (`
 | Field | Present when |
 | --- | --- |
 | `costs` | `costs.sh` collected the lane |
-| `monitor` | the lane is an open monitor lane |
+| `monitor` | the lane is an open monitor lane; `monitor.check_failed` while its agent's last check step failed (`{node, agent, check, ref, at, summary, fails, finding, tier, fix: {kind, text}}`): a front end shows it as one item, under NEXT (tier `next`) or NEEDS YOU (tier `needs`), with [why] and [fix] ([monitor.md](monitor.md), "A failed check") |
 | `ingest` | the lane is an ingest lane with a status file; `ingest.board` holds every task of its last fetch with its upstream `status` and the `lanes` that work on it, and `ingest.board.statuses` the statuses to show, in order. Optional: each task's `assignees` and `group`, and the board's `me`, `done_days`, `workflow` and `sections`; a front end shows the board only in the lane's detail (references/ingest.md, The view) |
 | `ingest_from` | an ingest lane fed the lane |
 | `waiting_needs` | the view was built by a release that knows it (an empty list when none): the session needs linked to the lane (`session.sh add --list needs --lane L --repo R`) while the lane is not settled (an agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user), as `{session, id, title}`; each also adds the attention line `waiting for the lane: <title>`. A front end leaves them out of NEEDS YOU and shows that line under the lane; once the lane settles they are back under NEEDS YOU |
@@ -56,7 +56,7 @@ A front end also reads files that are not in this contract: the session files (`
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
 | `dismissed_cards` | the user dismissed a card of the lane |
-| `manual` | an event stayed unhandled after two reminders (then always `true`) |
+| `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
 | `gh` | an older engine wrote the entry; `view-repos.json` has it now |
 

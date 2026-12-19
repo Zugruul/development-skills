@@ -77,6 +77,8 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 
 **Acknowledge what you handled but leave as it is** (a lane you keep open after `merged-early`, an agent you know is waiting on something, a slow step): `bash "../../scripts/notify.sh" ack --session <session> --lane L [--node N] [--reason R] --note "<why>"`. It sends no reminder and no second message until the facts change: a new `RESULT` line, a new question, a new gate run or a status change. `--node -` is the lane's own events. `lane.sh answer` acknowledges the question it answers, so it needs no `ack`. Never acknowledge to silence something that waits for you or the user.
 
+**Ack an event in the same turn you handle it**, with `notify.sh ack`: a handled event left open is reminded after 5 and 15 minutes. Some events close by themselves (`auto-acked: superseded by <what>` in the event log and `notify.sh list`): a `gate-*` or `recorded-*` event closes when its lane merges or is done, when its node runs again, when a newer result of its node is recorded, or once it was delivered and the next tick left no DO line for its node (the DO event then carries what is left). It never escalates. A condition (`finished-*`, `stopped`, `pr-conflicts`, a question) closes when its cause is gone.
+
 | Event reason, `DRIFT` line | What to do |
 | --- | --- |
 | `do-ask` (`DO <lane> ask <node>: <question>`) | The engine recorded the question of a step that waits for the user. Put it to the user ("human node"), with `lane.sh asked` first: that ends the line |
@@ -106,7 +108,7 @@ A message that is only `graph: <lane>/<node> <reason>[, ...]` (`-` for the lane 
 | `ask-plan #N` | A plan waits for the user (question N, recorded by `lane.sh plan`): tell the user at once, with or without auto-ask; the answer as "A plan that waits for the user" says |
 | `ask-ui <card>` | An agent of the lane waits on a ui-design hub decision: tell the user it is under NEEDS YOU, and that `[open]` opens its hub page. Then `ack`. It clears by itself once the pick is sent back |
 | `self-updated` | `self-update.sh report`: show the user its lines, and say when a restart of this chat is needed |
-| `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel marks the lane "needs manual intervention" |
+| `(reminder N)` | Still unhandled: handle it now, or `ack` what stays as it is. After two reminders the panel shows your own event as an `‼ orchestrator:` line on the lane, in its own section; only an event that waits for the user puts the lane under NEEDS YOU, marked "needs manual intervention" |
 
 **GitHub facts.** No tick, event or panel refresh calls `gh`: the tick reads only the facts cache, which `ghfacts.sh` fills (`docs/github.md`). Run `bash "../../scripts/engine.sh" facts --refresh` after a RESULT, a push or a new pull request, and before you ask the user to merge: it fetches now (at most once per 15 s per repository) and ticks. `BACKOFF until T` (exit 4): GitHub limits the user, or could not be reached (the line says which); wait for T, never loop. No lane moves on stale facts. To read a pull request's CI: `bash "../../scripts/pr-ci.sh" --pr <url> --repo R`; to wait for it, add `--wait --timeout <seconds>`. It reads the same cache and says how old the facts are. Never a loop with `gh pr checks`, `gh pr view` or `gh run`.
 

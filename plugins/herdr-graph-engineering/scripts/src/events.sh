@@ -401,6 +401,23 @@ scan() { # session, full
         | ((.acks | keys) - ($acks | keys)) as $ended
         | .acks = $acks
         | .sent |= with_entries(select((.value.fp // "") as $f | $ended | index($f) == null))
+        # a gate or engine record (gate-*, recorded-*) only says what the engine did: it closes by
+        # itself (auto-acked) when the lane state supersedes it (the lane merged or done, the node
+        # running again, a newer result of the node), or once it was delivered and the tick of this
+        # scan left no DO line for its node (the DO event carries what is left to do)
+        | def informational: .history != null and ((.reason // "") | test("^(gate|recorded)-"));
+          .open |= (. as $o | with_entries(if (.value | informational) and .value.acked != true then
+              .value as $e
+              | ([$view[] | select(.root == $e.repo and .lane == $e.lane)][0]) as $vl
+              | ([($vl.nodes // [])[] | select(.node == $e.node)][0]) as $vn
+              | (if $vl != null and (($vl.state // "") | IN("merged", "done", "closed")) then "lane \($vl.state)"
+                 elif ($vn.status // "") == "running" then "\($e.node) running again"
+                 elif any($o[]; informational and .repo == $e.repo and .lane == $e.lane and .node == $e.node and .history > $e.history) then "a newer result of \($e.node)"
+                 elif $e.delivered_at != null and (any($o[]; .do == true and .repo == $e.repo and .lane == $e.lane and (.node == $e.node or .node == "-")) | not)
+                     then "the engine tick (no DO line left)"
+                 else null end) as $why
+              | if $why == null then . else .value += {acked: true, ack_note: "auto-acked: superseded by \($why)", due: false, notify_due: false, manual: false} end
+            else . end))
         | . as $st
         # a lane still due for feedback: its open feedback-due event (its ref, so its key stays), else a new one
         | [$st.open[] | select(.reason == "feedback-due")] as $fo
@@ -413,8 +430,8 @@ scan() { # session, full
         | ($want | with_entries(.key as $k | $st.sent[$k] as $o
               | select($st.open[$k] != null or $o == null or ($o.reraised_at // null) == null or ($now - $o.closed_at) < $rearm
                   or ($now - $o.reraised_at) >= ($stuck[[$view[] | select(.root == $o.repo and .lane == $o.lane) | .state][0] // ""] // 300)))) as $want
-        # a gate or engine record (gate-*, recorded-*) names an orchestrator action: it stays until
-        # acknowledged or its lane closes, also when the engine writes the lane again (next node, retry)
+        # a gate or engine record (gate-*, recorded-*) stays until acknowledged (by notify.sh ack, or
+        # auto-acked above) or its lane closes, also when the engine writes the lane again (next node, retry)
         # a line the sweep said once stays until acknowledged too: its lane may be closed by now
         | ($st.open | with_entries(select(.value.acked != true and (.value.report == true or (.value.history != null
               and (.value as $e | any($view[]; .root == $e.repo and .lane == $e.lane))))))) as $gates
@@ -445,8 +462,9 @@ scan() { # session, full
               | if $base == null then . else
                   (if ($now - $base) >= $r2 then 2 elif ($now - $base) >= $r1 then 1 else 0 end) as $level
                   | (if $level > .reminders then .reminders = $level | .due = .deliver | .notify_due = true else . end)
-                  # the second reminder is the last: with it the lane needs the user by hand
-                  | (if $level == 2 then .manual = true else . end)
+                  # the second reminder is the last: with it the lane needs a hand (view.sh: the
+                  # user under NEEDS YOU, else the orchestrator); a gate or engine record never escalates
+                  | (if $level == 2 and (informational | not) then .manual = true else . end)
                 end) end)
     ' <<<"$before")" || { state_unlock; return 1; }
     state_write "$s" "$added"

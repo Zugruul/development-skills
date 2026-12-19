@@ -167,6 +167,25 @@ export interface MonitorFacts {
   readonly source?: string;
   /** On WSL, the Windows form of source (wslpath -w); missing elsewhere. */
   readonly source_win?: string;
+  /** A failed check (view.json monitor.check_failed, src/view.sh): one card item with [why] and [fix]; missing while no check failed. */
+  readonly check_failed?: MonitorCheckFailed;
+}
+
+/** A failed monitor check as one item: under NEXT (tier next) or NEEDS YOU (tier needs); fix: the one safe recovery, sent to the orchestrator. */
+export interface MonitorCheckFailed {
+  readonly node: string;
+  readonly agent: string;
+  readonly check: string;
+  /** The report path the step named; '' when none. */
+  readonly ref: string;
+  readonly at: string;
+  /** The report's last "check <n>: <ok|warn|fail>, ..." line; '' when the report has none. */
+  readonly summary: string;
+  readonly fails: number;
+  /** The newest open finding id, or ''. */
+  readonly finding: string;
+  readonly tier: 'next' | 'needs';
+  readonly fix: {readonly kind: 'route' | 'rerun'; readonly text: string};
 }
 
 /** An ingest lane's row facts (view.json ingest, src/view.sh from its status.json, references/ingest.md). */

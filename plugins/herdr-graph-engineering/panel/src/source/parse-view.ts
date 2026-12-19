@@ -5,7 +5,7 @@
 import {toLifecycle} from '../model/lifecycle.js';
 import {SECTION_ORDER} from '../model/derive.js';
 import {toFiles} from '../model/file-refs.js';
-import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorCheckFailed, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -156,6 +156,20 @@ function toMonitor(raw: unknown): MonitorFacts | undefined {
     ...((s) => (s !== null && s > 0 ? {streams: s} : {}))(n(raw['streams'])),
     ...(str(raw['source']) ? {source: str(raw['source'])} : {}),
     ...(str(raw['source_win']) ? {source_win: str(raw['source_win'])} : {}),
+    ...((f) => (f ? {check_failed: f} : {}))(toCheckFailed(raw['check_failed'])),
+  };
+}
+
+/** A failed monitor check (src/view.sh monitor.check_failed), or undefined when the view has none. */
+function toCheckFailed(raw: unknown): MonitorCheckFailed | undefined {
+  if (!isObject(raw)) return undefined;
+  const fix = isObject(raw['fix']) ? raw['fix'] : {};
+  const fails = raw['fails'];
+  return {
+    node: str(raw['node']), agent: str(raw['agent']), check: str(raw['check']), ref: str(raw['ref']), at: str(raw['at']),
+    summary: str(raw['summary']), fails: typeof fails === 'number' && Number.isFinite(fails) ? Math.floor(fails) : 0, finding: str(raw['finding']),
+    tier: raw['tier'] === 'needs' ? 'needs' : 'next',
+    fix: {kind: fix['kind'] === 'route' ? 'route' : 'rerun', text: str(fix['text'])},
   };
 }
 
