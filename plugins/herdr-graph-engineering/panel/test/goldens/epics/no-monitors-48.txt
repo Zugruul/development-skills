@@ -1,6 +1,7 @@
  control│▌epics│standup  ` switches
  ●1 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌                                           #3
  ▌ Reason: Question 3 text
  ▌ [a answer] [s start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -32,7 +33,6 @@
      ● sweep-yard  impl          working 1h 30m
 
   ▸ Done                       1 epic · 14 days
-
 
 
 

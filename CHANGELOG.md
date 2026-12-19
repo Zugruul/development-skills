@@ -65,6 +65,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.26 — 2026-12-19
+
+- fix(herdr-graph-engineering): show item number in the NEEDS YOU card (#1057) (`b86e57a9`)
+
+### v0.145.25 — 2026-12-19
+
+- fix(herdr-graph-engineering): a tick skips unchanged lanes again; the state folder's notes are no watched files (#1055) (`abf0cf1f`)
+
+### v0.145.24 — 2026-12-19
+
+- fix(herdr-graph-engineering): [send] on a NEEDS YOU prompt reaches a busy orchestrator as a queued message (#1054) (`bab8650a`)
+
 ### v0.145.23 — 2026-12-19
 
 - fix(herdr-graph-engineering): a lane is never landable on a gate or review pass of an older head (#1053) (`e333b6e1`)

@@ -75,6 +75,19 @@ TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check_eq "a view-cache write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
 
+echo "== tickcost: the state folder's notes, written between ticks, are no watched files =="
+# the repository map (lane_repos), the hook's copy note (copy_hook_note) and a waiter's scan marks
+# (await.sh): each changes many times a minute, so no lane was skipped (lanes phase 8 s of 33 s)
+mkdir -p "$XDG_STATE_HOME/herdr-graph/sessions"
+for tcf in repos.map hook.code sessions/x.scanned sessions/x.rescan sessions/x.scan; do
+    tick >/dev/null
+    echo "$RANDOM" >"$XDG_STATE_HOME/herdr-graph/$tcf"
+    : >"$TC_TMP/jq.count"
+    TC_SHIM=1 tick >/dev/null
+    n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+    check_eq "a $tcf write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
+done
+
 echo "== tickcost: the engine's own view-repos.json, written every tick, is no watched file =="
 tick >/dev/null
 check_eq "the tick writes view-repos.json" "yes" "$([ -f "$TC_DIR/view-repos.json" ] && echo yes || echo no)"
