@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.10 — 2026-12-19
+
+- fix(herdr-graph-engineering): decide.sh and feedback.sh move older items to an archive, so a write stays small (#1039) (`484a5390`)
+
 ### v0.145.9 — 2026-12-19
 
 - fix(herdr-graph-engineering): a lock wait has a total deadline, and notify.sh ack says LOCKED on a busy event state (#1038) (`456f55da`)
