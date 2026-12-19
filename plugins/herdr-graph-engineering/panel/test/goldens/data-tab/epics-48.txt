@@ -1,6 +1,7 @@
  control│▌epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌                                           #3
  ▌ Reason: Question 3 text
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -14,8 +15,7 @@
   ▾ Raised beds                         working
     ██████░░ 4/5
      ● fill-beds               reviewing 1h 30m
-
-  ↓ lines 1–11 of 34 · ↑↓ PgUp PgDn
+  ↓ lines 1–10 of 34 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
  watch-soil  monitoring · monitor  (Esc: back)
  ‹ gra  rep  act  inf  obs  sta  7 data ›

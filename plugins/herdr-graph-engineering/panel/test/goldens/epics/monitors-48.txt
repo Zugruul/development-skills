@@ -1,6 +1,7 @@
  control│▌epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌                                           #3
  ▌ Reason: Question 3 text
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -36,7 +37,6 @@
     ░░░░░░░░ 0/1
      ○ draw-maze                  paused 1h 30m
 
-  ▾ No epic  1 open
-  ↓ lines 1–33 of 36 · ↑↓ PgUp PgDn
+  ↓ lines 1–32 of 36 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
 

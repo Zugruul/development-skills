@@ -566,8 +566,9 @@ box_empty() { # screen text with ANSI styles, client kind
 # extra line. Never Ctrl+C or Esc: they can exit a client or interrupt a turn. Claude Code and
 # Codex must then show a recognisably empty box (box_empty), or nothing is typed; OpenCode's
 # box cannot be recognised, so it gets CLEAR_ROUNDS pairs and the user is told to check.
-# Prints one short line (the panel shows it); exit 0 only when the text was typed, 3 when the
-# orchestrator is working (click_prompt then remembers the click), 4 when it is blocked or unknown.
+# Prints one short line (the panel shows it); exit 0 only when the text was typed and submitted,
+# 5 when it was typed only, 3 when the orchestrator is working (click_prompt then queues the
+# prompt with herdr agent prompt), 4 when it is blocked or unknown.
 CLEAR_ROUNDS=20
 orchestrator_ready() { # session -> READY_AGENT; says why not
     local status
@@ -618,14 +619,25 @@ type_prompt() { # session, entry id, prompt number (from 0)
     hx pane send-text "$pane" "$text" >/dev/null 2>&1 || { echo "not sent: herdr could not send the text"; return 1; }
     # submitted once, as [start] does, only when the box was recognisably empty: then it holds
     # exactly the prompt the user pressed [send] on, and nothing of their own
-    [ "$CLEARED" -eq 1 ] || { echo "typed: check the box, then press Enter"; return 0; }
-    hx pane send-keys "$pane" enter >/dev/null 2>&1 || { echo "typed: herdr could not press Enter; press Enter there"; return 0; }
+    # typed but not submitted: exit 5, so the panel shows the line and never a done [send]
+    [ "$CLEARED" -eq 1 ] || { echo "typed: check the box, then press Enter"; return 5; }
+    hx pane send-keys "$pane" enter >/dev/null 2>&1 || { echo "typed: herdr could not press Enter; press Enter there"; return 5; }
     echo "sent"
+}
+# A busy orchestrator gets the prompt as a queued message (herdr agent prompt), as the panel's
+# answers and [start] messages reach it: nothing waits for it to be idle.
+queue_prompt() { # session, text
+    local agent
+    agent="$(orchestrator_agent "$1")" || { echo "not sent: orchestrator not in its pane"; return 1; }
+    hx agent prompt "$(jq -r .name <<<"$agent")" "$2" >/dev/null 2>&1 \
+        || { echo "not sent: orchestrator busy and herdr could not queue the prompt; press [send] to retry"; return 1; }
+    echo "sent: queued for the busy orchestrator"
 }
 
 # <session>.prompt.json {id, n, text, state: waiting|inserted, since}: the one prompt line of the
 # session that waits for a busy orchestrator, or was typed. The panel shows it under the line.
-# A click waits PROMPT_WAIT seconds, never under AFK: later nobody may be at the screen. Typed
+# A waiting mark (from an older version: a busy orchestrator now gets a queued message) ends
+# after PROMPT_WAIT seconds, or under AFK. Typed
 # text left unsent that long (or under AFK) is removed before a push; the mark ends after
 # PROMPT_KEEP seconds. Text is only removed while the box still holds exactly the prompt.
 PROMPT_WAIT=60 PROMPT_KEEP=600
@@ -665,8 +677,8 @@ drop_inserted() { # session
     rm -f "$f"
 }
 
-# The click: types the prompt, or remembers it while the orchestrator works. A click on a
-# waiting line cancels it.
+# The click: types the prompt, or queues it as a message while the orchestrator works. A click
+# on a waiting line (a mark from an older version) cancels it.
 click_prompt() { # session, entry id, prompt number
     local f text out rc
     f="$(prompt_file "$1")" text="$(prompt_text "$@")"
@@ -678,17 +690,11 @@ click_prompt() { # session, entry id, prompt number
     out="$(type_prompt "$@")"
     rc=$?
     case "$rc" in
-        0) prompt_mark "$@" "$text" inserted ;;
+        0 | 5) prompt_mark "$@" "$text" inserted ;;
         3)
-            # under AFK nothing waits: when the turn ends, nobody may be at the screen to press Enter
-            if afk_is_on "$1"; then
-                rm -f "$f"
-                echo "not sent: orchestrator busy (AFK); press [send] when it is idle"
-                return 1
-            fi
-            prompt_mark "$@" "$text" waiting
-            echo "waiting: orchestrator busy; sent when it is idle (press [send] again to cancel)"
-            return 1 ;;
+            rm -f "$f"
+            queue_prompt "$1" "$text"
+            return ;;
         *) rm -f "$f" ;;
     esac
     printf '%s\n' "$out"
@@ -727,8 +733,9 @@ retry_prompt() { # session
     out="$(type_prompt "$1" "$id" "$n")"
     rc=$?
     case "$rc" in
-        0) prompt_mark "$1" "$id" "$n" "$text" inserted ;;
-        3 | 4) return 1 ;;
+        0 | 5) prompt_mark "$1" "$id" "$n" "$text" inserted ;;
+        3) rm -f "$f"; out="$(queue_prompt "$1" "$text")" ;;
+        4) return 1 ;;
         *) rm -f "$f" ;;
     esac
     printf '%s\n' "$out"

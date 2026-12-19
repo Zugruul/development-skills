@@ -93,13 +93,13 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   const viaButton = run(INITIAL, {type: 'card', move: (moves(SNAP, '')[0] as Move).ref, act: 'step', delta: 1});
   assert.deepEqual([cardAt(viaButton), viaButton.cursorId], [2, 'Hneeds'], '[›] the same');
   const lines = cardText(INITIAL);
-  assert.equal(lines.length, 5, 'two or more need you: the also: line, then the rule');
-  assert.match(lines[3] ?? '', /^▌ also: ● Bump the version/);
-  assert.match(lines[3] ?? '', /then 1 more$/);
-  assert.match(cardText(run(INITIAL, SHIFT_R))[3] ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
+  assert.equal(lines.length, 6, 'two or more need you: the id line, the also: line, then the rule');
+  assert.match(lines[4] ?? '', /^▌ also: ● Bump the version/);
+  assert.match(lines[4] ?? '', /then 1 more$/);
+  assert.match(cardText(run(INITIAL, SHIFT_R))[4] ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
   const two: ViewSnapshot = {...SNAP, needs: [need(2, 'Bump the version')]};
-  assert.match(cardText(INITIAL, two)[3] ?? '', /^▌ also: checkout-retry/);
-  assert.doesNotMatch(cardText(INITIAL, two)[3] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
+  assert.match(cardText(INITIAL, two)[4] ?? '', /^▌ also: checkout-retry/);
+  assert.doesNotMatch(cardText(INITIAL, two)[4] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
 });
 
 const REPORT = '/work/example-app/.git/herdr-graph/reports/retry-limit-20261211T090000.md';
@@ -191,7 +191,7 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   // the card on the lane question (move 3)
   const s0 = run(INITIAL, SHIFT_L);
   assert.equal(cardAt(s0), 3);
-  const buttons = cardText(s0)[2] ?? '';
+  const buttons = cardText(s0)[3] ?? '';
   assert.match(buttons, /\[a answer\] \[s start\] \[focus\] \[dismiss\]/, 'the header counts as the item\'s title row for a and s (f acts on a lane row)');
   const [answered] = act(s0, {type: 'answer'});
   assert.deepEqual(answered.popup?.kind === 'answer' ? [answered.popup.key, answered.popup.ref] : null, [key('checkout-retry'), {kind: 'question', id: 7}]);
@@ -199,15 +199,15 @@ test('folded, cursor on the header: the card\'s item takes a, s and x; elsewhere
   assert.equal(started?.type === 'startItem' && started.item.kind === 'lane-question' ? started.item.id : null, 7);
   const [armed, e1] = act(s0, {type: 'close'});
   assert.deepEqual([armed.cardArmed?.act, e1], ['dismiss', null]);
-  assert.match(cardText(armed)[2] ?? '', /\[confirm\?\]/);
+  assert.match(cardText(armed)[3] ?? '', /\[confirm\?\]/);
   const [, e2] = act(armed, {type: 'close'});
   assert.equal(e2?.type === 'dismiss' && e2.target.kind === 'question' ? e2.target.id : null, 7, 'x again dismisses it');
   // the card on the orchestrator need with a prompt: [s send]
-  assert.match(cardText(INITIAL.cursorId ? INITIAL : {...INITIAL, cursorId: 'Hneeds'})[2] ?? '', /\[s send\] \[dismiss\]/);
+  assert.match(cardText(INITIAL.cursorId ? INITIAL : {...INITIAL, cursorId: 'Hneeds'})[3] ?? '', /\[s send\] \[dismiss\]/);
   // the cursor on a working lane: the card keeps its move, its buttons show words
   const onBusy: PanelState = {...s0, cursorId: `L${key('busy')}`};
   assert.equal(cardAt(onBusy), 3, 'the card keeps its own move');
-  assert.match(cardText(onBusy)[2] ?? '', /\[answer\] \[start\] \[focus\] \[dismiss\]/);
+  assert.match(cardText(onBusy)[3] ?? '', /\[answer\] \[start\] \[focus\] \[dismiss\]/);
 });
 
 test('open: the cursor on a NEEDS YOU title row makes it the card\'s move', () => {
@@ -216,16 +216,16 @@ test('open: the cursor on a NEEDS YOU title row makes it the card\'s move', () =
   assert.equal(cardAt(s), 3);
   const t: PanelState = {...INITIAL, needsOpen: true, cursorId: 'Ograph:2'};
   assert.equal(cardAt(t), 2);
-  assert.match(cardText(t)[2] ?? '', /\[s start\] \[dismiss\]/, 'on its own title row s starts it');
+  assert.match(cardText(t)[3] ?? '', /\[s start\] \[dismiss\]/, 'on its own title row s starts it');
 });
 
 test('heights: 5 rows while two or more need you, else 4; 1 in a short pane', () => {
   assert.equal(cardRows(INITIAL, 40, true, true), 5);
   assert.equal(cardRows(INITIAL, 40, true, false), 4);
   assert.equal(cardRows(INITIAL, 21, true, true), 1);
-  assert.equal(ctxFor(INITIAL).card.rows, 5);
+  assert.equal(ctxFor(INITIAL).card.rows, 6, 'the id line');
   const one: ViewSnapshot = {...SNAP, needs: [], lanes: LANES};
-  assert.equal(ctxFor(INITIAL, one).card.rows, 4);
+  assert.equal(ctxFor(INITIAL, one).card.rows, 5, 'the id line');
 });
 
 test('the fold survives a restart (panel-ui.json); other writes keep it', () => {
