@@ -134,15 +134,17 @@ wp status --json --no-gh >/dev/null 2>&1
 check "status.sh --json --no-gh returns at once while the lock is held" "yes" "$([ $((SECONDS - t0)) -lt 5 ] && echo yes || echo "no: $((SECONDS - t0))s")"
 check "and starts no waiting tick: no waiter slot or mark" "0" "$(find "$W_DIR" -maxdepth 1 \( -name '.tick-wait' -o -name '.tick-waiter.*' \) | wc -l | tr -d ' ')"
 check "its request is left for the holder (again flag)" "yes" "$([ -e "$W_DIR/.tick-again" ] && echo yes || echo no)"
-pids=""
-for i in 1 2 3 4; do wp engine tick --repo "$W_REPO" --no-gh >/dev/null 2>&1 & pids="$pids $!"; done
+pids="" npids=""
+for i in 1 2 3 4; do wp engine tick --repo "$W_REPO" --no-gh >/dev/null 2>&1 & npids="$npids $!"; done
 for i in 1 2 3 4; do wp engine tick --repo "$W_REPO" --no-gh --wait >/dev/null 2>&1 & pids="$pids $!"; done
 sleep 3
-left=0; for p in $pids; do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done
-check "8 concurrent ticks for one repo: at most 1 still waiting, the rest exited" "yes" "$([ "$left" -le 1 ] && echo yes || echo "no: $left")"
+left=0; for p in $npids; do kill -0 "$p" 2>/dev/null && left=$((left + 1)); done
+check "8 concurrent ticks for one repo: the 4 that do not wait exited" "0" "$left"
+# the other --wait readers take no lock and run no tick: they wait for the waiter's run (src/ticklock.sh tick_wait)
 check "one waiter slot, one waiter mark" "1 1" "$(find "$W_DIR" -maxdepth 1 -name '.tick-wait' | wc -l | tr -d ' ') $(find "$W_DIR" -maxdepth 1 -name '.tick-waiter.*' | wc -l | tr -d ' ')"
 sleep 1.1; : >"$K_TMP/released"
 kill "$holder" 2>/dev/null; wait "$holder" 2>/dev/null
+for p in $npids; do wait "$p" 2>/dev/null; done
 for p in $pids; do wait "$p" 2>/dev/null; done
 i=0; while [ "$i" -lt 100 ] && { [ -d "$W_DIR/.tick" ] || [ -e "$W_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
 check "the tick asked for during the held lock ran after it (view.json is newer)" "yes" "$([ "$W_DIR/view.json" -nt "$K_TMP/released" ] && echo yes || echo no)"
