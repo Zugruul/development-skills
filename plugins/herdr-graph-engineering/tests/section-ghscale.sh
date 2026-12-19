@@ -145,10 +145,10 @@ n_is "still no gh call" "0" "$(calls)"
 # ---- the one lane that is ready: the one fresh read right before the merge -------------------
 M="$G_TMP/m"
 git init -q -b main "$M" && git -C "$M" commit -q --allow-empty -m init
+(cd "$M" && gx lane new --repo . --lane c --pattern solo --idea x --gate true --branch feat/c >/dev/null)
 git -C "$M" worktree add -q -b feat/c "$G_TMP/wt-c" main
 git -C "$G_TMP/wt-c" commit -q --allow-empty -m "docs: c"
-(cd "$M" && gx lane new --repo . --lane c --pattern solo --idea x --gate true --branch feat/c >/dev/null &&
-    gx lane set --repo . --lane c --key pr --value https://github.com/o/m/pull/9 >/dev/null &&
+(cd "$M" && gx lane set --repo . --lane c --key pr --value https://github.com/o/m/pull/9 >/dev/null &&
     for n in impl tests; do gx lane node --repo . --lane c --node "$n" --status "done" --result pass >/dev/null 2>&1; done)
 gx session automerge on --repo "$M" --lane c >/dev/null
 MH="$(git -C "$G_TMP/wt-c" rev-parse HEAD)"

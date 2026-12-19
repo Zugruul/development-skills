@@ -65,6 +65,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-19
+
+- fix(herdr-graph-engineering): test lanes take the branch their worktree made (#1070) (`f84137b0`)
+
+### v0.149.2 — 2026-12-19
+
+- fix(herdr-graph-engineering): a stale gate run never records over a newer run (#1069) (`25d0628f`)
+
+### v0.149.1 — 2026-12-19
+
+- fix(herdr-graph-engineering): the full suite passes on main (#1068) (`68bbe646`)
+
 ### v0.149.0 — 2026-12-19
 
 - feat(herdr-graph-engineering): auto-resolve-conflicts setting (#1067) (`080584a8`)

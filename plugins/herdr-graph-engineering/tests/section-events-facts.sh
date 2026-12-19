@@ -52,9 +52,9 @@ check_absent "not shown as working" "working: background shell" "$(fx status --t
 lane_close_fixture fx "$F_REPO" bg >/dev/null
 
 echo "== events: a merged lane held by a criterion wakes the orchestrator =="
+fx lane new --repo "$F_REPO" --lane h --pattern solo --idea x --gate true --branch feat/h --workspace w-h --owner graph >/dev/null
 git -C "$F_REPO" worktree add -q -b feat/h "$F_TMP/wt-h" main
 git -C "$F_TMP/wt-h" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-fx lane new --repo "$F_REPO" --lane h --pattern solo --idea x --gate true --branch feat/h --workspace w-h --owner graph >/dev/null
 fx lane node --repo "$F_REPO" --lane h --node impl --status "done" --result pass >/dev/null
 fx lane node --repo "$F_REPO" --lane h --node tests --status "done" --result pass >/dev/null
 fx lane set --repo "$F_REPO" --lane h --key pr --value https://github.com/o/r/pull/7 >/dev/null

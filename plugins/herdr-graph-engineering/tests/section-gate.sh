@@ -27,6 +27,7 @@ case "$1" in
     hang) echo "ok   start"; sleep "$2"; exit 0 ;;
     spin) echo "ok   start"; bash -c 'while :; do :; done' spin-"$2"; exit 0 ;;
     churn) echo "ok   start"; while [ "$SECONDS" -lt "$2" ]; do bash -c 'i=0; while [ "$i" -lt 20000 ]; do i=$((i+1)); done'; done; exit 0 ;;
+    steal) echo "FAIL one"; jq -c ".run = \"B\" | .pid = null" "$2" >"$2.t" && mv "$2.t" "$2"; exit 143 ;;
 esac
 EOF
 # every command runs inside the checkout, as a gate tab does
@@ -112,6 +113,22 @@ check "status --text shows it" "tests: running" "$(gt status --text --repo "$T_R
 out="$(gt gate --repo "$T_REPO" --lane slow --node tests --wait --timeout 1)"; rc=$?
 check_rc "--wait gives up after its timeout with exit 5" 5 "$rc"
 check "and says how to keep waiting" "GATE TIMEOUT tests" "$out"
+slow_run="$(hb '.run' slow)"
+out="$(gt gate --repo "$T_REPO" --lane slow --node tests --pane w1:p8 --detach)"; rc=$?
+check_rc "a second start while the run still runs is refused with exit 5" 5 "$rc"
+check "and names the run and its pane" "GATE BUSY: run $slow_run still runs in pane w1:p6" "$out"
+check "the heartbeat still belongs to the running run" "$slow_run" "$(hb '.run' slow)"
+check "nothing was typed in the other pane" "0" "$(jq -r '.panes["w1:p8"].typed // [] | length' "$T_TMP/state.json")"
+
+echo "== gate: a run that ends after a newer run started records nothing =="
+# the command sets the heartbeat's .run to B, as a newer start does, then ends with exit 143
+tlane stale steal "$T_DIR/gates/stale/tests.json"
+gt gate --repo "$T_REPO" --lane stale --node tests --pane w1:p10 --detach >/dev/null
+i=0; while [ "$i" -lt 50 ] && ! grep -q "STALE RUN" "$T_TMP/pane-w1_p10.out" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+check "the old run says it is stale" "ended after run B started; result not recorded" "$(cat "$T_TMP/pane-w1_p10.out")"
+check "the newer run's heartbeat is unchanged" "B false null null 0 false" "$(hb '[.run, .finished, .exit, .pid, .fail, .recorded] | map(tostring) | join(" ")' stale)"
+check "the node is not recorded" "running" "$(tlf '.nodes.tests.status' stale)"
+check "the old run's log is kept" "FAIL one" "$(cat "$T_DIR"/gates/stale/tests.[0-9]*.log)"
 
 echo "== gate: a gate whose output stopped =="
 touch -t 202001010000 "$(hb .log slow)"
