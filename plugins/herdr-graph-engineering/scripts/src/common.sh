@@ -95,28 +95,31 @@ open_guard() {
     return 1
 }
 
-# open_in_browser TARGET [PROGRAM]: open a file or URL in the user's browser, after open_guard.
-# PROGRAM, when it is on PATH, is the opener; else HERDR_GRAPH_OPEN_CMD, when set (run in the
-# foreground, the target its one argument). Under the tests (HERDR_GRAPH_TEST_RUN) the system opener
-# is never reached: the call is refused, logged for run-tests.sh, and returns 3.
-# Else the first of wslview, xdg-open, open, detached. 0 started, 1 no opener, 4 refused by the guard;
-# OPEN_WHY says why nothing opened.
+# open_in_browser TARGET [PROGRAM]: open a file or URL in the user's web browser, after open_guard.
+# HERDR_GRAPH_BROWSER, when set, is the browser (src/browser.sh). Else PROGRAM, when it is on PATH; else
+# HERDR_GRAPH_OPEN_CMD, when set (run in the foreground, the target its one argument). Under the tests
+# (HERDR_GRAPH_TEST_RUN) the system opener is never reached: the call is refused, logged for
+# run-tests.sh, and returns 3. Else the browser of src/browser.sh browser_command, detached: a local
+# file goes as a file URL, so it never opens in the editor of its file type.
+# 0 started, 1 no opener, 4 refused by the guard; OPEN_WHY says why nothing opened.
 open_in_browser() {
-    local o
+    local -a cmd
+    local out l
     open_guard "$1" || return 4
-    if [ -n "${2:-}" ] && command -v "$2" >/dev/null 2>&1; then ("$2" "$1" </dev/null >/dev/null 2>&1 &); return 0; fi
     OPEN_WHY="no browser opener"
-    if [ -n "${HERDR_GRAPH_OPEN_CMD:-}" ]; then $HERDR_GRAPH_OPEN_CMD "$1" </dev/null >/dev/null 2>&1; return 0; fi
-    if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
-        printf 'REAL OPENER refused under the tests: %s\n' "$1" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}" 2>/dev/null
-        return 3
+    if [ -z "${HERDR_GRAPH_BROWSER:-}" ]; then
+        if [ -n "${2:-}" ] && command -v "$2" >/dev/null 2>&1; then ("$2" "$1" </dev/null >/dev/null 2>&1 &); return 0; fi
+        if [ -n "${HERDR_GRAPH_OPEN_CMD:-}" ]; then $HERDR_GRAPH_OPEN_CMD "$1" </dev/null >/dev/null 2>&1; return 0; fi
+        if [ -n "${HERDR_GRAPH_TEST_RUN:-}" ]; then
+            printf 'REAL OPENER refused under the tests: %s\n' "$1" >>"${HERDR_GRAPH_REAL_OPENER_LOG:-/dev/null}" 2>/dev/null
+            return 3
+        fi
     fi
-    for o in wslview xdg-open open; do
-        command -v "$o" >/dev/null 2>&1 || continue
-        (nohup "$o" "$1" </dev/null >/dev/null 2>&1 &)
-        return 0
-    done
-    return 1
+    [ "$(type -t browser_command)" = function ] || . "${BASH_SOURCE[0]%/*}/browser.sh"
+    out="$(browser_command "$1" 2>&1)" || { OPEN_WHY="${out##*$'\n'}"; return 1; }
+    while IFS= read -r l; do cmd+=("$l"); done <<<"$out"
+    (nohup "${cmd[@]}" </dev/null >/dev/null 2>&1 &)
+    return 0
 }
 
 # findings_open_count FINDINGS-FILE [LANE-JSON]: the one open-findings count of a monitor lane (the
@@ -728,7 +731,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate gate-policy browser-forbid monitor_allow"
+REPO_SETTING_KEYS="ignore-ci gate gate-policy browser-forbid monitor_allow plan-format"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0

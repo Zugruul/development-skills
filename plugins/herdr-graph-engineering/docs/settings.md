@@ -90,6 +90,7 @@ Command: `/herdr-graph-engineering:auto-open-files on|off|status|clear`, for the
 - Never while AFK is on.
 - The `[open]` buttons of the NEEDS YOU item show either way.
 - `HERDR_GRAPH_EDITOR` names the program that opens text and code: one program, no arguments. Without it, the default text editor of the system opens them.
+- `HERDR_GRAPH_BROWSER` names the web browser that opens a plan's HTML (`[open HTML]`, `plan-view.sh open html`) and the links of the scripts: a command, its words split. It wins when set. Without it, the browser of the system opens them: on Linux the default web browser (`xdg-settings get default-web-browser`), else `x-www-browser`, else `xdg-open`; on macOS `open`; on WSL and Windows the program of the Windows https URL association, else `wslview` or `explorer.exe`. A local file goes as a file URL, so the editor of its file type never opens it. `[open plan]` on a Markdown plan keeps its program.
 
 The format, the buttons and what never opens are in [file-refs.md](../references/file-refs.md).
 

@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.14 — 2026-12-19
+
+- fix(herdr-graph-engineering): the plan's HTML view is one two-part document with offline diagrams and charts (#1044) (`54abaf74`)
+
+### v0.145.13 — 2026-12-19
+
+- fix(herdr-graph-engineering): an HTML plan opens in the web browser, not the code editor (#1042) (`0381b5fc`)
+
 ### v0.145.12 — 2026-12-19
 
 - fix(herdr-graph-engineering): the files of a question in the answer popup open with a click or Alt+<n> (#1041) (`0ddd2aff`)

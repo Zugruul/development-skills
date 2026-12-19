@@ -532,7 +532,7 @@ view_agents() {
 }
 
 view_build() {
-    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons lf ff fo mt m out clock plan vc_plans="" files=() built=()
+    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons mfails lf ff fo mt m out clock plan vc_plans="" files=() built=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -1266,6 +1266,36 @@ view_build() {
                 .progress = (.progress | sub(" · [0-9]+ open findings?"; ""))
                   + (if $x.findings_open > 0 then " · \($x.findings_open) open finding" + (if $x.findings_open > 1 then "s" else "" end) else "" end)
                 else . end) end)' <<<"$view")"; then view="$v2"; fi
+
+    # a monitor lane whose agent printed a failed check (NODE <n> STEP: <check> fail <report>): .monitor.check_failed,
+    # one item for the panel's card and status.sh --text (references/monitor.md, "A failed check"), in place of
+    # its loose attention line. summary: the report's last "check <n>: <ok|warn|fail>, ..." line; fails: its
+    # fail lines in a row at the end; tier needs only at HERDR_GRAPH_MONITOR_FAIL_NEEDS (3) fails in a row with
+    # no open finding, else next; fix: route the newest open finding to the orchestrator, else re-run the check.
+    # It clears itself: a later passing step ends the drift, and the item with it
+    mfails="$(jq -r '.[] | select(.section != "closed" and .monitor != null) | .root as $r | .lane as $l
+        | ([.nodes[]? | select((.drift.kind // "") == "step-fail")][0] // empty) | [$r, $l, (.drift.stepref // "")] | @tsv' <<<"$view" 2>/dev/null \
+        | while IFS=$'\t' read -r r l ref; do
+            sum="" fails=0
+            if [ -n "$ref" ] && [ -f "$ref" ]; then
+                checks="$(grep -oE 'check [0-9]+: (ok|warn|fail)\b.*' "$ref" 2>/dev/null | sed -E 's/ · report: .*$//' | tail -50)"
+                sum="$(tail -1 <<<"$checks" | cut -c1-400)"
+                fails="$(sed -E 's/^check [0-9]+: ([a-z]+).*/\1/' <<<"$checks" | awk '{a[NR]=$0} END {n=0; for (i=NR; i>0 && a[i]=="fail"; i--) n++; print n}')"
+            fi
+            jq -cn --arg r "$r" --arg l "$l" --arg s "$sum" --argjson f "${fails:-0}" '{root: $r, lane: $l, summary: $s, fails: $f}'
+          done | jq -cs '.' 2>/dev/null)" || mfails='[]'
+    if [ "${mfails:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mx <(printf '%s' "$mfails") --slurpfile mf <(printf '%s' "$mstat") \
+        --argjson needs "${HERDR_GRAPH_MONITOR_FAIL_NEEDS:-3}" 'map(. as $l | ([$mx[0][] | select(.root == $l.root and .lane == $l.lane)][0]) as $x
+        | if $x == null then . else
+            ([$l.nodes[] | select((.drift.kind // "") == "step-fail")][0]) as $n
+            | ([$mf[] | select(.root == $l.root and .s.monitor == $l.lane) | (.s.findings // {}) | to_entries[]
+                | select(.value.state == "open" or .value.state == "acked")] | sort_by(.value.raised // 0) | last | .key // "") as $fid
+            | .attention -= ["\($n.node): step \($n.drift.ref) (\($n.agent))"]
+            | .monitor.check_failed = {node: $n.node, agent: ($n.agent // ""), check: ($n.drift.name // ""), ref: ($n.drift.stepref // ""), at: ($n.drift.at // ""),
+                summary: $x.summary, fails: $x.fails, finding: $fid,
+                tier: (if $x.fails >= $needs and $fid == "" then "needs" else "next" end),
+                fix: (if $fid != "" then {kind: "route", text: "Fix monitor finding \($fid) of lane \($l.lane)"}
+                      else {kind: "rerun", text: "Re-run the check of monitor lane \($l.lane): monitor.sh report-now --monitor \($l.lane) --repo \($l.root)"} end)} end)' <<<"$view")"; then view="$v2"; fi
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and

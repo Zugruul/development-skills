@@ -47,7 +47,7 @@ A front end also reads files that are not in this contract: the session files (`
 | Field | Present when |
 | --- | --- |
 | `costs` | `costs.sh` collected the lane |
-| `monitor` | the lane is an open monitor lane |
+| `monitor` | the lane is an open monitor lane; `monitor.check_failed` while its agent's last check step failed (`{node, agent, check, ref, at, summary, fails, finding, tier, fix: {kind, text}}`): a front end shows it as one item, under NEXT (tier `next`) or NEEDS YOU (tier `needs`), with [why] and [fix] ([monitor.md](monitor.md), "A failed check") |
 | `ingest` | the lane is an ingest lane with a status file; `ingest.board` holds every task of its last fetch with its upstream `status` and the `lanes` that work on it, and `ingest.board.statuses` the statuses to show, in order. Optional: each task's `assignees` and `group`, and the board's `me`, `done_days`, `workflow` and `sections`; a front end shows the board only in the lane's detail (references/ingest.md, The view) |
 | `ingest_from` | an ingest lane fed the lane |
 | `lifecycle` | the lane joined a lifecycle ([lifecycle.md](lifecycle.md)): `{name, file, items, index, count, since, stages: [{id, on, by, status, manual, lane, done, at, who}], stage, status, lane, next: {id, on, by, status, manual}, problem, deploy_window}`; the panel shows the stage and, when `next.by` is `me`, the user's button for `next.on` (and `[problem]`) |
