@@ -586,24 +586,11 @@ if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
 fi
 ! git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null || base="origin/$base"
 stale="" todo=""
-while IFS=$'\t' read -r n kind passed; do
+while IFS=$'\t' read -r n kind; do
     [ -n "$n" ] || continue
-    ! pass_holds "$repo" "${passed#-}" "$head" "$base" || continue
     stale="${stale:+$stale, }$n"
     todo="${todo:+$todo, }rerun $kind $n on ${head:0:7}"
-# A review that does not need the last implementer node reviewed something else (a plan): its pass
-# does not hang on the head. A skipped implementer node changed nothing.
-done <<<"$(jq -r '. as $l
-    | def before($n): ($l.graph[$n].needs // [])[] | ., before(.);
-      [$l.graph | to_entries[] | select((.value.access == "write" or ((.value.agent // "") | test("implementer")))
-          and $l.nodes[.key].status != "skipped") | .key] as $impls
-    | ($impls - [$impls[] | before(.)]) as $last
-    | .nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
-    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))
-          and (($last | length) == 0 or any(before($n); IN($last[])))
-          # a hotfix lane has no gate: its last implementer node is the one record of the head it checked
-          or ($l.pattern == "hotfix" and IN($n; $last[]))))
-    | [$n, (if ($g.gate // "") != "" then "gate" elif (($g.agent // "") | test("review")) then "review" else "implementer" end), ($s.head // "-")] | @tsv' <<<"$l")"
+done <<<"$(stale_passes "$repo" "$l" "$head" "$base")"
 [ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7} and the lane's own diff against $base changed" "$todo" land
 pj_review
 # a merge without a new version is never installed (self-update.sh compares versions)
