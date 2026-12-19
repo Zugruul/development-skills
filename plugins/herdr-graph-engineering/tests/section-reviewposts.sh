@@ -231,8 +231,12 @@ for vw in fixed "partly fixed" "not fixed" conceded disputed; do
     rpvar "/^Verdict: /{s/.*/Verdict: $vw/;n;d;}"
     check "a reply of the verdict \"$vw\" alone is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
 done
+# an approval, so the check runs on but records nothing
+rpapi APPROVED "$RP_HEAD" "$summary"
 rpvar 's/^Verdict: already fixed$/Verdict: conceded/'
-check_absent "a conceded verdict with its text is a reply" "has no text" "$(rpcheck3 --reply 7)"
+out="$(rpcheck3 --reply 7)"
+check "a conceded verdict with its text: the check runs" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
+check_absent "a conceded verdict with its text is a reply" "has no text" "$out"
 # the verdict and the reply text on one line ("Verdict: <text>", Addition 7): the text after the
 # verdict word is the reply. The review is an approval here, so nothing is recorded: only the reply
 # lines are checked.
