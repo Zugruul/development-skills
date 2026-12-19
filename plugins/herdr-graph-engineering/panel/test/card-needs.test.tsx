@@ -95,11 +95,11 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   const lines = cardText(INITIAL);
   assert.equal(lines.length, 6, 'two or more need you: the id line, the also: line, then the rule');
   assert.match(lines[4] ?? '', /^▌ also: ● Bump the version/);
-  assert.match(lines[4] ?? '', /then 1 more$/);
+  assert.match(lines[4] ?? '', /\[N address all \(3\)\]$/, '[N address all (3)] in the place of "then 1 more"');
   assert.match(cardText(run(INITIAL, SHIFT_R))[4] ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
   const two: ViewSnapshot = {...SNAP, needs: [need(2, 'Bump the version')]};
   assert.match(cardText(INITIAL, two)[4] ?? '', /^▌ also: checkout-retry/);
-  assert.doesNotMatch(cardText(INITIAL, two)[4] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
+  assert.doesNotMatch(cardText(INITIAL, two)[4] ?? '', /more/, 'two items: no "then N more"');
 });
 
 const REPORT = '/work/example-app/.git/herdr-graph/reports/retry-limit-20261211T090000.md';

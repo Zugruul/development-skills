@@ -103,10 +103,11 @@ export function reasonRows(m: Move, links: Links, buttons: readonly CardButton[]
   return reasonLines(m, links, fitButtons(buttons, width - 2), width - 2, Math.max(1, Math.min(6, 2 + Math.floor((paneRows - CARD_FULL_ROWS) / 6))), 'fg').length;
 }
 
-/** The also: line's item: the NEEDS YOU item after the card's (its name, since when), and how many more come after it. */
+/** The also: line's item: the NEEDS YOU item after the card's (its name, since when), how many more come after it, and how many NEEDS YOU items there are. */
 export interface CardAlso {
   readonly move: Move;
   readonly more: number;
+  readonly count: number;
 }
 
 /** The also: line of the card on move `index`: the tier 1 move after it (wrapping), else the first; null with fewer than two tier 1 moves. */
@@ -115,7 +116,7 @@ export function alsoOf(ms: readonly Move[], index: number): CardAlso | null {
   if (t1.length < 2) return null;
   const at = t1.indexOf(ms[index] as Move);
   const move = (at >= 0 ? t1[(at + 1) % t1.length] : t1[0]) as Move;
-  return {move, more: t1.length - (at >= 0 ? 2 : 1)};
+  return {move, more: t1.length - (at >= 0 ? 2 : 1), count: t1.length};
 }
 
 /** What the card shows: the moves, the current one and its buttons, the snapshot's now; and for the empty line the filter and the working lanes. */
@@ -131,9 +132,15 @@ export interface CardView {
   readonly also?: CardAlso | null;
   /** The references that exist, with their links (source/reason-links.ts). */
   readonly links?: ReadonlyMap<string, ReasonLink>;
+  /** The mark of [N address all] on the also: line ("…" while it runs, ✓ or ✗ after): label in, button text out (model/targets.ts markedLabel). */
+  readonly addressAll?: (label: string) => string;
 }
 
 const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
+
+/** [N address all] on the also: line, as on the NEEDS YOU header (model/rows.ts ADDRESS_ALL_MARK), and its pending key (state/update.ts effectTarget). */
+export const ADDRESS_ALL_LABEL = 'N address all';
+export const ADDRESS_ALL_TARGET = 'address-all';
 
 /** The colour name of a card colour: the section colours of the list (model/tones.ts). */
 export const CARD_COLOR: Readonly<Record<CardColour, ColorName>> = {
@@ -254,12 +261,20 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   });
   const rule: CardLine = [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}];
   if (!also) return [...head, ...reason, line3, rule];
-  const more = also.more > 0 ? `then ${also.more} more` : '';
   const alsoAge = ageText(also.move.since, view.now);
   const lead = '▌ also: ';
-  const what = fit(`${also.move.name}${alsoAge ? ` · ${alsoAge}` : ''}`, Math.max(0, width - lead.length - more.length - 1));
-  const gap = Math.max(1, width - lead.length - what.length - more.length);
-  const line4: CardLine = [bar, {text: 'also: ', tone: 'grey'}, {text: what, tone: 'grey'}, ...(more ? [{text: ' '.repeat(gap), tone: 'dim' as const}, {text: more, tone: 'grey' as const}] : [])];
+  const name = `${also.move.name}${alsoAge ? ` · ${alsoAge}` : ''}`;
+  // [N address all (8)] at the right, where "then N more" was: with the count while the name still fits whole, else
+  // without it while some of the name fits, else none (key N still works)
+  const mark = view.addressAll ?? ((label: string): string => `[${label}]`);
+  const withCount = mark(`${ADDRESS_ALL_LABEL} (${also.count})`);
+  const plain = mark(ADDRESS_ALL_LABEL);
+  const all = lead.length + name.length + 1 + withCount.length <= width ? withCount : lead.length + Math.min(name.length, 12) + 1 + plain.length <= width ? plain : '';
+  const what = fit(name, Math.max(0, width - lead.length - all.length - (all ? 1 : 0)));
+  const gap = Math.max(1, width - lead.length - what.length - all.length);
+  const allIntent: Intent = {type: 'addressAll'};
+  const line4: CardLine = [bar, {text: 'also: ', tone: 'grey'}, {text: what, tone: 'grey'},
+    ...(all ? [{text: ' '.repeat(gap), tone: 'dim' as const}, {text: all, tone: buttonTone(all), intent: allIntent}] : [])];
   return [...head, ...reason, line3, line4, rule];
 }
 
