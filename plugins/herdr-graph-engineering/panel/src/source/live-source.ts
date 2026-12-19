@@ -352,7 +352,9 @@ export class LiveSource implements ViewSource {
   private build(): ViewSnapshot {
     const lanes = this.files.current();
     const sorted = [...this.sessions.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    const needs = sorted.flatMap(([, st]) => st.needs);
+    // a need linked to a lane that still works waits under that lane (view.json waiting_needs), not under NEEDS YOU
+    const held = new Set(lanes.lanes.flatMap((l) => (l.waiting_needs ?? []).map((w) => `${w.session}:${w.id}`)));
+    const needs = sorted.flatMap(([, st]) => st.needs).filter((n) => !held.has(`${n.session}:${n.id}`));
     const notes = sorted.flatMap(([, st]) => st.notes);
     const problems = [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
       ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)];
