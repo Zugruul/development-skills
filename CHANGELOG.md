@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.17 — 2026-12-19
+
+- fix(herdr-graph-engineering): a session need linked to a lane waits under it while the lane works (#1043) (`95c6abba`)
+
 ### v0.145.16 — 2026-12-19
 
 - fix(herdr-graph-engineering): handled events close by themselves and orchestrator reminders stay out of NEEDS YOU (#1046) (`1a548ed7`)
