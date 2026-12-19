@@ -294,6 +294,9 @@ autoask_active() { # session
 # artifact-proofs: proof attached to pull requests (src/artifactproofs.sh)
 # shellcheck source-path=SCRIPTDIR source=artifactproofs.sh
 . "${BASH_SOURCE[0]%/*}/artifactproofs.sh"
+# auto-resolve-conflicts: a conflicting pull request goes back to its implementer (src/autoresolve.sh)
+# shellcheck source-path=SCRIPTDIR source=autoresolve.sh
+. "${BASH_SOURCE[0]%/*}/autoresolve.sh"
 
 # the session monitor (off by default; session scope only): one monitor lane per orchestrator
 # session that watches every open lane and the host health (session-monitor.sh). "on (session)" or
