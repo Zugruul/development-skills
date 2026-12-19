@@ -1,5 +1,6 @@
+                                   [configure]
 NO INITIATIVE
 ›▾ Hedge maze                            quiet
    ░░░░░░░░ 0/2
-    ○ long-reason  paused: wait… paused 1h 30m
-    ○ no-reason  paused: reason… paused 1h 30m
+    ○ long-reason                paused 1h 30m
+    ○ no-reason                  paused 1h 30m

@@ -26,10 +26,10 @@
 #                                      the panel's click: clear the orchestrator's input box and type
 #                                      prompt I (from 0) of its needs entry N, then one Enter (none
 #                                      when the box could not be seen to clear)
-#                                      (src/events.sh click_prompt; exit 1: nothing typed, and why;
-#                                      while the orchestrator works the click waits, and a click
-#                                      on the waiting prompt cancels it)
-#                                      A click waits 60 s at most, and never under AFK. A push
+#                                      (src/events.sh click_prompt; exit 1: not submitted, and why;
+#                                      while the orchestrator works the prompt goes to it as a
+#                                      queued message, herdr agent prompt)
+#                                      A push
 #                                      first removes a typed prompt left unsent for 60 s (or
 #                                      under AFK), only while the box holds exactly that text
 #   notify.sh prompt --session S --retry  the panel's poll: type the waiting prompt once the

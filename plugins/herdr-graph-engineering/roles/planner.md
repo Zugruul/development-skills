@@ -29,7 +29,7 @@ Write the pattern as YAML to `{output_path}`, then below it, as comments (`# ...
 ## A plan for the user
 When you wrote a plan the user must approve and you wait for their decision, record it once, before your RESULT line:
 `bash {scripts}/lane.sh plan --repo {repo} --lane {lane} --ref <the plan, .md or .html>`.
-It puts the plan in NEEDS YOU with an [open plan] link and the options approve, decline, steer and fix, and wakes the orchestrator. A Markdown plan gets its HTML view. Write a Markdown plan with the sections of `references/brief-format.md`, "Plan files" (a plain-words part, then a technical part, with Mermaid, a breakdown table and charts), concise and coherent, unless the setting `plan-format` names another presentation. A new revision replaces the open item: record each revision the same way.
+It puts the plan in NEEDS YOU with an [open plan] link and the options approve, decline, steer and fix, and wakes the orchestrator. A Markdown plan gets its HTML view. Write a Markdown plan with the sections of `references/brief-format.md`, "Plan files" (a plain-words part, then a technical part, with Mermaid, a breakdown table and charts), concise and coherent, unless the setting `plan-format` names another presentation. Any other document you write for the user (a guide, a report) follows "Document views" in the same file. A new revision replaces the open item: record each revision the same way.
 
 ## Ask
 When the idea is unclear, stop and ask in this pane.

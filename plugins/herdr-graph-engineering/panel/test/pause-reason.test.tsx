@@ -130,7 +130,7 @@ test('a click under the pause still hits what it is on', () => {
   assert.match(lineText(detailLines(l, 'graph', NOW, d.width, 0, {height: d.height - 4, mapLayout: 'tall'})[station]!), /sketch paused/);
 });
 
-test('golden: the epics rows of paused lanes say why', () => {
+test('golden: the epics rows of paused lanes say paused (their details and the control screen say why)', () => {
   const names = ['long-reason', 'no-reason'];
   const lanes = names.map((n) => ({...(CASES[n] as Lane), lane: n}));
   const show = {epics: [epic('maze', 'Hedge maze', names.map((n) => ref(n, 'paused')))]};

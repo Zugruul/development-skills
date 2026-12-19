@@ -39,6 +39,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `engine.sh tick / why --lane L / start --lane L --node N / close --lane L [--yes] [--abandon or --force --yes --text WORDS] / pause / resume / loop --ensure` | the one engine: it moves every lane and prints who acts (section 3) |
 | `engine.sh facts [--refresh] [--repo R] [--lane L]` | the GitHub pull request facts cache: its status, or a fetch now (section 3) |
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views (section 3) |
+| `plan-view.sh open-file --file F.md` | render a report or guide and open it in the browser (`brief-format.md`, "Document views") |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
 | `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's explicit word with `--bypass-checks` (running.md, "Merge on the user's word") |
 | `kind.sh --role R [--not KIND] [--without KIND] [--lane L] --list / --kind K / --remember K` | a role's installed kinds that `preferred-agents` allows (recommended first), the chosen one's arguments, the standing choice |
@@ -127,7 +128,7 @@ A monitor lane is named `monitor-<slug>`. A monitor lane never writes to NEEDS Y
 
 ## Reports
 
-Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A finished review: print `review-table.sh` as is. Before a report run `drift.sh` (section 4) and the cleanup check (section 6), and record what they show: no lane is WORKING while its agent waits or ended. Overall: `report.md`, "Measuring". After each lane change run `bash "../../scripts/status.sh" --tokens`, and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.
+Report in the format of `../../references/report.md` (TL;DR first) after any lane changes section, when the user asks, and when you stop. A finished review: print `review-table.sh` as is. Show a report the user reads with `open-file`, never hand-made HTML. Before a report run `drift.sh` (section 4) and the cleanup check (section 6), and record what they show: no lane is WORKING while its agent waits or ended. Overall: `report.md`, "Measuring". After each lane change run `bash "../../scripts/status.sh" --tokens`, and `herdr plugin action invoke herdr-graph-engineering.graph.refresh` if the panel is installed.
 
 An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind>`. A `recorded question <id>`: record it (`lane.sh answer --id <id>`) before any other step, then treat it as typed here. A `live ask` or a `legacy item` is no recorded question: never `lane.sh answer`; follow "Answers typed in the panel" in `../../references/start-item.md`. Panel messages starting `Start NEEDS YOU item` or `Closed lanes request v1`: that section of `start-item.md` or `closing.md`.
 

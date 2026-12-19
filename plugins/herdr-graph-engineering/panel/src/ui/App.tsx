@@ -80,7 +80,7 @@ const NO_STREAMS = (): undefined => undefined;
 
 /** A text box takes the keys: the filter, the answer, the request of [set up epics]. */
 const inText = (s: PanelState): boolean => s.filterEditing || isTextPopup(s.popup);
-const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup ? 'popup' : 'list');
+const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup?.kind === 'epicsConfig' ? 'epicsConfig' : s.popup ? 'popup' : 'list');
 
 const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
@@ -349,7 +349,7 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} typing={typing} />}
+        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} epicsConfig={state.epicsConfig} typing={typing} />}
     </Box>
   );
 }

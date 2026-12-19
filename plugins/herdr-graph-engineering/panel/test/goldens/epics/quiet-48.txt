@@ -1,27 +1,28 @@
+                                   [configure]
 A GREEN GARDEN
  ▾ Raised beds                         working
-   ██████░░ 4/5  fill-beds runs
-    ● fill-beds  review-code  reviewing 1h 30m
+   ██████░░ 4/5
+    ● fill-beds               reviewing 1h 30m
 
  ▾ New fence                     ready to land
-   █████░░░ 2/3  land paint-fence
+   █████░░░ 2/3
 ›   ✓ paint-fence              landable 1h 30m
 
 TOOLS THAT LAST
  ▸ Sharp shears                      closeable
-   ████████ 3/3  check "done when"
+   ████████ 3/3
 
 NO INITIATIVE
  ▾ A pond                               queued
-   ░░░░░░░░ 0/1  dig-pond is queued
+   ░░░░░░░░ 0/1
     ○ dig-pond                   queued 1h 30m
 
 PARKED
  ▾ Hedge maze                           parked
    ░░░░░░░░ 0/1
-    ○ draw-maze  paused: reason… paused 1h 30m
+    ○ draw-maze                  paused 1h 30m
 
  ▾ No epic  1 open
-    ● sweep-yard  impl          working 1h 30m
+    ● sweep-yard                working 1h 30m
 
  ▸ Done                       1 epic · 14 days
