@@ -14,7 +14,7 @@ It shows at the top of the panel's NEEDS YOU under its `--title`: a few words (o
 
 When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 
-While AFK is on, resolve it yourself first when it is simple and non-destructive, and record it with `decide.sh` (the `settings` skill, `afk`, the tier 1 tables). Add a need only for what you cannot resolve: a destructive action, an approval the user keeps, spending, installs or secrets, or a real choice that no recorded word settles. Never block on it yourself: send the work to the lane's agent or to a new agent.
+While AFK is on, resolve it yourself first when it is simple and non-destructive, and record it with `decide.sh` (the `settings` skill, `afk`, the tier 1 tables). Add a need only for what you cannot resolve: a destructive action, an approval the user keeps, spending, installs or secrets, or a decision that cannot be undone (all of tier 3). A choice that can be undone (a split of work into lanes, a choice between plan options, a choice inside the lane checkout) is tier 2: decide it with a fresh second opinion; it does not wait. Never block on it yourself: send the work to the lane's agent or to a new agent.
 
 **Link an item to its lane.** When the item is about a lane (a merge, a review, a check on a preview of its pull request), pass `--lane L --repo R`:
 

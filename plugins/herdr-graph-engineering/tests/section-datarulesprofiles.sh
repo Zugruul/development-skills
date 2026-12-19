@@ -200,7 +200,7 @@ dp_rules
 mkdir -p "$KD_REPO/.git/herdr-graph"
 printf 'lane: kd1\npattern: impl\nstate: working\ndata: {tags: [pii], from: [test]}\ngraph: {}\nnodes: {}\n' >"$KD_REPO/.git/herdr-graph/kd1.yaml"
 out="$(kd --role reviewer --scenario second-opinion --repo "$KD_REPO" --lane kd1 --not codex)"
-check "kind --lane: the lane's mark picks an allowed profile" "PROFILE opencode-bedrock" "$out"
+check "kind --lane: the lane's mark picks an allowed profile (a second opinion may be the --not kind)" "PROFILE codex-pii" "$out"
 
 echo "-- verify --self: the started agent checks its own profile, in its own env"
 dp_rules
