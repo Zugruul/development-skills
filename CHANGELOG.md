@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.147.3 — 2026-12-19
+
+- fix(herdr-graph-engineering): a new lane never reuses an old branch (#1063) (`b2c7e2db`)
+
 ### v0.147.2 — 2026-12-19
 
 - fix(herdr-graph-engineering): lint passes on main (#1062) (`943ef663`)
