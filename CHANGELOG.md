@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.12 — 2026-12-19
+
+- fix(herdr-graph-engineering): the files of a question in the answer popup open with a click or Alt+<n> (#1041) (`0ddd2aff`)
+
 ### v0.145.11 — 2026-12-19
 
 - fix(herdr-graph-engineering): the folded NEEDS YOU header names the current item when no card is drawn (#1040) (`fa6899a6`)
