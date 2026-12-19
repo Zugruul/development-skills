@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): auto-resolve-conflicts setting (#1067) (`080584a8`)
+
 ### v0.148.0 — 2026-12-19
 
 - feat(herdr-graph-engineering): address all NEEDS YOU items from the card (#1065) (`99063775`)
