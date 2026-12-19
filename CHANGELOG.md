@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.15 — 2026-12-19
+
+- fix(herdr-graph-engineering): a failed monitor check is a NEXT or NEEDS YOU item with [why] and [fix] (#1045) (`5f386e57`)
+
 ### v0.145.14 — 2026-12-19
 
 - fix(herdr-graph-engineering): the plan's HTML view is one two-part document with offline diagrams and charts (#1044) (`54abaf74`)
