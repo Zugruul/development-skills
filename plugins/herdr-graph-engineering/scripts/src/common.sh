@@ -118,7 +118,7 @@ open_in_browser() {
     [ "$(type -t browser_command)" = function ] || . "${BASH_SOURCE[0]%/*}/browser.sh"
     out="$(browser_command "$1" 2>&1)" || { OPEN_WHY="${out##*$'\n'}"; return 1; }
     while IFS= read -r l; do cmd+=("$l"); done <<<"$out"
-    (nohup "${cmd[@]}" </dev/null >/dev/null 2>&1 &)
+    (nohup ${cmd[@]+"${cmd[@]}"} </dev/null >/dev/null 2>&1 &)
     return 0
 }
 

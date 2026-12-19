@@ -899,7 +899,7 @@ do_finding() {
                 qtext="$(finding_question "$f" "$id" "$round" "$note")"
                 local qopts=() o
                 while IFS= read -r o; do qopts+=(--option "$o"); done < <(finding_options "$f")
-                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" "${qopts[@]}" 2>&1)" || die "$out" 6
+                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" ${qopts[@]+"${qopts[@]}"} 2>&1)" || die "$out" 6
                 q="$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | head -1)" ;;
             act)
                 [ "$(jq -r .tier <<<"$f")" != user ] || die "USER TIER: finding $id is tier user: route it --to user" 6
