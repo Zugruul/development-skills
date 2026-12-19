@@ -11,6 +11,9 @@
 #
 # Usage (every command takes --repo DIR, default: the current directory; --task L is --lane L):
 #   lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT [--input K=V]... [--gate CMD] [--gate-unchecked] [--branch B]
+#               [--branch-new | --reuse-branch]   a branch B that exists (locally or as the push remote's tracking
+#               ref) and is not its base (--base, else the remote's primary branch) is refused (BRANCH EXISTS, 6)
+#               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
@@ -425,11 +428,40 @@ if [ "$cmd" = standup ] && [ "$sub" = summary ]; then
     set -- ${su_args[@]+"${su_args[@]}"}
 fi
 pr_add="" pr_remove=""
+# branch_check REPO BRANCH BASE: a lane branch that exists already (locally, or as the push remote's
+# tracking ref) and does not equal its base would start the lane on an old tree. Prints nothing when
+# BRANCH is new or equals the base; else "<where>\t<n behind>\t<base>\t<next free name>". BASE empty:
+# the remote's copy of the primary checkout's branch. Local refs only: no network call.
+branch_check() {
+    local r="$1" b="$2" bref="$3" rm where="" c bc tip="" ok=1 n free i=2 ref
+    rm="$(git -C "$r" config --get remote.pushDefault 2>/dev/null)"
+    [ -n "$rm" ] || rm=origin
+    git -C "$r" remote get-url "$rm" >/dev/null 2>&1 || rm=""
+    if [ -z "$bref" ]; then
+        bref="$(git -C "$r" symbolic-ref -q --short HEAD 2>/dev/null)"
+        [ -z "$rm" ] || ! git -C "$r" rev-parse -q --verify "refs/remotes/$rm/$bref^{commit}" >/dev/null || bref="$rm/$bref"
+    fi
+    bc="$(git -C "$r" rev-parse -q --verify "$bref^{commit}" 2>/dev/null)" || bc=""
+    for ref in "refs/heads/$b" ${rm:+"refs/remotes/$rm/$b"}; do
+        c="$(git -C "$r" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)" || continue
+        case "$ref" in refs/heads/*) where="local" ;; *) where="${where:+$where and }on $rm" ;; esac
+        [ -n "$tip" ] || tip="$c"
+        [ "$c" = "$bc" ] || ok=0
+    done
+    [ -n "$tip" ] && [ "$ok" -eq 0 ] || return 0
+    n="?"
+    [ -z "$bc" ] || n="$(git -C "$r" rev-list --count "$tip..$bc" 2>/dev/null)" || n="?"
+    while git -C "$r" rev-parse -q --verify "refs/heads/$b-$i" >/dev/null ||
+        { [ -n "$rm" ] && git -C "$r" rev-parse -q --verify "refs/remotes/$rm/$b-$i" >/dev/null; }; do i=$((i + 1)); done
+    free="$b-$i"
+    printf '%s\t%s\t%s\t%s\n' "$where" "$n" "${bref:-HEAD}" "$free"
+}
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
 model_valid() { [ -n "$1" ] && case "$1" in *[!][A-Za-z0-9._:/@+-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0 live_ask=0
+branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
@@ -518,6 +550,8 @@ while [ $# -gt 0 ]; do
         --plan-wait) planwait=1; shift ;;
         --after-merge) after_merge=true; shift ;;
         --queued) queued=1; shift ;;
+        --branch-new) branch_new=1; shift ;;
+        --reuse-branch) reuse_branch=1; shift ;;
         --after) need_value "$1" $#; after="$2"; shift 2 ;;
         --if-after) need_value "$1" $#; ifafter="$2"; shift 2 ;;
         --targets) need_value "$1" $#; targets="$2"; shift 2 ;;
@@ -950,6 +984,17 @@ new)
         [ "$after" != "merged:$lane" ] && [ "$after" != "done:$lane" ] || die "a lane cannot wait for itself" 2
     else
         [ -z "$after$base" ] || die "--after and --base are only for a queued lane (--queued)" 2
+    fi
+    # an existing branch that is not the base is never taken by chance: refused, or with --branch-new
+    # the next free name; --reuse-branch takes it on purpose
+    if [ -n "$branch" ] && [ "$reuse_branch" -eq 0 ]; then
+        bchk="$(branch_check "$repo" "$branch" "$base")"
+        if [ -n "$bchk" ]; then
+            IFS=$'\t' read -r bwhere bbehind bbase bfree <<<"$bchk"
+            [ "$branch_new" -eq 1 ] || die "BRANCH EXISTS: $branch ($bwhere, $bbehind commits behind $bbase); pass another --branch, for example $bfree (--branch-new takes it; --reuse-branch keeps $branch)" 6
+            printf 'BRANCH NEW: %s exists (%s, %s commits behind %s); the lane takes %s\n' "$branch" "$bwhere" "$bbehind" "$bbase" "$bfree" >&2
+            branch="$bfree"
+        fi
     fi
     if [ -n "$pattern_file" ]; then
         [ -f "$pattern_file" ] || die "NO PATTERN FILE: $pattern_file" 6
