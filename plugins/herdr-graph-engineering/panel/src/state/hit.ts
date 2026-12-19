@@ -246,15 +246,19 @@ function monitorHit(state: PanelState, row: Row, idx: number, line: number, col:
   return isSelectable(row) ? () => onMonitors(state, ctx, (s, c) => rowClick(s, row, idx, line, col, {...ctx, ...c, popup: ctx.popup, layout: {...ctx.layout, listWidth: width}})) : null;
 }
 
-/** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it, the number of a pull request opens it in the browser. */
+/** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it, the number of a pull request (its line or the PRs column) opens it in the browser, [configure] opens the settings. */
 function epicsHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
   const idx = epicsLineAt(line, ctx);
   const monitor = ctx.epics?.monitors[idx];
   if (monitor) return monitorHit(state, monitor, idx, line, col, ctx);
   const at = epicsSeg(line, col, ctx);
+  // [configure] in the table's first line: the settings of this screen
+  if (at?.configure) return () => update(state, {type: 'epicsConfig'}, ctx);
   if (at?.item === undefined) return null;
   const index = at.item;
-  return () => update(state, {type: at.fold !== undefined ? 'epicsFold' : at.open ? 'epicsPr' : 'epicsItem', index}, ctx);
+  if (at.fold !== undefined) return () => update(state, {type: 'epicsFold', index}, ctx);
+  const url = at.open;
+  return () => update(state, url ? {type: 'epicsPr', index, url} : {type: 'epicsItem', index}, ctx);
 }
 
 /** A click on the standup screen: a change selects it (a second click opens its lane), a heading or its marker folds or unfolds it, [copy] copies its day, #N opens the PR, the last line's buttons act. */

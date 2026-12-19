@@ -7,13 +7,13 @@
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  A GREEN GARDEN
   ▾ Raised beds                         working
-    ██████░░ 4/5  fill-beds runs
-     ● fill-beds  review-code  reviewing 1h 30m
+    ██████░░ 4/5
+     ● fill-beds               reviewing 1h 30m
 
   ▾ New fence !1 ↔2                   needs you
-    ████░░░░ 2/4  answer paint-fence
- › ▾ ! paint-fence  pick       needs you 1h 30m
-  ↓ lines 1–8 of 30 · ↑↓ PgUp PgDn
+    ████░░░░ 2/4  #712 #715
+ › ▾ ! paint-fence  #712 #715  needs you 1h 30m
+ ↑↓ lines 2–9 of 31 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
  paint-fence  needs · pair  (Esc: back)
  ‹ gra●  rep  act  4 info  obs  sta ›

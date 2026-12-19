@@ -62,20 +62,20 @@ test('closeable: folded by default; open, it shows its "done when" sentence, or 
   assert.deepEqual(names(view(s)), ['# No initiative', '> Apples', '> Berries']);
   const open = setFold(setFold(NONE, 'e:a', false, true), 'e:b', false, true);
   assert.deepEqual(names(view(s, {folds: open})), ['# No initiative', 'v Apples', '"done when: The basket is full.', 'v Berries', '"done when: not set']);
-  assert.match(lineOf(text(s), 'Apples'), /closeable\s+██████████ 2\/2\s+check "done when"/);
+  assert.match(lineOf(text(s), 'Apples'), /closeable\s+██████████ 2\/2\s+-$/);
   const noText: Show = {epics: [epic('a', 'Apples', closedRefs(2, 'pick'), {work_text: ''})]};
   assert.match(lineOf(text(noText), 'Apples'), /closeable\s+██████████ 2\/2/, 'the same word when the data has no text');
 });
 
-test('an epic with no task is 0/0 and quiet, with no next step; an unknown initiative counts as none', () => {
+test('an epic with no task is 0/0 and quiet, with no pull request; an unknown initiative counts as none', () => {
   const s: Show = {initiatives: [initiative('green', 'A green garden')], epics: [epic('a', 'Apples', []), epic('b', 'Berries', [ref('wash', 'working')], {initiative: 'gone'})]};
   assert.deepEqual(names(view(s)), ['# No initiative', 'v Apples', 'v Berries', '- wash']);
-  assert.match(lineOf(text(s), 'Apples'), /quiet\s+░░░░░░░░░░ 0\/0$/);
+  assert.match(lineOf(text(s), 'Apples'), /quiet\s+░░░░░░░░░░ 0\/0\s+-$/);
 });
 
-test('a parked epic: the word parked, no next step, its !n and its tasks stay', () => {
+test('a parked epic: the word parked, no pull request, its !n and its tasks stay', () => {
   const s: Show = {epics: [epic('a', 'Apples', [ref('pick', 'needs')], {state: 'parked'})]};
-  assert.match(lineOf(text(s), 'Apples'), /Apples !1\s+parked\s+░░░░░░░░░░ 0\/1$/);
+  assert.match(lineOf(text(s), 'Apples'), /Apples !1\s+parked\s+░░░░░░░░░░ 0\/1\s+-$/);
   assert.deepEqual(names(view(s)), ['# Parked', 'v Apples', '- pick']);
 });
 
@@ -96,7 +96,7 @@ test('a closed epic with an open task stays with its initiative, whenever it was
   const closed = (lanes: Record<string, unknown>[], at: string): Show => ({initiatives: [initiative('green', 'A green garden', {state: 'closed'})], epics: [epic('a', 'Apples', lanes, {initiative: 'green', state: 'closed', closed_at: at})]});
   const open = closed([ref('pick', 'needs'), ...closedRefs(1, 'wash')], '2026-02-28T12:00:00Z');
   assert.deepEqual(names(view(open)), ['# A green garden', 'v Apples', '- pick']);
-  assert.match(lineOf(text(open), 'Apples'), /Apples !1\s+closed\s+█████░░░░░ 1\/2\s+answer pick/);
+  assert.match(lineOf(text(open), 'Apples'), /Apples !1\s+closed\s+█████░░░░░ 1\/2\s+-$/);
   assert.deepEqual(names(view(closed(closedRefs(2, 'wash'), '2026-02-28T12:00:00Z'))), [], 'closed 20 days ago, no open task: it does not show');
   assert.deepEqual(names(view(closed(closedRefs(2, 'wash'), ''))), [], 'no close date: it does not show');
   assert.deepEqual(names(view(closed(closedRefs(2, 'wash'), '2026-03-17T12:00:00Z'))), ['> Done 1'], 'closed 3 days ago: in Done, and the closed initiative has no heading');
@@ -110,7 +110,7 @@ test('closed epics with an open task come after the open ones of the initiative'
 test('Done open: each closed epic with its count and its close date', () => {
   const folds = setFold(NONE, 'done', false, true);
   assert.ok(names(view(GARDEN, {folds})).includes('x Stone path'));
-  assert.match(lineOf(text(GARDEN, 108, {folds}), 'Stone path'), /✓ Stone path\s+2\/2\s+closed 2026-03-17$/);
+  assert.match(lineOf(text(GARDEN, 108, {folds}), 'Stone path'), /✓ Stone path\s+2026-03-17\s+2\/2\s+-$/);
   assert.match(lineOf(text(GARDEN, 46, {folds}), 'Stone path'), /✓ Stone path\s+2\/2 2026-03-17$/);
   assert.match(lineOf(text(GARDEN), '▸ Done'), /Done\s+1 epic · 14 days$/);
 });
@@ -135,18 +135,18 @@ test('a task that is done and not closed is not in the count', () => {
   assert.match(lineOf(text({epics: [epic('a', 'Apples', [ref('pick', 'done'), ...closedRefs(1, 'wash')])]}), 'Apples'), /1\/2/);
 });
 
-test('a task row: state, age and step from the lane; with no lane in the snapshot the section of the output and no age', () => {
+test('a task row: state and age from the lane, its PRs; with no lane in the snapshot the section of the output and no age', () => {
   const lines = text(GARDEN, 108, {lanes: LANES.filter((l) => l.lane !== 'fill-beds')});
-  assert.match(lineOf(lines, '! paint-fence'), /needs you\s+1h 30m\s+pick$/, 'the step of a task that asks is the step that asks');
-  assert.match(lineOf(lines, '● post-holes'), /working\s+1h 30m\s+dig$/);
-  assert.match(lineOf(lines, '● fill-beds'), /reviewing$/);
-  assert.match(lineOf(lines, '○ dig-pond'), /queued\s+1h 30m$/);
+  assert.match(lineOf(lines, '! paint-fence'), /needs you\s+1h 30m\s+-$/);
+  assert.match(lineOf(lines, '● post-holes'), /working\s+1h 30m\s+-$/);
+  assert.match(lineOf(lines, '● fill-beds'), /reviewing\s+-$/);
+  assert.match(lineOf(lines, '○ dig-pond'), /queued\s+1h 30m\s+-$/);
 });
 
-test('a folded epic keeps its !n, its count and its next step, and hides its tasks', () => {
+test('a folded epic keeps its !n, its count and its PRs, and hides its tasks', () => {
   const folds = setFold(NONE, 'e:fence', true, false);
   assert.ok(!names(view(GARDEN, {folds})).includes('- paint-fence'));
-  assert.match(lineOf(text(GARDEN, 108, {folds}), 'New fence'), /▸ New fence !1 ↔2\s+needs you\s+█████░░░░░ 2\/4\s+answer paint-fence/);
+  assert.match(lineOf(text(GARDEN, 108, {folds}), 'New fence'), /▸ New fence !1 ↔2\s+needs you\s+█████░░░░░ 2\/4\s+-$/);
 });
 
 test('a long name is cut before the marks, at each width', () => {

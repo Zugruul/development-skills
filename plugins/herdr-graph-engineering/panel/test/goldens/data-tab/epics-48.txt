@@ -10,12 +10,12 @@
  ▸ ◉ watch-so… 11:50  2    the rain …  [stop] x
  ▸ ◉ watch-ra… 11:50  0    the rain …  [stop] x
 
+                                    [configure]
  A GREEN GARDEN
   ▾ Raised beds                         working
-    ██████░░ 4/5  fill-beds runs
-     ● fill-beds  review-code  reviewing 1h 30m
-
-  ↓ lines 1–10 of 33 · ↑↓ PgUp PgDn
+    ██████░░ 4/5
+     ● fill-beds               reviewing 1h 30m
+  ↓ lines 1–10 of 34 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
  watch-soil  monitoring · monitor  (Esc: back)
  ‹ gra  rep  act  inf  obs  sta  7 data ›

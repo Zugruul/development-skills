@@ -34,7 +34,7 @@ import type {ReasonLink} from '../model/reason.js';
 import {epicCursorIndex, epicsScreen, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicTask} from '../model/epics.js';
 import {markedLabel} from '../model/targets.js';
 import {buttonOff} from '../model/button-state.js';
-import {epicsLines, type SetupButton} from '../model/epics-cells.js';
+import {epicsConfigLines, epicsLines, type SetupButton} from '../model/epics-cells.js';
 import type {Line} from '../model/lines.js';
 import type {TabData} from '../model/data-tab.js';
 import {shownTab} from './intent.js';
@@ -135,10 +135,10 @@ function epicsLayout(state: PanelState, inp: Inputs, width: number) {
   const off = setupOff(state, {lanes: inp.lanes, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})});
   const setup: SetupButton = {text: markedLabel('set up epics', [SETUP_TARGET], state.pending, state.outcomes), off: off !== '', note: off};
   const lay = (folds: EpicFolds, cursor: PanelState['epicsCursor'] | 'none', cols: number) => {
-    const view = epicsView(read, lanes, folds, state.filter, inp.snap.now);
+    const view = epicsView(read, lanes, folds, state.filter, inp.snap.now, state.epicsConfig);
     const {rows: monitors, above} = epicsMonitors(inp.snap, lanes, state.flipped, state.filter, cols);
     const items = [...above.map((a) => a.item), ...view.items];
-    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now, setup);
+    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now, setup, state.epicsConfig);
     const top = monitors.length ? monitors.length + 1 : 0;
     const lines = [...Array.from({length: top}, (): Line => []), ...table.lines.map((l): Line => l.map((s) => (s.item === undefined ? s : {...s, item: s.item + above.length})))];
     const own = above.map((a) => a.line);
@@ -285,6 +285,9 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   } else if (p?.kind === 'look') {
     const lines = lookLines(state.look, p.cursor, tw);
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};
+  } else if (p?.kind === 'epicsConfig') {
+    const {lines} = epicsConfigLines(state.epicsConfig, p.cursor, tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.epicsConfig};
   }
   const statusLine = inp.paneRows - 1;
   const focusOff = epics !== null && buttonOff({act: 'focus', lane: focus?.lane ?? null}) !== '';

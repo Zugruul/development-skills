@@ -134,8 +134,12 @@ export type Intent =
   | {readonly type: 'epicsItem'; readonly index: number}
   /** A click on the marker ▾ ▸ of group `index` of the epics screen: it selects it and folds or opens it. */
   | {readonly type: 'epicsFold'; readonly index: number}
-  /** A click on the number of a pull request line of the epics screen, or on the board task id of a task (⇠ 86c5): it opens in the browser. */
-  | {readonly type: 'epicsPr'; readonly index: number}
+  /** A click on the number of a pull request line of the epics screen, on a number of its PRs column (url), or on the board task id of a task (⇠ 86c5): it opens in the browser. */
+  | {readonly type: 'epicsPr'; readonly index: number; readonly url?: string}
+  /** C or a click on [configure] on the epics screen: its settings popup opens; in the popup, C closes it. */
+  | {readonly type: 'epicsConfig'}
+  /** In the epics settings popup: toggle the row (Space, Enter, a click; row: a clicked row, else the cursor's), only its state shows (o), every state shows (a). */
+  | {readonly type: 'epicsConfigSet'; readonly op: 'toggle' | 'only' | 'all'; readonly row?: number}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'; readonly all?: true}
   /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */
