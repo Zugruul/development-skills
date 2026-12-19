@@ -400,6 +400,8 @@ ot_begin
 . "$HERE/src/agy.sh"
 # shellcheck source=src/files.sh
 . "$HERE/src/files.sh"
+# shellcheck source=src/owndiff.sh
+. "$HERE/src/owndiff.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -1234,6 +1236,20 @@ node)
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
         --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg bh "$bhead" --arg sum "$summary"
     record_agents
+    # an implementer's pass at a new head: each gate and review whose pass does not hold on it (the
+    # rule of merge.sh, src/owndiff.sh stale_passes) goes back to waiting, and so does the post step of
+    # such a review, so the lane is never landable on a check of an older head
+    if [ "$status" = done ] && [ "$result" != fail ] && [ -n "$node_head" ] &&
+        yq -e ".graph[\"$node\"] | .access == \"write\" or ((.agent // \"\") | test(\"implementer\"))" "$file" >/dev/null 2>&1; then
+        lj="$(read_json "$file")"
+        while IFS=$'\t' read -r sn skind; do
+            [ -n "$sn" ] && [ "$sn" != "$node" ] && [ "$skind" != implementer ] || continue
+            for x in "$sn" $(jq -r --arg r "$sn" "$STATE_JQ"'. as $l | .nodes | to_entries[] | select(.value.status == "done" and ($l | post_of(.key)) == $r) | .key' <<<"$lj"); do
+                bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$x" --status waiting \
+                    --note "rerun: its pass is on an older commit than the head ${node_head:0:7}, and the lane's own diff changed" >/dev/null
+            done
+        done <<<"$(stale_passes "$repo" "$lj" "$node_head" "$(lane_base "$repo" "$lj")")"
+    fi
     # a goal this call opened from a default text that says nothing about the work
     n="$node" id="$last_id" yq -e '(.goals // [])[] | select(.node == strenv(n) and .id > env(id) and (.source == "pattern" or .source == "retry-default"))' "$file" >/dev/null 2>&1 &&
         printf 'NO GOAL %s: pass --goal\n' "$node" >&2

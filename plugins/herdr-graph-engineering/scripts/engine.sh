@@ -1955,6 +1955,22 @@ rework_mark() {
         done
 }
 
+# landable_stale REPO FILE LANE LANE-JSON: each gate or review whose pass does not hold on the
+# branch head (src/owndiff.sh stale_passes, the rule of merge.sh) goes back to waiting, with a DID
+# line, so the lane is not landable and shows no approve-merge item while merge.sh would refuse it
+landable_stale() {
+    local r="$1" f="$2" n="$3" lj="$4" b head node kind
+    b="$(jq -r '.branch // ""' <<<"$lj")"
+    [ -n "$b" ] && head="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")" || return 0
+    while IFS=$'\t' read -r node kind; do
+        [ -n "$node" ] && [ "$kind" != implementer ] || continue
+        if lane_sh node --repo "$r" --lane "$n" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head ${head:0:7}, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$n" "$kind" "$node" "${head:0:7}"; MOVED=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$n" "$kind" "$node" "${head:0:7}"; fi
+    done <<<"$(stale_passes "$r" "$lj" "$head" "$(lane_base "$r" "$lj")")"
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
     local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu
@@ -1967,6 +1983,9 @@ reconcile() {
         fu="$(followup_nodes "$ve")"
         ve="$(jq -c --argjson fu "$fu" '(. // {}) + {followup: $fu}' <<<"$ve")"
         rework_mark "$r" "$f" "$fu"
+        # never landable on a pass of an older head (the rule of merge.sh): such passes rerun first
+        lj="$(read_json "$f" 2>/dev/null)" && { [ "$(jq -r '.state // ""' <<<"$lj")" = landable ] || [ "$(target "$lj" 0 "$ve")" = landable ]; } &&
+            landable_stale "$r" "$f" "$n" "$lj"
     fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
