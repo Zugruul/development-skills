@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.147.5 — 2026-12-19
+
+- fix(herdr-graph-engineering): NEEDS YOU card body beside the item id (#1066) (`52001a45`)
+
 ### v0.147.4 — 2026-12-19
 
 - fix(herdr-graph-engineering): PRs per lane row with short repository names (#1064) (`58b93351`)
