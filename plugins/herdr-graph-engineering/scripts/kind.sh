@@ -22,7 +22,7 @@
 # the candidates, --kind, --remember and the standing kind. It is read from the orchestrator
 # session (--graph-session, else HERDR_GRAPH_SESSION, else the lane owner's, else this chat's) for
 # the repository and --lane (whose lane type it also reads); --scenario names the scenario instead of
-# the role (second-opinion). It prints PREFERRED <kinds> (<scope>, <entry>) when it applies, a
+# the role (second-opinion: --not does not count for it). It prints PREFERRED <kinds> (<scope>, <entry>) when it applies, a
 # WARNING for a listed kind that is not installed (ignored), and DIVERSITY-OFF when it leaves the
 # --not kind as the only one: a fresh agent of that kind runs it, and the lane notes it.
 # --kind equal to --not is refused (SAME KIND, exit 6) while another allowed kind is installed: a
@@ -83,6 +83,10 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -n "$role" ] || usage "$USAGE"
+# An AFK second opinion is a fresh agent that has not seen the orchestrator's reasoning: it may be
+# of the orchestrator's own kind, so --not does not count for it. Another kind runs it only when
+# preferred-agents says so (second-opinion: any other, or a list).
+[ "$scenario" != second-opinion ] || not=""
 [ "$mode" != remember ] || [ -n "$session" ] || die "--remember needs --session FILE" 2
 # --session is the plain kinds file (<role> <kind> lines), never the session YAML file: any other
 # line refuses it, before any read or write, and the file is not touched (exit 2).

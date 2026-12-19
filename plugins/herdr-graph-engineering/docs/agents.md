@@ -33,7 +33,7 @@ Rules for the choice:
 | `/herdr-graph-engineering:preferred-agents claude only` | every role claude |
 | `/herdr-graph-engineering:preferred-agents claude except review` | every role claude; a review any other installed kind |
 | `/herdr-graph-engineering:preferred-agents claude; review: codex` | every role claude; a review only codex |
-| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind |
+| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind (without it, the second opinion is a fresh agent of any allowed kind, also claude) |
 | `/herdr-graph-engineering:preferred-agents status` / `clear` | show it / every installed kind again |
 
 Scenarios are the role groups `impl`, `review`, `plan`, `investigate`, `monitor`, plus `second-opinion`, a role's exact name and `<lane type> lanes`. The full grammar is in the `settings` skill.
