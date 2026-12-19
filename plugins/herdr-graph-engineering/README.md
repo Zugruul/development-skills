@@ -204,6 +204,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
 | Set what must pass before a lane is done | `/herdr-graph-engineering:gate-policy strict` |
 | Attach screenshots and test logs to pull requests | `/herdr-graph-engineering:artifact-proofs on` |
+| Let the owning agent fix a pull request that conflicts after another merge | `/herdr-graph-engineering:auto-resolve-conflicts on` |
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
 | Set your own stages from start to production (tracker statuses, lanes kept open until the last stage) | `/herdr-graph-engineering:lifecycle` ([Lifecycles](references/lifecycle.md)) |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
@@ -272,6 +273,7 @@ Every setting is off by default unless the table says so.
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
 | `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
+| `auto-resolve-conflicts` | When another merge makes a lane's open pull request conflict with its base, the agent that owns it gets one brief to merge the latest base (or rebase, with `--method rebase`), resolve, run the gate and push. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
 
 Scopes, defaults and rules: [Settings](docs/settings.md).

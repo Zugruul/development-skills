@@ -68,7 +68,8 @@
 #   cleanup-leftover  git left a record folder behind: show the user the whole line; never delete
 #                     it unasked
 #   pr-conflicts      the lane's own open pull request conflicts with its base: merge origin/<base>
-#                     into the lane branch and push (the lane stays out of landable until then)
+#                     into the lane branch and push (the lane stays out of landable until then); with
+#                     auto-resolve-conflicts on, the engine sent its implementer the brief and acks it
 #   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"

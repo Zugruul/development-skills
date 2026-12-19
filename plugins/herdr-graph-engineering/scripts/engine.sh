@@ -1032,7 +1032,9 @@ act() { # repo file
         # every node finished but the pull request conflicts with its base: target keeps the lane
         # out of landable, this says what to do, and the view's conflict flag raises one event
         if jq -e "$STATE_JQ"' conflicting and current == null' >/dev/null <<<"$lj"; then
-            printf 'DO %s merge-base: PR #%s conflicts with %s; merge origin/%s into the lane branch, push\n' "$n" \
+            # auto-resolve-conflicts on: the implementer gets the brief (autoresolve_step); off: the DO line
+            autoresolve_step "$r" "$f" "$sess" ||
+                printf 'DO %s merge-base: PR #%s conflicts with %s; merge origin/%s into the lane branch, push\n' "$n" \
                 "$(jq -r '.facts.pr.number // "?"' <<<"$lj")" "$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")" "$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")"
         fi
         # a landable lane stays landable until it merges or the user pauses it (E.6)
@@ -1393,6 +1395,79 @@ nudge_stopped() {
     done < <(jq -r --slurpfile lf <(printf '%s' "$lj") '$lf[0] as $l | ($l.graph // {}) as $g | ($l.nodes // {}) as $s | (.nodes // [])[]
         | select(.status == "running" and ($s[.node].status // "") == "running" and ($g[.node].agent // "") != "" and (.drift.kind // "") == "stopped")
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
+}
+
+# autoresolve_step REPO FILE SESSION: auto-resolve-conflicts (src/autoresolve.sh) for a lane whose own
+# open pull request conflicts with its base and whose nodes are all finished. Off: returns 1 (the
+# caller says the merge-base DO line, as before). On: the lane's implementer (the agent node that owns
+# the pull request) gets one brief per head and base commit (brief.sh send); a gone implementer is
+# reopened first (reopen.sh). The brief is recorded in the lane history; the pr-conflicts event is
+# acked. State: <lane dir>/autoresolve/<lane>.json {head, base, at, fetched, acked}. The base remote
+# is fetched at most once per HERDR_GRAPH_AUTORESOLVE_FETCH seconds (300) while the record matches.
+# Returns 0 when it printed its own DID or WAIT line, 1 when the caller says the DO line.
+autoresolve_step() {
+    local r="$1" f="$2" sess="$3" lj n res state src method text node agent base head url num sf rec bsha now gate pane out rc tf every
+    lj="$(read_json "$f" 2>/dev/null)" || return 1
+    lane_fields "$lj"; n="$LF_LANE"
+    res="$(ar_resolve "$(session_json "$sess")" "$(repo_entry "$r" 2>/dev/null | cut -f2)" "$LF_PATTERN" "$n")"
+    IFS=$'\t' read -r state src method text <<<"$res"
+    [ "$state" = on ] || return 1
+    IFS=$'\t' read -r node agent <<<"$(jq -r '. as $l | [(.graph // {}) | to_entries[] | select((.value.agent // "") | test("implementer$")) | .key
+        | select(($l.nodes[.].agent // "") != "") | [., $l.nodes[.].agent]][0] // [] | @tsv' <<<"$lj")"
+    # no implementer agent recorded: the merge-base DO line, by hand
+    [ -n "$node" ] && [ -n "$agent" ] || return 1
+    base="$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"
+    url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
+    sf="$(lane_dir "$r")/autoresolve/$n.json"
+    rec="$(cat "$sf" 2>/dev/null)"; [ -n "$rec" ] || rec='{}'
+    now="$(date +%s)" every="${HERDR_GRAPH_AUTORESOLVE_FETCH:-300}"
+    case "$every" in '' | *[!0-9]*) every=300 ;; esac
+    bsha="$(git -C "$r" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)" || bsha=""
+    # the record names another head or base, or its fetch is old: the base moved maybe, so look
+    if ! jq -e --arg h "$head" --arg b "$bsha" --argjson now "$now" --argjson e "$every" \
+        '.head == $h and .base == $b and ($now - (.fetched // 0)) < $e' >/dev/null 2>&1 <<<"$rec"; then
+        if git -C "$r" remote get-url origin >/dev/null 2>&1; then
+            git_limit -C "$r" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || true
+            bsha="$(git -C "$r" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)" || bsha=""
+        fi
+        rec="$(jq -c --argjson now "$now" '.fetched = $now' <<<"$rec")"
+        mkdir -p "${sf%/*}" && printf '%s\n' "$rec" >"$sf"
+    fi
+    if jq -e --arg h "$head" --arg b "$bsha" '.head == $h and .base == $b' >/dev/null 2>&1 <<<"$rec"; then
+        # sent already for this head and base: ack the pr-conflicts event once it is open
+        if ! jq -e '.acked == true' >/dev/null 2>&1 <<<"$rec" &&
+            bash "$HERE/notify.sh" ack --session "$sess" --lane "$n" --node - --reason pr-conflicts --note "auto-resolve-conflicts: $agent has the $method brief" >/dev/null 2>&1; then
+            jq -c '.acked = true' <<<"$rec" >"$sf"
+        fi
+        printf 'WAIT %s auto-resolve-conflicts: %s (%s) has the %s brief for PR #%s; next: its RESULT line\n' "$n" "$node" "$agent" "$method" "$num"
+        return 0
+    fi
+    pane="$(agent_list_memo 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
+    if [ -z "$pane" ]; then
+        out="$(bash "$HERE/reopen.sh" --repo "$r" --lane "$n" --agent "$agent" 2>&1)" || {
+            printf 'WAIT %s auto-resolve-conflicts: %s (%s) is gone and was not reopened: %s; next: the merge-base step by hand\n' "$n" "$node" "$agent" "$(head -1 <<<"$out")"
+            return 1
+        }
+        printf 'DID %s auto-resolve-conflicts: %s\n' "$n" "$(head -1 <<<"$out")"; MOVED=1
+        pane="$(sed -n 's/.*pane \([^)]*\)).*/\1/p' <<<"$out" | head -1)"
+        [ -n "$pane" ] || return 0
+    fi
+    gate="$(jq -r '[(.graph // {})[] | .gate // empty | strings | select(. != "")][0] // ""' <<<"$lj")"
+    mkdir -p "$(lane_dir "$r")/reports"
+    tf="$(lane_dir "$r")/reports/$n-$node-autoresolve-${head:0:7}-${bsha:0:7}.md"
+    ar_brief "$method" "$base" "${url:-PR #$num}" "$gate" "$text" "$src" "$node" >"$tf"
+    out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+    # 5, not confirmed: the agent may have it, so it is never sent again
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
+        printf 'WAIT %s auto-resolve-conflicts: the brief to %s (%s) was not sent: %s; next: the next tick\n' "$n" "$node" "$agent" "$(head -1 <<<"$out")"
+        return 0
+    fi
+    jq -cn --arg h "$head" --arg b "$bsha" --argjson now "$now" '{head: $h, base: $b, at: $now, fetched: $now, acked: false}' >"$sf"
+    lane_sh note --repo "$r" --lane "$n" --node "$node" --text "auto-resolve-conflicts: sent $agent the $method brief for PR #$num (head ${head:0:7}, base ${bsha:0:7})" >/dev/null 2>&1
+    bash "$HERE/notify.sh" ack --session "$sess" --lane "$n" --node - --reason pr-conflicts --note "auto-resolve-conflicts: $agent has the $method brief" >/dev/null 2>&1 &&
+        jq -c '.acked = true' "$sf" >"$sf.$$" && mv "$sf.$$" "$sf"
+    printf 'DID %s auto-resolve-conflicts: sent %s (%s) the %s brief for PR #%s (%s)\n' "$n" "$node" "$agent" "$method" "$num" "${tf##*/}"; MOVED=1
+    return 0
 }
 
 # ingest_act REPO LANE: one step of a MONITORING ingest lane (ingest.sh tick, references/ingest.md):
