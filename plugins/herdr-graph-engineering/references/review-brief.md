@@ -74,7 +74,7 @@ Reviewed at <head commit>. Tests: <ran: command and result | not run: why>.
 
 ## Replies
 ### <URL of the existing comment>
-Verdict: <wrong | already fixed | changed by another pull request | contradiction resolved>
+Verdict: <wrong | already fixed | changed by another pull request | contradiction resolved; in a later round of a lane: fixed | partly fixed | not fixed | conceded | disputed>
 <the reply text, ready to post>
 
 ## Findings
@@ -108,7 +108,8 @@ Every review report (this draft, and the report of a `reviewer` node) ends with 
 
 Repository: <repository name> · Lane: <lane> · Node: <node>, round <N>
 Reviewed: <pull request URL | file path> at <head commit>
-Verdict: <pass | changes | fail> · <n> critical, <n> major, <n> minor
+Verdict: <pass | changes | fail> · <n> critical, <n> major, <n> minor · <B> blocking, <M> non-blocking
+Convergence: <clean | converging | open | stalled>
 
 | # | Severity | Finding |
 | --- | --- | --- |
@@ -118,18 +119,25 @@ Earlier rounds:
 
 | # | Finding | Verdict |
 | --- | --- | --- |
-| 1 | <title of an earlier round's finding> | <fixed | partly fixed | not fixed> |
+| 1 | <title of an earlier round's finding> | <fixed | partly fixed | not fixed | conceded | disputed> |
+
+Disputed, for a human decision:
+- <n>. <title>: implementer: <the position>; reviewer: <the concrete failure mode>
 ```
 
-With no findings the table is the line `No findings.`. Leave out "Earlier rounds" in round 1. The JSON file (one object; leave out a field you do not know, never guess it):
+With no findings the table is the line `No findings.`. Leave out "Earlier rounds" in round 1, and "Disputed" with no disputed finding. Critical and major findings are blocking, minor ones non-blocking (`roles/reviewer.md`, "The blocking bar"); the convergence status is the one of `review-summary.md`, rule 5. The JSON file (one object; leave out a field you do not know, never guess it):
 
 ```json
 {"repo": "<repository name>", "lane": "<lane>", "node": "<node>", "round": 1,
  "target": {"pr": "<pull request URL or empty>", "file": "<reviewed file or empty>", "head": "<head commit>"},
  "verdict": "changes", "counts": {"critical": 1, "major": 0, "minor": 0},
+ "blocking": 1, "non_blocking": 0, "convergence": "open",
  "findings": [{"n": 1, "severity": "critical", "title": "<one-line title>"}],
- "earlier": [{"n": 1, "title": "<title>", "verdict": "fixed"}]}
+ "earlier": [{"n": 1, "title": "<title>", "verdict": "fixed"},
+             {"n": 2, "title": "<title>", "verdict": "disputed", "implementer": "<the position>", "reviewer": "<the concrete failure mode>"}]}
 ```
+
+`blocking`, `non_blocking` and `convergence` are optional, and so are `implementer` and `reviewer` of an earlier finding: a file without them (an older one) prints as before, with no blocking split, no convergence line and no disputed list. `review-table.sh` prints the split when the file has any of the three fields, counting critical and major as blocking when `blocking` itself is missing.
 
 ## Comment format
 
@@ -141,7 +149,7 @@ Every new finding is one inline review comment on the pull request that should c
 Fix: <a self-contained fix prompt: the file and lines, what to change, which test to add or update, and the repository's rule files to follow. A reader with no other context must be able to act on it.>
 ```
 
-- Severity marks: `🔴 Critical` (data loss, security, an outage), `🟠 Major` (wrong behaviour a user or another service will meet), `🟡 Minor` (a gap, a misleading test or document, a narrow case).
+- Severity marks: `🔴 Critical` (data loss, security, an outage), `🟠 Major` (wrong behaviour a user or another service will meet), `🟡 Minor` (a gap, a misleading document, a narrow case; a failing or misleading test is major). Critical and major are blocking; minor is non-blocking (in a lane's review rounds, minor findings alone never send the change back: `roles/reviewer.md`, "The blocking bar").
 - Category, a word or two, for the draft only: for example `bug`, `error handling`, `test gap`, `contract mismatch`, `performance`, `docs`, `generated file`.
 - The fix prompt names what this repository requires (its rule files, its test and commit conventions) and nothing taken from another repository.
 - A reviewer's reply to another person's existing comment is plain prose: the verdict, the evidence (file and line), nothing else. A fixer replies in the format of "Reply to a finding" below.

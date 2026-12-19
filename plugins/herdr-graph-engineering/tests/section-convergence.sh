@@ -49,7 +49,7 @@ check "the blocking bar" "Only a blocking finding (critical or major) makes the 
 check "a non-blocking finding alone passes" "Non-blocking findings (minor) alone: the result is \`pass\`" "$(cat "$bf" 2>/dev/null)"
 check "the shared contract" "the shared contract" "$(cat "$bf" 2>/dev/null)"
 check "round 1 reviews the whole change" "Scope: round 1, the whole change" "$(cat "$bf" 2>/dev/null)"
-check_absent "round 1 has no previous head" "Previous reviewed head" "$(cat "$bf" 2>/dev/null)"
+check "round 1 has no previous head" "0" "$(grep -c "^Previous reviewed head:" "$bf" 2>/dev/null)"
 
 echo "== convergence: the post step of round 1 gets the round limit, the pair and the scope =="
 cvn --lane cv --node review --status "done" --result changes --ref "$CV_TMP/posting.md"

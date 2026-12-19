@@ -1551,8 +1551,7 @@ retry_changes() {
     local r="$1" n="$2" node="$3" lj="$4" ref="${5:-}" sess="${6:-}" to out done_r lim
     to="$(jq -r --arg n "$node" '.graph[$n].retry.to // ""' <<<"$lj")"
     [ -n "$to" ] || return 0
-    lim="${HERDR_GRAPH_REVIEW_ROUNDS:-3}"
-    case "$lim" in '' | *[!0-9]* | 0) lim=3 ;; esac
+    lim="$(review_max)"
     done_r="$(jq -r --arg k "$node" --arg t "$to" '[(.history // [])[] | select(contains(" \($k) asked for changes, retry \($t) "))] | length' <<<"$lj")"
     if [ $((done_r + 1)) -ge "$lim" ] &&
         lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass ${ref:+--ref "$ref"} \
@@ -3352,28 +3351,70 @@ threads_inputs() {
     printf '\n## Pull request threads\nThe reviews and review comments of each pull request, read once for every reviewer: read them here, not with gh.\n%s%s' "$lines" "$miss"
 }
 
-# review_brief NODE LANE-JSON [HEAD]: for a code reviewer whose round a post step posts (src/state.sh post_of)
+# review_max: the review round limit (HERDR_GRAPH_REVIEW_ROUNDS, default 3), as retry_changes counts it
+review_max() {
+    local lim="${HERDR_GRAPH_REVIEW_ROUNDS:-3}"
+    case "$lim" in '' | *[!0-9]* | 0) lim=3 ;; esac
+    printf '%s' "$lim"
+}
+
+# AGENTS_JQ: agents($r; $k), the agent pair of review $r for its briefs, without personal data:
+# "Agents: implementer <kind> (<model>) · reviewer <kind> (<model>)". The implementer is the review's
+# retry target as it ran (.nodes[to].kind); the reviewer is $k (the kind that starts now), else the
+# kind it ran with. A model shows only when the lane records one (.inputs model.<node>, else model).
+# cross($r; $k): both kinds known and not the same (a cross-family review).
+AGENTS_JQ='
+    def model_of($n): (.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end;
+    def kind_of($n; $k): if $k != "" then $k else (.nodes[$n].kind // "") end;
+    def who($n; $k): . as $l | ($l | kind_of($n; $k)) as $kk | ($l | model_of($n)) as $m
+        | (if $kk == "" then "unknown" else $kk end) + (if $m != "" then " (\($m))" else "" end);
+    def agents($r; $k): (.graph[$r].retry.to // "") as $i
+        | "Agents: implementer \(who($i; "")) · reviewer \(who($r; $k))";
+    def cross($r; $k): (.graph[$r].retry.to // "") as $i | kind_of($i; "") as $a | kind_of($r; $k) as $b
+        | $a != "" and $b != "" and $a != $b;'
+
+# review_brief NODE LANE-JSON [HEAD] [KIND]: for a code reviewer whose round a post step posts (src/state.sh post_of)
 # while the lane has an open pull request, a "## Pull request review" section: the pull request, the
-# post step and round, the head it reviews (HEAD: lane.sh node --status running recorded it as
-# start_head), the posting format, and the earlier rounds whose threads it answers. Always
-# given, whether or not the threads could be read; a plan review (isplan) and a lane without an open
-# pull request get none, as their post step is skipped.
+# post step and round, the round of the limit (review_max), the agent pair (KIND: the reviewer's kind
+# that starts now), the head it reviews (HEAD: lane.sh node --status running recorded it as
+# start_head), the blocking bar, the scope of the round (round 1: the whole change; from round 2 the
+# previous reviewed head, the post step's last post, and the incremental diff since it, with the
+# concede and dispute rules), the final round's rule, the posting format, and the earlier rounds
+# whose threads it answers. Always given, whether or not the threads could be read; a plan review
+# (isplan) and a lane without an open pull request get none, as their post step is skipped.
 review_brief() {
-    jq -r --arg r "$1" --arg h "${3:-}" "$STATE_JQ"'. as $l | select(pr_open and (isplan($r) | not))
+    jq -r --arg r "$1" --arg h "${3:-}" --arg k "${4:-}" --argjson max "$(review_max)" "$STATE_JQ$AGENTS_JQ"'. as $l | select(pr_open and (isplan($r) | not))
         | ([.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0] // null) as $p | select($p != null)
         | (.nodes[$p].posts // []) as $old
-        | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \(round_of($r))).\n"
+        | round_of($r) as $n
+        | ((($old | last // {}).head // "") as $ph | if $ph != "" then $ph else (.nodes[$r].head // "") end) as $prev
+        | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \($n)).\n"
+          + "Round: \($n) of \($max)\n"
+          + "\(agents($r; $k))\n"
+          + (if cross($r; $k) then "This is a cross-family review: your style priors differ from the implementer'"'"'s. Judge the change against the shared contract, not against your own taste.\n" else "" end)
           + (if $h != "" then "Review head: \($h). Review exactly this commit and write `Reviewed at \($h).`; the post is checked against it. If the branch moves during your review, say so in the file: a moved head means a new review round.\n" else "" end)
+          + "Blocking bar: Only a blocking finding (critical or major) makes the result `changes`: a correctness bug, a security hole, data loss, a broken contract or API, a failing or misleading test, or a breach of the lane'"'"'s brief or the repository'"'"'s rules. Non-blocking findings (minor) alone: the result is `pass`; post them as information (nits, style, naming, small readability, optional follow-ups). Judge against the shared contract: the lane'"'"'s brief and its acceptance criteria, the repository'"'"'s rule files and its gate. Defer to the implementer on another valid design that meets it.\n"
+          + (if $n <= 1 then "Scope: round 1, the whole change (`git diff <base>...HEAD`). Sweep every finding'"'"'s class now, so that the next round has nothing left to find.\n"
+             else (if $prev != "" then "Previous reviewed head: \($prev)\n" else "Previous reviewed head: unknown: take it from the `Reviewed at` line of the earlier round'"'"'s posting file.\n" end)
+                + "Scope: round \($n), incremental. Read every earlier thread and the implementer'"'"'s replies first. Then review `git diff \(if $prev != "" then $prev else "<previous reviewed head>" end)..HEAD`, the fix commits, not the whole change again. Give each earlier finding its verdict: fixed, partly fixed, not fixed, conceded or disputed. A new finding is only a blocking regression that the fix commits brought, or an unfixed instance of a blocking class named before. No new non-blocking or style finding on lines the fix commits did not touch, and no architectural rewrite.\n"
+                + "A `Declined:` reply with evidence: concede it (`Verdict: conceded`) when the implementer'"'"'s code meets the brief, the repository'"'"'s rules and the tests with no concrete failure. Keep it `disputed` only with a concrete failure mode (an input or state, a broken contract, a breached rule) that the reply does not answer. A finding disputed in 2 rounds in a row is a deadlock: stop arguing it and write both sides in one line each for a human decision.\n" end)
+          + (if $n >= $max then "Final round: a blocking-only verdict. Do not argue again: list each disputed finding with the implementer'"'"'s position and your concrete risk, one line each, for a human decision.\n" else "" end)
           + "Write your output file as the posting file of this round, in the draft format of references/review-brief.md: each finding with its file and line range in the diff (`- Where:`), its severity, how you verified it, and its comment in the comment format, ending with a self-contained fix prompt. Post nothing yourself.\n"
           + (if ($old | length) == 0 then "Earlier rounds: none\n"
-             else "Earlier rounds: answer each of their threads under \"Replies\" (the fix holds, with the evidence, or it does not, and why):\n"
+             else "Earlier rounds: answer each of their threads under \"Replies\" (the fix holds, with the evidence, or it does not, and why; or the decline is conceded or disputed):\n"
                 + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
 }
+
+# The convergence rule a retried implementer gets (retry_brief), for a posted round or not.
+CONVERGE_FIX='Converge, do not churn. Fix every blocking finding (critical or major)'
+CONVERGE_REST='A non-blocking finding (minor) is optional: fix it only when it is cheap and fits the repository'"'"'s conventions, else say it is deferred. Do not rewrite working code for a style preference, and never flip back a design point you kept in an earlier round: when the reviewer raises a declined point again without a concrete failure, keep the code, point to your earlier reply, and name the point as disputed in your report.'
 
 # retry_brief NODE LANE-JSON: for a node a review round sent back (lane.sh retry: retry_from) when that
 # review has a post step, the round as it reached the pull request (retry_post): posted, the review,
 # the summary and its "Prompt for AI Agents" block, each inline thread, and the reply each finding
-# gets after its fix is pushed; not posted, the posting file, with no thread to reply in.
+# gets after its fix is pushed; not posted, the posting file, with no thread to reply in. Both give
+# the convergence rule: fix every blocking finding or decline it with evidence, a non-blocking one
+# is optional, no churn on style, no flip-flop on a kept design point.
 retry_brief() {
     local node="$1" lj="$2" rp sum block
     rp="$(jq -c --arg n "$node" 'select(.nodes[$n].retry_from != null) | .nodes[$n].retry_post // empty' <<<"$lj")"
@@ -3382,8 +3423,8 @@ retry_brief() {
     # the round that sent this node back: one per retry of it
     round="$(jq -r --arg n "$node" '.nodes[$n].retries // 1' <<<"$lj")"
     if [ "$(jq -r '.review // ""' <<<"$rp")" = "" ]; then
-        printf '\n## Review round %s: not posted\nPosting file: %s\nFix each finding it lists. Nothing was posted to the pull request, so there is no thread to reply in.\n' \
-            "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")"
+        printf '\n## Review round %s: not posted\nPosting file: %s\n%s it lists with the smallest change, or decline it with evidence in your report (`Declined: <evidence: file:line, the brief, a repository rule or a test output>.`). %s Nothing was posted to the pull request, so there is no thread to reply in.\n' \
+            "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")" "$CONVERGE_FIX" "$CONVERGE_REST"
         return 0
     fi
     sum="$(jq -r '.summary // ""' <<<"$rp")"
@@ -3396,18 +3437,28 @@ retry_brief() {
     fi
     [ -n "${block:-}" ] || printf 'The summary has no "Prompt for AI Agents" block here: read each finding from the review and its inline threads.\n'
 
-    printf 'Fix each finding. After its fix is pushed, reply in that finding'"'"'s inline thread in the "Reply to a finding" format of references/review-brief.md (`gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`): one reply per finding, fixed or declined, never a new comment or review.\n'
+    printf '%s with the smallest change, or decline it with evidence in its thread: `Declined: <evidence: file:line, the brief, a repository rule or a test output>.` %s\n' "$CONVERGE_FIX" "$CONVERGE_REST"
+    printf 'After its fix is pushed, reply in that finding'"'"'s inline thread in the "Reply to a finding" format of references/review-brief.md (`gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`): one reply per finding, fixed, declined or deferred, never a new comment or review.\n'
 }
 
 # post_brief NODE LANE-JSON: for a post step (src/state.sh post_of), a "## Post" section: the lane's
-# pull request, the head the review ran on, the round, and the earlier rounds' posts (their threads
-# get the replies). Nothing for another node.
+# pull request, the head the review ran on, the round and the round limit (review_max), the agent
+# pair, the scope of the round (full diff, or incremental since the previous reviewed head), and the
+# earlier rounds' posts with their heads and summaries (their threads get the replies; the summary's
+# convergence section is counted from them, with no extra gh call). Nothing for another node.
 post_brief() {
-    jq -r --arg p "$1" "$STATE_JQ"'. as $l | post_of($p) as $r | select($r != null)
+    jq -r --arg p "$1" --argjson max "$(review_max)" "$STATE_JQ$AGENTS_JQ"'. as $l | post_of($p) as $r | select($r != null)
         | (.nodes[$p].posts // []) as $old
-        | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \(round_of($r))\nReview node: \($r)\n"
+        | round_of($r) as $n
+        | (($old | last // {}).head // "") as $prev
+        | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \($n)\nMax rounds: \($max)\nReview node: \($r)\n"
+          + "\(agents($r; ""))\n"
+          + "Scope: " + (if $n <= 1 or $prev == "" then "full diff (round \($n))" else "incremental since \($prev[0:7]) (round \($n))" end) + "\n"
           + (if ($old | length) == 0 then "Earlier rounds: none\n"
-             else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
+             else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)"
+                    + (if (.head // "") != "" or (.summary // "") != "" then " (head \((.head // "unknown")[0:7]), summary \(.summary // "not recorded"))" else "" end)
+                    + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)
+          + "Write the summary'"'"'s round line and its convergence section (references/review-summary.md) from these lines, this round'"'"'s posting file and the earlier rounds'"'"' summary files: no extra gh call.\n"' <<<"$2"
 }
 
 # brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when the role pushes only as that
@@ -3851,7 +3902,7 @@ start_node() {
                 -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
-        review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")"
+        review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")" "$kind"
         threads_inputs "$r" "$n" "$node" "$lj" "$(yq -r '.round // 0' "$f" 2>/dev/null)"
         retry_brief "$node" "$lj"
         brief_findings "$node" "$lj"

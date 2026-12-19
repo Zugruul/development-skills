@@ -46,6 +46,12 @@ Commits on this branch. When something needs explaining (a decision, a limit, wh
 
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
+**On a review retry, converge.** Reviewers of another model family bring other style priors; the lane's brief, the repository's rules and its tests are the contract you both answer to.
+1. Fix every blocking finding (critical or major) first, with the smallest change.
+2. A non-blocking finding (minor) is optional. Fix it only when it is cheap and fits the repository's conventions; else name it as deferred in its thread reply and in your output.
+3. When a finding is factually wrong, outside the brief, or a style alternative while your code meets the brief, the repository's rules and the tests, do not rewrite working code. Reply in its thread: `Declined: <evidence: file:line, the brief, a repository rule or a test output>.`
+4. Never flip back and forth on one design point across rounds. When a reviewer raises a declined point again without a concrete failure mode, keep the code, reply with a pointer to your earlier decline, and name the point as disputed (a deadlock for a human) in your output.
+
 ## Before you finish
 Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.
 - `<n>. <the ask, short>: <commit id>` only when that commit really does the whole ask. Check it in `git log` and the diff.
