@@ -19,13 +19,24 @@
 
 tick_start_dir() { printf '%s/.tick-start' "$1"; }
 
-# tick_gate_dir REPO: the lane folder of REPO (<git common dir>/herdr-graph), when it exists
+# tick_gate_dir REPO: the lane folder of REPO (<git common dir>/herdr-graph), when it exists. It runs
+# before the tick's time limit, so it reads REPO/.git itself and starts no git (a git that hangs on a
+# slow drive would hold the request past the limit): a .git folder, or a linked worktree's .git file
+# (gitdir:, then that folder's commondir). Anything else returns 1: the full path decides.
 tick_gate_dir() {
-    local c
+    local g="$1/.git" c=""
     [ -d "$1" ] || return 1
-    c="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-    [ -n "$c" ] && [ -d "$c/herdr-graph" ] || return 1
-    printf '%s/herdr-graph\n' "$c"
+    if [ -f "$g" ]; then
+        { read -r c <"$g"; } 2>/dev/null
+        case "$c" in "gitdir: "?*) g="${c#gitdir: }" ;; *) return 1 ;; esac
+        case "$g" in /*) ;; *) g="$1/$g" ;; esac
+        c=""
+        { read -r c <"$g/commondir"; } 2>/dev/null
+        case "$c" in "") ;; /*) g="$c" ;; *) g="$g/$c" ;; esac
+    fi
+    [ -d "$g/herdr-graph" ] || return 1
+    g="$(cd "$g/herdr-graph" 2>/dev/null && pwd)" || return 1
+    printf '%s\n' "$g"
 }
 
 # tick_gate_busy DIR: 0 when a live tick holds DIR's lock, or another live request holds its start

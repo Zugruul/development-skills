@@ -27,6 +27,8 @@ rlane() { # lane pattern-file: a lane on the work folder, its checkout owned (no
     rsq lane new --repo "$R_REPO" --lane "$1" --pattern-file "$2" --idea "step $1" --input "target=$R_WORK" >/dev/null
     (cd "$R_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$R_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$R_REPO" >/dev/null)
 }
+# each tick of the test is a --wait tick: a tick that does not wait folds into a tick that is still
+# running (src/tickgate.sh), and the check would read the lane before that tick has served it
 printf '{"pane_exec":true}' >"$R_TMP/state.json"
 
 echo "== step run: conditions =="
@@ -107,15 +109,15 @@ rlane cmd "$(rpat cmd '  make:
     run: wait
     until: { file: made.txt }
     needs: [make]')"
-out="$(rs engine tick --repo "$R_REPO" --lane cmd --no-gh 2>&1)"
+out="$(rs engine tick --wait --repo "$R_REPO" --lane cmd --no-gh 2>&1)"
 check "the engine starts the command step" "DID cmd step make started (command)" "$out"
 check "in the gate tab it opened" "tab create --workspace w-cmd" "$(cat "$R_TMP/calls.log")"
 rwait cmd '.nodes.make.status == "done"'
 check "gate.sh recorded its pass" "done pass" "$(rl cmd '.nodes.make.status + " " + .nodes.make.result')"
 # gate.sh records through lane.sh, which runs a tick itself: that tick may check and go on first
 check "it ran in the target folder" "done" "$(cat "$R_WORK/made.txt" 2>/dev/null)"
-rs engine tick --repo "$R_REPO" --lane cmd --no-gh >/dev/null 2>&1
-rs engine tick --repo "$R_REPO" --lane cmd --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --lane cmd --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --lane cmd --no-gh >/dev/null 2>&1
 check "the tick checks it for its run" "pass file made.txt yes" "$(rl cmd '.nodes.make | .check.result + " " + .check.text + " " + (.check.run == .run | tostring | sub("true"; "yes"))')"
 check "the next step started once the check passed" "make check pass: file made.txt" "$(rl cmd '.history | join("\n")')"
 check "a wait whose until holds is done" "done pass" "$(rl cmd '.nodes.after.status + " " + .nodes.after.result')"
@@ -128,13 +130,13 @@ rlane chk "$(rpat chk '  make:
     cmd: "true"
     check: { file: never.txt }
     retry: { to: make, max: 1 }')"
-rs engine tick --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1
 rwait chk '.nodes.make.retries == 1'
-for _ in 1 2 3; do rs engine tick --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1; done
+for _ in 1 2 3; do rs engine tick --wait --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1; done
 hist="$(rl chk '.history | join("\n")')"
 check "the check fails" "make check fail: file never.txt does not exist" "$hist"
 check "the engine retried the step itself, once (its max)" "1" "$(rl chk '.nodes.make.retries')"
-rs engine tick --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --lane chk --no-gh >/dev/null 2>&1
 check "at its max the user is asked" "retry-limit make" "$(rl chk '(.questions // [])[0] | .kind + " " + .node')"
 
 echo "== step run: a wait step past its timeout fails =="
@@ -142,13 +144,13 @@ rlane wto "$(rpat wto '  slow:
     run: wait
     until: { file: never.txt }
     timeout: 4')"
-rs engine tick --repo "$R_REPO" --lane wto --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --lane wto --no-gh >/dev/null 2>&1
 check "it runs" "running" "$(rl wto '.nodes.slow.status')"
 sleep 5
-out="$(rs engine tick --repo "$R_REPO" --lane wto --no-gh 2>&1)"
+out="$(rs engine tick --wait --repo "$R_REPO" --lane wto --no-gh 2>&1)"
 check "past its timeout it failed" "slow failed fail" "$(rl wto '.history | join("\n")')"
 check "with why" "wait timed out after 4s: file never.txt does not exist" "$(rl wto '.history | join("\n")')"
-check "with no retry edge the user is asked" "ask slow" "$out$(rs engine tick --repo "$R_REPO" --lane wto --no-gh 2>&1)"
+check "with no retry edge the user is asked" "ask slow" "$out$(rs engine tick --wait --repo "$R_REPO" --lane wto --no-gh 2>&1)"
 
 echo "== step run: a user step opens its window and waits for the user's word =="
 : >"$R_OPENED"
@@ -156,18 +158,18 @@ rlane usr "$(rpat usr '  accept:
     run: user
     open: "https://example.org/accept"
     ask: "Accept the licence in the page that opened."')"
-out="$(rs engine tick --repo "$R_REPO" --lane usr --no-gh 2>&1)"
+out="$(rs engine tick --wait --repo "$R_REPO" --lane usr --no-gh 2>&1)"
 check "the engine starts it and opens the page" "DID usr step accept started (user): opened https://example.org/accept" "$out"
 bash "$PLUGIN/scripts/wait.sh" --timeout 10 --file "$R_OPENED" --contains accept >/dev/null 2>&1
 check "the page opened" "https://example.org/accept" "$(cat "$R_OPENED")"
 q="$(rs lane show --repo "$R_REPO" --lane usr --json | jq -c '[.questions[] | select(.node == "accept")] | last')"
 check "one question to the user, with its text" "Accept the licence in the page that opened." "$(jq -r '.text' <<<"$q")"
 check "with done and not done" '["done","not done"]' "$(jq -c '.options' <<<"$q")"
-out="$(rs engine tick --repo "$R_REPO" --lane usr --no-gh 2>&1)"
+out="$(rs engine tick --wait --repo "$R_REPO" --lane usr --no-gh 2>&1)"
 check_absent "the engine never answers it" "step accept done" "$out"
 check "it stays open" "null" "$(rs lane show --repo "$R_REPO" --lane usr --json | jq -r '[.questions[] | select(.node == "accept")] | last | .answer')"
 rsq lane answer --repo "$R_REPO" --lane usr --id "$(jq -r '.id' <<<"$q")" --text "done" >/dev/null 2>&1
-out="$(rs engine tick --repo "$R_REPO" --lane usr --no-gh 2>&1)"
+out="$(rs engine tick --wait --repo "$R_REPO" --lane usr --no-gh 2>&1)"
 check "the user's done finishes it" "DID usr step accept done: the user said done" "$out"
 check "the step is done with pass" "done pass" "$(rl usr '.nodes.accept.status + " " + .nodes.accept.result')"
 
@@ -195,10 +197,10 @@ rlane wcl "$(rpat wcl '  hang:
     run: wait
     until: { cmd: "sleep 30" }
     timeout: 1')"
-HERDR_GRAPH_COND_TIMEOUT=2 rs engine tick --repo "$R_REPO" --lane wcl --no-gh >/dev/null 2>&1
+HERDR_GRAPH_COND_TIMEOUT=2 rs engine tick --wait --repo "$R_REPO" --lane wcl --no-gh >/dev/null 2>&1
 sleep 2
 t0=$SECONDS
-HERDR_GRAPH_COND_TIMEOUT=2 rs engine tick --repo "$R_REPO" --lane wcl --no-gh >/dev/null 2>&1
+HERDR_GRAPH_COND_TIMEOUT=2 rs engine tick --wait --repo "$R_REPO" --lane wcl --no-gh >/dev/null 2>&1
 check "the tick ends near the condition limit" "yes" "$([ $((SECONDS - t0)) -lt 20 ] && echo yes || echo "no: $((SECONDS - t0)) s")"
 check "the wait step failed on its timeout" "hang failed fail" "$(rl wcl '.history | join("\n")')"
 check "with why" "command took more than 2 s" "$(rl wcl '.history | join("\n")')"
@@ -211,11 +213,11 @@ rsq lane node --repo "$R_REPO" --lane lost --node dl --status running >/dev/null
 sleep 0 & dpid=$!; wait "$dpid" 2>/dev/null
 mkdir -p "$R_DIR/gates/lost"
 jq -cn --argjson p "$dpid" --argjson s "$(date +%s)" '{pid: $p, started: $s, log: ""}' >"$R_DIR/gates/lost/dl.json"
-rs engine tick --repo "$R_REPO" --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --no-gh >/dev/null 2>&1
 check "a command step whose runner died is gate-lost" "gate-lost" "$(jq -r '[.[] | select(.lane == "lost") | .nodes[] | select(.node == "dl") | .drift.kind // "none"] | first' "$R_DIR/view.json")"
 
 echo "== step run: the view and the status show each step's name and run mode =="
-rs engine tick --repo "$R_REPO" --no-gh >/dev/null 2>&1
+rs engine tick --wait --repo "$R_REPO" --no-gh >/dev/null 2>&1
 vn="$(jq -c '[.[] | select(.lane == "cmd") | .nodes[] | {node, mode, role}]' "$R_DIR/view.json")"
 check "view.json gives a command step its mode" '{"node":"make","mode":"command","role":"step command"}' "$vn"
 check "and a wait step" '{"node":"after","mode":"wait","role":"step wait"}' "$vn"
