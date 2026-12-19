@@ -1,6 +1,7 @@
  control│▌epics│standup  ` switches
  ●1 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
+ ▌                                           #3
  ▌ Reason: Question 3 text
  ▌ [a answer] [s start] [f focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -12,8 +13,7 @@
   ▾ New fence !1 ↔2                   needs you
     ████░░░░ 2/4  answer paint-fence
  › ▾ ! paint-fence  pick       needs you 1h 30m
-       ● #712 · draft · checks pending
-  ↓ lines 1–9 of 30 · ↑↓ PgUp PgDn
+  ↓ lines 1–8 of 30 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
  paint-fence  needs · pair  (Esc: back)
  ‹ gra●  rep  act  4 info  obs  sta ›

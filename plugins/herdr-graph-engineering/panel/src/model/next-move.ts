@@ -127,6 +127,12 @@ export interface Move {
   readonly text: string;
 }
 
+/** The number the orchestrator names a NEEDS YOU item by: "#610" for a session need, "#1" for a lane question; null for any other move and for a panel alert (the panel's own, no orchestrator entry). */
+export function moveId(m: Move): string | null {
+  if (m.ref.kind === 'need') return m.need?.alert ? null : `#${m.ref.id}`;
+  return m.ref.kind === 'request' && m.ref.ref.kind === 'question' ? `#${m.ref.ref.id}` : null;
+}
+
 /** The same move gives the same key. */
 export function moveKey(ref: MoveRef): string {
   return ref.kind === 'request' ? `request:${ref.key}:${refKey(ref.ref)}` : ref.kind === 'need' ? `need:${ref.session}:${ref.id}` : `lane:${ref.key}`;
