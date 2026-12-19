@@ -126,10 +126,10 @@ a session automerge off >/dev/null
 check "plain off turns every one off" "AUTOMERGE off" "$(a session automerge status --repo "$A_REPO" --lane m)"
 
 echo "== auto-merge: only a lane whose gate and reviews passed on the PR head =="
-alane() { # lane
+alane() { # lane: recorded first, then its worktree and branch, as the orchestrator makes a lane
+    a lane new --repo "$A_REPO" --lane "$1" --pattern pair --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     git -C "$A_REPO" worktree add -q -b "feat/$1" "$A_TMP/wt-$1" main
     git -C "$A_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-    a lane new --repo "$A_REPO" --lane "$1" --pattern pair --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
 }
 anodes() { local n; for n in $(al "$1" '.graph | keys | .[]'); do fixture_posted "$A_REPO/.git/herdr-graph/$1.yaml" "$n"; a lane node --repo "$A_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null; done; }
 apr() { # lane number state [extra jq]

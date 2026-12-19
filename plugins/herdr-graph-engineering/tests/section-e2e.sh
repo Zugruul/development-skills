@@ -41,10 +41,10 @@ xrun() { # lane: tick until closed (at most 8), print the states it moved throug
 xlane() { # lane pattern number [lane.sh new args]: a code lane, its change pushed, its PR open, a tab it created
     local l="$1" p="$2" n="$3"
     shift 3
+    xe lane new --repo "$X_REPO" --lane "$l" --pattern "$p" --idea "x $l" --gate true --branch "feat/$l" "$@" >/dev/null
     git -C "$X_REPO" worktree add -q -b "feat/$l" "$X_TMP/wt-$l" main
     echo "$l" >"$X_TMP/wt-$l/$l.txt" && git -C "$X_TMP/wt-$l" add -A && git -C "$X_TMP/wt-$l" commit -qm "feat: $l"
     git -C "$X_TMP/wt-$l" push -q origin "feat/$l" 2>/dev/null
-    xe lane new --repo "$X_REPO" --lane "$l" --pattern "$p" --idea "x $l" --gate true --branch "feat/$l" "$@" >/dev/null
     xe lane set --repo "$X_REPO" --lane "$l" --key pr --value "https://github.com/o/r/pull/$n" >/dev/null
     (cd "$X_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$X_REPO" --lane "$l" --kind tab --id "t-$l" --workspace w1 >/dev/null)
     jq --arg t "t-$l" '.tabs[$t] = {tab_id: $t, workspace_id: "w1"}' "$X_TMP/state.json" >"$X_TMP/state.new" && mv "$X_TMP/state.new" "$X_TMP/state.json"

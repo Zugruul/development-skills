@@ -92,9 +92,9 @@ rs() { local s="$1"; shift; (cd "$RR" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u
 rsl() { yq -r "$2" "$RR/.git/herdr-graph/$1.yaml"; }
 # a solo lane on its own worktree, its node impl running with a recorded agent
 rslane() { # lane
+    rs lane new --repo "$RR" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     git -C "$RR" worktree add -q -b "feat/$1" "$RS/wt-$1" main
     git -C "$RS/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-    rs lane new --repo "$RR" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     jq -cn --arg l "$1" --arg c "$RS/wt-$1" '{agents: {a: {name: "claude-\($l)", pane_id: "w-\($l):p2", workspace_id: "w-\($l)", agent: "claude", agent_status: "idle", cwd: $c, agent_session: {kind: "id", value: "sess-\($l)"}}}}' >"$RS/state.json"
     rs lane node --repo "$RR" --lane "$1" --node impl --status running --agent "claude-$1" >/dev/null
 }

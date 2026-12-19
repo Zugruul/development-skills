@@ -17,10 +17,10 @@ G_DIR="$G_REPO/.git/herdr-graph"
 ge() { local s="$1"; shift; (cd "$G_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$G_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$G_TMP" GH_STUB_DIR="$G_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 gl() { if [ -f "$G_DIR/$1.yaml" ]; then yq -r "$2" "$G_DIR/$1.yaml"; else yq -r "$2" "$G_DIR/closed/$1.yaml"; fi; }
 glane() { # lane number: a solo lane with a real gate, its change pushed, its PR open
+    ge lane new --repo "$G_REPO" --lane "$1" --pattern solo --idea "x $1" --gate "git --version" --branch "feat/$1" >/dev/null 2>&1
     git -C "$G_REPO" worktree add -q -b "feat/$1" "$G_TMP/wt-$1" main
     echo "$1" >"$G_TMP/wt-$1/$1.txt" && git -C "$G_TMP/wt-$1" add -A && git -C "$G_TMP/wt-$1" commit -qm "feat: $1"
     git -C "$G_TMP/wt-$1" push -q origin "feat/$1" 2>/dev/null
-    ge lane new --repo "$G_REPO" --lane "$1" --pattern solo --idea "x $1" --gate "git --version" --branch "feat/$1" >/dev/null 2>&1
     ge lane set --repo "$G_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
     jq -cn --arg b "feat/$1" --argjson n "$2" --arg h "$(git -C "$G_TMP/wt-$1" rev-parse HEAD)" \
         '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [], createdAt: "2999-01-01T00:00:00Z"}}' >"$G_TMP/gh.json"
