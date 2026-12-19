@@ -105,7 +105,7 @@ settings_block() { # session
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
     # each line is its own command: they run at the same time, and print in this order
     t="$(mktemp -d)" || return 0
-    for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
+    for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents artifact-proofs; do
         i=$((i + 1))
         bash "$HERE/session.sh" setting "$n" status --session "$1" </dev/null >"$t/$i" 2>/dev/null &
         pids+=("$!")
