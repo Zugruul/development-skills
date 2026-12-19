@@ -36,8 +36,12 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   report_evidence  a report lane passed with its report file, or posted its reviews (or the user said no)
 #   report_done      a report lane whose check is met: the engine moves it to done
 #   shown            the state a reader shows
+#   gates_off($n)    node $n is a gate the engine skipped by the gates setting ("gates off"): it counts
+#                    as passed (done, result pass) for the nodes that need it, as merge.sh counts it
 STATE_JQ='
     def deps($n): .graph[$n].needs // [];
+    def gates_off($n): (.graph[$n].gate // null) != null and .nodes[$n].status == "skipped"
+        and (.nodes[$n].by // "") == "setting" and (.nodes[$n].words // "gates off") == "gates off";
     def isplan($n): . as $l | ($n | test("^(re)?plan($|-)")) or ($l.graph[$n].agent | IN("planner", "task-surveyor"))
         or (($l.graph[$n].agent == "reviewer" or $l.graph[$n].human != null)
             and ($l | deps($n) | length) > 0 and all($l | deps($n)[]; . as $d | $l | isplan($d)));

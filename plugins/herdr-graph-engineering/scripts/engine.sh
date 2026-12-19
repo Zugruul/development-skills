@@ -5154,10 +5154,11 @@ start)
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
     [ -f "$(lane_file "$r" "$lane")" ] || die "NO LANE: $lane" 6
-    # a node whose needs have not passed (done, as ready.sh counts them) never starts by hand, unless --force
+    # a node whose needs have not passed (done, as ready.sh counts them; a gate skipped by the gates
+    # setting counts as passed, src/state.sh gates_off) never starts by hand, unless --force
     if [ "$force" -eq 0 ]; then
-        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" '. as $l | [($l.graph[$n].needs // [])[]
-            | select(($l.nodes[.].status // "waiting") != "done") | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
+        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" "$STATE_JQ"'. as $l | [($l.graph[$n].needs // [])[]
+            | select(. as $x | ($l.nodes[$x].status // "waiting") != "done" and ($l | gates_off($x) | not)) | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
             die "could not read lane $lane" 1
         [ -z "$open" ] || die "NOT STARTED: $lane $node needs $open, not passed yet; start it once they pass, or with --force" 6
     fi
