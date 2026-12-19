@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.9 — 2026-12-19
+
+- fix(herdr-graph-engineering): a lock wait has a total deadline, and notify.sh ack says LOCKED on a busy event state (#1038) (`456f55da`)
+
 ### v0.145.8 — 2026-12-18
 
 - fix(herdr-graph-engineering): the lanes pass counts its gap wait and stop hold as wait, not work, and times its steps (#1037) (`f79af2da`)
