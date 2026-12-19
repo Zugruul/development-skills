@@ -12,7 +12,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 V_TMP="$(mktemp -d)"
 V_REPO="$V_TMP/repo"
 git init -q -b main "$V_REPO" && git -C "$V_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
-pv() { (cd "$V_REPO" && env -u HERDR_ENV -u HERDR_PANE_ID XDG_CONFIG_HOME="$V_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$V_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
+pv() { (cd "$V_REPO" && env -u HERDR_ENV -u HERDR_PANE_ID -u HERDR_GRAPH_PLAN_FORMAT XDG_CONFIG_HOME="$V_TMP/config" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$V_TMP" GRAPH_GH=/nonexistent NO_COLOR=1 bash "$PLUGIN/scripts/$1.sh" "${@:2}"); }
 printf '{}' >"$V_TMP/state.json"
 D="$V_TMP/reports"; mkdir -p "$D"
 cat >"$D/lp-plan-r1.md" <<'MD'
@@ -49,12 +49,118 @@ echo "== plan view: test_plan_view_render (32) and revisions kept (required item
 sum="$(cksum <"$D/lp-plan-r2.md")"
 out="$(pv plan-view render --lane lp --dir "$D")"
 check "it takes the newest revision" "lp-plan-r2.html" "$out"
-check "the HTML holds the diagram" "B-->C" "$(cat "$D/lp-plan-r2.html")"
-check "as a mermaid block" 'class="mermaid"' "$(cat "$D/lp-plan-r2.html")"
-check "with the pinned Mermaid script" "mermaid@10.9.1" "$(cat "$D/lp-plan-r2.html")"
+check "the HTML keeps the diagram source" "B--&gt;C" "$(cat "$D/lp-plan-r2.html")"
+check "and draws it as an SVG at build time" "<desc id=\"g1-d\">A to B; B to C</desc>" "$(cat "$D/lp-plan-r2.html")"
+check_absent "no script: the page works offline" "<script" "$(cat "$D/lp-plan-r2.html")"
 check "the source is byte for byte unchanged" "$sum" "$(cksum <"$D/lp-plan-r2.md")"
 check "the earlier revision is kept" "1" "$([ -f "$D/lp-plan-r1.md" ] && echo 1)"
 check "newest names the newest file" "$D/lp-plan-r2.md" "$(pv plan-view newest --lane lp --dir "$D")"
+
+echo "== plan view: the default template (two parts, diagrams, charts, not given, coherence) =="
+cat >"$D/tp-plan-r3.md" <<'MD'
+# Plan: faster checkout
+## TL;DR
+- Cache the bundle, so that a checkout takes less than 2 s.
+## Goal
+A checkout takes 9 s today.
+## What changes for you
+- Checkouts are fast.
+## Decisions
+- S1 Cache: a on disk | b (recommended) in memory
+## Steps
+1. Add the cache.
+2. Measure it.
+## Risks
+- A stale bundle; S9 handles it.
+## Architecture
+```mermaid
+flowchart LR
+  A[Client] --> B{Cache} -->|hit| C[(Bundle)]
+```
+## Breakdown
+| Step | Work | Depends on |
+| --- | --- | --- |
+| cache | add it | none |
+| measure | time it | cache, build |
+```chart
+title: Effort per step
+cache: 3 h
+measure: 1 h
+```
+## Tests
+- `bash tests/run-tests.sh`
+MD
+h="$(pv plan-view render --lane tp --dir "$D" >/dev/null; cat "$D/tp-plan-r3.html")"
+check "the header has the title" "<h1>Plan: faster checkout</h1>" "$h"
+check "the lane and the revision" "lane tp &middot; revision 3" "$h"
+check "and a one-line TL;DR" "<strong>TL;DR</strong> Cache the bundle, so that a checkout takes less than 2 s.</p>" "$h"
+check "part 1 in plain words" '<h2 id="part1-h">' "$h"
+check "part 2 technical" '<h2 id="part2-h">' "$h"
+check "part 1 before part 2" "1" "$(awk '/id="part1-h"/ { a = NR } /id="part2-h"/ { b = NR } END { print (a && a < b) }' <<<"$h")"
+check "the recommended option first" '<li class="rec"><span class="tag">Recommended</span> <b>b</b> in memory</li><li><b>a</b> on disk</li>' "$h"
+check "the steps are a timeline" '<ol class="timeline"><li>Add the cache.</li>' "$h"
+check "a Mermaid flowchart is an SVG" "<desc id=\"g1-d\">Client to Cache; Cache to Bundle</desc>" "$h"
+check "a table is a table" '<th scope="col">Depends on</th>' "$h"
+check "its Depends on column is a dependency diagram" "<title id=\"g3-t\">Dependencies between the steps</title><desc id=\"g3-d\">cache to measure</desc>" "$h"
+check "numbers are a bar chart" "<desc id=\"g2-d\">cache: 3 h; measure: 1 h</desc>" "$h"
+check "a missing section is a visible note" '<h3 id="data">Data model</h3>
+<p class="missing">Not given in this plan.</p>' "$h"
+check "a later revision without its changes says so" '<h2 id="changes">Changes since revision 2</h2>' "$h"
+check "coherence: a decision the Decisions section lacks" "decision <strong>S9</strong>" "$h"
+check "coherence: a dependency no row names" "<strong>build</strong> as a dependency of measure" "$h"
+check_absent "nothing loads from the network" "http" "$(grep -oE '(src|href)="[^"]*"' <<<"$h")"
+check "the theme follows the lane, the layout stays" "1" "$(pv plan-view render --lane tq --dir "$D" >/dev/null 2>&1; cp "$D/tp-plan-r3.md" "$D/tq-plan-r1.md"; pv plan-view render --lane tq --dir "$D" >/dev/null
+    a="$(grep -o -- '--accent:#[0-9a-f]*' "$D/tp-plan-r3.html" | head -1)"; b="$(grep -o -- '--accent:#[0-9a-f]*' "$D/tq-plan-r1.html" | head -1)"
+    [ "$a" != "$b" ] && [ "$(grep -c '<h3' "$D/tp-plan-r3.html")" = "$(grep -c '<h3' "$D/tq-plan-r1.html")" ] && echo 1)"
+
+# the repository's own a11y check: lang, title, one h1, no skipped heading level, every SVG an image
+# with a title, table headers with scope, and WCAG AA text contrast in the light and the dark scheme
+a11y() { # html file -> "ok" or the failures
+    local f="$1" fails="" lv prev=1
+    grep -q '<html lang="' "$f" || fails="$fails no-lang"
+    grep -q '<title>[^<]' "$f" || fails="$fails no-title"
+    [ "$(grep -o '<h1' "$f" | wc -l | tr -d ' ')" = 1 ] || fails="$fails h1-count"
+    for lv in $(grep -o '<h[1-6]' "$f" | tr -d '<h'); do [ "$lv" -le $((prev + 1)) ] || fails="$fails heading-skip-$prev-$lv"; prev="$lv"; done
+    [ "$(grep -o '<svg' "$f" | wc -l)" = "$(grep -o '<svg[^>]*role="img"[^>]*><title id=' "$f" | wc -l)" ] || fails="$fails svg-unlabelled"
+    ! grep -q '<th>' "$f" || fails="$fails th-without-scope"
+    fails="$fails$(awk '
+        function lin(c) { c = c / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ^ 2.4 }
+        function hx(h, i) { return index("0123456789abcdef", substr(h, i, 1)) - 1 }
+        function lum(h) { h = tolower(substr(h, 2)); return 0.2126 * lin(hx(h, 1) * 16 + hx(h, 2)) + 0.7152 * lin(hx(h, 3) * 16 + hx(h, 4)) + 0.0722 * lin(hx(h, 5) * 16 + hx(h, 6)) }
+        function ratio(a, b,   x, y) { x = lum(a); y = lum(b); return x > y ? (x + 0.05) / (y + 0.05) : (y + 0.05) / (x + 0.05) }
+        function vars(s, V,   n, P, i, kv) { n = split(s, P, ";"); for (i = 1; i <= n; i++) if (match(P[i], /--[a-z]+:#[0-9a-fA-F]{6}/)) { kv = substr(P[i], RSTART + 2, RLENGTH - 2); V[substr(kv, 1, index(kv, ":") - 1)] = substr(kv, index(kv, ":") + 1) } }
+        function check(name, V,   p, n, P, A) { n = split("fg/bg muted/bg fg/surface muted/surface accent/bg accent/surface bg/accent fg/soft", P, " ")
+            for (p = 1; p <= n; p++) { split(P[p], A, "/"); if (!(A[1] in V) || !(A[2] in V) || ratio(V[A[1]], V[A[2]]) < 4.5) printf " contrast-%s-%s", name, P[p] } }
+        /^:root\{/ && !light { vars($0, L); light = 1 }
+        /^@media \(prefers-color-scheme: dark\)/ { vars($0, Dk); dark = 1 }
+        END { if (!light || !dark) printf " no-schemes"; for (k in L) if (!(k in Dk)) Dk[k] = L[k]; check("light", L); check("dark", Dk) }' "$f")"
+    printf '%s\n' "${fails:-ok}"
+}
+check "the plan view passes the a11y check in both schemes" "ok" "$(a11y "$D/tp-plan-r3.html")"
+check "so does a plan with no sections" "ok" "$(a11y "$D/lp-plan-r2.html")"
+pal="$(sed -n 's/^PLAN_ACCENTS="\(.*\)"$/\1/p' "$PLUGIN/scripts/plan-view.sh")"
+bad=""
+for p in $pal; do
+    sed -E "s/--accent:#[0-9a-f]{6};--soft:#[0-9a-f]{6};color-scheme/--accent:${p%%,*};--soft:$(cut -d, -f3 <<<"$p");color-scheme/; s/--accent:#[0-9a-f]{6};--soft:#[0-9a-f]{6}\}\}/--accent:$(cut -d, -f2 <<<"$p");--soft:${p##*,}}}/" "$D/tp-plan-r3.html" >"$V_TMP/pal.html"
+    r="$(a11y "$V_TMP/pal.html")"; [ "$r" = ok ] || bad="$bad $p:$r"
+done
+check "every accent of the palette passes in both schemes (8 of them)" "8 ok" "$(wc -w <<<"$pal" | tr -d ' ') ${bad:-ok}"
+
+echo "== plan view: a preferred presentation (plan-format) comes first =="
+# shellcheck disable=SC2016  # the $1 is for the written script
+printf '#!/usr/bin/env bash\nprintf "<html>custom %%s</html>\\n" "$(basename "$1")"\n' >"$V_TMP/fmt.sh"
+check "the user's command renders the view" "custom tp-plan-r3.md" "$(pv plan-view render --lane tp --dir "$D" >/dev/null; HERDR_GRAPH_PLAN_FORMAT="command:bash $V_TMP/fmt.sh" bash -c 'cd "$1" && bash "$2/scripts/plan-view.sh" render --lane tp --dir "$3" >/dev/null' _ "$V_REPO" "$PLUGIN" "$D"; cat "$D/tp-plan-r3.html")"
+mkdir -p "$V_REPO/.herdr-graph"; printf 'plan-format: "command:bash %s"\n' "$V_TMP/fmt.sh" >"$V_REPO/.herdr-graph/settings.yaml"
+h="$(pv plan-view render --lane tp --dir "$D" >/dev/null; cat "$D/tp-plan-r3.html")"
+check "a command from the repository file never runs" "a command runs only from your own HERDR_GRAPH_PLAN_FORMAT" "$h"
+check_absent "so the default view stands" "custom tp-plan" "$h"
+printf 'plan-format: "skill:my-docs"\n' >"$V_REPO/.herdr-graph/settings.yaml"
+h="$(pv plan-view render --lane tp --dir "$D"; cat "$D/tp-plan-r3.html")"
+check "a skill that wrote no view: the default, and it says so" "The preferred presentation (skill:my-docs) wrote no view" "$h"
+printf '<html>planner view</html>\n' >"$D/tp-plan-r3.html"
+check "a view the planner wrote with the skill is kept" "planner view" "$(pv plan-view render --lane tp --dir "$D" >/dev/null; cat "$D/tp-plan-r3.html")"
+check "and render still prints only its path" "[$D/tp-plan-r3.html]" "[$(pv plan-view render --lane tp --dir "$D" 2>&1)]"
+rm -rf "${V_REPO:?}/.herdr-graph"
 
 echo "== plan view: the question (35, 37), TL;DR first =="
 q="$(pv plan-view question --lane lp --dir "$D")"
