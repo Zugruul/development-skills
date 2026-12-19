@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.11 — 2026-12-19
+
+- fix(herdr-graph-engineering): the folded NEEDS YOU header names the current item when no card is drawn (#1040) (`fa6899a6`)
+
 ### v0.145.10 — 2026-12-19
 
 - fix(herdr-graph-engineering): decide.sh and feedback.sh move older items to an archive, so a write stays small (#1039) (`484a5390`)
