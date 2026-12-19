@@ -3730,6 +3730,8 @@ start_node() {
         retry_brief "$node" "$lj"
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
+        # artifact-proofs on for the lane: proof goes to its pull request (src/artifactproofs.sh); off: nothing
+        ap_brief "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$(jq -r '.pattern // ""' <<<"$lj")" "$n" "$role" "$scr"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
         # a prepared brief (lane.sh new --brief: .queue.brief of a queued lane, else the copy in .brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" '(if (.queue.brief // "") != "" then .queue.brief else (.brief // "") end) as $b | if $b != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then $b else "" end' <<<"$lj")"
