@@ -51,6 +51,7 @@ data model/lane-next.ts
 data model/epics.ts
 data model/epics-config.ts
 data model/epics-message.ts
+data model/pr-abbrev.ts
 data model/keep.ts
 data model/editor.ts
 data model/button-state.ts
