@@ -55,7 +55,7 @@ A front end also reads files that are not in this contract: the session files (`
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
 | `dismissed_cards` | the user dismissed a card of the lane |
-| `manual` | an event stayed unhandled after two reminders (then always `true`) |
+| `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
 | `gh` | an older engine wrote the entry; `view-repos.json` has it now |
 

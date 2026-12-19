@@ -424,7 +424,7 @@ do_sweep() {
     [ -f "$dir/view.json" ] || { printf 'SWEEP no view.json yet (no tick has run)\n'; return 0; }
     jq -r --arg w "$watched" '[.[]? | select((.status // "open") == "open" and ((.section // "") | IN("done", "closed") | not))] as $open
         | [$open[] | .lane as $n | select(($w | contains(" \($n) ")) | not)
-            | ([(.attention // [])[] | select(test("stopped without a RESULT line|is gone|gate process|no gate output|needs manual intervention"))]
+            | ([(.attention // [])[] | select(test("stopped without a RESULT line|is gone|gate process|no gate output|needs manual intervention|‼ orchestrator:"))]
                + (if (.stuck // "") != "" then ["stuck: \(.stuck)"] else [] end)) as $s
             | select(($s | length) > 0) | "OUTSIDE \(.lane) (\(.section // "?")): \($s | join("; "))"] as $hits
         | if ($hits | length) == 0 then "SWEEP clean (\($open | length) open lanes)" else $hits[] end' "$dir/view.json"
