@@ -290,9 +290,20 @@ echo "== closedremove: the live orchestrators in the view =="
 kg session set --key orchestrator --value graph-2 --session two >/dev/null
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check_eq "only graph and graph-N agents, by name, with their session" \
-    '[{"name":"graph","session":"graph","status":"idle","pane":"w1:p1","tab":""},{"name":"graph-2","session":"two","status":"working","pane":"w1:p4","tab":""}]' \
+    '[{"name":"graph","session":"graph","status":"idle","pane":"w1:p1","tab":"","afk":false},{"name":"graph-2","session":"two","status":"working","pane":"w1:p4","tab":"","afk":false}]' \
     "$(jq -c '[.[] | select(.lane == "k4")][0].orchestrators' "$KDA/view.json")"
 check "every lane entry carries the same list" "1" "$(jq '[.[] | .orchestrators] | unique | length' "$KDA/view.json")"
+# afk: the session's AFK is on (src/afk.sh afk_json); the panel's AFK card shows while one is
+kg session afk on --session two >/dev/null
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check_eq "AFK on in a session: its orchestrator has afk true" "graph=false graph-2=true" \
+    "$(jq -r '[.[] | select(.lane == "k4")][0].orchestrators | map("\(.name)=\(.afk)") | join(" ")' "$KDA/view.json")"
+check_eq "view-repos.json has the same afk" "graph=false graph-2=true" "$(jq -r '.orchestrators | map("\(.name)=\(.afk)") | join(" ")' "$KDA/view-repos.json" 2>&1)"
+kg session afk on --session two --until 2000-01-01T00:00:00Z >/dev/null
+kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
+check_eq "AFK past its until: afk false" "graph=false graph-2=false" \
+    "$(jq -r '[.[] | select(.lane == "k4")][0].orchestrators | map("\(.name)=\(.afk)") | join(" ")' "$KDA/view.json")"
+kg session afk off --session two >/dev/null
 printf '%s' '{"agents":{},"workspaces":[]}' >"$K_TMP/state.json"
 kg engine tick --repo "$KA" --no-gh >/dev/null 2>&1
 check_eq "no live orchestrator: an empty list" "[]" "$(jq -c '[.[] | select(.lane == "k4")][0].orchestrators' "$KDA/view.json")"

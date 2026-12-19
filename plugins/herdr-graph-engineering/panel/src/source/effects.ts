@@ -85,6 +85,7 @@ function mockLine(effect: Effect): string {
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
       case 'addressAll': return effect.sends.map((s) => `mock: herdr agent prompt ${s.owner} "Address all NEEDS YOU items v1 …" (${s.count} items)`).join('; ');
       case 'epicsSetup': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …"`;
+      case 'afkOff': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …"`;
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
@@ -505,6 +506,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'alertFix': return askFirst(effect.targets, effect.message, `fix "${effect.title}"`);
         // the epic skill, "Epics setup request"
         case 'epicsSetup': return askFirst(effect.targets, effect.message, 'set up epics');
+        // the settings skill, afk, "When the user is back": the orchestrator runs afk off
+        case 'afkOff': return askFirst(effect.targets, effect.message, 'turn AFK off');
         case 'startItem': {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
           if (!effect.owner) return bad(noOwner(effect.item));

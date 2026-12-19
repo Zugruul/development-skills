@@ -850,7 +850,8 @@
       "description": "A live orchestrator (an agent named graph or graph-N), with the session that names it, its pane and tab.",
       "type": "object",
       "required": ["name", "session", "status", "pane", "tab"],
-      "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"}}
+      "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"},
+        "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"}}
     },
     "decision": {
       "description": "One decide.sh record: tier 1 or 2 is an AFK decision; the other classes are the engine's own records.",

@@ -74,6 +74,8 @@ field() { jq -r "$1" <<<"$input" 2>/dev/null; }
 PANEL_CLICK_RE='^(Start NEEDS YOU item|Answer for lane |Clean up lane )'
 # a close or a done the user already confirmed in the graph panel ([confirm?] or its confirm popup): run it, ask nothing
 PANEL_CONFIRMED_RE='^(Close lane |Mark lane )'
+# [turn off] on the graph panel's AFK card (panel/src/model/afk.ts): the user is back, as /herdr-graph-engineering:afk off
+PANEL_AFK_OFF_RE='^AFK off request v1'
 question_tool() { case "$(field '.tool_name // ""')" in AskUserQuestion | request_user_input | question) return 0 ;; *) return 1 ;; esac; }
 
 signal() { # repo, lane: look again, once herdr has caught up with the agent's state
@@ -269,6 +271,12 @@ orchestrator_hook() {
         prompt)
             [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
             [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
+            # [turn off] on the AFK card: the user's own click, the same as the afk off command
+            if [[ "$(field '.prompt // ""')" =~ $PANEL_AFK_OFF_RE ]]; then
+                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
+                    "herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen, then ask what waited (the settings skill, afk, When the user is back, step 5)."}}'
+                return 0
+            fi
             # a close or a done confirmed in the graph panel: the confirm was the user's yes
             if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
                 jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:

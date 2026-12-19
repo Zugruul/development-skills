@@ -117,6 +117,15 @@ for msg in 'Close lane q (/r): the user pressed close on it in the graph panel a
     check "and AFK stays on" "AFK stays on" "$out"
     check_absent "never one dialog for it" "Open ONE question dialog" "$out"
 done
+# [turn off] on the AFK card of the graph panel: the user is back, as /herdr-graph-engineering:afk off
+out="$(hook w1:p1 prompt '{"prompt":"AFK off request v1\nat: 2026-12-19T10:00:00Z"}')"
+check "the panel's AFK off request turns AFK off" "session.sh afk off" "$out"
+check "as the afk off command does" "/herdr-graph-engineering:afk off" "$out"
+check "with the digest" "decide.sh digest" "$out"
+check_absent "never 'only the command turns AFK off' for it" "Only /herdr-graph-engineering:afk off turns AFK off" "$out"
+check_absent "never asks if the user is still away" "still away" "$out"
+out="$(hook w1:p1 prompt '{"prompt":"please send AFK off request v1"}')"
+check "the request's words inside a message are no request" "Only /herdr-graph-engineering:afk off turns AFK off" "$out"
 out="$(hook w1:p1 prompt '{"prompt":"please Start NEEDS YOU item 3"}')"
 check "the panel's words inside a message are no click" "Open no question dialog" "$out"
 hs session afk off >/dev/null

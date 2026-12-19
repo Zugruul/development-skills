@@ -58,7 +58,7 @@ The repository file is `<checkout>/.herdr-graph/settings.yaml`, committed by the
 
 ## `afk`: AFK
 
-**Only this command turns AFK on or off.** Never ask whether the user is AFK. Never turn it on from their words ("I'm leaving"), from silence, or from a dialog that timed out: say the command instead. It goes off only with `/herdr-graph-engineering:afk off` (or `session.sh afk off`, or its `--until` time). While it is on, never open a question dialog, also not "still away?": an open dialog blocks every lane until a human answers.
+**Only this command turns AFK on or off.** Never ask whether the user is AFK. Never turn it on from their words ("I'm leaving"), from silence, or from a dialog that timed out: say the command instead. It goes off only with `/herdr-graph-engineering:afk off` (or `session.sh afk off`, its `--until` time, or the user's `[turn off]` on the graph panel's AFK card: a message that starts `AFK off request v1`, which you treat as that command). While it is on, never open a question dialog, also not "still away?": an open dialog blocks every lane until a human answers.
 
 ### The command
 
@@ -144,7 +144,7 @@ A message that is really theirs while AFK is on (the hook adds a reminder; the w
 2. You may show `bash "../../scripts/decide.sh" digest --session <session>` first, short.
 3. When something waits for them, say in one line: "AFK is on; run `/herdr-graph-engineering:afk off` to answer what waits." Never ask it.
 4. **A click in the graph panel while AFK is on** (a message that starts `Start NEEDS YOU item`, `Answer for lane` or `Clean up lane`: the panel's `[start]`, an answer, a close) means the user is here for that one item. Open **one** question dialog for it (AskUserQuestion, or the client's question tool), with a preview for each option, recommended first; an answer typed in the panel is already the answer, so ask only when it does not settle the item. Record the answer at once and act on it. AFK stays on: no `afk off`, no "still away?", and no other dialog. The hook says the same for such a message. A message that starts `Close lane ` or `Mark lane ` carries the user's panel confirm (`[confirm?]` or the confirm popup): act on it at once (`engine.sh close --yes`, `dispose.sh --yes`) and open no dialog.
-5. On `/herdr-graph-engineering:afk off`: `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
+5. On `/herdr-graph-engineering:afk off`, or a message that starts `AFK off request v1` (the user pressed `[turn off]` on the graph panel's AFK card): `session.sh afk off`, show the digest if not shown, `decide.sh seen`, then ask what waited, as the orchestrate skill's "When an event arrives" says.
 
 ## `auto-ask`: Auto-ask
 
