@@ -103,6 +103,7 @@
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
 #                                         approved the pattern and gate
 #   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
+#                                         [--lane L --repo R]
 #                                         the orchestrator itself needs the user (a slash command only
 #                                         the user can type, a restart, a decision): the graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
@@ -113,6 +114,9 @@
 #                                         button (references/file-refs.md), as lane.sh ask --file
 #                                         --group: one entry that groups items (an investigator's action
 #                                         items): the panel folds it, one line per prompt with [send]
+#                                         --lane L --repo R: the item is about that lane (a merge, a review):
+#                                         while the lane works it waits under the lane, not under NEEDS YOU
+#                                         (src/view.sh WAITING_NEEDS_JQ)
 #   session.sh del --list LIST (--id N | --lane L)
 #   session.sh idea add --name NAME --text T   the user's own notes (the note skill, /note): a note named
 #                                         NAME gets one entry with its time; a new name starts a note.

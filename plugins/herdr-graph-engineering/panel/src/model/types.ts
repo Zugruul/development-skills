@@ -570,6 +570,8 @@ export interface Lane {
   readonly ingest?: IngestFacts;
   /** The ingest lane and item a lane was fed from (view.json ingest_from); absent for every other lane. */
   readonly ingest_from?: {readonly lane: string; readonly id: string};
+  /** The session needs linked to the lane that wait while it works (view.json waiting_needs, src/view.sh WAITING_NEEDS_JQ): not under NEEDS YOU until it settles. */
+  readonly waiting_needs?: readonly {readonly session: string; readonly id: number; readonly title: string}[];
   /** The lane's lifecycle (view.json lifecycle, model/lifecycle.ts); absent when the lane joined none. */
   readonly lifecycle?: LaneLifecycle;
   /** The line engine.sh why prints, as the engine computed it. */

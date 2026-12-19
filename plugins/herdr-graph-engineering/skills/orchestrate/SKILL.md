@@ -131,7 +131,7 @@ An answer typed in the panel arrives as a message `Answer for lane <lane>, <kind
 
 ## When you need the user yourself
 
-For what only the user can do (a command such as `/reload-plugins`, a restart, a decision of no lane), **record it as well as saying it** (`session.sh add --list needs`), TL;DR first; remove it once done. Rules: [orchestrator-needs](../../references/orchestrator-needs.md).
+For what only the user can do (`/reload-plugins`, a restart, a decision), **record it as well as saying it** (`session.sh add --list needs`, `--lane L --repo R` if about a lane), TL;DR first; remove it once done. After a live ask to a lane, read its `NOTE:` lines. Rules: [orchestrator-needs](../../references/orchestrator-needs.md).
 
 ## Keep state outside the chat
 
@@ -139,7 +139,7 @@ This chat will be compacted. What you would need afterwards that Herdr, git and 
 
 | Fact | Write it with |
 | --- | --- |
-| Something **only the user** can do for you: a slash command (`/reload-plugins`, `/compact`), a restart, a decision about the session | `session.sh add --list needs --title "<a few words>" --text "<what to do, and why>" [--prompt "<exact text to type>"]...` (section "When you need the user yourself") |
+| Something **only the user** can do: a slash command (`/reload-plugins`, `/compact`), a restart, a session decision | `session.sh add --list needs --title "<a few words>" --text "<what, and why>" [--prompt "<exact text>"]...` (section above) |
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode "Allow always") | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
 | Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new --lane <lane> --pattern <p> --idea "<idea>" --gate "<gate>" --branch <branch> --queued --after slot\|merged:<lane>\|done:<lane>\|user\|now --brief <brief file>`. The engine makes its worktree and starts it when the condition holds (`docs/lane-types.md`). Start a `user` lane, old entries: `running.md`, "Orchestrator start" |
