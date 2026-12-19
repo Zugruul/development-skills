@@ -1,8 +1,7 @@
  ▌control│epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
- ▌                                           #3
- ▌ Reason: Question 3 text
+ ▌ Reason: Question 3 text                   #3
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  NEEDS YOU (1) ▸ on the card a… [N address all]
@@ -16,6 +15,7 @@
  ▸ draw-maze  pair · garden
 
  WORKING (2)                           [expand]
+ ▸ sweep-yard  pair · garden
  ──────────────────────────────────────────────
  watch-soil  monitoring · monitor  (Esc: back)
  ‹ gra  rep  act  inf  obs  sta  7 data ›

@@ -38,12 +38,26 @@ export type CardLine = readonly CardSeg[];
 /**
  * The rows of the card: 0 while m hides the strip, on the standup screen or in a short pane; 1 when nothing
  * waits or the pane is short; else 3 and the Reason's lines (reasonRows), and one more with the also: line (two or more
- * items need you), and one more with the id line (the move has a number: moveId).
+ * items need you). The item's number (moveId) takes no row: it stands right of the Reason's first line.
  */
-export function cardRows(state: {readonly strip: boolean; readonly screen: Screen}, paneRows: number, hasMoves: boolean, also = false, reason = 1, id = false): number {
+export function cardRows(state: {readonly strip: boolean; readonly screen: Screen}, paneRows: number, hasMoves: boolean, also = false, reason = 1): number {
   if (!state.strip || state.screen === 'standup' || paneRows < CARD_MIN_ROWS) return 0;
   if (!hasMoves) return 1;
-  return paneRows >= CARD_FULL_ROWS ? 3 + reason + (also ? 1 : 0) + (id ? 1 : 0) : 1;
+  return paneRows >= CARD_FULL_ROWS ? 3 + reason + (also ? 1 : 0) : 1;
+}
+
+/** The Reason box is at least this wide beside the right column; a narrower card draws no id. */
+const BODY_MIN = 12;
+
+/**
+ * The right column of a card `width` columns wide with `total` items: as wide as the widest counter and
+ * [‹][›] (so paging keeps it), or the id when longer; 0 without an id, or when the Reason box left of it
+ * (with 1 column of gap) would be narrower than BODY_MIN.
+ */
+export function idColumn(width: number, total: number, id: string | null): number {
+  if (!id) return 0;
+  const col = Math.max(`${total} of ${total} `.length + 6, id.length);
+  return width - 2 - col - 1 >= BODY_MIN ? col : 0;
 }
 
 type Links = ReadonlyMap<string, ReasonLink> | undefined;
@@ -98,9 +112,13 @@ function reasonLines(m: Move, links: Links, shown: Shown, width: number, max: nu
   });
 }
 
-/** The lines the Reason takes on a card `width` columns wide, with the card's buttons (cardLines draws the same ones): what it needs, at most 2 in a pane of CARD_FULL_ROWS and one more for each 6 rows, up to 6. */
-export function reasonRows(m: Move, links: Links, buttons: readonly CardButton[], width: number, paneRows: number): number {
-  return reasonLines(m, links, fitButtons(buttons, width - 2), width - 2, Math.max(1, Math.min(6, 2 + Math.floor((paneRows - CARD_FULL_ROWS) / 6))), 'fg').length;
+/**
+ * The lines the Reason takes on a card `width` columns wide with `total` items, with the card's buttons (cardLines draws the same ones): what it needs, at most 2 in a pane of CARD_FULL_ROWS and one more for each 6 rows, up to 6.
+ * Beside an id (idColumn) every line wraps left of the right column.
+ */
+export function reasonRows(m: Move, links: Links, buttons: readonly CardButton[], width: number, paneRows: number, total = 1): number {
+  const col = idColumn(width, total, moveId(m));
+  return reasonLines(m, links, fitButtons(buttons, width - 2), width - 2 - (col ? col + 1 : 0), Math.max(1, Math.min(6, 2 + Math.floor((paneRows - CARD_FULL_ROWS) / 6))), 'fg').length;
 }
 
 /** The also: line's item: the NEEDS YOU item after the card's (its name, since when), and how many more come after it. */
@@ -195,7 +213,8 @@ export function emptyText(view: Pick<CardView, 'filter' | 'working'>): string {
 
 /**
  * The card's lines at a width: `rows` as cardRows gives them: 4 or more (the full card), 1 (the short line) or 0. The full card: NEEDS YOU (a tier 1 move) or NEXT, the lane, the kind, the age and at the right
- * the counter and [‹][›]; the item's number (moveId) under them, dim, its last character under the pager's; the Reason, in the rows left for it; the buttons; also: the next NEEDS YOU item; a rule.
+ * the counter and [‹][›]; the Reason, in the rows left for it, in a box left of the pager's column (idColumn), with the item's number (moveId) right of its first line, dim, its last character under the pager's;
+ * the buttons; also: the next NEEDS YOU item; a rule.
  * The short line: "▶ next:", the lane, the Reason cut, one button (never a decision; [dismiss] only for a panel alert, its one button) and [›].
  */
 export function cardLines(view: CardView, width: number, rows: number): readonly CardLine[] {
@@ -236,14 +255,17 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
     {text: counter, tone: 'grey'}, stepBtn('[‹]', -1), stepBtn('[›]', 1)];
   const also = rows >= 5 ? view.also : null;
-  // the id line takes a row only when the rows leave the Reason one more (cardRows counts it)
-  const id = rows - (also ? 4 : 3) >= 2 ? moveId(m) : null;
-  const idRow = id ? 1 : 0;
+  // two boxes under line 1: the Reason left, the id right of its first line, in the pager's column (idColumn)
+  const col = idColumn(width, view.moves.length, moveId(m));
+  const id = col ? moveId(m) : null;
   const shown = fitButtons(view.buttons, width - 2);
-  const reason = reasonLines(m, view.links, shown, width - 2, Math.max(1, rows - (also ? 4 : 3) - idRow), textColor).map((l): CardLine => [bar, ...l]);
-  // the id line: `width` columns like line 1, so its last character sits under the pager's ]; cut from the left when too long
-  const idText = id ? (id.length > width - 2 ? id.slice(id.length - Math.max(0, width - 2)) : id) : '';
-  const head: CardLine[] = id ? [line1, [bar, {text: ' '.repeat(Math.max(0, width - 2 - idText.length)), tone: 'dim'}, {text: idText, tone: 'dim'}]] : [line1];
+  const reason = reasonLines(m, view.links, shown, width - 2 - (col ? col + 1 : 0), Math.max(1, rows - (also ? 4 : 3)), textColor).map((l, i): CardLine => {
+    if (i || !id) return [bar, ...l];
+    // `width` columns like line 1, so the id's last character sits under the pager's ]
+    const len = l.reduce((n, s) => n + s.text.length, 0);
+    return [bar, ...l, {text: ' '.repeat(Math.max(1, width - 2 - len - id.length)), tone: 'dim'}, {text: id, tone: 'dim'}];
+  });
+  const head: CardLine[] = [line1];
   const line3: CardSeg[] = [bar];
   shown.forEach((x, i) => {
     if (i) line3.push({text: ' ', tone: 'dim'});
