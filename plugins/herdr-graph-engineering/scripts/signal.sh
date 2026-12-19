@@ -52,9 +52,9 @@ orch_flush() { # session
 # shellcheck disable=SC2329  # coalesce calls it
 lanes_pass() {
     bash "$HERE/notify.sh" signal
-    # "stopped" counts only after it held: look once more then
+    # "stopped" counts only after it held: look once more then (the hold is wait, not work: coalesce_sleep)
     if [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] && grep -qs '"reason":"stopped"[^}]*"delivered_at":null' "$state"/sessions/*.events.json; then
-        sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
+        coalesce_sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
         bash "$HERE/notify.sh" signal
     fi
 }

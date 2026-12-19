@@ -172,6 +172,36 @@ rm -f "$C_SLEPT"
 check_eq "notify.sh signal waits as long as its last pass took" "yes" "$(w="$(head -1 "$C_SLEPT" 2>/dev/null)"; [ "${w:-0}" -ge 7 ] && [ "$w" -le 9 ] && echo yes || echo "no (${w:-none})")"
 check_eq "and no event is left waiting" "no" "$([ -e "$C_TMP/ns2/herdr-graph/coalesce/notify-signal.again" ] && echo yes || echo no)"
 
+echo "== coalesce: a wait inside CMD is wait, not work (the lanes pass, monitor finding F29) =="
+# signal.sh's lanes pass runs notify.sh signal, whose own coalesce waits the gap of the event chain
+# (5-10 s), and it sleeps the stop hold (31 s): both were counted as the pass's work
+C_DIR="$C_TMP/herdr-graph/coalesce"
+reset
+date +%s >"$C_DIR/i.last"
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
+    coalesce o bash -c '. "$1"; coalesce --gap 1 i sleep 0.2' _ "$PLUGIN/scripts/src/coalesce.sh")
+check_eq "a nested coalesce's gap wait: the outer run's wait, its work only the real work" "true" \
+    "$(jq -s 'length == 1 and .[0].work_ms < 1000 and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
+check_eq "and the nested run records its own work and wait" "true" \
+    "$(jq -s 'length == 1 and .[0].work_ms < 1000 and .[0].wait_ms >= 1000' "$C_DIR/i.jsonl")"
+check_eq "the holder's note is gone after the run" "" "$(find "$C_DIR" -name '*.nest.*')"
+reset
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
+    hold() { coalesce_sleep 1; sleep 0.2; }
+    coalesce o hold)
+check_eq "coalesce_sleep inside CMD (the stop hold): wait, not work" "true" \
+    "$(jq -s 'length == 1 and .[0].work_ms < 900 and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
+reset
+crun
+check_eq "a run with no wait inside: all of it is work, as before" "true" "$(jq -s 'length == 1 and .[0].wait_ms < 500' "$C_DIR/t.jsonl")"
+(. "$PLUGIN/scripts/src/coalesce.sh"; coalesce_note "$C_DIR/gone.nest.1" 5; COALESCE_NEST="" coalesce_sleep 0)
+check_eq "a note of a holder that is gone is not made again" "no" "$([ -e "$C_DIR/gone.nest.1" ] && echo yes || echo no)"
+# the lanes pass times its steps in the time log (src/optime.sh ot_step)
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/common.sh"; ot_step_begin; ot_step none; OT_STEPS=1; ot_step_begin; sleep 0.1; ot_step scan-drift; ot_step scan-view)
+check_eq "ot_step: no line without OT_STEPS (a panel scan), then one step:NAME line per step, the first with its time" "step:scan-drift step:scan-view yes" \
+    "$(jq -rs '[.[].op] + [if .[0].ms >= 90 and .[1].ms < 90 then "yes" else "no" end] | join(" ")' "$C_TMP/herdr-graph/optime.jsonl")"
+rm -f "$C_TMP/herdr-graph/optime.jsonl"
+
 echo "== the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP between its passes =="
 C_SC="$C_TMP/scripts-copy"
 cp -R "$PLUGIN/scripts" "$C_SC"
