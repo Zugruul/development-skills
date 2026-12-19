@@ -1382,9 +1382,6 @@ MONITOR_ROW_JQ='([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then 
                 left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
         + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end))}'
 
-# the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
-# stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
-# block of view_build sets open_findings and the finding count of that line to findings_open_count (src/common.sh)
 # the session needs linked to each open lane ($nf[0], view_build) while the lane is not settled: an
 # agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user.
 # .waiting_needs [{session, id, title}] and one attention line per need; an empty list when none
@@ -1396,6 +1393,9 @@ WAITING_NEEDS_JQ='$nf[0] as $n | map(. as $l
     | .waiting_needs = $w
     | .attention = ((.attention // []) + [$w[] | "waiting for the lane: \(.title)"]))'
 
+# the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
+# stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
+# block of view_build sets open_findings and the finding count of that line to findings_open_count (src/common.sh)
 # shellcheck disable=SC2016
 MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monitor == $l.lane) | .s][0]) as $st
     | if $st == null or (($l.pattern_name // $l.pattern // "") != "monitor") then . else
