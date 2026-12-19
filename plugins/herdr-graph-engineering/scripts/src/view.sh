@@ -473,15 +473,17 @@ view_finish() {
 }
 
 # view_decisions SESSION-FILE: its decide.sh records with a lane, as one JSON array (the panel's
-# audit); from the cache while the file's checksum is the one the cache holds
+# audit), the archived ones (decisions_archive) first; from the cache while the checksum of the
+# file and its archive is the one the cache holds
 view_decisions() {
-    local f="$1" c k key="" out n="${1##*/}"
+    local f="$1" c k key="" out n="${1##*/}" a
+    a="$(decisions_archive "$f")"
     c="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/view-cache/decisions-${n%.yaml}.json"
-    k="$(cksum <"$f" 2>/dev/null | tr ' ' .)" || k=""
+    k="$({ cat "$f" && { cat "$a" 2>/dev/null || :; }; } | cksum | tr ' ' .)" || k=""
     if [ -n "$k" ] && [ -f "$c" ]; then
         { read -r key && [ "$key" = "$k" ] && read -r out && printf '%s\n' "$out"; } <"$c" && return 0
     fi
-    out="$(yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null)" || return 0
+    out="$(yq -o=json -I=0 '.decisions // []' "$f" 2>/dev/null | jq -c --slurpfile ar <(cat "$a" 2>/dev/null) '[($ar + .)[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' 2>/dev/null)" || return 0
     printf '%s\n' "$out"
     [ -n "$k" ] && [ -n "$out" ] || return 0
     mkdir -p "${c%/*}" 2>/dev/null && printf '%s\n%s\n' "$k" "$out" >"$c.$$" 2>/dev/null && mv -f "$c.$$" "$c" 2>/dev/null

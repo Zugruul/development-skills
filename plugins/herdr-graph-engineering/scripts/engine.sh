@@ -1544,7 +1544,8 @@ report_split() {
 action_covered() {
     local t f d
     t="$(tr '[:upper:]' '[:lower:]' <<<"$3")"
-    session_json "$1" | jq -e --arg t "$t" '[(.standing // [])[].text, (.decisions // [])[].what, ((.needs // [])[] | (.text // ""), (.prompts // [])[])]
+    session_json "$1" | jq -e --arg t "$t" --slurpfile ar <(cat "$(decisions_archive "$(session_dir)/$1.yaml")" 2>/dev/null) \
+        '[(.standing // [])[].text, ($ar + (.decisions // []))[].what, ((.needs // [])[] | (.text // ""), (.prompts // [])[])]
         | any(strings | ascii_downcase | contains($t))' >/dev/null 2>&1 && return 0
     d="$(lane_dir "$2")"
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
