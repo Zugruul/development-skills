@@ -682,6 +682,32 @@ epic make initiative --name Whisky >/dev/null
 check "an id finds its row, also when another kind has that name" "EPIC whisky · done when y" "$(epic set whisky --done y)"
 check "a name finds the open row, not the closed one of another kind" "INITIATIVE whisky-2 · Scotch" "$(epic rename Whisky --name Scotch)"
 
+echo "== epics: a new lane with no --input epic =="
+EP_KEEP="$EP_STATE" EP_STATE="$EP_TMP/fit/state/herdr-graph/epics" EP_C="$EP_TMP/fit/pay"
+git init -q -b main "$EP_C" && git -C "$EP_C" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+out="$(lane "$EP_C" new --lane quiet --pattern solo --idea "make checkout faster" --gate true)"; rc=$?
+check_rc "no open epic: the lane starts (0)" 0 "$rc"
+check_absent "no open epic: no epic line" "EPIC" "$out"
+epic make epic --name "Fast checkout" --done "A buyer pays in one step" >/dev/null
+epic make epic --name "New look" --done "Each page has the new colours" >/dev/null
+out="$(lane "$EP_C" new --lane pay-step --pattern solo --idea "make checkout faster" --gate true)"; rc=$?
+check_rc "an epic fits: the lane starts (0)" 0 "$rc"
+check "an epic fits: says which and why" "EPIC CHOSEN pay-step: no --input epic; the idea shares checkout, step with epic fast-checkout" "$out"
+check_eq "an epic fits: .inputs.epic" '"fast-checkout"' "$(ljq "$EP_C" pay-step '.inputs.epic')"
+out="$(lane "$EP_C" new --lane readme --pattern solo --idea "fix a typo in the readme" --gate true)"; rc=$?
+check_rc "no epic fits: the lane starts (0)" 0 "$rc"
+check "no epic fits: says so" "NO EPIC FIT readme: no --input epic, and no open epic clearly fits; ask the user or leave it in no epic (under AFK: leave it)" "$out"
+check "no epic fits: names the open epics" "epic fast-checkout · Fast checkout"$'\n'"epic new-look · New look" "$out"
+check_eq "no epic fits: no epic" "null" "$(ljq "$EP_C" readme '.inputs.epic')"
+out="$(lane "$EP_C" new --lane both --pattern solo --idea "checkout with the new look" --gate true)"
+check "two epics fit as well: none is chosen" "NO EPIC FIT both" "$out"
+check_eq "two epics fit as well: no epic" "null" "$(ljq "$EP_C" both '.inputs.epic')"
+out="$(lane "$EP_C" new --lane plain --pattern solo --idea "make checkout faster" --gate true --input epic=none)"; rc=$?
+check_rc "epic=none: the lane starts (0)" 0 "$rc"
+check_absent "epic=none: no epic line" "EPIC" "$out"
+check_eq "epic=none: no epic" "null" "$(ljq "$EP_C" plain '.inputs.epic')"
+EP_STATE="$EP_KEEP"
+
 echo "== epics: the skill, the router and the contract =="
 sk="$(cat "$PLUGIN/skills/epic/SKILL.md" 2>/dev/null)"
 rt="$(cat "$PLUGIN/references/router.md")"
