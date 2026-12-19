@@ -111,25 +111,52 @@ sfile="$(session_dir)/$session.yaml"
 dir="$(session_dir)/feedback"
 file="$dir/$session.yaml"
 
+# The feedback file keeps the newest HERDR_GRAPH_NOTES_KEEP (200) notes and every note an open or
+# proposed lesson names. Each write moves the other older notes to <session>.notes-archive.jsonl
+# beside it, one JSON line each, never rewritten. Ids come from next_id, so they never repeat.
+# fb_json, and so every read here (show, due, the sanitiser's names, --from-note), holds them too.
+archive="$dir/$session.notes-archive.jsonl"
+keep="${HERDR_GRAPH_NOTES_KEEP:-200}"
+case "$keep" in '' | *[!0-9]*) keep=200 ;; esac
+
 loop_state() {
     local v="off"
     [ -f "$sfile" ] && v="$(yq -r '.feedback // "off"' "$sfile" 2>/dev/null)"
     [ "$v" = on ] && echo on || echo off
 }
 
-fb_json() {
-    if [ -f "$file" ]; then read_json "$file"; else echo '{}'; fi
+fb_json() { # the archived notes first
+    local cur='{}'
+    [ -f "$file" ] && cur="$(read_json "$file")"
+    jq -c --slurpfile ar <(cat "$archive" 2>/dev/null) '(. // {}) | .notes = $ar + (.notes // [])' <<<"$cur"
 }
 
+# update PROG ARGS...: the change under the lock. The output's first line is the new state; each
+# further line is a note moved to the archive, appended before the state is written. OUT: the state.
+OUT=""
 update() { # jq program, extra jq args...
-    local prog="$1" out cur='{}'
+    local prog="$1" rt cur='{}'
     shift
     lock_in "$dir"
     [ -f "$file" ] && cur="$(read_json "$file")"
     [ -n "$cur" ] && [ "$cur" != null ] || cur='{}'
-    out="$(jq -c --arg now "$(now)" --arg s "$session" "$@" \
-        '{session: $s, next_id: 1, notes: [], lessons: []} + . | '"$prog"' | .updated = $now' <<<"$cur")" || die "could not update $file"
-    printf '%s' "$out" | write_yaml "$file"
+    rt="$(mktemp "$file.rot.XXXXXX")" || die "could not create a temporary file next to $file"
+    jq -c --arg now "$(now)" --arg s "$session" --argjson keep "$keep" "$@" \
+        '{session: $s, next_id: 1, notes: [], lessons: []} + . | '"$prog"' | .updated = $now
+        | ([.lessons[] | select(.used == null) | (.notes // [])[]]) as $held
+        | ((.notes | length) - $keep) as $cut
+        | if $cut <= 0 then . else
+            (.notes[:$cut] | map(select(.id as $i | $held | index($i) | not))) as $mv
+            | if ($mv | length) == 0 then . else
+                .notes = (.notes[:$cut] | map(select(.id as $i | $held | index($i)))) + .notes[$cut:]
+                | ., $mv[] end end' <<<"$cur" >"$rt" || { rm -f "$rt"; die "could not update $file"; }
+    # head and tail, not bash string work: that costs seconds on a long line
+    OUT="$(head -n 1 "$rt")"
+    if [ "$(wc -l <"$rt")" -gt 1 ]; then
+        tail -n +2 "$rt" >>"$archive" || { rm -f "$rt"; die "could not append to $archive"; }
+    fi
+    rm -f "$rt"
+    printf '%s' "$OUT" | write_yaml "$file"
     unlock
 }
 
@@ -408,7 +435,7 @@ add)
                          + (if $node != "" then {node: $node} else {} end)
                          + (if $repo != "" then {repo: $repo} else {} end)]' \
         --arg tg "$target" --arg from "$from" --arg t "$text" --arg lane "$lane" --arg node "$node" --arg repo "$repo"
-    printf 'ADDED note %s\n' "$(yq -r '.notes[-1].id' "$file")" ;;
+    printf 'ADDED note %s\n' "$(jq -r '.notes[-1].id' <<<"$OUT")" ;;
 due)
     [ -n "$lane" ] || usage "feedback.sh due --lane L"
     [ "$(loop_state)" = on ] || exit 1
@@ -433,9 +460,9 @@ lesson)
     sanitize "$TMP" >/dev/null || exit 3
     rm -f "$TMP"; TMP=""
     update '.next_id as $id | .next_id += 1
-            | ([.notes[] | select(.id as $n | $ids | index($n)) | .lane // empty] | reduce .[] as $l ([]; if index($l) then . else . + [$l] end)) as $lanes
+            | ([$an[] | select(.id as $n | $ids | index($n)) | .lane // empty] | reduce .[] as $l ([]; if index($l) then . else . + [$l] end)) as $lanes
             | .lessons += [{id: $id, target: $tg, text: $t, at: $now, notes: $ids, lanes: $lanes} + (if $tg == "repo" then {repo: $rp} else {} end)]' \
-        --arg t "$text" --arg tg "$target" --arg rp "$repo" --argjson ids "$notes"
+        --arg t "$text" --arg tg "$target" --arg rp "$repo" --argjson ids "$notes" --slurpfile an <(fb_json | jq -c '.notes[]')
     printf 'ADDED lesson %s (%s; support: %s lane(s), %s note(s))\n' "$(yq -r '.lessons[-1].id' "$file")" "$target" \
         "$(yq -r '.lessons[-1].lanes | length' "$file")" "$(yq -r '.lessons[-1].notes | length' "$file")" ;;
 lessons)

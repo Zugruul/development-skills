@@ -371,6 +371,10 @@ write_session() { # path, json
     write_mirror "$1" "$2"
 }
 
+# decisions_archive SESSION-YAML-PATH: the archive of that session's older seen decisions
+# (decide.sh moves them there), <s>.decisions-archive.jsonl beside it, one JSON line each
+decisions_archive() { printf '%s\n' "${1%.yaml}.decisions-archive.jsonl"; }
+
 # write_mirror PATH JSON: only the mirror of write_session, for the YAML file PATH
 write_mirror() { # path, json
     local m="${1%.yaml}.json" t

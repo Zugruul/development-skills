@@ -83,6 +83,35 @@ check "with what was decided" "because" "$out"
 check "and says when something cannot be undone" "**no**" "$out"
 a decide seen >/dev/null
 check "seen decisions leave the list" "Nothing was decided" "$(a decide digest)"
+
+echo "== afk: older seen decisions move to the archive; ids stay unique =="
+A_SF="$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml"
+A_AR="$XDG_STATE_HOME/herdr-graph/sessions/graph.decisions-archive.jsonl"
+A_ALL="$(a decide list --json | jq -c 'map(.id)')"
+export HERDR_GRAPH_DECISIONS_KEEP=3
+for w in r1 r2 r3; do dec --tier 1 --class retry --what "$w" >/dev/null; done
+a decide seen >/dev/null
+out="$(dec --tier 1 --class retry --what "u1")"
+out2="$(dec --tier 1 --class retry --what "u2")"
+out3="$(dec --tier 1 --class retry --what "u3")"
+out4="$(dec --tier 1 --class retry --what "u4")"
+check "the new id is printed" "DECIDED $(jq '(max // 0) + 4' <<<"$A_ALL") retry" "$out"
+check "the newest 3 and every unseen one stay in the session file" "u1 u2 u3 u4" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
+check "the older seen ones are in the archive, one line each" "r1 r2 r3" "$(jq -rs '[.[-3:][].what] | join(" ")' "$A_AR")"
+check "the session file keeps the highest archived id" "$(jq -s 'map(.id) | max' "$A_AR")" "$(yq -r '.decisions_archive_top' "$A_SF")"
+a decide seen >/dev/null
+dec --tier 1 --class retry --what "n1" >/dev/null
+check "the session file holds the newest 3 after the next write" "u3 u4 n1" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
+ids="$(a decide list --json | jq -c 'map(.id)')"
+check "list holds every decision, archived ones first" "$(jq -c '. + [range(((max // 0) + 1); ((max // 0) + 9))]' <<<"$A_ALL")" "$ids"
+check "ids are unique and increasing across the archive" "true" "$(jq '. == (unique | sort) and length == (unique | length)' <<<"$ids")"
+yq -i '.decisions_archive_top = 999' "$A_SF"
+check "a new id is above the highest archived one" "DECIDED 1000 retry" "$(dec --tier 1 --class retry --what "n2")"
+check "the digest shows the unseen one" "n2" "$(a decide digest)"
+check_absent "and no archived one" "| r1 |" "$(a decide digest)"
+a decide seen >/dev/null
+check "seen still empties the digest" "Nothing was decided" "$(a decide digest)"
+unset HERDR_GRAPH_DECISIONS_KEEP
 a session afk off >/dev/null
 
 echo "== auto-merge: off by default, set per session, repository or lane =="
