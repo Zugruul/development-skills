@@ -28,7 +28,8 @@ sg() { (cd "$SG_REPO" && export PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SG
 SG_NOW="2026-12-09T15:00:00Z"
 # sgnew LANE WHERE PATCH: a lane file, then its record set (open or closed folder)
 sgnew() {
-    sg new --lane "$1" --pattern solo --idea "make the thing" --gate true --branch "feat/$1" >/dev/null
+    # --reuse-branch: the gamma and both lanes take the branch the fixture made for them
+    sg new --lane "$1" --pattern solo --idea "make the thing" --gate true --branch "feat/$1" --reuse-branch >/dev/null
     jq -c '.' <<<"$3" >"$SG_TMP/$1.patch.json"
     yq -i -o=yaml ". *= load(\"$SG_TMP/$1.patch.json\")" "$SG_DIR/$1.yaml"
     case "$2" in closed) mkdir -p "$SG_DIR/closed"; mv "$SG_DIR/$1.yaml" "$SG_DIR/closed/$1.yaml" ;; esac
@@ -74,6 +75,9 @@ sgnew s1 open "$(jq -cn --argjson p "$(pr 5 OPEN 'feat: single thing' '' 2026-12
     '{repo: "/w/single", state: "working", created: "2026-12-08T09:00:00Z", facts: {pr: $p, own_prs: [$p]}, standup: {entries: [$e1]}}')"
 sgnew s2 closed "$(jq -cn --argjson p "$(pr 6 MERGED 'fix: single fix' 2026-12-09T09:00:00Z 2026-12-08T09:00:00Z single)" --argjson e1 "$(ent 1 started 2026-12-08T09:00:00Z x)" \
     '{repo: "/w/single", state: "closed", created: "2026-12-08T08:00:00Z", history: ["2026-12-09T09:30:00Z lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1]}}')"
+
+check_eq "every fixture lane has its lane file" "a1 a2 b1 b2 both gamma n1 s1 s2" \
+    "$(for f in "$SG_DIR"/*.yaml "$SG_DIR"/closed/*.yaml; do basename "$f" .yaml; done | sort | xargs)"
 
 echo "== standup group: the summary object =="
 out="$(sg standup summary --json --now "$SG_NOW")"
