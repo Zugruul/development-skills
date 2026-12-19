@@ -28,7 +28,7 @@ for e in answer viewer; do
     check "the $e popup is a popup" "popup" "$(jq -r --arg e "$e" '.panes[] | select(.id == $e) | .placement' <<<"$mj")"
 done
 check "the popups: no detail popup, the view replaced it" "answer data data-popup panel viewer" "$(jq -r '[.panes[].id] | sort | join(" ")' <<<"$mj")"
-check "the actions" "data-toggle next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
+check "the actions" "data-toggle next-blocked next-done next-failed next-needs-me open-link refresh restart toggle" "$(jq -r '[.actions[].id] | sort | join(" ")' <<<"$mj")"
 check "restore runs at startup" "restore" "$(jq -r '.startup[0].command | join(" ")' <<<"$mj")"
 check "a removed worktree closes its lane" "worktree.removed" "$(jq -r '.events[0].on' <<<"$mj")"
 check "the manifest version matches the plugin" "$(jq -r .version "$PLUGIN/.claude-plugin/plugin.json")" "$(jq -r .version <<<"$mj")"
@@ -81,6 +81,24 @@ pst '{"agents":{}}'
 pg engine tick --repo "$PREPO" --no-gh >/dev/null 2>&1
 check "next-needs-me says when nothing needs you" "NOTHING NEEDS YOU" "$(pg panel-action next-needs-me)"
 
+# next --kind (the actions next-blocked, next-failed, next-done): the jump file for this tab, then this tab's panel takes the focus
+JUMP_FILE="$XDG_STATE_HOME/herdr-graph/panel-jump.json"
+rm -f "$JUMP_FILE"
+pst '{"pane_list":[{"pane_id":"w1:p5","tab_id":"w1:t1","terminal_title_stripped":"herdr-graph-panel"},{"pane_id":"w2:p5","tab_id":"w2:t1","terminal_title_stripped":"herdr-graph-panel"}]}'
+out="$(P_TAB=w1:t1 pg panel-action next --kind failed)"
+check "next --kind says what it asked" "JUMP failed w1:t1" "$out"
+check "next --kind writes the kind and this tab" "failed w1:t1" "$(jq -r '"\(.kind) \(.tab)"' "$JUMP_FILE")"
+check "next --kind stamps the time and an id" "ok" "$(jq -r 'if (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T")) and (.id | length > 0) then "ok" else "bad" end' "$JUMP_FILE")"
+check "next --kind focuses this tab's panel only" '["w1:p5"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
+id1="$(jq -r .id "$JUMP_FILE")"
+P_TAB=w1:t1 pg panel-action next --kind "done" >/dev/null
+check "a second press is a new jump (another id)" "new" "$([ "$(jq -r .id "$JUMP_FILE")" != "$id1" ] && echo new || echo same)"
+pst '{"pane_list":[{"pane_id":"w1:p2","tab_id":"w1:t1","terminal_title_stripped":"zsh"}]}'
+P_TAB=w1:t1 pg panel-action next --kind blocked >/dev/null
+check "with no panel in the tab, next --kind opens one first" "panel" "$(sj '.opened[0].entrypoint')"
+check "then focuses it" '["w9:p9"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
+check_rc "next --kind refuses an unknown kind" 2 "$(P_TAB=w1:t1 pg panel-action next --kind soon >/dev/null 2>&1; echo $?)"
+
 echo "== panel: sidebar tokens and restore =="
 pst '{"agents":{"a":{"name":"claude-why-slow-inv","pane_id":"w4:p1","workspace_id":"w4","agent":"claude","agent_status":"working"}}}'
 pg status --tokens --repo "$PREPO" >/dev/null
@@ -99,6 +117,13 @@ out="$(P_TAB=w1:t1 pg panel-action toggle)"
 check "toggle with a stale panel shell opens the panel" "PANEL OPEN" "$out"
 check "toggle replaces the stale shell in place: one panel, split from it" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
 check "toggle closes the stale shell" '["w1:p2"]' "$(jq -c .panes_closed "$P_TMP/state.json")"
+# next --kind takes the toggle path: the stale shell becomes the panel, never a second one beside it
+pst "{\"agents\":{\"g\":{\"name\":\"graph\",\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
+out="$(P_TAB=w1:t1 pg panel-action next --kind failed)"
+check "next --kind with a stale panel shell says what it asked" "JUMP failed w1:t1" "$out"
+check "next --kind replaces the stale shell in place: one panel, split from it" '["w1:p2"]' "$(jq -c '[.opened[].target]' "$P_TMP/state.json")"
+check "next --kind closes the stale shell" '["w1:p2"]' "$(jq -c .panes_closed "$P_TMP/state.json")"
+check "next --kind focuses the new panel" '["w9:p9"]' "$(jq -c .plugin_focused "$P_TMP/state.json")"
 # the orchestrator came back without its name (Herdr 0.9.5): restore still replaces the stale shell
 pst "{\"agents\":{\"g\":{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\",\"workspace_id\":\"w1\",\"agent\":\"claude\",\"agent_status\":\"idle\"}},\"pane_list\":[{\"pane_id\":\"w1:p1\",\"tab_id\":\"w1:t1\"},$STALE]}"
 pg panel-action restore >/dev/null
@@ -237,6 +262,23 @@ printf '{}' >"$PSEL/w5:p1.json"
 P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null 2>&1
 check "with no pane list, no selection file is deleted" "yes" "$([ -f "$PSEL/w5:p1.json" ] && echo yes || echo no)"
 rm -f "$PD/data-panes" "$PSEL"/*
+
+echo "== panel: restart replaces the data pane too (after a plugin update) =="
+# F24: a data pane kept the old copy through self-updates; restart now replaces it like the graph panel
+dlay 260 0.7692308
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
+pst "$(jq -c '.opened = [] | .closed = [] | .resizes = []' "$P_TMP/state.json")"
+out="$(pgd panel-action restart 2>/dev/null)"
+check "restart with a data pane open still replaces the graph panel" "PANEL RESTARTED 1" "$out"
+check "the data pane closes first, then the old graph panel" '["w1:p7","w1:p2"]' "$(jq -c .closed "$P_TMP/state.json")"
+check "the data pane opens again next to the new graph panel, with its repository and lane" "data w9:p9 $PCOMMON mon" "$(sj '[.opened[] | select(.entrypoint == "data")][0] | "\(.entrypoint) \(.target) \(.env.DATA_REPO) \(.env.DATA_LANE)"')"
+check "its widths are set again: work 100, graph 60, data 100" "[100,60,100]" "$(widths)"
+check "its new record names the new graph panel and keeps the ratio from before the first open" "w1:p7 split w9:p9 mon 0.7692308" "$(cut -f2,4,5,7,8 "$PD/data-panes" | tr '\t' ' ')"
+# a record whose pane runs no more (another terminal id): restart leaves it alone, and opens no data pane
+pst "$(jq -c '.opened = [] | .closed = [] | .pane_list |= map(if .pane_id == "w1:p7" then .terminal_id = "term_other" else . end)' "$P_TMP/state.json")"
+pgd panel-action restart >/dev/null 2>&1
+check "a recorded data pane that no longer runs is not closed or reopened" "[] []" "$(jq -c '[.closed[] | select(. == "w1:p7")], [.opened[] | select(.entrypoint == "data")]' "$P_TMP/state.json" | paste -sd' ' -)"
+rm -f "$PD/data-panes" "$PD/panels"
 
 echo "== panel: the data pane after a Herdr restart (restore) =="
 # Herdr restored the data split as a /bin/sh labelled "Data", same pane id, a new terminal id; its
@@ -555,7 +597,9 @@ pg lane new --repo "$VC_REPO" --lane vc-task --pattern solo --idea "contract" --
 pg lane ask --repo "$VC_REPO" --lane vc-task --node impl --text "Which one?" --option yes --option no >/dev/null
 pg lane new --repo "$VC_REPO" --lane vc-held --pattern investigate --idea "held" >/dev/null
 pg lane pause --repo "$VC_REPO" --lane vc-held --value pause --text "held for the test" >/dev/null
+pg lane set --repo "$VC_REPO" --lane vc-held --key priority --value emergency >/dev/null
 pg lane new --repo "$VC_REPO" --lane vc-old --pattern investigate --idea "old" >/dev/null
+pg lane set --repo "$VC_REPO" --lane vc-old --key priority --value low >/dev/null
 lane_close_fixture pg "$VC_REPO" vc-old >/dev/null 2>&1
 pg lane new --repo "$VC_REPO" --lane vc-mon --pattern monitor --idea "watch" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null 2>&1
 while IFS= read -r line; do
@@ -567,6 +611,9 @@ check_eq "view contract: view-panel.json matches the schema" "" "$(vcs viewPanel
 check_eq "view contract: view-repos.json matches the schema" "" "$(vcs viewRepos "$VC_D/view-repos.json")"
 check "view contract: the view has a CLOSED lane and its slim entry" "closed true" "$(jq -r '.[] | select(.lane == "vc-old") | "\(.section) \(.slim)"' "$VC_D/view-panel.json")"
 check "view contract: the view has the paused lane" "held for the test" "$(jq -r '.[] | select(.lane == "vc-held") | .paused.text' "$VC_D/view.json")"
+check_eq "view contract: the view has each lane's priority, empty when none is set" "vc-held=emergency vc-old=low vc-task= " \
+    "$(jq -r '[.[] | select(.lane != "vc-mon")] | sort_by(.lane)[] | "\(.lane)=\(.priority)"' "$VC_D/view.json" | tr '\n' ' ')"
+check_eq "view contract: a slim entry keeps the priority" "low" "$(jq -r '.[] | select(.lane == "vc-old") | .priority' "$VC_D/view-panel.json")"
 check "view contract: the view has the monitor lane's facts" "streams" "$(jq -c '.[] | select(.lane == "vc-mon") | .monitor' "$VC_D/view.json")"
 # every field the engine writes is named in the contract: a new field is added to the schema first
 vc_names() { jq -r --arg d "$1" '."$defs"[$d].properties | keys[]' "$VC_SCHEMA" 2>/dev/null | sort -u; }

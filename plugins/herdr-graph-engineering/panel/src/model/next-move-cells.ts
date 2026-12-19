@@ -1,0 +1,274 @@
+// The next move card as terminal cells: its height for the pane, its lines (segments with their tone and
+// the intent of a click), and the hit test of a click on it. The data (the moves, their buttons) is
+// model/next-move.ts, the words of its Reason model/reason.ts. Layout B of the decision hub: the head, the
+// Reason (one line or more) and the buttons behind an accent bar, then a thin rule.
+// Cell module (panel/module-kinds.txt).
+
+import {fit, wrap, type PrTone} from './derive.js';
+import {buttonOff, buttonTone, type ButtonTone} from './button-state.js';
+import {ageText, CARD_CONFIRM, moreButton, moveColour, moveFiles, moveId, type CardButton, type CardColour, type Move} from './next-move.js';
+import {reasonOf, type ReasonLink} from './reason.js';
+import type {Intent} from '../state/intent.js';
+import type {ColorName} from './lines.js';
+import type {Screen} from './types.js';
+import {PR_COLOR, SECTION_COLOR, STATUS_COLOR} from './tones.js';
+
+/** A pane this tall or taller shows the full card; from CARD_MIN_ROWS the one-line card; under it none (as the strip). */
+export const CARD_FULL_ROWS = 22;
+export const CARD_MIN_ROWS = 10;
+
+/**
+ * What a segment is: move (the bar and the word: the move's colour, in `color`), text (the Reason: amber
+ * for NEEDS YOU, else the plain text colour, in `color`), a button's tone (model/button-state.ts: the same on
+ * every screen), fg, grey, dim. No terminal colour here: ui/NextMove.tsx maps them.
+ */
+export type CardTone = 'move' | 'text' | ButtonTone | 'fg' | 'grey' | 'dim';
+export interface CardSeg {
+  readonly text: string;
+  readonly tone: CardTone;
+  readonly bold?: boolean;
+  /** The colour of a move or text segment, and the "#943" of a PR button (its PR's state). */
+  readonly color?: ColorName;
+  readonly intent?: Intent;
+  /** The file URL of the Reason's link (an OSC 8 link), for a file that the terminal may open by itself. */
+  readonly link?: string;
+}
+export type CardLine = readonly CardSeg[];
+
+/**
+ * The rows of the card: 0 while m hides the strip, on the standup screen or in a short pane; 1 when nothing
+ * waits or the pane is short; else 3 and the Reason's lines (reasonRows), and one more with the also: line (two or more
+ * items need you), and one more with the id line (the move has a number: moveId).
+ */
+export function cardRows(state: {readonly strip: boolean; readonly screen: Screen}, paneRows: number, hasMoves: boolean, also = false, reason = 1, id = false): number {
+  if (!state.strip || state.screen === 'standup' || paneRows < CARD_MIN_ROWS) return 0;
+  if (!hasMoves) return 1;
+  return paneRows >= CARD_FULL_ROWS ? 3 + reason + (also ? 1 : 0) + (id ? 1 : 0) : 1;
+}
+
+type Links = ReadonlyMap<string, ReasonLink> | undefined;
+/** The buttons the card draws (fitButtons). */
+type Shown = readonly {readonly b: CardButton; readonly text: string}[];
+
+/** A path without its last separator: "/a/b/" is "/a/b". */
+const samePath = (p: string): string => (p.length > 1 ? p.replace(/[\\/]+$/, '') : p);
+
+/**
+ * The first reference of the move's reason that exists, with its link and its words; null without one, or
+ * when an open button drawn under it (`shown`) opens the same file: one file is shown once, as the button.
+ */
+function linkOf(m: Move, links: Links, shown: Shown): {readonly path: string; readonly label: string; readonly link: ReasonLink} | null {
+  const reason = reasonOf(m);
+  for (const path of reason.refs) {
+    const link = links?.get(path);
+    if (link && shown.some((x) => x.b.act === 'files')) {
+      const opened = moveFiles(m).flatMap((b) => (b.intent.type === 'openFiles' ? b.intent.paths : []));
+      if (opened.some((p) => samePath(p) === samePath(path))) return null;
+    }
+    if (link) return {path, label: link.folder ? 'open folder' : reason.label, link};
+  }
+  return null;
+}
+
+const REASON = 'Reason: ';
+
+/** The Reason wrapped to `width` in at most `max` lines: its text is cut with … first, its link (at the end) never. */
+function reasonLines(m: Move, links: Links, shown: Shown, width: number, max: number, color: ColorName): CardLine[] {
+  const at = linkOf(m, links, shown);
+  const label = at && at.label.length <= width ? at.label : '';
+  // the link is one word for wrap(): its spaces are a character no text holds (model/clean.ts)
+  const word = label.replace(/ /g, '\u0001');
+  const words = reasonOf(m).text.split(' ');
+  const lay = (n: number): string[] => wrap(`${REASON}${words.slice(0, n).join(' ')}${n < words.length ? '…' : ''}${word ? ` ${word}` : ''}`, width);
+  let n = words.length;
+  // each line holds at most width characters: no need to try more words than fit
+  if (lay(n).length > max) n = Math.min(n, Math.ceil((width * max) / 2));
+  while (n > 0 && lay(n).length > max) n--;
+  return lay(n).slice(0, max).map((line, i): CardLine => {
+    const segs: CardSeg[] = [];
+    let rest = line;
+    if (i === 0 && rest.startsWith(REASON)) {
+      segs.push({text: REASON, tone: 'grey'});
+      rest = rest.slice(REASON.length);
+    }
+    const cut = word && at ? rest.indexOf(word) : -1;
+    if (cut < 0 || !at) return [...segs, {text: rest, tone: 'text', color}];
+    if (cut) segs.push({text: rest.slice(0, cut), tone: 'text', color});
+    return [...segs, {text: label, tone: 'text', color: 'blue', ...(at.link.url ? {link: at.link.url} : {}), intent: {type: 'openFiles', paths: [at.path]}}];
+  });
+}
+
+/** The lines the Reason takes on a card `width` columns wide, with the card's buttons (cardLines draws the same ones): what it needs, at most 2 in a pane of CARD_FULL_ROWS and one more for each 6 rows, up to 6. */
+export function reasonRows(m: Move, links: Links, buttons: readonly CardButton[], width: number, paneRows: number): number {
+  return reasonLines(m, links, fitButtons(buttons, width - 2), width - 2, Math.max(1, Math.min(6, 2 + Math.floor((paneRows - CARD_FULL_ROWS) / 6))), 'fg').length;
+}
+
+/** The also: line's item: the NEEDS YOU item after the card's (its name, since when), and how many more come after it. */
+export interface CardAlso {
+  readonly move: Move;
+  readonly more: number;
+}
+
+/** The also: line of the card on move `index`: the tier 1 move after it (wrapping), else the first; null with fewer than two tier 1 moves. */
+export function alsoOf(ms: readonly Move[], index: number): CardAlso | null {
+  const t1 = ms.filter((m) => m.tier === 1);
+  if (t1.length < 2) return null;
+  const at = t1.indexOf(ms[index] as Move);
+  const move = (at >= 0 ? t1[(at + 1) % t1.length] : t1[0]) as Move;
+  return {move, more: t1.length - (at >= 0 ? 2 : 1)};
+}
+
+/** What the card shows: the moves, the current one and its buttons, the snapshot's now; and for the empty line the filter and the working lanes. */
+export interface CardView {
+  readonly moves: readonly Move[];
+  readonly index: number;
+  readonly buttons: readonly CardButton[];
+  readonly now: string;
+  readonly filter: string;
+  /** The lanes that go on without the user (workingLanes). */
+  readonly working: readonly string[];
+  /** The also: line (rows 5): the next NEEDS YOU item and how many more. */
+  readonly also?: CardAlso | null;
+  /** The references that exist, with their links (source/reason-links.ts). */
+  readonly links?: ReadonlyMap<string, ReasonLink>;
+}
+
+const KEYLESS: readonly CardButton['act'][] = ['openHtml', 'show', 'dismiss'];
+
+/** The colour name of a card colour: the section colours of the list (model/tones.ts). */
+export const CARD_COLOR: Readonly<Record<CardColour, ColorName>> = {
+  needs: SECTION_COLOR.needs, failed: STATUS_COLOR.failed, landable: SECTION_COLOR.landable, merged: SECTION_COLOR.merged, done: SECTION_COLOR.done,
+};
+
+/** A button's tone: [start], [send], [fix], [approve merge] and [mark ready] are the filled ones. */
+const toneOf = (b: CardButton): ButtonTone => buttonTone(b.text, b.off !== undefined, b.act === 'start' || b.act === 'fix' || b.act === 'approve');
+
+/**
+ * The buttons that fit in `avail` columns, each with the text it shows: option buttons never drop;
+ * [open HTML], [show] and [dismiss] drop first (from the right; an armed [confirm?] stays); then the PR buttons after the first go into
+ * [+N more], from the right; then whole buttons drop from the right, the bold one last. The [open] of a question's files
+ * stands right after the bold button or the options (moveButtons), so it is the last one to drop before the bold one.
+ * A label never shortens.
+ */
+export function fitButtons(buttons: readonly CardButton[], avail: number): {readonly b: CardButton; readonly text: string}[] {
+  let items = buttons.map((b) => ({b, text: b.text}));
+  const len = (): number => items.reduce((n, x) => n + x.text.length, 0) + Math.max(0, items.length - 1);
+  const dropLast = (ok: (b: CardButton) => boolean): boolean => {
+    const i = items.findLastIndex((x) => !x.b.option && ok(x.b));
+    if (i < 0) return false;
+    items = items.filter((_, j) => j !== i);
+    return true;
+  };
+  while (len() > avail && dropLast((b) => KEYLESS.includes(b.act) && b.more === undefined && b.text !== CARD_CONFIRM));
+  const intoMore = (): boolean => {
+    const firstPr = items.findIndex((x) => x.b.pr);
+    const i = items.findLastIndex((x, j) => x.b.pr && j > firstPr);
+    if (firstPr < 0 || i < 0) return false;
+    const at = items.findIndex((x) => x.b.more !== undefined);
+    const more = moreButton((at < 0 ? 0 : (items[at]?.b.more ?? 0)) + 1);
+    items = items.filter((_, j) => j !== i);
+    if (at < 0) items.splice(i, 0, {b: more, text: more.text});
+    else items[at - 1] = {b: more, text: more.text};
+    return true;
+  };
+  while (len() > avail && intoMore());
+  while (len() > avail && dropLast((b) => !b.bold && b.text !== CARD_CONFIRM));
+  while (len() > avail && dropLast((b) => b.text !== CARD_CONFIRM));
+  // only options and an armed [confirm?] are left and they are too wide: [confirm?] first, so the cut at the card's edge never hides it
+  if (len() > avail) items = [...items.filter((x) => x.text === CARD_CONFIRM), ...items.filter((x) => x.text !== CARD_CONFIRM)];
+  return items;
+}
+
+/** The number in a PR button: its PR's state colour; a draft's grey would read as a button that does nothing, so it keeps the button colour. */
+const prNumColor = (tone: PrTone): Partial<CardSeg> => (tone === 'draft' || tone === 'unknown' ? {} : {color: PR_COLOR[tone]});
+
+function buttonIntent(m: Move, b: CardButton): Intent {
+  return {type: 'card', move: m.ref, act: b.act, ...(b.option !== undefined ? {label: b.option} : {}), ...(b.pr ? {url: b.pr.url} : {})};
+}
+
+/** The empty card: nothing waits (under a filter it names the filter). */
+export function emptyText(view: Pick<CardView, 'filter' | 'working'>): string {
+  if (view.filter) return `✓ nothing needs you in filter "${view.filter}"`;
+  const n = view.working.length;
+  return `✓ nothing needs you · ${n ? `${n} lane${n === 1 ? ' goes' : 's go'} on: ${view.working.join(', ')}` : 'nothing runs'}`;
+}
+
+/**
+ * The card's lines at a width: `rows` as cardRows gives them: 4 or more (the full card), 1 (the short line) or 0. The full card: NEEDS YOU (a tier 1 move) or NEXT, the lane, the kind, the age and at the right
+ * the counter and [‹][›]; the item's number (moveId) under them, dim, its last character under the pager's; the Reason, in the rows left for it; the buttons; also: the next NEEDS YOU item; a rule.
+ * The short line: "▶ next:", the lane, the Reason cut, one button (never a decision; [dismiss] only for a panel alert, its one button) and [›].
+ */
+export function cardLines(view: CardView, width: number, rows: number): readonly CardLine[] {
+  if (rows <= 0) return [];
+  const m = view.moves[view.index];
+  if (!m) return [[{text: fit(emptyText(view), width), tone: 'grey'}]];
+  const step = (delta: 1 | -1): Intent => ({type: 'card', move: m.ref, act: 'step', delta});
+  const color = CARD_COLOR[moveColour(m)];
+  const textColor: ColorName = m.tier === 1 ? 'amber' : 'fg';
+  const mv = (text: string, extra: Partial<CardSeg> = {}): CardSeg => ({text, tone: 'move', color, ...extra});
+  const btn = (b: CardButton, text: string, extra: Partial<CardSeg> = {}): CardSeg => {
+    return {text, tone: toneOf(b), bold: b.bold || b.option !== undefined, intent: buttonIntent(m, b), ...extra};
+  };
+  // [‹][›]: grey while there is no other item
+  const stepTone = buttonTone('[›]', buttonOff({act: 'step', count: view.moves.length}) !== '');
+  const stepBtn = (text: string, delta: 1 | -1): CardSeg => ({text, tone: stepTone, intent: step(delta)});
+  const age = ageText(m.since, view.now);
+  const tail = `${m.label}${age ? ` · ${age}` : ''}`;
+  if (rows === 1) {
+    const one = m.ref.kind === 'request' && m.kind !== 'ui' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons.find((b) => b.act === 'dismiss') : view.buttons.find((b) => b.act !== 'dismiss');
+    const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), stepBtn('[›]', 1)];
+    const rightLen = right.reduce((n, s) => n + s.text.length, 0);
+    const lead = m.tier === 1 ? '▶ needs you: ' : '▶ next: ';
+    const body = fit(`${m.name} · ${reasonOf(m).text}`, Math.max(0, width - lead.length - rightLen - 1));
+    const pad = Math.max(1, width - lead.length - body.length - rightLen);
+    return [[mv(lead, {bold: true}), {text: body, tone: 'fg'}, {text: ' '.repeat(pad), tone: 'dim'}, ...right]];
+  }
+  const counter = `${view.index + 1} of ${view.moves.length} `;
+  const rightLen = counter.length + 6;
+  const bar = mv('▌ ');
+  const nextWord = m.tier === 1 ? 'NEEDS YOU  ' : 'NEXT  ';
+  const headRoom = Math.max(0, width - 2 - nextWord.length - rightLen - 1);
+  // the epic after the task: cut before the kind and the age, and left out when only a few letters fit
+  const epicRoom = headRoom - m.name.length - tail.length - 6;
+  const epic = m.epic && epicRoom >= Math.min(6, m.epic.length) ? ` · ${fit(m.epic, epicRoom)}` : '';
+  const headText = fit(`${m.name}${epic} · ${tail}`, headRoom);
+  const pad = Math.max(1, width - 2 - nextWord.length - headText.length - rightLen);
+  const line1: CardLine = [bar, mv(nextWord, {bold: true}), {text: headText, tone: 'fg', bold: true}, {text: ' '.repeat(pad), tone: 'dim'},
+    {text: counter, tone: 'grey'}, stepBtn('[‹]', -1), stepBtn('[›]', 1)];
+  const also = rows >= 5 ? view.also : null;
+  // the id line takes a row only when the rows leave the Reason one more (cardRows counts it)
+  const id = rows - (also ? 4 : 3) >= 2 ? moveId(m) : null;
+  const idRow = id ? 1 : 0;
+  const shown = fitButtons(view.buttons, width - 2);
+  const reason = reasonLines(m, view.links, shown, width - 2, Math.max(1, rows - (also ? 4 : 3) - idRow), textColor).map((l): CardLine => [bar, ...l]);
+  // the id line: `width` columns like line 1, so its last character sits under the pager's ]; cut from the left when too long
+  const idText = id ? (id.length > width - 2 ? id.slice(id.length - Math.max(0, width - 2)) : id) : '';
+  const head: CardLine[] = id ? [line1, [bar, {text: ' '.repeat(Math.max(0, width - 2 - idText.length)), tone: 'dim'}, {text: idText, tone: 'dim'}]] : [line1];
+  const line3: CardSeg[] = [bar];
+  shown.forEach((x, i) => {
+    if (i) line3.push({text: ' ', tone: 'dim'});
+    const at = x.b.pr ? x.text.indexOf(x.b.pr.num) : -1;
+    if (!x.b.pr || at < 0) { line3.push(btn(x.b, x.text)); return; }
+    const end = at + x.b.pr.num.length;
+    line3.push(btn(x.b, x.text.slice(0, at)), btn(x.b, x.b.pr.num, prNumColor(x.b.pr.tone)), btn(x.b, x.text.slice(end)));
+  });
+  const rule: CardLine = [{text: '╌'.repeat(Math.max(0, width)), tone: 'dim'}];
+  if (!also) return [...head, ...reason, line3, rule];
+  const more = also.more > 0 ? `then ${also.more} more` : '';
+  const alsoAge = ageText(also.move.since, view.now);
+  const lead = '▌ also: ';
+  const what = fit(`${also.move.name}${alsoAge ? ` · ${alsoAge}` : ''}`, Math.max(0, width - lead.length - more.length - 1));
+  const gap = Math.max(1, width - lead.length - what.length - more.length);
+  const line4: CardLine = [bar, {text: 'also: ', tone: 'grey'}, {text: what, tone: 'grey'}, ...(more ? [{text: ' '.repeat(gap), tone: 'dim' as const}, {text: more, tone: 'grey' as const}] : [])];
+  return [...head, ...reason, line3, line4, rule];
+}
+
+/** The segment with an intent at line `line` of the card and column `col` (0 at the card's left edge), or null. */
+export function cardTargetAt(lines: readonly CardLine[], line: number, col: number): Intent | null {
+  let x = 0;
+  for (const s of lines[line] ?? []) {
+    if (col >= x && col < x + s.text.length) return s.intent ?? null;
+    x += s.text.length;
+  }
+  return null;
+}

@@ -47,7 +47,7 @@ function entryLine(lane: Lane, e: StandupEntry, long: boolean, width: number, pe
   const s = standupOf(lane);
   const out = isExcluded(e);
   const checked = isShared(s, e);
-  const t: Seg = {text: toggle(out, standupToggleTarget(lane, e.id), pending, outcomes), color: out ? 'grey' : 'dim', exclude: e.id};
+  const t: Seg = {text: toggle(out, standupToggleTarget(lane, e.id), pending, outcomes), color: 'blue', exclude: e.id};
   const type = `${e.type}${e.type === 'review' && e.reviewer ? ` (${e.reviewer})` : ''}`;
   const time = seg(` ${e.at ? clockText(e.at, long) : '?'} `, 'grey');
   // an excluded entry: its toggle only, dimmed, so a mistake can be undone with one click
@@ -73,6 +73,7 @@ export function standupLines(lane: Lane, now: string, width: number, marks: {rea
     return out;
   }
   out.push(...fitSegs([seg(mode === 'A' ? `A · never shared · ${entries.length} not shared` : `B · ${entries.length} not shared since entry ${s.shared}`, 'grey'),
+    ...(entries.length ? [seg(' '), {text: SHARE_ALL, color: 'blue', shareAll: true} as Seg] : []),
     seg(' · a click on [ ] shares up to there; on [x] moves it back; [-] leaves an entry out', 'dim')], width));
   const long = spansDay([now, ...s.entries.map((e) => e.at)]);
   for (const e of s.entries.filter((x) => !isExcluded(x))) out.push(...entryLine(lane, e, long, width, pending, outcomes));
@@ -84,3 +85,6 @@ export function standupLines(lane: Lane, now: string, width: number, marks: {rea
   }
   return out;
 }
+
+/** The button in the tab's A or B line while an entry is not shared: shares every entry (lane.sh standup share --all). */
+export const SHARE_ALL = '[share all]';

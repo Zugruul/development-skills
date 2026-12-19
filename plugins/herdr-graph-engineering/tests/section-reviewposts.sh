@@ -202,6 +202,26 @@ check "a finding without a comment body is refused" 'POST BAD: finding "No test 
 rpvar '/^## Findings$/a\
 stray text'
 check "text outside a finding is refused" "POST BAD: the ## Findings section holds text outside a ### item" "$(rpcheck3 --reply 7)"
+# "none (<a short reason>)" is an empty section, like "none" alone (references/review-brief.md)
+rpvar '/discussion_r3$/,/^The fix holds/d
+/^## Replies$/a\
+none (the pull request has no earlier review comments).'
+out="$(rpcheck3)"
+check "a posting file of none (a reason) replies: the file has it" "none (the pull request has no earlier review comments)." "$(cat "$RP_TMP/posting3.md")"
+check_absent "none with a reason is an empty Replies section" "holds text outside a ### item" "$out"
+# a Verified by bullet with a nested list and an indented continuation line: the body starts after
+# them, so it is the comment that was posted. The review is an approval: nothing is recorded.
+rpapi APPROVED "$RP_HEAD" "$summary"
+rpvar '/^- Verified by: ran it with a space in the path$/a\
+  - `a.sh:3`: the copy splits the path\
+  - `t.sh:2`: no test has a space\
+    in its path
+'
+out="$(rpcheck3 --reply 7)"
+check "a finding with a nested Verified by list: the file has it" "  - \`t.sh:2\`: no test has a space" "$(cat "$RP_TMP/posting3.md")"
+check_absent "its body is the posted comment" "the body of inline comment 11" "$out"
+check_absent "and it is posted" "Unquoted path breaks the copy\" (a.sh:3-4) is not posted" "$out"
+rpapi COMMENTED "$RP_HEAD" "$summary"
 rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
 rpvar '/^Verdict: /{n;d;}'
@@ -389,12 +409,25 @@ check "another account's reply or another text is no copy: it posts" "REPLY POST
 out="$(rpreply --pr "$RP_PR" --comment 9 --body-file "$RP_GD/reply.md")"; rc=$?
 check_rc "a comment that is not on the pull request is refused" 6 "$rc"
 check "and named" "NO COMMENT: 9" "$out"
+# gh prints its hint block on stderr, also when the call succeeds
+gh_hint >"$RP_GD/gh-hint-err"
+printf 'With a hint.\n' >"$RP_GD/reply2.md"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply2.md")"; rc=$?
+check_rc "gh's hint on stderr: the reply is posted" 0 "$rc"
+check_eq "the hint on stderr: only the post is printed" "REPLY POSTED 7 https://github.com/o/r/pull/x#discussion_r7" "$out"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply2.md")"
+check_eq "the hint on stderr: the account is read right, so a second run posts nothing" "REPLY EXISTS 7 https://github.com/o/r/pull/x#discussion_r7" "$out"
+echo "gh: Not Found (HTTP 404)" >"$RP_GD/gh-fail"
+out="$(rpreply --pr "$RP_PR" --comment 3 --body-file "$RP_GD/reply2.md")"; rc=$?
+check_rc "the hint and a failing gh: exit 1" 1 "$rc"
+check "the message is gh's error, not the hint" "gh: could not read the account: gh: Not Found (HTTP 404)" "$out"
+rm -f "$RP_GD/gh-fail" "$RP_GD/gh-hint-err"
 
 echo "== reviewposts: a review lane keeps its approve and poster =="
 rp lane new --repo "$RP_REPO" --lane rv --pattern review --idea x --input pr="$RP_PR" >/dev/null
 rpn --lane rv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
 out="$(rpready rv)"
-check "the approve node comes first" "READY approve human" "$out"
+check "the approve node comes first, its question asked" "open question: Post the review of" "$out"
 check_absent "its poster is no post step" "READY post " "$out"
 
 echo "== reviewposts: AFK and auto-merge keep their rules =="
@@ -444,7 +477,10 @@ rp session automerge off >/dev/null
 out="$(rpready ap)"
 check "AFK alone: posting waits for the user" "AFK review-post: posting waits for the user (tier 3)" "$out"
 check "the tick asks, and does not start it" "DO ap ask review-post" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
+check "and the question to post is in the lane (NEEDS YOU)" "human afk-waits blocked Post the round of review to $RP_PR?" "$(rpl ap '([.questions[] | select(.node == "review-post" and .answer == null)][0] | .kind + " " + .source) + " " + .nodes["review-post"].status + " " + ([.questions[] | select(.node == "review-post" and .answer == null)][0].text)')"
 rp session afk off >/dev/null
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
 
 
 echo "== reviewposts: the threads of a pull request are read once, for every reviewer (F5b) =="
@@ -459,6 +495,13 @@ check "with the reviews" "looks off" "$(jq -r '.reviews[0].body' "$RP_TMP/t5.jso
 check "and the review comments" "a.sh:4" "$(jq -r '.comments[0] | "\(.path):\(.line)"' "$RP_TMP/t5.json")"
 check "two reads" "2" "$(grep -c . "$RP_TMP/gh.log")"
 check "and no write" "0" "$(grep -cE -- '-X |--method|-f |--field' "$RP_TMP/gh.log")"
+gh_hint >"$RP_TMP/gh-hint-err"
+check "pr-threads.sh: gh's hint on stderr stays out of the JSON" "THREADS $RP_PR $RP_TMP/t5h.json (1 reviews, 1 comments)" "$(rp pr-threads --pr "$RP_PR" --out "$RP_TMP/t5h.json")"
+echo "gh: Not Found (HTTP 404)" >"$RP_TMP/gh-fail"
+out="$(rp pr-threads --pr "$RP_PR" --out "$RP_TMP/t5h.json")"; rc=$?
+check_rc "pr-threads.sh: the hint and a failing gh: exit 1" 1 "$rc"
+check "pr-threads.sh: the message is gh's error, not the hint" "gh: could not read the reviews of $RP_PR: gh: Not Found (HTTP 404)" "$out"
+rm -f "$RP_TMP/gh-fail" "$RP_TMP/gh-hint-err"
 rp make-review-stack --pr "$RP_PR" --pr "$RP_PR6" --out "$RP_TMP/stack.yaml" >/dev/null
 rp lane new --repo "$RP_REPO" --lane st --pattern-file "$RP_TMP/stack.yaml" --idea x --branch feat/rp >/dev/null
 yq -i '.owned = [{"n": 1, "kind": "workspace", "status": "owned", "workspace": "w2", "path": "'"$RP_REPO"'"}]' "$RP_DIR/st.yaml"

@@ -49,7 +49,7 @@ afk_line() { # session -> one line for people
         "AFK on, tiers \(.tiers | map(tostring) | join(",")), lanes \(if (.lanes | length) == 0 then "all" else .lanes | join(",") end), queued ideas \(if .queued then "yes" else "no" end), worktree removal \(if .cleanup then "yes" else "no" end), until \(if (.until // "") == "" then "you return" else .until end) (since \(.since))" end'
 }
 
-# A toggle with a lane scope (automerge, autodone, autoclose):
+# A toggle with a lane scope (automerge, autodone, autoclose, autoopenplans, autoopenfiles):
 # "on (lane|repository|session)", "off (...)" or "off": the narrowest setting wins.
 toggle_state() { # key, session, repo root, lane
     local entry root="$3"
@@ -67,6 +67,7 @@ setting_state() {
     local v
     [ "$1" != closeonmerge ] || { closeonmerge_state "$2" "$3" "$4"; return 0; }
     [ "$1" != prune ] || { prune_state "$2" "$3" "$4"; return 0; }
+    [ "$1" != autoopenfiles ] || { autoopenfiles_state "$2" "$3" "$4"; return 0; }
     [ "$1" != gates ] || { gates_state "$2" "$3" "$4"; return 0; }
     v="$(toggle_state "$1" "$2" "$3" "$4")"
     if [ "$v" = off ] && [ -n "$3" ] && ! session_json "$2" | jq -e --arg k "$1" '(.[$k].session // "") == "off"' >/dev/null 2>&1; then
@@ -75,7 +76,7 @@ setting_state() {
     printf '%s\n' "$v"
 }
 
-# close-on-merge, the one setting that is on by default: "off (lane|repository|session)" only from the
+# close-on-merge (on by default): "off (lane|repository|session)" only from the
 # user's command, "off (user)" from HERDR_GRAPH_CLOSE_ON_MERGE=off, else "on (...)" or "on (default)".
 closeonmerge_state() { # session, repo root, lane
     local v
@@ -97,6 +98,18 @@ prune_state() { # session, repo root, lane
     else echo "on (default)"; fi
 }
 
+# auto-open-files (open-files.sh show opens the files a question is about before its dialog): on by
+# default like prune, because a question about a file nobody saw cannot be answered;
+# HERDR_GRAPH_AUTO_OPEN_FILES=off turns the default off.
+autoopenfiles_state() { # session, repo root, lane
+    local v
+    v="$(toggle_state autoopenfiles "$1" "$2" "$3")"
+    case "$v" in "on "* | "off "*) printf '%s\n' "$v"; return 0 ;; esac
+    if session_json "$1" | jq -e '(.autoopenfiles.session // "") == "off"' >/dev/null 2>&1; then echo "off (session)"
+    elif [ "${HERDR_GRAPH_AUTO_OPEN_FILES:-}" = off ]; then echo "off (user)"
+    else echo "on (default)"; fi
+}
+
 # gates (each ready gate node runs; off: the engine records it skipped by the setting, "gates off",
 # and merge.sh counts that skip as passed): on by default; only the user's command turns it off.
 gates_state() { # session, repo root, lane
@@ -109,6 +122,68 @@ gates_state() { # session, repo root, lane
 
 automerge_state() { # session, repo root, lane
     toggle_state automerge "$@"
+}
+
+# finish_owner SESSION ROOT LANE LANE-JSON: who moves a merged or done lane on, one line:
+# "engine <why>" when the engine does it by itself (close-on-merge, auto-done, auto-close, or the work
+# planned after the merge), else "user <why>"; nothing for a lane in another state. The same rule as
+# the merged and done steps of engine.sh act. The settings say only who may finish it: a stop the
+# lane file shows (agent entries not confirmed, review findings not forwarded, a close that stopped or
+# its open question) is the user's, and so is a lane still there FINISH_GRACE seconds after it
+# entered the state (a stop the lane file cannot show: a busy agent, feedback due). It reads the lane
+# file JSON and the settings only: no gh call, no dispose.sh. Needs STATE_JQ and DONE_JQ (state.sh, done.sh).
+# A fifth argument "settings" answers from the settings, the pause and the lane kind only, before the
+# stop checks: the merged and done steps of engine.sh act on it (each stop has its own line there).
+FINISH_GRACE=600
+finish_owner() {
+    local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age running why="" v
+    IFS=$'\x1f' read -r st paused pattern pend pr planned settled report unconf fwd stopped age running < <(jq -r --argjson now "$(date +%s)" "$STATE_JQ$DONE_JQ"'
+        . as $l
+        | [(.state // ""), (if .paused == null then "" else "paused" end), (.pattern // ""),
+           ([(.graph // {}) | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not))] | length | tostring),
+           (if (.facts.pr.url // "") != "" then "pr" else "-" end),
+           ((try (after_merge_lines | length) catch 0) | tostring),
+           (if (try settled catch false) then "settled" else "-" end),
+           (if ((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == "" then "report" else "-" end),
+           (if any((.owned // [])[]; .kind == "agent" and ((.status // "") | IN("creating", "unconfirmed"))) then "unconfirmed" else "-" end),
+           (if (.forwarded // "") == "" then "-" else "forwarded" end),
+           (if any((.notes // [])[]; (.text // "") | startswith("the close you said yes to"))
+               or any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true and .answer == null) then "stopped" else "-" end),
+           ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end),
+           ([(.nodes // {}) | to_entries[] | select((.value.status // "") | IN("running", "starting", "blocked")) | .key | select($l.graph[.].after_merge != true)][0] // "-")]
+        | map(if . == "" then "-" else . end) | join("\u001f")' <<<"$4" 2>/dev/null)
+    # no line from the read (a jq error on an odd lane file): never taken for a pause or a setting
+    [ -n "$st" ] || { echo "user lane file unreadable"; return 0; }
+    [ "$paused" = - ] || { echo "user paused"; return 0; }
+    # a node that runs (re-opened work, references/rework.md): never closed or released under it
+    case "$st" in merged | done) [ "$running" = - ] || { echo "engine node $running runs"; return 0; } ;; esac
+    case "$st" in
+    merged)
+        # a node marked after_merge runs first (the engine starts it; its fail asks the user)
+        [ "$pend" = 0 ] || { echo "engine after-merge work"; return 0; }
+        v="$(closeonmerge_state "$sess" "$r" "$n")"
+        if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" = pr ]; then why="close-on-merge ${v#on }"
+        else v="$(toggle_state autodone "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-done ${v#on }"; fi
+        [ -n "$why" ] || { echo "user auto-done off"; return 0; } ;;
+    done)
+        case "$pattern" in investigate | monitor | ingest) echo "user $pattern lane"; return 0 ;; esac
+        [ "$report" = - ] || { echo "user report lane"; return 0; }
+        v="$(closeonmerge_state "$sess" "$r" "$n")"
+        if [ "${v%% *}" = on ] && [ "$settled" = settled ] && [ "$planned" = 0 ]; then why="close-on-merge ${v#on }"
+        else v="$(toggle_state autoclose "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-close ${v#on }"; fi
+        [ -n "$why" ] || { echo "user auto-close off"; return 0; } ;;
+    *) return 0 ;;
+    esac
+    [ "${5:-}" != settings ] || { echo "engine $why"; return 0; }
+    # the engine stopped: it waits for the user whatever the settings say
+    [ "$unconf" = - ] || { echo "user $why, but agent entries not confirmed"; return 0; }
+    if [ "$st" = "done" ] && { [ "$pattern" = review ] || [ "$pattern" = review-stack ]; } && [ "$fwd" = - ]; then echo "user $why, but findings not forwarded"; return 0; fi
+    [ "$stopped" = - ] || { echo "user $why, but close stopped"; return 0; }
+    if [ "$age" != - ] && [ "$age" -gt "${HERDR_GRAPH_FINISH_GRACE:-$FINISH_GRACE}" ]; then
+        if [ "$age" -ge 86400 ]; then v="$((age / 86400))d"; elif [ "$age" -ge 3600 ]; then v="$((age / 3600))h"; else v="$((age / 60))m"; fi
+        echo "user $why, but waits since $v: the engine did not finish it"; return 0
+    fi
+    echo "engine $why"
 }
 
 # The session whose toggles govern a lane: the one given, else its owner's, else the default.
@@ -216,6 +291,9 @@ autoask_active() { # session
 # gate-policy: what must pass locally and on GitHub (src/gatepolicy.sh)
 # shellcheck source-path=SCRIPTDIR source=gatepolicy.sh
 . "${BASH_SOURCE[0]%/*}/gatepolicy.sh"
+# artifact-proofs: proof attached to pull requests (src/artifactproofs.sh)
+# shellcheck source-path=SCRIPTDIR source=artifactproofs.sh
+. "${BASH_SOURCE[0]%/*}/artifactproofs.sh"
 
 # the session monitor (off by default; session scope only): one monitor lane per orchestrator
 # session that watches every open lane and the host health (session-monitor.sh). "on (session)" or

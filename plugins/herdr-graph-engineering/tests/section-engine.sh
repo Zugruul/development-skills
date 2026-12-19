@@ -41,7 +41,8 @@ echo "== engine: the state follows each node transition, as the old section did 
 same "preview, new" pv
 enode pv plan "done" --result pass; same "plan done" pv
 enode pv review "done" --result changes; same "plan review asks changes" pv
-enode pv review "done" --result pass; same "plan review passes" pv
+# a ready human node: the engine asks the user, so the lane shows needs over its stored state
+enode pv review "done" --result pass; check "plan review passes: the stored state, shown needs" "planning needs" "$(estate pv) $(eold pv)"
 enode pv approve "done" --result pass; same "approved" pv
 check "planning to working: the plan is approved" "working" "$(estate pv)"
 check "the move is in the history" "state planning -> working" "$(yq -r '.history[]' "$E_DIR/pv.yaml")"
@@ -60,7 +61,7 @@ enode fa impl "done" --result pass
 check "a pr node still to record: working" "working" "$(estate fa)"
 en lane new --repo "$E_REPO" --lane rv --pattern review --idea x --input pr=https://github.com/o/r/pull/1 >/dev/null
 same "a review lane" rv
-enode rv review "done" --result pass; same "a review lane at its approval" rv
+enode rv review "done" --result pass; check "a review lane at its approval: the stored state, shown needs" "reviewing needs" "$(estate rv) $(eold rv)"
 en lane new --repo "$E_REPO" --lane inv --pattern investigate --idea x >/dev/null
 enode inv investigate "done" --result pass --ref report.md
 check "a finished report lane is done by its report check" "done" "$(estate inv)"
@@ -191,3 +192,7 @@ check "a cached read makes no gh call" "" "$(grep -c '/gh ' "$E_TMP/mstub/calls.
 check "a cached read of 50 lanes takes under 300 ms (took $ms ms)" "yes" "$([ "$ms" -lt 300 ] && echo yes)"
 check "status.sh derives nothing: no stage, merged or section code" "" "$(grep -nE 'STAGE_JQ|MERGED_JQ|def stage|own_merged' "$PLUGIN/scripts/status.sh")"
 check "src/stage.sh and src/merged.sh are gone" "00" "$([ -e "$PLUGIN/scripts/src/stage.sh" ] && echo 1 || echo 0)$([ -e "$PLUGIN/scripts/src/merged.sh" ] && echo 1 || echo 0)"
+# the 50-lane tick hands work to detached jobs (a tick past its budget or round, the standup archive
+# run of the day): stop them before the section ends (run-tests.sh: LEFTOVER)
+stop_loops "$P_REPO"
+check_eq "no detached tick or standup archive run of the 50 lanes is left" "" "$(loop_pids "$P_REPO")"

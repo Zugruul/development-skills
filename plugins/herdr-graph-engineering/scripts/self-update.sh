@@ -34,6 +34,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -265,7 +267,7 @@ while IFS= read -r d; do
     [ "$br" = main ] || { skip "$d" "it is on $br, not main"; continue; }
     # uncommitted changes alone do not hold it: --ff-only refuses, and changes nothing, when the
     # update would overwrite one; it is never stashed, reset or cleaned
-    out="$(git -C "$d" fetch -q origin main 2>&1)" || { fail "fetch in $d" "$out"; skipped="$skipped|$d|"; continue; }
+    out="$(git_limit -C "$d" fetch -q origin main 2>&1)" || { fail "fetch in $d" "$out"; skipped="$skipped|$d|"; continue; }
     old="$(git -C "$d" rev-parse HEAD)" was="$(versions "$d")"
     out="$(git -C "$d" merge -q --ff-only FETCH_HEAD 2>&1)" || { skip "$d" "main cannot be fast-forwarded to origin/main: $(head -1 <<<"$out")"; continue; }
     [ "$(git -C "$d" rev-parse HEAD)" != "$old" ] || continue

@@ -16,7 +16,10 @@ import {closedTargets} from '../src/model/closed-target.js';
 import type {Lane, Orchestrator, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
 import {parseView} from '../src/source/parse-view.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {createStore} from '../src/state/store.js';
 import {RowView} from '../src/ui/RowView.js';
 

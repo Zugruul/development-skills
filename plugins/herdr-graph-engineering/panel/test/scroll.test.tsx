@@ -60,7 +60,7 @@ test('mounted: a long question in a short pane scrolls in the answer popup to it
   const sent: string[] = [];
   const effects: Effects = {run: async (e) => { if (e.type === 'sendAnswer') sent.push(e.text); return OK; }};
   const snap = withLane((l) => ({...l, question: LONG_Q}), {problems: [PROBLEM]});
-  const app = render(<App source={new MockSource(snap)} effects={effects} size={{columns: 64, rows: 18}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(snap)} effects={effects} size={{columns: 64, rows: 18}} mouse={false} />);
   for (const k of ['n', 'a']) { app.stdin.write(k); await sleep(5); }
   let f = strip(app.lastFrame());
   assert.match(f, /Answer checkout-retry/);
@@ -76,14 +76,14 @@ test('mounted: a long question in a short pane scrolls in the answer popup to it
   app.unmount();
 });
 
-test('mounted: the detail view scrolls a long graph to its last node; the question is first', async () => {
+test('mounted: the detail view scrolls a long graph to its last node; the question is under the pull requests', async () => {
   const nodes: GraphNode[] = Array.from({length: 30}, (_, i) => ({
     node: `step${i}`, status: 'waiting', result: '', retries: 0, needs: i ? [`step${i - 1}`] : [], when: '', retry: null,
     agent: '', live: '', ref: '', human: null, gate: null, progress: '',
   }));
   const snap = withLane((l) => ({...l, question: LONG_Q, nodes}), {problems: [PROBLEM]});
   // the overview strip off (m): this test counts the detail's rows (one more row: the top tabs)
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 64, rows: 31}} mouse={false} initial={{strip: false}} />);
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 64, rows: 31}} mouse={false} initial={{needsOpen: true, strip: false}} />);
   for (const k of ['n', '\r']) { app.stdin.write(k); await sleep(5); }
   let f = strip(app.lastFrame());
   assert.match(f, /Question \(live, a: answer\)/, 'the question opens the graph tab');
@@ -95,7 +95,7 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
   assert.match(f, /lines \d+–\d+ of \d+/);
   app.stdin.write('g');
   await sleep(5);
-  assert.match(strip(app.lastFrame()), /CONDITION/, 'g goes back to the top, the question');
+  assert.match(strip(app.lastFrame()), /PULL REQUESTS[\s\S]*Question \(live, a: answer\)/, 'g goes back to the top: the pull requests, the question');
   app.stdin.write('\x1b[<65;5;10M'); // the wheel scrolls the detail, not the list
   await sleep(5);
   assert.match(strip(app.lastFrame()), /↑/, 'the wheel scrolled the detail');
@@ -106,7 +106,7 @@ test('mounted: the detail view scrolls a long graph to its last node; the questi
 test('mounted: "!" shows every problem in full, though the footer cuts it', async () => {
   // one more row than before: the top tabs
   const app = render(<App source={new MockSource({...FIXTURE, problems: [PROBLEM]})} effects={{run: async () => OK}}
-    size={{columns: 60, rows: 25}} mouse={false} initial={{strip: false}} />);
+    size={{columns: 60, rows: 25}} mouse={false} initial={{needsOpen: true, strip: false}} />);
   assert.doesNotMatch(strip(app.lastFrame()), /herdr-graph\/view\.json/, 'the footer line is cut');
   app.stdin.write('!');
   await sleep(5);

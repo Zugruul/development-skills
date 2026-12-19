@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Stub hub probe for the hermetic hub tests ($UI_HUB_PROBE). Called as
+#   probe <port>
+# A port "answers" when a stub listener holds it ($STUB_SOCAT_DIR/held-<port>
+# or $STUB_SERVER_DIR/held-<port>), or when $STUB_PROBE_ANSWER names a file:
+# then it prints that file, else the body of GET /api/state from the hub
+# handler run on $STUB_PROBE_STATE (default $UI_HUB_STATE), and exits 0.
+# A port nobody holds exits 1, like a refused connection.
+set -u
+port="${1:?port}"
+held=no
+for d in "${STUB_SOCAT_DIR:-}" "${STUB_SERVER_DIR:-}"; do
+    [[ -n "$d" && -d "$d/held-$port" ]] && held=yes
+done
+[[ -n "${STUB_PROBE_ANSWER:-}" ]] && held=yes
+[[ "$held" == yes ]] || exit 1
+if [[ -n "${STUB_PROBE_ANSWER:-}" ]]; then cat "$STUB_PROBE_ANSWER"; exit 0; fi
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+printf 'GET /api/state HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' \
+    | UI_HUB_STATE_DIR="${STUB_PROBE_STATE:-${UI_HUB_STATE:?}}" bash "$here/../../../scripts/src/hub-handler.sh" \
+    | awk 'body { print } /^\r?$/ { body = 1 }'

@@ -217,11 +217,19 @@ lane_path() { # lane -> its file, open or closed, or nothing
     if [ -f "$dir/$1.yaml" ]; then printf '%s' "$dir/$1.yaml"
     elif [ -f "$dir/closed/$1.yaml" ]; then printf '%s' "$dir/closed/$1.yaml"; fi
 }
+# mon_file: mf, the monitor's lane file, and MON_UNTIL and MON_TARGETS, its inputs (a line break in
+# one read as ";", which both readers split on), from one yq; this script never writes them
+MON_MF="" MON_UNTIL="" MON_TARGETS=""
 mon_file() {
+    local pat=""
     [ -n "$mon" ] || usage "monitor.sh $cmd --monitor M [--repo DIR]"
     mf="$(lane_path "$mon")"
     [ -n "$mf" ] || die "NO LANE: $mon" 6
-    [ "$(yq -r '.pattern // ""' "$mf")" = monitor ] || die "NOT A MONITOR: lane $mon is no monitor lane" 6
+    [ "$MON_MF" != "$mf" ] || return 0
+    { IFS= read -r pat; IFS= read -r MON_UNTIL; IFS= read -r MON_TARGETS; } < <(yq -r '(.pattern // "" | tostring | sub("\n"; " ")),
+        (.inputs.until // "" | tostring | sub("\n"; ";")), (.inputs.targets // "" | tostring | sub("\n"; ";"))' "$mf" 2>/dev/null)
+    [ "$pat" = monitor ] || die "NOT A MONITOR: lane $mon is no monitor lane" 6
+    MON_MF="$mf"
 }
 
 # targets_of LIST: one "kind<TAB>value" line per target (lane, pr, cmd)
@@ -238,7 +246,7 @@ targets_of() {
         esac
     done
 }
-mon_targets() { mon_file; targets_of "$(yq -r '.inputs.targets // ""' "$mf")"; }
+mon_targets() { mon_file; targets_of "$MON_TARGETS"; }
 
 # the facts cache entry of a pull request URL (this repository's by number, another's by URL)
 cache_pr() {
@@ -254,7 +262,7 @@ checks_line() { # PR json -> "name: result, ..."
 AGENTS="[]"
 agents_load() {
     herdr_bin || return 0
-    AGENTS="$(hx agent list 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
+    AGENTS="$(agent_list_memo 2>/dev/null | jq -c '[(.result.agents // [])[]? | {name: (.name // ""), status: (.agent_status // "?"), pane: (.pane_id // "")}]' 2>/dev/null)" || AGENTS="[]"
     [ -n "$AGENTS" ] || AGENTS="[]"
 }
 
@@ -366,7 +374,7 @@ until_cond() { # target -> its condition
 do_until() {
     local u k v c f lj st prs node all=0 any=0 ev met
     mon_file
-    u="$(yq -r '.inputs.until // ""' "$mf")"
+    u="$MON_UNTIL"
     while IFS=$'\t' read -r k v; do
         [ -n "$k" ] || continue
         any=1 met=0 ev=""
@@ -416,13 +424,42 @@ do_sweep() {
     [ -f "$dir/view.json" ] || { printf 'SWEEP no view.json yet (no tick has run)\n'; return 0; }
     jq -r --arg w "$watched" '[.[]? | select((.status // "open") == "open" and ((.section // "") | IN("done", "closed") | not))] as $open
         | [$open[] | .lane as $n | select(($w | contains(" \($n) ")) | not)
-            | ([(.attention // [])[] | select(test("stopped without a RESULT line|is gone|gate process|no gate output|needs manual intervention"))]
+            | ([(.attention // [])[] | select(test("stopped without a RESULT line|is gone|gate process|no gate output|needs manual intervention|‼ orchestrator:"))]
                + (if (.stuck // "") != "" then ["stuck: \(.stuck)"] else [] end)) as $s
             | select(($s | length) > 0) | "OUTSIDE \(.lane) (\(.section // "?")): \($s | join("; "))"] as $hits
         | if ($hits | length) == 0 then "SWEEP clean (\($open | length) open lanes)" else $hits[] end' "$dir/view.json"
 }
 
 findings_file() { printf '%s' "$dir/reports/$mon-findings.md"; }
+# finding_question FINDING-JSON ID ROUND NOTE: the user-facing text of a finding question, in plain
+# sections: what is wrong, why it matters, numbered options (recommended first), short details and
+# a pointer to the full record. The raw fields stay in the status file and the findings file.
+finding_question() {
+    jq -r --arg id "$2" --arg r "$3" --arg n "$4" --arg mon "$mon" --arg ff "$(findings_file)" '
+        def cut($k): if length > $k then .[0:$k - 1] + "…" else . end;
+        def none: (. // "" | ascii_downcase | gsub("^\\s+|[\\s.]+$"; "")) as $x | ($x == "" or $x == "none" or $x == "-");
+        (.action // "") as $a
+        | ([(.evidence // "") | splits("\n| \\| |; ")] | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))) as $ev
+        | (if ($a | none) then ["start a fix lane: a lane finds and fixes the cause", "dismiss: close the finding, nothing changes"]
+           else ["fix it (recommended): \($a | cut(200))", "watch it longer: the monitor raises it again if it still holds", "dismiss: close the finding, nothing changes"] end) as $o
+        | "Finding \($id) needs your decision (monitor \($mon), round \($r)).",
+          "",
+          "What is wrong: \(.symptom // "" | cut(300))",
+          "Why it matters: \(if .tier == "user" then "only you can decide this, because the fix changes something outside the lanes." else "the work it watches may stall or go wrong until someone acts." end)",
+          "",
+          "What we can do (answer with the number or the option text):",
+          ($o | to_entries[] | "\(.key + 1). \(.value)"),
+          "",
+          "Details:",
+          ($ev[0:2][] | "- \(cut(120))"),
+          "- confidence \(.confidence // "unknown"), tier \(.tier // "unknown"), undo: \(.undo // "none" | cut(80))\(if $n != "" then "; note: \($n | gsub("\n"; " ") | cut(160))" else "" end)",
+          "Full evidence: \($ff) (finding \($id), round \($r))."' <<<"$1"
+}
+# finding_options FINDING-JSON: the --option arguments of the question, one label a line (lane.sh ask)
+finding_options() {
+    jq -r '(.action // "" | ascii_downcase | gsub("^\\s+|[\\s.]+$"; "")) as $x
+        | if ($x == "" or $x == "none" or $x == "-") then "start a fix lane", "dismiss" else "fix it (recommended)", "watch it longer", "dismiss" end' <<<"$1"
+}
 finding_append() { # line
     local ff
     ff="$(findings_file)"
@@ -859,10 +896,10 @@ do_finding() {
             user)
                 src="$id"
                 [ "$round" -le 1 ] || src="$id-r$round"
-                qtext="$note
-
-Finding $id (monitor $mon, round $round): $(jq -r '"\(.symptom) | evidence: \(.evidence) | proposed: \(.action) (tier \(.tier), confidence \(.confidence)) | undo: \(.undo)"' <<<"$f")"
-                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" 2>&1)" || die "$out" 6
+                qtext="$(finding_question "$f" "$id" "$round" "$note")"
+                local qopts=() o
+                while IFS= read -r o; do qopts+=(--option "$o"); done < <(finding_options "$f")
+                out="$(bash "$HERE/lane.sh" ask --repo "$repo" --lane "$mon" --kind finding --source "$src" --title "finding $id" --text "$qtext" ${qopts[@]+"${qopts[@]}"} 2>&1)" || die "$out" 6
                 q="$(sed -n 's/^QUESTION \([0-9]*\).*/\1/p' <<<"$out" | head -1)" ;;
             act)
                 [ "$(jq -r .tier <<<"$f")" != user ] || die "USER TIER: finding $id is tier user: route it --to user" 6
@@ -973,7 +1010,8 @@ do_report_now() {
     elif [ "$final" -eq 1 ]; then
         { printf 'Every target of this monitor lane met its until:\n'; do_until 2>/dev/null
           printf '\nWrite your final report to your output file now: what happened to each target. Then end as your brief says: report.sh, then the RESULT line.\n'; } >"$tf"
-        out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+        # asked again at each tick until it is sent, so no long wait for the input box of agy
+        out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
     else
         printf 'Report now: run one check at once (monitor.sh check), write it to your output file, then go on watching.\n' >"$tf"
         out="$(bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" --steer 2>&1)"; rc=$?

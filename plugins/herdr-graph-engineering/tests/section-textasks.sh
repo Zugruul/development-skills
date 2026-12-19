@@ -191,7 +191,19 @@ t_gen="$(tjson '.asks[0].gen')"
 check "the live ask carries a generation" "1" "$([ -n "$t_gen" ] && [ "$t_gen" != null ] && echo 1)"
 ts drift --repo "$T_REPO" >/dev/null
 check "a second read keeps the same generation" "$t_gen" "$(tjson '.asks[0].gen')"
+# the card's [dismiss]: that ask leaves the view and stays gone; nothing else changes; another gen of the agent shows
+ta_dismiss() { ts ui-asks dismiss-live --repo "$(tjson .root)" --lane t --node investigate --agent claude-t --gen "$1"; }
+ta_dismiss a0 >/dev/null
+check_eq "dismissing another generation hides nothing" "1" "$(tjson '.asks | length')"
+check "dismiss-live says so" "DISMISSED t investigate live ask" "$(ta_dismiss "$t_gen")"
+check_eq "a dismissed live ask leaves asks[] and attention; the recorded question stays" "0|0|needs|A recorded question?" \
+    "$(tjson '"\(.asks | length)|\([.attention[] | select(test("asks:"))] | length)|\(.section)|\(.question)"')"
 ts lane withdraw --repo "$T_REPO" --lane t --id 1 --reason "test" >/dev/null
+ts drift --repo "$T_REPO" >/dev/null
+check_eq "it stays gone after the next reads, and its node still runs" "working||running" "$(tjson '"\(.section)|\(.question)|\(.nodes[0].status)"')"
+jq -c '.agents.a.state_change_seq = 5' "$T_TMP/state.json" >"$T_TMP/state.new" && mv "$T_TMP/state.new" "$T_TMP/state.json"
+ts drift --repo "$T_REPO" >/dev/null
+check_eq "the agent's next ask shows again" "needs|1" "$(tjson '"\(.section)|\(.asks | length)"')"
 
 # a lane another orchestrator owns shows it too
 yq -i '.owner = "other-orch"' "$T_DIR/t.yaml"

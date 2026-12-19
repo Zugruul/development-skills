@@ -20,7 +20,7 @@ On WSL, keep your repositories on the Linux file system (for example `~/src`), n
 
 ## Clients
 
-The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. Install the plugin for each client you use.
+The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode. A lane agent can also be `agy` (the Antigravity CLI of Google): [what works there](docs/agy.md). Install the plugin for each client you use.
 
 ### Claude Code
 
@@ -42,6 +42,10 @@ The orchestrator and every lane agent can each be Claude Code, Codex or OpenCode
 
 Use `--global`. A lane agent works in a new worktree, and a project install does not reach it.
 
+### A lane agent that you close and resume
+
+When you close a lane agent and resume it (Ctrl+C, then `claude --resume ID`), Herdr shows it without its name. The next tick gives the name back. It finds the agent by the session id that Herdr shows. A Codex, OpenCode or agy agent without a session id, or an agent whose lane recorded none, is found by its pane, client and folder.
+
 ### The standup skill's name
 
 Your machine may already have a user-level skill called `standup`. Claude Code and Codex name this plugin's skill `herdr-graph-engineering:standup`, so both work side by side. OpenCode knows a skill by its bare name: `install-skills.sh` links this one as `standup` when that name is free in the client's skills folder, and as `herdr-graph-engineering-standup` (a pointer to the same file) when a `standup` folder is already there. A `standup` skill in another folder that OpenCode also reads (`.claude/skills`, `.agents/skills`) is not renamed: if two show up, call this one by its plugin name. Every client prints the same: the skill runs `lane.sh standup copy` (the note to paste into Slack), and `lane.sh standup show` for the full timeline on request.
@@ -56,10 +60,13 @@ The plugin folder is also a Herdr plugin: events, the push that wakes the orches
 
 What differs per client (hooks, the waiter, questions, compaction) and what was tested: [Clients and requirements](docs/clients.md).
 
+One copy runs. A client's plugin can point at a repository checkout while Herdr runs its installed copy. The engine loop and the panel run the installed copy. A hook (`hook.sh`, `await.sh`, `resume.sh`, `data-rules.sh`, `signal.sh`) or a script that hooks and monitors start (`notify.sh`, `drift.sh`, `feeder.sh`) from another copy hands over to that installed copy. A script in a lane's checkout (a linked worktree) does the same, as `engine.sh` does. With no installed copy known, the copy runs as it is. To run a checkout's own code while you develop, set `HERDR_GRAPH_USE_LOCAL=1`. `session-monitor.sh health` warns (`plugin copy: ... WARN: two copies run`) when the loop and the hooks run different copies.
+
 Data rules (PHI, PII, BAA): an agent node of a marked lane starts only on an allowed profile, and the started agent checks its own profile with `data-rules.sh verify --self` before it gets its brief: a `SessionStart` hook in Claude Code and Codex (after you trust the hooks; until then a marked node waits), and the plugin's load in OpenCode ([Agent profiles at start](references/data-rules.md#agent-profiles-at-start)). The tool guard, `data-rules.sh guard`, runs before a tool call in every session of every client, also outside Herdr. It denies a call to a marked vendor and a write to the rule file ([Data rules](references/data-rules.md#the-tool-guard)). An ingest lane sanitizes each item of a marked source before its buffer, in bash, with no model: no raw item is stored ([The intake sanitizer](references/data-rules.md#the-intake-sanitizer)). This works the same under the three clients.
 
 - Claude Code: a `PreToolUse` hook in `hooks/hooks.json`.
 - Codex: the same `PreToolUse` hook, after you trust the hooks (`/hooks`). Until then the guard does not run in Codex. Where Codex sends no MCP or web tool call to the hook, the guard sees only its shell calls: run protected work in Claude Code or OpenCode there.
+- agy: no guard. An agent node of a marked lane never starts on agy.
 - OpenCode: `tool.execute.before` in `opencode/herdr-graph.js`, the same script. OpenCode names an MCP tool `<server>_<tool>`, so the guard treats every tool that is not one of OpenCode's own as an MCP tool.
 
 The guard is a hook, not a wall of the operating system: a script an agent writes and runs can still reach a vendor.
@@ -76,7 +83,7 @@ The data pane shows the streams. It is a Herdr pane, as the graph panel is, so i
 - Its keys: `j` `k` focus a stream, `Enter` zooms it, `Tab` and `0` change the tab, `/` `L` `F` filter a log, `?` shows all keys, `Esc`, `D` or `x` closes the pane (`Esc` first leaves the filter input, a zoomed stream or the keys help).
 - The mouse: a click on a tab shows that tab. A click on a stream focuses it, a second click zooms it. A log card is different: a click on a log line expands only that line (its whole text, wrapped over several rows), and a second click collapses it. The `[see all]` button beside a log card's title zooms the log (Enter does the same). A log line that ends with ` · report: <path>` shows a `[report]` button that opens that file. The wheel scrolls the grid by whole rows, and a zoomed log or table by 3 lines a notch. The popup runs the same code, but Herdr passes it input only when Herdr gives a popup input.
 - After a Herdr restart, Herdr restores the pane as a plain shell labelled "Data". The startup hook closes that shell and opens the data pane again, but only a shell whose pane id and tab this plugin recorded. It never closes any other pane. If the tab is now too narrow, it opens no popup (a popup shows over the tab on screen, which can be another tab); press `D` in that tab. A popup is not restored.
-- It draws text streams (kv, table, log, md, progress, alert) and charts (line on `asciichart`, or braille; spark, bar, gauge, heatmap, scatter). A stream's `meta.style` adjusts its chart's look (`references/monitor.md`, "What the pane shows"). `node panel/dist/panel.mjs --data --mock-streams` previews every chart kind.
+- It draws text streams (kv, table, log, md, progress, alert), charts (line on `asciichart`, or braille; spark, bar, gauge, heatmap, scatter) and command time percentiles (pctl: a table of p50, p75, p95, p99 and n per command kind, with bars on one scale, the 5 s target line, and a sparkline of the selected row; `J` `K` move the row, `h` switches the window). A stream's `meta.style` adjusts its chart's look (`references/monitor.md`, "What the pane shows"). `node panel/dist/panel.mjs --data --mock-streams` previews every chart kind.
 
 ![The All tab of the data pane: line charts, a table and a log](docs/images/data-all.png)
 
@@ -114,6 +121,42 @@ To do or fix something that is not a code change, type `task renew the expired T
 
 To explore UI options with your picks and no code, ask for a design report: `design report for the billing screen`. The `design-report` pattern researches the design system and prior art, asks you on the ui-design hub, and writes a report in `docs/` with only the options you approved. It needs the [`ui-design`](../ui-design/README.md) plugin: install it for each client, because this plugin does not install it. The hub wait differs per client: Claude Code waits in the background, Codex and OpenCode in the foreground (see the ui-design README).
 
+## Tickets
+
+This is the one definition of a ticket; the skills, `lane.sh` and the repository's `AGENTS.md` point here.
+
+A **ticket** is a unit of work: the deliverable. It holds every effort from the investigation (unless the ticket says otherwise) to completion or deployment. It can live in any tracker; a lane keeps only its id.
+
+A **lane** is one step of work toward a ticket. Several lanes can carry the same ticket: an `investigate` lane looks into an implementation, then a `pair` or `solo` lane builds it, then follow-up lanes finish it. The standup reports by ticket: the entries of every lane of a ticket go under that one ticket, with all of its pull requests.
+
+- Give a lane its ticket when it starts: `lane.sh new --input ticket=<id>`.
+- A ticket made after the lane started (for example by its investigation) is attached with `lane.sh set --lane <lane> --key ticket --value <id>`. The same command changes it; `--value ""` clears it. The lane and its agents keep running.
+- A ticket is optional. Work with no ticket (personal or open-source work) runs the same; the standup then names it by its pull request, else by its idea.
+
+## Epics
+
+A **lane** is one idea. An **epic** is one result that two or more lanes make, with a "done when" sentence. An **initiative** is the reason for several epics. A lane has at most one epic, and an epic at most one initiative. All of it is optional: a lane with no epic works as before and shows under "No epic".
+
+In the orchestrator chat, "task" and "lane" mean the same. (The lane type `task` is one pattern, for work that is not a code change.)
+
+| You say | What happens |
+| --- | --- |
+| `epic: faster checkout, done when a checkout takes under 2 seconds` | Makes the epic. With no "done when", the orchestrator writes a draft and shows it |
+| `initiative: sell more` | Makes the initiative |
+| `plan the epic faster checkout` | One list of its lanes with their lane types; your one answer starts them |
+| `move task X to epic E`, `take task X out of its epic` | Changes the epic of a lane, also of a closed one |
+| `rename epic E to N`, `merge epic A into B`, `epic E first` | The id stays, so no lane file changes |
+| `park epic E`, `resume epic E` | A parked epic goes below the open ones, and its queued lanes wait. A lane that you paused yourself stays paused |
+| `close epic E` | Closes it, or names its open lanes. With proof of the "done when", the orchestrator closes it and tells you one line |
+| `undo` | Takes the last epic change back, and then the one before |
+| `show the epics`, `what is next` | The epics with their state and counts; at most 3 next steps, and the epics that are `closeable` |
+
+- **A new lane gets its epic without a question**, and the line about its start shows it. Small repairs go under "No epic". The rules: [the router](references/router.md#7-epics).
+- **The state of the work and the counts are computed** from the lanes of every repository, the closed and cleared ones too. Nobody types them.
+- **Files.** `~/.local/state/herdr-graph/epics/` holds `epics.yaml`, `epics.json` (the same data) and `history.jsonl` (every change). The epic of a lane is `inputs.epic` in its lane file. `epic.sh restore --at <time>` builds the list of a past time again. A lost or broken list stops no lane: the epics then show by their ids.
+- **Clients.** Claude Code and Codex name the skill `herdr-graph-engineering:epic`; OpenCode names it `epic`. The scripts are the same for all three.
+- **Front ends.** The data is in `view-epics.json` and `epic.sh show --json` ([the contract](references/view-contract.md#view-epicsjson-and-the-epics)). The side panel shows them on its epics screen ([the panel](panel/README.md#the-epics-screen)). Herdr's own spaces list shows them when you add one text to your Herdr configuration: [Epics in Herdr's own lists](docs/herdr-lists.md). The GUI front end does not show epics yet.
+
 ## What you see in the panel
 
 Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Without the Herdr plugin, `display` prints the same picture as text.
@@ -122,16 +165,19 @@ Open the panel with `/herdr-graph-engineering:display` or PREFIX then Alt+G. Wit
 
 Left: the orchestrator chat. Middle: the graph panel, with the lanes by group and the detail of one lane. Right: the data pane, with the streams of the monitor lanes. Every screen, tab and popup: [What it looks like](docs/screenshots.md).
 
+A lane row, folded or open and in every group, shows its pull request numbers after its pattern and repository (`dev-up-dist-race  solo · monorepo #3627`): the main one first, as many whole numbers as fit, and `+N` for the rest when that fits too. Each number is a link: one plain click opens its pull request. A lane without a pull request shows none.
+
 ![The lane list with the graph tab of a reviewing lane](docs/images/graph-graph.png)
 
-- **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. `[address all]` on its header, left of `[collapse]` (or `N`) hands every open item to its orchestrator in one message.
+- **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header (or `N`) hands every open item to its orchestrator in one message.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
-- **Standup of older lanes**: a lane made before the timeline has no entries. `bash scripts/lane.sh standup backfill --lane <lane>` (or `--all`) rebuilds only its automatic entries from what its lane file already records (history, questions, PR facts) and the facts cache: `started` (when the lane left the queue or was made; never for a lane still queued), `in_review` (PR marked ready, or the lane entered review), `done` (PR merged) and `blocker` (a node blocked, a pause until another lane merges, a red CI check), each at its event's own time, by the engine and marked `backfilled`. Every engine entry, live or backfilled, is one short line (at most about 100 characters): `started` is the PR title, else the first sentence of the idea; a CI blocker says `CI failing on N checks`, with the PR as its link; brief pointers and local paths are dropped. No reason is invented. It never writes `main`, `review`, `scope` or In progress (they need an agent's own words) and never moves the shared marker: a lane with one is skipped. A second run adds nothing.
-- **Standup tab (6)**: a lane's standup timeline. `In progress` is pinned on top, then every entry oldest first: its type (`started`, `main`, `scope`, `review`, `blocker`, `in_review`, `done`), time and text, and the human reviewer of a review. The tab's badge counts the entries you have not shared yet. A click on an entry's `[ ]` marks it and every older entry shared (`[x]`); a click on an `[x]` moves the marker back one entry. Only this click sets the marker. The `[-]` beside it excludes an entry you judge unnecessary (`lane.sh standup exclude --lane <lane> --id <entry>`): it stays recorded, dimmed at the bottom, and leaves the standup and the badge; `[+]` includes it again (`standup include`). Only you exclude: never an agent or the engine. A standup speaks to humans: entries say PR, ticket, change or review, never a tool word, and a `blocker` is only what needs someone or something outside the agent's control, never a local hiccup it can fix. The CLI panel has it; the GUI front end does not exist yet.
-- **Top tabs: control and standup**: the panel's first line switches the control screen (the lanes, as before) and the standup screen (`` ` `` or a click). The standup screen is a reminder of everything since the start (the oldest started change, at most 14 days back): **Still going** first (the changes started earlier and not finished, each with where it stands now, `blocked:` when blocked, and its age), then each day newest first with the changes done that day and their PRs. The screen is grouped by repository and project: one heading per group, such as `development-skills (herdr-graph-engineering)`, and under it that group's Still going, then its days. In a monorepo the project is the conventional-commit scope of the PR title (`feat(<scope>): ...`), else the one plugin or package folder (`plugins/X`, `packages/X`, ...) the branch changes; a repository with one project shows its name alone. `standup summary`, `standup copy` and `standup archive` group the same way. Each change has one human name: the title its implementer wrote, else its PR title, else its idea's first sentence. Enter opens the change's lane at tab 6; `c` shows the same as a note to paste into Slack. The engine writes it to `view-standup.json` on a tick only when something changed. A lane with several PRs gets a `started` and a `done` entry per PR of its own branch, at the PR's times (`facts.own_prs`). The GUI front end does not have it yet.
+- **Standup of older lanes**: a lane made before the timeline has no entries. `bash scripts/lane.sh standup backfill --lane <lane>` (or `--all`) rebuilds only its automatic entries from what its lane file already records (history, questions, PR facts) and the facts cache: `started` (when the lane left the queue or was made; never for a lane still queued), `in_review` (PR marked ready, or the lane entered review), `done` (PR merged) and `blocker` (a node blocked, a pause until another lane merges, a red CI check), each at its event's own time, by the engine and marked `backfilled`. Every engine entry, live or backfilled, is one short line (at most about 100 characters, never cut in the middle: a longer text ends at its last ";" or " - " within that length, else it stays whole): `started` is the PR title, else the first sentence of the idea; a CI blocker says `CI failing on N checks`, with the PR as its link; brief pointers and local paths are dropped. No reason is invented. It never writes `main`, `review`, `scope` or In progress (they need an agent's own words) and never moves the shared marker: a lane with one is skipped. A second run adds nothing.
+- **Standup tab (6)**: a lane's standup timeline. `In progress` is pinned on top, then every entry oldest first: its type (`started`, `main`, `scope`, `review`, `blocker`, `in_review`, `done`), time and text, and the human reviewer of a review. The tab's badge counts the entries you have not shared yet. A click on an entry's `[ ]` marks it and every older entry shared (`[x]`); a click on an `[x]` moves the marker back one entry. `[share all]` in its A or B line (shown while an entry is not shared) shares every entry at once: the marker at the newest entry, the same as a click on its `[ ]`; excluded entries stay as they are (`lane.sh standup share --lane <lane> --all`). Only these clicks set the marker. The `[-]` beside it excludes an entry you judge unnecessary (`lane.sh standup exclude --lane <lane> --id <entry>`): it stays recorded, dimmed at the bottom, and leaves the standup and the badge; `[+]` includes it again (`standup include`). Only you exclude: never an agent or the engine. A standup speaks to humans: entries say PR, ticket, change or review, never a tool word, and a `blocker` is only what needs someone or something outside the agent's control, never a local hiccup it can fix. The CLI panel has it; the GUI front end does not exist yet.
+- **Epics screen**: the tab `epics` on the first line of the panel (`` ` `` or a click). It shows each initiative with its epics: the state, how many lanes are closed, the next step and the open lanes. Enter folds an epic, and opens the details of a lane on this screen (Esc closes them). A lane with pull requests has `▸`: a click, Space or `→` shows them, one a line, each number a link. The next move card then goes through the items that need you epic by epic, an emergency first. With no epic and no initiative, it says what they are and has `[set up epics]`: type what you want to reach, and the orchestrator proposes initiatives and epics and asks you once. An empty text works too.
+- **Top tabs**: the panel's first line switches the control screen (the lanes, as before), the epics screen and the standup screen (`` ` `` or a click). The standup screen is a reminder of everything since the start (the oldest started change, at most 14 days back): **Still going** first (the changes started earlier and not finished, each with where it stands now, `blocked:` when blocked, and its age), then each day newest first with the changes done that day and their PRs. The screen is day first: Still going, then each day, and under each of them one heading per repository, such as `development-skills`, with its changes ordered by project (no project heading; a change with no project last). In a monorepo the project is the conventional-commit scope of the PR title (`feat(<scope>): ...`), else the one plugin or package folder (`plugins/X`, `packages/X`, ...) the branch changes. `standup summary` and `standup copy` order the same way; `standup archive` groups by repository, then its days. Each change has one human name: the title its implementer wrote, else its PR title (an old PR's title from its squash-merge subject on the main branch), else its implementer's approach line, else its idea's first sentence without a `User <date>:` prefix, quotes or a `new lane ...:` label. A lane with no PR of its own that only holds another lane's action items, or a finished investigate or plan lane, is left out. An item with no scope and no branch folder goes under the one project folder its idea names. `lane.sh standup settings --since start` makes the screen show everything since the start (the day the oldest closed lane was made, every lane file and the archived days; `--since window` goes back), and `--drop-project <project>` leaves a removed project out (`/herdr-graph-engineering:regenerate-standup`). Enter opens the details of the change's lane on this screen, at tab 6 (Esc closes them); `c` shows the same as a note to paste into Slack. Each day heading has `[copy]`: that day only (`lane.sh standup copy --day <YYYY-MM-DD>`), and the footer says how many changes it copied. A change with updates not shared yet has `[share]` at the right, and so does its day heading, beside `[copy]`: one click (or `s` on the selected change or heading) shares every update of that change, or of every change under the heading, with `lane.sh standup share --lane <lane> --all` per lane; the button goes once nothing is left to share. A day and a repository under it fold (a click on the heading or its marker, Space, ← →); `-` and `+` (or `[- collapse all]` `[+ expand all]`) fold every day and unfold everything; the folds are kept in `panel-ui.json`. The engine writes it to `view-standup.json` on a tick only when something changed. A lane with several PRs gets a `started` and a `done` entry per PR of its own branch, at the PR's times (`facts.own_prs`). The GUI front end does not have it yet.
 - **Standup archive**: older standups never grow the views. At the first tick of each day the engine runs `lane.sh standup archive --run`: the updates older than the 14 days or already shared, and the summary days before the window, move out of the lane files into `standup-archive.jsonl` beside them, never deleted. A lane keeps the newest update of each type while it runs, so its status and now line stay right. A second run changes nothing; you can also run it by hand. The standup screen, `standup summary`, `standup copy` and `standup show` show only the current part. Read the archive with `bash scripts/lane.sh standup archive [--since <YYYY-MM-DD>] [--json]`, or `A` on the standup screen (its last line says what the archive holds). The GUI front end does not have it yet.
 
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
@@ -154,8 +200,12 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Show every setting | `/herdr-graph-engineering:settings` |
 | Let the orchestrator decide safe things while you are away | `/herdr-graph-engineering:afk on` |
 | Let the orchestrator merge after the gate and reviews pass | `/herdr-graph-engineering:auto-merge on` |
+| Open each finished plan in your browser at once | `/herdr-graph-engineering:auto-open-plans on` |
+| Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
 | Set what must pass before a lane is done | `/herdr-graph-engineering:gate-policy strict` |
+| Attach screenshots and test logs to pull requests | `/herdr-graph-engineering:artifact-proofs on` |
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
+| Set your own stages from start to production (tracker statuses, lanes kept open until the last stage) | `/herdr-graph-engineering:lifecycle` ([Lifecycles](references/lifecycle.md)) |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
 | Get the state back after a compaction | `bash scripts/resume.sh` |
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |
@@ -169,12 +219,16 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Set up this computer's data rules (PHI, PII, BAA), in a terminal | `/herdr-graph-engineering:data-rules`, or `bash scripts/data-rules.sh setup` in a terminal ([Data rules](references/data-rules.md)) |
 | See this computer's data rules and the agent profiles found on it | `bash scripts/data-rules.sh status`, `bash scripts/data-rules.sh profiles --detect` |
 | What to say at standup: per lane, what is new since your last share, and In progress | `/herdr-graph-engineering:standup [lane]`, or `bash scripts/lane.sh standup show [--lane <lane>] [--unshared] [--all]` (read-only) |
-| The standup as a note to paste into Slack | `bash scripts/lane.sh standup copy [--lane <lane>]` (read-only; what `/herdr-graph-engineering:standup` prints): `**Standup, <Mon D>**`, a blank line, then one bold heading per repository and project (`**development-skills (herdr-graph-engineering)**`, or the repository alone), each with _Done_ (merged tickets, no summary), _Working_ (each open ticket once with one bold status line, **In progress:**, **In review:** or **Blocked:**, then Fixed, Scope change, Review changes, Approach), _Next_ (work tied to no ticket); grouped by ticket, PRs as `[#N](url)`, empty sections left out |
-| Everything done since the start, day by day, and what is still going | the panel's standup screen (`` ` `` or a click on `standup` in its first line), or `bash scripts/lane.sh standup summary [--json\|--note]` (read-only; `--note` is the Slack note, `--json` what the engine writes to `view-standup.json`) |
+| The standup as a note to paste into Slack | `bash scripts/lane.sh standup copy [--lane <lane>]` (read-only; what `/herdr-graph-engineering:standup` prints): `**Standup, <Mon D>**`, the summary, then, day first, **Still going** (each open ticket once with one bold status line, **In progress:**, **In review:** or **Blocked:**, then Fixed, Scope change, Review changes, Approach), one bold block per day of merged tickets (**Today · <Wed Dec 9>**, no summary), newest first, and **Next** (work tied to no ticket); under each block one italic heading per repository (`_development-skills_`), its items ordered by project; grouped by ticket, PRs as `[#N](url)`, empty blocks left out. `--day <YYYY-MM-DD>`: that day only, its title, a line with how many changes finished, then its block (the panel's `[copy]` on a day) |
+| Everything done since the start, day by day, and what is still going | the panel's standup screen (`` ` `` or a click on `standup` in its first line), or `bash scripts/lane.sh standup summary [--json\|--note] [--day <YYYY-MM-DD>]` (read-only; day first, then by project; `--note` is the Slack note, `--json` what the engine writes to `view-standup.json`) |
+| The standup since the start of the work (or a day), regenerated from every lane file and the archive, without removed projects | `/herdr-graph-engineering:regenerate-standup [start\|YYYY-MM-DD]`, or `bash scripts/lane.sh standup summary --since start\|YYYY-MM-DD` (read-only); `bash scripts/lane.sh standup settings --since start` shows the whole history in the panel's standup screen, `--drop-project <project>` leaves a removed project out |
 | Older standups: the archive of updates older than 14 days or already shared, and of older days | `bash scripts/lane.sh standup archive [--since <YYYY-MM-DD>] [--json]` (read-only), or `A` on the panel's standup screen; `bash scripts/lane.sh standup archive --run` archives now (the engine does it once a day) |
 | Name a change for the standup (implementers, at lane start) | `bash scripts/lane.sh standup title --lane <lane> --text <short name in words>` |
+| Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
+| Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
+| Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
 
 ## Stop the engine timer
@@ -208,6 +262,8 @@ Every setting is off by default unless the table says so.
 | `auto-merge` | The orchestrator may merge a lane's pull request after its gate and reviews pass. |
 | `auto-done` | A finished lane's agent is disposed of without asking. |
 | `auto-close` | A DONE lane's worktree is removed without asking. |
+| `auto-open-plans` | A lane's finished plan opens in your browser once per revision, never while AFK is on. |
+| `auto-open-files` | The files a question is about open right before the orchestrator asks it, at most 4, never while AFK is on. **On by default.** |
 | `auto-update` | A merge in the plugins' source repository updates the installed plugins. |
 | `auto-compact` | The orchestrator's chat compacts at a share of its context (40% recommended). Off by default, opt-in: it writes only on your command, in `<folder>/.claude/settings.local.json`. |
 | `feedback-loop` | Lessons from lanes become improvement pull requests, never with task details. |
@@ -215,6 +271,7 @@ Every setting is off by default unless the table says so.
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
+| `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
 
 Scopes, defaults and rules: [Settings](docs/settings.md).
@@ -228,7 +285,7 @@ Scopes, defaults and rules: [Settings](docs/settings.md).
 | [Lanes, patterns and lane types](docs/lane-types.md) | Shipped patterns; queued, atomic, browser-check lanes |
 | [Agents](docs/agents.md) | Agent kinds, dialogs, adopting, limits of the orchestrator |
 | [The engine](docs/engine.md) | Phase goals, gates, results, waking, events |
-| [GitHub calls](docs/github.md) | Rate limits and the facts cache |
+| [GitHub calls](docs/github.md) | Rate limits and the facts cache. When the panel says `rate limited`, look in `~/.local/state/herdr-graph/gh/limits.log` ([what the limit was](docs/github.md#what-the-limit-was)) |
 | [The Herdr panel](docs/panel.md) | Install, shortcut, actions |
 | [Files and state](docs/files-and-state.md) | State files, repositories shown, compaction |
 | [How a lane ends](docs/lane-end.md) | Cleanup and CLOSED |

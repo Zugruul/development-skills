@@ -11,7 +11,10 @@ import {buildRows, ID_SEP} from '../src/model/rows.js';
 import type {Lane, Question, ViewSnapshot} from '../src/model/types.js';
 import {answerPrompt} from '../src/source/effects.js';
 import type {Intent} from '../src/state/intent.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 
 const q = (id: number, title: string, text: string): Question => ({id, node: 'impl', kind: 'decision', asked_at: '2026-11-30T21:00:00Z', title, text});
 const base = FIXTURE.lanes[0] as Lane;
@@ -66,13 +69,26 @@ test('the answer popup shows the chosen question in full, not the lane\'s joined
   assert.match(answerLines(two, {kind: 'question', id: 4}, 60).map(lineText).join('\n'), /Detail: 8080 or 9090\./);
 });
 
+test('the answer popup shows a finding question line by line: sections and numbered options, never one paragraph', () => {
+  const text = 'Finding F1 needs your decision (monitor m, round 1).\n\nWhat is wrong: the build waits.\nWhy it matters: work stalls.\n\nWhat we can do (answer with the number or the option text):\n1. fix it (recommended): rerun the build\n2. dismiss: close the finding, nothing changes';
+  const lane: Lane = {...base, questions: [{...q(5, 'finding F1', text), kind: 'finding'}]};
+  const lines = answerLines(lane, {kind: 'question', id: 5}, 80).map(lineText);
+  const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
+  assert.ok(at(/^Finding F1 needs your decision/) >= 0);
+  assert.ok(at(/^What is wrong: the build waits\.$/) > at(/^Finding F1/));
+  assert.ok(at(/^Why it matters/) > at(/^What is wrong/));
+  assert.ok(at(/^1\. fix it/) > at(/^What we can do/));
+  assert.ok(at(/^2\. dismiss/) === at(/^1\. fix it/) + 1, 'each option on its own line');
+  assert.ok(lines.some((l) => l === ''), 'blank lines between the sections stay');
+});
+
 test('mounted: a on a lane with two questions shows the picker with both titles', async () => {
   const {render} = await import('ink-testing-library');
   const {App} = await import('../src/ui/App.js');
   const {MockSource} = await import('../src/source/view-source.js');
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: [two]};
   const app = render(<App source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false}
-    initial={{cursorId: `L${laneKey(two)}`}} />);
+    initial={{needsOpen: true, cursorId: `L${laneKey(two)}`}} />);
   app.stdin.write('a');
   await new Promise((r) => setTimeout(r, 10));
   const f = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');

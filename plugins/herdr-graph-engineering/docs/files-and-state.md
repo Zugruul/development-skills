@@ -42,6 +42,10 @@ These two rules prepare the plugin for more than one Herdr server. Today they ch
 - **The storage epoch.** `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epoch` names the layout of the state folders. No file, or the value `1`, is today's layout. A later release writes another value before it moves the lanes. Then every script of this release that writes or acts stops with `PLUGIN TOO OLD` (exit 9) and changes nothing. A hook exits 0 with no output. The engine loop ends at its next round. Update the plugin and start a new chat.
 - **`plugin_version`** in the session file: the version of the plugin copy that wrote the file last. `session.sh` writes it on each write. The orchestrator's client hook writes it when it differs (`session.sh stamp`).
 
+## Herdr's own lists
+
+`herdr-lists.sh` ([Epics in Herdr's own lists](herdr-lists.md)) keeps no data of its own. It writes to Herdr: the tokens `epic_head` and `epic_row` of each space, the tokens `task_step` (the step, `orchestrator` or the label of the tab) and `graph_rank` (its place in the agents list) of each agent, the order of the spaces and the order of the agents list. When Herdr stops, it forgets the tokens and the order of the agents list, and the plugin writes them again at the start. Herdr keeps the order of the spaces. One empty file for each Herdr server, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/lists/<server>.view`, says that the plugin must take the order of the agents list and the `graph_rank` tokens back when its text is gone. It is no proof that the order is set: the plugin sets it at each write.
+
 ## The cache of lane files as JSON
 
 The scripts read each lane file and session file as JSON (`read_json` in `scripts/src/common.sh`). One tick reads the same file many times, and yq is the costly step. Thus `read_json` keeps the JSON of each file in a cache:
@@ -52,6 +56,22 @@ The scripts read each lane file and session file as JSON (`read_json` in `script
 - For a file of 64 KiB or less, the text decides, never a time stamp. A changed file is read again, also when its size and its time are the same.
 - A file larger than 64 KiB (for example a session file with many decisions) is kept by its size, inode, change time and modification time, because bash's string work on its text costs more than yq. An unchanged file is parsed once. Any write changes the change time, so a changed file is read again. The entry is written only when the file did not change while yq read it.
 - You can delete the folder at any time. The next reads make it again.
+
+## The epics
+
+The folder `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics` holds the epics of every repository. `epic.sh` writes it, under the lock `.lock`. `lane.sh` adds the history line of a lane's epic, and opens a closed epic that gets an open lane.
+
+| File | Holds |
+| --- | --- |
+| `epics.yaml` | The initiatives and the epics, in your order. No count and no state of the work |
+| `epics.json` | The same data, for a reader with no YAML parser |
+| `history.jsonl` | One line per change, with every old and new value: `undo` and `restore` read it |
+| `epics.yaml.before-restore` | The file that the last `restore` replaced |
+| `week.jsonl` | The counts of the week of use (`epic.sh count`, `epic.sh week`) |
+
+- The epic of a lane is `inputs.epic` in its lane file. The counts of one repository are in its `view-epics.json` ([the view contract](../references/view-contract.md#view-epicsjson-and-the-epics)).
+- A lost or broken `epics.yaml` stops no lane and no tick. `epic.sh show` gives one warning and shows the epics by their ids. `epic.sh restore --at <time>` builds the file again from the history.
+- To remove the epics, delete this folder. The lane field then has no effect.
 
 ## Surviving a compaction
 

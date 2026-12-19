@@ -4,7 +4,7 @@
 
 import {fit} from './derive.js';
 import type {Lane} from './types.js';
-import {approvalBanners, optionButtons, planHtml} from './approval.js';
+import {approvalBanners, approvalOf, optionButtons, planHtml} from './approval.js';
 import type {Button} from './targets.js';
 import type {Intent} from '../state/intent.js';
 
@@ -72,6 +72,20 @@ export function placeButtons(buttons: readonly Button[], width: number, left = 0
  */
 export function optionLines(lane: Lane, id: number, width: number, left: number, pending: Marks, outcomes: Outcomes, file?: string): PlacedButton[][] {
   const buttons = optionButtons(lane, id, pending, outcomes, file);
+  return placeButtons(buttons, width, left, buttons.map((b) => (b.intent.type === 'choose' ? `[${b.intent.label} …]` : b.text)));
+}
+
+/**
+ * The NEEDS YOU buttons of approval question `id`: [open plan] first, which opens the plan's HTML view
+ * in the browser (no report file needed), then its option buttons, laid out as optionLines does. No
+ * plan file or no option: no [open plan] row of its own.
+ */
+export function needsChoiceLines(lane: Lane, id: number, width: number, left: number, pending: Marks, outcomes: Outcomes): PlacedButton[][] {
+  const options = optionButtons(lane, id, pending, outcomes);
+  if (!options.length) return [];
+  const ref = approvalOf(lane, id)?.question.ref;
+  const open: Button[] = ref ? [{text: '[open plan]', intent: {type: 'openPlan', path: planHtml(ref), view: 'html'}}] : [];
+  const buttons = [...open, ...options];
   return placeButtons(buttons, width, left, buttons.map((b) => (b.intent.type === 'choose' ? `[${b.intent.label} …]` : b.text)));
 }
 

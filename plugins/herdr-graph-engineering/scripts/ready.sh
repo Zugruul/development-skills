@@ -3,7 +3,8 @@
 # ready.sh -- which nodes of a lane can start now. Reads only.
 # Usage: ready.sh --lane L [--repo DIR]
 # A node is ready when it is waiting, every node it needs is done, and when it has a
-# `when`, every needed node's result equals it. Nothing is ready while the lane has an
+# `when`, every needed node's result equals it (a gate skipped by the gates setting counts as
+# done with result pass, as merge.sh counts it: src/state.sh gates_off). Nothing is ready while the lane has an
 # open question (a monitor lane: only a question on a node) or a failed node that was not retried.
 # A node marked after_merge is ready only once the lane is merged (before: NOTHING READY (after the merge: ...)).
 # A waiting node whose needs are done but whose `when` does not hold is printed as
@@ -88,15 +89,16 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
           | select(all(($g.needs // [])[]; . as $x | $l.nodes[$x].status == "skipped"
               or ($l.nodes[$x].status == "done" and (($l.graph[$x].check // null) == null or (($l.nodes[$x].check // null) != null and $l.nodes[$x].check.run == ($l.nodes[$x].run // ""))))))
           | select(($l | post_blocked($n)) | not)
-          | if any(($g.needs // [])[]; $l.nodes[.].status == "skipped") then "SKIP \($n) (a node it needs was skipped)"
-            elif ($g.when // null) != null and any(($g.needs // [])[]; $l.nodes[.].result != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
+          # a gate skipped by the gates setting counts as passed (gates_off): done, result pass
+          | if any(($g.needs // [])[]; . as $x | $l.nodes[$x].status == "skipped" and ($l | gates_off($x) | not)) then "SKIP \($n) (a node it needs was skipped)"
+            elif ($g.when // null) != null and any(($g.needs // [])[]; . as $x | (if $l | gates_off($x) then "pass" else $l.nodes[$x].result end) != $g.when) then "SKIP \($n) (when \($g.when) does not hold)"
             elif $g.agent then "READY \($n) agent \($g.agent)"
             elif $g.gate then "READY \($n) gate \($g.gate)"
             elif $g.pr then "READY \($n) pr \($g.pr)"
             elif $g.run then "READY \($n) step \($g.run)"
             else "READY \($n) human \($g.human)" end ] as $next
     | if ($l | lstatus) != "open" then "NOTHING READY (lane is \($l | lstatus))"
-      elif ($l.paused // null) != null then "NOTHING READY (paused by the user: \($l.paused.text))"
+      elif ($l.paused // null) != null then "NOTHING READY (paused: \($l.paused.text))"
       # a monitor lane watches with its questions open (a finding waits for the user, not the watch):
       # only a question on a node holds it (that node is blocked)
       elif ($l.question // "") != "" and ($l.pattern // "") != "monitor" then "NOTHING READY (open question: \($l.question))"
@@ -121,8 +123,8 @@ jq -r --argjson tiers "$tiers" --arg pafk "$pafk" --arg bhead "$bhead" "$STATE_J
     (select(($l | lstatus) == "open")
      | $l.graph | to_entries[] | select(.value.human) | .key as $n
      | select((($l.nodes[$n].status == "waiting" and ($l.question // "") == "" and ($failed | length) == 0
-                  and all((.value.needs // [])[]; $l.nodes[.].status == "done")
-                  and ((.value.when // null) as $w | $w == null or all((.value.needs // [])[]; $l.nodes[.].result == $w)))
+                  and all((.value.needs // [])[]; . as $x | $l.nodes[$x].status == "done" or ($l | gates_off($x)))
+                  and ((.value.when // null) as $w | $w == null or all((.value.needs // [])[]; . as $x | (if $l | gates_off($x) then "pass" else $l.nodes[$x].result end) == $w)))
                or any(($l.questions // [])[]; .answer == null and .node == $n))
              and (afk_waits($l; $n) | not) and afk_decides($l.graph; $n; $tiers) and (($l | post_blocked($n)) | not))
      | "AFK \($n): decide now, do not wait: "

@@ -24,6 +24,10 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/agy.sh
+. "$HERE/src/agy.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -72,7 +76,7 @@ drop_stale_record() { # checkout
             "$admin" "$(LC_ALL=C ls -Ap "$admin" | awk '{printf "%s%s", s, $0; s = ", "}')" "$repo" "$1"
         die "WORKTREE NOT RESTORED: git's record of the missing checkout $1 holds files git did not write"
     fi
-    git -C "$repo" worktree remove "$1" 2>/dev/null
+    git_limit -C "$repo" worktree remove "$1" 2>/dev/null
 }
 
 # Each create is recorded around its call (plan G.6): the intent first (an entry `creating`), then
@@ -126,8 +130,13 @@ case "$kind" in
     claude) args=(--resume "$sid" --settings "$LANE_CLAUDE_SETTINGS") ;; # see src/common.sh
     codex) args=(resume "$sid") ;;
     opencode) args=(--session "$sid") ;;
+    agy)
+        agy_signed_in || no_agent "$(agy_no_login) Then: reopen.sh --lane $lane --agent $name"
+        agy_resume_args "$repo" "$lj" "$name" "$sid" "$co"; read -r -a args <<<"$AGY_ARGS" ;;
     *) no_agent "no known way to resume a $kind agent (session id $sid)" ;;
 esac
+extra_dirs "$lj"
+case "$kind" in claude | codex) for d in ${EXTRA_DIRS[@]+"${EXTRA_DIRS[@]}"}; do args+=(--add-dir "$d"); done ;; esac
 [ -n "$ws" ] || no_agent "herdr gave no workspace; start it in a tab made with the lane-agent mark (herdr tab create --env HERDR_GRAPH_LANE_AGENT=1), then run in it: herdr agent start $name --kind $kind --pane <pane> -- ${args[*]}"
 # a lane agent carries the mark HERDR_GRAPH_LANE_AGENT (the data guard denies it the user's decisions):
 # it resumes in a tab of its own made with the mark, never in the root pane of the workspace, which has none
@@ -153,3 +162,4 @@ until err="$(hx -u CLAUDE_AUTOCOMPACT_PCT_OVERRIDE agent start "$name" --kind "$
 done
 made agent --id "$name" --pane "$pane"
 printf 'AGENT %s (%s, session %s)\n' "$name" "$kind" "$sid"
+[ "$kind" != agy ] || [ -z "$AGY_WARN" ] || printf '%s\n' "$AGY_WARN"

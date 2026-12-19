@@ -2,8 +2,10 @@
 // checked for the fields the panel needs, and optional ones get defaults.
 // A bad entry is skipped and counted, never thrown.
 
+import {toLifecycle} from '../model/lifecycle.js';
 import {SECTION_ORDER} from '../model/derive.js';
-import type {AnswerStats, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import {toFiles} from '../model/file-refs.js';
+import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorCheckFailed, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -43,7 +45,8 @@ export function parseRepos(text: string): RepoFacts | null {
         ? {root: str(r['root']), value: k['value'], from: str(k['from'])}
         : {root: str(r['root']), value: 'all', from: 'default'};
     });
-  return {orchestrators, keeps};
+  const gh = toGhFacts(data['gh']);
+  return {orchestrators, keeps, ...(gh ? {gh} : {})};
 }
 
 const STANDUP_TYPES: ReadonlySet<string> = new Set(['started', 'main', 'scope', 'review', 'blocker', 'in_review', 'done']);
@@ -94,8 +97,16 @@ function toOptions(raw: unknown): readonly string[] | undefined {
 }
 
 /** One open question: the engine's fields, with the approval fields checked (purpose, approval_ok, ref, options). */
+function toAsk(a: Raw): LiveAsk {
+  const files = toFiles(a['files']);
+  // gen names this one ask: without it a dismiss or a [start] names another ask than the engine's
+  const gen = str(a['gen']);
+  return {node: str(a['node']), agent: str(a['agent']), text: str(a['text']), ...(gen ? {gen} : {}), ...(files ? {files} : {})};
+}
+
 function toQuestion(raw: Raw): Question {
-  const {purpose, approval_ok: ok, ref, options, ...rest} = raw;
+  const {purpose, approval_ok: ok, ref, options, files: rawFiles, ...rest} = raw;
+  const files = toFiles(rawFiles);
   const opts = toOptions(options);
   return {
     ...(rest as unknown as Question),
@@ -103,6 +114,7 @@ function toQuestion(raw: Raw): Question {
     ...(typeof ok === 'boolean' ? {approval_ok: ok} : {}),
     ...(typeof ref === 'string' ? {ref} : {}),
     ...(opts ? {options: opts} : {}),
+    ...(files ? {files} : {}),
   };
 }
 
@@ -144,6 +156,20 @@ function toMonitor(raw: unknown): MonitorFacts | undefined {
     ...((s) => (s !== null && s > 0 ? {streams: s} : {}))(n(raw['streams'])),
     ...(str(raw['source']) ? {source: str(raw['source'])} : {}),
     ...(str(raw['source_win']) ? {source_win: str(raw['source_win'])} : {}),
+    ...((f) => (f ? {check_failed: f} : {}))(toCheckFailed(raw['check_failed'])),
+  };
+}
+
+/** A failed monitor check (src/view.sh monitor.check_failed), or undefined when the view has none. */
+function toCheckFailed(raw: unknown): MonitorCheckFailed | undefined {
+  if (!isObject(raw)) return undefined;
+  const fix = isObject(raw['fix']) ? raw['fix'] : {};
+  const fails = raw['fails'];
+  return {
+    node: str(raw['node']), agent: str(raw['agent']), check: str(raw['check']), ref: str(raw['ref']), at: str(raw['at']),
+    summary: str(raw['summary']), fails: typeof fails === 'number' && Number.isFinite(fails) ? Math.floor(fails) : 0, finding: str(raw['finding']),
+    tier: raw['tier'] === 'needs' ? 'needs' : 'next',
+    fix: {kind: fix['kind'] === 'route' ? 'route' : 'rerun', text: str(fix['text'])},
   };
 }
 
@@ -165,8 +191,32 @@ function toIngest(raw: unknown): IngestFacts | undefined {
     last_fetch: typeof raw['last_fetch'] === 'string' ? raw['last_fetch'] : null,
     next_fetch: typeof raw['next_fetch'] === 'string' ? raw['next_fetch'] : null,
     error: isObject(e) ? {text: str(e['text']), fails: n(e['fails'])} : null,
+    ...((b) => (b ? {board: b} : {}))(toBoard(raw['board'])),
   };
 }
+
+/** An ingest lane's board (src/view.sh ingest.board), or undefined: null, or none from an older engine. */
+function toBoard(raw: unknown): IngestBoard | undefined {
+  if (!isObject(raw)) return undefined;
+  const items = arr<unknown>(raw['items']).filter(isObject).map((t): BoardTask => ({
+    id: str(t['id']), title: str(t['title']), url: str(t['url']),
+    status: typeof t['status'] === 'string' && t['status'] !== '' ? t['status'] : null,
+    state: str(t['state'], 'open'),
+    lanes: names(t['lanes']),
+    assignees: names(t['assignees']),
+    group: orNull(t['group']),
+  }));
+  const sections = arr<unknown>(raw['sections']).filter(isObject).map((s): BoardSection => ({label: str(s['label']), group: orNull(s['group']), statuses: names(s['statuses'])}))
+    .filter((s) => s.label !== '');
+  const days = raw['done_days'];
+  return {statuses: names(raw['statuses']), at: orNull(raw['at']), items, me: orNull(raw['me']),
+    done_days: typeof days === 'number' && Number.isFinite(days) && days > 0 ? Math.floor(days) : null, workflow: orNull(raw['workflow']),
+    ...(sections.length ? {sections} : {})};
+}
+/** The non-empty strings of a list. */
+const names = (v: unknown): string[] => arr<unknown>(v).filter((x): x is string => typeof x === 'string' && x.trim() !== '');
+/** A non-empty string, else null. */
+const orNull = (v: unknown): string | null => (typeof v === 'string' && v !== '' ? v : null);
 
 /** An ingest lane in MONITORING shows in its own INGESTION group (references/ingest.md). */
 function ingestSection(s: Section, pattern: string): Section {
@@ -351,6 +401,9 @@ function toFlowFields(raw: Raw): Partial<Lane> {
   if (typeof raw['why'] === 'string') out.why = raw['why'].slice(0, 400);
   if (typeof raw['lane_file'] === 'string') out.lane_file = raw['lane_file'];
   if (typeof raw['waiting_merge'] === 'string') out.waiting_merge = raw['waiting_merge'];
+  // who moves a merged or done lane on (src/afk.sh finish_owner): the next move card hides the engine's
+  const fin = raw['finish'];
+  if (isObject(fin) && (fin['by'] === 'engine' || fin['by'] === 'user')) out.finish = {by: fin['by'], why: str(fin['why'])};
   const ns = raw['next_step'];
   if (ns === null) out.next_step = null;
   else if (isObject(ns) && typeof ns['station'] === 'string') out.next_step = {station: ns['station'], ...(ns['kind'] === 'node' || ns['kind'] === 'post' ? {kind: ns['kind']} : {}), waits_for: str(ns['waits_for'])};
@@ -364,6 +417,14 @@ function toNodeRuns(n: Raw): {runs?: readonly Run[]; runs_total?: number} {
   return {...(runs ? {runs} : {}), ...(count(total) ? {runs_total: total} : {})};
 }
 
+/** The pause of a lane, or undefined when it has none or a bad one. */
+function toPause(v: unknown): Pause | undefined {
+  if (!isObject(v)) return undefined;
+  const u = isObject(v['until']) ? v['until'] : {};
+  const until = {...(str(u['lane']) ? {lane: str(u['lane'])} : {}), ...(str(u['pr']) ? {pr: str(u['pr'])} : {})};
+  return {by: str(v['by']), text: str(v['text']), at: str(v['at']), ...(Object.keys(until).length ? {until} : {})};
+}
+
 function toLane(raw: unknown): Lane | null {
   if (!isObject(raw) || typeof raw['lane'] !== 'string') return null;
   const rawSection = str(raw['section']) as Section;
@@ -372,7 +433,10 @@ function toLane(raw: unknown): Lane | null {
   const baseSection = ingestSection(str(raw['base_section']) as Section, str(raw['pattern_name']));
   return {
     ...(SECTION_ORDER.includes(baseSection) ? {base_section: baseSection} : {}),
-    ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map((a) => ({node: str(a['node']), agent: str(a['agent']), text: str(a['text'])}))} : {}),
+    ...((p) => (p ? {paused: p} : {}))(toPause(raw['paused'])),
+    ...(Array.isArray(raw['asks']) ? {asks: raw['asks'].filter(isObject).map(toAsk)} : {}),
+    ...(Array.isArray(raw['ui_asks']) ? {ui_asks: raw['ui_asks'].filter(isObject).filter((a) => typeof a['id'] === 'string' && /^https?:\/\//.test(str(a['url'])))
+      .map((a) => ({id: str(a['id']), title: str(a['title']), url: str(a['url']), created: typeof a['created'] === 'number' ? a['created'] : 0}))} : {}),
     lane: raw['lane'],
     repo: str(raw['repo']),
     root: str(raw['root'], str(raw['repo'])),
@@ -401,17 +465,27 @@ function toLane(raw: unknown): Lane | null {
     // view.json writes closed "" for a lane that never closed: that is no close time
     closed: typeof raw['closed'] === 'string' && raw['closed'].trim() !== '' ? raw['closed'] : null,
     ...(typeof raw['close_id'] === 'string' ? {close_id: raw['close_id']} : {}),
+    ...(str(raw['epic']) ? {epic: str(raw['epic'])} : {}),
+    ...(str(raw['created']) ? {created: str(raw['created'])} : {}),
+    ...(str(raw['priority']) ? {priority: str(raw['priority'])} : {}),
     ...(Array.isArray(raw['orchestrators']) ? {orchestrators: raw['orchestrators'].filter(isObject).map(parseOrchestrator).filter((o): o is Orchestrator => o !== null)} : {}),
     ...(isObject(raw['closed_keep']) && typeof raw['closed_keep']['value'] === 'string'
       ? {closed_keep: {value: raw['closed_keep']['value'], from: str(raw['closed_keep']['from'])}} : {}),
     ...(raw['slim'] === true ? {slim: true} : {}),
     finished: raw['finished'] === true,
+    ...(raw['ci_ignored'] === true ? {ci_ignored: true} : {}),
+    ...(typeof raw['stuck_after'] === 'number' ? {stuck_after: raw['stuck_after']} : {}),
+    ...(raw['conflict'] === true ? {conflict: true} : {}),
+    ...(Array.isArray(raw['dismissed_cards']) ? {dismissed_cards: raw['dismissed_cards'].filter((c): c is string => typeof c === 'string')} : {}),
     manual: raw['manual'] === true,
     queue: toQueue(raw['queue']),
     start: toStart(raw['start']),
     ...((m) => (m ? {monitor: m} : {}))(toMonitor(raw['monitor'])),
     ...((g) => (g ? {ingest: g} : {}))(toIngest(raw['ingest'])),
     ...(isObject(raw['ingest_from']) ? {ingest_from: {lane: str(raw['ingest_from']['lane']), id: str(raw['ingest_from']['id'])}} : {}),
+    ...(Array.isArray(raw['waiting_needs']) ? {waiting_needs: raw['waiting_needs'].filter(isObject).filter((w) => typeof w['id'] === 'number')
+      .map((w) => ({session: str(w['session']), id: w['id'] as number, title: str(w['title'])}))} : {}),
+    ...((lc) => (lc ? {lifecycle: lc} : {}))(toLifecycle(raw['lifecycle'])),
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),
     ...toStats(raw),

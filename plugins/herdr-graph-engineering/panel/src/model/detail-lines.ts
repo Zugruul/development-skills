@@ -2,12 +2,18 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {duration, fit, nodeMark, nodeTime, prLabel, prTone, seconds, splitRecent} from './derive.js';
+import {lifecycleLines} from './lifecycle.js';
+import {duration, fit, nodeMark, nodeTime, prLabel, prParts, prTone, seconds, splitRecent} from './derive.js';
+import {lanePrs} from './epics.js';
+import {prLine} from './epics-cells.js';
 import {hasLiveRequest, laneReason, openRequests, requestLine} from './requests.js';
+import {fileSegs} from './file-cells.js';
+import {pauseFacts, isPaused, resultText, shownLane, statusText} from './pause.js';
 import {fitSegs, seg, type Line, type Seg} from './lines.js';
 import {PR_COLOR, STATUS_COLOR} from './tones.js';
-import type {GateView, GraphNode, Lane} from './types.js';
+import type {EpicsShow, GateView, GraphNode, Lane} from './types.js';
 import type {DetailTab} from '../state/intent.js';
+import {dataTabLines, type TabData} from './data-tab.js';
 import {platform} from '../platform/index.js';
 import {cleanText, MAX_DOC_LINES} from './markdown.js';
 import {linkSegs, renderMarkdown, type Rendered} from './markdown-cells.js';
@@ -25,10 +31,16 @@ import {type AuditFilter, type ObsTab} from './observe.js';
 import {observeLines} from './observe-cells.js';
 import {standupLines} from './standup-cells.js';
 import {sourceLines} from './monitor.js';
-import {shortPath, type NodeFile} from './node-file.js';
+import {NO_FILES, shortPath, type NodeFile} from './node-file.js';
+import {keepLast} from './keep.js';
+import {drawLook, lookKey} from './look-cells.js';
+import {boardLines} from './ingest-board-cells.js';
+import {NO_BOARD_UI, type BoardUi} from './ingest-board.js';
 
 /** What a detail tab needs besides the lane: the graph tab's view, and the lanes shown (the slow-node median). */
 export interface DetailOpts {
+  /** The snapshot's now, for reportView (detailLines has it as an argument). */
+  readonly now?: string;
   readonly graphView?: GraphView;
   /** The map's layout (auto, tall or wide), set with the control at the bottom of the map view. */
   readonly mapLayout?: MapLayout;
@@ -53,7 +65,22 @@ export interface DetailOpts {
   readonly events?: ReportDoc | null;
   /** The graph tab: the selected node's files (source/node-files.ts), each with its key. */
   readonly files?: readonly NodeFile[];
+  /** The data tab of a monitor: its streams as read (source/lane-streams.ts) and the time window. */
+  readonly streams?: TabData | null | undefined;
+  readonly dataWindowMs?: number | undefined;
+  /** The graph tab of an ingest lane: what the user opened or chose on its board. */
+  readonly board?: BoardUi;
+  /** The epics as read (the epic and initiative names of a board task). */
+  readonly epics?: EpicsShow | null;
 }
+
+/** What the board of an ingest lane needs above the map: the user's folds and choices, every lane and the epics (the epic of a task). */
+export interface BoardOpts {
+  readonly ui: BoardUi;
+  readonly lanes: readonly Lane[];
+  readonly epics?: EpicsShow | null;
+}
+const NO_BOARD: BoardOpts = {ui: NO_BOARD_UI, lanes: []};
 
 /** Depth of each node from its needs, for the indent; a cycle is drawn flat. */
 export function depths(nodes: readonly GraphNode[]): Map<string, number> {
@@ -103,7 +130,7 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
     seg(pad + (depth ? '└ ' : ''), 'dim'),
     seg(`${nodeMark(n)} `, STATUS_COLOR[n.status]),
     seg(n.node, undefined, true),
-    seg(`  ${n.status}${n.result ? `: ${n.result}` : ''}${t ? `  ${t}` : ''}${n.retries ? `  ↺${n.retries}` : ''}`, 'grey'),
+    seg(`  ${statusText(n)}${n.result ? `${resultText(n) === n.result ? ':' : ' ·'} ${resultText(n)}` : ''}${t ? `  ${t}` : ''}${n.retries ? `  ↺${n.retries}` : ''}`, 'grey'),
   ];
   // over twice the median of earlier runs of the same node name (model/stats.ts slowNode); t shows why
   if (slow) head.push(seg('  ⏱', 'amber'));
@@ -118,14 +145,18 @@ function nodeLines(n: GraphNode, depth: number, now: string, width: number, slow
 }
 
 /** The goal line on top, then the question in full, then the graph: the question is never below a long graph. */
-function graphLines(lane: Lane, now: string, width: number, opts: DetailOpts = {}): Line[] {
-  const out = graphHead(lane, width);
+const drawGraph = (lane: Lane, now: string, width: number, opts: DetailOpts): Line[] => {
+  const out = graphHead(lane, width, now, {ui: opts.board ?? NO_BOARD_UI, lanes: opts.peers ?? [], epics: opts.epics ?? null});
   if (opts.graphView === 'time') out.push([seg(' '.repeat(Math.max(0, width - 10))), ...viewSwitch('time')], ...timeLines(lane, now, width, opts.peers ?? []));
   // the map: the lane flow, every station of its state machine (the node rows of before are its stations)
   else out.push(...mapLines(lane, now, width, mapHeight(out.length, opts.height), opts.station ?? -1, opts.mapLayout ?? 'auto'));
   const tail = opts.graphView === 'time' ? [] : [[], ...fitSegs(mapLayoutLine(opts.mapLayout ?? 'auto'), width, 2)];
   return [...out, ...boxesAndNode(lane, now, width, opts), ...tail];
-}
+};
+
+/** The graph tab's lines, kept for the context, the view and the hit test of one input; a new Look (lookKey) draws again. */
+export const graphLines = keepLast(3, (lane: Lane, now: string, width: number, graphView: GraphView, mapLayout: MapLayout, peers: readonly Lane[], height: number | undefined,
+  station: number, graphNode: string | null, files: readonly NodeFile[], board: BoardUi, epics: EpicsShow | null, _look: unknown): Line[] => drawGraph(lane, now, width, {graphView, mapLayout, peers, height, station, graphNode, files, board, epics}));
 
 /** The map view's last line (wrapped in a narrow detail): the map layout control, the current choice highlighted; a click on a choice sets it (no key). */
 export function mapLayoutLine(active: MapLayout): Line {
@@ -153,9 +184,32 @@ export function mapHeight(head: number, height: number | undefined): number {
   return Math.max(8, (height ?? 40) - head);
 }
 
-/** The goal line and the questions in full: the lines above the graph tab's view. */
-export function graphHead(lane: Lane, width: number): Line[] {
-  const out: Line[] = [];
+/** The first lines of every tab of a paused lane: since when and who, the whole reason, what ends it, a blank line. None for any other lane. */
+export function pauseLines(lane: Lane, width: number, now: string): Line[] {
+  if (!isPaused(lane)) return [];
+  const p = pauseFacts(lane, now);
+  const fact = (key: string, v: Seg): Line[] => fitSegs([seg(`  ${key}: `, 'grey'), v], width, width < 40 ? 2 : key.length + 4);
+  return [
+    ...fitSegs([seg(`‖ PAUSED${p.age ? ` ${p.age}` : ''}`, 'amber', true), ...(p.by ? [seg(`  ${p.by}`, 'grey')] : [])], width, 2),
+    ...fact('Reason', seg(p.reason, 'amber', true)),
+    ...fact('Goes on', seg(p.goesOn, 'grey')),
+    [],
+  ];
+}
+
+/** The open pull requests of the lane, one a line as in the lists, and a blank line; with only merged and closed ones, one grey line of them. None for a lane with no pull request. */
+function prLines(lane: Lane, width: number): Line[] {
+  const prs = lanePrs(lane);
+  if (!prs.length) return [];
+  // a pull request whose state could not be read is not known to be closed: it stays in the list
+  const open = prs.filter((p) => p.tone !== 'merged' && p.tone !== 'closed');
+  const ended = prs.flatMap((p, i): Seg[] => [seg(i ? ' · ' : '  ', 'grey'), {...seg(prParts(p.label).num, 'grey'), ...(p.url ? {open: p.url} : {})}, seg(` ${p.tone}`, 'grey')]);
+  return [[seg('PULL REQUESTS', 'grey', true)], ...(open.length ? open.map((p) => prLine(p, 2, width)) : fitSegs(ended, width, 2)), []];
+}
+
+/** The pause, the pull requests, the goal line, the questions in full and an ingest lane's board: the lines above the graph tab's view. */
+export function graphHead(lane: Lane, width: number, now = '', board: BoardOpts = NO_BOARD): Line[] {
+  const out: Line[] = [...pauseLines(lane, width, now), ...prLines(lane, width)];
   if (lane.goal) out.push(...fitSegs([seg(`◎ ${lane.goal.node}: ${lane.goal.text}`, 'cyan')], width, 2), []);
   const requests = openRequests(lane);
   if (requests.length) {
@@ -166,11 +220,17 @@ export function graphHead(lane: Lane, width: number): Line[] {
       const lead = requests.length > 1 ? '? ' : '';
       out.push(...fitSegs([seg(`${lead}${first}`, 'red')], width, lead.length));
       for (const line of rest) out.push(...(line.trim() ? fitSegs([seg(`${' '.repeat(lead.length)}${line}`, 'grey')], width, lead.length) : [[]]));
+      out.push(...fileSegs(r.files, r.options, width));
     }
     out.push([]);
   } else if (laneReason(lane)) {
     out.push([seg('Needs you', 'red', true)], ...fitSegs([seg(laneReason(lane), 'red')], width), []);
   }
+  // a lane under a lifecycle: every stage, when and by whom, and the user's next step as a button
+  out.push(...lifecycleLines(lane, width, now));
+  // an ingest lane's tasks by status, under its question (a proposal) and above its map: what the user reads first
+  const tasks = boardLines(lane, width, board.ui, board.lanes, board.epics);
+  if (tasks.length) out.push(...tasks, []);
   return out;
 }
 
@@ -182,8 +242,8 @@ function nodeDetail(lane: Lane, n: GraphNode, now: string, width: number, files:
   const key = width < 30 ? 0 : 9;
   const fact = (k: string, v: Seg[]): Line[] => fitSegs([seg(key ? k.padEnd(key) : `${k} `, 'grey'), ...v], width, key || 2);
   const out: Line[] = fitSegs([seg('Node: ', 'grey', true), seg(n.node, STATUS_COLOR[n.status], true)], width, 2);
-  out.push(...fact('status', [seg(`${nodeMark(n)} ${n.status}`, STATUS_COLOR[n.status])]));
-  if (n.result) out.push(...fact('result', [seg(n.result)]));
+  out.push(...fact('status', [seg(`${nodeMark(n)} ${statusText(n)}`, STATUS_COLOR[n.status])]));
+  if (n.result) out.push(...fact('result', [seg(resultText(n))]));
   out.push(...fact('retries', [seg(String(n.retries))]));
   if (n.agent) out.push(...fact('agent', [seg(`${n.agent} (${n.live || 'gone'})`)]));
   const t = nodeTime(n, now);
@@ -266,7 +326,8 @@ const bodies = new WeakMap<object, Map<string, Rendered>>();
 function docBody(doc: Extract<ReportDoc, {state: 'ok'}>, width: number, source = false): Rendered {
   let byWidth = bodies.get(doc);
   if (!byWidth) { byWidth = new Map(); bodies.set(doc, byWidth); }
-  const key = `${width}:${source ? 'source' : 'draw'}`;
+  // the diagrams style draws Mermaid boxes (model/mermaid-cells.ts), so a change of it draws the body again
+  const key = `${width}:${source ? 'source' : 'draw'}:${drawLook().diagrams}`;
   const hit = byWidth.get(key);
   if (hit) return hit;
   const r: Rendered = isMarkdown(doc.path) ? renderMarkdown(doc.text, width, {dir: platform().dirname(doc.path), mermaid: source ? 'source' : 'draw'}) : {lines: plainLines(doc.text, width), headings: []};
@@ -297,8 +358,8 @@ function fileLine(files: readonly ReportFile[], at: number, width: number): Line
  * the reader's doc, used only when it is the selected file's. Headings are in tab lines.
  */
 export function reportView(lane: Lane, width: number, cursor: number, doc: ReportDoc | null, opts: DetailOpts = {}): Rendered {
-  // the approval banners first (model/approval.ts, drawn by model/approval-cells.ts): the same lines a click is tested against
-  const banner = reportBanner(lane, width, opts);
+  // the pause, then the approval banners (model/approval.ts, drawn by model/approval-cells.ts): the same lines a click is tested against
+  const banner = [...pauseLines(lane, width, opts.now ?? ''), ...reportBanner(lane, width, opts)];
   const view = fileView(lane, width, cursor, doc, opts.mermaidSource ?? false);
   if (!banner.length) return view;
   return {lines: [...banner, ...view.lines], headings: view.headings.map((h) => ({...h, line: h.line + banner.length}))};
@@ -403,16 +464,24 @@ export function reviewLines(lane: Lane, width: number): Line[] {
   return out;
 }
 
+const NO_PEERS: readonly Lane[] = [];
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 const NO_MARKS: ReadonlyMap<string, never> = new Map<string, never>();
 
-export function detailLines(lane: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
+/** The lines of a detail tab; a paused lane's start with its pause (pauseLines). */
+export function detailLines(given: Lane, tab: DetailTab, now: string, width: number, fileCursor = 0, opts: DetailOpts = {}): Line[] {
+  const lane = shownLane(given);
+  if (tab === 'graph') return graphLines(lane, now, width, opts.graphView ?? 'map', opts.mapLayout ?? 'auto', opts.peers ?? NO_PEERS, opts.height, opts.station ?? -1, opts.graphNode ?? null, opts.files ?? NO_FILES, opts.board ?? NO_BOARD_UI, opts.epics ?? null, lookKey());
+  if (tab === 'report') return reportView(lane, width, fileCursor, opts.report ?? null, {...opts, now}).lines as Line[];
+  return [...pauseLines(lane, width, now), ...tabLines(lane, tab, now, width, opts)];
+}
+
+function tabLines(lane: Lane, tab: Exclude<DetailTab, 'graph' | 'report'>, now: string, width: number, opts: DetailOpts): Line[] {
   switch (tab) {
-    case 'graph': return graphLines(lane, now, width, opts);
-    case 'report': return reportView(lane, width, fileCursor, opts.report ?? null, opts).lines as Line[];
     case 'activity': return activityLines(lane, now, width);
     case 'info': return infoLines(lane, now, width);
     case 'observe': return observeLines(lane, now, width, {obsTab: opts.obsTab ?? 'metrics', auditFilter: opts.auditFilter ?? 'all', events: opts.events ?? null, peers: opts.peers ?? []});
     case 'standup': return standupLines(lane, now, width, {pending: opts.pending ?? NO_MARKS, outcomes: opts.outcomes ?? NO_MARKS});
+    case 'data': return dataTabLines(lane, opts.streams, opts.dataWindowMs ?? Number.POSITIVE_INFINITY, now, width, opts.height ?? 40);
   }
 }

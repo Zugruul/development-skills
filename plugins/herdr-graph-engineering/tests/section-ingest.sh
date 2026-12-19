@@ -416,17 +416,19 @@ check "the dropped file says why" "claimed by ingest-rb" "$(cat "$I_ING"/github/
 check "one lane only for the item" "1" "$(grep -c '"id":"github:o/r#9","lane":"[a-z-]*","action":"consume"' "$I_ING/index.jsonl")"
 
 echo "== ingest: a slow fetch runs outside the engine's lane step =="
+# fetch-timeout 5s: the first tick waits 1 s, and the fetch age counts whole seconds, so a slow runner
+# reached a 2s timeout already in the first tick; the sleep 5 then puts the second tick past it
 { item 1 "Slow one" 1; } >"$I_TMP/items-slow.jsonl"
-is ingest new --repo "$I_REPO" --source github --instance slow --command "sleep 6; sh $I_TMP/adapter.sh" --gate "$I_GATE" --set fetch-timeout=2s >/dev/null 2>&1
+is ingest new --repo "$I_REPO" --source github --instance slow --command "sleep 20; sh $I_TMP/adapter.sh" --gate "$I_GATE" --set fetch-timeout=5s >/dev/null 2>&1
 I_OUT="$(HERDR_GRAPH_LANE_BUDGET=3 HERDR_GRAPH_INGEST_FETCH_WAIT=1 is engine tick --repo "$I_REPO" --lane ingest-slow --no-gh --wait 2>&1)"
 check_absent "the lane step is never stopped" "ran past the lane budget" "$I_OUT"
 check "the tick says the fetch runs" "WAIT ingest-slow fetching" "$I_OUT"
 check "the try is recorded at the start" "set" "$(jq -r 'if .last_try then "set" else "unset" end' "$I_ING/github/slow/status.json")"
-sleep 3
+sleep 5
 I_OUT="$(HERDR_GRAPH_INGEST_FETCH_WAIT=1 itick --lane ingest-slow)"
-check "past fetch-timeout it is a failure" "WAIT ingest-slow fetch failed (1 in a row): timed out after 2s" "$I_OUT"
+check "past fetch-timeout it is a failure" "WAIT ingest-slow fetch failed (1 in a row): timed out after 5s" "$I_OUT"
 check "status.json counts it" "1" "$(jq -r '.fails' "$I_ING/github/slow/status.json")"
-check "and holds the error" "timed out after 2s" "$(jq -r '.error.text' "$I_ING/github/slow/status.json")"
+check "and holds the error" "timed out after 5s" "$(jq -r '.error.text' "$I_ING/github/slow/status.json")"
 check "no fetch file is left" "0" "$(find "$I_ING/github/slow" -name '.fetch*' | wc -l | tr -d ' ')"
 I_OUT="$(HERDR_GRAPH_INGEST_FETCH_WAIT=1 itick --lane ingest-slow)"
 check_absent "no new fetch before poll-every" "fetching" "$I_OUT"

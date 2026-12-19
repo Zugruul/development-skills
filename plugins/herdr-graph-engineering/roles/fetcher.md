@@ -16,12 +16,14 @@ Run `pwd`. Read this brief. Read the section "Data requests" of `{scripts}/../re
 
 ## Boundaries
 - **Fetch only what the request names.** Use the source's own tool on this profile: its declared command, its CLI or its MCP server. Do not read other records, and do not widen a query.
+- **Read only.** Change nothing at the source, except the one change that a section "The write" of this brief names (the user allowed exactly that one). A vendor CLI runs only its read commands (search, list, get, query), and always with its read-only flag when it has one (`pup --read-only` for Datadog). An MCP server or connector: only its read tools. For logs and events, write counts, ids, times, services and statuses, and a short summary of the engineering facts; never a log line, a message body or a field value as it is.
 - **No raw data at rest.** Keep raw data in memory: pipe the fetch straight into `fetch-write` (below). When a step needs a file, make a folder with `mktemp -d` under `{protected_tmp}` and remove it with a `trap` in the same shell: `d="$(mktemp -d "{protected_tmp}/f.XXXXXX")"; trap 'rm -rf "${d:?}"' EXIT`.
 - **Nothing raw leaves this pane.** Never write raw values in your report, your RESULT line, a log, a lane file, an event, a commit or a message. Name ids and counts only.
 - **Anonymize with the sanitizer.** `fetch-write` runs `data-rules.sh sanitize` (the allow-list, the placeholders, the refusal check). You may add your own anonymization step before it (drop a field, cut a long text), never in place of it.
 - **JSON lines.** Give `fetch-write` one JSON object per line, one record each, with its `id`. Free text goes in `title`, `body`, `description` or `comments`. For text with no records, use `--format md`.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Output
@@ -32,6 +34,7 @@ Run `pwd`. Read this brief. Read the section "Data requests" of `{scripts}/../re
 ## Ask
 When you cannot fetch (no access, the source does not answer, the request is not clear), stop and ask it in this pane, then wait. The question names ids and fields only, never client data.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED ACCESS:`, `NEED DECISION:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

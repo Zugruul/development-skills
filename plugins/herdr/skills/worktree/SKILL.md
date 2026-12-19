@@ -37,6 +37,8 @@ bash "../../scripts/check-path.sh" --target <target> --path <path>   # PATH OK, 
 
 **Ask the user** to approve, showing why a worktree helps, the branch, the base (ref and commit), the exact path and the label. Skip the question only when the user already asked for this worktree in this conversation. Approval for one worktree is not approval for the next.
 
+When an agent that already runs a task (a lane) needs one more checkout, offer these options in this order: Herdr worktree, Pure Git worktree, Same lane, new Git worktree (that agent makes a pure Git worktree and does the work in the same task, with no new agent), Skip. Put a recommended option first, with "(Recommended)".
+
 Never stash, discard, move or commit the user's changes to make this pass. Never add `--trust-repository` yourself; if Herdr refuses the repository, tell the user and stop.
 
 ## 3. Create

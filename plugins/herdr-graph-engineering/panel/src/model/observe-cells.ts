@@ -3,6 +3,8 @@
 // audit entries and who decided, the lane's notifications) is data: model/observe.ts.
 
 import {duration, seconds, waitsForUser} from './derive.js';
+import {DEFAULT_STYLE} from './chart-style.js';
+import {drawLook} from './look-cells.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import type {ReportDoc} from './report-doc.js';
 import {clockText, hhmm, median} from './stats.js';
@@ -11,7 +13,17 @@ import {costsLines} from './costs-cells.js';
 import type {Lane} from './types.js';
 import {AUDIT_FILTERS, auditEntries, laneEvents, ms, OBS_TABS, plural, runCoverage, runSeconds, runsOldest, TOO_OLD, whoDecided, type AuditFilter, type ObsTab} from './observe.js';
 
-const SPARK = '▁▂▃▄▅▆▇█';
+// one spark glyph set for the data pane's charts and the control screen (model/chart-style.ts)
+const SPARK = DEFAULT_STYLE.spark;
+
+/** The spark marks style's ↓min ↑max of a spark's known values (the control screen's sparks have no thresholds); '' when none is known. */
+export function sparkMarks(values: readonly (number | null)[], fmt: (v: number) => string = String): string {
+  const known = values.filter((v): v is number => v !== null && Number.isFinite(v));
+  return known.length ? ` ↓${fmt(Math.min(...known))} ↑${fmt(Math.max(...known))}` : '';
+}
+
+/** Whether the spark marks style is on (the Look, model/look-cells.ts). */
+export const marksOn = (): boolean => drawLook().spark === 'marks';
 
 /** A sparkline of values, one cell each; null is an unknown cell (▒). */
 export function spark(values: readonly (number | null)[]): string {
@@ -232,14 +244,15 @@ function chartsLines(lane: Lane, now: string, width: number): Line[] {
   const perRound: Line[] = lane.nodes.filter((n) => (n.runs?.length ?? 0) > 0).map((n) => {
     const secs = runsOldest(n).map((r) => runSeconds(r, nowMs));
     const known = secs.filter((v): v is number => v !== null);
-    return [seg(`  ${n.node.padEnd(keyW)}`, 'grey'), seg(spark(secs), 'cyan'), seg(` ${runCoverage(n)}${known.length ? `, ${seconds(Math.min(...known))} to ${seconds(Math.max(...known))}` : ''}`, 'dim')];
+    const range = !known.length ? '' : marksOn() ? `,${sparkMarks(known, seconds)}` : `, ${seconds(Math.min(...known))} to ${seconds(Math.max(...known))}`;
+    return [seg(`  ${n.node.padEnd(keyW)}`, 'grey'), seg(spark(secs), 'cyan'), seg(` ${runCoverage(n)}${range}`, 'dim')];
   });
   if (!perRound.length) perRound.push([seg('  no run yet', 'dim')]);
   out.push(...block('Run time per round (oldest to newest)', 'nodes[].runs: the last 10 runs of each node; ▒ a run with no end record', perRound, width));
 
   // runs started an hour
   const h = lane.runs_hourly;
-  out.push(...block('Node runs started an hour, last 12 h', 'runs_hourly: every run in the lane history', h ? [[seg('  '), seg(spark(h), 'cyan'), seg(` ${h.reduce((a, b) => a + b, 0)} runs${lane.stats_window ? `, from ${hhmm(lane.stats_window.hour_start - 11 * 3600)}` : ''}`, 'dim')]] : [[seg(`  ${TOO_OLD}`, 'amber')]], width));
+  out.push(...block('Node runs started an hour, last 12 h', 'runs_hourly: every run in the lane history', h ? [[seg('  '), seg(spark(h), 'cyan'), ...(marksOn() ? [seg(sparkMarks(h), 'grey')] : []), seg(` ${h.reduce((a, b) => a + b, 0)} runs${lane.stats_window ? `, from ${hhmm(lane.stats_window.hour_start - 11 * 3600)}` : ''}`, 'dim')]] : [[seg(`  ${TOO_OLD}`, 'amber')]], width));
 
   // time per lane state
   const f = lane.flow;

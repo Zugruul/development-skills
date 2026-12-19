@@ -12,10 +12,11 @@ import {render} from 'ink-testing-library';
 import {FIXTURE} from '../src/model/fixture.js';
 import type {Lane} from '../src/model/types.js';
 import {laneKey} from '../src/model/derive.js';
-import {DISMISS_REASON, realEffects} from '../src/source/effects.js';
+import {DISMISS_REASON, mockEffects, realEffects} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {App} from '../src/ui/App.js';
 import {budget} from './budget.js';
+import {livePane} from './live-pane.js';
 
 const root = mkdtempSync(join(tmpdir(), 'panel-effects-'));
 after(() => rmSync(root, {recursive: true, force: true}));
@@ -40,7 +41,7 @@ stub(join(bin, 'herdr'), 'herdr', [
 ].join('\n'));
 // hx.sh: the plugin's real one (the panel's one way to run herdr: the epoch fence, then hx)
 const HX_SH = fileURLToPath(new URL('../../scripts/hx.sh', import.meta.url));
-writeFileSync(join(scripts, 'hx.sh'), `#!/usr/bin/env bash\nexec bash "${HX_SH}" "$@"\n`);
+const pane = livePane(scripts, HX_SH);
 stub(join(bin, 'browser'), 'browser');
 stub(join(scripts, 'lane.sh'), 'lane.sh');
 stub(join(scripts, 'session.sh'), 'session.sh');
@@ -60,7 +61,7 @@ const epoch = join(state, 'herdr-graph', 'epoch');
 mkdirSync(join(state, 'herdr-graph'), {recursive: true});
 // no Herdr selector from the shell that runs the tests: the stub herdr sees only what a test sets
 const outer = Object.fromEntries(Object.entries(process.env).filter(([k]) => !['HERDR_SOCKET_PATH', 'HERDR_SESSION', 'HERDR_GRAPH_SOCKET', 'HC_SOCKET', 'HC_SESSION'].includes(k)));
-const env = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, GRAPH_BROWSER: join(bin, 'browser'), XDG_STATE_HOME: state};
+const env = {...outer, PATH: `${bin}:${process.env['PATH'] ?? ''}`, GRAPH_BROWSER: join(bin, 'browser'), XDG_STATE_HOME: state, ...pane};
 const fx = realEffects({scriptsDir: scripts, sessionDir: sessions, env, retryMs: 30});
 
 const lane = (name: string): Lane => {
@@ -203,10 +204,29 @@ test('close: a CLOSED lane is cleared with lane.sh; a DONE lane asks its orchest
   assert.deepEqual(recorded(), ['lane.sh clear --repo /work/example-app --lane old-a']);
   reset();
   assert.deepEqual(await fx.run({type: 'closeLane', lane: lane('sync-timeouts')}), ok('asked graph to clean up sync-timeouts'));
-  assert.match(recorded()[0] ?? '', /^herdr agent prompt graph Clean up lane sync-timeouts \(\/work\/example-app\): .*engine\.sh close --lane sync-timeouts --repo \/work\/example-app --yes/);
+  assert.match(recorded()[0] ?? '', /^herdr agent prompt graph Close lane sync-timeouts \(\/work\/example-app\): .*engine\.sh close --lane sync-timeouts --repo \/work\/example-app --yes/);
+  // the panel's own confirm ([confirm?] or the confirm popup) is the user's yes: the orchestrator asks no second time
+  assert.match(recorded()[0] ?? '', /confirmed it there/);
+  assert.match(recorded()[0] ?? '', /Do not ask again/);
+  assert.doesNotMatch(recorded()[0] ?? '', /Confirm with the user/);
   reset();
   assert.deepEqual(await fx.run({type: 'closeLane', lane: {...lane('sync-timeouts'), owner: ''}}), bad('no orchestrator owns sync-timeouts; close it in its chat'));
   assert.deepEqual(recorded(), []);
+});
+
+test('done: [move to DONE] asks the owner to run dispose.sh --yes, without a second ask; no owner says so', async () => {
+  const merged: Lane = {...lane('sync-timeouts'), section: 'merged', state: 'merged'};
+  reset();
+  assert.deepEqual(await fx.run({type: 'doneLane', lane: merged}), ok('asked graph to mark sync-timeouts done'));
+  const sent = recorded()[0] ?? '';
+  assert.match(sent, /^herdr agent prompt graph Mark lane sync-timeouts \(\/work\/example-app\) done: /);
+  assert.match(sent, /dispose\.sh --lane sync-timeouts --repo \/work\/example-app --yes/);
+  assert.match(sent, /confirmed it there/);
+  assert.match(sent, /Do not ask again/);
+  reset();
+  assert.deepEqual(await fx.run({type: 'doneLane', lane: {...merged, owner: ''}}), bad('no orchestrator owns sync-timeouts; mark it done in its chat'));
+  assert.deepEqual(recorded(), []);
+  assert.deepEqual(await mockEffects.run({type: 'doneLane', lane: merged}), ok('mock: asked graph to mark sync-timeouts done'));
 });
 
 test('a monitor lane: S runs monitor.sh stop; a close after the yes runs monitor.sh close --yes, no orchestrator', async () => {
@@ -238,7 +258,7 @@ test('refresh: only ghfacts.sh request (the loop fetches and ticks), never engin
 test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
   reset();
   const slow = realEffects({scriptsDir: scripts, sessionDir: sessions, env: {...env, HERDR_SLEEP: '2'}});
-  const app = render(<App source={new MockSource(FIXTURE)} effects={slow} size={{columns: 70, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={slow} size={{columns: 70, rows: 30}} mouse={false} />);
   app.stdin.write('n');
   await sleep(20);
   app.stdin.write('f'); // focus: herdr sleeps 2 s
@@ -257,7 +277,7 @@ test('a slow effect (2 s) does not delay the next key past 33 ms', async () => {
 test('Enter on a prompt row asks to type that prompt of that needs entry', async () => {
   const seen: unknown[] = [];
   const app = render(<App source={new MockSource(FIXTURE)} effects={{run: async () => OK}} size={{columns: 70, rows: 30}} mouse={false}
-    initial={{cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
+    initial={{needsOpen: true, cursorId: 'Ograph:1:0'}} onEffect={(e) => seen.push(e)} />);
   app.stdin.write('\r');
   await sleep(10);
   assert.deepEqual(seen, [{type: 'typePrompt', session: 'graph', entry: 1, index: 0, text: '/reload-plugins'}]);
@@ -325,10 +345,10 @@ test('epoch 2: an open panel runs no Herdr call and writes no panel-ui.json; eac
     assert.deepEqual(recorded(), [], 'herdr got no call');
     const saved = await fx.run({type: 'saveView', view: 'time'});
     assert.equal(saved.ok, false);
-    assert.match(saved.message, /not saved: the state folder is at a later storage epoch/);
+    assert.match(saved.message, /not saved: plugin too old for the state folder/);
     const layout = await fx.run({type: 'saveLayout', layout: 'wide'});
     assert.equal(layout.ok, false);
-    assert.match(layout.message, /not saved: the state folder is at a later storage epoch/);
+    assert.match(layout.message, /not saved: plugin too old for the state folder/);
     assert.equal(existsSync(ui), false, 'panel-ui.json is not written');
   } finally {
     rmSync(epoch, {force: true});
@@ -368,4 +388,10 @@ test('closed request: an orchestrator Herdr does not know is skipped, the next o
   writeFileSync(join(root, 'notfound-graph-2'), '');
   writeFileSync(join(root, 'notfound-graph'), '');
   assert.deepEqual(await fx.run(req), bad('no live orchestrator (graph-2, graph are gone); start one, or ask in its chat'));
+});
+
+test('epics setup request: one message to the first live orchestrator', async () => {
+  reset();
+  assert.deepEqual(await fx.run({type: 'epicsSetup', targets: ['graph', 'graph-2'], message: 'Epics setup request v1', text: ''}), ok('asked graph to set up epics'));
+  assert.deepEqual(recorded().filter((l) => l.startsWith('herdr agent prompt ')), ['herdr agent prompt graph Epics setup request v1']);
 });

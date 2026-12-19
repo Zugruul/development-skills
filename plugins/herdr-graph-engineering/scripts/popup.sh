@@ -33,16 +33,9 @@ pr_facts() {
     done
 }
 
-# open_url URL: the browser, in the background; 0 when an opener was found
-open_url() {
-    local o
-    for o in ${BROWSER:-} wslview xdg-open open; do
-        command -v "$o" >/dev/null 2>&1 || continue
-        ("$o" "$1" </dev/null >/dev/null 2>&1 &)
-        return 0
-    done
-    return 1
-}
+# open_url URL: the browser, in the background; 0 when it was started, else its exit code and OPEN_WHY.
+# BROWSER, HERDR_GRAPH_OPEN_CMD, the system opener, or none under the tests (src/common.sh)
+open_url() { open_in_browser "$1" "${BROWSER:-}"; }
 
 lane_json() {
     local f
@@ -110,7 +103,9 @@ viewer)
         else
             printf '  %sNo cached facts for this pull request yet.%s\n' "$S_GREY" "$S_FG"
         fi
-        if open_url "$url"; then pause "Opened in the browser. Press any key to close."
+        open_url "$url"; opened=$?
+        if [ "$opened" -eq 0 ]; then pause "Opened in the browser. Press any key to close."
+        elif [ "$opened" -eq 4 ]; then pause "Not opened: $OPEN_WHY. Press any key to close."
         else pause "No browser opener found (BROWSER, wslview, xdg-open, open). Press any key to close."; fi
     else
         pause "Nothing to show for $url. Press any key."

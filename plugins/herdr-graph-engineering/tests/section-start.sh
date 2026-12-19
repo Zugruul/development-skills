@@ -287,5 +287,51 @@ out="$(es engine start --repo "$E_REPO" --lane nd --node impl --force 2>&1)"; rc
 check "--force starts it anyway" "STARTED nd impl claude-nd-impl" "$out"
 check "plan needs nothing: it starts" "STARTED nd plan" "$(es engine start --repo "$E_REPO" --lane nd --node plan 2>&1)"
 
+echo "== start: a lane step with too little tick budget left defers the agent start to the next tick =="
+# The watchdog of a lane step stops it at the lane budget, which a late step gets clamped to what is
+# left of the tick budget. A start that began there was stopped in the middle of herdr agent start:
+# the agent existed, the engine never recorded it (a creating entry, a half-finished start).
+# Lane a0 goes first; its tab create takes 16 s once, so lane r1's step comes late in the run (about
+# 11 s left of 28 s) while an agent start of r1 takes 14 s (the stub's start_delay).
+R2_TMP="$E_TMP/r2" R2="$E_TMP/r2/repo"
+mkdir -p "$R2_TMP/slow"
+git init -q -b main "$R2" && git -C "$R2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+R2_DIR="$R2/.git/herdr-graph"
+# shellcheck disable=SC2016 # the wrapper expands its own arguments
+printf '#!/usr/bin/env bash\nif [ "${1:-} ${2:-}" = "tab create" ] && [ -e "$HERDR_STUB_DIR/slow-once" ]; then case " $* " in *" w-a0 "*) rm -f "$HERDR_STUB_DIR/slow-once"; sleep 16 ;; esac; fi\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$R2_TMP/slow/herdr" && chmod +x "$R2_TMP/slow/herdr"
+er() { local s="$1"; shift; (cd "$R2" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT XDG_CONFIG_HOME="$E_TMP/config" PATH="$R2_TMP/slow:$E_BIN:$PATH" HERDR_STUB_DIR="$R2_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_RESTORE_WAIT=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_TICK_BUDGET=28 HERDR_GRAPH_START_RESERVE=15 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+for l in a0 r1; do
+    er lane new --repo "$R2" --lane "$l" --pattern solo --idea "build the $l thing" --gate true --branch "feat/$l" >/dev/null
+    (cd "$R2" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$R2" --lane "$l" --kind worktree --id x --workspace "w-$l" --path "$R2" >/dev/null)
+done
+printf '{"start_delay": {"claude-r1-impl": 14}}' >"$R2_TMP/state.json"; : >"$R2_TMP/calls.log"; : >"$R2_TMP/slow-once"
+out="$(er engine tick --repo "$R2" --no-gh 2>&1)"
+check "the late step waits: not enough tick budget left for an agent start" "WAIT r1 impl: not enough tick budget left for an agent start" "$out"
+check_absent "it is not stopped by its watchdog" "DO r1 look" "$out"
+check "the first step of the run started its agent, however late" "running claude-a0-impl" "$(yq -r '.nodes.impl | "\(.status) \(.agent)"' "$R2_DIR/a0.yaml")"
+check "the wait reason is kept with the node" "not enough tick budget left for an agent start" "$(yq -r '.history | join("\n")' "$R2_DIR/r1.yaml")"
+# the run handed the lane to the next tick, which has a full budget and starts it
+i=0; while [ "$i" -lt 600 ] && [ "$(yq -r '.nodes.impl.status' "$R2_DIR/r1.yaml")" != running ]; do sleep 0.1; i=$((i + 1)); done
+i=0; while [ "$i" -lt 300 ] && { [ -d "$R2_DIR/.tick" ] || [ -e "$R2_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "the next tick starts the node" "running claude-r1-impl" "$(yq -r '.nodes.impl | "\(.status) \(.agent)"' "$R2_DIR/r1.yaml")"
+check_eq "with one agent start" "1" "$(grep -c 'agent start claude-r1-impl' "$R2_TMP/calls.log")"
+check_eq "and no half-finished start: no creating or failed agent entry" "0" "$(yq -r '[.owned[] | select(.kind == "agent" and .status != "owned")] | length' "$R2_DIR/r1.yaml")"
+
+echo "== start: a tick begins no new round with less than the start reserve left =="
+R3="$E_TMP/r3"
+git init -q -b main "$R3" && git -C "$R3" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+mkdir -p "$R3/.git/herdr-graph"
+rm -f "$E_TMP/r3-stop"
+( end=$((SECONDS + 20)); while [ "$SECONDS" -lt "$end" ] && [ ! -e "$E_TMP/r3-stop" ]; do : >"$R3/.git/herdr-graph/.tick-again"; sleep 0.2; done ) &
+r3s=$!
+t0=$SECONDS
+(cd "$R3" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT -u HERDR_PANE_ID XDG_CONFIG_HOME="$E_TMP/config" PATH="$FIX/stub-herdr:$E_BIN:$PATH" HERDR_STUB_DIR="$R2_TMP" GRAPH_GH=/nonexistent HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_START_RESERVE="${HERDR_GRAPH_TICK_BUDGET:-60}" bash "$PLUGIN/scripts/engine.sh" tick --repo "$R3" --no-gh >/dev/null 2>&1)
+took=$((SECONDS - t0))
+: >"$E_TMP/r3-stop"; wait "$r3s" 2>/dev/null
+check "under a stream of requests, a reserve as large as the budget: one round, then the lock goes to a detached tick" "yes" "$([ "$took" -lt 12 ] && echo yes || echo "no: ${took}s")"
+i=0; while [ "$i" -lt 300 ] && { [ -d "$R3/.git/herdr-graph/.tick" ] || [ -e "$R3/.git/herdr-graph/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
+check "the requests left are run by the detached tick" "gone" "$([ -e "$R3/.git/herdr-graph/.tick-again" ] && echo left || echo gone)"
+unset -f er
+
 rm -rf "$E_TMP"
 unset -f es el est elane

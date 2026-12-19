@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # panel-action.sh -- the Herdr plugin's actions and hooks (see herdr-plugin.toml).
-# Usage: panel-action.sh toggle | data-toggle | restart | refresh | next-needs-me | open-link | restore | worktree-removed
+# Usage: panel-action.sh toggle | data-toggle | restart | refresh | next-needs-me | next --kind K | open-link | restore | worktree-removed
 #   toggle           close the graph panel in this tab, or open it to the right of the orchestrator
 #   data-toggle      [--lane L] [--repo DIR] [--source PANE]: close the data pane in this tab, or open it
 #                    right of the graph panel (a split with its widths set, else a popup); D in the panel
 #   restart          (after a plugin update) replace each open panel with a new one in its place: the
 #                    new panel opens split from the old one, then the old one closes; no panel open
 #                    stays none, and an old panel stays when the new one cannot open. One locked run:
-#                    two toggles race, as the action call returns before the action ran
+#                    two toggles race, as the action call returns before the action ran. Each
+#                    recorded split data pane is replaced too: closed first, opened again after
 #   refresh          ask the engine loop for new facts and a tick (ghfacts.sh request, honoured within
 #                    5 s); it sends no key to a panel pane: the Ink panel watches view.json
 #   next-needs-me    focus the next agent that waits on the user
+#   next --kind K    the panel of this tab moves its cursor to the next blocked, failed or done lane (panel-jump.json)
 #   open-link        (a link handler) open a clicked report path or pull request in a popup
 #   restore          (startup hook) replace stale panel shells in place, reopen the panel next to the
 #                    orchestrator and the data panes that were open, rewrite the sidebar tokens
@@ -244,7 +246,7 @@ data_popup() {
     local out
     if ! out="$(hx plugin pane open --plugin "$PLUGIN_ID" --entrypoint data-popup --env "DATA_SOURCE=$2" --env "DATA_TAB=$1" --env "DATA_REPO=$3" --env "DATA_LANE=$4" 2>&1)"; then
         case "$out" in
-            *ui_busy*) die "a data popup is already open: press D in its graph panel (or x in it) to close it" 1 ;;
+            *ui_busy*) die "not opened: a data popup is already open; press D (or x in it) to close it" 1 ;;
         esac
         hx notification show "Data pane did not open" --body "Is the herdr-graph-engineering plugin linked and enabled? herdr plugin list" >/dev/null 2>&1
         die "could not open the data pane: $out"
@@ -493,6 +495,41 @@ data_restore() {
     done <<<"$snap"
 }
 
+# data_restart_close and data_restart_open: the data part of restart. After a plugin update a data
+# pane runs the old copy too, as a graph panel does. Each recorded split data pane that still runs
+# (its pane id, tab and terminal id listed) closes first, with its widths given back; once the graph
+# panels are replaced, it opens again next to its tab's graph panel, with its repository, lane and
+# ratio from before its first open (no popup: restore's rule). A popup has no pane id and no record:
+# it stays until it is closed. The data lock is taken before the toggle lock (restore takes them in
+# turn, never both at once).
+DATA_REOPEN=""
+data_restart_close() {
+    local list snap line tab pane term pl g repo lane r0b r0a r1a
+    [ -s "$DATA_REC" ] || return 0
+    take_data_lock
+    list="$(hx pane list 2>/dev/null)" || return 0
+    jq -e '.result.panes | type == "array"' <<<"$list" >/dev/null 2>&1 || return 0
+    snap="$(cat "$DATA_REC")"
+    # shellcheck disable=SC2034  # r0a and r1a hold the fields read past
+    while IFS= read -r line; do
+        IFS=$'\x1f' read -r tab pane term pl g repo lane r0b r0a r1a <<<"${line//$'\t'/$'\x1f'}"
+        [ -n "$pane" ] && [ "$pl" = split ] || continue
+        jq -e --arg p "$pane" --arg tab "$tab" --arg t "$term" \
+            'any(.result.panes[]; .pane_id == $p and .tab_id == $tab and ($t == "" or (.terminal_id // "") == $t))' <<<"$list" >/dev/null 2>&1 || continue
+        data_close "$pane" split "$r0b" "$g"
+        DATA_REOPEN="$DATA_REOPEN$tab"$'\x1f'"$repo"$'\x1f'"$lane"$'\x1f'"$r0b"$'\n'
+    done <<<"$snap"
+}
+data_restart_open() {
+    local tab repo lane r0b g
+    while IFS=$'\x1f' read -r tab repo lane r0b; do
+        [ -n "$tab" ] || continue
+        g="$(panels "$tab" | head -1)"
+        [ -n "$g" ] || continue
+        (data_open "$tab" "$g" "$repo" "$lane" "$r0b" nopopup) >&2
+    done <<<"$DATA_REOPEN"
+}
+
 # the panel's actions never call gh (src/gh.sh refuses it on this path). Not worktree-removed: its
 # checked close (engine.sh close) reads the lane's pull request once, as the user's own action.
 [ "${1:-}" = worktree-removed ] || export HERDR_GRAPH_PANEL=1
@@ -525,6 +562,8 @@ toggle)
         echo "PANEL OPEN"
     fi ;;
 restart)
+    # the data panes close first and open again after the graph panels (data_restart_close)
+    data_restart_close
     take_lock
     n=0
     for p in $(panels); do
@@ -533,6 +572,7 @@ restart)
         forget "$p"
         n=$((n + 1))
     done
+    data_restart_open
     echo "PANEL RESTARTED $n" ;;
 data-toggle)
     # D in the graph panel (on a monitor row), D or x in the data pane, or the Herdr action
@@ -553,6 +593,40 @@ next-needs-me)
         hx notification show "Nothing needs you" --body "No lane agent is waiting on you." >/dev/null 2>&1
         echo "NOTHING NEEDS YOU"
     fi ;;
+next)
+    # next --kind blocked|failed|done (the actions next-blocked, next-failed, next-done): the jump file
+    # for this tab's panel ({kind, at, tab, id}; the panel moves its cursor on its next poll), then that
+    # panel takes the focus; with no panel in the tab, one opens first
+    shift
+    kind=""
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --kind) kind="${2:-}"; shift 2 ;;
+            *) usage "panel-action.sh next --kind blocked|failed|done" ;;
+        esac
+    done
+    case "$kind" in blocked | failed | done | needs) ;; *) usage "panel-action.sh next --kind blocked|failed|done" ;; esac
+    target="${HERDR_PANE_ID:-}"
+    [ -n "$target" ] || target="$(orchestrator_pane)"
+    tab="${HERDR_TAB_ID:-}"
+    if [ -z "$tab" ] && [ -n "$target" ]; then
+        tab="$(hx pane get "$target" 2>/dev/null | jq -r '.result.pane.tab_id // empty')"
+    fi
+    [ -n "$tab" ] || die "no tab for the panel: run this from a Herdr pane, or start the orchestrator first" 2
+    jump="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panel-jump.json"
+    mkdir -p "$(dirname "$jump")"
+    jq -cn --arg k "$kind" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg t "$tab" --arg id "$$-$RANDOM" \
+        '{kind: $k, at: $at, tab: $t, id: $id}' >"$jump.$$" && mv "$jump.$$" "$jump"
+    take_lock
+    # a stale panel shell in this tab becomes the panel (the toggle path): never a second one beside it
+    sweep_stale "$tab" >/dev/null
+    panel="$(panels "$tab" | head -n 1)"
+    if [ -z "$panel" ]; then
+        open_panel "$target"
+        panel="$(panels "$tab" | head -n 1)"
+    fi
+    [ -z "$panel" ] || hx plugin pane focus "$panel" >/dev/null 2>&1 || true
+    echo "JUMP $kind $tab" ;;
 open-link)
     url="${HERDR_PLUGIN_CLICKED_URL:-}"
     [ -n "$url" ] || die "no clicked URL" 2
@@ -589,5 +663,5 @@ worktree-removed)
             bash "$HERE/engine.sh" close --repo "$r" --lane "$lane"
         done
     done ;;
-*) usage "panel-action.sh toggle|data-toggle|refresh|next-needs-me|open-link|restore|worktree-removed" ;;
+*) usage "panel-action.sh toggle|data-toggle|refresh|next-needs-me|next --kind K|open-link|restore|worktree-removed" ;;
 esac

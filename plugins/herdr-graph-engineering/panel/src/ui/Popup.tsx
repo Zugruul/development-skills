@@ -1,19 +1,27 @@
 import {Box, Text} from 'ink';
 import {POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, popupWidth} from '../model/layout.js';
-import {alertsPopupLines, answerLines, helpLines, notePopupLines} from '../model/popup-lines.js';
+import {alertsPopupLines, answerLines, helpLines, notePopupLines, setupLines} from '../model/popup-lines.js';
 import {statsLines} from '../model/stats-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
 import type {Lane, ViewSnapshot} from '../model/types.js';
 import {popupButtons} from '../model/targets.js';
-import {confirmLines, popupChoiceRows} from '../model/targets-cells.js';
-import {questionTitle, type Popup as PopupState} from '../state/update.js';
+import {answerRows, confirmLines, fileScroll, popupChoiceRows} from '../model/targets-cells.js';
+import {filePopupLines} from '../model/file-cells.js';
+import {isTextPopup, questionTitle, type Popup as PopupState} from '../state/update.js';
 import {refKey} from '../model/requests.js';
 import {laneKey} from '../model/derive.js';
+import type {ScreenState} from '../state/screen-state.js';
+import {ButtonText} from './ButtonText.js';
+import {DraftView} from './DraftView.js';
 import {LinesView} from './LinesView.js';
 import {fit} from '../model/derive.js';
 import {seg, type Line} from '../model/lines.js';
 import type {RenderedHeading} from '../model/markdown-cells.js';
 import {theme} from './theme.js';
+import {LOOK_SCROLL_KEYS, lookLines, lookScroll} from '../model/look-cells.js';
+import type {Look} from '../model/look.js';
+import {epicsConfigLines, epicsConfigScroll} from '../model/epics-cells.js';
+import type {EpicsConfig} from '../model/epics-config.js';
 
 interface Props {
   readonly popup: PopupState;
@@ -31,6 +39,12 @@ interface Props {
   readonly real?: ReadonlyMap<string, string>;
   /** The link target under the mouse pointer (PanelState.hoverLink): a link in the popup's lines shows the hover style. */
   readonly hoverLink?: string | null;
+  /** The Look, for the Look popup. */
+  readonly look?: Look;
+  /** The settings of the epics screen, for its popup. */
+  readonly epicsConfig?: EpicsConfig;
+  /** The text typed in the answer box since this was drawn. */
+  readonly typing?: ScreenState;
 }
 
 /** One line a heading, indented by level; the cursor's line has › and is inverse. */
@@ -47,19 +61,20 @@ const SCROLL_KEYS = 'PgUp PgDn ↑↓ wheel';
 function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?: string}) {
   return (
     <Text wrap="truncate-end">
-      {popupButtons(popup).map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}
+      {popupButtons(popup).map((b, i) => <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} off={b.off !== undefined} /></Text>)}
       {note ? <Text color={theme.dim}>  {note}</Text> : null}
     </Text>
   );
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null, look, epicsConfig, typing}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
   // (model/targets-cells.ts popupBox tests clicks against the same lines)
   const choiceRows = lane ? popupChoiceRows(popup, new Map([[laneKey(lane), lane]]), real, columns) : [];
+  const space = isTextPopup(popup) ? answerRows(popup, inner, choiceRows.length, tw) : null;
   return (
     <Box position="absolute" marginLeft={2} marginTop={2} width={popupWidth(columns)} flexDirection="column"
       borderStyle="round" borderColor={theme.blue} backgroundColor={theme.popupBg} paddingX={1}>
@@ -79,9 +94,9 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       )}
       {popup.kind === 'note' && (
         <>
-          <Text bold>{popup.title === 'archive' ? 'Standup archive: older and shared updates' : 'Standup note: select it and copy it into Slack'}</Text>
+          <Text bold>{popup.title === 'archive' ? 'Standup archive: older and shared updates' : popup.title === 'alert' ? 'Why this panel alert happened' : popup.title === 'monitor' ? 'Why this monitor check failed' : 'Standup note: select it and copy it into Slack'}</Text>
           <LinesView lines={notePopupLines(popup.text, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.note} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
-          <Text color={theme.dim}>{popup.title === 'archive' ? 'Esc or A closes' : 'Esc or c closes'}</Text>
+          <Text color={theme.dim}>{popup.title === 'archive' ? 'Esc or A closes' : popup.title === 'alert' || popup.title === 'monitor' ? 'Esc or w closes' : 'Esc or c closes'}</Text>
         </>
       )}
       {popup.kind === 'outline' && (
@@ -91,11 +106,38 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
           <Buttons popup={popup} />
         </>
       )}
+      {popup.kind === 'files' && (
+        <>
+          <Text bold>Files of this item</Text>
+          <LinesView lines={filePopupLines(popup.buttons, popup.cursor, tw)} scroll={fileScroll(popup.buttons.length, inner - POPUP_FIXED_ROWS.files, popup.cursor)} rows={inner - POPUP_FIXED_ROWS.files} keys="↑↓" />
+          <Buttons popup={popup} />
+        </>
+      )}
       {popup.kind === 'stats' && (
         <>
           <Text bold>Stats: each number with its source and coverage</Text>
           <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or M closes</Text>
+        </>
+      )}
+      {popup.kind === 'epicsConfig' && epicsConfig && (
+        <>
+          <Text bold>Epics screen: what shows</Text>
+          {(() => {
+            const {lines, rowLines} = epicsConfigLines(epicsConfig, popup.cursor, tw);
+            const rows = inner - POPUP_FIXED_ROWS.epicsConfig;
+            return <LinesView lines={lines} scroll={epicsConfigScroll(rowLines, lines.length, rows, popup.cursor)} rows={rows} keys="↑↓ row" />;
+          })()}
+        </>
+      )}
+      {popup.kind === 'look' && look && (
+        <>
+          <Text bold>Look: a drawing style per chart kind</Text>
+          {(() => {
+            const lines = lookLines(look, popup.cursor, tw);
+            const rows = inner - POPUP_FIXED_ROWS.look;
+            return <LinesView lines={lines} scroll={lookScroll(lines.length, rows, popup.cursor)} rows={rows} keys={LOOK_SCROLL_KEYS} />;
+          })()}
         </>
       )}
       {popup.kind === 'why' && lane && (
@@ -117,8 +159,8 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       })()}
       {popup.kind === 'confirm' && lane && (
         <>
-          <Text bold color={theme.red} wrap="truncate-end">{popup.verb === 'clear' ? 'Clear' : 'Close'} {lane.lane}?</Text>
-          {confirmLines(popup.verb, tw, popup.questions ?? 0).map((l, i) => <Text key={i} color={theme.grey}>{l}</Text>)}
+          <Text bold color={theme.red} wrap="truncate-end">{popup.verb === 'clear' ? 'Clear' : popup.verb === 'stop-ingest' ? 'Stop' : popup.verb === 'lifecycle' ? `Mark ${popup.event ?? ''}:` : 'Close'} {lane.lane}?</Text>
+          {confirmLines(popup.verb, tw, popup.questions ?? 0, popup.text ?? '').map((l, i) => <Text key={i} color={theme.grey}>{l}</Text>)}
           <Buttons popup={popup} />
         </>
       )}
@@ -133,17 +175,28 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
           <Buttons popup={popup} />
         </>
       )}
+      {popup.kind === 'setup' && (
+        <>
+          <Text bold>Set up epics</Text>
+          <LinesView lines={setupLines(tw)} scroll={popup.scroll} rows={space?.question ?? 1} keys={SCROLL_KEYS} />
+          {popup.error
+            ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
+            : <Text color={theme.grey} wrap="truncate-end">Goes to your orchestrator, which asks you before it makes them.</Text>}
+          <DraftView popup={popup} width={tw} max={space?.draftMax ?? 1} {...(typing ? {typing} : {})} />
+          <Buttons popup={popup} note={popup.sending ? 'sending … a failure brings it back' : ''} />
+        </>
+      )}
       {popup.kind === 'answer' && lane && (
         <>
           <Text bold wrap="truncate-end">Answer {lane.lane}</Text>
-          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.answer - choiceRows.length} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
+          <LinesView lines={answerLines(lane, popup.ref, tw)} scroll={popup.scroll} rows={space?.question ?? 1} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           {popup.error
             ? <Text color={theme.red} wrap="truncate-end">✗ {popup.error}</Text>
             : <Text color={theme.grey} wrap="truncate-end">Goes to {lane.owner}, which relays it.</Text>}
           {choiceRows.map((row, r) => (
-            <Text key={`c${r}`} wrap="truncate-end">{row.map((b, i) => <Text key={i} color={theme.blue}>{i ? ' ' : ''}{b.text}</Text>)}</Text>
+            <Text key={`c${r}`} wrap="truncate-end">{row.map((b, i) => <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} /></Text>)}</Text>
           ))}
-          <Text wrap="truncate-start">› {popup.draft}<Text inverse> </Text></Text>
+          <DraftView popup={popup} width={tw} max={space?.draftMax ?? 1} {...(typing ? {typing} : {})} />
           <Buttons popup={popup} note={popup.sending ? 'sending … a failure brings it back' : ''} />
         </>
       )}

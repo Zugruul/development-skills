@@ -11,7 +11,10 @@ import type {Lane} from '../src/model/types.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
 import {MockSource} from '../src/source/view-source.js';
 import {createStore} from '../src/state/store.js';
-import {effectTarget, INITIAL, NO_EXTENT, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {effectTarget, INITIAL as INITIAL_FOLDED, NO_EXTENT, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -78,7 +81,7 @@ test('a done mark lasts about 2 s; a failure stays until the next action on it',
 test('answer popup: stays open while sending, keys locked but Esc; closes only on exit 0', async () => {
   const g = gated();
   const store = createStore(INITIAL, ctxFor, g.effects);
-  for (const i of [{type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'retry'}, {type: 'submit'}] as const) store.dispatch(i);
+  for (const i of [{type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'}, {type: 'text', text: 'retry'}, {type: 'submit'}] as const) store.dispatch(i);
   assert.equal(store.getState().popup?.kind, 'answer', 'still open while sending');
   const sending = store.getState().popup;
   assert.equal(sending?.kind === 'answer' && sending.sending, true);
@@ -100,7 +103,7 @@ test('answer popup: stays open while sending, keys locked but Esc; closes only o
 test('answer popup: Esc while sending closes it; a failure then reopens it with the draft', async () => {
   const g = gated();
   const store = createStore(INITIAL, ctxFor, g.effects);
-  for (const i of [{type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'fail it'}, {type: 'submit'}, {type: 'back'}] as const) store.dispatch(i);
+  for (const i of [{type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'}, {type: 'text', text: 'fail it'}, {type: 'submit'}, {type: 'back'}] as const) store.dispatch(i);
   assert.equal(store.getState().popup, null);
   g.release({ok: false, message: 'could not reach graph (exit 1); answer in its chat'});
   await store.settled();
@@ -111,7 +114,7 @@ test('answer popup: Esc while sending closes it; a failure then reopens it with 
 test('the [x] of a pending question shows "[x …]", and a failure shows its error on the row', async () => {
   const g = gated();
   const app = render(<App source={new MockSource(FIXTURE)} effects={g.effects} size={{columns: 70, rows: 30}} mouse={false}
-    initial={{cursorId: DISMISS_Q}} />);
+    initial={{needsOpen: true, cursorId: DISMISS_Q}} />);
   app.stdin.write('x');
   await sleep(10);
   assert.match(strip(app.lastFrame()), /\[x …\]/);

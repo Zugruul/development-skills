@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # run-tests.sh -- runs the plugins/ui-design test suite.
 # Sets HERE/PLUGIN/FIX, sources _lib.sh (check/check_rc/check_absent), then
-# sources every section-*.sh file. Exits nonzero if any check failed.
+# sources every section-*.sh file (or only the sections named as arguments,
+# e.g. `run-tests.sh ui-hub lint`). Exits nonzero if any check failed.
 # Hermetic: a stub `socat` on PATH stands in for the real listener and the hub's
 # request handler is driven with raw HTTP on stdin, so the suite never binds a
 # port and needs no network. This plugin is standalone: the suite reads nothing
@@ -17,7 +18,19 @@ fails=0
 # shellcheck source=plugins/ui-design/tests/_lib.sh
 source "$HERE/_lib.sh"
 
-for section in "$HERE"/section-*.sh; do
+# With arguments, run only those sections: `run-tests.sh ui-hub lint` sources
+# section-ui-hub.sh and section-lint.sh. A name with no section file fails.
+sections=()
+if [[ $# -gt 0 ]]; then
+    for name in "$@"; do
+        name="${name#section-}"; name="${name%.sh}"
+        if [[ -f "$HERE/section-$name.sh" ]]; then sections+=("$HERE/section-$name.sh")
+        else echo "FAIL no test section named $name"; fails=$((fails + 1)); fi
+    done
+else
+    sections=("$HERE"/section-*.sh)
+fi
+for section in ${sections[@]+"${sections[@]}"}; do
     # shellcheck source=/dev/null
     source "$section"
 done

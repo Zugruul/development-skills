@@ -206,10 +206,13 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `concurrency` | Guidance for running many lanes at once; no limit by default, a cap only when you ask |
 | `settings` | Turns a setting on or off, or shows it, and holds the table of every setting |
 | `definition-of-lane-done` | Sets what done means for lanes, for the session, a repository or all repositories |
+| `lifecycle` | Your own stages of a task from start to production, per repository: the tracker status each sets, your validated and deployed steps, and lanes kept open after the merge until the last stage |
 | `afk` | While on, the orchestrator decides the safe things itself, records each and shows the list when you return |
 | `auto-merge` | While on (off by default), the orchestrator may merge a lane's pull request after its gate and reviews pass |
 | `auto-done` | While on (off by default), a finished lane's agent is disposed of without asking |
 | `auto-close` | While on (off by default), a DONE lane's worktree is removed without asking |
+| `auto-open-plans` | While on (off by default), a lane's finished plan opens in the browser once per revision, never while AFK is on |
+| `auto-open-files` | While on (the default), the files a question is about open right before the orchestrator asks it, at most 4, never while AFK is on |
 | `force-close-lane` | Force-closes one lane from any state on your explicit word; the branch and a checkout with changes stay |
 | `auto-update` | While on (off by default), a merge in the repository the installed plugins come from updates them at once |
 | `auto-compact` | Compacts the orchestrator's chat by itself at a share of its context, 40% recommended |
@@ -232,6 +235,7 @@ Ready-made monitor lanes for the `monitor` pattern of herdr-graph-engineering. A
 | `plugin-perf` | CPU, memory, process counts, load and disk growth of the processes you name |
 | `monitor-system-metrics` | host CPU, memory, disk per mount, load and temperatures on Linux, macOS, WSL (with its Windows host) and Windows; n/a where a platform has no such metric |
 | `monitor-system-logs` | system log errors and critical events on Linux (journald or syslog), macOS (the unified log), WSL and Windows (the Windows Event Log), with any filter and an investigate window for a problem; n/a where a log cannot be read |
+| `monitor-networking` (alias `monitor-net`) | packet loss and RTT on Linux and WSL: background pings every 30 s to the gateway and to internet hosts on different networks (IPv4, and IPv6 when an IPv6 default route exists), the DNS query time of each resolver; loss grouped into episodes, each with a class (local, WAN, ISP path, one provider, DNS, IPv4-only or IPv6-only) and one finding with every fact you need to act. No speed test, under 1 packet/s |
 
 Add your own preset in `.herdr-graph/monitor-presets/` of a repository, or in `~/.config/herdr-graph/monitor-presets/`. See [monitors-extended](../plugins/monitors-extended/README.md).
 

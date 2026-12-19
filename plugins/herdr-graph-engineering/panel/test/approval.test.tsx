@@ -4,7 +4,7 @@
 // banner shows only for a listed report file whose real path is the question's ref.
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
-import {mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -26,7 +26,11 @@ import {parseView} from '../src/source/parse-view.js';
 import {resolveRealPaths} from '../src/source/real-paths.js';
 import {Screen} from './vt.js';
 import type {Intent} from '../src/state/intent.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {livePane} from './live-pane.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 
 const PLAN = '/plans/ap-plan-r1.md';
 const q = (id: number, extra: Partial<Question> = {}): Question => ({id, node: 'approve', kind: 'human', asked_at: '2026-11-30T21:00:00Z', title: `Q${id}`, text: `Question ${id}?`, waits: true, ...extra});
@@ -92,8 +96,8 @@ test('a click on [Approve] under question 7 sends {qid 7, text Approve}; questio
   const ctx = ctxOf([lane]);
   const c = ctx(INITIAL);
   const idx = c.rows.findIndex((r) => r.kind === 'choices');
-  // the row is drawn "  │   [Approve] [Request changes]": the first button starts at column 6
-  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 7}, c);
+  // the row is drawn "  │   [open plan] [Approve] [Request changes]": [Approve] starts at column 18
+  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 19}, c);
   assert.equal(e?.type, 'sendAnswer');
   if (e?.type !== 'sendAnswer') return;
   assert.deepEqual([e.ref.kind === 'question' ? e.ref.id : null, e.text, e.title], [7, 'Approve', 'Approve plan']);
@@ -213,7 +217,7 @@ test('openUrl with missing: a missing file says so and runs no opener; resolveRe
     const md = join(dir, 'ap-plan-r1.md');
     writeFileSync(md, '# plan\n');
     symlinkSync(md, join(dir, 'link.md'));
-    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, GRAPH_BROWSER: join(dir, 'no-such-browser')}});
+    const fx = realEffects({scriptsDir: dir, sessionDir: dir, env: {...process.env, ...livePane(dir), GRAPH_BROWSER: join(dir, 'no-such-browser')}});
     assert.deepEqual(await fx.run({type: 'openUrl', url: planHtml(md), missing: 'no HTML yet: plan-view.sh render'}), {ok: false, message: 'no HTML yet: plan-view.sh render'});
     const opened = await fx.run({type: 'openUrl', url: md, missing: 'no plan file'});
     assert.match(opened.message, /no-such-browser not found/, 'an existing file goes to the opener');
@@ -232,7 +236,7 @@ test('mounted: the NEEDS YOU list shows the option buttons under question 7 only
   const {App} = await import('../src/ui/App.js');
   const {MockSource} = await import('../src/source/view-source.js');
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: [lane]};
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(snap)} effects={{run: async () => ({ok: true, message: 'ok'})}} size={{columns: 80, rows: 24}} mouse={false} />);
   await new Promise((r) => setTimeout(r, 10));
   const f = (app.lastFrame() ?? '').replace(/\x1b\[[0-9;]*m/g, '');
   assert.match(f, /\? Approve plan/);
@@ -254,6 +258,9 @@ test('PTY: the option buttons and the report banner draw once each, with no ghos
   const view = join(dir, 'view.json');
   const onDisk = {...lane, root: dir, repo: dir, nodes: [{...planNode, ref: md}], questions: [{...other, ref: md}, {...approval, ref: md}]};
   writeFileSync(view, JSON.stringify([onDisk]));
+  // the NEEDS YOU list open (panel-ui.json): this test reads its rows
+  mkdirSync(join(dir, 'state', 'herdr-graph'), {recursive: true});
+  writeFileSync(join(dir, 'state', 'herdr-graph', 'panel-ui.json'), '{"graph_view":"map","map_layout":"auto","needs_open":true}\n');
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec node ${BUNDLE} --view-dir ${dir} --poll-ms 250`, '/dev/null'],
     {stdio: ['pipe', 'pipe', 'ignore'], env: {...process.env, XDG_STATE_HOME: join(dir, 'state')}});
   let out = '';
@@ -330,7 +337,8 @@ function listButtons(l: Lane, columns: number): {text: string; to: number; width
   const out: {text: string; to: number; width: number; label: string | null}[] = [];
   c.rows.forEach((r, idx) => {
     if (r.kind !== 'choices') return;
-    for (const b of choiceRowButtons(l, r, c.layout.listWidth, new Map(), new Map())) {
+    // [open plan] comes first and opens the plan (test/plan-wait.test.tsx): the option buttons follow it
+    for (const b of choiceRowButtons(l, r, c.layout.listWidth, new Map(), new Map()).filter((x) => x.intent.type !== 'openPlan')) {
       const [s, e] = update(INITIAL, {type: 'click', line: c.layout.listTop + idx, col: b.from}, c);
       const label = sendsOf(e)?.[1] ?? (s.popup?.kind === 'answer' ? s.popup.draft.replace(/: $/, '') : null);
       out.push({text: b.text, to: b.to, width: c.layout.listWidth, label});
@@ -449,7 +457,7 @@ test('audit: an option answer is recorded in the addressed map as "option <label
   const {addressedHow} = await import('../src/model/addressed.js');
   const c = ctxOf([lane])(INITIAL);
   const idx = c.rows.findIndex((r) => r.kind === 'choices');
-  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 7}, c);
+  const [, e] = update(INITIAL, {type: 'click', line: idx, col: 19}, c);
   assert.ok(e && e.type === 'sendAnswer');
   assert.equal(addressedHow(e!), 'option Approve');
   assert.equal(addressedHow({type: 'sendAnswer', lane, ref: {kind: 'question', id: 7}, title: 'Approve plan', text: 'Approve'}), 'answered');

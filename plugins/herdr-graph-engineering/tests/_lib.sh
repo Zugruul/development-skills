@@ -4,6 +4,7 @@
 # any section-*.sh is sourced. Not runnable standalone.
 
 check() { # name  expected-substring  actual-output
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if grep -qF -- "$2" <<<"$3"; then
         echo "ok   $1"
     else
@@ -25,6 +26,7 @@ scratch_prune() {
 }
 
 check_rc() { # name  expected-exit-code  actual-exit-code
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if [[ "$2" -eq "$3" ]]; then
         echo "ok   $1"
     else
@@ -34,6 +36,7 @@ check_rc() { # name  expected-exit-code  actual-exit-code
 }
 
 check_eq() { # name  expected-exact-output  actual-output
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if [[ "$2" == "$3" ]]; then
         echo "ok   $1"
     else
@@ -45,6 +48,7 @@ check_eq() { # name  expected-exact-output  actual-output
 }
 
 check_absent() { # name  forbidden-substring  actual-output
+    CHECKS_RUN=$((${CHECKS_RUN:-0} + 1))
     if grep -qF -- "$2" <<<"$3"; then
         echo "FAIL $1 — must NOT contain: $2"
         fails=$((fails + 1))
@@ -150,9 +154,12 @@ utc_at() {
 
 # kill9_tree PID: KILL for PID, then for every process under it (listed first: once PID is gone they
 # have no parent to find them by). A test that kills a gate or a loop with -9 to fake a crash stops its
-# children too, so none is left at the section's end (run-tests.sh: LEFTOVER)
+# children too, so none is left at the section's end (run-tests.sh: LEFTOVER). PID is stopped
+# (STOP) before its children are listed: a loop that started its next "sleep 5.0" between the list
+# and its KILL left that sleep with no parent (LEFTOVER sleep 5.0)
 kill9_tree() {
     local kids
+    kill -STOP "$1" 2>/dev/null
     kids="$(ps -A -o pid=,ppid= 2>/dev/null | awk -v top="$1" '{ kid[$2] = kid[$2] " " $1 }
         END { n = 1; q[1] = top; while (n > 0) { p = q[n]; n--; m = split(kid[p], k, " "); for (i = 1; i <= m; i++) { print k[i]; n++; q[n] = k[i] } } }')"
     kill -9 "$1" 2>/dev/null
@@ -207,4 +214,12 @@ stop_loops() {
     # shellcheck disable=SC2086  # a list of pids
     [ -z "$(printf '%s' "$all" | tr -d ' \n')" ] || kill -9 $all 2>/dev/null
     return 0
+}
+
+# gh_hint: the block gh 2.106.1 adds to an answer, on stderr (a stub's gh-hint-err file)
+gh_hint() {
+    printf '\nhint: if you need to wait for this pull request to change, use this instead of polling:\n'
+    printf '    gh event listen --resource https://github.com/o/r/pull/5 --event com.github.pull_request.state.changed.v1\n'
+    printf '  - It prints the first event as a JSON line on stdout and exits; run it again to wait for the next one.\n'
+    printf '  - See gh event listen --help for other event types.\n\n'
 }

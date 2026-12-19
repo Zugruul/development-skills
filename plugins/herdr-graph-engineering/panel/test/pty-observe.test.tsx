@@ -12,7 +12,7 @@ const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const COLS = 40;
-const ROWS = 30;
+const ROWS = 31; // the card's id line takes a row: with 31 the metrics stay in view
 
 test('PTY 40 columns: 5 shows the observability tab and its sub-tabs; → steps them', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});

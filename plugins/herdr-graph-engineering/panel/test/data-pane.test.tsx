@@ -8,9 +8,9 @@ import type {DataFeed, DataSnapshot, LaneData} from '../src/source/repo-streams.
 import type {Selection} from '../src/source/select-source.js';
 import {tabBar, tabNames} from '../src/model/data-view.js';
 import {DataApp} from '../src/ui/DataApp.js';
+import {settle as sleep} from './budget.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
 
 class FakeFeed implements DataFeed {
@@ -644,6 +644,23 @@ test('the wheel scrolls a zoomed log and a zoomed table; up turns follow off', a
   t.unmount();
 });
 
+test('a key after a wheel notch in the same write acts on the scrolled log', async () => {
+  const r = app({feeds: {'/r/a/.git': new FakeFeed({lanes: [lane('mon', [logStream('api', 200)])]})}, columns: 90, rows: 20});
+  await sleep(50);
+  r.stdin.write('\r');
+  await sleep(50);
+  const range = (): string => /lines \d+–\d+ of 200/.exec(frame(r).join('\n'))?.[0] ?? '';
+  const end = range();
+  assert.match(end, /–200 of 200/);
+  r.stdin.write(`${wheel(false)}g`);
+  await sleep(50);
+  assert.match(range(), /lines 1–/, 'wheel up, then g: the first lines');
+  r.stdin.write(`${wheel(true)}G`);
+  await sleep(50);
+  assert.equal(range(), end, 'wheel down, then G: the last lines');
+  r.unmount();
+});
+
 test('a mouse report is never typed into the filter, and never acts as a key', async () => {
   const r = app({columns: 90, rows: 40});
   await sleep(50);
@@ -697,5 +714,17 @@ test('Esc closes the pane, the same as D; it first leaves the filter input, a zo
   r.stdin.write('\x1b');
   await sleep(120);
   assert.equal(closed, 1, 'Esc on the grid closes the pane');
+  r.unmount();
+});
+
+test('the filter edits as each text box: the cursor moves, a word goes, two Backspaces in one read both count', async () => {
+  const r = app({columns: 90, rows: 40});
+  await sleep(50);
+  r.stdin.write('6');
+  r.stdin.write('\r');
+  await sleep(50);
+  for (const keys of ['/', 'upstream lost', '\x17', 'timeoutxx', '\x7f\x7f', '\x1b[H', '\x1b[3~']) { r.stdin.write(keys); await sleep(30); }
+  assert.match(frame(r).at(-1) ?? '', /^\/ ▏?p\S* ?/, frame(r).at(-1));
+  assert.match((frame(r).at(-1) ?? '').replace('▏', ''), /^\/ pstream timeout(?!x)/);
   r.unmount();
 });

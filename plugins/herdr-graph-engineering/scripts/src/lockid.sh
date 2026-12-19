@@ -6,7 +6,7 @@
 # with no `ident` (written by an older release) keeps the rule of the pid alone.
 # A lock whose process is gone is stale and is taken over. Only the holder of the guard folder
 # <lock>.reap removes a stale lock. A waiter gives up after about 10 s on one holder; each new
-# holder starts the count again.
+# holder starts the count again, within a total of HERDR_GRAPH_LOCK_WAIT s (30) for the whole wait.
 LOCK_DIR="${LOCK_DIR:-}"
 # For diagnosis only: with HERDR_GRAPH_LOCK_TRACE=FILE, each lock event is a line appended to
 # FILE, so the line order is the event order. "acquired" is written after the lock is taken and
@@ -150,6 +150,10 @@ reap_guard_stale() { # guard folder
     mv "$g" "$g.stale.$$" 2>/dev/null || return 1
     rm -rf "${g:?}.stale.$$"
 }
+
+# low_priority: this process and everything it starts from now on give way to the user's programs (nice
+# 10): the event passes, the waiter and the timer's ticks. A nicer process stays as it is
+low_priority() { renice 10 -p "$$" >/dev/null 2>&1 || true; }
 
 # self_pid: SELF_PID, the pid of the current shell or subshell: BASHPID (bash 4+); in bash 3.2,
 # where a subshell's $$ is still the top shell's pid, the parent pid of a sh that this shell execs

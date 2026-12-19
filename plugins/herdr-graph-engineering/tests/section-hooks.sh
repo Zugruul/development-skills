@@ -109,6 +109,14 @@ for msg in 'Start NEEDS YOU item v1\nitem: lane-question\nid: 1' 'Answer for lan
     check_absent "never asks if the user is still away" "still away" "$out"
 done
 check "as added context" "UserPromptSubmit" "$(jq -r .hookSpecificOutput.hookEventName <<<"$out")"
+# a close or a done the user confirmed in the graph panel ([confirm?] or the confirm popup): run it, ask nothing
+for msg in 'Close lane q (/r): the user pressed close on it in the graph panel and confirmed it there.' 'Mark lane q (/r) done: the user pressed [move to DONE] in the graph panel and confirmed it there.'; do
+    out="$(hook w1:p1 prompt "{\"prompt\":\"$msg\"}")"
+    check "a panel-confirmed close while AFK runs at once: ${msg%% (*}" "confirmed in the graph panel" "$out"
+    check "it opens no question dialog" "open no question dialog" "$out"
+    check "and AFK stays on" "AFK stays on" "$out"
+    check_absent "never one dialog for it" "Open ONE question dialog" "$out"
+done
 out="$(hook w1:p1 prompt '{"prompt":"please Start NEEDS YOU item 3"}')"
 check "the panel's words inside a message are no click" "Open no question dialog" "$out"
 hs session afk off >/dev/null
@@ -131,10 +139,10 @@ check "another orchestrator's questions are not mine" "[]" "[$(hook w1:p1 stop '
 echo "== hooks: the manifests =="
 HJ="$PLUGIN/hooks/hooks.json"
 hcmd() { jq -r --arg e "$1" '[.hooks[$e][]?.hooks[].command] | join("\n")' "$HJ"; }
-for pair in Stop:stop UserPromptSubmit:prompt PreToolUse:ask PostToolUse:ask-done PermissionRequest:permission StopFailure:stop-failure; do
+for pair in Stop:stop UserPromptSubmit:prompt PreToolUse:ask PostToolUse:ask-done PreToolUse:send PermissionRequest:permission StopFailure:stop-failure PostToolUse:tool; do
     check "${pair%:*} runs hook.sh ${pair#*:}" "hook.sh\" ${pair#*:}" "$(hcmd "${pair%:*}")"
 done
-check "the question hooks match Claude Code's and Codex's question tools" "AskUserQuestion|request_user_input AskUserQuestion|request_user_input" "$(jq -r '"\(.hooks.PreToolUse[] | select(any(.hooks[]; .command | contains("hook.sh"))) | .matcher) \(.hooks.PostToolUse[0].matcher)"' "$HJ")"
+check "the question hooks match Claude Code's and Codex's question tools" "AskUserQuestion|request_user_input AskUserQuestion|request_user_input" "$(jq -r '"\(.hooks.PreToolUse[] | select(any(.hooks[]; .command | endswith("hook.sh\" ask"))) | .matcher) \(.hooks.PostToolUse[0].matcher)"' "$HJ")"
 check "the resume hooks keep their whole block in Codex (its default cuts at about 2500 tokens)" "true" "$(jq '[.hooks.SessionStart[].hooks[] | select(.command | contains("resume.sh")) | .additionalContextLimit] | all(. >= 10000)' "$HJ")"
 check "no hook guards commands" "2" "$(jq '[.hooks.PreToolUse, .hooks.PostToolUse] | length' "$HJ")"
 w="$(jq -c '[.hooks.Stop[].hooks[] | select(.command | test("await.sh"))][0]' "$HJ")"
@@ -142,7 +150,7 @@ check "a Stop hook arms the waiter" 'await.sh\" --hook' "$w"
 check "waking the chat" '"asyncRewake":true' "$w"
 check "with a long enough timeout" '"timeout":86400' "$w"
 # the events Herdr 0.9.5 was seen to run plugin hooks for
-H_VERIFIED=" pane.agent_status_changed pane.closed pane.exited tab.closed workspace.closed worktree.removed "
+H_VERIFIED=" pane.agent_status_changed pane.closed pane.exited pane.moved tab.closed tab.renamed workspace.closed workspace.created workspace.renamed worktree.removed "
 bad=""
 while IFS= read -r ev; do
     case "$H_VERIFIED" in *" $ev "*) ;; *) bad="$bad $ev" ;; esac

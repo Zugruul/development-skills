@@ -91,6 +91,10 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
+copy_handover data-rules.sh ${1+"$@"}
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 # shellcheck source=src/afk.sh
@@ -115,7 +119,7 @@ DR_CHECKS='["claude-auth","claude-bedrock","claude-vertex","codex-login","openco
 # BUILTIN_VENDORS: the systems the setup offers. While the rules are missing or unconfirmed, each one
 # counts as marked with every tag, as a source and as a vendor. Changed only by a plugin PR.
 BUILTIN_VENDORS='{
-  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog", "@datadog/datadog-ci"]},
+  "datadog": {"hosts": ["datadoghq.com", "datadoghq.eu", "ddog-gov.com"], "mcp": ["datadog"], "commands": ["datadog-ci", "dog", "@datadog/datadog-ci", "pup"]},
   "sentry":  {"hosts": ["sentry.io"], "mcp": ["sentry"], "commands": ["sentry-cli", "@sentry/cli"]},
   "clickup": {"hosts": ["api.clickup.com", "app.clickup.com"], "mcp": ["clickup"], "commands": []},
   "jira":    {"hosts": ["atlassian.net", "atlassian.com"], "mcp": ["atlassian", "jira"], "commands": ["jira", "acli"]}
@@ -233,10 +237,10 @@ def loopback: test("^(localhost|.*\\.localhost|127(\\.[0-9]+){3}|\\[::1\\]|::1|0
 # source name; "*" for any other source. sources.<name>.keep in the rule file replaces them. Changed
 # only by a plugin PR.
 DR_KEEP_BUILTIN='{
-  "*":       ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent"],
-  "clickup": ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "custom_id", "list_id", "folder_id", "space_id"],
-  "jira":    ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "key", "issue_type", "project_key"],
-  "github":  ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "number", "repository"]
+  "*":       ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "action", "ok", "before", "after"],
+  "clickup": ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "action", "ok", "before", "after", "custom_id", "list_id", "folder_id", "space_id"],
+  "jira":    ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "action", "ok", "before", "after", "key", "issue_type", "project_key"],
+  "github":  ["id", "qualified_id", "url", "state", "status", "priority", "labels", "tags", "updated_at", "created_at", "due_date", "start_date", "closed_at", "assignee", "assignees", "parent", "status_group", "action", "ok", "before", "after", "number", "repository"]
 }'
 # The free-text fields: always kept, through the placeholders; never a keep field. children: the
 # items of an epic, each sanitized the same way.
@@ -378,6 +382,9 @@ else
     (to_entries[] | .key as $l | .value |
       if type != "object" then "fetch_allow.\($l) is a map of sources"
       else (to_entries[] | select((.value | type) != "object" or ((.value.words // null) | type) != "string") | "fetch_allow.\($l).\(.key) needs the words of the user") end) end),
+  ((.actions // {}) | if type != "object" then "actions is a map of sources" else
+    (to_entries[] | select((.value | type) != "array" or any(.value[]; IN("status", "label", "comment") | not))
+     | "actions.\(.key) is a list of status, label and comment") end),
   ((.declared // {}) | if type != "object" then "declared is a map" else
     (to_entries[] | select((.key | IN("sources", "probes", "releases")) | not) | "declared.\(.key) is not sources, probes or releases"),
     (to_entries[] | select(.value != null and (.value | type) != "object") | "declared.\(.key) is a map") end)
@@ -980,6 +987,13 @@ dr_weak_list() { # new-JSON -> the weakening changes from the confirmed rules (d
     local old=null
     case "$DR_STATE" in none | protected) old="$DR_DOC" ;; esac
     jq -rn --argjson old "$old" --argjson new "$1" --arg state "$DR_STATE" --argjson bk "$DR_KEEP_BUILTIN" "$DR_KEEP_LIB$DR_WEAK_JQ"
+    # a write upstream newly allowed (actions.<source>, "Protected writes") lets the orchestrator change a
+    # marked system: weakening
+    jq -rn --argjson old "$old" --argjson new "$1" '[($new.actions // {}) | to_entries[] | .key as $s | .value[] | . as $k
+        | select(((($old // {}).actions // {})[$s] // []) | index($k) | not) | "action \($k) writes to \($s)"] | .[]'
+    # a lifecycle's writes newly allowed, or allowed again for a changed file: weakening
+    jq -rn --argjson old "$old" --argjson new "$1" '[($new.lifecycle_writes // {}) | to_entries[] | .key as $s | .value | to_entries[]
+        | select(((($old // {}).lifecycle_writes // {})[$s] // {})[.key].sha != .value.sha) | "lifecycle \(.key) writes to \($s)"] | .[]'
 }
 
 dr_afk_on() { # 0 when AFK is on in any session of this user
@@ -1260,8 +1274,16 @@ cmd_sanitize() {
     # a dropped line is counted, never echoed: DROPPED on stderr (exit 0) when some lines are items,
     # NO ITEM LINE (exit 1) when none is, so a broken adapter fails the fetch instead of giving 0 items
     jq -nrR --argjson keep "$keep" --argjson txt "$DR_TEXT_FIELDS" "$DR_SANITIZE_JQ"'
+        # the adapter'"'"'s workflow line (references/ingest.md, "The board"): the login'"'"'s handle only in a
+        # handle shape, and each status name only when the placeholders leave it as it is
+        def metasan: ._meta | objects
+          | {_meta: {me: (.me | if type == "string" and test("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$") then . else null end),
+                     statuses: [(.statuses // [])[] | objects | select((.name | type) == "string" and (.name | scrub([])) == .name)
+                                | {name, group: (.group | if IN("not-started", "active", "done", "closed") then . else null end),
+                                   order: (.order | if type == "number" then . else null end)}]}};
         [inputs | select(test("\\S"))] as $l
-        | [$l[] | (fromjson? // null) | objects | (try (san($keep; $txt) | tojson) catch null) | select(. != null)] as $ok
+        | [$l[] | (fromjson? // null) | objects
+           | (if has("_meta") then (try (metasan | tojson) catch null) else (try (san($keep; $txt) | tojson) catch null) end) | select(. != null)] as $ok
         | ($l | length) as $n | ($n - ($ok | length)) as $bad
         | if $n > 0 and ($ok | length) == 0 then
             "NO ITEM LINE: \($n) line(s), none of them a JSON object the sanitizer could read (one item each line)\n" | halt_error(1)
@@ -2269,7 +2291,7 @@ cmd_pick() {
             *) usage "$USAGE" ;;
         esac
     done
-    case "$kind" in claude | codex | opencode) ;; *) usage "$USAGE (--kind is claude, codex or opencode)" ;; esac
+    case "$kind" in claude | codex | opencode | agy) ;; *) usage "$USAGE (--kind is claude, codex, opencode or agy)" ;; esac
     [ "$tagsset" = 1 ] || usage "$USAGE"
     tags="$(dr_parse_tags "$tags")" || exit 2
     dr_load
@@ -2281,6 +2303,8 @@ cmd_pick() {
     fi
     local tw
     tw="$(jq -r 'join(",")' <<<"$tags")"
+    # the hooks of this plugin do not run in agy, and a hook of agy that fails lets the call through
+    [ "$kind" != agy ] || { printf 'NO ALLOWED PROFILE agy for %s: this plugin has no guard in agy, so agy never works on protected data\n' "$tw"; exit 6; }
     case "$DR_STATE" in
         none) printf 'NO ALLOWED PROFILE %s for %s: answer none: no profile on this computer may handle protected data\n' "$kind" "$tw"; exit 6 ;;
         protected) ;;
@@ -2511,7 +2535,7 @@ dr_req_rules() {
 
 # request --lane L [--node N] (--source S --what W --why Y | --line "NEED DATA: S | W | Y") [--repo DIR]
 cmd_request() {
-    local repo="" lane="" node="" src="" what="" why="" line="" lj tags tw run key prev id n prof pkind rules text q scan owner
+    local repo="" lane="" node="" src="" what="" why="" line="" act="" lj tags tw run key prev id n prof pkind rules text q scan owner
     repo="$(pwd)"
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -2522,6 +2546,7 @@ cmd_request() {
             --what) need_value "$1" $#; what="$2"; shift 2 ;;
             --why) need_value "$1" $#; why="$2"; shift 2 ;;
             --line) need_value "$1" $#; line="$2"; shift 2 ;;
+            --action-json) need_value "$1" $#; act="$2"; shift 2 ;;
             *) usage "$USAGE" ;;
         esac
     done
@@ -2576,8 +2601,24 @@ cmd_request() {
     pkind="${prof#* }" prof="${prof%% *}"
     rules="$(dr_req_rules "$src")"
     owner="$(jq -r '.owner // ""' <<<"$lj")"
+    # a lifecycle's write the user allowed in a terminal (allow-lifecycle), while the lifecycle file
+    # writes the same: allowed at once, no question
+    local lcn=""
+    [ -z "$act" ] || lcn="$(jq -r '.lifecycle // ""' <<<"$act")"
+    if [ -n "$lcn" ] && dr_lifecycle_ok "$src" "$lcn" "$(jq -r .kind <<<"$act")" "$(jq -r .value <<<"$act")"; then
+        dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg n "$node" --arg r "$run" --arg s "$src" --arg w "$what" --arg y "$why" --arg k "$key" --arg at "$(now)" \
+            --argjson t "$tags" --arg p "$prof" --arg pk "$pkind" --arg ru "$rules" --arg by "lifecycle $lcn" --argjson a "$act" \
+            '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, tags: $t, profile: $p, kind: $pk, rules: $ru, at: $at,
+              state: "allowed", by: $by, decided_at: $at, action: $a}')" \
+            "data request $id ($src, $tw) allowed by the lifecycle rule $lcn: a write the user allowed in a terminal"
+        dr_req_audit "$repo" "$lane" "$node" "data request $id allowed by the lifecycle rule $lcn for $src"
+        dr_req_noprofile "$repo" "$lane" "$id" "$prof" "$src" "$tw" || exit 6
+        printf 'DATA REQUEST %s allowed by the lifecycle rule %s for %s; next: fetch.sh start --repo %s --lane %s --id %s\n' "$id" "$lcn" "$src" "$repo" "$lane" "$id"
+        return 0
+    fi
     # a standing rule of the user for this lane and this source: allowed at once, no question
-    if jq -e --arg l "$lane" --arg s "$src" '((.fetch_allow // {})[$l] // {})[$s] != null' >/dev/null 2>&1 <<<"$DR_DOC"; then
+    # a write upstream (--action-json, from protected-request) is never allowed by a standing rule: each one waits
+    if [ -z "$act" ] && jq -e --arg l "$lane" --arg s "$src" '((.fetch_allow // {})[$l] // {})[$s] != null' >/dev/null 2>&1 <<<"$DR_DOC"; then
         dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg n "$node" --arg r "$run" --arg s "$src" --arg w "$what" --arg y "$why" --arg k "$key" --arg at "$(now)" \
             --argjson t "$tags" --arg p "$prof" --arg pk "$pkind" --arg ru "$rules" \
             '{id: $id, node: $n, run: $r, source: $s, what: $w, why: $y, key: $k, tags: $t, profile: $p, kind: $pk, rules: $ru, at: $at,
@@ -2588,7 +2629,9 @@ cmd_request() {
         printf 'DATA REQUEST %s allowed by the standing rule for %s and %s; next: fetch.sh start --repo %s --lane %s --id %s\n' "$id" "$lane" "$src" "$repo" "$lane" "$id"
         return 0
     fi
-    text="Data request $id: lane $lane${node:+, node $node} asks for data from $src ($tw).
+    [ -z "$act" ] || text="WRITE to $src: $(jq -r '"\(.kind) on \(.item): \(.value)"' <<<"$act"). The fetch agent makes this one change upstream, nothing else, and writes back only its outcome.
+"
+    text="${text:-}Data request $id: lane $lane${node:+, node $node} asks for data from $src ($tw).
 What: $what
 Why: $why
 Fetch profile: ${prof:-none: no allowed profile may read $src, so an allow ends with NO PROFILE}
@@ -2602,8 +2645,110 @@ Allow once starts a fetch agent on that profile in its own tab; the lane gets on
         --text "$text" --option "Allow once (Recommended)" --option "Deny" 2>&1)" || die "the data request question could not be recorded: $(head -1 <<<"$q")" 1
     q="$(awk '/^QUESTION/ {print $2; exit}' <<<"$q")"
     dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --arg q "$q" '{id: $id, question: ($q | tonumber? // null)}')" "data request $id is question $q"
+    [ -z "$act" ] || dr_req_write "$repo" "$lane" "$(jq -cn --arg id "$id" --argjson a "$act" '{id: $id, action: $a}')" "data request $id is a write upstream: $(jq -r .kind <<<"$act")"
     dr_req_audit "$repo" "$lane" "$node" "data request $id: $src ($tw) asked; question $q"
     printf 'DATA REQUEST %s asked: %s (%s) for %s/%s; NEEDS YOU question %s\n' "$id" "$src" "$tw" "$lane" "${node:--}" "$q"
+}
+
+# protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]: the orchestrator's own
+# request for protected data, with no lane of its own (references/data-rules.md, "Protected requests").
+# It makes a protected lane (pattern protected), marks it with the tags of S, gives it the workspace of
+# the orchestrator (the fetch agent's tab opens there), and raises the data request on its node. Nothing
+# to ask: DATA DIRECT (exit 0) or NO PROFILE (exit 6), and no lane.
+cmd_protected_request() {
+    local repo="" src="" what="" why="" pws="${HERDR_WORKSPACE_ID:-}" tags tw prof n lane out scan akind="" aitem="" avalue="" vars=() act="" tpl kv lcn="" lcl="" lcok=0
+    repo="$(pwd)"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
+            --source) need_value "$1" $#; src="$2"; shift 2 ;;
+            --what) need_value "$1" $#; what="$2"; shift 2 ;;
+            --why) need_value "$1" $#; why="$2"; shift 2 ;;
+            --workspace) need_value "$1" $#; pws="$2"; shift 2 ;;
+            --action) need_value "$1" $#; akind="$2"; shift 2 ;;
+            --item) need_value "$1" $#; aitem="$2"; shift 2 ;;
+            --value) need_value "$1" $#; avalue="$2"; shift 2 ;;
+            --var) need_value "$1" $#; vars+=("$2"); shift 2 ;;
+            --lifecycle) need_value "$1" $#; lcn="$2"; shift 2 ;;
+            --lane) need_value "$1" $#; lcl="$2"; shift 2 ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    # a lifecycle's write (lifecycle.sh): one status of the lifecycle on a task the lane works on
+    if [ -n "$lcn" ]; then
+        [[ "$lcn" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]] || usage "$USAGE (--lifecycle is a lifecycle name)"
+        [ -n "$lcl" ] && [ -n "$akind" ] || usage "$USAGE (--lifecycle needs --lane and --action)"
+    fi
+    # a write upstream ("Protected writes"): one allow-listed action on one item; a comment only from a
+    # template of the user (${XDG_CONFIG_HOME:-~/.config}/herdr-graph/action-templates/NAME.md)
+    if [ -n "$akind" ]; then
+        case "$akind" in status | label | comment) ;; *) usage "$USAGE (--action is status, label or comment)" ;; esac
+        [ -n "$aitem" ] && [ -n "$avalue" ] || usage "$USAGE (--action needs --item and --value)"
+        [[ "$aitem" =~ ^[A-Za-z0-9][A-Za-z0-9_.:/#-]*$ ]] || usage "$USAGE (--item is an id: letters, digits and _ . : / # -)"
+        if [ "$akind" = comment ]; then
+            case "$avalue" in template:*) ;; *) usage "$USAGE (a comment comes only from a template: --value template:NAME, with --var KEY=VALUE for its {KEY} fields)" ;; esac
+            tpl="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/action-templates/${avalue#template:}.md"
+            [[ "${avalue#template:}" =~ ^[a-z0-9][a-z0-9_-]*$ ]] && [ -f "$tpl" ] || { printf 'NO TEMPLATE %s: no file %s. Nothing is asked.\n' "${avalue#template:}" "$tpl"; exit 6; }
+        fi
+        [ -n "$what" ] || what="write: $akind on $aitem"
+    fi
+    [ -n "$src" ] && [ -n "$what" ] && [ -n "$why" ] || usage "$USAGE (protected-request needs --source, --what and --why)"
+    [[ "$src" =~ $DR_NAME_RE ]] || usage "$USAGE (the source '$src' is not a source or vendor name)"
+    repo="$(repo_or_home "$repo")"
+    dr_load
+    case "$DR_STATE" in
+        missing | unconfirmed) printf 'NOT CONFIRMED: Set the data rules first (state %s). Run: /herdr-graph-engineering:data-rules. Nothing is asked.\n' "$DR_STATE"; exit 3 ;;
+    esac
+    if scan="$(printf '%s\n' "$src" "$what" "$why" "$aitem" "$avalue" ${vars[@]+"${vars[@]}"} | dr_leak_scan)" && ! looks_secret "$what $why $avalue ${vars[*]-}"; then :; else
+        printf 'PROTECTED TEXT: the request holds a protected value (%s); name ids and fields only. Nothing is asked and no lane is made.\n' \
+            "$(awk '{sub(/^PROTECTED TEXT line [0-9]*: /, ""); printf "%s%s", (NR > 1 ? ", " : ""), $0}' <<<"${scan:-a key}")"
+        exit 6
+    fi
+    tags="$(dr_req_tags "$src")" tw="$(jq -r 'join(",")' <<<"$tags")"
+    if [ "$DR_STATE" = none ] || [ "$tags" = "[]" ]; then
+        if [ "$DR_STATE" = none ]; then printf 'DATA DIRECT %s: rules none: read it directly. No lane is made.\n' "$src"
+        else printf 'DATA DIRECT %s: it has no mark: read it directly. No lane is made.\n' "$src"; fi
+        return 0
+    fi
+    prof="$(dr_fetch_profile "$tw")" || prof=""
+    [ -n "$prof" ] || { printf 'NO PROFILE %s (%s): no allowed profile may read it, so nothing is asked and no lane is made. Allow a profile for %s (/herdr-graph-engineering:data-rules, in a terminal).\n' "$src" "$tw" "$tw"; exit 6; }
+    if [ -n "$lcn" ]; then
+        bash "$HERE/lifecycle.sh" items --repo "$repo" --lane "$lcl" 2>/dev/null | grep -qxF "$src"$'\t'"$aitem" ||
+            { printf 'NOT LINKED %s: lane %s does not work on %s task %s (an ingest lane fed it, or ingest.sh link). Nothing is asked.\n' "$aitem" "$lcl" "$src" "$aitem"; exit 6; }
+        ! dr_lifecycle_ok "$src" "$lcn" "$akind" "$avalue" || lcok=1
+    fi
+    if [ -n "$akind" ]; then
+        # only an action kind the user allowed for this source, in a terminal (allow-action), or a
+        # status of a lifecycle the user allowed in a terminal (allow-lifecycle)
+        [ "$lcok" = 1 ] || jq -e --arg s "$src" --arg k "$akind" '((.actions // {})[$s] // []) | index($k) != null' >/dev/null 2>&1 <<<"$DR_DOC" || {
+            printf 'ACTION NOT ALLOWED %s on %s: the data rules allow no %s writes to %s. The user allows them in a terminal: data-rules.sh allow-action --source %s --action %s. Nothing is asked.\n' \
+                "$akind" "$src" "$akind" "$src" "$src" "$akind"; exit 6; }
+        if [ "$akind" = comment ]; then
+            avalue="$(cat "$tpl")"
+            for kv in ${vars[@]+"${vars[@]}"}; do
+                case "$kv" in *=*) ;; *) usage "$USAGE (--var is KEY=VALUE)" ;; esac
+                avalue="${avalue//\{${kv%%=*}\}/${kv#*=}}"
+            done
+            case "$avalue" in *'{'[a-z]*'}'*) printf 'TEMPLATE FIELDS LEFT: the template %s still has a {field}; give it with --var KEY=VALUE. Nothing is asked.\n' "$tpl"; exit 6 ;; esac
+        fi
+        act="$(jq -cn --arg k "$akind" --arg i "$aitem" --arg v "$avalue" --arg l "$lcn" '{kind: $k, item: $i, value: $v} + (if $l != "" then {lifecycle: $l} else {} end)')"
+    fi
+    n=1
+    while [ -f "$(lane_dir "$repo")/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ] || [ -f "$(lane_dir "$repo")/closed/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ]; do n=$((n + 1)); done
+    lane="protected-$(slug "$src" | cut -c1-12)-$n"
+    out="$(HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern protected --idea "Protected request to $src: $what" \
+        --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
+    bash "$HERE/lane.sh" mark --repo "$repo" --lane "$lane" --tags "$tw" --from "protected request to $src" >/dev/null || die "the lane $lane could not be marked" 1
+    # the node waits for the request: the engine never asks it as a human node
+    bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node request --status running --note "waits for data request $lane-dr1" >/dev/null 2>&1 || true
+    out="$(bash "$HERE/data-rules.sh" request --repo "$repo" --lane "$lane" --node request --source "$src" --what "$what" --why "$why" ${act:+--action-json "$act"} 2>&1)" ||
+        { printf '%s\n' "$out"; exit 6; }
+    case "$out" in
+        *"allowed by the standing rule"*) printf 'PROTECTED REQUEST %s %s-dr1 allowed by the standing rule; the engine starts its fetch\n' "$lane" "$lane" ;;
+        *"allowed by the lifecycle rule"*) printf 'PROTECTED REQUEST %s %s-dr1 allowed by the lifecycle rule (%s); the engine starts its fetch\n' "$lane" "$lane" "$lcn" ;;
+        *"asked"*) printf 'PROTECTED REQUEST %s %s-dr1 asked: it waits for the user in NEEDS YOU\n' "$lane" "$lane" ;;
+        *) printf 'PROTECTED REQUEST %s: %s\n' "$lane" "$(head -1 <<<"$out")" ;;
+    esac
 }
 
 # dr_req_noprofile REPO LANE ID PROFILE SOURCE TAGS: no allowed profile: the request fails with NO PROFILE
@@ -2695,6 +2840,78 @@ cmd_allow_fetch() {
         '.fetch_allow[$l][$s] = {words: $w, at: $at}' <<<"$DR_DOC")"
     dr_commit "$new" "" "$words" "a standing fetch of $src for lane $lane"
     printf 'STANDING FETCH %s %s: each data request of lane %s for %s is allowed without a question\n' "$lane" "$src" "$lane" "$src"
+}
+
+# allow-action --source S --action status|label|comment [--remove]: the kinds of write upstream the
+# orchestrator may ask for on S ("Protected writes"). A new kind is weakening: the user's typed line in
+# a terminal only, never a chat's words. --remove is stricter. Each write still waits for the user.
+cmd_allow_action() {
+    local src="" kind="" words="" remove=0 new
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source) need_value "$1" $#; src="$2"; shift 2 ;;
+            --action) need_value "$1" $#; kind="$2"; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            --remove) remove=1; shift ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$src" ] && [ -n "$kind" ] || usage "$USAGE (allow-action needs --source and --action)"
+    [[ "$src" =~ $DR_NAME_RE ]] || usage "$USAGE (the source '$src' is not a source or vendor name)"
+    case "$kind" in status | label | comment) ;; *) usage "$USAGE (--action is status, label or comment)" ;; esac
+    dr_load
+    dr_need_confirmed
+    if [ "$remove" = 1 ]; then
+        new="$(jq -c --arg s "$src" --arg k "$kind" '.actions[$s] = ((.actions[$s] // []) - [$k]) | if .actions[$s] == [] then del(.actions[$s]) else . end' <<<"$DR_DOC")"
+        dr_commit "$new" "" "$words" "no $kind writes to $src"
+    else
+        new="$(jq -c --arg s "$src" --arg k "$kind" '.actions[$s] = (((.actions[$s] // []) + [$k]) | unique)' <<<"$DR_DOC")"
+        dr_commit "$new" "I confirm: the orchestrator may ask for $kind writes to $src, each one after my allow." "$words" "$kind writes to $src"
+    fi
+}
+
+# dr_lifecycle_ok SOURCE NAME KIND VALUE: 0 when the user allowed lifecycle NAME's writes to SOURCE in a
+# terminal (allow-lifecycle), the lifecycle file still writes the same (its hash), and VALUE is one of them
+dr_lifecycle_ok() {
+    local stored cur
+    [ "$3" = status ] || return 1
+    stored="$(jq -r --arg s "$1" --arg n "$2" '((.lifecycle_writes // {})[$s] // {})[$n].sha // ""' <<<"$DR_DOC")"
+    [ -n "$stored" ] || return 1
+    cur="$(bash "$HERE/lifecycle.sh" writes "$2" --source "$1" --sha 2>/dev/null)" || return 1
+    [ "$cur" = "$stored" ] || return 1
+    bash "$HERE/lifecycle.sh" writes "$2" --source "$1" 2>/dev/null | jq -e --arg v "$4" 'any(.[]; .kind == "status" and .value == $v)' >/dev/null
+}
+
+# allow-lifecycle --source S --lifecycle NAME [--remove]: the status writes of lifecycle NAME to S go
+# without a question each, while the lifecycle file writes the same (its hash is kept). Weakening: the
+# user's typed line in a terminal only. --remove is stricter.
+cmd_allow_lifecycle() {
+    local src="" name="" words="" remove=0 new h list
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --source) need_value "$1" $#; src="$2"; shift 2 ;;
+            --lifecycle) need_value "$1" $#; name="$2"; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
+            --remove) remove=1; shift ;;
+            *) usage "$USAGE" ;;
+        esac
+    done
+    [ -n "$src" ] && [ -n "$name" ] || usage "$USAGE (allow-lifecycle needs --source and --lifecycle)"
+    [[ "$src" =~ $DR_NAME_RE ]] || usage "$USAGE (the source '$src' is not a source or vendor name)"
+    [[ "$name" =~ ^[a-z0-9][a-z0-9_-]{0,47}$ ]] || usage "$USAGE (--lifecycle is a lifecycle name)"
+    dr_load
+    dr_need_confirmed
+    if [ "$remove" = 1 ]; then
+        new="$(jq -c --arg s "$src" --arg n "$name" 'del(.lifecycle_writes[$s][$n]) | if (.lifecycle_writes[$s] // {}) == {} then del(.lifecycle_writes[$s]) else . end | if (.lifecycle_writes // {}) == {} then del(.lifecycle_writes) else . end' <<<"$DR_DOC")"
+        dr_commit "$new" "" "$words" "no lifecycle $name writes to $src"
+        return 0
+    fi
+    h="$(bash "$HERE/lifecycle.sh" writes "$name" --source "$src" --sha 2>&1)" || { printf '%s\n' "$h"; exit 6; }
+    list="$(bash "$HERE/lifecycle.sh" writes "$name" --source "$src" | jq -r '[.[].value] | join(", ")')"
+    [ -n "$list" ] || { printf 'NOTHING TO ALLOW: lifecycle %s writes no status to %s (its tracker)\n' "$name" "$src"; exit 6; }
+    printf 'Lifecycle %s writes these statuses to %s, each on a task one of its lanes works on: %s\n' "$name" "$src" "$list"
+    new="$(jq -c --arg s "$src" --arg n "$name" --arg h "$h" --arg at "$(now)" '.lifecycle_writes[$s][$n] = {sha: $h, at: $at}' <<<"$DR_DOC")"
+    dr_commit "$new" "I confirm: lifecycle $name may set its statuses on $src tasks without asking me each time." "$words" "lifecycle $name writes to $src"
 }
 
 # dr_tokens: text on stdin -> its words of 4 characters or more and its pairs of words, lower case,
@@ -2870,9 +3087,12 @@ case "${1:-}" in
     fetch-write) shift; cmd_fetch_write "$@" ;;
     handoff) dr_refuse_lane_agent "$1"; shift; cmd_handoff "$@" ;;
     request) shift; cmd_request "$@" ;;
+    protected-request) shift; cmd_protected_request "$@" ;;
     allow) dr_refuse_lane_agent "$1"; shift; cmd_decide_request allow "$@" ;;
     deny) dr_refuse_lane_agent "$1"; shift; cmd_decide_request deny "$@" ;;
     allow-fetch) dr_refuse_lane_agent "$1"; shift; cmd_allow_fetch "$@" ;;
+    allow-action) dr_refuse_lane_agent "$1"; shift; cmd_allow_action "$@" ;;
+    allow-lifecycle) dr_refuse_lane_agent "$1"; shift; cmd_allow_lifecycle "$@" ;;
     needs) shift; cmd_needs "$@" ;;
     pick) shift; cmd_pick "$@" ;;
     verify) shift; cmd_verify "$@" ;;

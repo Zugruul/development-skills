@@ -10,10 +10,10 @@ INGEST_RESERVED="index archive tmp"
 INGEST_DEFAULTS='{"buffer-size": 10, "refill-below": 3, "poll-every": "15m", "order": "priority",
     "max-active": 1, "max-starts-per-hour": 2, "max-active-per-source": "off", "idle-trigger": "idle",
     "mode": "propose", "epic-expand": "on", "archive-retain": "30d", "archive-compact": "on",
-    "writeback": "off", "lane-pattern": "pair", "fetch-timeout": "120s", "error-ask-after": 3}'
-INGEST_KEYS="buffer-size refill-below poll-every order max-active max-starts-per-hour max-active-per-source idle-trigger mode epic-expand archive-retain archive-compact writeback lane-pattern fetch-timeout error-ask-after"
-# the source slugs of the four presets (a custom source slug takes plugin-ingest-command)
-INGEST_PRESETS="plugin-ingest-github-issues plugin-ingest-jira plugin-ingest-clickup plugin-ingest-command"
+    "writeback": "off", "lane-pattern": "pair", "fetch-timeout": "120s", "error-ask-after": 3, "profile": "off", "statuses": "", "owner": "me", "board-done-days": 14}'
+INGEST_KEYS="buffer-size refill-below poll-every order max-active max-starts-per-hour max-active-per-source idle-trigger mode epic-expand archive-retain archive-compact writeback lane-pattern fetch-timeout error-ask-after profile statuses owner board-done-days"
+# the built-in presets (a custom source slug takes plugin-ingest-command)
+INGEST_PRESETS="plugin-ingest-github-issues plugin-ingest-jira plugin-ingest-clickup plugin-ingest-clickup-connector plugin-ingest-command"
 
 # ingest_slug_problem NAME: prints why NAME is no good slug, nothing when it is one
 ingest_slug_problem() {
@@ -76,6 +76,10 @@ ingest_value_problem() {
                 '' | *[!0-9]*) echo "days (30d) or a count (50) of 1 or more" ;;
                 *) [ "$v" -ge 1 ] || echo "days (30d) or a count (50) of 1 or more" ;;
             esac ;;
+        statuses) [ -z "$v" ] || { printf "%s" "$v" | awk -F, '{ for (i = 1; i <= NF; i++) { s = $i; gsub(/^[[:space:]]+|[[:space:]]+$/, "", s); if (s == "") bad = 1; else if (s ~ /^@/ && s !~ /^@(not-started|active|done|closed)$/) bad = 1 } } END { exit bad }' || echo "a list of status names and groups (@not-started, @active, @done, @closed), separated by commas, with no empty name"; } ;;
+        owner) case "$v" in me | everyone) ;; *) printf "%s" "$v" | grep -Eq "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" || echo "me, everyone, or one member handle (letters, digits and . _ -)" ;; esac ;;
+        board-done-days) case "$v" in "" | *[!0-9]*) echo "a whole number of days, 1 or more" ;; *) [ "$v" -ge 1 ] || echo "a whole number of days, 1 or more" ;; esac ;;
+        profile) case "$v" in off | claude | codex | opencode) ;; *) echo "off, or the agent kind whose allowed profile runs the adapter: claude, codex or opencode" ;; esac ;;
         writeback) [ "$v" = off ] || echo "writeback stays off: posting upstream needs the user's permission per source and is not built" ;;
         lane-pattern) [ "$(slug "$v")" = "$v" ] && [ -n "$v" ] || echo "a pattern name" ;;
         *) echo "UNKNOWN" ;;

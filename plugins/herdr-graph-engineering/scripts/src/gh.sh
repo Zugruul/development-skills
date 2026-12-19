@@ -19,13 +19,18 @@
 # The bucket holds at most HERDR_GRAPH_GH_BURST tokens (5) and refills HERDR_GRAPH_GH_PER_MIN per
 # minute (20; 0 turns the rate off, the backoff stays). A call with no token waits for the next one
 # when it comes within HERDR_GRAPH_GH_WAIT seconds (20), else it does not run.
-# The backoff: a call whose answer is a rate limit (HTTP 429, "rate limit", "secondary rate limit",
-# "abuse detection", "submitted too quickly", RATE_LIMITED) stops every gh call of the user until
+# The backoff: a call whose answer is a rate limit stops every gh call of the user. gh_limit_read says
+# what a limit is: the status code, the GraphQL error type RATE_LIMITED, or the message of a failed
+# answer; never the words of the data (a title, a branch, a check name). The stop lasts until
 # Retry-After when the answer gives it, else x-ratelimit-reset when x-ratelimit-remaining is 0, else
 # 60 s doubled per limited answer in a row, at most 15 min. Nothing retries: the caller gets the
 # error, and the next call before that time does not run. A call that succeeds clears the count.
+# The fetcher (ghfacts.sh) sets the same stop after a network error, shorter; the first word of the
+# budget's "why" is its kind (ratelimit:, network:, error:), and gh_wait_why says it in words.
+# The evidence: each limit answer is one line of gh/limits.log (gh_limit_log), the last 50; a success
+# does not clear it.
 # A call that does not run (budget or backoff) exits 76 and prints "GitHub calls wait: <why>" on stderr.
-# gh's stdout and stderr pass through, stdout without gh's "hint:" block (gh_out_clean); callers keep stderr in their stored error
+# gh's stdout and stderr pass through, both without gh's "hint:" block (gh_out_clean, gh_err_clean); callers keep stderr in their stored error
 # (gh_read below), never in /dev/null.
 # bash 3.2 (macOS), Linux and WSL.
 
@@ -115,7 +120,7 @@ gh_take() {
     now="$(date +%s)"
     if [ "$B_UNTIL" -gt "$now" ]; then
         gh_budget_unlock
-        GH_DEFER_WHY="GitHub limited the calls; next try at $(gh_iso "$B_UNTIL")${B_WHY:+ ($B_WHY)}"
+        GH_DEFER_WHY="$(gh_wait_why "$B_WHY"); next try at $(gh_iso "$B_UNTIL")${B_WHY:+ ($B_WHY)}"
         return 1
     fi
     if [ "$rate" -le 0 ]; then gh_budget_unlock; return 0; fi
@@ -140,19 +145,114 @@ gh_take() {
     return 0
 }
 
-# gh_limited TEXT: 0 when gh's answer is a rate limit (primary or secondary)
+# gh_untitled TEXT: gh's error text without the pull request title it quotes ("Pull request o/r#1
+# (TITLE) is not mergeable"): a title may hold any words
+gh_untitled() { printf '%s\n' "$1" | sed -E 's/(#[0-9]+) \(.*\) (is|was|has|cannot|can) /\1 \2 /'; }
+
+# gh_limited TEXT: 0 when TEXT, the error text or the message of a failed call, says that GitHub limited
+# it (primary or secondary): GitHub's own phrases only. Never call it on an answer's data.
 gh_limited() {
-    printf '%s' "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly|HTTP 429|RATE_LIMITED|^HTTP/[0-9.]+ 429'
+    gh_untitled "$1" |
+        grep -qE '[Rr]ate limit (already )?exceeded|exceeded a secondary rate limit|abuse detection mechanism|submitted too quickly|HTTP 429([^0-9]|$)|^RATE_LIMITED$'
+}
+
+# gh_limit_read RC STDOUT STDERR: 0 when this answer is a rate limit. Sets GH_L_CODE (the HTTP status,
+# or empty), GH_L_HDR (the header lines of gh api -i) and GH_L_MSG (the message of a failed answer).
+# A limit is, and nothing else is: HTTP 429; the GraphQL error type RATE_LIMITED (also with HTTP 200);
+# HTTP 403 with retry-after, with x-ratelimit-remaining 0 or with no message; gh_limited of the message.
+GH_L_CODE="" GH_L_HDR="" GH_L_MSG=""
+gh_limit_read() {
+    local rc="$1" out="$2" err="$3" body types="" own=""
+    GH_L_CODE="" GH_L_HDR="" GH_L_MSG=""
+    # a success: only the error type can still say it (the words may be data: jq decides)
+    if [ "$rc" -eq 0 ]; then case "$out" in *RATE_LIMITED*) ;; *) return 1 ;; esac; fi
+    body="$out"
+    case "$out" in HTTP/*)
+        GH_L_HDR="$(awk '{sub(/\r$/, "")} /^$/ {exit} {print}' <<<"$out")"
+        body="$(awk 'f {print} /^\r?$/ {f = 1}' <<<"$out")"
+        GH_L_CODE="$(awk '{print $2; exit}' <<<"$GH_L_HDR")" ;;
+    esac
+    [ -n "$GH_L_CODE" ] || GH_L_CODE="$(gh_untitled "$err" | sed -nE 's/(^|.*[( ])HTTP ([0-9]{3})([^0-9].*)?$/\2/p' | head -1)"
+    types="$(jq -r 'objects | (.errors // [])[]? | objects | .type // empty' <<<"$body" 2>/dev/null)"
+    GH_L_MSG="$(jq -r 'objects | [((.errors // [])[]? | objects | .message), .message] | map(strings | select(. != "")) | .[0] // empty' <<<"$body" 2>/dev/null)"
+    if [ -z "$GH_L_MSG" ]; then
+        GH_L_MSG="$(grep -m1 '[^[:space:]]' <<<"$err")"
+        # gh's own text for an answer with no message: kept for the log, but GitHub said nothing
+        ! grep -qE '^(gh: )?HTTP 403( \(https?://[^ ]*\))?[[:space:]]*$' <<<"$GH_L_MSG" || own=1
+    fi
+    case $'\n'"$types"$'\n' in *$'\n'RATE_LIMITED$'\n'*) return 0 ;; esac
+    [ "$rc" -ne 0 ] || return 1
+    case "$GH_L_CODE" in
+        429) return 0 ;;
+        403) [ -n "$GH_L_MSG" ] && [ -z "$own" ] && [ -z "$(gh_header retry-after "$GH_L_HDR")" ] && [ "$(gh_header x-ratelimit-remaining "$GH_L_HDR")" != 0 ] || return 0 ;;
+    esac
+    gh_limited "$GH_L_MSG" || gh_limited "$err"
+}
+
+# gh_header NAME HEADERS: the value of the first header NAME (lower case), or nothing
+gh_header() { awk -F': *' -v n="$1" 'tolower($1) == n {sub(/\r$/, "", $2); print $2; exit}' <<<"$2"; }
+
+# gh_limit_log CALLER: the limit answer gh_limit_read just read, one line of gh/limits.log, tab-separated:
+# the time, the status code, the limit headers, the message, the caller. Never the arguments or the
+# query; a token in the message is masked. Keeps the last 50 lines. Never fails its caller.
+gh_limit_log() {
+    local f hdr msg
+    f="$(gh_state_dir)/limits.log"
+    mkdir -p "${f%/*}" 2>/dev/null || return 0
+    hdr="$(awk -F': *' 'tolower($1) ~ /^(retry-after|x-ratelimit-[a-z]+)$/ {sub(/\r$/, "", $2); printf "%s%s: %s", (n++ ? "; " : ""), tolower($1), $2}' <<<"$GH_L_HDR")"
+    msg="$(printf '%s' "$GH_L_MSG" | tr '\r\n\t' '   ' | sed -E 's/(gh[pousr]_|github_pat_)[A-Za-z0-9_]+/***/g' | cut -c1-200)"
+    gh_budget_lock || return 0
+    printf '%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${GH_L_CODE:--}" "${hdr:--}" "${msg:--}" "$1" >>"$f" 2>/dev/null
+    if [ "$(grep -c . "$f" 2>/dev/null)" -gt 50 ] 2>/dev/null; then tail -n 50 "$f" >"$f.$$" 2>/dev/null && mv "$f.$$" "$f" 2>/dev/null; fi
+    gh_budget_unlock
+}
+
+# gh_caller: "script:line function" of the first frame outside this file
+gh_caller() {
+    local i=1
+    while [ "$i" -lt "${#BASH_SOURCE[@]}" ] && [ "${BASH_SOURCE[$i]##*/}" = gh.sh ]; do i=$((i + 1)); done
+    printf '%s:%s %s' "$(basename "${BASH_SOURCE[$i]:-${0:-?}}")" "${BASH_LINENO[$((i - 1))]:-?}" "${FUNCNAME[$i]:-main}"
+}
+
+# gh_refusal TEXT: 0 when GitHub itself refused a merge (branch protection, a ruleset, a required
+# review or check, not mergeable), so its text names the cause
+gh_refusal() {
+    printf '%s' "$1" | grep -qiE 'not mergeable|base branch policy|protected branch|rule violations|required status check|approving review|review is required|merge conflict|(commits|merges|merging) (is|are) not allowed'
+}
+
+# gh_network TEXT: 0 when TEXT, a failed call's error, is the network, DNS, a timeout or a 5xx.
+# GitHub's "Could not resolve to a Repository ..." is its answer for a missing one, not the network.
+gh_network() {
+    printf '%s' "$1" | grep -qiE 'error connecting to|could not resolve (host|proxy)|no such host|name resolution|dial tcp|network is unreachable|no route to host|connection (refused|reset|timed out)|broken pipe|(i/o|handshake|client|request|gateway) ?time-?out|Client\.Timeout|timeout (exceeded|awaiting)|(operation|request) timed out|deadline exceeded|unexpected EOF|: EOF|HTTP 5[0-9][0-9]|status code:? 5[0-9][0-9]|bad gateway|service unavailable|something went wrong while executing your query'
+}
+
+# gh_unreachable RC TEXT: 0 when the call failed on the way and not on its content: it did not run
+# (budget, backoff, refused path), a rate limit or gh_network. Try later.
+gh_unreachable() {
+    case "$1" in "$GH_REFUSED_EXIT" | "$GH_DEFER_EXIT") return 0 ;; esac
+    ! gh_refusal "$2" || return 1
+    gh_limited "$2" || gh_network "$2"
+}
+
+# gh_wait_why WHY: in words, why the calls wait, from the budget's reason ("kind: message")
+gh_wait_why() {
+    case "$1" in
+        "network: "*) printf 'GitHub could not be reached (network error)' ;;
+        "error: "*) printf 'the last GitHub read failed' ;;
+        *) printf 'GitHub limited the calls' ;;
+    esac
 }
 
 # gh_backoff_set UNTIL WHY [same]: no gh call of the user before UNTIL (epoch); a later time already
-# set stays; "same" does not count one more limited answer (the caller saw the one gh_call counted)
+# set stays, with its reason; "same" does not count one more limited answer (the caller saw the one gh_call counted)
 gh_backoff_set() {
     gh_budget_lock || return 0
     gh_budget_read
-    [ "$1" -le "$B_UNTIL" ] || B_UNTIL="$1"
     [ "${3:-}" = same ] || B_FAILS=$((B_FAILS + 1))
-    B_WHY="$(printf '%s' "$2" | tr '\r\n\t' '   ' | cut -c1-200)"
+    if [ "$1" -gt "$B_UNTIL" ]; then
+        B_UNTIL="$1"
+        B_WHY="$(printf '%s' "$2" | tr '\r\n\t' '   ' | cut -c1-200)"
+    fi
     gh_budget_write; gh_budget_unlock
 }
 
@@ -166,18 +266,18 @@ gh_backoff_until() {
 
 # gh_after RC OUT-FILE ERR-FILE: the backoff after a limited answer; a success clears the count
 gh_after() {
-    local rc="$1" text hdr ra rem reset now delay c msg
-    if [ "$rc" -eq 0 ]; then
+    local rc="$1" ra rem reset now delay c
+    # a success (most calls) reads no answer again: only the GraphQL error type can still name a limit
+    if [ "$rc" -eq 0 ] && ! grep -q RATE_LIMITED "$2" 2>/dev/null; then c=1
+    else gh_limit_read "$rc" "$(cat "$2" 2>/dev/null)" "$(cat "$3" 2>/dev/null)"; c=$?; fi
+    if [ "$c" -ne 0 ]; then
+        [ "$rc" -eq 0 ] || return 0
         gh_budget_read
         [ "$B_FAILS" -eq 0 ] || { gh_budget_lock && { gh_budget_read; B_FAILS=0 B_WHY=""; gh_budget_write; gh_budget_unlock; }; }
         return 0
     fi
-    text="$(head -c 4000 "$3" 2>/dev/null; head -c 4000 "$2" 2>/dev/null)"
-    gh_limited "$text" || return 0
-    hdr="$(tr -d '\r' <"$2" 2>/dev/null | awk '/^$/ {exit} {print}')"
-    ra="$(awk -F': *' 'tolower($1) == "retry-after" {print $2; exit}' <<<"$hdr")"
-    rem="$(awk -F': *' 'tolower($1) == "x-ratelimit-remaining" {print $2; exit}' <<<"$hdr")"
-    reset="$(awk -F': *' 'tolower($1) == "x-ratelimit-reset" {print $2; exit}' <<<"$hdr")"
+    gh_limit_log "$(gh_caller)"
+    ra="$(gh_header retry-after "$GH_L_HDR")" rem="$(gh_header x-ratelimit-remaining "$GH_L_HDR")" reset="$(gh_header x-ratelimit-reset "$GH_L_HDR")"
     now="$(date +%s)"
     gh_budget_read
     if [ -n "$ra" ] && [ -z "${ra//[0-9]/}" ]; then delay="$ra"
@@ -187,8 +287,7 @@ gh_after() {
         while [ "$c" -lt "$B_FAILS" ] && [ "$delay" -lt 900 ]; do delay=$((delay * 2)) c=$((c + 1)); done
         [ "$delay" -le 900 ] || delay=900
     fi
-    msg="$(grep -iE 'rate limit|abuse|too quickly|429' <<<"$text" | grep -viE '^(retry-after|x-ratelimit)' | head -1)"
-    gh_backoff_set $((now + delay)) "${msg:-rate limited}"
+    gh_backoff_set $((now + delay)) "ratelimit: ${GH_L_MSG:-rate limited}"
 }
 
 # gh_call_log ARGS...: with HERDR_GRAPH_GH_LOG=on (off by default), one line per gh call that runs
@@ -197,9 +296,8 @@ gh_after() {
 # It counts the real calls; never fails its caller.
 gh_call_log() {
     [ "${HERDR_GRAPH_GH_LOG:-off}" = on ] || return 0
-    local i=1 caller a args="gh"
-    while [ "$i" -lt "${#BASH_SOURCE[@]}" ] && [ "${BASH_SOURCE[$i]##*/}" = gh.sh ]; do i=$((i + 1)); done
-    caller="$(basename "${BASH_SOURCE[$i]:-${0:-?}}"):${BASH_LINENO[$((i - 1))]:-?} ${FUNCNAME[$i]:-main}"
+    local caller a args="gh"
+    caller="$(gh_caller)"
     for a in "${1:-}" "${2:-}"; do
         case "$a" in
             *[Tt][Oo][Kk][Ee][Nn]*=* | *[Ss][Ee][Cc][Rr][Ee][Tt]*=* | *[Pp][Aa][Ss][Ss]*=* | *[Aa]uthorization:*) a="${a%%[=:]*}=***" ;;
@@ -236,6 +334,28 @@ gh_out_clean() {
     [ -z "$j" ] || printf '%s\n' "$j" >"$1"
 }
 
+# gh_err_clean FILE: gh's stderr without the same block, which gh 2.106.1 prints there, also when the
+# call succeeds and before or after an error. The block is a "hint:" line, the indented lines right
+# after it, one of them with "gh event listen", and the blank lines around it: every other line is
+# gh's own text and stays. An empty stderr (most calls) starts no process.
+gh_err_clean() {
+    [ -s "$1" ] && grep -q 'gh event listen' "$1" 2>/dev/null || return 0
+    awk '{ l[NR] = $0 }
+        END {
+            for (i = 1; i <= NR; i++) {
+                if (l[i] ~ /^[Hh]int:/) {
+                    hit = 0
+                    for (k = i + 1; k <= NR && l[k] ~ /^[ \t]+[^ \t\r]/; k++) if (index(l[k], "gh event listen")) hit = 1
+                    if (hit) { blank = ""; if (!n) top = 1; i = k - 1; continue }
+                }
+                if (l[i] ~ /^[ \t\r]*$/) { blank = blank l[i] "\n"; continue }
+                if (top && !n) blank = ""
+                printf "%s%s\n", blank, l[i]; n++
+                blank = ""
+            }
+        }' "$1" >"$1.c" 2>/dev/null && mv "$1.c" "$1"
+}
+
 # gh_call ARGS...: gh ARGS through the guard, the budget and the backoff (see above)
 gh_call() {
     local why of ef rc
@@ -261,6 +381,7 @@ gh_call() {
     "${GRAPH_GH:-gh}" "$@" >"$of" 2>"$ef"
     rc=$?
     gh_out_clean "$of"
+    gh_err_clean "$ef"
     cat "$of"
     cat "$ef" >&2
     gh_after "$rc" "$of" "$ef"

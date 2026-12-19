@@ -1,0 +1,24 @@
+                                                                                                 [configure]
+EPIC                                STATE           DONE              PRs
+A GREEN GARDEN
+›▸ Raised beds                      working         ████████░░ 4/5    -
+
+ ▾ New fence !1 ↔2                  needs you       █████░░░░░ 2/4    -
+    ! paint-fence                   needs you       1h 30m            -
+    ● post-holes                    working         1h 30m            -
+
+TOOLS THAT LAST
+ ▸ Sharp shears                     closeable       ██████████ 3/3    -
+
+NO INITIATIVE
+ ▾ A pond                           queued          ░░░░░░░░░░ 0/1    -
+    ○ dig-pond                      queued          1h 30m            -
+
+PARKED
+ ▾ Hedge maze                       parked          ░░░░░░░░░░ 0/1    -
+    ○ draw-maze                     paused          1h 30m            -
+
+ ▸ No epic  1 open
+
+ ▾ Done                                                                                     1 epic · 14 days
+    ✓ Stone path                    2026-03-17      2/2               -

@@ -1,0 +1,12 @@
+
+Pinging 2606:4700:4700::1111 with 32 bytes of data:
+Reply from 2606:4700:4700::1111: time=18ms
+Reply from 2606:4700:4700::1111: time=19ms
+Reply from 2606:4700:4700::1111: time=21ms
+Reply from 2606:4700:4700::1111: time=19ms
+Reply from 2606:4700:4700::1111: time=20ms
+
+Ping statistics for 2606:4700:4700::1111:
+    Packets: Sent = 5, Received = 5, Lost = 0 (0% loss),
+Approximate round trip times in milli-seconds:
+    Minimum = 18ms, Maximum = 21ms, Average = 19ms

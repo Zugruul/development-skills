@@ -4,7 +4,7 @@
 # or, from a checkout: herdr plugin link plugins/herdr-graph-engineering
 id = "herdr-graph-engineering.graph"
 name = "Graph"
-version = "0.120.3"
+version = "0.147.2"
 min_herdr_version = "0.9.5"
 description = "The graph engineering panel: lanes that need you, are working or are done, with refresh, an interval toggle, jump, answer and detail."
 platforms = ["linux", "macos"]
@@ -77,6 +77,24 @@ contexts = ["pane", "workspace"]
 command = ["bash", "scripts/panel-action.sh", "next-needs-me"]
 
 [[actions]]
+id = "next-blocked"
+title = "Graph: next blocked lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "blocked"]
+
+[[actions]]
+id = "next-failed"
+title = "Graph: next failed lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "failed"]
+
+[[actions]]
+id = "next-done"
+title = "Graph: next done lane"
+contexts = ["pane", "workspace"]
+command = ["bash", "scripts/panel-action.sh", "next", "--kind", "done"]
+
+[[actions]]
 id = "open-link"
 title = "Graph: open report or pull request"
 contexts = ["pane"]
@@ -91,6 +109,11 @@ command = ["bash", "scripts/notify.sh", "sweep"]
 # the engine's timer (engine.sh loop): one process per user, a tick every minute
 [[startup]]
 command = ["bash", "scripts/engine.sh", "loop", "--ensure"]
+
+# the epics in Herdr's own lists: Herdr forgets the texts and the order of the agents when it stops. It does
+# nothing until the user adds the text of `herdr-lists.sh config` to the configuration of Herdr
+[[startup]]
+command = ["bash", "scripts/herdr-lists.sh", "startup"]
 
 [[events]]
 on = "worktree.removed"
@@ -117,6 +140,40 @@ command = ["bash", "scripts/signal.sh", "herdr"]
 [[events]]
 on = "workspace.closed"
 command = ["bash", "scripts/signal.sh", "herdr"]
+
+# the epics in Herdr's own lists (scripts/herdr-lists.sh). Never on workspace.reordered: the script itself
+# orders the spaces. Without its text in the configuration each costs one read of that file
+[[events]]
+on = "workspace.created"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "workspace.renamed"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "tab.renamed"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "pane.moved"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "workspace.closed"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "pane.closed"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
+
+[[events]]
+on = "pane.exited"
+command = ["bash", "scripts/herdr-lists.sh", "event"]
 
 [[link_handlers]]
 id = "report"

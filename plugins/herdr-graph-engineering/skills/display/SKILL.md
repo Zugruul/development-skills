@@ -47,9 +47,21 @@ Offer these once; never edit the user's Herdr config yourself. In `~/.config/her
 type = "command"
 command = "bash <absolute path>/scripts/status.sh --line"
 interval_seconds = 5
+```
 
-[ui.sidebar.agents]             # each lane agent's row shows its lane, node and step
+**The sidebar with epics.** Under "spaces" each repository shows its epics and their tasks, under "agents" every agent by priority, the orchestrator first. Run this and show its output as it is:
+
+```bash
+bash "../../scripts/herdr-lists.sh" config
+```
+
+It prints the text to add, warns when a `rows` setting is there already, and says how to go back. The Herdr plugin of this plugin writes the lists; without the text it writes nothing.
+
+Or each agent's row with its lane, node and step, in place of that agents list (one `[ui.sidebar.agents]` only):
+
+```toml
+[ui.sidebar.agents]
 rows = [["state_icon", "workspace", "tab"], ["agent", "$node", "$step"]]
 ```
 
-The sidebar tokens are written by the orchestrator (`status.sh --tokens`) and rewritten by the panel plugin after a Herdr restart.
+The tokens of these rows are written by the orchestrator (`status.sh --tokens`) and rewritten by the panel plugin after a Herdr restart.

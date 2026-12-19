@@ -99,7 +99,7 @@ check "the default policy changes nothing: a failed check refuses" "CI checks no
 gc session setting gate-policy fast --pattern solo >/dev/null
 out="$(gc merge check --repo "$G_REPO" --lane g 2>&1)"
 check "a policy whose remote ignores CI lets the lane land" "MERGE READY g" "$out"
-check "and names it as the reason" "lint (gate-policy)" "$out"
+check "and names it as the reason" "1 failed (lint), ignored: the gate policy does not wait for CI" "$out"
 gc session setting ignore-ci off --repo "$G_REPO" --lane g >/dev/null
 check "an explicit ignore-ci off wins over the policy" "CI checks not passed: lint" "$(gc merge check --repo "$G_REPO" --lane g 2>&1)"
 gc session setting ignore-ci clear --repo "$G_REPO" --lane g >/dev/null
@@ -178,7 +178,8 @@ gc lane new --repo "$G_REPO" --lane nn --pattern pair --idea x --gate "sleep 600
 check "the preset none is taken for a lane" "none" "$(gc session setting gate-policy none --repo "$G_REPO" --lane nn 2>&1)"
 check "the status table names it" "nn          local: none" "$(gc session setting gate-policy status --repo "$G_REPO" 2>&1)"
 gc lane node --repo "$G_REPO" --lane nn --node impl --status "done" --result pass >/dev/null 2>&1
-out="$(gc engine tick --repo "$G_REPO" --lane nn 2>&1)"
+# --wait: with the loop alive, the write's own tick runs detached and can hold the lock
+out="$(gc engine tick --wait --repo "$G_REPO" --lane nn 2>&1)"
 gl() { yq -r "$1" "$G_REPO/.git/herdr-graph/nn.yaml"; }
 check "the tests gate is skipped with the reason" "skipped setting gate-policy none" "$(gl '.nodes.tests | "\(.status) \(.by) \(.words)"')"
 check "the review node is skipped too" "skipped setting gate-policy none" "$(gl '.nodes.review | "\(.status) \(.by) \(.words)"')"

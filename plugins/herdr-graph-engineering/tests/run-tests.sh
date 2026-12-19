@@ -16,11 +16,13 @@
 #       900 for each 5 ms the host takes to start a process, at most 3600: the run names it):
 #       past it, its processes are stopped and it is one FAIL line ("FAIL <section>: timed out
 #       after S s"). Each section's output is printed whole when it ends, then one line
-#       "SECTION <name> <seconds>s <ok|N FAIL>"; at the end the 10 slowest sections and the wall
-#       time. Exits nonzero if any check failed.
+#       "SECTION <name> <seconds>s <ok|N FAIL>[, N SKIP]" (its SKIP lines: checks it did not run);
+#       at the end the 10 slowest sections and the wall time. Exits nonzero if any check failed.
 #   run-tests.sh --one SECTION-FILE
 #       Runs one section in this process (what each parallel job runs). Sets HERE/PLUGIN/FIX,
-#       sources _lib.sh (check/check_rc/check_absent) and the section.
+#       sources _lib.sh (check/check_rc/check_absent) and the section. A section with a syntax error,
+#       one that ends before its last line (return, exit, a here-document with no end) and one that
+#       runs no check is a FAIL that names the file.
 #   run-tests.sh --load | --spawn-ms
 #       Prints the host's 1-minute load average, or the time it takes to start a process (ms).
 #
@@ -211,7 +213,7 @@ if [ "${1:-}" != --one ]; then
             --jobs) jobs="${2:?--jobs needs a number}"; shift 2 ;;
             --timeout) limit="${2:?--timeout needs seconds}" limit_given=1; shift 2 ;;
             --shard) shard="${2:?--shard needs I/N}"; shift 2 ;;
-            -h | --help) sed -n '2,32p' "${BASH_SOURCE[0]}"; exit 0 ;;
+            -h | --help) sed -n '2,34p' "${BASH_SOURCE[0]}"; exit 0 ;;
             *) want+=("$1"); shift ;;
         esac
     done
@@ -353,15 +355,20 @@ if [ "${1:-}" != --one ]; then
     # the real state folder must hold nothing of this run at its end: files changed after this stamp are read
     : >"$RUN/start"
     finish() { # index rc [timed-out]
-        local i="$1" rc="$2" n="${names[$1]}" d nf sc="" left lp la
+        local i="$1" rc="$2" n="${names[$1]}" d nf ns sc="" left lp la
         d=$(( $(ms) - starts[i] ))
         cat "$RUN/$n.log"
         nf="$(grep -c '^FAIL' "$RUN/$n.log")"
+        ns="$(grep -c '^SKIP' "$RUN/$n.log")"
         if [ -n "${3:-}" ]; then
             echo "FAIL $n: timed out after ${limit} s (HERDR_GRAPH_TEST_TIMEOUT); its processes were stopped"
             nf=$((nf + 1))
         elif [ "$rc" -ne 0 ] && [ "$nf" -eq 0 ]; then
             echo "FAIL $n: exited $rc with no FAIL line"
+            nf=1
+        elif [ "$nf" -eq 0 ] && [ "$(tail -1 "$RUN/$n.log")" != "ALL PASS" ]; then
+            # the section's process is gone without the runner's end (exec, an EXIT trap of its own)
+            echo "FAIL $n: ${sections[$i]##*/} exited $rc with no result"
             nf=1
         fi
         # a process whose command line or working folder lies in the section's folders (its mark, its
@@ -376,7 +383,7 @@ if [ "${1:-}" != --one ]; then
         kill_marked "${marks[$i]}" "${groups[$i]}"
         fails=$((fails + nf))
         pool_give "${slots[$i]}"; slots[i]=0
-        printf 'SECTION %s %d.%01ds %s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")"
+        printf 'SECTION %s %d.%01ds %s%s\n' "$n" $((d / 1000)) $((d % 1000 / 100)) "$([ "$nf" -eq 0 ] && echo ok || echo "$nf FAIL")" "$([ "$ns" -eq 0 ] || echo ", $ns SKIP")"
         printf '%d\t%s\n' "$d" "$n" >>"$RUN/times"
         pids[i]="" running=$((running - 1))
     }
@@ -463,6 +470,11 @@ section="${2:?--one needs a section file}"
 # a relative path is read from the folder it was given in (the section runs in its scratch folder)
 case "$section" in /*) ;; *) section="$(cd "$(dirname "$section")" 2>/dev/null && pwd)/${section##*/}" ;; esac
 [ -f "$section" ] || { echo "FAIL --one $2: no such section file"; exit 2; }
+SECTION_FILE="${section##*/}"
+# source only prints a syntax error and goes on: the rest of the file would be skipped without a FAIL
+if ! err="$("$BASH" -n "$section" 2>&1)"; then
+    echo "FAIL $SECTION_FILE: syntax error: $(head -1 <<<"$err")"; exit 1
+fi
 # Nothing of the user's is read or changed: a scratch HOME and every XDG folder, removed on exit
 # (the user's patterns, roles, lane registry, sessions and plugin state stay out of reach).
 TEST_STATE="$(mktemp -d)" && TEST_STATE="$(cd "$TEST_STATE" && pwd -P)"
@@ -480,15 +492,20 @@ SUITE_GROUP=""
 [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" != "$$" ] || SUITE_GROUP=$$
 # shellcheck disable=SC2329  # the EXIT trap calls it
 suite_exit() {
+    local rc=$?
+    [ "$SECTION_AT" != running ] || echo "FAIL $SECTION_FILE: it stopped the run before its last line (exit $rc)"
     kill_marked "$HERDR_GRAPH_TEST_RUN" "$SUITE_GROUP"
     rm -rf "${TEST_STATE:?}"
+    [ "$SECTION_AT" != running ] || exit 1
 }
+# where the section is: running from its start, end once its last line ran; a signal clears it
+SECTION_AT=""
 trap suite_exit EXIT
 # a signal (Ctrl-C, timeout's TERM, a closed terminal) exits through the EXIT trap too, so no loop
 # of this run outlives it; engine.sh loop also ends once this run's scratch folder is gone
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap 'exit 129' HUP
+trap 'SECTION_AT=""; exit 130' INT
+trap 'SECTION_AT=""; exit 143' TERM
+trap 'SECTION_AT=""; exit 129' HUP
 mkdir -p "$TEST_STATE/home" "$TEST_STATE/config" "$TEST_STATE/data" "$TEST_STATE/cache" "$TEST_STATE/runtime"; chmod 700 "$TEST_STATE/runtime"
 export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOME="$TEST_STATE/data" \
     XDG_CACHE_HOME="$TEST_STATE/cache" XDG_RUNTIME_DIR="$TEST_STATE/runtime" XDG_STATE_HOME="$TEST_STATE"
@@ -497,7 +514,7 @@ export HOME="$TEST_STATE/home" XDG_CONFIG_HOME="$TEST_STATE/config" XDG_DATA_HOM
 # The agent CLIs a lane may start (kind.sh): the real ones are hidden like herdr, and fakes of
 # claude, codex and opencode stand in, so every machine (a CI runner has none) sees the same kinds.
 # A section that needs other kinds builds its own PATH.
-AGENT_CLIS=" claude codex opencode gemini pi "
+AGENT_CLIS=" claude codex opencode gemini pi agy "
 SUITE_PATH="" n=0
 while IFS= read -r dir; do
     [ -n "$dir" ] || continue
@@ -515,7 +532,8 @@ while IFS= read -r dir; do
     SUITE_PATH="$SUITE_PATH${SUITE_PATH:+:}$dir"
 done < <(printf '%s\n' "$PATH" | tr ':' '\n')
 # close-on-merge is on by default; the sections written before it expect a merged lane to wait for
-# its release and close: off here, on again in section-closeonmerge.sh
+# its release and close: off here, on again in section-closeonmerge.sh; section-finishagree.sh sets it
+# on each call (its matrix compares the engine with finish_owner)
 export HERDR_GRAPH_CLOSE_ON_MERGE=off
 # prune is on by default too; only section-prune.sh tests it
 export HERDR_GRAPH_PRUNE=off
@@ -532,6 +550,10 @@ export HERDR_GRAPH_NO_LOOP_ENSURE=1
 # step can pass that by load alone, and its "DO look" event is then noise in a section that tests
 # something else; section-handoff.sh and section-autorecord.sh set their own budgets to test them
 export HERDR_GRAPH_LANE_BUDGET="${HERDR_GRAPH_LANE_BUDGET:-300}" HERDR_GRAPH_TICK_BUDGET="${HERDR_GRAPH_TICK_BUDGET:-300}"
+# a tick waits up to HERDR_GRAPH_LAND_WAIT seconds (1) for its land job (engine.sh land), else the next
+# tick prints its lines: the sections expect them in the same tick, so a long wait here; section-land.sh
+# sets 0 to test the job outside the tick lock
+export HERDR_GRAPH_LAND_WAIT="${HERDR_GRAPH_LAND_WAIT:-300}"
 
 # no call, from any section, may reach a real herdr: the stub is first on PATH
 mkdir -p "$TEST_STATE/agents"
@@ -553,7 +575,13 @@ mt="$(mktemp -d)" && {
     fi
     rmdir "$mt"
 }
-export PATH="$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
+export PATH="$FIX/stub-open:$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_STATE/herdr-stub"
+# no test opens anything for real: every opener of fixtures/stub-open is a stub that records the call here (a
+# FAIL at the section's end), and the scripts' opener (open_in_browser, src/common.sh) refuses the real
+# one while HERDR_GRAPH_TEST_RUN is set; a test that opens sets HERDR_GRAPH_OPEN_CMD to
+# fixtures/stub-open/record-open and reads HERDR_GRAPH_OPEN_LOG
+export HERDR_GRAPH_REAL_OPENER_LOG="$TEST_STATE/real-opener.log"
+unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_GRAPH_OPEN_CMD HERDR_GRAPH_OPEN_LOG BROWSER GRAPH_BROWSER HERDR_GRAPH_BROWSER
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
 # nor a herdr found off PATH (herdr_bin in src/herdr.sh): the binary Herdr passes to its panes, an
@@ -589,8 +617,18 @@ fi
 if [ "$(command -v herdr)" != "$FIX/stub-herdr/herdr" ]; then
     echo "FAIL $name: herdr is not the stub ($(command -v herdr))"; exit 1
 fi
+# a copy with one more line, which only a section that runs to its end reaches
+mkdir -p "$TEST_STATE/section"
+{ cat "$section"; printf '\nSECTION_AT=end\n'; } >"$TEST_STATE/section/$SECTION_FILE"
+SECTION_AT=running CHECKS_RUN=0
 # shellcheck source=/dev/null
-source "$section"
+source "$TEST_STATE/section/$SECTION_FILE"
+if [ "$SECTION_AT" != end ]; then
+    echo "FAIL $SECTION_FILE: it ended before its last line (a return, or a here-document with no end)"; fails=$((fails + 1))
+elif [ "$CHECKS_RUN" -eq 0 ]; then
+    echo "FAIL $SECTION_FILE: it ran no check"; fails=$((fails + 1))
+fi
+SECTION_AT=end
 
 # every process the section started has ended: one whose command line or working folder lies in its
 # scratch or its mark is a LEFTOVER, stopped here (by its group when it made one) and a FAIL
@@ -599,6 +637,10 @@ left="$(leftovers "$TEST_STATE/" "$HERDR_GRAPH_TEST_RUN/")"
 if [ -n "$left" ]; then
     while read -r lp _ la; do echo "FAIL $name: LEFTOVER $lp $la"; fails=$((fails + 1)); done <<<"$left"
     stop_leftovers "$left"
+fi
+# no test reached a real browser opener (the stubs above, or open_in_browser's refusal)
+if [ -s "$HERDR_GRAPH_REAL_OPENER_LOG" ]; then
+    while IFS= read -r l; do echo "FAIL $name: $l (set HERDR_GRAPH_OPEN_CMD to the record-open stub)"; fails=$((fails + 1)); done <"$HERDR_GRAPH_REAL_OPENER_LOG"
 fi
 
 echo "---"

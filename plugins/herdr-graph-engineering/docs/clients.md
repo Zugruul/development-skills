@@ -8,6 +8,8 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 The orchestrator and each lane agent can be Claude Code, Codex or OpenCode.
 
+A lane agent can also be `agy`, the Antigravity CLI of Google. The orchestrator cannot. What works there and what does not: [agy as a lane agent](agy.md).
+
 | Client | Install |
 | --- | --- |
 | Claude Code | `claude plugin marketplace add Zugruul/development-skills`, then `claude plugin install herdr-graph-engineering@development-skills`. This also installs `herdr` |
@@ -61,6 +63,7 @@ For Herdr to read the state of an agent natively, also run `herdr integration in
 | Claude Code | 2.1.332 | Lane claim from `Stop` |
 | Codex | 0.165.0 | The hooks loaded, lane claim, the unasked-question block |
 | OpenCode | 1.19.4 | Lane, question and permission claims, the unasked-question block, the waiter, the AFK reminder and the resume block |
+| agy | 1.5.32 | With the real model, in a temporary repository: the trust dialog, a read role and a write role, a reopen by conversation id, the screen, the tokens. No lane ran end to end |
 
 Not run with a real client:
 

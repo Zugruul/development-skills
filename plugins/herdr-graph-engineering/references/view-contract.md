@@ -11,7 +11,7 @@ This file is the contract between the engine and a front end. A front end is a p
 1. The engine writes the data files. It never calls, waits for or checks a front end.
 2. A front end reads the data files. It never writes a lane file, a session file, a view file or a stream file.
 3. A missing, old or stopped front end changes no engine result.
-4. The engine writes each file to a temporary file and renames it. A reader never sees half a file.
+4. The engine writes each file to a temporary file and renames it. A reader never sees half a file. When the text of `view.json`, `view-panel.json` or `view-repos.json` did not change, a tick moves only the modification time of the file.
 5. A file can hold more fields than the schema names. A reader ignores a field that it does not know.
 6. A new field is optional. It comes in with no change of `view_version`.
 7. A change of the meaning or the type of a field, or a removed field, raises `view_version`.
@@ -25,10 +25,11 @@ This file is the contract between the engine and a front end. A front end is a p
 | --- | --- | --- | --- |
 | `<lane dir>/view.json` | One entry per lane, open and closed, in full | `engine.sh write_view` (`src/view.sh` `view_build`, `view_cache_assemble`), each tick | `view` |
 | `<lane dir>/view-panel.json` | The same lanes; a CLOSED lane only as its summary | `engine.sh write_view` (`src/view.sh` `view_slim`), right after `view.json` | `viewPanel` |
-| `<lane dir>/view-repos.json` | The live orchestrators and the closed-keep of each repository | `engine.sh write_view`, right before `view.json` | `viewRepos` |
+| `<lane dir>/view-repos.json` | The live orchestrators, the closed-keep of each repository and the state of the GitHub facts | `engine.sh write_view`, right before `view.json` | `viewRepos` |
 | `<lane dir>/view.d/<file>.json` | One lane's `view.json` entry, one line | `engine.sh write_view` (`src/view.sh` `view_d_write`), right after `view.json`, only when the entry changed | `view` (an item) |
 | `<lane dir>/view.d/index.json` | The file, hash, section and size of each lane, in `view.json` order | `engine.sh write_view`, after the lane files, only when it changed | `viewIndex` |
 | `<lane dir>/view.seq` | One number, raised after each write of `index.json` | `engine.sh write_view`, after `index.json` | none |
+| `<lane dir>/view-epics.json` | The counts per epic ([The epics](#view-epicsjson-and-the-epics)) | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when it changed | `viewEpics` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/meta.json` | The meta record of a data stream | `monitor.sh push` (`src/stream.sh`) | `streamMeta` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/state.json` | The latest state record of a data stream | `monitor.sh push` | `streamState` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/active.jsonl`, `old.jsonl` | The appended records, one per line | `monitor.sh push` | `streamRecord`, each line |
@@ -46,28 +47,47 @@ A front end also reads files that are not in this contract: the session files (`
 | Field | Present when |
 | --- | --- |
 | `costs` | `costs.sh` collected the lane |
-| `monitor` | the lane is an open monitor lane |
-| `ingest` | the lane is an ingest lane with a status file |
+| `monitor` | the lane is an open monitor lane; `monitor.check_failed` while its agent's last check step failed (`{node, agent, check, ref, at, summary, fails, finding, tier, fix: {kind, text}}`): a front end shows it as one item, under NEXT (tier `next`) or NEEDS YOU (tier `needs`), with [why] and [fix] ([monitor.md](monitor.md), "A failed check") |
+| `ingest` | the lane is an ingest lane with a status file; `ingest.board` holds every task of its last fetch with its upstream `status` and the `lanes` that work on it, and `ingest.board.statuses` the statuses to show, in order. Optional: each task's `assignees` and `group`, and the board's `me`, `done_days`, `workflow` and `sections`; a front end shows the board only in the lane's detail (references/ingest.md, The view) |
 | `ingest_from` | an ingest lane fed the lane |
+| `waiting_needs` | the view was built by a release that knows it (an empty list when none): the session needs linked to the lane (`session.sh add --list needs --lane L --repo R`) while the lane is not settled (an agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user), as `{session, id, title}`; each also adds the attention line `waiting for the lane: <title>`. A front end leaves them out of NEEDS YOU and shows that line under the lane; once the lane settles they are back under NEEDS YOU |
+| `lifecycle` | the lane joined a lifecycle ([lifecycle.md](lifecycle.md)): `{name, file, items, index, count, since, stages: [{id, on, by, status, manual, lane, done, at, who}], stage, status, lane, next: {id, on, by, status, manual}, problem, deploy_window}`; the panel shows the stage and, when `next.by` is `me`, the user's button for `next.on` (and `[problem]`) |
 | `review` | the lane is open and a review summary exists (it can also be null) |
-| `manual` | an event stayed unhandled after two reminders (then always `true`) |
-| `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue`, `gh` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
+| `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
+| `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
+| `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
+| `dismissed_cards` | the user dismissed a card of the lane |
+| `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
+| `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
+| `gh` | an older engine wrote the entry; `view-repos.json` has it now |
 
 Rules of a lane entry:
 
 - `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`.
+- `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
+- `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
+- The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.
+- A card belongs to the lane whose worktree asked it (the card's `worktree`). An older card without one belongs to the lane its id starts with (`<lane>-`).
+- While a lane has one, it is under NEEDS YOU. A front end shows one item per card, with `[open]` (the `url`) and `[x]` (`ui-asks.sh dismiss`).
+- An item clears when the pick is sent back, when the card goes back to a draft, when the lane closes, or after `[x]`. A new round of the card shows again.
+- `ci_ignored` is true while a failed or running GitHub check does not block the lane's merge (`src/ci.sh` `ci_ignored`: ignore-ci is on, or the gate policy does not wait for CI). `next_step` then passes over the step `ci`. A front end shows no failure for these checks, and says that they are ignored.
+- `stuck_after` is the stuck limit in seconds. A front end shows a problem that the orchestrator or an agent handles only in the list. It becomes a card once no agent works and the last sign of work is older than this limit (`panel/src/model/lane-next.ts` `unhandled`).
+- `dismissed_cards` lists what the dismissed cards of the lane are about (`ui-asks.sh dismiss-card --repo --lane --card <id>`). The front end makes the id: the kind, and the failed step with its run, or the pull request with its head and its failed checks (`panel/src/model/lane-next.ts` `cardId`). It holds no time that passes. The front end hides the card while its id is in the list. The engine only keeps the id: the section, the merge and the events of the lane do not change.
+- `questions[].files` and `asks[].files` (`$defs/fileRef`) are the files that a question or a live ask is about: `path`, `kind` (`file`, `folder`, or `blocked` for a file that never opens) and an optional `label`. The field is absent when there are none. A front end shows open buttons for them and opens them with `open-files.sh open` (`file-refs.md` has the buttons and the limits). A session need has the same field in its session file.
+- `asks[].text` is the agent's own question (its `NEED` line) when it gave one, not only its report path.
 - `closed` is the close time. It is an empty text while the lane is open.
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
 - Every time is an RFC 3339 UTC text. An unknown time is `null`.
-- `orchestrators`, `closed_keep` and `gh` are the same on every entry of the folder.
+- `orchestrators` and `closed_keep` are the same on every entry of the folder.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
 - `standup` is the lane's standup timeline (`lane.sh standup`, `src/standup.sh`): `entries` (every current entry but a `title` entry, which only names the item in `view-standup.json`, oldest first; older and shared entries move to the archive, see "The standup archive"; each `{id, type, at, text, by, node?, reviewer?, ref?, backfilled?, excluded?}`), `in_progress` (the pinned line, or null), `shared` (the id of the newest entry the user marked shared, or null) and `unshared` (the entries after `shared`, or every entry when `shared` is null, excluded entries left out: the standup tab's badge). A lane with no timeline has `entries: []`, `in_progress: null`, `shared: null`, `unshared: 0`. Only `lane.sh standup mark` and `unmark` change `shared`, and only `exclude` and `include` change an entry's `excluded`; a front end calls them for the user's `[x]` click and never writes the lane file. A CLOSED lane's summary in `view-panel.json` leaves it out.
 - `data_requests` lists the lane's data requests ([`data-rules.md`](data-rules.md), "Data requests"): `id`, `node`, `source` and `state` only, never what, why or fetched data. A node with an open request (`asked`, `allowed`, `starting`, `fetching`, `written`) shows `waits for data <id>` in `next_step.waits_for`. The data-request question itself is in `questions` (kind `data-request`) and so under NEEDS YOU.
+- `finish` says who moves an open `merged` or `done` lane on (`src/afk.sh` `finish_owner`, the rule of the engine's merged and done steps): `{"by": "engine", "why": ...}` when the engine does it by itself (`close-on-merge (default)`, `auto-done (lane)`, `auto-close (session)`, `after-merge work`), else `{"by": "user", "why": ...}` (`auto-done off`, `paused`, `report lane`, `lane file unreadable`). It is `null` for every other lane. The settings say only who may finish the lane: a stop the lane file shows (agent entries not confirmed, review findings not forwarded, a close that stopped or its open close question) makes it the user's, with `why` such as `auto-done (lane), but agent entries not confirmed`; so does a lane still `merged` or `done` `FINISH_GRACE` seconds (600; `HERDR_GRAPH_FINISH_GRACE` sets it) after `state_since` (`..., but waits since 12m: the engine did not finish it`), a stop the view build cannot see (a busy agent, feedback due). The Ink panel's next move card leaves out a lane with `by: "engine"`; the `d` key still jumps to it.
 - `prs` and `flow.post` come from the GitHub facts cache. A front end never calls `gh`. To get new facts, it runs `ghfacts.sh request`.
 
-**A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention`, `prs` and `gh`. A front end shows the error.
+**A bad-file entry** (`$defs/laneNotMigrated`) is the entry of a lane file that the engine cannot read. It has only `view_version`, `lane`, `root`, `section` (`not migrated`), `error`, `nodes` (empty), `attention` and `prs`. A front end shows the error.
 
 ## view-panel.json
 
@@ -75,17 +95,19 @@ Rules of a lane entry:
 
 - An open lane is as in `view.json`.
 - A CLOSED lane is its summary (`$defs/laneSlim`), with `slim: true`. The summary leaves out a field that is null. `idea`, `why` and `question` have at most 200 characters. `prs` keep only the checks that do not pass. `nodes` keep only `node`, `status`, `runs_total` and the times of the newest 10 finished runs. `costs` keep only their totals.
-- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`.
-- For the full record of a CLOSED lane, a front end reads the lane's entry in `view.json`.
+- A front end reads `view-panel.json` while it exists and is at most 30 s older than `view.json`. Else it reads `view.json`. The engine writes `view-panel.json` some seconds after `view.json`: a front end that already shows it may wait up to 30 s for the new one. The panel reads at most 8 MiB of a view file: when `view.json` is larger, it keeps the older `view-panel.json` and says so on the screen.
+- For the full record of a CLOSED lane, a front end reads the lane's file in `view.d/` (found by `index.json`) when that file agrees with the summary, else the lane's entry in `view.json`. A lane file can be old: a tick that does not get the lock of `view.d/` writes none, and `HERDR_GRAPH_VIEW_D=0` stops the writes and keeps the files. Compare the fields that the summary copies, and the first 200 characters of `idea`, `why` and `question`; leave out `gh`.
 - The scripts read only `view.json`.
 
 ## view-repos.json
 
 `view-repos.json` is one object: `view_version`, `orchestrators` (the live orchestrators, by name) and `repos` (each repository root with its `closed_keep`). It also names a repository that has no lane file. The engine writes it before `view.json`, so a reader that reads it when `view.json` changes gets the facts of the same tick or a newer one.
 
+`gh` is the state of the GitHub facts cache of the folder's repository, with the times of its last read. It is only here: a GitHub read that changes no lane writes no lane entry. A front end takes the `gh` of a lane entry when there is one (an older engine), else this one.
+
 ## view-standup.json
 
-`view-standup.json` (`$defs/standupSummary`) is the standup summary of every lane: open, CLOSED, and cleared lanes (`closed/cleared/`) changed in the last 15 days. Monitor and ingest lanes never count. `src/standup.sh` `su_summary` makes it, and `lane.sh standup summary --json` prints the same object. The engine writes it after `view-panel.json`, only when its content changes.
+`view-standup.json` (`$defs/standupSummary`) is the standup summary of every lane: open, CLOSED, and cleared lanes (`closed/cleared/`) changed in the last 15 days. Monitor and ingest lanes never count. `src/standup.sh` `su_summary` makes it, and `lane.sh standup summary --json` prints the same object. The engine writes it after `view-panel.json`, only when its content changes. When the build fails (a jq error, for example), the engine keeps the last good file, prints one line `standup summary failed: <reason>` and writes the reason, one line, to `view-standup.error` beside it; a good build removes that file. A front end with no summary shows `standup summary failed: <reason>` while `view-standup.error` is there, and says the summary needs a newer engine only when neither file is.
 
 - `since` is the local day of the oldest `started` entry, at most 14 days back (`STANDUP_SUMMARY_DAYS`, a constant). `today` is the local day of the write. Days are local days, by the UTC offset of the engine.
 - `still_going` holds every item that is not done, newest start first. `days` holds one block per day with a finished change, newest first. A front end only lays them out, and makes the `Today`, `Yesterday` and weekday labels from `day` and `today`.
@@ -93,7 +115,8 @@ Rules of a lane entry:
 - An item is done when every lane of it is finished (state `merged`, `done` or `closed`, or a file in `closed/`) and, with own pull requests, each one is merged or closed and at least one is merged. Each merged own pull request is one line in the day of its `done` entry, else its `mergedAt`, else the finish time. An excluded `done` entry hides its line. An item whose own pull requests all closed unmerged is left out.
 - `lanes` lists the item's lanes: open first, then CLOSED, then cleared, each newest first. `where` is the folder only.
 - Each item names its group: `repo` (the name of its repository: the folder of its main checkout, which git gives, so a worktree gives the repository's own name) and `project`. In a monorepo the project is the conventional-commit scope of the item's pull request title (`feat(herdr-graph-engineering): ...`), else the one plugin or package folder (`plugins/X`, `packages/X`, `apps/X`, `libs/X`, `services/X`, `crates/X`, `modules/X`) its branch changes; else `null`, the repository alone.
-- `groups` (`$defs/standupGroup`) lists the groups of the items, in order: by `repo`, then `project`, the repository alone first. `label` is the heading: `repo (project)`, or `repo` alone when `project` is null. A front end shows one heading per group and, under it, the group's Still going items, then its days, newest first; inside a group the items keep the order of `still_going` and `days`. The panel merges the summaries of several repositories and groups them the same way (`panel/src/model/standup-summary.ts` `standupGroups`). A file of an older engine has no `groups` and no `repo`: the panel puts its items under the name of its repository folder.
+- `summary` is the plain summary on top: 1 to 3 sentences (what finished, what is still going, each blocker, else "No blockers."), written by the engine (`su_brief`). A front end shows it above the groups, as it is. A file of an older engine has none: nothing is shown.
+- `groups` (`$defs/standupGroup`) lists the groups of the items, one per repository, in order by `repo`. `label` is the heading: `repo`; `project` is `null` (no project heading). A front end shows one heading per group and, under it, the group's Still going items, then its days, newest first; inside a group the items are ordered by `project`, an item with no project last, else they keep the order of `still_going` and `days`. Each item keeps its `project`. The panel merges the summaries of several repositories and groups them the same way (`panel/src/model/standup-summary.ts` `standupGroups`). A file of an older engine has no `groups` and no `repo`: the panel puts its items under the name of its repository folder.
 - `archive` (`$defs/standupArchiveCounts`) is what the standup archive holds, from `standup-archive.json`: `entries` (the archived entries, a `title` entry not counted), `days` (the archived summary days) and `through` (the window start of the newest archive run). It is absent before the first run. A front end shows one line for it and asks `lane.sh standup archive` for the archive itself (`$defs/standupArchive` with `--json`); it is not a view file.
 
 ## The standup archive
@@ -108,6 +131,37 @@ An archived entry record names its item's `repo` and `project`, and an archived 
 Both go to `standup-archive.jsonl` beside the lane files, one record a line, appended and never rewritten (`kind` `entry`, `day` or `run`). A second run changes nothing. `standup-archive.json` holds the counts that `view-standup.json` shows. The view of a lane (`view.json` `standup`) holds only its current entries.
 
 The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileFacts`), oldest first. Only `engine.sh` `own_pr` writes it, after its identity checks, and an entry is never removed. A lane without it counts `facts.pr`. A pull request that the lane only mentions (`facts.mentioned`) never counts.
+
+The lane's other pull requests, in any repository, are listed too (`prs` of the lane entry, from `facts.mentioned`): every pull request URL in the lane file outside `facts`. The lane file's `attached_prs` keeps the ones the lane made or works on: `lane.sh pr --lane L --add <URL>` (`--remove` drops it), each PR URL of a recorded node result (`lane.sh node --ref`, kept when a retry records another ref) and of a late follow-up result (`report.sh`). A recorded `pr` of another repository (a review lane's target) is read the same way. Each shows with its facts (state, draft, checks) from the same batched query as the repository's own pull requests: the attach's own tick lists it (UNKNOWN until read), its write leaves a refresh request, and a forced refresh (`engine.sh facts --refresh`) inside the 15 s gap still fetches a URL the last query did not hold. A merged or closed one stays listed with its state; none is an own pull request, so none makes the lane merged or done. The standup copy links them beside the own ones, never as a started or done entry. Write a pull request that the orchestrator learns of with `lane.sh pr --add`, never only in a note: a `repo #N` without the URL is not read.
+
+## view-epics.json and the epics
+
+An epic is one result that two or more lanes make; an initiative is the reason for several epics ([Epics](../README.md#epics)). Four kinds of data, each with its schema:
+
+| Data | Holds | Writer | Schema |
+| --- | --- | --- | --- |
+| `<lane dir>/view-epics.json` | The counts per epic id for the lanes of **one** repository | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when its content changes | `viewEpics` |
+| `epic.sh show --json`, on stdout | The epics and initiatives with their names, their order and the counts of **every** repository | none: made when asked | `epicsShow` |
+| `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics/epics.yaml`, and `epics.json` with the same data | The names, "done when", order and state that the user decided | `epic.sh` (`lane.sh` only opens a closed epic that gets an open lane, and the closed initiative of that epic) | `epicsFile` |
+| `.../epics/history.jsonl` | One line per change, with every old and new value | `epic.sh`, `lane.sh` | `epicsHistory`, each line |
+
+**A front end reads `view-epics.json` and `epic.sh`, nothing else.** It calls `epic.sh` for a change, and never writes a file of this section. `view-epics.key`, `view-epics.cleared`, `week.jsonl` and `epics.yaml.before-restore` are for the scripts only.
+
+How to read it:
+
+1. Watch the `view-epics.json` of each repository for a change of a count. For a change of a name, an order or a state, watch `epics.json`.
+2. Run `epic.sh show --json` after a change. It adds the repositories up. Do this rather than adding them up yourself.
+3. A front end that adds up itself: take `epics.json`; follow `into` from id to id to the last epic (a merged epic is no entry of its own); add `total`, `closed` and each count of `open` over the repositories; take the first `work` of the order below; take the oldest `since` and the newest `last_closed` that are not empty.
+
+Rules:
+
+- **`work` is computed**, for one lane from its `section`: `needs`, `landable` and `queued` are the same; `planning`, `working` and `reviewing` are `working`; every other section is `quiet`. A group takes the first that one of its open lanes has, in this order: `needs`, `working`, `landable`, `queued`, `quiet`. `close` is a group with lanes and no open or queued lane: a front end shows `closeable`, and only for an epic whose `state` is not `closed`. A group with no lane is `quiet`.
+- `total` counts open, closed and cleared lanes. `closed` counts the closed and the cleared ones. `3/5` is a count of lanes, not a percentage of the goal.
+- An `id` in `view-epics.json` is the text of the lane file. It can be an id that `epics.json` does not have (a lost file, a wrong id): show the id as the name. In `epicsShow` such an entry has `known: false`. Never hide or stop a lane for it.
+- The entry with the id `""` holds the lanes with no epic, and lists only its open lanes. A monitor or ingest lane with no epic is not counted.
+- The order of `epics` and `initiatives` in `epicsShow` and `epics.json` is the order of the user. Do not sort them by state of the work: the list must not jump.
+- `warning` in `epicsShow` is one sentence when the list is lost or broken: show it once. `missing` names the repositories whose engine did not write the file yet.
+- `epic` in a lane entry of `view.json`, `view-panel.json` and `view.d/` is the same id; `created` is when the lane was made. `priority` is the lane's priority (`emergency`, `high`, `normal` or `low`), empty when the user set none: a front end puts an `emergency` lane first. All three are absent in an older view.
 
 ## view.d and view.seq
 
@@ -134,7 +188,7 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 | --- | --- | --- |
 | `meta.json` | One object | The meta record as stored: no `t` field; the writer adds `v` (1), `stream` and `created` |
 | `state.json` | One object | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` (the last one wins) |
-| `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert` |
+| `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` |
 | `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
 
 - The writer stamps every record with `ts`, in epoch milliseconds.
@@ -149,6 +203,7 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 | --- | --- |
 | `queue`, a text `queue N/M` | `queue`, `{place, of}` or null |
 | `closed`, empty while open | `closed`, null while open |
+| `epic`, `created`, `priority`, empty when not set | absent when empty |
 | `history`, a count | `history_total` |
 | `costs`, the `costs.sh` cache with `snake_case` names | `LaneCosts`, with `camelCase` names |
 | a node's `gate`, the raw heartbeat | `GateView` |
@@ -166,12 +221,12 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 jq -r --slurpfile s references/view.schema.json --arg def view -f tests/view-schema.jq <lane dir>/view.json
 ```
 
-- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `viewIndex`, `streamMeta`, `streamState` or `streamRecord`.
+- `--arg def` takes `view`, `viewPanel`, `viewRepos`, `viewIndex`, `viewEpics`, `epicsShow`, `epicsFile`, `epicsHistory`, `streamMeta`, `streamState` or `streamRecord`.
 - A JSONL file gives one value per line, and each line is checked.
 - Each problem is one line, `<path>: <what>`. No output means that the file matches.
 - The checker knows the keywords that the schema uses: `$ref`, `anyOf`, `type`, `const`, `enum`, `properties`, `required`, `additionalProperties` and `items`. It ignores other keywords.
 
-`tests/section-panel.sh` ("the view contract") makes lanes of each kind, a CLOSED lane and one stream for each record type of `tests/fixtures/view-contract/streams.jsonl`. It runs a tick and checks every file against the schema. It also fails when the engine writes a lane or node field that the schema does not name.
+`tests/section-panel.sh` ("the view contract") makes lanes of each kind, a CLOSED lane and one stream for each record type of `tests/fixtures/view-contract/streams.jsonl`. It runs a tick and checks every file against the schema. It also fails when the engine writes a lane or node field that the schema does not name. `tests/section-epics.sh` checks the four definitions of the epics.
 
 ## Change the contract
 

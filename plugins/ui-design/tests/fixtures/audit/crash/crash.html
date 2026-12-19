@@ -1,0 +1,3 @@
+<!-- expect: audit-error -->
+<button type="button" data-testid="crash-ok" style="min-height:32px">OK</button>
+<script>document.getAnimations = () => { throw new Error("boom"); };</script>

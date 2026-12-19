@@ -15,9 +15,9 @@ import type {DataFeed, DataSnapshot, LaneData} from '../src/source/repo-streams.
 import {StreamReader} from '../src/source/stream-reader.js';
 import {writeReveal} from '../src/source/data-reveal.js';
 import {DataApp, type Reveal} from '../src/ui/DataApp.js';
+import {settle as sleep} from './budget.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
 
 class FakeFeed implements DataFeed {

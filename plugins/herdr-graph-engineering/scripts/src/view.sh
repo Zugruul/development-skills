@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/view.sh -- sourced by engine.sh (after src/common.sh, src/afk.sh, src/goals.sh, src/gatefile.sh, src/startwhen.sh,
+# src/view.sh -- sourced by engine.sh (after src/common.sh, src/afk.sh, src/goals.sh, src/gatefile.sh, src/startwhen.sh, src/uiasks.sh,
 # src/state.sh and src/queue.sh); not run by itself.
 # view_build: the picture of every lane of the repositories in $repos (one primary checkout per
 # line), as one JSON array on stdout, one object per lane, open or closed. engine.sh writes it to
@@ -37,8 +37,10 @@
 # (its own and the ones it mentions, each once), the drift.sh caches, its gates and hook claims, and
 # the record's merge check, branch head, AFK tiers and closed flag.
 VIEW_LANE_JQ='map(.l as $l | .cf as $cf | .mc as $mc | .bh as $bh | .ht as $ht | $l + {prs: (def k: .url | ascii_downcase | sub("^http:"; "https:");
-    [$l.facts.pr // empty | select(.url != null)] as $own
-    | ([($l.facts.mentioned // [])[] | select(.url != null)] | reduce .[] as $p ([];
+    [($l.facts.mentioned // [])[] | select(.url != null)] as $men
+    # a recorded PR of another repository is read as a mentioned one (engine.sh mentioned): its facts win
+    | [$l.facts.pr // empty | select(.url != null) | (k) as $ok | select(any($men[]; k == $ok) | not)] as $own
+    | ($men | reduce .[] as $p ([];
         ($p | k) as $pk | if any(.[]; k == $pk) or any($own[]; k == $pk) then . else . + [$p] end)) + $own), livecache: $v, busycache: $bg, gates: ($gt[$l.lane] // {}), claims: ($cl[$l.lane] // {}), mergecheck: $mc, branch_head: $bh, human_tiers: $ht, root: $r, closed_file: ($cf == 1), lane_file: (.f // "")})'
 
 # view_lane_facts FILE LANE-JSON: sets mc (merge.sh's last verdict, or null), bh (the branch head that
@@ -49,13 +51,14 @@ view_lane_facts() {
     # merge.sh's last verdict on the lane, and the branch head to tell whether it is current
     mc=null bh=""
     n="${f##*/}"; n="${n%.yaml}"
-    if [ "${f%/*}" = "$d" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
+    if [ "${f%/*}" = "$d" ] && [ -f "$d/merge/$n.json" ] && mc="$(jq -ce 'objects' "$d/merge/$n.json" 2>/dev/null)"; then
         b="$(jq -r '.branch // ""' <<<"$lj")"
         [ -z "$b" ] || bh="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")"
     else mc=null; fi
     # the AFK tiers that decide this lane's human nodes, [] when none do
     ht="[]"
-    [ "${f%/*}" != "$d" ] || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
+    # a lane whose text names no "human" has no such question: no jq for it
+    [ "${f%/*}" != "$d" ] || case "$lj" in *'"human"'*) false ;; *) true ;; esac || ! jq -e 'any(.questions[]?; .answer == null and .kind == "human")' >/dev/null <<<"$lj" ||
         ht="$(human_tiers "$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")" "$r" "$n")"
     cf=0; [ "${f%/*}" = "$d" ] || cf=1
 }
@@ -106,13 +109,14 @@ view_lanes_one_by_one() {
 # the closed lanes the cache does not hold, and keeps the closed entries it built; engine.sh write_view
 # adds the cached entries to view.json and view-panel.json (view_cache_assemble). So a tick, lane-scoped
 # or full, costs about what its open lanes cost. Three files in the lane folder, written by view_cache_save:
-#   view-closed.json        {lane file: its view.json entry, without orchestrators, closed_keep and gh}
-#   view-closed-slim.json   {lane file: its view-panel.json entry, without the same three}
+#   view-closed.json        {lane file: its view.json entry, without orchestrators and closed_keep}
+#   view-closed-slim.json   {lane file: its view-panel.json entry, without the same two}
 #   view-closed.idx         one line per cached lane: lane file, key, active, day_start, hour_start, code,
 #                           spaces
 # key: the inode, mtime and size of the lane file and of its cost file (costs/<lane>.json); active: the
-# newest time in its history and questions (epoch seconds); day_start and hour_start: the stats window
-# it was built in; code: a checksum of the engine's src/ scripts. spaces: the workspaces it recorded
+# newest time in its history (an epic line is no activity) and questions (epoch seconds); day_start and
+# hour_start: the stats window it was built in; code: a checksum of the scripts that build an entry
+# (VIEW_CODE_FILES). spaces: the workspaces it recorded
 # (SPACES_JQ), for the sweep of open workspaces. An entry is used while its key and code
 # hold, and its window is the current one or the lane is quiet in both windows (active before the first
 # hour and the day of each): its counts of the window are then zero in both, and write_view gives it the
@@ -132,10 +136,19 @@ VIEW_WINDOW_JQ='def offset_at: floor as $t | ($t | localtime | .[5] |= floor | m
 # each once: engine.sh closed_spaces reads them, and the cache index keeps them for a cached lane
 SPACES_JQ='[(.owned // [])[] | select((.kind == "workspace" or .kind == "worktree") and (.status == "owned" or .status == "released")) | .workspace // ""] | unique | .[]'
 
-# view_cache_code: the checksum of scripts/src/*.sh, the scripts that build an entry. It covers the
-# rules by which engine.sh skips a cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is
-# not in it, so a rule a cached lane skips belongs in src/
-view_cache_code() { cat "${BASH_SOURCE[0]%/*}"/*.sh 2>/dev/null | cksum | tr ' ' .; }
+# VIEW_CODE_FILES: the scripts in src/ whose code shapes a closed lane's entry. An update that changes
+# none of them keeps the cache. When view_build comes to use a jq program or a function of another file
+# for a closed lane, that file goes here (tests/section-viewcache.sh checks the jq programs)
+VIEW_CODE_FILES="afk ci common done gatefile gatepolicy goals queue startwhen state uiasks view"
+
+# view_cache_code: the checksum of the VIEW_CODE_FILES. It covers the rules by which engine.sh skips a
+# cached lane too (MIGRATE_JQ in src/common.sh); engine.sh itself is not in it, so a rule a cached lane
+# skips belongs in one of these files
+view_cache_code() {
+    local n files=()
+    for n in $VIEW_CODE_FILES; do files+=("${BASH_SOURCE[0]%/*}/$n.sh"); done
+    cat ${files[@]+"${files[@]}"} 2>/dev/null | cksum | tr ' ' .
+}
 
 # view_cache_drop DIR: the three cache files removed (a cache that cannot be read or kept)
 view_cache_drop() { rm -f "$1/view-closed.json" "$1/view-closed-slim.json" "$1/view-closed.idx"; }
@@ -143,9 +156,11 @@ view_cache_drop() { rm -f "$1/view-closed.json" "$1/view-closed-slim.json" "$1/v
 # view_cache_stats: "<key>\t<lane file>" for each closed lane file of folder $d; the key is the inode,
 # mtime and size of the file, then "+" the same of its cost file when it has one. One stat for them all
 view_cache_stats() {
-    local f files=()
-    for f in "$d"/closed/*.yaml "$d"/costs/*.json; do [ -f "$f" ] && files+=("$f"); done
-    [ ${#files[@]} -gt 0 ] || return 0
+    local files=()
+    # the globs alone, no test per file (each is a stat, slow on a Windows drive under WSL): a
+    # pattern that matched nothing stays as it is, and stat drops it with no line
+    files=("$d"/closed/*.yaml "$d"/costs/*.json)
+    case "${files[*]}" in "$d/closed/*.yaml $d/costs/*.json") return 0 ;; esac
     # GNU stat, else BSD stat (macOS); the folders reach awk through the environment (awk -v would
     # read their backslashes as escapes)
     { if stat -c %i "$d" >/dev/null 2>&1; then stat -c '%i.%Y.%s %n' ${files[@]+"${files[@]}"}
@@ -260,27 +275,36 @@ view_cache_save() {
     return 0
 }
 
-# view_cache_assemble DIR GH-JSON full|slim: the built entries on stdin (view_build's $VIEW, then the
+# view_put NEW FILE: the text of NEW (a file in the temporary folder) to FILE, atomically. When FILE has
+# that text already, nothing is written: only its time moves, which says that the view is current (the
+# panel's "view" time and its choice of file, health.sh view_age_s)
+view_put() {
+    local t
+    if cmp -s "$1" "$2"; then touch "$2"; return 0; fi
+    t="$(mktemp "$2.XXXXXX")" || return 0
+    if cat "$1" >"$t"; then mv "$t" "$2"; else rm -f "$t"; fi
+}
+
+# view_cache_assemble DIR full|slim: the built entries on stdin (view_build's $VIEW, then the
 # "not migrated" entries) with the cached closed entries of DIR (VIEW_REPOS and VIEW_WIN from build) as
-# view.json (full) or view-panel.json (slim): every entry gets .gh (a slim one only when it is not null).
+# view.json (full) or view-panel.json (slim).
 # Mode lines: the full entries as the lines of VIEW_D_JQ (view_d_json makes view.json of them).
 # Open entries first in their order, then the closed ones by lane file. A cache jq cannot read is
 # dropped and the built entries are written alone
 view_cache_assemble() {
-    local d="$1" g="$2" mode="$3" in c out
+    local d="$1" mode="$2" in c out
     in="$(cat)"
     c="$d/view-closed.json"; [ "$mode" != slim ] || c="$d/view-closed-slim.json"
     [ -f "$c" ] || c=/dev/null
     # shellcheck disable=SC2016
-    out="$(printf '%s\n' "$in" | jq -crs --argjson g "$g" --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
+    out="$(printf '%s\n' "$in" | jq -crs --argjson vr "${VIEW_REPOS:-null}" --argjson w "${VIEW_WIN:-null}" --arg mode "$mode" --slurpfile c "$c" \
         '(.[0] + .[1:]) as $built
-        | (if $mode == "slim" then $built | map(. + {gh: $g}) | '"$VIEW_SLIM_JQ"' else $built | map(. + {gh: $g}) end) as $b
+        | (if $mode == "slim" then $built | '"$VIEW_SLIM_JQ"' else $built end) as $b
         | (($vr.repos // []) | map({key: .root, value: .closed_keep}) | from_entries) as $k
         | ([$built[] | .lane_file // empty] | map({key: ., value: true}) | from_entries) as $fresh
         | [($c[0] // {}) | objects | to_entries[] | select($fresh[.key] | not) | .value
             + {closed_keep: ($k[.value.root] // {value: "all", from: "default"}), orchestrators: ($vr.orchestrators // [])}
-            + (if $w != null then {stats_window: $w} else {} end)
-            + (if $mode != "slim" then {gh: $g} elif $g != null then {gh: $g} else {} end)] as $cached
+            + (if $w != null then {stats_window: $w} else {} end)] as $cached
         | ($b | map(select(.section != "closed"))) + (($b | map(select(.section == "closed"))) + $cached | sort_by(.lane_file // ""))
         | if $mode == "lines" then ('"$VIEW_D_JQ"') else . end' 2>/dev/null)" && [ -n "$out" ] && {
         printf '%s\n' "$out"
@@ -289,7 +313,7 @@ view_cache_assemble() {
     [ "$c" = /dev/null ] && return 1
     # a cache jq cannot read: dropped, so the next tick builds every closed lane again
     view_cache_drop "$d"
-    printf '%s\n' "$in" | view_cache_assemble "$d" "$g" "$mode"
+    printf '%s\n' "$in" | view_cache_assemble "$d" "$mode"
 }
 
 # The per-lane view files: a front end that reads at most 1 MiB a file (a Herdr
@@ -422,16 +446,44 @@ view_automerge() {
         | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
 }
 
+# view_ci_ignored: the open lanes with a pull request, of the lane entries on stdin, whose failed or running CI
+# checks do not block their merge (src/ci.sh ci_ignored), as JSON members "root|lane":true, each followed by a comma
+view_ci_ignored() {
+    local root lane owner
+    declare -F ci_ignored >/dev/null || return 0
+    while IFS=$'\t' read -r root lane owner; do
+        [ -n "$lane" ] && [ -n "$(ci_ignored "$(lane_session "" "${owner#=}")" "$root" "$lane")" ] || continue
+        printf '%s:true,' "$(json_text "$root|$lane")"
+    done < <(jq -r '.[] | select(.closed_file != true and ((.state // "") | IN("closed", "merged", "done") | not)) | ('"$PR_JQ"') as $u | select($u != "")
+        | [.root, .lane, "=\(.owner // "")"] | @tsv' 2>/dev/null)
+}
+
+# view_finish: who finishes each open merged or done lane of the lane entries on stdin (finish_owner,
+# by the lane owner's session), as JSON members "root|lane":{"by":"engine","why":"..."}, each followed
+# by a comma; the panel's next move card hides the engine's
+view_finish() {
+    local rl root lane owner out
+    rl="$(cat)"
+    while IFS=$'\t' read -r root lane owner; do
+        [ -n "$lane" ] || continue
+        out="$(finish_owner "$(lane_session "" "${owner#=}")" "$root" "$lane" "$(jq -c --arg r "$root" --arg l "$lane" 'first(.[] | select(.root == $r and .lane == $l))' <<<"$rl")")"
+        [ -n "$out" ] || continue
+        printf '%s:{"by":%s,"why":%s},' "$(json_text "$root|$lane")" "$(json_text "${out%% *}")" "$(json_text "${out#* }")"
+    done < <(jq -r '.[] | select(.closed_file != true and ((.state // "") | IN("merged", "done"))) | [.root, .lane, "=\(.owner // "")"] | @tsv' <<<"$rl" 2>/dev/null)
+}
+
 # view_decisions SESSION-FILE: its decide.sh records with a lane, as one JSON array (the panel's
-# audit); from the cache while the file's checksum is the one the cache holds
+# audit), the archived ones (decisions_archive) first; from the cache while the checksum of the
+# file and its archive is the one the cache holds
 view_decisions() {
-    local f="$1" c k key="" out n="${1##*/}"
+    local f="$1" c k key="" out n="${1##*/}" a
+    a="$(decisions_archive "$f")"
     c="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/view-cache/decisions-${n%.yaml}.json"
-    k="$(cksum <"$f" 2>/dev/null | tr ' ' .)" || k=""
+    k="$({ cat "$f" && { cat "$a" 2>/dev/null || :; }; } | cksum | tr ' ' .)" || k=""
     if [ -n "$k" ] && [ -f "$c" ]; then
         { read -r key && [ "$key" = "$k" ] && read -r out && printf '%s\n' "$out"; } <"$c" && return 0
     fi
-    out="$(yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null)" || return 0
+    out="$(yq -o=json -I=0 '.decisions // []' "$f" 2>/dev/null | jq -c --slurpfile ar <(cat "$a" 2>/dev/null) '[($ar + .)[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' 2>/dev/null)" || return 0
     printf '%s\n' "$out"
     [ -n "$k" ] && [ -n "$out" ] || return 0
     mkdir -p "${c%/*}" 2>/dev/null && printf '%s\n%s\n' "$k" "$out" >"$c.$$" 2>/dev/null && mv -f "$c.$$" "$c" 2>/dev/null
@@ -439,8 +491,48 @@ view_decisions() {
     return 0
 }
 
+# names_back: a client that the user closes and resumes (Ctrl+C, then claude --resume ID) comes back in
+# Herdr without its name, and the engine finds agents by name. Here each running or blocked node whose
+# agent has no live name gives its recorded name back to the one unnamed live agent of the recorded kind
+# that has the session id the lane recorded (.agents, lane.sh record_agents). When Herdr shows no
+# session id, or the lane recorded none, the pane the lane owns with the recorded folder is enough; not
+# for a Claude Code agent whose id the lane knows (it reports its id at each start, so the next tick has
+# it), and not for a session id that another agent name recorded. An agent two names could take, a name
+# two agents could take, and an agent that has a name are left alone.
+# stdin: the lanes; $al[0]: the agent list. One "pane<TAB>name" line for each agent to name
+NAMES_BACK_JQ='($al[0].result.agents) as $live
+    | [.[] | (.agents // {}) | to_entries[] | {name: .key, session: (.value.session // "")} | select(.session != "")] as $known
+    | [.[] | select(.closed_file | not) | . as $l | (.nodes // {})[]
+        | select((.status == "running" or .status == "blocked") and (.agent // "") != "") | .agent as $name
+        | select(all($live[]; .name != $name))
+        | ($l.agents[$name] // {}) as $r | select(($r.kind // "") != "")
+        | ([($l.owned // [])[] | select(.kind == "agent" and .status == "owned" and .name == $name) | .pane // empty] | last // "") as $pane
+        | [$live[] | select(.agent == $r.kind) | (.agent_session.value // "") as $s
+            | select(if $s != "" and ($r.session // "") != "" then $s == $r.session
+                else $pane != "" and .pane_id == $pane and (.cwd // "") == ($r.cwd // "")
+                    and ($s != "" or ($r.session // "") == "" or $r.kind != "claude")
+                    and all($known[]; .session != $s or .name == $name) end)]
+        | select(length == 1) | .[0] | select((.name // "") == "" and (.pane_id // "") != "") | {pane: .pane_id, name: $name}]
+    | unique | group_by(.pane)[] | select(length == 1) | .[0] | "\(.pane)\t\(.name)"'
+names_back() { # agent list JSON; the lanes on stdin -> 0 when an agent got its name back
+    local pane name rc=1
+    while IFS=$'\t' read -r pane name; do
+        [ -n "$pane" ] && [ -n "$name" ] && hx agent rename "$pane" "$name" </dev/null >/dev/null 2>&1 && rc=0
+    done < <(jq -r --slurpfile al <(printf '%s' "$1") "$NAMES_BACK_JQ" 2>/dev/null)
+    return "$rc"
+}
+
+# view_agents: sets a (the agent list), agents (its short form) and have_agents (1 when Herdr gave it)
+# shellcheck disable=SC2034  # they are locals of view_build
+view_agents() {
+    agents="[]" have_agents=0
+    a="$(agent_list_memo 2>/dev/null)" &&
+        agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
+        have_agents=1 || agents="[]"
+}
+
 view_build() {
-    local kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons mfails lf ff fo mt m out clock plan vc_plans="" files=() built=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -448,11 +540,7 @@ view_build() {
         IFS=$'\t' read -r VC_DAY VC_HOUR VIEW_WIN <<<"$out" && [ -n "$VIEW_WIN" ] && VC_ON=1
     fi
     agents="[]" have_agents=0
-    if herdr_bin; then
-        a="$(hx agent list 2>/dev/null)" &&
-            agents="$(printf '%s' "$a" | jq -ce '[.result.agents[] | {name: (.name // ""), status: (.agent_status // "unknown"), pane: (.pane_id // ""), seq: (.state_change_seq // null)}]' 2>/dev/null)" &&
-            have_agents=1 || agents="[]"
-    fi
+    ! herdr_bin || view_agents
     # the live orchestrators (the rule of panel-action.sh: an agent named graph or graph-N), by name,
     # each with the session whose file names it as its orchestrator (else its own name): the panel
     # sends a CLOSED request to one of them
@@ -475,7 +563,7 @@ view_build() {
     case "$stuck_age" in '' | *[!0-9]*) stuck_age=7200 ;; esac
 
     # one JSON object per lane, open or closed, each repository's lane folder read once
-    lanes="[]" seen="" amap="" gxs="" keeps="{}"
+    lanes="[]" seen="" amap="" fmap="" imap="" gxs="" keeps="{}"
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
@@ -492,11 +580,14 @@ view_build() {
                 jq -Rcn --arg d "$d" '[inputs | select(. != "") | split("\t")] | {d: $d, keep: [.[] | select(.[0] == "K") | .[1]],
                     keys: ([.[] | select(.[0] == "S") | {key: .[2], value: .[1]}] | from_entries)}' 2>/dev/null)" && vc_plans="$vc_plans$plan"$'\n'
         fi
+        # the lanes built this run (VC_LANES): only their cost, gate and claim files are read. A glob
+        # over every lane's files reads each lane's folder, slow on a Windows drive under WSL
+        built=()
+        while IFS= read -r n; do [ -z "$n" ] || built+=("$n"); done <<<"${VC_LANES//|/$'\n'}"
         # the cost caches of the lanes built (costs.sh), one jq for the folder
         files=()
-        for g in "$d"/costs/*.json; do
-            [ -f "$g" ] || continue
-            n="${g##*/}"; ! view_cache_built "${n%.json}" || files+=("$g")
+        for n in ${built[@]+"${built[@]}"}; do
+            [ ! -f "$d/costs/$n.json" ] || files+=("$d/costs/$n.json")
         done
         [ ${#files[@]} -eq 0 ] || costs="$costs$(jq -c --arg r "$r" '{root: $r, c: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         prs="{}"
@@ -509,9 +600,11 @@ view_build() {
         # each gate run's heartbeat with its live facts (src/gatefile.sh), by lane and node
         # (one record per gate file, one jq for them all at the end)
         gates="{}" recs=""
-        for g in "$d"/gates/*/*.json; do
-            [ -f "$g" ] || continue
-            n="${g%/*}"; view_cache_built "${n##*/}" || continue
+        files=()
+        for n in ${built[@]+"${built[@]}"}; do
+            for g in "$d/gates/$n"/*.json; do [ ! -f "$g" ] || files+=("$g"); done
+        done
+        for g in ${files[@]+"${files[@]}"}; do
             gf="$(gate_facts "$g")" || continue
             # a log that went quiet: the CPU says whether the run still works (src/gatefile.sh);
             # only a live run can be one (gate_facts writes "alive":true for it)
@@ -526,8 +619,8 @@ view_build() {
         # the old way, one file at a time
         claims="{}"
         files=()
-        for g in "$d"/claims/*/*.json; do
-            n="${g%/*}"; [ -f "$g" ] && view_cache_built "${n##*/}" && files+=("$g")
+        for n in ${built[@]+"${built[@]}"}; do
+            for g in "$d/claims/$n"/*.json; do [ ! -f "$g" ] || files+=("$g"); done
         done
         if [ ${#files[@]} -gt 0 ]; then
             claims="$(jq -cn 'reduce inputs as $c ({s: {}, c: {}}; input_filename as $fn
@@ -551,40 +644,73 @@ view_build() {
         if compgen -G "$d/ingest/*/*/status.json" >/dev/null; then
             istat="$istat$(jq -c --arg r "$r" 'objects | select((.lane // "") != "") | {root: $r, s: .}' "$d"/ingest/*/*/status.json 2>/dev/null)"$'\n'
         fi
-        # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
-        if compgen -G "$d/*-status.json" >/dev/null; then
-            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
+        # each lane's lifecycle (lifecycle.sh, <lane folder>/lifecycle/<lane>.json): its .view, applied below
+        if compgen -G "$d/lifecycle/*.json" >/dev/null; then
+            for lf in "$d"/lifecycle/*.json; do
+                lcst="$lcst$(jq -c --arg r "$r" --arg l "$(path_base "$lf" .json)" 'select(.view != null) | {root: $r, lane: $l, v: .view}' "$lf" 2>/dev/null)"$'\n'
+            done
         fi
-        lanes="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -cs 'add')"
+        # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
+        # (only the lanes built: monitor.sh names the file after its monitor, the lane, and a closed
+        # monitor's file can be megabytes)
+        files=()
+        for n in ${built[@]+"${built[@]}"}; do
+            [ ! -f "$d/$n-status.json" ] || files+=("$d/$n-status.json")
+        done
+        if [ ${#files[@]} -gt 0 ]; then
+            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
+        fi
+        # a second line: the agent names of the running and blocked nodes (names_back)
+        out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs 'add | ., ([.[] | select(.closed_file | not) | (.nodes // {})[]
+            | select(.status == "running" or .status == "blocked") | .agent // empty] | join(" "))')"
+        { IFS= read -r lanes; IFS= read -r names; } <<<"$out" || :
         # the auto-merge toggle of each open lane with a pull request (the why line, the merge step,
         # the merge queue), and the pull request facts the lane file does not keep (its opened
         # time, reviews and their total, review threads), by URL, from the repository's facts cache
         amap="$amap$(view_automerge <<<"${rl:-[]}")"
+        fmap="$fmap$(view_finish <<<"${rl:-[]}")"
+        imap="$imap$(view_ci_ignored <<<"${rl:-[]}")"
         [ ! -f "$d/gh-facts.json" ] || gxs="$gxs$(jq -c '[(.prs // {})[] | objects | select(.url != null)
             | {key: (.url | ascii_downcase), value: {createdAt, reviews, reviewsTotal, threads}}] | from_entries' "$d/gh-facts.json" 2>/dev/null)"$'\n'
     done < <(printf '%s\n' "$repos")
-    amap="{${amap%,}}"
+    # a resumed agent has no name: only when a node's agent has no live name and an agent without one is there
+    case "$agents" in *'"name":""'*)
+        for n in $names; do
+            case "$agents" in *"\"name\":\"$n\""*) continue ;; esac
+            names_back "$a" <<<"$lanes" && view_agents
+            break
+        done ;;
+    esac
+    amap="{${amap%,}}" fmap="{${fmap%,}}" imap="{${imap%,}}"
     # each lane's place in its repository's merge queue (the next step and the queue badge)
     places="$(queue_json "" "" "$amap" <<<"$lanes")"
 
     # agents, amap and places go through a file: each can pass the 128 KiB limit of one argument
-    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"places":%s}\n' "$agents" "$amap" "${places:-[]}") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
+    view="$(jq -c --slurpfile vm <(printf '{"agents":%s,"amap":%s,"fmap":%s,"imap":%s,"places":%s,"hidden":%s}\n' "$agents" "$amap" "$fmap" "$imap" "${places:-[]}" "$(live_dismissed_json)") --argjson have "$have_agents" --argjson stall "$((stall * 60))" --argjson clock "$clock" --argjson stuck_rounds "$stuck_rounds" --argjson stuck_age "$stuck_age" \
         --slurpfile gx <(printf '{}\n%s' "$gxs") \
-        '$vm[0] as {agents: $agents, amap: $amap, places: $places} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
+        '$vm[0] as {agents: $agents, amap: $amap, fmap: $fmap, imap: $imap, places: $places, hidden: $hidden} | '"$STATE_JQ$CLOSED_AT_JQ$LSTATUS_JQ$LANE_TYPE_JQ$HUMAN_JQ$GOAL_READ_JQ$GOAL_VIEW_JQ$TITLE_JQ${START_TEXT_JQ:-def start_text: .;}$DONE_JQ$WHY_JQ$VIEW_WINDOW_JQ$MIGRATE_JQ"'
         def pad2: tostring | if length < 2 then "0" + . else . end;
         def dur: floor | if . < 60 then "\(.)s" elif . < 3600 then "\(. / 60 | floor)m \(. % 60 | pad2)s"
                  else "\(. / 3600 | floor)h \(. % 3600 / 60 | floor | pad2)m" end;
+        # false for a live ask the user dismissed in the panel (src/uiasks.sh): this node, agent and generation only
+        def ask_shown($l): ([$l.root, $l.lane, .node, (.agent // ""), ask_gen(.drift.ask // .drift.ref // ""; .run; .seq)] | join("\t")) as $k
+            | any($hidden[]; . == $k) | not;
         # an observation (a hook claim, a result file or a screen line) as the mismatch it means
         def drift_of:
             . as $o | (.kind // (if (.result // "") != "" then "result" else "none" end)) as $k
-            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end)
-               elif $k == "question" then {kind: "question", ref: (.ref // "")}
+            | (if $k == "result" then {kind: (if .result | IN("blocked", "skipped") then "result-\(.result)" else .result end), ref: (.ref // "")} + (if (.ask // "") != "" then {ask: .ask} else {} end) + (if .result == "question" and ((.files // []) | length) > 0 then {files} else {} end)
+               elif $k == "question" then {kind: "question", ref: (.ref // "")} + (if ((.files // []) | length) > 0 then {files} else {} end)
                elif $k == "failure" then {kind: "agent-failed", ref: (.ref // "")}
                elif $k == "busy" then null
                elif $k == "step" and .result != "pass" then
                    {kind: "step-\(.result)", ref: ([.name, .result, .ref] | map(select((. // "") != "")) | join(" ")), name: .name, result: .result, stepref: (.ref // "")}
                else {kind: "stopped"} end)
             | if . == null then null else . + {source: ($o.source // "screen"), at: ($o.seen_at // $o.at // "")} end;
+        # what an agent asks, in words: its ask, else its ref; a ref that is only a path says so, and its
+        # file is the one the item is about
+        def ref_path: ((.ask // "") == "") and ((.ref // "") | test("^/\\S+$"));
+        def ask_words: if ref_path then "a question, written in \(.ref)" else (.ask // .ref // "") end;
+        def ask_files: if ((.files // []) | length) > 0 then .files elif ref_path then [{path: .ref, kind: "file"}] else [] end;
         # how often a lane went back to node $n (run again after it ended), and the last reason
         # its history gives: a failure, a review asking for changes, or the note of the new run
         def rounds($n):
@@ -722,7 +848,9 @@ view_build() {
                  elif $s.status != "running" or $ag == "" or $have != 1 then null
                  # the agent reported its result itself (report.sh): it counts at once, also while it works
                  elif ($cl.source // "") == "report" and ($cl.kind // "") == "result" then ($cl | drift_of)
-                 elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) else {kind: "gone"} end)
+                 # a list with no agent at all is no evidence that this one is gone: the orchestrator, who
+                 # would read that event, is an agent too
+                 elif $a == null then (if ($cl.kind // "") == "result" then ($cl | drift_of) elif ($live | length) == 0 then null else {kind: "gone"} end)
                  elif $a.status == "blocked" then
                      (if ($cl.kind // "") == "question" then ($cl | drift_of)
                       elif ($cl.kind // "") == "permission" then {kind: "blocked", ref: ($cl.ref // ""), source: $cl.source}
@@ -743,7 +871,7 @@ view_build() {
               | (if ($found.kind // "") != "question" or $stamp == "" then false
                  else (($stamp | tonumber?) // ($stamp | fromdateiso8601?) // null) as $asked_at
                    | $asked_at != null and any(($l.questions // [])[]; .answer != null and .node == $n
-                         and ($found.ref // "") != "" and (.text | contains($found.ref))
+                         and ((($found.ref // "") != "" and (.text | contains($found.ref))) or (($found.ask // "") != "" and (.text | contains($found.ask))))
                          and ((.answered_at // "" | fromdateiso8601?) // 0) >= $asked_at)
                  end) as $answered
               | (if $found == null or $answered then null
@@ -799,14 +927,14 @@ view_build() {
           | (if ($afk | length) == 0 and ($quiet | length) == 0 and (($l.questions // []) | length) == 0 then (($l.question // "") | split("\n")[0]) // ""
              else [($l.questions // [])[] | select(.answer == null and (IN(.id; $afkids[]) | not) and ((.kind // "") | IN("close", "advice") | not)) | (.text // "" | tostring | split("\n")[0] // "")] | join(" | ") end) as $q
           # a NEED DATA ask with a recorded data request is no live ask: the request (and its question) holds it
-          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
+          | [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | "\(.node) (\(.agent)) asks: \(.drift.ask // .drift.ref)"] as $asks
           # the lane'"'"'s own merged pull request (src/merged.sh)
           # the lane'"'"'s own pull request, as engine.sh last verified it (E.1): merged is final
           | (if (($l.facts.pr.state // "") == "MERGED") then $l.facts.pr else null end) as $own
           | ([$nodes[] | select(.status != "done" and .status != "skipped") | .node]) as $unfinished
           | $own as $merged
           | ($merged != null) as $is_merged
-          | ([$nodes[] | .node as $n | .agent as $ag | .drift | select(. != null) |
+          | ([$nodes[] | select(.drift.kind != "question" or ask_shown($l)) | .node as $n | .agent as $ag | .drift | select(. != null) |
                if .kind == "question" then (if $q != "" then "\($n) (\($ag)) asks: \(.ask // .ref)" else empty end)
                elif .kind == "pass" or .kind == "fail" or .kind == "changes" then "\($n) finished: \(.kind) \(.ref) (\($ag)); check and record"
                elif .kind == "blocked" then "\($n): \($ag) is blocked, " + (if (.ref // "") != "" then "waiting for approval (\(.ref))" else "waiting for an answer on its screen" end)
@@ -960,7 +1088,8 @@ view_build() {
                  merge: {auto: ($am | startswith("on")), waits: $waits},
                  deploy: null}} as $flow
           | ($l | why_text($sec; $am) | .[0:400]) as $why
-          | ($l | next_step_of($sec; $am; $waits; $qp)) as $next_step
+          | ($imap["\($l.root)|\($l.lane)"] // false) as $ci_ignored
+          | ($l | next_step_of($sec; $am; $waits; $qp; $ci_ignored)) as $next_step
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
@@ -969,21 +1098,29 @@ view_build() {
              data_requests: [($l.data_requests // [])[] | {id, node, source, state}],
              branch: ($l.branch // ""), gate: ($l.gate // ""), gate_pane: ($l.gate_pane // ""), recent: ($l.history // [] | .[-10:]), prs: ($l.prs // []),
              root: $l.root, status: (($l | lstatus) // ""), history: ($l.history // [] | length),
+             # who finishes a merged or done lane (finish_owner): the card hides the engine lanes
+             finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
-             recorded_pr: $pr, waiting_merge: $waits, next: $next,
+             # the model override (lane.sh --input model[.<node>]=M): "lane M · <node> M"; "" when none
+             model: (($l.inputs // {}) | [(if (.model // "") != "" then "lane \(.model)" else empty end),
+                 (to_entries[] | select((.key | startswith("model.")) and (.value // "") != "") | "\(.key | ltrimstr("model.")) \(.value)")] | join(" · ")),
+             ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
                  title: short_title(.title; .text), text: (.text // ""), afk: IN(.id; $afkids[]),
                  # a stuck question of a merged or done lane waits for feedback or auto-done, not for the user
                  waits: (waits_for_user($afkids) and ((.kind == "stuck" and (($l.state // "") | IN("merged", "done"))) | not))}
                  # the plan approval question (lane.sh ask --purpose plan-approval): its plan file and answer options;
-                 # approval_ok while its node is still a plan approval node (a pattern change can end it)
-                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and $qn != "" and ($l | plan_approval_node($qn)))} else {} end)
-                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)],
+                 # approval_ok while its node is still a plan approval node (a pattern change can end it);
+                 # a waiting plan (lane.sh plan, .plan) is approval_ok with or without its node
+                 + (if .purpose != null then {purpose, approval_ok: ((.node // "") as $qn | .purpose == "plan-approval" and (.plan == true or ($qn != "" and ($l | plan_approval_node($qn)))))} else {} end)
+                 + (if .ref != null then {ref} else {} end) + (if .options != null then {options} else {} end)
+                 # the files it is about (lane.sh ask --file, references/file-refs.md)
+                 + (if ((.files // []) | length) > 0 then {files} else {} end)],
              # each live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions
-             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not)) | (.drift.ask // .drift.ref // "") as $t
-                 | {node, agent: (.agent // ""), text: $t, gen: ask_gen($t; .run; .seq)}],
+             asks: [$nodes[] | select(.drift.kind == "question" and ((.drift.ask // "" | startswith("NEED DATA:")) and (.node as $dn | any(($l.data_requests // [])[]; .node == $dn)) | not) and ask_shown($l)) | (.drift.ask // .drift.ref // "") as $t | (.drift | ask_files) as $f
+                 | {node, agent: (.agent // ""), text: (.drift | ask_words), gen: ask_gen($t; .run; .seq)} + (if ($f | length) > 0 then {files: $f} else {} end)],
              open_criteria: [($l.done_extra // [])[] | select(.met != true and .superseded == null) | .text | select($finished or $held or ($l | lstatus) == "closed")],
              # when it closed (src/common.sh closed_at, the rule lane.sh clear-closed sorts by) and the id of
              # that close (the CLOSED snapshot hash of the panel)
@@ -999,7 +1136,7 @@ view_build() {
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
              start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
-             section: $sec, base_section: $base_sec,
+             section: $sec, base_section: $base_sec, epic: (($l.inputs.epic // "") | tostring), created: ($l.created // ""), priority: ($l.priority // ""),
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
              # the standup timeline (src/standup.sh): the entries, In progress, the shared marker and the
              # count after it (B), or of every entry when never shared (A)
@@ -1007,8 +1144,10 @@ view_build() {
                  | {entries: $es, in_progress: ($su.in_progress // null), shared: $m,
                     unshared: ([$es[] | select((.excluded // false) != true) | select($m == null or .id > $m)] | length)}),
              # the newest time in its history and questions (epoch seconds): the closed-lane cache keeps a
-             # quiet lane past a move of the stats window (view_cache_save drops it from the entry)
-             _active: ([$hist[] | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
+             # quiet lane past a move of the stats window (view_cache_save drops it from the entry). A line of
+             # lane.sh set --key epic is no activity: no number of the window counts it, and one change of
+             # the epics writes it to many closed lanes
+             _active: ([$hist[] | select(test("^\\S+ epic (= |cleared \\(was )") | not) | split(" ")[0] | epoch] + [($l.questions // [])[] | (.answered_at, .asked_at, .at) | epoch]
                  | map(select(. != null)) | max // 0),
              # true when engine.sh migrate_dir would migrate the lane file or closed_unsettled would
              # settle it (MIGRATE_JQ, the same rules): such a lane is never cached
@@ -1024,15 +1163,29 @@ view_build() {
     # The steps below read data that grows (session files, review summaries): each goes to jq through
     # a file (--slurpfile), never one argument (128 KiB at most on Linux: jq would not start), and a
     # step that fails keeps the view as it is, so no lane drops out of it (and out of its events).
-    # what was left unhandled after both reminders (notify.sh's events) marks its lane and puts it
-    # under NEEDS YOU (base_section stays), with who acts: an event the orchestrator gets (deliver) is
-    # its own, an awaiting-user one the user's. An acked event is handled: it marks nothing
+    # what was left unhandled after both reminders (notify.sh's events), with who acts: an event the
+    # orchestrator gets (deliver) is its own, an awaiting-user one the user's. The user's marks its
+    # lane and puts it under NEEDS YOU (base_section stays); the orchestrator's only adds an
+    # "‼ orchestrator:" attention line, the lane stays in its own section and out of the NEEDS YOU
+    # count. An acked event is handled: it marks nothing
     manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
         jq -cs '[.[] | .open? // {} | .[] | select(.manual and (.acked != true) and ((.reason // "") | startswith("cleanup-") | not))
             | {repo, lane, orch: (.deliver != false), what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
     if [ "${manual:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$manual") '$mf[0] as $m | map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
-        | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
-            | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"; then view="$v2"; fi
+        | [$e[] | select(.orch | not)] as $u | [$e[] | select(.orch)] as $o
+        | if ($e | length) == 0 or $l.section == "closed" then .
+          else (if ($u | length) == 0 then . else .manual = true | .section = "needs"
+                    | .attention += ["‼ needs manual intervention: \([$u[].what] | unique | join(", ")) unhandled after two reminders; you act"] end)
+               | (if ($o | length) == 0 then . else .attention += ["‼ orchestrator: \([$o[].what] | unique | join(", ")) unhandled after two reminders; the orchestrator acts"] end) end)' <<<"$view")"; then view="$v2"; fi
+
+    # each ui-design hub decision an agent of an open lane waits on (src/uiasks.sh): .ui_asks, and the lane
+    # under NEEDS YOU while one is open; it clears when the pick is sent back, the card is withdrawn or the lane closes
+    uia="$(ui_asks_collect "$view" 2>/dev/null)" || uia='[]'
+    if [ "${uia:-[]}" != '[]' ] && v2="$(jq -c --slurpfile uf <(printf '%s' "$uia") "$UI_ASKS_JQ" <<<"$view")"; then view="$v2"; fi
+
+    # the lane cards the user dismissed in the panel (ui-asks.sh dismiss-card): .dismissed_cards; nothing else changes
+    cards="$(card_dismissed_json)"
+    if [ "$cards" != '[]' ] && v2="$(jq -c --slurpfile cf <(printf '%s' "$cards") "$CARDS_DISMISSED_JQ" <<<"$view")"; then view="$v2"; fi
 
     # the decide.sh records of each lane (the session files: AFK decisions, and the merge, close,
     # record and dispose records of merge.sh, engine.sh and dispose.sh), for the panel's audit:
@@ -1058,6 +1211,10 @@ view_build() {
     # lanes it fed, the open proposal, the last fetch, the error), and on each lane it fed
     # .ingest_from {lane, id} (references/ingest.md, "The view")
     if [ -n "$istat" ] && v2="$(jq -c --slurpfile isf <(printf '%s' "$istat") "$INGEST_STATUS_JQ" <<<"$view")"; then view="$v2"; fi
+    # a lane's lifecycle (references/lifecycle.md): .lifecycle {name, stage, status, lane, next, problem,
+    # deploy_window}; the panel shows the stage and the user's next step
+    if [ -n "$lcst" ] && v2="$(jq -c --slurpfile lc <(printf '%s' "$lcst") 'map(. as $l | ([$lc[] | select(.root == $l.root and .lane == $l.lane) | .v][0]) as $v
+        | if $v == null then . else .lifecycle = $v end)' <<<"$view")"; then view="$v2"; fi
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
@@ -1069,6 +1226,18 @@ view_build() {
         | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[]))) | if .group == true then .p else 1 end] | add // 0) as $k
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"; then view="$v2"; fi
+
+    # a session need linked to a lane (session.sh add --list needs --lane L --repo R) waits while the
+    # lane is not settled: an agent of it works, or a node or gate runs (a human node, or an agent
+    # blocked on the user, does not count). It is then not under NEEDS YOU: the lane's waiting_needs
+    # names it, and its attention line says "waiting for the lane: <title>"; once the lane settles it
+    # is back under NEEDS YOU, with no new write
+    linked="$(for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // "")}]' "$f" 2>/dev/null |
+            jq -c --arg s "$(basename "$f" .yaml)" 'map(. + {session: $s})' 2>/dev/null
+    done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
+    if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
 
     # each lane's repository closed-keep, {value, from} (a missing field: all), and the live orchestrators
     if v2="$(jq -c --argjson k "$keeps" --argjson o "$orchs" 'map(. + {closed_keep: ($k[.root] // {value: "all", from: "default"}), orchestrators: $o})' <<<"$view")"; then view="$v2"; fi
@@ -1112,6 +1281,36 @@ view_build() {
                 .progress = (.progress | sub(" · [0-9]+ open findings?"; ""))
                   + (if $x.findings_open > 0 then " · \($x.findings_open) open finding" + (if $x.findings_open > 1 then "s" else "" end) else "" end)
                 else . end) end)' <<<"$view")"; then view="$v2"; fi
+
+    # a monitor lane whose agent printed a failed check (NODE <n> STEP: <check> fail <report>): .monitor.check_failed,
+    # one item for the panel's card and status.sh --text (references/monitor.md, "A failed check"), in place of
+    # its loose attention line. summary: the report's last "check <n>: <ok|warn|fail>, ..." line; fails: its
+    # fail lines in a row at the end; tier needs only at HERDR_GRAPH_MONITOR_FAIL_NEEDS (3) fails in a row with
+    # no open finding, else next; fix: route the newest open finding to the orchestrator, else re-run the check.
+    # It clears itself: a later passing step ends the drift, and the item with it
+    mfails="$(jq -r '.[] | select(.section != "closed" and .monitor != null) | .root as $r | .lane as $l
+        | ([.nodes[]? | select((.drift.kind // "") == "step-fail")][0] // empty) | [$r, $l, (.drift.stepref // "")] | @tsv' <<<"$view" 2>/dev/null \
+        | while IFS=$'\t' read -r r l ref; do
+            sum="" fails=0
+            if [ -n "$ref" ] && [ -f "$ref" ]; then
+                checks="$(grep -oE 'check [0-9]+: (ok|warn|fail)\b.*' "$ref" 2>/dev/null | sed -E 's/ · report: .*$//' | tail -50)"
+                sum="$(tail -1 <<<"$checks" | cut -c1-400)"
+                fails="$(sed -E 's/^check [0-9]+: ([a-z]+).*/\1/' <<<"$checks" | awk '{a[NR]=$0} END {n=0; for (i=NR; i>0 && a[i]=="fail"; i--) n++; print n}')"
+            fi
+            jq -cn --arg r "$r" --arg l "$l" --arg s "$sum" --argjson f "${fails:-0}" '{root: $r, lane: $l, summary: $s, fails: $f}'
+          done | jq -cs '.' 2>/dev/null)" || mfails='[]'
+    if [ "${mfails:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mx <(printf '%s' "$mfails") --slurpfile mf <(printf '%s' "$mstat") \
+        --argjson needs "${HERDR_GRAPH_MONITOR_FAIL_NEEDS:-3}" 'map(. as $l | ([$mx[0][] | select(.root == $l.root and .lane == $l.lane)][0]) as $x
+        | if $x == null then . else
+            ([$l.nodes[] | select((.drift.kind // "") == "step-fail")][0]) as $n
+            | ([$mf[] | select(.root == $l.root and .s.monitor == $l.lane) | (.s.findings // {}) | to_entries[]
+                | select(.value.state == "open" or .value.state == "acked")] | sort_by(.value.raised // 0) | last | .key // "") as $fid
+            | .attention -= ["\($n.node): step \($n.drift.ref) (\($n.agent))"]
+            | .monitor.check_failed = {node: $n.node, agent: ($n.agent // ""), check: ($n.drift.name // ""), ref: ($n.drift.stepref // ""), at: ($n.drift.at // ""),
+                summary: $x.summary, fails: $x.fails, finding: $fid,
+                tier: (if $x.fails >= $needs and $fid == "" then "needs" else "next" end),
+                fix: (if $fid != "" then {kind: "route", text: "Fix monitor finding \($fid) of lane \($l.lane)"}
+                      else {kind: "rerun", text: "Re-run the check of monitor lane \($l.lane): monitor.sh report-now --monitor \($l.lane) --repo \($l.root)"} end)} end)' <<<"$view")"; then view="$v2"; fi
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and
@@ -1157,7 +1356,7 @@ INGEST_STATUS_JQ='map(. as $l
     | ([$isf[] | select(.root == $l.root and .s.lane == $l.lane) | .s][0]) as $st
     | ([$isf[] | select(.root == $l.root) | .s as $s | ($s.fed // [])[] | select(.lane == $l.lane) | {lane: $s.lane, id}][0]) as $from
     | (if $st != null and (($l.pattern_name // $l.pattern // "") == "ingest")
-       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal,
+       then .ingest = ($st | {source, preset, instance, scope, query, mode, stopped, buffer, today, fed, proposal, board: (.board // null),
                               last_fetch: (.last_fetch // null), next_fetch: (.next_fetch // null), error: (.error // null)})
        else . end)
     | (if $from != null then .ingest_from = $from else . end))'
@@ -1221,6 +1420,17 @@ MONITOR_ROW_JQ='([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then 
                 left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
         + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end))}'
 
+# the session needs linked to each open lane ($nf[0], view_build) while the lane is not settled: an
+# agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user.
+# .waiting_needs [{session, id, title}] and one attention line per need; an empty list when none
+# shellcheck disable=SC2016
+WAITING_NEEDS_JQ='$nf[0] as $n | map(. as $l
+    | (($l.section // "") != "closed" and any(($l.nodes // [])[]; .live == "working" or (.status == "running" and .human == null and .live != "blocked"))) as $busy
+    | [if $busy then $n[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))
+        | {session, id, title: (if .title != "" then .title else (.text | split("\n") | .[0] | .[0:60]) end)} else empty end] as $w
+    | .waiting_needs = $w
+    | .attention = ((.attention // []) + [$w[] | "waiting for the lane: \(.title)"]))'
+
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor
 # block of view_build sets open_findings and the finding count of that line to findings_open_count (src/common.sh)
@@ -1264,7 +1474,7 @@ VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
     {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
-     recent: ((.recent // [])[-1:]), closed, close_id, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step, gh,
+     recent: ((.recent // [])[-1:]), closed, close_id, epic, created, priority, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step,
      prs: [(.prs // [])[] | {number, url, state, isDraft, reviewDecision, mergedAt} + (if .error then {error} else {} end)
        + (if (.checks | type) == "string" then {checks}
           elif (.checks | type) == "array" then {checks: [.checks[] | select(type == "object" and (pass | not))

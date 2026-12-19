@@ -28,8 +28,12 @@
 #       a data mark (lane.sh mark, references/data-rules.md) is never in it; health counts those lanes.
 #   session-monitor.sh health [--repo DIR]    read-only host health: engine loop count (exactly 1),
 #       the tick lock's age (warning past HERDR_GRAPH_SM_LOCK_MAX s, 600), the load, the memory of
-#       the engine's processes, main's last CI run (gh run list; unknown without gh). First line:
-#       HEALTH ok or HEALTH WARN. Writes nothing, takes no lock, runs no tick.
+#       the engine's processes, the process spawn rate over HERDR_GRAPH_SM_SPAWN_WINDOW s (2; from
+#       /proc/stat, warning past HERDR_GRAPH_SM_SPAWN_MAX a second, 300; unknown without it), main's
+#       last CI run (gh run list through gh_call, src/gh.sh: the user's budget and backoff). When the
+#       call waits or fails, the last known state with its age, else unknown. First line:
+#       HEALTH ok or HEALTH WARN. Writes only that last CI state (<state>/herdr-graph/gh/main-ci/),
+#       nothing in a repository; takes no tick lock, runs no tick.
 # Exit codes: 0 ok, 1 error, 2 usage, 6 not allowed.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -37,6 +41,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -204,8 +212,9 @@ health)
     r="$(repo_root "${repo:-$(pwd)}")" || die "not a git repository: ${repo:-$(pwd)}" 2
     warn=0 lines=""
     add() { lines="$lines$1"$'\n'; }
-    # engine processes: the loops (engine.sh loop, no flag) and their memory (resident KB)
-    procs="$(ps -eo pid=,rss=,args= 2>/dev/null | awk '$0 ~ /engine\.sh( |$)/')"
+    # engine processes: the loops (engine.sh loop, no flag) and their memory (resident KB);
+    # only a process that runs engine.sh (its command, or a shell's script), never one that names it (shellcheck engine.sh)
+    procs="$(ps -eo pid=,rss=,args= 2>/dev/null | awk '{ c = $3; sub(/.*\//, "", c); s = $4; sub(/.*\//, "", s) } c == "engine.sh" || (c ~ /^(ba|z|da|k)?sh$/ && s == "engine.sh")')"
     loops="$(awk '$NF == "loop" && $(NF-1) ~ /engine\.sh$/' <<<"$procs" | grep -c .)"
     if [ "$loops" -eq 1 ]; then add "engine loops: 1 (ok)"; else warn=1; add "engine loops: $loops (WARN: exactly 1 expected)"; fi
     add "engine memory: $(awk '{s += $2; n++} END {printf "%d KB in %d processes", s, n}' <<<"$procs")"
@@ -226,23 +235,68 @@ health)
     else ld="$(uptime 2>/dev/null | sed 's/.*load averages*: *//; s/,//g')"; fi
     cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo '?')"
     add "load: ${ld:-unknown} (1, 5, 15 min), $cpus CPUs"
+    # the process spawn rate: the processes started over a short window, from the kernel's counter
+    # (/proc/stat processes; Linux and WSL; unknown elsewhere). Many short processes a second (an
+    # event path that scans in a loop) load a host without any process count growing
+    ps1="$(awk '$1 == "processes" { print $2 }' "${HERDR_GRAPH_SM_PROC_STAT:-/proc/stat}" 2>/dev/null)"
+    sw="${HERDR_GRAPH_SM_SPAWN_WINDOW:-2}" smax="${HERDR_GRAPH_SM_SPAWN_MAX:-300}"
+    case "$sw" in '' | *[!0-9]* | 0) sw=2 ;; esac
+    case "$smax" in '' | *[!0-9]*) smax=300 ;; esac
+    case "$ps1" in
+        '' | *[!0-9]*) add "spawn rate: unknown (no process counter)" ;;
+        *)
+            sleep "$sw"
+            ps2="$(awk '$1 == "processes" { print $2 }' "${HERDR_GRAPH_SM_PROC_STAT:-/proc/stat}" 2>/dev/null)"
+            case "$ps2" in
+                '' | *[!0-9]*) add "spawn rate: unknown (no process counter)" ;;
+                *)
+                    rate=$(((ps2 - ps1) / sw))
+                    if [ "$rate" -gt "$smax" ]; then warn=1; add "spawn rate: $rate/s (WARN: over $smax/s)"
+                    else add "spawn rate: $rate/s (ok)"; fi ;;
+            esac ;;
+    esac
     # the data rules, phase 5: a marked lane (lane.sh mark) is never watched; only their count shows here
     np="$(for f in "$(lane_dir "$r")"/*.yaml; do [ -f "$f" ] && read_json "$f" 2>/dev/null | jq -r 'select(.pattern != "monitor" and ((.data.tags // []) | length) > 0 and ((.state // "") | IN("done", "closed", "") | not)) | .lane' 2>/dev/null; done | grep -c .)"
     [ "$np" -eq 0 ] || add "protected lanes not watched: $np"
-    # main's last CI run: read-only, one gh call; unknown without gh or an answer
+    # main's CI: the newest run of each workflow on main (gh lists newest first), the worst of them;
+    # read-only, one gh call through the limiter (src/gh.sh). Its last answer is kept for each
+    # repository: a call that waits or fails shows it, with its age, never as the state of now
     main="$(git -C "$r" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null)"
     main="${main#origin/}"
     main="${main:-main}"
-    ci=""
-    if command -v gh >/dev/null 2>&1; then
-        ci="$(cd "$r" && { if command -v timeout >/dev/null 2>&1; then timeout 20 gh run list --branch "$main" --limit 1 --json status,conclusion,headSha,workflowName; else gh run list --branch "$main" --limit 1 --json status,conclusion,headSha,workflowName; fi; } 2>/dev/null |
-            jq -r '.[0] // empty | "\(if (.conclusion // "") != "" then .conclusion else .status end) (\(.workflowName // "?"), \((.headSha // "")[0:7]))"' 2>/dev/null)"
+    ci="" seen="" why="no gh answer"
+    cf="$(gh_state_dir)/main-ci/$(printf '%s %s' "$r" "$main" | cksum | cut -d' ' -f1)"
+    if gh_installed; then
+        of="$(mktemp)" || die "no temporary file" 1
+        main_runs() { gh_read "$r" run list --branch "$main" --limit 30 --json status,conclusion,headSha,workflowName; printf '%s' "$GH_OUT" >"$of"; printf '%s' "$GH_ERR" >"$of.err"; return "$GH_RC"; }
+        run_limit 40 main_runs </dev/null; rc=$?
+        if [ "$rc" -eq 0 ]; then
+            ci="$(jq -r 'reduce .[] as $x ([]; if any(.[]; .workflowName == $x.workflowName) then . else . + [$x] end)
+                | map(. + {rank: (if ((.conclusion // "") | IN("", "success", "skipped", "neutral")) | not then 0 elif (.conclusion // "") == "" then 1 else 2 end)})
+                | (map(.rank) | min) as $m | map(select(.rank == $m)) | .[0] // empty | "\(if (.conclusion // "") != "" then .conclusion else .status end) (\(.workflowName // "?"), \((.headSha // "")[0:7]))"' "$of" 2>/dev/null)"
+        elif [ "$rc" -eq 124 ]; then why="gh did not answer in 40 s"
+        else why="$(cat "$of.err" 2>/dev/null)"; why="${why% (gh run list)}"; fi
+        rm -f "$of" "$of.err"
+    fi
+    if [ -n "$ci" ]; then
+        mkdir -p "${cf%/*}" 2>/dev/null && printf '%s\t%s\n' "$(date +%s)" "$ci" >"$cf.$$" 2>/dev/null && mv "$cf.$$" "$cf" 2>/dev/null
+    elif { IFS=$'\t' read -r seen ci <"$cf"; } 2>/dev/null && [ -n "$ci" ]; then
+        seen=", read $(($(date +%s) - $(gh_num "$seen" 0))) s ago (${why:-no gh answer})"
     fi
     case "$ci" in
-        "") add "$main CI: unknown (no gh answer)" ;;
-        success* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci" ;;
-        *) warn=1; add "$main CI: $ci WARN" ;;
+        "") add "$main CI: unknown (${why:-no gh answer})" ;;
+        success* | skipped* | neutral* | completed* | in_progress* | queued* | pending*) add "$main CI: $ci$seen" ;;
+        *) warn=1; add "$main CI: $ci$seen WARN" ;;
     esac
+    # the plugin copy: the loop's scripts folder (loop.code) and the one the last hook ran (hook.code,
+    # src/copies.sh copy_handover); two folders mean two plugin versions run at once
+    lc="" hc=""
+    { read -r lc <"$(state_root)/loop.code"; } 2>/dev/null
+    { read -r hc <"$(state_root)/hook.code"; } 2>/dev/null
+    if [ -n "$lc" ] && [ -n "$hc" ]; then
+        if [ "$lc" = "$hc" ]; then add "plugin copy: loop and hooks run $lc (ok)"
+        else warn=1; add "plugin copy: the loop runs $lc, the hooks run $hc (WARN: two copies run)"; fi
+    fi
     if [ "$warn" -eq 1 ]; then echo "HEALTH WARN"; else echo "HEALTH ok"; fi
     printf '%s' "$lines" ;;
 *) usage "$USAGE" ;;

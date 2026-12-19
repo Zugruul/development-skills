@@ -6,9 +6,12 @@ import type {MapLayout} from '../source/ui-state.js';
 import {detailBodyRows} from '../model/layout.js';
 import {actionButtons, tabSegments} from '../model/targets-cells.js';
 import type {ReportDoc} from '../model/report-doc.js';
-import type {Lane} from '../model/types.js';
+import type {TabData} from '../model/data-tab.js';
+import type {EpicsShow, Lane} from '../model/types.js';
+import {NO_BOARD_UI, type BoardUi} from '../model/ingest-board.js';
 import type {DetailTab} from '../state/intent.js';
 import type {PanelState} from '../state/update.js';
+import {ButtonText} from './ButtonText.js';
 import {LinesView} from './LinesView.js';
 import {sectionColor, theme} from './theme.js';
 import {type AuditFilter, type ObsTab} from '../model/observe.js';
@@ -38,8 +41,6 @@ interface Props {
   readonly narrow: boolean;
   readonly pending: PanelState['pending'];
   readonly outcomes: PanelState['outcomes'];
-  /** The first action of a scrolled action bar (state.actionOffset). */
-  readonly actionOffset?: number;
   /** The report tab's selected file. */
   readonly fileCursor?: number;
   /** The report tab's shown file as read. */
@@ -60,10 +61,18 @@ interface Props {
   readonly obsTab?: ObsTab;
   readonly auditFilter?: AuditFilter;
   readonly events?: ReportDoc | null;
+  /** The data tab: the monitor's streams as read, and the time window. */
+  readonly streams?: TabData | null | undefined;
+  readonly dataWindowMs?: number;
   /** The graph tab: the selected node's files (source/node-files.ts). */
   readonly files?: readonly NodeFile[];
   /** The link target under the mouse pointer (PanelState.hoverLink). */
   readonly hoverLink?: string | null;
+  /** The Look as drawn (model/look-cells.ts lookKey): a change draws the lines again. */
+  readonly drawKey?: unknown;
+  /** What the user opened or chose on an ingest lane's board, and the epics as read (the epic and initiative of a task). */
+  readonly board?: BoardUi;
+  readonly epics?: EpicsShow | null;
 }
 
 const NO_PEERS: readonly Lane[] = [];
@@ -87,12 +96,12 @@ function Tabs({lane, tab, width}: {readonly lane: Lane; readonly tab: DetailTab;
 }
 
 /** The detail's last row: the buttons that apply to the lane, from the same model a click is tested against. */
-function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number; readonly offset: number}) {
-  const buttons = actionButtons(lane, narrow, pending, outcomes, width, offset);
+function ActionBar({lane, narrow, pending, outcomes, width}: {readonly lane: Lane; readonly narrow: boolean; readonly pending: PanelState['pending']; readonly outcomes: PanelState['outcomes']; readonly width: number}) {
+  const buttons = actionButtons(lane, narrow, pending, outcomes, width);
   return (
     <Text wrap="truncate-end">
       {buttons.map((b, i) => (
-        <Text key={i} color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{i ? ' ' : ''}{b.text}</Text>
+        <Text key={i}>{i ? ' ' : ''}<ButtonText text={b.text} off={b.off !== undefined} /></Text>
       ))}
     </Text>
   );
@@ -101,10 +110,11 @@ function ActionBar({lane, narrow, pending, outcomes, width, offset}: {readonly l
 const NO_REAL: ReadonlyMap<string, string> = new Map<string, string>();
 
 /** One lane: header, tabs, a scrolling window of the tab's lines, and the action bar. */
-export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, actionOffset = 0, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, hoverLink = null, files = NO_FILES}: Props) {
+export const DetailView = memo(function DetailView({lane, tab, now, width, height, preview, scroll, narrow, pending, outcomes, fileCursor = 0, report = null, graphView = 'map', mapLayout = 'auto', mermaidSource = false, peers = NO_PEERS, real = NO_REAL, station = -1, graphNode = null, obsTab = 'metrics', auditFilter = 'all', events = null, streams, dataWindowMs = Number.POSITIVE_INFINITY, hoverLink = null, files = NO_FILES, drawKey = null, board = NO_BOARD_UI, epics = null}: Props) {
   const rows = detailBodyRows(height);
-  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files}) : []),
-    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events, files]);
+  const lines = useMemo(() => (lane ? detailLines(lane, tab, now, width, fileCursor, {graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, height: rows, station: preview ? -1 : station, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs, board, epics}) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- drawKey: the Look the renderers read (model/look-cells.ts)
+    [lane, tab, now, width, fileCursor, graphView, mapLayout, mermaidSource, peers, report, real, pending, outcomes, rows, station, preview, graphNode, obsTab, auditFilter, events, files, streams, dataWindowMs, drawKey, board, epics]);
   if (!lane) return <Box width={width} height={height}><Text color={theme.grey}>Select a lane to see its detail.</Text></Box>;
   return (
     <Box flexDirection="column" width={width} height={height} overflow="hidden">
@@ -115,10 +125,10 @@ export const DetailView = memo(function DetailView({lane, tab, now, width, heigh
       <Tabs lane={lane} tab={tab} width={width} />
       {tab === 'observe' ? <SubTabs tab={obsTab} width={width} /> : null}
       <Box flexDirection="column" marginTop={tab === 'observe' ? 0 : 1}>
-        <LinesView lines={lines} scroll={scroll} rows={rows} hoverOpen={hoverLink} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : 'PgUp PgDn ↑↓ wheel'} />
+        <LinesView lines={lines} scroll={scroll} rows={rows} hoverOpen={hoverLink} keys={preview ? 'Enter: detail' : tab === 'report' ? 'PgUp PgDn ↑↓ { } t , .' : tab === 'graph' && graphView === 'map' ? 'stations ↑↓ ←→ Enter w l · t time' : tab === 'graph' && graphView === 'time' ? 'PgUp PgDn ↑↓ · t map' : tab === 'observe' ? `← → sub-tabs${obsTab === 'audit' ? ' · < > filter' : ''} · PgUp PgDn ↑↓` : tab === 'data' ? 'PgUp PgDn ↑↓ · w window' : 'PgUp PgDn ↑↓ wheel'} />
       </Box>
       <Box flexGrow={1} />
-      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} offset={actionOffset} />
+      <ActionBar lane={lane} narrow={narrow} pending={pending} outcomes={outcomes} width={width} />
     </Box>
   );
 });

@@ -1,0 +1,50 @@
+Wi-Fi:
+
+      Software Versions:
+          CoreWLAN: 16.0 (1657)
+          IO80211_driverkit: 1200.12.2
+      Interfaces:
+        en0:
+          Card Type: Wi-Fi  (0x14E4, 0x4387)
+          Firmware Version: wl0: Example 1.0
+          MAC Address: 02:00:00:00:00:aa
+          Locale: FCC
+          Country Code: US
+          Supported PHY Modes: 802.11 a/b/g/n/ac/ax
+          Supported Channels: 1 (2GHz), 6 (2GHz), 11 (2GHz), 36 (5GHz), 40 (5GHz), 44 (5GHz), 149 (5GHz)
+          Wake On Wireless: Supported
+          AirDrop: Supported
+          Status: Connected
+          Current Network Information:
+            ExampleNet:
+              PHY Mode: 802.11ax
+              Channel: 36 (5GHz, 80MHz)
+              Country Code: US
+              Network Type: Infrastructure
+              Security: WPA2 Personal
+              Signal / Noise: -58 dBm / -92 dBm
+              Transmit Rate: 576
+              MCS Index: 11
+          Other Local Wi-Fi Networks:
+            Neighbour-A:
+              PHY Mode: 802.11ac
+              Channel: 36 (5GHz, 80MHz)
+              Network Type: Infrastructure
+              Security: WPA2 Personal
+              Signal / Noise: -49 dBm / -92 dBm
+            Neighbour-B:
+              PHY Mode: 802.11ax
+              Channel: 44 (5GHz, 80MHz)
+              Network Type: Infrastructure
+              Security: WPA3 Personal
+              Signal / Noise: -70 dBm / -92 dBm
+            Neighbour-C:
+              PHY Mode: 802.11n
+              Channel: 1 (2GHz, 20MHz)
+              Network Type: Infrastructure
+              Security: WPA2 Personal
+              Signal / Noise: -80 dBm / -92 dBm
+        awdl0:
+          MAC Address: 02:00:00:00:00:cc
+          Supported PHY Modes: 802.11 a/b/g/n/ac/ax
+          Status: Inactive

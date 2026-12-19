@@ -17,6 +17,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions. R
 - **Follow the design system** of the findings. Every mini-mock uses its tokens and components. A mock that breaks it says so in its summary, as an explicit deviation. When the findings name no design system and no answer of the user, stop and ask (the `NEED DECISION:` line of the Ask section).
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line, and never a loop without a time limit.
 
 ## Tools and sources
@@ -27,7 +28,7 @@ The ui-design plugin's skills: `ui-design:ui-mode` and `ui-design:ui-options` (O
 3. Present each round as the `ui-design:ui-options` skill says: the page in `docs/ui-options/`, its a11y gate in both themes, `$HUB ask`.
 4. **The hub answer channel.** After every `$HUB ask`, wait for the answer with `ui-hub.sh wait --id <round id>`, as the ui-options skill says:
    - Claude Code: run it with `run_in_background` true. Its end wakes you.
-   - Codex and OpenCode: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
+   - Codex, OpenCode and agy: no finished background command starts a new turn. Read `answers --consume --id <round id>` between steps; when only the answer is left, wait in the foreground with a limit under your shell's timeout, and call it again while it prints `WAITING`.
    Always scope `answers --consume` to your own round id: the hub is shared with other agents.
 5. Stop the rounds when the picks are clear, or when the user says so. Do not ask more than needed.
 
@@ -48,6 +49,7 @@ In `{output_path}`, write: the taste profile path, the research findings path fr
 ## Ask
 When you need a decision (an ambiguous requirement, a missing plugin, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

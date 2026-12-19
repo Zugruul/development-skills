@@ -12,6 +12,12 @@
 # (state queued, with their start condition; old session entries not migrated yet). Then the session
 # file: standing answers (and the standing kind and dialog choices kept in the
 # scratch folder), renames, notes and files.
+# While the engine loop runs and each repository's view.json is newer than its open lane files and
+# live.json (view_changes below), the view is read as it is, with no drift.sh and no tick: the same
+# block in a few seconds. While the loop runs and a lane file or live.json is newer than its view, the
+# view is read at once too: each lane it changed says "changed since the last tick", a lane file the
+# view lacks is named, and drift.sh and a tick run in the background. Else (no loop, no view, and
+# with --fetch) drift.sh and a tick run first, as above.
 # Without --session, the session is the one whose pane is $HERDR_PANE_ID (session.sh find).
 #   --hook pre-compact     write a fresh block to <session folder>/<session>.resume.md
 #   --hook session-start   the same, and print it as Claude Code additionalContext JSON
@@ -27,6 +33,11 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+ot_begin
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
+copy_handover resume.sh "$@"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
 # shellcheck source=src/goalline.sh
@@ -48,6 +59,8 @@ $2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
+# the resume time in the operation time log (src/optime.sh); a hook or --settings run is no resume
+[ -n "$hook" ] || [ "$settings" -eq 1 ] || trap 'ot_end resume' EXIT
 
 write_file() { # path, text: temporary file, then rename
     local tmp
@@ -88,13 +101,23 @@ fresh_or_stale() {
 # Every setting of /herdr-graph-engineering:settings and its value. They live in the session file,
 # so they persist across sessions and compactions.
 settings_block() { # session
-    local n
+    local n t i=0 pids=()
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
-    for n in afk auto-ask auto-merge auto-done auto-close close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents; do
-        bash "$HERE/session.sh" setting "$n" status --session "$1" 2>/dev/null | sed 's/^/  /'
+    # each line is its own command: they run at the same time, and print in this order
+    t="$(mktemp -d)" || return 0
+    for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents artifact-proofs; do
+        i=$((i + 1))
+        bash "$HERE/session.sh" setting "$n" status --session "$1" </dev/null >"$t/$i" 2>/dev/null &
+        pids+=("$!")
     done
-    bash "$HERE/autocompact.sh" status 2>/dev/null | sed 's/^/  /'
-    bash "$HERE/feedback.sh" state --session "$1" 2>/dev/null | sed 's/^/  /'
+    bash "$HERE/autocompact.sh" status </dev/null >"$t/$((i + 1))" 2>/dev/null &
+    pids+=("$!")
+    bash "$HERE/feedback.sh" state --session "$1" </dev/null >"$t/$((i + 2))" 2>/dev/null &
+    pids+=("$!")
+    # only these: a bare wait also waits for a detached refresh or panel restore of this shell
+    wait ${pids[@]+"${pids[@]}"}
+    for ((n = 1; n <= i + 2; n++)); do sed 's/^/  /' "$t/$n"; done
+    rm -rf "${t:?}"
 }
 
 if [ "$settings" -eq 1 ]; then
@@ -187,27 +210,80 @@ $repos
 EOF
 [ "${#rargs[@]}" -gt 0 ] || rargs=(--repo "$(pwd)")
 
-if [ "$fetch" -eq 1 ]; then
-    # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
-    bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
-    bash "$HERE/engine.sh" tick --act ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+# view_changes: 1 (a tick must run first) unless the engine loop runs and each repository with open
+# lane files has a view.json. Else it prints what is newer than a repository's view.json, one line
+# "<path><TAB><what><TAB><repository>" each: a lane file, or the lane folder for its live.json (the
+# agents' live state of each lane there); nothing when the view is current (drift.sh rebuilds the
+# view after a read that changed it). A tick touches view.json also when its text is the same
+# (src/view.sh view_put), so its time says when the view was last current; the loop ticks every
+# minute and the hooks and lane writes start a tick at once. The view is read as it is: a tick of
+# every repository here took most of resume's time (84 s on a host with 6 repositories).
+view_changes() {
+    local i r d f
+    loop_pid_live || return 1
+    for ((i = 1; i < ${#rargs[@]}; i += 2)); do
+        r="${rargs[$i]}"
+        d="$(lane_dir "$r" 2>/dev/null)" || return 1
+        compgen -G "$d/*.yaml" >/dev/null || continue
+        [ -f "$d/view.json" ] || return 1
+        [ ! -e "$d/live.json" ] || [ "$d/view.json" -nt "$d/live.json" ] || printf '%s\t%s\t%s\n' "$d" "the agents' live state" "$r"
+        for f in "$d"/*.yaml; do
+            [ "$d/view.json" -nt "$f" ] || printf '%s\t%s\t%s\n' "$f" "its lane file" "$r"
+        done
+    done
+}
+# bg_tick: what the slow path ran first (drift.sh, then a tick), detached, one at a time: the next
+# event or resume brings the new picture. Its pid file is written before it starts and removed
+# last, by the tick's own process.
+bg_tick() {
+    local pf pid drift=0
+    pf="$(dirname "$(session_dir)")/resume-tick.pid"
+    pid="$(cat "$pf" 2>/dev/null)"
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 0
+    mkdir -p "$(dirname "$pf")" 2>/dev/null
+    printf '%s\n' "$$" >"$pf"
+    herdr_bin && drift=1
+    bash -c 'pf="$1" here="$2" drift="$3"; shift 3; printf "%s\n" "$$" >"$pf"
+        [ "$drift" -eq 0 ] || bash "$here/drift.sh" --quiet "$@"
+        bash "$here/engine.sh" tick --wait --no-gh "$@"
+        rm -f "$pf"' _ "$pf" "$HERE" "$drift" ${rargs[@]+"${rargs[@]}"} </dev/null >/dev/null 2>&1 &
+}
+# only the open lanes (status.sh --open): the block shows no closed lane, and a repository keeps hundreds
+changes=""
+if [ "$fetch" -eq 0 ] && changes="$(view_changes)"; then
+    view="$(bash "$HERE/status.sh" --json --open --cached ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
+    [ -z "$changes" ] || bg_tick
+else
+    changes=""
+    if [ "$fetch" -eq 1 ]; then
+        # the tick reads only the cache: refresh it first (15 s gap per repository, never in backoff)
+        bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+        bash "$HERE/engine.sh" tick --act ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+    fi
+    # what finished agents printed as their RESULT line (drift.sh writes only its cache)
+    herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
+    view="$(bash "$HERE/status.sh" --json --open --wait ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 fi
-# what finished agents printed as their RESULT line (drift.sh writes only its cache)
-herdr_bin && bash "$HERE/drift.sh" --quiet ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1
-view="$(bash "$HERE/status.sh" --json --wait ${rargs[@]+"${rargs[@]}"} 2>/dev/null)" || view="[]"
 [ -n "$view" ] || view="[]"
 
 # Add each open lane's own facts that status.sh leaves out: done checks, extra ones, notes.
-lanes="[]"
+lanes="[]" seenfiles=""
 while IFS="$(printf '\t')" read -r root lane; do
     [ -n "$lane" ] || continue
     f="$(lane_file "$root" "$lane")"
     extra='{}'
     [ -f "$f" ] && extra="$(read_json "$f" | jq -c '{cleanup: (.cleanup // ""), done: (.done // []), done_extra: (.done_extra // []), notes: (.notes // []), open_goals: [(.goals // [])[] | select(.ended == null) | {node, text}]}')"
+    # what changed after the view: the lines of this lane come from the view before it
+    changed="$(awk -F "\t" -v f="$f" -v d="$(dirname "$f")" '$1 == f || $1 == d {print $2}' <<<"$changes")"
+    [ -f "$f" ] || changed="its lane file is gone (closed or removed)"
+    extra="$(jq -c --arg c "$changed" '. + {changed: ($c | split("\n") | map(select(. != "")))}' <<<"$extra")"
+    seenfiles="$seenfiles|$f|"
     # the view and one lane's notes can be larger than one argument may be: they go through files
     lanes="$(jq -c --slurpfile v <(printf '%s' "$view") --slurpfile e <(printf '%s' "$extra") --arg r "$root" --arg l "$lane" \
         '$e[0] as $e | $v[0] as $v | . + [($v[] | select(.root == $r and .lane == $l)) + $e]' <<<"$lanes")"
 done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"$view")
+# lane files the view does not hold yet: a lane made after the last tick
+newlanes="$(awk -F "\t" -v seen="$seenfiles" '$1 ~ /\.yaml$/ && index(seen, "|" $1 "|") == 0 {n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print "lane " n " (repo " $3 "): new since the last tick, not in the view yet; the tick in the background adds it"}' <<<"$changes")"
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
 LANE_JQ="$RETRY_TEXT_JQ"'
@@ -263,6 +339,7 @@ def next:
 def block:
     "lane \(.lane)  [\(.section)]  \(.pattern)  repo \(.root)" + (if .branch != "" then "  branch \(.branch)" else "" end)
       + (if .workspace != "" then "  workspace \(.workspace)" else "" end) + (if .owner != "" then "  owner \(.owner)" else "" end),
+    ((.changed // [])[] | "  changed since the last tick: \(.); the lines of this lane are from the view before it"),
     "  idea: \(.idea | one)",
     "  nodes: \([.nodes[] | "\(.node) \(.status)" + (if .result != "" then " \(.result)" else "" end)
                  + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
@@ -287,6 +364,7 @@ render() {
         printf 'RESUME at %s: no session file%s; record one with session.sh set --key pane --value "$HERDR_PANE_ID"\n' "$(now)" "${HERDR_PANE_ID:+ for pane $HERDR_PANE_ID}"
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
+    [ -z "$changes" ] || printf 'VIEW: %s change(s) since the last tick, marked "changed since the last tick" below; a tick runs in the background, and the next event or resume.sh brings the new picture.\n' "$(grep -c . <<<"$changes")"
     echo
     settings_block "${name:-graph}"
     echo
@@ -314,6 +392,7 @@ render() {
         printf '  next: %s\n' "$nx"
     done
     [ "$n" -gt 0 ] || echo "  (no open lanes)"
+    [ -z "$newlanes" ] || printf '%s\n' "$newlanes" | sed 's/^/  /'
     echo
     echo "QUEUED LANES (state queued: the engine starts each when its start condition holds)"
     jq -r '[.[] | select((.start // null) != null)] | if length == 0 then "  (none)" else .[] | "  \(.lane): \(.start.text)" + (if .start.brief != "" then " brief \(.start.brief)" else "" end) + (if .start.error != "" then "; its start failed: \(.start.error)" else "" end) end' <<<"$lanes"
@@ -321,7 +400,7 @@ render() {
     jq -r '(.queued // []) | if length == 0 then empty else "  NOT MIGRATED: \(length) queued entr\(if length == 1 then "y" else "ies" end) in the session file; after the user approved their pattern and gate: session.sh migrate-queued --pattern P --gate CMD", (.[] | "    #\(.id) \(.lane // "(no lane)")" + (if .repo then " (repo \(.repo))" else "" end) + (if .ref then " brief \(.ref)" else "" end) + ": \(.text)") end' <<<"$sess"
     if [ -n "$name" ]; then
         afk_line "$name"
-        for t in automerge autodone autoclose; do
+        for t in automerge autodone autoclose autoopenplans; do
             printf '%s %s\n' "$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]')" "$(jq -r --arg k "$t" '(.[$k] // {}) as $a | "session \($a.session // "" | if . == "" then "off" else . end)" + ([($a.repos // {}) | to_entries[] | ", repository \(.key) \(.value)"] + [($a.lanes // {}) | to_entries[] | ", lane \(.key) \(.value)"] | join(""))' <<<"$sess")"
         done
         # while auto-merge is on: MISSING names the fix for a Claude Code permission stop of merge.sh

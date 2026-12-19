@@ -47,7 +47,7 @@ afk_checks() {
     br="$(jq -r '.branch // ""' <<<"$lj")"
     jq -e --arg b "$br" '(.pr // "") != "" and (.facts.pr.state // "") == "MERGED" and $b != "" and (.facts.pr.headRefName // "") == $b' >/dev/null 2>&1 <<<"$lj" ||
         { wait_on "3. its pull request merged from the lane's branch: not so in the facts"; return 1; }
-    wt="$(jq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned") | .path // empty][0] // ""' <<<"$lj")"
+    wt="$(jq -r '[(.owned // [])[] | select(.kind == "worktree" and .status == "owned" and (.extra | not)) | .path // empty][0] // ""' <<<"$lj")"
     [ -n "$wt" ] && [ -d "$wt" ] || { wait_on "8. the folder is a linked worktree, not a main or adopted checkout: the lane owns no worktree folder"; return 1; }
     # 4. no changed or untracked file, no commit beyond the merged head
     head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"

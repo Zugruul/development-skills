@@ -86,7 +86,7 @@ test('a view from the engine with live asks and no recorded question shows each 
   assert.equal(rows.filter((t) => t.includes(' asks: ')).length, 2, rows.join('\n'));
 });
 
-test('the action bar fits at every width from 14 columns with every action and every mark at once', () => {
+test('the action bar fits at every width from 14 columns with every mark, key and word; whole buttons drop from the right', () => {
   const l: Lane = {...base, section: 'done', questions: [q(7, 'Retry?')], prs: FIXTURE.lanes.flatMap((x) => x.prs).slice(0, 1)};
   const k = laneKey(l);
   const marks: [Map<string, string>, Map<string, {ok: boolean; message: string}>][] = [
@@ -100,8 +100,10 @@ test('the action bar fits at every width from 14 columns with every action and e
       const buttons = actionButtons(l, true, pending, outcomes, width);
       const cells = buttons.reduce((n, b) => n + b.text.length, 0) + Math.max(0, buttons.length - 1);
       assert.ok(cells <= width, `at ${width}: "${buttons.map((b) => b.text).join(' ')}" is ${cells} cells`);
-      assert.deepEqual(buttons.map((b) => b.intent.type), all, `every action at ${width}`);
-      if (pending.size) assert.ok(buttons.some((b) => b.text.includes('…')) && buttons.some((b) => b.text.includes('✗')), `marks show at ${width}`);
+      assert.deepEqual(buttons.map((b) => b.intent.type), all.slice(0, buttons.length), `whole buttons drop from the right at ${width}`);
+      for (const b of buttons) assert.match(b.text, /^\[\S+ \S/, `key and word at ${width}: ${b.text}`);
+      if (pending.size) assert.ok(buttons.some((b) => b.text.includes('…')), `marks show at ${width}`);
+      if (width === 70 && !pending.size) assert.deepEqual(buttons.map((b) => b.intent.type), all, 'every action at 70');
     }
   }
 });

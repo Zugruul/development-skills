@@ -18,7 +18,9 @@ Run `pwd` and check the checkout is at the pull request's head commit. Read the 
 - No personal data and no AI attribution in anything you write. Never read secrets or credential files.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
+- **CI.** Read the CI of a pull request with `bash {scripts}/pr-ci.sh --pr <url>`; to wait for it, add `--wait --timeout <seconds>`. It reads the engine's GitHub facts (about a minute old; it prints their age) and sends nothing to GitHub: never a loop with `gh pr checks`, `gh pr view` or `gh run`. Each of those calls takes from the user's GitHub limit, which every lane shares. Read a failed job's log once, with `gh run view <run> --log-failed`.
 
 ## Tools and sources
 The threads file named in the brief (the pull request's reviews and review comments, read once for every reviewer by `pr-threads.sh`: do not read them again with `gh`), the code at the head commit, the other checkouts named in the brief, tests. Use `gh` only for what the file does not hold, and say so in the draft. A `Not read for you: <url>` line means the engine could not read that pull request: make the read-only calls it names, every page.
@@ -31,6 +33,7 @@ Write the draft to `{output_path}` in the draft format pasted below this brief (
 ## Ask
 When you need a decision, stop and ask it in this pane, then wait.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

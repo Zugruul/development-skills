@@ -87,6 +87,7 @@ hpr on 7 false IN_PROGRESS
 out="$(hd engine tick --repo "$H_REPO" 2>&1)"
 check "merge.sh merges it" "pr merge https://github.com/o/r/pull/7" "$(cat "$H_TMP/gh.log")"
 check "the line says so" "DID on merged" "$out"
+check "the record names the check that still ran" "CI: 0 passed, 1 still running (ci), not waited for: hotfix lane" "$(hd session show --json | jq -r '[.decisions[] | select(.class == "merge" and .lane == "on") | .why] | last')"
 hd engine tick --repo "$H_REPO" >/dev/null 2>&1
 check "the lane is merged" "merged" "$(hl on .state)"
 check "the assert node is not skipped by the merge: the engine starts it" "running" "$(hl on .nodes.assert.status)"
@@ -97,6 +98,16 @@ check_absent "no <base> is left in the assert brief" "<base>" "$H_AB"
 check_absent "no undefined \$TMP in the assert brief" "\$TMP" "$H_AB"
 check_absent "no {scratch} is left in the assert brief" "{scratch}" "$H_AB"
 check "the worktree goes to a defined scratch folder" "git worktree add --detach \"${TMPDIR:-/tmp}/herdr-graph/on-assert-" "$H_AB"
+
+echo "== hotfix: an assert whose agent is gone holds the lane with a DO line, never a silent WAIT =="
+cp "$H_TMP/state.json" "$H_TMP/state.keep.json"
+jq --arg a "$(hl on .nodes.assert.agent)" 'del(.agents[$a]) | .agents.other = {name: "other", pane_id: "w9:p1", agent: "claude", agent_status: "idle", state_change_seq: 1, screen: "idle"}' \
+    "$H_TMP/state.keep.json" >"$H_TMP/state.json"
+out="$(hd engine tick --repo "$H_REPO" 2>&1)"
+check "the tick says the assert agent is gone, with the action" "DO on after the merge: assert agent gone; next: record its result (lane.sh node --lane on --node assert) or start it again" "$out"
+check_absent "no plain WAIT for it" "WAIT on after the merge: assert first" "$out"
+check "the lane stays merged" "merged" "$(hl on .state)"
+cp "$H_TMP/state.keep.json" "$H_TMP/state.json"
 
 echo "== hotfix: a failed assert asks the user =="
 hd lane node --repo "$H_REPO" --lane on --node assert --status "done" --result fail --ref /tmp/assert.md >/dev/null 2>&1

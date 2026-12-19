@@ -13,7 +13,10 @@ import {buildRows} from '../src/model/rows.js';
 import {startMessage} from '../src/model/start-message.js';
 import type {Lane, LiveAsk, ViewSnapshot} from '../src/model/types.js';
 import {answerPrompt} from '../src/source/effects.js';
-import {INITIAL, NO_EXTENT, settle, update, type Context, type Effect} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, settle, update, type Context, type Effect} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {panelLayout} from '../src/model/layout.js';
 
 const base = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;

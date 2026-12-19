@@ -27,6 +27,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 # shellcheck source=src/owndiff.sh
 . "$HERE/src/owndiff.sh"
 
@@ -56,7 +58,7 @@ if [ -z "$base" ]; then
     git rev-parse --verify -q "$base^{commit}" >/dev/null || base=main
 fi
 if git rev-parse --verify -q "refs/remotes/$base" >/dev/null; then
-    git fetch -q "${base%%/*}" "${base#*/}" || die "BUMP REFUSED: could not fetch $base" 6
+    git_limit fetch -q "${base%%/*}" "${base#*/}" || die "BUMP REFUSED: could not fetch $base" 6
 fi
 tip="$(git rev-parse --verify -q "$base^{commit}")" || die "BUMP REFUSED: no such base: $base" 6
 fork="$(git merge-base "$tip" HEAD)" || die "BUMP REFUSED: no common history with $base" 6

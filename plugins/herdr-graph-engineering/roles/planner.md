@@ -18,6 +18,7 @@ Read the repository's own instructions and the parts of the code the idea touche
 - One idea is one lane: draft ONE graph that finishes the whole task, never a set of lanes (one per phase or part). When the work is too big for one pull request, the same lane opens several in sequence. When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add a comment block `# Split suggestion` below the graph, one line per part: `# - <part> | <why>`. It is only a suggestion to the user; only the user decides.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Output
@@ -25,9 +26,15 @@ Write the pattern as YAML to `{output_path}`, then below it, as comments (`# ...
 
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
 
+## A plan for the user
+When you wrote a plan the user must approve and you wait for their decision, record it once, before your RESULT line:
+`bash {scripts}/lane.sh plan --repo {repo} --lane {lane} --ref <the plan, .md or .html>`.
+It puts the plan in NEEDS YOU with an [open plan] link and the options approve, decline, steer and fix, and wakes the orchestrator. A Markdown plan gets its HTML view. Write a Markdown plan with the sections of `references/brief-format.md`, "Plan files" (a plain-words part, then a technical part, with Mermaid, a breakdown table and charts), concise and coherent, unless the setting `plan-format` names another presentation. Any other document you write for the user (a guide, a report) follows "Document views" in the same file. A new revision replaces the open item: record each revision the same way.
+
 ## Ask
 When the idea is unclear, stop and ask in this pane.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

@@ -21,7 +21,7 @@ const TABS = /1 graph●?\s+(2 report(·\d+)?|rep)\s+(3 act(·\d+)?|act)\s+(4 in
 
 /** The frame of a side panel (40 x 30) after n, Enter: the detail of checkout-retry. */
 async function detailFrame(columns = 40, rows = 30): Promise<string[]> {
-  const app = render(<App source={new MockSource(FIXTURE)} effects={quiet} size={{columns, rows}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(FIXTURE)} effects={quiet} size={{columns, rows}} mouse={false} />);
   app.stdin.write('n');
   await tick();
   app.stdin.write('\r');
@@ -40,14 +40,15 @@ test('side panel: the lane list stays on top with the detail open', async () => 
   const above = lines.slice(0, divider);
   assert.ok(above.some((l) => /▾ checkout-retry/.test(l)) && above.some((l) => /reload-plugins/.test(l)),
     `the selected lane and the row above it are list rows above the detail:\n${lines.join('\n')}`);
-  assert.ok(lines.slice(tabs).some((l) => /Question \(live, a: answer\)/.test(l)), 'the detail body shows the graph tab');
+  assert.ok(lines.slice(tabs).some((l) => /PULL REQUESTS/.test(l)), 'the detail body shows the graph tab, from its first line');
 });
 
 test('wide pane: the detail opens beside the list, which stays', async () => {
   const lines = await detailFrame(130, 30);
-  assert.match(lines[0] ?? '', /▌control│standup/, 'the top tabs are the first line');
+  assert.match(lines[0] ?? '', /▌control│epics│standup/, 'the top tabs are the first line');
   assert.match(lines[1] ?? '', /● \d+ needs/, 'the overview strip is under them (m hides it)');
-  assert.match(lines[2] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the strip:\n${lines.join('\n')}`);
+  assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card is under the strip (m hides both)');
+  assert.match(lines[9] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the card (its id line and a Reason of 2 lines):\n${lines.join('\n')}`);
 });
 
 const hasScript = spawnSync('script', ['--version']).status === 0;

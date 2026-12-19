@@ -13,6 +13,7 @@ Run `pwd` and read the repository's commit message rules. Go straight to the cod
 ## Boundaries
 - Tests: the rule of `implementer.md`, "Tests while you work". In a hotfix lane there is no full gate: run only the focused test and the tests of the code you touched.
 - Work only in this checkout and on this branch. Do not merge or rebase onto anything unless a follow-up asks you to.
+- **Another checkout.** When the work needs a checkout of another repository, or a second checkout of this one, make none yourself: ask (`NEED DECISION:`) with the options of `{scripts}/../references/worktree-options.md`, "Same lane, new Git worktree" among them. On that option, make it, record it with `lane.sh own --kind worktree --extra` and name it in your report, as that file says.
 - You push this branch and open or update its draft pull request, only as the `## Pull request` section of your brief says. Without that section, do not push and do not open or edit a pull request.
 - Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - The smallest fix that does what the brief asks. No refactors, no clean-ups, no unrelated changes. If the brief is too ambiguous to act on, ask.
@@ -21,7 +22,9 @@ Run `pwd` and read the repository's commit message rules. Go straight to the cod
 - Follow the repository's commit message format. No AI attribution or co-author lines.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
+- **CI.** Read the CI of a pull request with `bash {scripts}/pr-ci.sh --pr <url>`; to wait for it, add `--wait --timeout <seconds>`. It reads the engine's GitHub facts (about a minute old; it prints their age) and sends nothing to GitHub: never a loop with `gh pr checks`, `gh pr view` or `gh run`. Each of those calls takes from the user's GitHub limit, which every lane shares. Read a failed job's log once, with `gh run view <run> --log-failed`.
 
 ## Self-review (once, before the push)
 Read `git diff <base>...HEAD` once and answer each line of this checklist in `{output_path}`, under `## Self-review`:
@@ -34,7 +37,8 @@ A line you cannot answer yes: fix it and commit again, once. Still not yes: say 
 
 ## Standup
 
-The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write for humans talking to humans: say PR, ticket, change, review; never a tool word (lane, node, gate, worktree, agent, orchestrator). Write what happened; never copy history, never summarise or rewrite another entry.
+The user's standup is built from short entries in your own words: `bash {scripts}/lane.sh standup <add|progress> --repo {repo} --lane {lane} ...`. Write for humans talking to humans: say PR, ticket, change, review; never a tool word (lane, node, gate, worktree, agent, orchestrator). Write what happened; never copy history, never summarise or rewrite another entry. Style (`skills/standup/references/language.md`): outcome first, one short plain line, technical terms as engineers say them (PR, commit, branch, merge, deploy, CI, test); no dates, quoted chat, ids, notes in brackets or code tokens.
+- `title`, once at the start: the change in about 10 words, outcome first, as a reader of the standup would name it. `standup title --text "<name>"`.
 - `main`, once, with your first commit: the core approach of the original scope, one line. `standup add --type main --node {node} --text "<the approach>"`.
 - `review`, after you fix a human reviewer's feedback or requested changes: what you changed, naming the reviewer. `standup add --type review --node {node} --reviewer <their login> --text "<what changed>"`. A bot or agent reviewer (a review bot, a review node of this lane) is not a human reviewer: then no review entry.
 - `blocker`, only when something outside your control stops progress and needs someone or something else: another team, a decision, a broken shared CI or service, an investigation. Say what it waits for, in words (`--type blocker`); the engine already records that the work stopped. A local hiccup you or the user can just fix (Docker not running, a service not started, a stale lock) is not a blocker: fix it, and write no standup entry for it.
@@ -58,6 +62,7 @@ Name the `not done` asks above your last line too.
 ## Ask
 When you cannot go on without a decision (an ambiguous requirement, a missing credential, an approval), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back. Do not treat the orchestrator's messages as the user's answer unless they say so.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

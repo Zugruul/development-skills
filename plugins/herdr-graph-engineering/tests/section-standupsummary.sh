@@ -44,7 +44,11 @@ check_eq "feat(scope): x gives X" "Standup timeline, the standup tab" "$(nm "fea
 check_eq "fix!: y gives Y" "Y is fixed" "$(nm "fix!: y is fixed")"
 check_eq "no prefix: the words, first letter upper case" "Plain words" "$(nm "plain words")"
 check_eq "a ticket key is left out" "Pay faster" "$(jq -rn "$STANDUP_JQ"' "feat: PAY-12 pay faster" | su_name("PAY-12")')"
-check_eq "a long title ends with …" "true" "$(nm "feat: $(printf 'word %.0s' $(seq 1 40))" | jq -R 'endswith("…") and length <= 101')"
+check_eq "a long title with no clause boundary stays whole, no …" "true" "$(nm "feat: $(printf 'word %.0s' $(seq 1 40))" | jq -R 'endswith("…") | not' )"
+check_eq "a long title with no clause boundary keeps every word" "40" "$(nm "feat: $(printf 'word %.0s' $(seq 1 40))" | wc -w | tr -d ' ')"
+SS_LONG="adjust standup language to be concise, coherent and good for standups; keep the PR column aligned; wrap long lines under the text"
+check_eq "a long text ends at its last clause boundary within 100 characters" "Adjust standup language to be concise, coherent and good for standups; keep the PR column aligned" "$(nm "$SS_LONG")"
+check_eq "a long text before a dash ends at the dash" "Complete the system health monitor (monitors-extended) with the GPU, swap, disk and temperatures" "$(nm "complete the system health monitor (monitors-extended) with the GPU, swap, disk and temperatures - alias monitor-system-health for the old name")"
 
 echo "== standup summary: done, still going, names, own PRs =="
 P1='https://github.com/o/r/pull/1'
@@ -226,7 +230,24 @@ check_eq "a vanished file is left out; every other file keeps its own place (ope
 id1="$(ssids | grep '/a.yaml$')"
 # the same size in the same second, written as lane.sh writes (a new file moved over the old one)
 printf 'b\n' >"$SSI/a.new" && mv "$SSI/a.new" "$SSI/a.yaml"
-check_rc "a rewrite of the same size in the same second gives a new stamp" 1 "$([ "$(ssids | grep '/a.yaml$')" = "$id1" ]; echo $?)"
+check_rc "a rewrite of the same size in the same second gives a new stamp" 1 "$([ "$(ssids | grep '/a.yaml$')" = "$id1" ] && echo 0 || echo 1)"
+
+echo "== view-standup.json: a failed build says why, never \"needs a newer engine\" =="
+# a jq program the jq on PATH cannot compile (the jq 1.7.1 case): one stderr line with the jq error,
+# the reason in view-standup.error for the panel, the last good summary kept; a good build removes it
+SF_DIR="$SS_TMP/failfolder"
+mkdir -p "$SF_DIR" && cp "$SS_DIR"/*.yaml "$SF_DIR/" && printf '{"kept":1}\n' >"$SF_DIR/view-standup.json"
+# shellcheck source=/dev/null
+sfwrite() { (cd "$SS_REPO" && export TZ=UTC && . "$PLUGIN/scripts/src/common.sh" && . "$PLUGIN/scripts/src/standup.sh" && STANDUP_JQ="${1:-$STANDUP_JQ}" && rm -f "$SF_DIR/view-standup.key" && standup_view_write "$SF_DIR"); }
+sferr="$(sfwrite 'def broken: capture("x")? .w; ' 2>&1 >/dev/null)"
+check "the engine prints one line with the jq error" "standup summary failed: jq: error" "$sferr"
+check_eq "one line only" "1" "$(printf '%s\n' "$sferr" | grep -c .)"
+check "the reason is kept for the panel" "jq: error" "$(cat "$SF_DIR/view-standup.error" 2>/dev/null)"
+check_eq "the last good summary is kept" '{"kept":1}' "$(cat "$SF_DIR/view-standup.json")"
+check_eq "the same reason again prints nothing" "" "$(sfwrite 'def broken: capture("x")? .w; ' 2>&1 >/dev/null)"
+check_eq "a good build removes the reason and writes the summary" "absent|true" \
+    "$(sfwrite 2>/dev/null; [ -f "$SF_DIR/view-standup.error" ] && echo present || echo absent)|$(jq -c 'has("still_going")' "$SF_DIR/view-standup.json")"
+check_eq "no temporary file left" "" "$(find "$SF_DIR" -name 'view-standup.err.*' -o -name 'view-standup.error.*' -o -name 'view-standup.json.*')"
 
 stop_loops 2>/dev/null || true
 

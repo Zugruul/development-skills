@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2030,SC2031  # each runner sets PATH for its own subshell only
 # section-standupgroup.sh -- sourced by run-tests.sh; do not run standalone.
-# The standup grouped by repository and project (src/standup.sh su_group): each item carries its
+# The standup grouped by repository (src/standup.sh su_group, su_bygroup): each item carries its
 # repository (the name of the lane's repository) and its project (the conventional-commit scope of its
 # pull request title, else the one plugin or package folder its branch changes, else none). The
 # summary (view-standup.json groups), its text and note, the copy note and the archive show one heading
-# per group, "repo (project)", or the repository alone when the item has no project; inside a group
-# the layout stays: Still going, then the days, newest first.
+# per repository under each block, no project heading; the items under it are ordered by project, an
+# item with no project last; the layout is day first: Still going, then the days, newest first, each with
+# its repositories under it
+# (lane.sh standup summary --day, standup copy --day: one day only).
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 SG_TMP="$(mktemp -d)"
@@ -75,10 +77,8 @@ sgnew s2 closed "$(jq -cn --argjson p "$(pr 6 MERGED 'fix: single fix' 2026-12-0
 
 echo "== standup group: the summary object =="
 out="$(sg standup summary --json --now "$SG_NOW")"
-check_eq "the groups, by repository then project, the repository alone first" \
-    '["mono","mono (alpha)","mono (beta)","repo","repo (gamma)","single"]' "$(jq -c '[.groups[].label]' <<<"$out")"
-check_eq "a group names its repository and project" '{"repo":"mono","project":"alpha","label":"mono (alpha)"}' "$(jq -c '.groups[1]' <<<"$out")"
-check_eq "a group with no project has project null" 'null' "$(jq -c '.groups[0].project' <<<"$out")"
+check_eq "the groups, one per repository" '["mono","repo","single"]' "$(jq -c '[.groups[].label]' <<<"$out")"
+check_eq "a group names its repository only" '{"repo":"mono","project":null,"label":"mono"}' "$(jq -c '.groups[0]' <<<"$out")"
 check_eq "still going: each item's repository and project" \
     '[["a2","mono","alpha"],["b1","mono","beta"],["both","repo",null],["gamma","repo","gamma"],["n1","mono",null],["s1","single",null]]' \
     "$(jq -c '[.still_going[] | [.lanes[0].lane, .repo, .project]] | sort' <<<"$out")"
@@ -87,54 +87,62 @@ check_eq "done lines: each item's repository and project" '[[1,"mono","alpha"],[
 check_eq "the summary matches the contract" "" \
     "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" <<<"$out" 2>&1)"
 
-echo "== standup group: the text =="
+echo "== standup group: the text, day first =="
 out="$(sg standup summary --now "$SG_NOW")"
-for g in "mono" "mono (alpha)" "mono (beta)" "repo" "repo (gamma)" "single"; do
-    check_eq "text: heading '$g' once" "1" "$(grep -cxF -- "$g" <<<"$out")"
-done
-# the lines of one group: from its heading to the next blank-line-and-heading
-block() { awk -v h="$1" '$0 == h { on = 1; next } on && /^[^ ]/ && prev == "" { exit } on { print } { prev = $0 }' <<<"$2"; }
-a="$(block "mono (alpha)" "$out")"
-check "text: alpha has its Still going" "Still going" "$a"
-check "text: alpha's going item" "The cache" "$a"
-check "text: alpha's done item under its day" "Today · Wed Dec 9" "$a"
-check "text: alpha's done item" "✓ Ship the parser" "$a"
-check_absent "text: beta's item is not under alpha" "Retries" "$a"
-b="$(block "mono (beta)" "$out")"
-check "text: beta's day block" "Yesterday · Tue Dec 8" "$b"
-check "text: beta's done line" "✓ Logs" "$b"
-check_absent "text: a group with nothing finished shows no day" "Today" "$(block "repo (gamma)" "$out")"
-check_eq "text: the order of the groups" "mono|mono (alpha)|mono (beta)|repo|repo (gamma)|single" \
-    "$(grep -xE 'mono|mono \((alpha|beta)\)|repo|repo \(gamma\)|single' <<<"$out" | paste -sd '|')"
+# the lines of one top block (Still going or a day): from its heading to the next blank line
+block() { awk -v h="$1" '$0 == h { on = 1; next } on && $0 == "" { exit } on { print }' <<<"$2"; }
+check_eq "text: the top blocks, Still going first, then the days, newest first" \
+    "Still going (started earlier, not finished)|Today · Wed Dec 9|Yesterday · Tue Dec 8" "$(grep -E '^[A-Z]' <<<"$out" | grep -vE '^(Standup since|[0-9]+ change|Nothing)' | paste -sd '|')"
+g="$(block "Still going (started earlier, not finished)" "$out")"
+check_eq "text: Still going holds one heading per repository, in order" "mono|repo|single" \
+    "$(grep -E '^  [^ ]' <<<"$g" | sed 's/^  //' | paste -sd '|')"
+check_eq "text: Still going: a repository's items by project, no project last" "The cache|Retries|Plan the release|Gamma work|Both folders|Single thing" \
+    "$(grep -E '^   [^ ]' <<<"$g" | sed -E 's/^   . //; s/  [0-9]+ days?$//; s/  today$//' | paste -sd '|')"
+check "text: Still going: alpha's going item first under mono" "$(printf '  mono\n   ◐ The cache  1 day\n     writing the cache  #2')" "$g"
+t="$(block "Today · Wed Dec 9" "$out")"
+check_eq "text: a day holds several repositories, in order, each with its items" \
+    "$(printf '  mono\n   ✓ Ship the parser  #1\n  single\n   ✓ Single fix  #6')" "$t"
+y="$(block "Yesterday · Tue Dec 8" "$out")"
+check_eq "text: yesterday holds beta only" "$(printf '  mono\n   ✓ Logs  #4')" "$y"
+check_absent "text: a repository with nothing finished shows under no day" "  repo" "$t$y"
+check_absent "text: no project heading" "(alpha)" "$out"
 
-echo "== standup group: the note =="
+echo "== standup group: the note, day first =="
 out="$(sg standup summary --note --now "$SG_NOW")"
-for g in "mono" "mono (alpha)" "mono (beta)" "repo" "repo (gamma)" "single"; do
-    check_eq "note: heading '$g' once" "1" "$(grep -cxF -- "**$g**" <<<"$out")"
-done
-check "note: alpha's done under alpha" "$(printf '**mono (alpha)**\n_Done_\n- **Ship the parser**: [#1](https://github.com/o/mono/pull/1)')" "$out"
-check "note: single: Done then Working" "$(printf '**single**\n_Done_\n- **Single fix**: [#6](https://github.com/o/single/pull/6)\n\n_Working_\n- **Single thing**: [#5](https://github.com/o/single/pull/5)')" "$out"
+check "note: Still going first, one italic heading per repository, its items by project" "$(printf '**Still going**\n_mono_\n- **The cache**: [#2](https://github.com/o/mono/pull/2)\n  - **In progress:** writing the cache\n- **Retries**: [#3](https://github.com/o/mono/pull/3)\n  - **In progress:** adding retries\n- **Plan the release**\n  - **In progress:** started\n_repo_')" "$out"
+check "note: today, its repositories in order" "$(printf '**Today · Wed Dec 9**\n_mono_\n- **Ship the parser**: [#1](https://github.com/o/mono/pull/1)\n_single_\n- **Single fix**: [#6](https://github.com/o/single/pull/6)')" "$out"
+check "note: yesterday after today" "$(printf '\n\n**Yesterday · Tue Dec 8**\n_mono_\n- **Logs**: [#4](https://github.com/o/mono/pull/4)')" "$out"
+check_eq "note: the block order" "**Still going**|**Today · Wed Dec 9**|**Yesterday · Tue Dec 8**" "$(grep -E '^\*\*(Still|Today|Yesterday)' <<<"$out" | paste -sd '|')"
 
-echo "== standup group: the copy note =="
+echo "== standup group: the copy note, day first =="
 out="$(sg standup copy)"
-for g in "mono" "mono (alpha)" "mono (beta)" "repo" "repo (gamma)" "single"; do
-    check_eq "copy: heading '$g' once" "1" "$(grep -cxF -- "**$g**" <<<"$out")"
-done
-check "copy: alpha's working item under alpha" "$(printf '**mono (alpha)**\n_Working_\n- **feat(alpha): the cache**: [#2](https://github.com/o/mono/pull/2)\n  - **In progress:** writing the cache')" "$out"
-check "copy: a no-ticket, no-PR item is Next in its group" "$(printf '**mono**\n_Next_\n- Plan the release')" "$out"
+check "copy: alpha's working item first under mono, in Still going" "$(printf '**Still going**\n_mono_\n- **feat(alpha): the cache**: [#2](https://github.com/o/mono/pull/2)\n  - **In progress:** writing the cache')" "$out"
+check "copy: a no-ticket, no-PR item is Next in its group" "$(printf '**Next**\n_mono_\n- Plan the release')" "$out"
+check_eq "copy: Still going before Next" "**Still going**|**Next**" "$(grep -E '^\*\*(Still|Next|Today|Yesterday)' <<<"$out" | paste -sd '|')"
+
+echo "== standup group: one day (--day) =="
+out="$(sg standup copy --day 2026-12-09 --now "$SG_NOW")"
+check_eq "copy --day: the title, the line of that day, the day block" \
+    "$(printf '**Standup, Wed Dec 9**\n\n2 changes finished on Wed Dec 9, in 2 projects.\n\n**Today · Wed Dec 9**\n_mono_\n- **Ship the parser**: [#1](https://github.com/o/mono/pull/1)\n_single_\n- **Single fix**: [#6](https://github.com/o/single/pull/6)')" "$out"
+check_eq "summary --day --note is the same note" "$out" "$(sg standup summary --day 2026-12-09 --note --now "$SG_NOW")"
+dj="$(sg standup summary --day 2026-12-08 --json --now "$SG_NOW")"
+check_eq "summary --day --json: that day only, no Still going" '[["2026-12-08"],0,["mono"]]' "$(jq -c '[[.days[].day], (.still_going | length), [.groups[].label]]' <<<"$dj")"
+check "summary --day: the text of that day" "$(printf 'Yesterday · Tue Dec 8\n  mono\n   ✓ Logs  #4')" "$(sg standup summary --day 2026-12-08 --now "$SG_NOW")"
+check "copy --day: a day with nothing finished" "Nothing finished on Mon Dec 7." "$(sg standup copy --day 2026-12-07 --now "$SG_NOW")"
+check "summary --day: a bad day is refused" "--day must be a day" "$(sg standup summary --day yesterday)"
 
 echo "== standup group: the archive =="
 sg standup archive --run --now 2026-12-30T15:00:00Z >/dev/null
 aj="$(sg standup archive --json)"
-check_eq "archive: the groups" '["mono (alpha)","mono (beta)","single"]' "$(jq -c '[.groups[].label]' <<<"$aj")"
+check_eq "archive: the groups" '["mono","single"]' "$(jq -c '[.groups[].label]' <<<"$aj")"
 check_eq "archive: an entry carries its group" '"alpha"' "$(jq -c '[.days[].entries[] | select(.lane == "a1")][0].project' <<<"$aj")"
 check_eq "archive: matches the contract" "" \
     "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupArchive -f "$PLUGIN/tests/view-schema.jq" <<<"$aj" 2>&1)"
 out="$(sg standup archive)"
-for g in "mono (alpha)" "mono (beta)" "single"; do
+for g in "mono" "single"; do
     check_eq "archive text: heading '$g' once" "1" "$(grep -cxF -- "$g" <<<"$out")"
 done
-check "archive text: a done line under its group" "$(printf 'mono (beta)\n  Tue Dec 8\n   ✓ Logs')" "$out"
+check "archive text: a done line under its group" "$(printf 'mono\n  Tue Dec 8\n   ✓ Logs')" "$out"
 # an archive record from before the groups: the repository of the lane folder, no project
 printf '%s\n' '{"kind":"day","day":"2026-11-01","archived_at":"2026-11-20T00:00:00Z","done":[{"key":"k","name":"Old thing","name_from":"pr","pr":null,"lanes":[],"at":"2026-11-01T10:00:00Z"}]}' >>"$SG_DIR/standup-archive.jsonl"
 check "archive text: an old record goes under this repository" "$(printf 'repo\n  Sun Nov 1\n   ✓ Old thing')" "$(sg standup archive)"

@@ -1,0 +1,5 @@
+github.com: 140.82.112.3                         -- link: eth0
+
+-- Information acquired via protocol DNS in 23.4ms.
+-- Data is authenticated: no; Data was acquired via local or encrypted transport: no
+-- Data from: network

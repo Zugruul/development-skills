@@ -1,0 +1,20 @@
+
+Tracing route to 8.8.8.8 over a maximum of 12 hops
+
+  0  192.168.50.20
+  1  192.168.50.1
+  2  100.64.0.1
+  3  8.8.8.8
+
+Computing statistics for 30 seconds...
+            Source to Here   This Node/Link
+Hop  RTT    Lost/Sent = Pct  Lost/Sent = Pct  Address
+  0                                           192.168.50.20
+                                0/  10 =  0%   |
+  1    2ms     0/  10 =  0%     0/  10 =  0%  192.168.50.1
+                               10/  10 =100%   |
+  2  ---      10/  10 =100%     0/  10 =  0%  100.64.0.1
+                                0/  10 =  0%   |
+  3   13ms     0/  10 =  0%     0/  10 =  0%  8.8.8.8
+
+Trace complete.

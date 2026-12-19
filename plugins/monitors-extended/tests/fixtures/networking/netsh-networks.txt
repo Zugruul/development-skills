@@ -1,0 +1,65 @@
+
+Interface name : Wi-Fi
+There are 4 networks currently visible.
+
+SSID 1 : ExampleNet
+    Network type            : Infrastructure
+    Authentication          : WPA2-Personal
+    Encryption              : CCMP
+    BSSID 1                 : 02:00:00:00:00:01
+         Signal             : 83%
+         Radio type         : 802.11ax
+         Band               : 5 GHz
+         Channel            : 36
+         Basic rates (Mbps) : 6 12 24
+         Other rates (Mbps) : 9 18 36 48 54
+    BSSID 2                 : 02:00:00:00:00:11
+         Signal             : 40%
+         Radio type         : 802.11n
+         Band               : 2.4 GHz
+         Channel            : 1
+         Basic rates (Mbps) : 1 2 5.5 11
+         Other rates (Mbps) : 6 9 12 18 24 36 48 54
+
+SSID 2 : Neighbour-A
+    Network type            : Infrastructure
+    Authentication          : WPA2-Personal
+    Encryption              : CCMP
+    BSSID 1                 : 02:00:00:00:00:21
+         Signal             : 91%
+         Radio type         : 802.11ac
+         Band               : 5 GHz
+         Channel            : 36
+         Basic rates (Mbps) : 6 12 24
+         Other rates (Mbps) : 9 18 36 48 54
+
+SSID 3 : Neighbour-B
+    Network type            : Infrastructure
+    Authentication          : WPA3-Personal
+    Encryption              : CCMP
+    BSSID 1                 : 02:00:00:00:00:31
+         Signal             : 60%
+         Radio type         : 802.11ax
+         Band               : 5 GHz
+         Channel            : 44
+         Basic rates (Mbps) : 6 12 24
+         Other rates (Mbps) : 9 18 36 48 54
+    BSSID 2                 : 02:00:00:00:00:32
+         Signal             : 35%
+         Radio type         : 802.11ax
+         Band               : 5 GHz
+         Channel            : 149
+         Basic rates (Mbps) : 6 12 24
+         Other rates (Mbps) : 9 18 36 48 54
+
+SSID 4 : 
+    Network type            : Infrastructure
+    Authentication          : Open
+    Encryption              : None
+    BSSID 1                 : 02:00:00:00:00:41
+         Signal             : 20%
+         Radio type         : 802.11n
+         Band               : 2.4 GHz
+         Channel            : 11
+         Basic rates (Mbps) : 1 2 5.5 11
+         Other rates (Mbps) : 6 9 12 18 24 36 48 54

@@ -110,7 +110,8 @@ out="$(pr --node approve --kind human --ref "$P_TMP/reports/notes.txt")"; rc=$?
 check_rc "refused with a --ref that is no .md file" 2 "$rc"
 out="$(pask --lane ap --text x --purpose other --kind human --node approve --ref "$PLAN")"; rc=$?
 check_rc "an unknown purpose is refused" 2 "$rc"
-check "no refused ask was recorded" "0" "$(pl ap '(.questions // []) | length')"
+check "no refused ask was recorded (only the lane's own plan item)" "0" "$(pl ap '[(.questions // [])[] | select(.plan != true)] | length')"
+check "the lane recorded its finished plan at the approval node itself" "1 approve" "$(pl ap '[(.questions // [])[] | select(.plan == true)] | "\(length) \(.[0].node)"')"
 
 out="$(pa lane ask --repo "$P_REPO" --lane ap --node approve --kind human --purpose plan-approval --title "Approve plan" \
     --text "Approve the plan?" --ref ../reports/ap-plan-r1.md --option Approve --option "Request changes")"
@@ -150,7 +151,7 @@ check "Request changes: <why> is a change request with the why" "REQUEST CHANGES
 check "other text stays a change request" "REQUEST CHANGES approve later" "$(pa plan-view answer --lane ap --dir "$P_TMP/reports" --text "approve later")"
 
 echo "== approval: the orchestrate skill records the approval question with its purpose =="
-check "the skill's approval step records --purpose plan-approval" "--purpose plan-approval" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the skill's approval step names the lane's own record (lane.sh plan, ask-plan)" "The lane records it (\`lane.sh plan\`): use its \`ask-plan #N\` question" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "running.md records it with the plan file as --ref and the answer options" '--ref <newest plan md> --option Approve --option "Request changes"' "$(cat "$PLUGIN/references/running.md")"
 check "a view option is never an --option" "never an --option" "$(cat "$PLUGIN/references/running.md")"
 

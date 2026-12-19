@@ -143,6 +143,19 @@ out="$(bash -c '. "$1"; d="$2" a="$3" b="$4" n=0
     lock_in "$d"; echo TOOK' _ "$SC/src/common.sh" "$RACE" "$$" "$other" 2>&1)"
 command kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
 check "a waiter outlasts a queue of holders longer than one limit" "TOOK" "$out"
+# but the whole wait has a deadline: a chain of holders that never ends stops at
+# HERDR_GRAPH_LOCK_WAIT s (here 3 s = 30 tries of 0.1 s), with LOCKED and the holder
+rm -rf "${RACE:?}"; mkdir -p "$RACE/.lock"; echo "$$" >"$RACE/.lock/pid"
+sleep 60 & other=$!
+out="$(HERDR_GRAPH_LOCK_WAIT=3 bash -c '. "$1"; d="$2" a="$3" b="$4" n=0
+    sleep() { n=$((n + 1)); if [ "$n" -ge 1000 ]; then rm -rf "$d/.lock"; elif [ $((n % 5)) -eq 0 ]; then
+        if [ $((n % 10)) -eq 0 ]; then echo "$a"; else echo "$b"; fi >"$d/.lock/pid"; fi; }
+    lock_in "$d"; echo TOOK' _ "$SC/src/common.sh" "$RACE" "$$" "$other" 2>&1)"; rc=$?
+command kill "$other" 2>/dev/null; wait "$other" 2>/dev/null
+check_rc "a chain of holders hits the total deadline: exit 1" 1 "$rc"
+check_absent "and never takes the lock" "TOOK" "$out"
+check "it says LOCKED, the holder and the wait" "LOCKED: $RACE/.lock is held by process" "$out"
+check "after the total limit of tries" "30 tries" "$out"
 
 echo "== graph: kinds =="
 # A fake PATH: only the fake agents, jq, yq and the system tools. Real agent CLIs never leak in.
@@ -264,7 +277,7 @@ check "the refusal names the missing input" "MISSING INPUT: pr" "$out"
 g lane new --repo "$REPO" --lane rev-1 --pattern review --idea "look at it" --input pr=https://github.com/o/r/pull/7 >/dev/null
 check "the pull request is filled into the brief" "Review pull request https://github.com/o/r/pull/7" "$(lf '.graph.review.brief' rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node review --status "done" --result pass --ref /tmp/d.md >/dev/null
-check "the human approval comes next" "READY approve human Post the review of https://github.com/o/r/pull/7" "$(g ready --repo "$REPO" --lane rev-1)"
+check "the human approval comes next, its question asked" "open question: Post the review of https://github.com/o/r/pull/7" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node approve --status "done" --result fail >/dev/null
 check "a no skips the posting" "SKIP post (when pass does not hold)" "$(g ready --repo "$REPO" --lane rev-1)"
 g lane node --repo "$REPO" --lane rev-1 --node post --status skipped >/dev/null

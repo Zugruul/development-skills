@@ -4,12 +4,15 @@
 // nothing else, so no request hides another and none takes another's identity. Pure.
 
 import {laneKey, shortTitle, waitsForUser} from './derive.js';
+import type {FileRef} from './file-refs.js';
 import type {Lane, LiveAsk} from './types.js';
 
-/** A request's identity: a recorded question by id, a live ask by its node, agent and generation, or the old line. */
+/** A request's identity: a recorded question by id, a live ask by its node, agent and generation, a ui-design
+ * hub decision by its card id and ask time (with its hub page), or the old line. */
 export type RequestRef =
   | {readonly kind: 'question'; readonly id: number}
   | {readonly kind: 'live'; readonly node: string; readonly agent: string; readonly gen: string}
+  | {readonly kind: 'ui'; readonly id: string; readonly created: number; readonly url: string}
   | {readonly kind: 'line'};
 
 export interface OpenRequest {
@@ -21,6 +24,9 @@ export interface OpenRequest {
   readonly title: string;
   readonly text: string;
   readonly since: string | null;
+  /** The files it is about and its answer options: the open buttons (model/file-refs.ts). */
+  readonly files?: readonly FileRef[];
+  readonly options?: readonly string[];
 }
 
 /** A short stable hash (FNV-1a, 32 bits, base 36). */
@@ -38,7 +44,7 @@ export function askGen(a: LiveAsk): string {
 
 /** "question:7", "live:impl:claude-x-impl:<gen>", "line": the same request gives the same key. */
 export function refKey(ref: RequestRef): string {
-  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'live' ? `live:${ref.node}:${ref.agent}:${ref.gen}` : 'line';
+  return ref.kind === 'question' ? `question:${ref.id}` : ref.kind === 'ui' ? `ui:${ref.id}:${ref.created}` : ref.kind === 'live' ? `live:${ref.node}:${ref.agent}:${ref.gen}` : 'line';
 }
 
 /** The addressed-map key of a live ask of the lane. */
@@ -58,18 +64,25 @@ export function liveLine(node: string, agent: string, text: string): string {
   return `${node}${agent ? ` (${agent})` : ''} asks: ${text}`;
 }
 
-/** Every open request of the lane, in this order: recorded questions, live asks, the old line. */
+/** Every open request of the lane, in this order: recorded questions, live asks, ui-design hub decisions, the old line. */
 export function openRequests(lane: Lane): OpenRequest[] {
   const out: OpenRequest[] = [];
   const waiting = lane.questions.filter(waitsForUser);
   for (const q of waiting) {
     // an older view without the question's text: its one question line is that text
     const text = q.text ?? (waiting.length === 1 && lane.questions.length === 1 ? lane.question : '');
-    out.push({ref: {kind: 'question', id: q.id}, node: q.node, agent: '', title: shortTitle(q.title, text), text, since: q.asked_at ?? null});
+    out.push({ref: {kind: 'question', id: q.id}, node: q.node, agent: '', title: shortTitle(q.title, text), text, since: q.asked_at ?? null,
+      ...(q.files?.length ? {files: q.files} : {}), ...(q.options ? {options: q.options} : {})});
   }
   for (const a of lane.asks ?? []) {
     const line = liveLine(a.node, a.agent, a.text);
-    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null});
+    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null, ...(a.files?.length ? {files: a.files} : {})});
+  }
+  // a ui-design hub decision an agent waits on: the user picks on the lane's hub page ([open])
+  for (const u of lane.ui_asks ?? []) {
+    const name = u.title || u.id;
+    out.push({ref: {kind: 'ui', id: u.id, created: u.created, url: u.url}, node: '', agent: '', title: `UI decision: ${name}`,
+      text: `${name} waits on the decision hub: ${u.url}`, since: u.created ? new Date(u.created * 1000).toISOString() : null});
   }
   // an older view (no asks list) carries an agent's live ask only in its one question line, marked
   // question_live, and only when no recorded question fills the line; a line that is not live is the

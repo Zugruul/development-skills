@@ -8,6 +8,8 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 
 ```text
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
+epic.sh make|set|rename|merge|order|park|open|close|undo|restore|show|find|count|week   the only writer of epics and initiatives (README.md, "Epics"); lane.sh and engine.sh also take --task for --lane
+herdr-lists.sh config|write|startup|event                the epics in Herdr's own lists (herdr-lists.md): config prints the text for the user's Herdr configuration; the others write the lists
 session.sh set|add|del|show|find|stamp|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
 start.sh [--scratch DIR]                                the orchestrator's first command: its session file, then preflight.sh
 preflight.sh [--session S]                              the tools the installed plugins need (socat for ui-design): install without a prompt, else one NEEDS YOU item
@@ -15,7 +17,7 @@ notify.sh reconcile|take|push|signal|tick|sweep|list|gate|promptwhat wakes the o
 events.sh log|watch|hook add|list|remove|log [filters]   follow the events from outside: print, watch, or run a command for each match
 await.sh [--session S] [--hook [--client claude|opencode]]
                                                         the waiter: ends with the next event, which wakes the chat
-hook.sh stop|prompt|ask|ask-done|permission|stop-failure    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions
+hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send    the client hooks (and the OpenCode plugin's calls): observe lane agents, guard unasked questions
 signal.sh herdr                                         the Herdr plugin's event hook
 adopt.sh --agent A --idea T --access read|write         watch an agent started outside the graph
 decide.sh add|list|digest|seen                          decisions made without you, and the list you see
@@ -44,10 +46,11 @@ costs.sh collect --repo DIR [--lane L] | fetch | show --repo DIR --lane L   the 
 cleanup.sh run --lane L [--repo DIR] [--yes]             an alias of engine.sh close for one release; check and facts are gone (exit 6): engine.sh tick settles a merged lane, engine.sh why --lane L says what it waits for
 feedback.sh state|add|due|lesson|lessons|proposed|used|reopen|show|sanitize   the feedback loop: raw notes outside every repository; the sanitiser that refuses task details (--target plugin|repo keeps the plugin's lessons and a repository's documentation lessons apart; --strict for the latter)
 guard.sh check --repo DIR --base REF [--allow FILE]     the preservation check: every instruction sentence removed, changed or moved since the base, unless allowed with a reason
-status.sh [--text|--line|--json] [--fetch]              the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch
+status.sh [--text|--line|--json [--open]] [--fetch]     the picture of every lane (display, tab bar), lane files plus live agents; gh only with --fetch; --open: the open lanes only
 drift.sh [--repo R] [--quiet] [--gate-stall M]          where lane files, live agents and gates disagree, with the command to fix it
 report.sh --lane L --node N --result R [--ref X] [--run ID]  an agent reports its own result (each role brief ends with it): recorded at once, the orchestrator woken
 wait.sh --timeout S (--pid P | --file F [--contains T] | --gone F)  an agent's one safe wait (each role names it): on a pid or a file, always with a time limit, never pgrep -f on its own command line
+pr-ci.sh --pr URL [--repo DIR] [--head SHA] [--wait --timeout S]   the CI state of a pull request, or a wait for it, from the facts cache alone, with the facts' age; no gh call (each role that meets CI names it)
 check-pattern.sh (FILE | --name P)                      validate a pattern
 video-preflight.sh [--cli CMD]                          browser-check video: install Playwright's bundled ffmpeg, VIDEO READY or VIDEO UNAVAILABLE
 lane-types.sh --recommend P [--stack] [--custom N]      every lane type for the lane type question, ranked, recommended first
@@ -75,7 +78,7 @@ The tests are hermetic. They use throwaway repositories and a stub `herdr`. They
 - The first line of a run names its job count.
 - Each section has a hard time limit (`--timeout S`, `HERDR_GRAPH_TEST_TIMEOUT`, default 900 s). A section that passes the limit ends in one FAIL line.
 - To run only some sections, name them: `run-tests.sh gate e2e-code`.
-- Each section prints a `SECTION <name> <seconds>s` line. The run ends with the 10 slowest sections.
+- Each section prints a `SECTION <name> <seconds>s <ok|N FAIL>` line. `, N SKIP` at its end counts its `SKIP` lines: each one names checks that did not run, and why. The run ends with the 10 slowest sections.
 
 The `section-e2e-*.sh` sections drive every lane type from `lane.sh new` to closed. They use the real `engine.sh tick`, with stub herdr, gh and agents. Their helpers are in `tests/_e2e.sh`. A check marked `KNOWN` is a real engine bug that stays visible. It is not counted. It fails when the bug is fixed.
 

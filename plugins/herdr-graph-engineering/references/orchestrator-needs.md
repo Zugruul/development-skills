@@ -14,4 +14,14 @@ It shows at the top of the panel's NEEDS YOU under its `--title`: a few words (o
 
 When the user did it, remove the entry at once: `session.sh del --list needs --id <n>` (`ADDED needs <n>` printed the number; `session.sh show` and `resume.sh` list the open ones). Check this before each report. The user can also remove it with the panel's `[x]`.
 
-While AFK is on, resolve it yourself first when it is simple and non-destructive, and record it with `decide.sh` (the `settings` skill, `afk`, the tier 1 tables). Add a need only for what you cannot resolve: a destructive action, an approval the user keeps, spending, installs or secrets, or a real choice that no recorded word settles. Never block on it yourself: send the work to the lane's agent or to a new agent.
+While AFK is on, resolve it yourself first when it is simple and non-destructive, and record it with `decide.sh` (the `settings` skill, `afk`, the tier 1 tables). Add a need only for what you cannot resolve: a destructive action, an approval the user keeps, spending, installs or secrets, or a decision that cannot be undone (all of tier 3). A choice that can be undone (a split of work into lanes, a choice between plan options, a choice inside the lane checkout) is tier 2: decide it with a fresh second opinion; it does not wait. Never block on it yourself: send the work to the lane's agent or to a new agent.
+
+**Link an item to its lane.** When the item is about a lane (a merge, a review, a check on a preview of its pull request), pass `--lane L --repo R`:
+
+```bash
+bash "../../scripts/session.sh" add --list needs --title "Merge pull request #12" --text "Review it on the preview, then merge it" --lane L --repo R
+```
+
+While the lane is not settled (an agent of it works, or a node or gate runs), the item is not under NEEDS YOU: the panel and `status.sh --text` show it under the lane as `waiting for the lane: <title>` (view.json `waiting_needs`). When the lane settles again (no working agent, no running node), it is back under NEEDS YOU, with no new write. An item without `--lane` stays under NEEDS YOU as before.
+
+**After a live ask or follow-up to a lane**, `brief.sh send` prints `NOTE: needs #ID "<title>" now waits for this lane` for each item linked to that lane. Check those items: if the new work makes one wrong (the merge must wait for the follow-up), remove it (`session.sh del --list needs --id <n>`) and add it again when the lane is ready.

@@ -58,6 +58,22 @@ check "and says (gates off)" "(gates off)" "$out"
 check "the merge went through gh" "pr merge https://github.com/o/r/pull/51 --squash" "$(cat "$G_TMP/gh.log")"
 check "the decide.sh record says (gates off)" "gates off" "$(ge decide list 2>&1 | grep 'merged https://github.com/o/r/pull/51')"
 
+echo "== gates off: a gate skipped by the setting satisfies the needs of the review after it =="
+ge lane new --repo "$G_REPO" --lane grev --pattern pair --idea "x grev" --gate "git --version" --branch feat/grev >/dev/null 2>&1
+(cd "$G_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$G_REPO" --lane grev --node impl --status "done" --result pass >/dev/null 2>&1)
+out="$(ge engine tick --repo "$G_REPO" --lane grev 2>&1)"
+check "the tick skips the gate (gates off)" "DID grev gate tests skipped (gates off)" "$out"
+out="$(ge ready --repo "$G_REPO" --lane grev 2>&1)"
+check "the review is ready" "READY review agent reviewer" "$out"
+check_absent "the review is not skipped" "SKIP review" "$out"
+out="$(ge engine start --repo "$G_REPO" --lane grev --node review 2>&1)"
+check_absent "engine.sh start does not refuse the review" "NOT STARTED" "$out"
+ge lane new --repo "$G_REPO" --lane gusr --pattern pair --idea "x gusr" --gate true --branch feat/gusr >/dev/null 2>&1
+ge lane node --repo "$G_REPO" --lane gusr --node impl --status "done" --result pass >/dev/null 2>&1
+ge lane node --repo "$G_REPO" --lane gusr --node tests --status skipped --by user --text "not now" >/dev/null 2>&1
+check "another skip keeps the rule: engine.sh start refuses" "NOT STARTED: gusr review needs tests (skipped)" "$(ge engine start --repo "$G_REPO" --lane gusr --node review 2>&1)"
+check "another skip keeps the rule: the review is skipped" "SKIP review" "$(ge ready --repo "$G_REPO" --lane gusr 2>&1)"
+
 echo "== gates off: every other merge check stays =="
 glane gdirty 52
 ge lane node --repo "$G_REPO" --lane gdirty --node impl --status "done" --result pass --ref https://github.com/o/r/pull/52 >/dev/null 2>&1

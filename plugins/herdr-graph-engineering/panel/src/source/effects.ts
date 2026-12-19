@@ -15,8 +15,11 @@ import {shellWord, type StartItem} from '../model/start-message.js';
 import type {Lane} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
+import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeGraphView, writeMapLayout, writeScreen} from './ui-state.js';
+import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {LOOK_KINDS} from '../model/look.js';
+import {weekdayText} from '../model/standup-summary.js';
 
 /** What an effect did: ok only when its command exited 0 (the outcome rule); the line for the footer. */
 export interface Outcome {
@@ -54,15 +57,21 @@ function mockLine(effect: Effect): string {
         return agent ? `mock: herdr agent focus ${agent}` : `no live agent in ${effect.lane.lane}`;
       }
       case 'openUrl': return `mock: open ${cleanText(effect.url)}`;
+      case 'openFiles': return `mock: open-files.sh open ${effect.paths.map(cleanText).join(' ')}`;
       case 'sendAnswer': return `mock: herdr agent prompt ${effect.lane.owner} ${answerPrompt(effect.lane, effect.ref, effect.title, effect.text)}`;
       case 'typePrompt': return `mock: sent "${effect.text}" in ${effect.session}`;
       case 'dismiss':
-        if (effect.target.kind === 'none') return 'nothing to dismiss: a live ask has no [x]';
+        if (effect.target.kind === 'none') return 'nothing to dismiss here';
+        if (effect.target.kind === 'live') return `mock: ui-asks.sh dismiss-live --lane ${effect.lane?.lane ?? ''} --node ${effect.target.node} --agent ${effect.target.agent} --gen ${effect.target.gen}`;
+        if (effect.target.kind === 'ui') return `mock: ui-asks.sh dismiss --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --created ${effect.target.created}`;
+        if (effect.target.kind === 'card') return `mock: ui-asks.sh dismiss-card --lane ${effect.lane?.lane ?? ''} --card "${effect.target.id}"`;
+        if (effect.target.kind === 'orch' && effect.target.alert) return `mock: alert ${effect.target.alert.key} dismissed (not saved in --mock)`;
         return effect.target.kind === 'orch'
           ? `mock: session.sh del --session ${effect.target.session} --list needs --id ${effect.target.id}`
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'stopMonitor': return closableIngest(effect.lane) ? `mock: ingest.sh stop --lane ${effect.lane.lane}` : `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
       case 'startIngest': return `mock: ingest.sh start --lane ${effect.lane.lane}`;
+      case 'lifecycleMark': return `mock: lifecycle.sh mark --lane ${effect.lane.lane} --event ${effect.event}`;
       case 'dataToggle': return `mock: panel-action.sh data-toggle --lane ${effect.lane.lane} --repo ${effect.lane.root}`;
       case 'closeLane':
         if (effect.lane.section !== 'closed' && closableMonitor(effect.lane)) return `mock: monitor.sh close --monitor ${effect.lane.lane} --yes`;
@@ -70,21 +79,32 @@ function mockLine(effect: Effect): string {
         return effect.lane.section === 'closed'
           ? `mock: lane.sh clear --lane ${effect.lane.lane}`
           : `mock: asked ${effect.lane.owner} to clean up ${effect.lane.lane}`;
+      case 'doneLane': return `mock: asked ${effect.lane.owner} to mark ${effect.lane.lane} done`;
       // the panel never calls gh: new GitHub facts come from the facts cache, through the engine
       case 'refresh': return 'mock: ghfacts.sh request (the engine loop fetches and ticks; the panel calls no gh)';
       case 'startItem': return effect.owner ? `mock: herdr agent prompt ${effect.owner} "${effect.message.split('\n')[0]} …"` : noOwner(effect.item);
       case 'addressAll': return effect.sends.map((s) => `mock: herdr agent prompt ${s.owner} "Address all NEEDS YOU items v1 …" (${s.count} items)`).join('; ');
+      case 'epicsSetup': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …"`;
       case 'saveView': return `mock: graph tab view ${effect.view} (not saved in --mock)`;
       case 'saveLayout': return `mock: map layout ${effect.layout} (not saved in --mock)`;
       case 'saveScreen': return `mock: top tab ${effect.screen} (not saved in --mock)`;
-      case 'standupNote': return `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
+      case 'saveBoardOwner': return `mock: board owner ${effect.owner} (not saved in --mock)`;
+      case 'saveLook': return `mock: look ${LOOK_KINDS.map((k) => `${k} ${effect.look[k]}`).join(', ')} (not saved in --mock)`;
+      case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
+      case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
+      case 'saveEpicsFold': return `mock: epics folds ${effect.folds.length} (not saved in --mock)`;
+      case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
+      case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
+      // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
+      case 'standupShare': return effect.lanes.map((l) => `mock: lane.sh standup share --all --repo ${shellWord(l.root)} --lane ${shellWord(l.lane)}${l.section === 'closed' ? ' --closed' : ''}`).join('; ');
       case 'standupExclude': return `mock: lane.sh standup ${effect.exclude ? 'exclude' : 'include'} --lane ${effect.lane.lane} --id ${effect.id}`;
       case 'standupMark': return effect.write.action === 'mark'
         ? `mock: lane.sh standup mark --lane ${effect.lane.lane} --id ${effect.write.id}`
         : `mock: lane.sh standup unmark --lane ${effect.lane.lane}`;
       case 'closedRequest': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (${effect.what})`;
+      case 'alertFix': return `mock: herdr agent prompt ${effect.targets[0] ?? ''} "${effect.message.split('\n')[0]} …" (fix ${effect.title})`;
     }
 }
 
@@ -126,6 +146,8 @@ export interface RealEffectsOptions {
   readonly retryForMs?: number;
   /** How long an opener may run before it counts as started and is left detached (10 s). */
   readonly openerWindowMs?: number;
+  /** The clock of the open limit, in ms (open-guard.ts). */
+  readonly now?: () => number;
 }
 
 interface RunResult {
@@ -154,12 +176,19 @@ function notAFile(target: string): string {
     }
   } else if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return '';
   try {
-    return statSync(path).isFile() ? '' : 'not a regular file';
+    const st = statSync(path);
+    return st.isFile() ? '' : 'not a regular file';
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
 }
 
+/** An HTML file: a local path, or a file URL, that ends in .html, .htm or .xhtml. */
+const isPageFile = (target: string): boolean =>
+  /\.x?html?$/i.test(target) && (/^file:/i.test(target) || !/^[a-z][a-z0-9+.-]*:/i.test(target));
+
+/** A path on the message line: cleaned, one line. */
+const shownPath = (s: string): string => cleanText(s).replace(/\n/g, ' ');
 /** The last non-empty line of a command's output. */
 const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '';
 /** ": <last line>" of a failed command's output, or nothing. */
@@ -220,6 +249,25 @@ export function realEffects(opt: RealEffectsOptions): Effects {
    */
   const herdr = (args: readonly string[]): Promise<RunResult> => script('hx.sh', args);
 
+  /** Before anything opens on the user's screen: '' or why not (open-guard.ts). One per panel: it holds the limit. */
+  const guard = openGuard({env, run, herdr, ...(opt.now ? {now: opt.now} : {})});
+
+  /**
+   * One message to the first live orchestrator: the next one only when Herdr says this one does not
+   * exist, so nothing was delivered; any other failure may have delivered it, so nothing is sent again.
+   */
+  const askFirst = async (targets: readonly string[], message: string, what: string): Promise<Outcome> => {
+    const gone: string[] = [];
+    const said = (): string => gone.map((g) => `${g} is gone; `).join('');
+    for (const name of targets) {
+      const {code, out} = await herdr(['agent', 'prompt', name, message]);
+      if (code === 0) return ok(`${said()}asked ${name} to ${what}`);
+      if (/agent_not_found/.test(out)) { gone.push(name); continue; }
+      return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
+    }
+    return bad(`no live orchestrator${gone.length ? ` (${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone)` : ''}; start one, or ask in its chat`);
+  };
+
   /** The bash panel's prompt poll: retry the waiting prompt while its mark is there. */
   const retryPrompt = (session: string): void => {
     if (retrying.has(session)) return;
@@ -264,18 +312,43 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await herdr(['tab', 'focus', tab]);
             return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
           }
-          // a file goes to the opener only when it is a regular file (never a FIFO, a device or a folder)
+          // a file goes to the opener only when it is a regular file (never a folder, a FIFO or a device)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
           const target = expandHome(effect.url, env['HOME']);
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
           const refused = notAFile(target);
           if (refused) return bad(`could not open ${shown}: ${refused}`);
-          const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
-          const {code, out} = await open(browser, [target]);
+          // under the tests (HERDR_GRAPH_TEST_RUN) the system opener is never reached: GRAPH_BROWSER must name a stub
+          if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
+          const closed = await guard(target);
+          if (closed) return bad(closed);
+          let browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
+          let args = [target];
+          // an HTML file goes to the web browser as a file URL (browser-cmd.sh): a bare path opens in the
+          // program of its file type, which can be a code editor
+          if (!env['GRAPH_BROWSER'] && isPageFile(target)) {
+            const got = await script('browser-cmd.sh', [target]);
+            const argv = got.out.replace(/\n$/, '').split('\n');
+            if (got.code !== 0 || !argv[0]) return bad(`could not open ${shown}: ${lastLine(got.out) || 'no browser found'}`);
+            [browser, ...args] = argv as [string, ...string[]];
+          }
+          const {code, out} = await open(browser, args);
           if (code === 'running') return ok(`opened ${shown} (the opener still runs)`);
           if (code === 0) return ok(`opened ${shown}`);
           if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);
           return bad(`could not open ${shown}: ${browser} failed (exit ${code})${lastLine(out) ? `: ${lastLine(out)}` : ''}`);
+        }
+        case 'openFiles': {
+          // several files of one button are one action; open-files.sh has its own limit on their number
+          const closed = await guard(effect.paths.join('\n'));
+          if (closed) return bad(closed);
+          // open-files.sh checks each path again and picks the program; a path is one argument, after --
+          const {code, out} = await script('open-files.sh', ['open', '--', ...effect.paths]);
+          const [first] = effect.paths;
+          if (code === 0) return ok(`opened ${effect.paths.length === 1 ? shownPath(first ?? '') : `${effect.paths.length} files`}`);
+          const refused = out.split('\n').filter((l) => l.startsWith('NOT OPENED ')).map((l) => l.slice('NOT OPENED '.length));
+          if (!refused.length) return bad(`could not open the files (exit ${code})${tail(out)}`);
+          return bad(`could not open ${shownPath(refused[0] ?? '')}${refused.length > 1 ? ` (and ${refused.length - 1} more)` : ''}`);
         }
         case 'sendAnswer': {
           const {lane, owner} = effect.lane;
@@ -305,6 +378,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('ingest.sh', ['start', '--repo', root, '--lane', lane]);
           return code === 0 ? ok(lastLine(out) || `started the next item of ${lane}`) : bad(`could not start an item of ${lane}: ${firstLine(out) || `exit ${code}`}`);
         }
+        case 'lifecycleMark': {
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('lifecycle.sh', ['mark', '--repo', root, '--lane', lane, '--event', effect.event]);
+          return code === 0 ? ok(`${lane}: ${firstLine(out) || effect.event}`) : bad(`could not mark ${lane} ${effect.event}: ${firstLine(out) || `exit ${code}`}`);
+        }
         case 'dataToggle': {
           // this panel's own pane id: the data pane follows this panel's selection and opens right of it
           const {lane, root} = effect.lane;
@@ -332,18 +410,58 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           }
           if (!effect.lane.finished) return bad(`${lane} is still finishing; close it later`);
           if (!owner) return bad(`no orchestrator owns ${lane}; close it in its chat`);
+          // the panel sends this only after its own confirm ([confirm?] or the confirm popup): the orchestrator asks no second time
           const {code, out} = await herdr(['agent', 'prompt', owner,
-            `Clean up lane ${lane} (${root}): the user pressed close on it in the graph panel. Confirm with the user, then engine.sh close --lane ${lane} --repo ${root} --yes (it releases what the lane created; a worktree with changes stops the close).`]);
+            `Close lane ${lane} (${root}): the user pressed close on it in the graph panel and confirmed it there. Do not ask again: run engine.sh close --lane ${lane} --repo ${root} --yes now (it releases what the lane created; a worktree with changes stops the close, then tell the user why).`]);
           return code === 0 ? ok(`asked ${owner} to clean up ${lane}`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; close ${lane} in its chat`);
+        }
+        case 'doneLane': {
+          // [move to DONE], confirmed in the panel: the lane's owner releases its agents (dispose.sh), the lane moves to DONE
+          const {lane, root, owner} = effect.lane;
+          if (!owner) return bad(`no orchestrator owns ${lane}; mark it done in its chat`);
+          const {code, out} = await herdr(['agent', 'prompt', owner,
+            `Mark lane ${lane} (${root}) done: the user pressed [move to DONE] in the graph panel and confirmed it there. Do not ask again: run dispose.sh --lane ${lane} --repo ${root} --yes now (it releases the lane's agents; the lane moves to DONE).`]);
+          return code === 0 ? ok(`asked ${owner} to mark ${lane} done`) : bad(`could not reach ${owner} (exit ${code})${fenced(code, out)}; mark ${lane} done in its chat`);
         }
         case 'dismiss': {
           const {target} = effect;
+          if (target.kind === 'orch' && target.alert) {
+            // a panel alert: this occurrence stays hidden, also after a restart
+            if (!epochOk(env)) return bad(`could not dismiss "${effect.title}": plugin too old for the state folder; update the plugin`);
+            try {
+              writeDismissedAlert(uiStatePath(env), target.alert);
+              return ok(`dismissed "${effect.title}"`);
+            } catch (err) {
+              return bad(`could not dismiss "${effect.title}" (${err instanceof Error ? err.message : String(err)})`);
+            }
+          }
           if (target.kind === 'orch') {
             // the entry leaves NEEDS YOU at once
             const {code, out} = await script('session.sh', ['del', '--session', target.session, '--list', 'needs', '--id', String(target.id)]);
             return code === 0 ? ok(`dismissed "${effect.title}"`) : bad(`could not remove "${effect.title}" (exit ${code})${tail(out)}`);
           }
-          if (target.kind === 'none') return bad('a live ask has no [x]: answer it or start it');
+          if (target.kind === 'none') return bad('nothing to dismiss here: answer it or start it');
+          if (target.kind === 'live') {
+            // hides this ask from NEEDS YOU (the engine's own record): nothing goes to the agent, its next ask shows again
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss-live', '--repo', lane.root, '--lane', lane.lane, '--node', target.node, '--agent', target.agent, '--gen', target.gen]);
+            return code === 0 ? ok(`dismissed "${effect.title}": the agent still waits`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
+          if (target.kind === 'ui') {
+            // hides it from NEEDS YOU (ui-asks.sh, the engine's own record): the agent still waits, the hub keeps the card
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss', '--repo', lane.root, '--lane', lane.lane, '--id', target.id, '--created', String(target.created)]);
+            return code === 0 ? ok(`dismissed "${effect.title}": the hub keeps the card`) : bad(`could not dismiss "${effect.title}" (exit ${code})${tail(out)}`);
+          }
+          if (target.kind === 'card') {
+            // hides the lane's card while it is about the same thing (the engine's own record): nothing changes in the lane
+            const lane = effect.lane;
+            if (!lane) return bad('that lane is gone');
+            const {code, out} = await script('ui-asks.sh', ['dismiss-card', '--repo', lane.root, '--lane', lane.lane, '--card', target.id]);
+            return code === 0 ? ok(`dismissed the card of ${lane.lane}: the lane goes on as before`) : bad(`could not dismiss the card of ${lane.lane} (exit ${code})${tail(out)}`);
+          }
           // awaited: the row shows [x …] until lane.sh (and its tick) exits; only exit 0 withdraws
           const lane = effect.lane;
           if (!lane) return bad('that lane is gone');
@@ -357,6 +475,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', ['standup', effect.exclude ? 'exclude' : 'include', '--repo', root, '--lane', lane, '--id', String(effect.id)]);
           const what = effect.exclude ? `entry ${effect.id} left out of the standup` : `entry ${effect.id} back in the standup`;
           return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
+        }
+        case 'standupShare': {
+          // [share all] and [share]: lane.sh is the only writer of the shared marker; one call per lane
+          for (const l of effect.lanes) {
+            const args = ['standup', 'share', '--all', '--repo', l.root, '--lane', l.lane, ...(l.section === 'closed' ? ['--closed'] : [])];
+            const {code, out} = await script('lane.sh', args);
+            if (code !== 0) return bad(`could not share the standup of ${l.lane} (exit ${code})${tail(out)}`);
+          }
+          return ok(`standup: every update of ${effect.what} shared`);
         }
         case 'standupMark': {
           // the user's [x] in the standup tab: lane.sh is the only writer of the shared marker
@@ -372,20 +499,12 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('session.sh', ['idea', 'del', '--session', effect.session, '--name', effect.name]);
           return code === 0 ? ok(`deleted note "${effect.name}"`) : bad(`could not delete note "${effect.name}" (exit ${code})${tail(out)}`);
         }
-        case 'closedRequest': {
-          // one message (references/closing.md, "Closed lanes request"): the next orchestrator only when
-          // Herdr says this one does not exist, so nothing was delivered; any other failure may have
-          // delivered it, so nothing is sent again
-          const gone: string[] = [];
-          const said = (): string => gone.map((g) => `${g} is gone; `).join('');
-          for (const name of effect.targets) {
-            const {code, out} = await herdr(['agent', 'prompt', name, effect.message]);
-            if (code === 0) return ok(`${said()}asked ${name} to ${effect.what}`);
-            if (/agent_not_found/.test(out)) { gone.push(name); continue; }
-            return bad(`${said()}could not reach ${name} (exit ${code})${fenced(code, out)}; not sent again; ask in its chat`);
-          }
-          return bad(`no live orchestrator${gone.length ? ` (${gone.join(', ')} ${gone.length === 1 ? 'is' : 'are'} gone)` : ''}; start one, or ask in its chat`);
-        }
+        // references/closing.md, "Closed lanes request"
+        case 'closedRequest': return askFirst(effect.targets, effect.message, effect.what);
+        // [fix] of a panel alert: the orchestrator finds the cause with the user (references/start-item.md, "Panel alert fix request")
+        case 'alertFix': return askFirst(effect.targets, effect.message, `fix "${effect.title}"`);
+        // the epic skill, "Epics setup request"
+        case 'epicsSetup': return askFirst(effect.targets, effect.message, 'set up epics');
         case 'startItem': {
           // one message to the orchestrator; it checks the item and asks the user (references/start-item.md)
           if (!effect.owner) return bad(noOwner(effect.item));
@@ -406,7 +525,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'saveView': {
           // D7: the one file the panel writes, only on t, atomically; the choice stays in memory when it fails
           // a later storage epoch (multi-server P1): the panel writes nothing, checked at the key
-          if (!epochOk(env)) return bad(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
+          if (!epochOk(env)) return bad(`graph tab: ${effect.view === 'time' ? 'time view' : 'map'} (not saved: plugin too old for the state folder; update the plugin)`);
           try {
             writeGraphView(uiStatePath(env), effect.view);
             saveFailed = false;
@@ -417,9 +536,35 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             return bad(`graph tab: ${effect.view} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
+        case 'saveLook': {
+          // the Look popup: the same file as D7, atomically, on each change; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('look (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeLook(uiStatePath(env), effect.look);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`look (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveBoardOwner': {
+          // an ingest board's owner filter: the same file as D7, atomically; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad(`owner ${effect.owner} (not saved: plugin too old for the state folder; update the plugin)`);
+          try {
+            writeBoardOwner(uiStatePath(env), effect.key, effect.owner);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`owner ${effect.owner} (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
         case 'saveScreen': {
           // the top tab: the same file as D7, atomically; the choice stays in memory when it fails
-          if (!epochOk(env)) return bad(`${effect.screen} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
+          if (!epochOk(env)) return bad(`${effect.screen} (not saved: plugin too old for the state folder; update the plugin)`);
           try {
             writeScreen(uiStatePath(env), effect.screen);
             saveFailed = false;
@@ -431,14 +576,70 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           }
         }
         case 'standupNote': {
-          // the note of what the standup screen shows: lane.sh standup summary --note, one per repository
+          // the note of what the standup screen shows: lane.sh standup summary --note, one per repository;
+          // a day ([copy] of a day heading): lane.sh standup copy --day, that day only
           const parts: string[] = [];
           for (const root of effect.roots) {
-            const {code, out} = await script('lane.sh', ['standup', 'summary', '--note', '--repo', root]);
+            const args = effect.day ? ['standup', 'copy', '--day', effect.day, '--repo', root] : ['standup', 'summary', '--note', '--repo', root];
+            const {code, out} = await script('lane.sh', args);
             if (code !== 0) return bad(`could not make the standup note (exit ${code})${tail(out)}`);
             parts.push(out.trim());
           }
-          return {ok: true, message: 'standup note: select it and copy it', text: parts.join('\n\n')};
+          const n = effect.items ?? 0;
+          const message = effect.day ? `copied the standup of ${weekdayText(effect.day)}: ${n} change${n === 1 ? '' : 's'}; select it and copy it` : 'standup note: select it and copy it';
+          return {ok: true, message, text: parts.join('\n\n')};
+        }
+        case 'saveEpicsFold': {
+          // the folds of the epics screen, kept like the standup folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('epics fold (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeEpicsFolds(uiStatePath(env), effect.folds);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`epics fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveEpicsConfig': {
+          // the settings of the epics screen, kept like its folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('epics settings (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeEpicsConfig(uiStatePath(env), effect.config);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`epics settings (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveNeedsFold': {
+          // the NEEDS YOU fold, kept like the standup folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('NEEDS YOU fold (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeNeedsOpen(uiStatePath(env), effect.open);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`NEEDS YOU fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveStandupFold': {
+          // the collapsed standup days and repositories, kept like the screen; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('standup folds (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeStandupFolds(uiStatePath(env), effect.collapsed);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`standup folds (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
         }
         case 'standupArchive': {
           // the standup archive (older and shared updates): lane.sh standup archive, one per repository
@@ -453,7 +654,7 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'saveLayout': {
           // the map layout control: the same file as D7, atomically; the choice stays in memory when it fails
           // a later storage epoch (multi-server P1): the panel writes nothing, checked at the click
-          if (!epochOk(env)) return bad(`map layout: ${effect.layout} (not saved: the state folder is at a later storage epoch; PLUGIN TOO OLD)`);
+          if (!epochOk(env)) return bad(`map layout: ${effect.layout} (not saved: plugin too old for the state folder; update the plugin)`);
           try {
             writeMapLayout(uiStatePath(env), effect.layout);
             saveFailed = false;

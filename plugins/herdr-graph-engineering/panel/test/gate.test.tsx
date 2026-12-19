@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {OK} from './ok.js';
 import {test} from 'node:test';
 import {render} from 'ink-testing-library';
-import {chainText} from '../src/model/derive.js';
+import {chainText, laneKey} from '../src/model/derive.js';
 import {detailLines} from '../src/model/detail-lines.js';
 import {lineText} from '../src/model/lines.js';
 import {FIXTURE} from '../src/model/fixture.js';
@@ -69,7 +69,7 @@ test('detail: one gate line with counts, time and the last line, then the failin
 
 test('the frame shows no undefined for a lane with the engine gate', () => {
   const snap: ViewSnapshot = {...FIXTURE, needs: [], lanes: parseView(viewWith(RUNNING)).lanes};
-  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 130, rows: 30}} mouse={false} />);
+  const app = render(<App source={new MockSource(snap)} effects={{run: async () => OK}} size={{columns: 130, rows: 30}} mouse={false} initial={{flipped: new Set(snap.lanes.map(laneKey))}} />);
   app.stdin.write('j');
   const frame = strip(app.lastFrame());
   assert.doesNotMatch(frame, /undefined/);

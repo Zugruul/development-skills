@@ -13,6 +13,10 @@ export interface ViewSource {
   onPoll?(onPoll: () => void): () => void;
   /** The lanes the user has open (lane keys): a summary among them gets its full record (FileSource). */
   want?(keys: readonly string[]): void;
+  /** The user types: no file is read for `ms`; the change is read after it (FileSource). */
+  hold?(ms: number): void;
+  /** r: reads again what no file change starts (the epics; LiveSource). */
+  refresh?(): void;
 }
 
 export class MockSource implements ViewSource {

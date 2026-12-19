@@ -64,10 +64,11 @@ probes:
 It is a **stable contract**: `version` names it. A later version may add keys; a key never changes its meaning or goes away without a new `version`. A probe parses it with `jq:`, for example `parse: "jq:.lock_age_s // 0"` and `test: "<= 120"`.
 
 ```json
-{"version": 1, "time": "2026-12-05T04:30:00Z", "loops": 1, "tick_lock_held": true, "lock_pid": 4242,
+{"version": 1, "time": "2026-12-05T04:30:00Z", "loops": 1, "live_loops": 1, "test_loops": 0, "tick_lock_held": true, "lock_pid": 4242,
  "lock_age_s": 12, "last_tick": "2026-12-05T04:29:40Z", "last_tick_epoch": 1796444980, "view_age_s": 20,
  "load1": 0.8, "load5": 0.6, "load15": 0.5, "cpus": 8, "engine_rss_mb": 42, "engine_procs": 3,
- "panel_crash": null, "panel_crash_epoch": null, "tick_ms": 18400, "tick_at": "2026-12-05T04:29:40Z",
+ "panel_crash": null, "panel_crash_epoch": null, "self_update_epoch": null,
+ "tick_ms": 18400, "tick_at": "2026-12-05T04:29:40Z",
  "tick_scope": "full", "tick_wait_ms": 0, "tick_phases": {"build": 1800, "lanes": 12100, "view": 700},
  "tick_slowest": {"phase": "lanes", "ms": 12100}}
 ```
@@ -76,7 +77,9 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 | --- | --- |
 | `version` | `1` |
 | `time` | the time of the read, UTC ISO-8601 |
-| `loops` | top-level engine loops of this user (`engine.sh loop` whose parent is no loop); 1 is healthy |
+| `loops` | top-level engine loops of this user (`engine.sh loop` whose parent is no loop), test runs included |
+| `live_loops` | those loops that are no test run's; 1 is healthy. A loop whose environment holds `HERDR_GRAPH_TEST_RUN`, or an `XDG_STATE_HOME` other than the reader's, runs on its own state folder: a test loop. A loop whose environment `ps` cannot show counts as live |
+| `test_loops` | the other top-level loops: test runs on their own state folder |
 | `tick_lock_held` | `true` while the repository's tick lock holds a pid |
 | `lock_pid` | that pid, else `null` |
 | `lock_age_s` | seconds since the lock was taken, else `null` |
@@ -89,6 +92,7 @@ It is a **stable contract**: `version` names it. A later version may add keys; a
 | `engine_procs` | how many `engine.sh` processes that is |
 | `panel_crash` | the newest entry of the graph panel's crash log, `$XDG_STATE_HOME/herdr-graph/panel-crash.log`, else `null`. An entry starts `=== <UTC time> ...` and ends at the next one, its blank lines left out. It is the panel's own uncaught error (`=== <time with ms> uncaughtException pid <pid> version <v> mode <panel or data>`, the last action and the stack) or `scripts/panel-ink.sh`'s non-zero node exit (`=== <time> panel-ink.sh: node exit <code or unknown> pid <pid> mode <panel or data>` and the last 50 lines of stderr). A closed pane (exit 129, 130 or 143) writes no entry |
 | `panel_crash_epoch` | the time of that entry in epoch seconds, else `null`; a new value means a new crash |
+| `self_update_epoch` | the time of the last self-update that changed a plugin (the modification time of `$XDG_STATE_HOME/herdr-graph/sessions/reload.want`, written by `self-update.sh`), epoch seconds, else `null`. Its panel restart ends the old panel: a crash entry next to this time is that restart |
 | `tick_ms` | the last tick run's total in ms, from the last line of `<lane folder>/ticktime.jsonl` (see [Tick timings](../docs/engine.md#tick-timings)), else `null` |
 | `tick_at` | the end of that run, UTC ISO-8601, else `null` |
 | `tick_scope` | `full` (every lane) or `lane` (`engine.sh tick --lane L`), else `null` |
@@ -134,7 +138,7 @@ The monitor never writes to NEEDS YOU. **The orchestrator alone decides whether 
 1. The monitor raises a finding: `monitor.sh finding raise --monitor M --id F3 --symptom "..." --evidence "..." --action "..." --tier safe|user --confidence low|medium|high --undo "..."`. It is an event `monitor-finding F3` (`notify.sh monitor-finding`) that wakes the orchestrator; its message carries the lane, the reason and the id, never the monitor's text. A second raise prints `ALREADY` until the finding is routed.
 2. The orchestrator reads it (`monitor.sh status --monitor M`), checks the evidence and routes it, which also ends the event: `monitor.sh finding route --monitor M --id F3 --to act|user|dismiss --note "..."`.
    - `act`: a safe-tier finding only. Under AFK it is recorded with `decide.sh` (`--class` names the decide.sh class; a tier-2 class needs `--second-opinion`); with AFK off the user is here, and the route is recorded in the findings file.
-   - `user`: one NEEDS YOU question in the orchestrator's words with its recommendation, followed by the monitor's finding (`lane.sh ask --kind finding`; a later round gets its own question).
+   - `user`: one NEEDS YOU question (`lane.sh ask --kind finding`; a later round gets its own question). Its text is plain, in this order: what is wrong (the symptom), why it matters, 2 or 3 numbered options with the recommended one first (also offered as answer choices), then short details (at most 2 evidence lines, the confidence and the orchestrator's note) and a pointer to the findings file for the full evidence. With no proposed action, the options are "start a fix lane" and "dismiss".
    - `dismiss`: the note, which the monitor reads.
 3. The orchestrator tells the monitor what it did, `monitor.sh finding ack --monitor M --id F3 --did "..."`, or tells it anything, `monitor.sh tell --monitor M --text "..." [--now]`. The monitor reads both at its next check (`monitor.sh inbox`), or at once with `--now` (report-now).
 4. At its next check the monitor tests whether the action worked. It clears the finding (`monitor.sh finding clear`, which withdraws an open question of it) or raises it again with the new evidence: a new round, a new event.
@@ -155,6 +159,16 @@ No finding holds the lane out of DONE. When every target met its until and the f
 ## The status file
 
 `<git common dir>/herdr-graph/M-status.json` holds, per probe, its last value, state, time and stage; each finding with its round, tier, route, note and what was done; and the inbox of messages. `monitor.sh status --monitor M` prints it. `view.json` carries a summary in the lane's `monitor` field (probes by state, stages, open findings), and the panel's watching line shows it: `watching: <targets> · probes 2 ok, 1 fail · 1 open finding`.
+
+## A failed check
+
+When the agent prints `NODE <node> STEP: <check> fail <report>`, the engine (`src/view.sh`) puts one item in `view.json` `monitor.check_failed`, in place of a loose attention line:
+
+- `summary`: the last `check <n>: <ok|warn|fail>, ...` line of the report (step 8 of the role); `fails`: its fail lines in a row at the end of the report.
+- `tier`: `needs` (NEEDS YOU) when `fails` reaches `HERDR_GRAPH_MONITOR_FAIL_NEEDS` (3) and no finding is open, as no automatic recovery applies. Else `next` (NEXT): the orchestrator acts.
+- `fix`: the one safe recovery. With an open finding, `route`: the message `Fix monitor finding <id> of lane <lane>`. Else `rerun`: `monitor.sh report-now`, which runs one check at once.
+
+The panel shows the item on the next move card, with `[why]` (the summary line, its new findings and the report path; `[open report]` opens the report) and `[fix]` (the fix text, sent once to the orchestrator; the panel runs no fix itself). Its line under the monitor row shows only while the row is unfolded. `status.sh --text` prints the same item under the monitor row. The item is gone as soon as a later check step passes.
 
 
 ## Watched set and report on demand
@@ -326,6 +340,12 @@ The rule: a cheap, numeric, read-only reading with no judgement is a **feeder** 
 | monitor-system-logs | log | agent | each check reads the window since the last one; a follow read (`journalctl -f`, `tail -f`) runs for hours, past the guard's 60 s limit | summary |
 | monitor-system-logs | events, counts | agent | counts of each check's window | summary |
 | monitor-system-logs | alerts | agent | findings | finding |
+| monitor-networking | ping-gw, ping-isp, ping-tN | feeder, every `sample_every` s (30 s), every OS | `ping` (`ping.exe` on Windows) of the gateway, the ISP hop and each internet target: one summary line a sample (loss, RTT min, avg and max); ping exit 1 (no reply) is loss=100, a value | none |
+| monitor-networking | ping6-tN | feeder, every `sample6_every` s, only with an IPv6 default route | `ping -6` (`ping6` on macOS, `ping.exe -6` on Windows) of each IPv6 internet target, the same line | none |
+| monitor-networking | wifi | feeder, every 60 s, Linux (where `/proc/net/wireless` exists), WSL and Windows; agent on macOS | the Wi-Fi state: `netsh.exe wlan show interfaces` (WSL, Windows: connected, signal, rssi, channel, band, rx, tx), `/proc/net/wireless` (Linux: connected, link, level); on macOS the agent pushes the `system_profiler` read of each check | none (feeder), summary (agent) |
+| monitor-networking | ping | agent | the loss and avg series of each target since the last check, one point a target at each check | summary |
+| monitor-networking | adapters, dns, path, episodes, log | agent | the adapters with their error growth, the query time of each resolver, the per-hop path read at an episode start (on demand, at most 2 an hour), the loss episodes and their class, and the check's own line: comparisons against the baselines | summary |
+| monitor-networking | alerts | agent | findings | finding |
 | session monitor | (no preset streams) | agent | its host health is one `cmd:` target the agent judges. Its probes file may declare feeders for engine memory and load1 from `graph: health` (10 s), as plugin-health does | summary, finding |
 
 Per monitor, the write-backs it owes at each wake-up:
@@ -337,6 +357,7 @@ Per monitor, the write-backs it owes at each wake-up:
 | plugin-perf | the check line: top RSS and CPU, load, user processes, zombies; the disk stream | the CPU, RSS, load, process count, user process and disk bars; a dead or silent feeder |
 | monitor-system-metrics | the log line and the cpu, disk and temps streams | the CPU, memory, disk, load and temperature bars; a dead or silent feeder |
 | monitor-system-logs | the log, events and counts streams | a new critical event, a burst of one provider, the investigate window, a reader that turned n/a |
+| monitor-networking | the log line and the ping, adapters, dns, path and episodes streams (and wifi on macOS) | a loss episode (with its Wi-Fi, adapter and path facts), a DNS resolver that failed 3 checks in a row while the pings were clean, a coverage gap, a default gateway other than the rendered one, an MTU fail, the ISP hop found while isp_hop is empty; a dead or silent feeder |
 
 **A quiet wake-up.** When every feeder is ok, every probe is ok, no message came and no finding is new, the check writes its one summary line (to the check log, and to its log stream when it has one) and no narrative: no paragraph per feeder stream, no repeat of unchanged target lines.
 
@@ -344,7 +365,7 @@ Per monitor, the write-backs it owes at each wake-up:
 
 | Class | Types | Where |
 | --- | --- | --- |
-| Appended | `pt`, `pts`, `cell`, `log`, `span`, `alert` | A line in `active.jsonl` |
+| Appended | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` | A line in `active.jsonl` |
 | State (the last wins) | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` | `state.json` |
 | Meta | `meta` | `meta.json` |
 
@@ -368,11 +389,46 @@ One JSON object a line. `t` is the type. `ts` is epoch milliseconds or RFC 3339 
 {"t":"progress","done":42,"total":100,"label":"migration"}              // state
 {"t":"alert","tone":"red","text":"5xx above 1% for 5m"}                 // any stream
 {"t":"frame","text":"<a pre-drawn picture, SGR colours only>"}          // state; see the note
+{"t":"pctl","wins":{"1h":{"full-tick":{"p50":2100,"p75":2900,"p95":4800,"p99":6100,"n":60}},"all":{}}}  // pctl; see below
 ```
 
-- `kind` is one of `line`, `bar`, `spark`, `scatter`, `heatmap`, `gauge`, `log`, `trace`, `table`, `kv`, `md`, `progress`, `alert`, `frame`. Without `--kind` or a meta record, the first record type sets it. A record type that does not fit the kind is dropped (`kind`).
+- `kind` is one of `line`, `bar`, `spark`, `scatter`, `heatmap`, `gauge`, `log`, `trace`, `table`, `kv`, `md`, `progress`, `alert`, `frame`, `pctl`. Without `--kind` or a meta record, the first record type sets it. A record type that does not fit the kind is dropped (`kind`).
 - Tones: `cyan`, `amber`, `red`, `green`, `grey`. `meta.style` keeps only known keys (`height`, `padding`, `format`, `line`, `colors`, `box`, `title_pos`, `unit_pos`, `spark`, `bar`, `gauge`, `heatmap`, `decimals`), finite numbers and text of at most 16 characters.
+- `pctl` is one check of command time percentiles (see "The pctl record" below).
 - `frame` is accepted by the writer. Whether the pane shows it is decided when the pane's renderers are built; if a frame cannot really be shown there, the writer will refuse frame records.
+
+### The pctl record
+
+One appended record a check: the command time percentiles of a monitor, per window and per command kind. The plugin-health preset of monitors-extended pushes it (stream `op-times`) from the operation time log below.
+
+```jsonc
+{"t":"pctl","ts":1797578400000,"wins":{
+  "1h": {"full-tick":{"p50":2100,"p75":2900,"p95":4800,"p99":6100,"n":60}, "hook:standup":{"p50":300,"p75":410,"p95":900,"p99":950,"n":7}},
+  "all":{"full-tick":{"p50":1900,"p75":2600,"p95":4100,"p99":5600,"n":980}}}}
+```
+
+- `wins`: the windows `1h` (the last hour) and `all` (since the monitor's start). The writer keeps only these two, and drops any other key.
+- Each window: at most 32 kinds. A kind is `^[A-Za-z0-9:._-]{1,64}$`. Each kind has `p50`, `p75`, `p95`, `p99` (ms) and `n` (the sample count), all finite numbers of 0 or more. A record with any other kind or value is dropped (`pctl`).
+- The percentiles are nearest-rank: the value at place `ceil(p / 100 × n)` of the sorted samples.
+- A window with no samples is an empty object. The pane says "no samples in this window".
+
+### The operation time log
+
+`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` holds one JSON line per timed command (`scripts/src/optime.sh`): `{"ts": <end, epoch s>, "start": <start, epoch s with ms>, "op": "<kind>", "ms": <run time>, "dir": "<lane folder>" | null}`. The start is the end less the run time. The lane folder is `<git common dir>/herdr-graph`; `null` when the command has no single repository. It costs no process: the clock is bash 5 `EPOCHREALTIME` and one appended line. Bash 3.2 times nothing. `HERDR_GRAPH_TICKTIME=0` turns it off with the tick timings. The file keeps its last 20,000 lines.
+
+| Kind | Where | Lane folder |
+| --- | --- | --- |
+| `full-tick`, `lane-tick` | each tick run (`src/ticktime.sh`, the same `total_ms` as `ticktime.jsonl`) | yes |
+| `hook:<name>` | each event hook run (`hook-run.sh`), also a failed or timed-out one | no |
+| `agent-hook:<event>` | each client hook of a graph pane (`hook.sh stop`, `prompt`, `ask`, ...), from its start; a pane that is no graph pane's writes none | no |
+| `lane-write` | each `lane.sh` command that takes the lane lock (not `show`, `list` and the other reads) | yes |
+| `resume` | `resume.sh` (not `--hook`, not `--settings`) | no |
+| `close` | `engine.sh close` that ends normally | no |
+| `notify` | `notify.sh reconcile` | no |
+| `brief-send` | `brief.sh send`, every way it ends | no |
+| `panel-refresh` | each refresh of the Ink panel's view that read a changed file, from the look at the files to the new view handed on (`panel/src/source/optime.ts`); a poll that finds no change writes none | no |
+
+`panel-action.sh refresh` (the panel's `r`) only asks the engine loop for new facts and a tick, and returns at once: the tick that follows is a `full-tick`, and the read of its view a `panel-refresh`.
 
 ### Caps
 
@@ -420,8 +476,10 @@ At write, for every text value and key: whole escape sequences are removed (CSI,
 - A stream of a marked lane is `protected` (locked until `r` reveals it for 5 minutes) or `released` (`class.json`; references/data-rules.md, "Monitor marks"). `--from-read` on a push names the feeder's read for a release.
 - It reads `meta.json`, `state.json`, then `old.jsonl` and `active.jsonl`, and afterwards only the appended bytes (by inode and offset, so a rotation repeats no line). It keeps the last 2,000 raw points a series and a 1-minute summary (24 h), the last 2,000 log lines and the last 50 alerts. A deleted file keeps what was read, labelled `older data deleted (lane cap)` or `(age)`.
 - Text kinds are drawn: `kv`, `table`, `log` (filter, lowest level, follow), `md`, `progress`, `alert`.
+- `pctl` is drawn as a table: one row per command kind, columns p50, p75, p95, p99 and n, of the newest check. Each value has a small bar on one shared scale (from 0 to the largest value, at least 7 s, in whole seconds), with the 5 s target as a marked line (`┃`). A value over 5 s is red and marked `!`; from 2.5 s to 5 s amber and marked `^`. With n under 20, p95 and p99 are dim and marked `~`. Under the table, for the selected row (`>`), a sparkline of p50 (`█`) and p95 (`▒`) over the checks, with the 5 s line (`─`). `J` and `K` move the row, `h` switches the window (last hour, since the start). A narrow card drops the bars first, then shortens the kind names. The details tab of the monitor shows the first row and the last hour.
 - Chart kinds are drawn too: `line` (on `asciichart`, at most 4 series with a legend, y labels, the time axis below; or `"style":{"line":"braille"}`), `spark` (one row a series), `bar`, `gauge` (its tone from `thresholds`), `heatmap` (a row per `yk`, a column per `x`), `scatter` (braille dots). A chart draws the window's raw points where they cover it, else the 1-minute summary, downsampled to its width with the min and the max of each column, so a spike stays visible. `w` changes the window. A chart card is as tall as its `style.height` asks (8 by default); `Enter` zooms it to the whole pane.
 - The look of every chart is in `panel/src/model/chart-style.ts`; `meta.style` overrides its names per stream (`height`, `padding`, `format` `auto` `fixed` `si`, `decimals`, `colors`, `line` `asciichart` `braille`, `box`, `title_pos` `top` `bottom`, `unit_pos` `title` `label` `none`, `spark`, `bar`, `gauge`, `heatmap`). The pane ignores any other key or value. `node panel/dist/panel.mjs --data --mock-streams` draws every chart kind from a fixture, with no repository, to see a look change.
+- The user's Look (the graph panel's Look popup, `V`; `panel-ui.json` key `look`) picks a style per chart kind: line `today` `axes` `area` `area+axes`, bars and gauges `today` `eighths` `eighths+pie`, spark `today` `marks`, heatmap `today` `ramp`. Precedence: today's look, then the Look, then the stream's `meta.style`: a key the stream sets wins. `marks` reads `thresholds`: `≥n` shows the smallest `gte` in its tone, and each cell takes the tone of the highest `gte` it reaches. The data pane reads `look` at start and on each change of the file; it writes nothing.
 - Each graph panel writes its selection to `${XDG_STATE_HOME}/herdr-graph/data-select/<its pane id>.json` (`HERDR_PANE_ID`), else to `tab-<its tab id>.json` (`HERDR_TAB_ID`). Herdr 0.9.5 sets both in a plugin pane. Its data pane follows only that file: the pane file (`DATA_SOURCE`), else the tab file (`DATA_TAB`). It opens on the monitor that file names, so the Herdr action (no lane) opens on the selected monitor too. With neither id, the data pane keeps the lane it opened with.
 - A popup (a tab under 197 columns): Herdr 0.9.5 gives it no pane id, lists it in no pane list, gives it no keys and allows one at a time. `panel-ink.sh` records its pid in `data-popup.pid`, and `data-toggle` (`D`, the action) ends that process, only while it runs the data pane bundle; Herdr then closes the popup. The popup shows over the tab on screen, so `restore` never opens one: it logs `not reopened as a popup` in `data-pane.log`.
 - The grid scrolls by whole rows. A stream whose files are still being read shows `loading <stream>…`. `p` freezes the picture: records still arrive, and they are drawn when `p` is pressed again.

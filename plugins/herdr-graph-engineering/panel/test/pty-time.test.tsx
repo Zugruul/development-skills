@@ -13,7 +13,7 @@ const BUNDLE = fileURLToPath(new URL('../dist/panel.mjs', import.meta.url));
 const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 const COLS = 40;
-const ROWS = 25; // 24 rows and one for the top tabs
+const ROWS = 29; // 24 rows, one for the top tabs and more for the next move card
 
 test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const child = spawn('script', ['-qfc', `stty cols ${COLS} rows ${ROWS}; exec env XDG_STATE_HOME=${PTY_STATE} node ${BUNDLE} --mock`, '/dev/null'], {stdio: ['pipe', 'pipe', 'ignore']});
@@ -32,15 +32,16 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
   };
   const key = async (k: string): Promise<void> => { child.stdin.write(k); await sleep(150); };
   try {
-    let lines = await until((l) => /NEEDS YOU/.test(l[2] ?? ''));
-    assert.match(lines[0] ?? '', /▌control│standup/, `the top tabs are the first line:\n${lines.join('\n')}`);
+    let lines = await until((l) => /NEEDS YOU/.test(l[10] ?? ''));
+    assert.match(lines[0] ?? '', /▌control│epics│standup/, `the top tabs are the first line:\n${lines.join('\n')}`);
     assert.match(lines[1] ?? '', /●2 .*ask \d+m/, `the strip is under them and fits:\n${lines.join('\n')}`);
-    assert.match(lines[2] ?? '', /NEEDS YOU/, 'the list starts under it');
+    assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card under it');
+    assert.match(lines[10] ?? '', /NEEDS YOU \(/, 'the list starts under the card (a Reason of 3 lines and the also: line: 3 items need you)');
     await key('m');
     lines = await until((l) => /NEEDS YOU/.test(l[1] ?? ''));
-    assert.match(lines[1] ?? '', /NEEDS YOU/, `m hides the strip; the list takes its row:\n${lines.join('\n')}`);
+    assert.match(lines[1] ?? '', /NEEDS YOU/, `m hides the strip and the card; the list takes their rows:\n${lines.join('\n')}`);
     await key('m');
-    await until((l) => /NEEDS YOU/.test(l[2] ?? ''));
+    await until((l) => /NEEDS YOU/.test(l[9] ?? ''));
     // the first lane that needs you, its detail, the time view; the question stays first, PgDn shows what is under it
     await key('n');
     await key('\r');
@@ -50,6 +51,9 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
     for (let i = 0; i < 6 && !screen().some((x) => /span .*│ now/.test(x)); i++) await key('\x1b[6~');
     lines = await until((l) => l.some((x) => /span .*│ now/.test(x)));
     assert.ok(lines.some((l) => /span .*│ now/.test(l)), `t shows the time view:\n${lines.join('\n')}`);
+    // the run bars are under the axis: ↓ one line at a time (the card's also: line leaves the body 7 lines)
+    for (let i = 0; i < 6 && !screen().some((x) => /impl +█+/.test(x)); i++) await key('\x1b[B');
+    lines = await until((l) => l.some((x) => /impl +█+/.test(x)));
     assert.ok(lines.some((l) => /impl +█+/.test(l)), `with a run bar:\n${lines.join('\n')}`);
     await key('M');
     lines = await until((l) => l.some((x) => /Stats/.test(x)));

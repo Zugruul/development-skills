@@ -83,6 +83,35 @@ check "with what was decided" "because" "$out"
 check "and says when something cannot be undone" "**no**" "$out"
 a decide seen >/dev/null
 check "seen decisions leave the list" "Nothing was decided" "$(a decide digest)"
+
+echo "== afk: older seen decisions move to the archive; ids stay unique =="
+A_SF="$XDG_STATE_HOME/herdr-graph/sessions/graph.yaml"
+A_AR="$XDG_STATE_HOME/herdr-graph/sessions/graph.decisions-archive.jsonl"
+A_ALL="$(a decide list --json | jq -c 'map(.id)')"
+export HERDR_GRAPH_DECISIONS_KEEP=3
+for w in r1 r2 r3; do dec --tier 1 --class retry --what "$w" >/dev/null; done
+a decide seen >/dev/null
+out="$(dec --tier 1 --class retry --what "u1")"
+out2="$(dec --tier 1 --class retry --what "u2")"
+out3="$(dec --tier 1 --class retry --what "u3")"
+out4="$(dec --tier 1 --class retry --what "u4")"
+check "the new id is printed" "DECIDED $(jq '(max // 0) + 4' <<<"$A_ALL") retry" "$out"
+check "the newest 3 and every unseen one stay in the session file" "u1 u2 u3 u4" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
+check "the older seen ones are in the archive, one line each" "r1 r2 r3" "$(jq -rs '[.[-3:][].what] | join(" ")' "$A_AR")"
+check "the session file keeps the highest archived id" "$(jq -s 'map(.id) | max' "$A_AR")" "$(yq -r '.decisions_archive_top' "$A_SF")"
+a decide seen >/dev/null
+dec --tier 1 --class retry --what "n1" >/dev/null
+check "the session file holds the newest 3 after the next write" "u3 u4 n1" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
+ids="$(a decide list --json | jq -c 'map(.id)')"
+check "list holds every decision, archived ones first" "$(jq -c '. + [range(((max // 0) + 1); ((max // 0) + 9))]' <<<"$A_ALL")" "$ids"
+check "ids are unique and increasing across the archive" "true" "$(jq '. == (unique | sort) and length == (unique | length)' <<<"$ids")"
+yq -i '.decisions_archive_top = 999' "$A_SF"
+check "a new id is above the highest archived one" "DECIDED 1000 retry" "$(dec --tier 1 --class retry --what "n2")"
+check "the digest shows the unseen one" "n2" "$(a decide digest)"
+check_absent "and no archived one" "| r1 |" "$(a decide digest)"
+a decide seen >/dev/null
+check "seen still empties the digest" "Nothing was decided" "$(a decide digest)"
+unset HERDR_GRAPH_DECISIONS_KEEP
 a session afk off >/dev/null
 
 echo "== auto-merge: off by default, set per session, repository or lane =="
@@ -149,7 +178,7 @@ note 43 "Process completed with exit code 1."
 agh "$(apr m 1 OPEN "$bcheck")"
 check "a job not started over billing counts as skipped" "MERGE READY m" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
 check "read from the check run's annotations" "api repos/o/r/check-runs/42/annotations" "$(cat "$A_TMP/gh.log")"
-check "merge check names the skipped check" "(CI skipped, not started for billing: build)" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
+check "merge check names the skipped check" "(CI: 0 passed, 1 not started by GitHub for billing (build))" "$(a merge check --lane m --repo "$A_REPO" 2>&1)"
 refused "a check that ran and failed still refuses" "CI checks not passed: lint; next: wait for CI, or fix the failing check and push" "$bcheck | .statusCheckRollup += [$lint]"
 refused "a pending check still waits" "CI checks not passed: lint; next: wait for CI" "$bcheck | .statusCheckRollup += [$lint + {status: \"IN_PROGRESS\", conclusion: \"\"}]"
 refused "a cancelled check is not skipped" "CI checks not passed: build;" "$bcheck | .statusCheckRollup[0].conclusion = \"CANCELLED\""
@@ -169,9 +198,9 @@ note 42 "$billing."
 # the queue head m is read too (#647): its check failed, so it holds nobody back
 agh "$(jq -cs add <(apr m 1 OPEN '.statusCheckRollup[0].conclusion = "FAILURE"') <(apr k 6 OPEN "$bcheck"))"
 out="$(a merge sweep --repo "$A_REPO" 2>/dev/null)"
-check "the sweep merges it, and its line names the skipped check" "MERGED k https://github.com/o/r/pull/6 (CI skipped, not started for billing: build)" "$out"
+check "the sweep merges it, and its line names the skipped check" "MERGED k https://github.com/o/r/pull/6 (CI: 0 passed, 1 not started by GitHub for billing (build))" "$out"
 check "gh merged it" "pr merge https://github.com/o/r/pull/6" "$(cat "$A_TMP/gh.log")"
-check "the merge record names it" "every CI check that ran passed; skipped, not started by GitHub for billing: build" "$(asj '[.decisions[] | select(.class == "merge" and .lane == "k") | .why] | last')"
+check "the merge record names it" "CI: 0 passed, 1 not started by GitHub for billing (build)" "$(asj '[.decisions[] | select(.class == "merge" and .lane == "k") | .why] | last')"
 rm "$A_REPO/.git/herdr-graph/k.yaml"  # the sweeps below count the lanes that wait
 rm "$A_TMP/annotations-42.json"
 a decide seen >/dev/null

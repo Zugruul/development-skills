@@ -79,10 +79,21 @@ check "with --cached" "--cached" "$(cat "$PF_TMP/status.log")"
 pf_reset
 (cd "$PF_REPO" && HERDR_GRAPH_EVENT=1 PATH="$PF_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$PF_TMP" HERDR_ENV=1 NO_COLOR=1 \
     XDG_CONFIG_HOME="$PF_TMP/config" bash "$PF_PLUGIN/scripts/drift.sh" >/dev/null 2>&1)
-check "drift.sh for an event (not the panel) reads a current view: its events follow the live agents" "0" "$(grep -c -- "--cached" "$PF_TMP/status.log")"
+# the event run reads view.json as it is first (the screens before the tick), then ticks only the
+# repositories whose inputs changed since their view (drift.sh event_tick): here none
+check_eq "drift.sh for an event (not the panel), nothing changed since the view: no tick" "0" "$(grep -c "^tick" "$PF_TMP/engine.log")"
+check_eq "and every view read is --cached" "0" "$(grep -vc -- "--cached" "$PF_TMP/status.log")"
+# a lane file written since the view: its repository ticks once, so the events follow it
+sleep 1; touch "$PF_DIR/lane-1.yaml"
+pf_reset
+(cd "$PF_REPO" && HERDR_GRAPH_EVENT=1 PATH="$PF_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$PF_TMP" HERDR_ENV=1 NO_COLOR=1 \
+    XDG_CONFIG_HOME="$PF_TMP/config" bash "$PF_PLUGIN/scripts/drift.sh" >/dev/null 2>&1)
+# (a tick runs itself once more under its time limit, engine.sh: the same line twice)
+check_eq "drift.sh for an event, a lane file changed: one tick" "1" "$(grep "^tick" "$PF_TMP/engine.log" | sort -u | grep -c .)"
+check "of its repository" "--repo $PF_REPO" "$(grep "^tick" "$PF_TMP/engine.log")"
 pf_reset
 pf drift --quiet >/dev/null 2>&1
-check "drift.sh --quiet elsewhere still reads a current view, once: nothing changed and nothing judged (no second read)" "1" "$(wc -l <"$PF_TMP/status.log" | tr -d ' ')"
+check_eq "drift.sh --quiet elsewhere, nothing changed and nothing judged: no tick" "0" "$(grep -c "^tick" "$PF_TMP/engine.log")"
 
 # every loop this section started, by its path, until none is left (run-tests.sh: LEFTOVER)
 stop_loops

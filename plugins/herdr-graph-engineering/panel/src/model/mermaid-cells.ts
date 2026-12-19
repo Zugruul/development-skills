@@ -5,6 +5,7 @@
 import {cleanText} from './clean.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import {STATUS_COLOR} from './tones.js';
+import {drawLook} from './look-cells.js';
 import type {GraphNode} from './types.js';
 import {platform} from '../platform/index.js';
 import {graphLayers, laneGraph, MAX_BYTES, MAX_NODES, parseFlowchart, type Dir, type EdgeStyle, type End, type GEdge, type Graph, type Shape} from './mermaid.js';
@@ -395,7 +396,8 @@ function layout(g: Graph, dir: Dir): {lines: Line[]; width: number; notes: Line[
     if (b.dummy) return;
     const [x, y] = xy(mainStart(b), b.pos);
     rects.push({x, y, w: b.w, h: b.h, k});
-    const [tl, tr, bl, br, ls, rs] = SIDES[b.shape];
+    // the Look's diagrams boxes: a plain box gets rounded corners
+    const [tl, tr, bl, br, ls, rs] = SIDES[b.shape === 'rect' && drawLook().diagrams === 'boxes' ? 'round' : b.shape];
     const keep = (cx: number, cy: number): boolean => grid.chars[cy]?.[cx] === null || grid.chars[cy]?.[cx] === undefined;
     const edge = (cx: number, cy: number, ch: string): void => { if (keep(cx, cy)) grid.put(cx, cy, ch, b.color); };
     edge(x, y, tl);
@@ -561,7 +563,7 @@ const CACHE_MAX = 64;
  * text and width: a report renders once, not on each key.
  */
 export function mermaidLines(src: string, width: number): Line[] {
-  const key = `${width}\0${src}`;
+  const key = `${drawLook().diagrams}\0${width}\0${src}`; // the Look draws plain boxes rounded
   const hit = cache.get(key);
   if (hit) return hit;
   const out = mermaidUncached(src, width);

@@ -40,7 +40,7 @@ kill "$Q_HOLD" 2>/dev/null; wait "$Q_HOLD" 2>/dev/null; rm -rf "${Q_REPO:?}/.git
 qc session setting ignore-ci on --repo "$Q_REPO" --lane c >/dev/null
 out="$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "on for the lane: it merges" "MERGE READY c" "$out"
-check "and names the check as skipped" "(CI skipped: lint (ignore-ci))" "$out"
+check "and names the failed check" "(CI: 0 passed, 1 failed (lint), ignored: ignore-ci is on)" "$out"
 qc session setting ignore-ci clear --repo "$Q_REPO" --lane c >/dev/null
 qc session setting ignore-ci on --repo "$Q_REPO" >/dev/null
 check "on for the repository" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
@@ -79,14 +79,14 @@ echo "== ci: billing still counts as skipped with ignore-ci off =="
 rm -f "$Q_REPO/.herdr-graph/settings.yaml"
 printf '[{"message": "The job was not started because recent account payments have failed or your spending limit needs to be increased."}]' >"$Q_TMP/annotations-43.json"
 qgh c "$LINT"
-check "billing" "(CI skipped, not started for billing: lint)" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
+check "billing" "(CI: 0 passed, 1 not started by GitHub for billing (lint))" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 rm -f "$Q_TMP/annotations-43.json"
 
 echo "== ci: GitHub refusing the merge =="
 qgh c '[]'
-touch "$Q_TMP/merge-fail"
+echo "X Pull request o/r#9 is not mergeable: the base branch policy prohibits the merge." >"$Q_TMP/merge-fail"
 out="$(qc merge run --repo "$Q_REPO" --lane c 2>&1)"
-check "it says GitHub refused, with its message" "GitHub refused: merge refused" "$out"
+check "it says GitHub refused, with its message" "GitHub refused: X Pull request o/r#9 is not mergeable: the base branch policy prohibits the merge." "$out"
 check "and what the user can do" "the user changes the repository rule or lets the check run" "$out"
 check "the lane asks the user" "GitHub refused" "$(yq -r '[.questions[] | select(.answer == null) | .text] | join(" ")' "$Q_REPO/.git/herdr-graph/c.yaml")"
 check_absent "never --admin" "--admin" "$(cat "$Q_TMP/gh.log")"
@@ -123,7 +123,122 @@ qgh c '[]'
 check "0 checks on a young head with workflows: it waits" "CI checks not passed: no CI run yet on head" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 check "past the grace it counts as no CI" "MERGE READY c" "$(HERDR_GRAPH_CI_GRACE=0 qc merge check --repo "$Q_REPO" --lane c 2>&1)"
 
+echo "== ci: a network error is not a refusal to merge =="
+Q_DNS='error connecting to api.github.com
+check your internet connection or https://githubstatus.com'
+Q_POLICY='X Pull request o/r#9 is not mergeable: the base branch policy prohibits the merge.'
+qopen() { yq -r '[(.questions // [])[] | select(.answer == null) | .text] | join(" | ")' "$Q_REPO/.git/herdr-graph/$1.yaml"; }
+qmerges() { grep -c '^pr merge' "$Q_TMP/gh.log"; }
+qlane() { # lane: a landable lane with auto-merge on and an open pull request
+    git -C "$Q_REPO" worktree add -q -b "feat/$1" "$Q_TMP/wt-$1" main
+    git -C "$Q_TMP/wt-$1" commit -q --allow-empty -m "docs: $1"
+    qc lane new --repo "$Q_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null 2>&1
+    qc lane set --repo "$Q_REPO" --lane "$1" --key pr --value https://github.com/o/r/pull/9 >/dev/null
+    for n in impl tests review; do qc lane node --repo "$Q_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null 2>&1; done
+    qc session automerge on --repo "$Q_REPO" --lane "$1" >/dev/null
+    qgh "$1" '[]'
+}
+qc session automerge off --repo "$Q_REPO" --lane c >/dev/null
+qlane n
+for e in "$Q_DNS" "HTTP 502: Bad Gateway (https://api.github.com/graphql)" 'Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: i/o timeout' "GraphQL: API rate limit exceeded for user ID 1."; do
+    printf '%s\n' "$e" >"$Q_TMP/merge-fail"
+    out="$(qc merge sweep --repo "$Q_REPO" 2>&1)"
+    check "wait, not a refusal: ${e%%$'\n'*}" "WAIT n GitHub could not be reached: ${e%%$'\n'*}; next: sweep again later" "$out"
+    check "and no question" "none" "$(q="$(qopen n)"; echo "${q:-none}")"
+    rm -f "$Q_TMP/merge-fail" "${XDG_STATE_HOME:?}/herdr-graph/gh/budget"
+done
+printf '%s\n' "$Q_DNS" >"$Q_TMP/gh-fail"
+check "the read before the merge says the same" "NOT MERGEABLE: n: GitHub could not be reached: error connecting to api.github.com" "$(gh_stub_cache() { :; }; qc merge run --repo "$Q_REPO" --lane n 2>&1)"
+rm -f "$Q_TMP/gh-fail"
+jq -c '.[].isDraft = true' "$Q_TMP/gh.json" >"$Q_TMP/gh.json.t" && mv "$Q_TMP/gh.json.t" "$Q_TMP/gh.json"
+printf '%s\n' "$Q_DNS" >"$Q_TMP/ready-fail"
+check "marking a draft ready: a wait too" "WAIT n GitHub could not be reached: error connecting to api.github.com" "$(qc merge sweep --repo "$Q_REPO" 2>&1)"
+rm -f "$Q_TMP/ready-fail"
+qgh n '[]'
+printf '%s\n' "$Q_DNS" >"$Q_TMP/merge-fail"
+check "the user's word: a wait too" "NOT MERGEABLE: n: GitHub could not be reached: error connecting to api.github.com" "$(qc merge run --repo "$Q_REPO" --lane n --bypass-checks --text "merge now" 2>&1)"
+
+echo "== ci: an error nobody knows names no cause =="
+echo "something odd happened" >"$Q_TMP/merge-fail"
+# with gh's hint block on stderr before the error: the message is still the error
+gh_hint >"$Q_TMP/gh-hint-err"
+out="$(qc merge run --repo "$Q_REPO" --lane n 2>&1)"
+rm -f "$Q_TMP/gh-hint-err"
+check "it says what was printed" "the merge failed: something odd happened" "$out"
+check_absent "not that GitHub refused" "refused" "$out$(qopen n)"
+check "the question too" "The merge of https://github.com/o/r/pull/9 failed: something odd happened" "$(qopen n)"
+
+echo "== ci: the merge question leaves by itself =="
+qc lane withdraw --repo "$Q_REPO" --lane n --id 1 --reason test >/dev/null 2>&1
+printf '%s\n' "$Q_POLICY" >"$Q_TMP/merge-fail"
+qc merge run --repo "$Q_REPO" --lane n >/dev/null 2>&1
+check "a real refusal asks" "GitHub refused to merge https://github.com/o/r/pull/9: $Q_POLICY" "$(qopen n)"
+m="$(qmerges)"
+check "right after it, it waits for the user" "the lane has an open question" "$(qc merge sweep --repo "$Q_REPO" 2>&1)"
+check "with no new merge call" "$m" "$(qmerges)"
+HERDR_GRAPH_MERGE_RETRY=0 qc merge sweep --repo "$Q_REPO" >/dev/null 2>&1
+check "after the retry time it tries again" "$((m + 1))" "$(qmerges)"
+check "the same refusal is asked once" "1" "$(yq -r '[.questions[] | select(.answer == null)] | length' "$Q_REPO/.git/herdr-graph/n.yaml")"
+rm -f "$Q_TMP/merge-fail"
+check "past it: merged" "MERGED n https://github.com/o/r/pull/9" "$(HERDR_GRAPH_MERGE_RETRY=0 qc merge sweep --repo "$Q_REPO" 2>&1)"
+check_absent "and the question is gone" "refused" "$(qopen n)"
+
+echo "== ci: an old question with a network cause, and a merge whose answer was lost =="
+qlane o
+qc lane ask --repo "$Q_REPO" --lane o --kind human --text "Which colour?" >/dev/null
+qc lane ask --repo "$Q_REPO" --lane o --kind human --text "GitHub refused to merge https://github.com/o/r/pull/9: error connecting to api.github.com. Change the repository rule, or let the check run?" >/dev/null
+check "another question still holds the merge" "the lane has an open question" "$(qc merge sweep --repo "$Q_REPO" 2>&1)"
+check "the network one is gone, the other stays" "Which colour?" "$(qopen o)"
+check_absent "really gone" "refused" "$(qopen o)"
+qc lane answer --repo "$Q_REPO" --lane o --id 1 --text blue >/dev/null 2>&1
+qc lane ask --repo "$Q_REPO" --lane o --kind human --text "GitHub refused to merge https://github.com/o/r/pull/9: error connecting to api.github.com. Change the repository rule, or let the check run?" >/dev/null
+: >"$Q_TMP/gh.log"
+printf '%s\n' "$Q_DNS" >"$Q_TMP/merge-lost"
+check "the old question does not stop the merge, and the pull request is read after the error" "MERGED o https://github.com/o/r/pull/9" "$(qc merge sweep --repo "$Q_REPO" 2>&1)"
+check "one merge call" "1" "$(qmerges)"
+rm -f "$Q_TMP/merge-lost"
+
+echo "== ci: the record of a merge tells the real state of CI =="
+qrun() { # name, conclusion (RUN: it still runs): one check run
+    jq -cn --arg n "$1" --arg c "$2" '{__typename: "CheckRun", name: $n, status: (if $c == "RUN" then "IN_PROGRESS" else "COMPLETED" end), conclusion: (if $c == "RUN" then "" else $c end)}'; }
+qmerge() { # lane checks-json [ignore-ci]: merges the lane; $out its output, $why its record, $note its lane note
+    qlane "$1"
+    [ -z "${3:-}" ] || qc session setting ignore-ci on --repo "$Q_REPO" --lane "$1" >/dev/null
+    qgh "$1" "$2"
+    out="$(qc merge run --repo "$Q_REPO" --lane "$1" 2>&1)"
+    why="$(qc session show --json | jq -r --arg l "$1" '[.decisions[] | select(.class == "merge" and .lane == $l) | .why] | last')"
+    note="$(yq -r '[.notes[].text | select(test("^auto-merged "))] | join(" ")' "$Q_REPO/.git/herdr-graph/$1.yaml")"
+}
+qmerge t1 "[$(qrun lint SUCCESS), $(qrun test SUCCESS)]"
+check "all passed: the record says so" "hold for that commit; every CI check passed" "$why"
+check "the lane note too" "; every CI check passed" "$note"
+check_absent "the MERGED line needs no CI text" "CI" "$(grep '^MERGED ' <<<"$out")"
+qmerge t2 "[$(qrun lint SUCCESS), $(qrun test FAILURE)]" on
+want="CI: 1 passed, 1 failed (test), ignored: ignore-ci is on"
+check "one failed with ignore-ci on: the record names it" "$want" "$why"
+check "the MERGED line too" "MERGED t2 https://github.com/o/r/pull/9 ($want)" "$out"
+check "the lane note too" "$want" "$note"
+check_absent "and never says that all passed" "every CI check" "$why$out$note"
+qmerge t3 "[$(qrun lint SUCCESS), $(qrun test RUN), $(qrun build RUN), $(qrun docs SKIPPED)]" on
+check "some still run: the record names them" "CI: 1 passed, 2 still running (test, build), 1 skipped (docs), ignored: ignore-ci is on" "$why"
+check_absent "and never says that all passed" "every CI check" "$why$out$note"
+qmerge t4 '[]' on
+check "no check yet: the record says so" "CI: no check reported on head $(git -C "$Q_TMP/wt-t4" rev-parse --short=7 HEAD), ignored: ignore-ci is on" "$why"
+check_absent "and never says that all passed" "every CI check" "$why$out$note"
+qmerge t5 "[$(qrun lint SUCCESS), $(qrun docs SKIPPED)]"
+check "a skipped check is no passed check" "CI: 1 passed, 1 skipped (docs)" "$why"
+qtext() { # pull request json, expected head: the text of ci_verdict (the facts merge.sh refuses, or cannot read in full)
+    # shellcheck source=/dev/null
+    (. "$PLUGIN/scripts/src/ci.sh"; ci_verdict "$1" "" "$Q_REPO" x "$2"; printf '%s' "$CI_TEXT"); }
+qfacts() { # check-list-json total: the facts of head aaaaaaaaaa
+    jq -cn --argjson c "$1" --argjson t "$2" '{headRefOid: "aaaaaaaaaa", statusCheckRollup: $c, checksTotal: $t}'; }
+Q_ONE="[$(qrun lint SUCCESS)]"
+Q_NULL="$(qfacts null null)" Q_FULL="$(qfacts "$Q_ONE" 1)" Q_CUT="$(qfacts "$Q_ONE" 3)"
+check "no check list: unknown" "CI: state unknown" "$(qtext "$Q_NULL" aaaaaaaaaa)"
+check "facts of an older head: unknown" "CI: state unknown, the facts are of aaaaaaa, not of head bbbbbbb" "$(qtext "$Q_FULL" bbbbbbbbbb)"
+check "a list that was not read in full: the missing ones" "CI: 1 passed, 2 missing (not read)" "$(qtext "$Q_CUT" aaaaaaaaaa)"
+
 for w in "$Q_TMP"/wt-*; do git -C "$Q_REPO" worktree remove --force "$w" 2>/dev/null; done
 rm -rf "$Q_TMP"
 unset GIT_CONFIG_GLOBAL GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
-unset -f qc qgh
+unset -f qc qgh qopen qmerges qlane qrun qmerge qtext qfacts

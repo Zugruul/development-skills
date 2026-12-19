@@ -11,7 +11,7 @@
             "name": "herdr",
             "source": "./plugins/herdr",
             "description": "Teaches an agent to use Herdr, the terminal workspace manager for coding agents: start worktrees and agents, prompt them safely, listen to their work and see what is running. Standalone and thin over the herdr CLI; no workflow of its own.",
-            "version": "0.11.3",
+            "version": "0.11.4",
             "author": {
                 "name": "event-sorcerer"
             },
@@ -27,7 +27,7 @@
             "name": "herdr-graph-engineering",
             "source": "./plugins/herdr-graph-engineering",
             "description": "Graph engineering on Herdr: one orchestrator chat runs each idea as a lane (a worktree running a small graph of agent, gate and person steps from a pattern) until its definition of done, and comes to you only when a lane needs you. Requires the herdr plugin, jq, yq and git.",
-            "version": "0.120.3",
+            "version": "0.147.2",
             "author": {
                 "name": "event-sorcerer"
             },
@@ -43,7 +43,7 @@
             "name": "ui-design",
             "source": "./plugins/ui-design",
             "description": "Mock a UI before it is built and let the human decide: 2-4 real options per decision, served on a local decision hub, audited for contrast and accessibility in both themes, with test ids and optional i18n, and the pick recorded in the page. Standalone; other skills may call it.",
-            "version": "0.3.0",
+            "version": "0.4.2",
             "author": {
                 "name": "event-sorcerer"
             },
@@ -59,8 +59,8 @@
         {
             "name": "monitors-extended",
             "source": "./plugins/monitors-extended",
-            "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics, alias monitor-system-health (host CPU, memory, swap, disk, disk health, load, temperatures, GPU and uptime on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
-            "version": "0.11.0",
+            "description": "Ready-made monitor lanes for herdr-graph-engineering: plugin-health (the engine), plugin-panel-truth (the graph panel against its state), plugin-perf (host and process performance), monitor-system-metrics, alias monitor-system-health (host CPU, memory, swap, disk, disk health, load, temperatures, GPU and uptime on Linux, macOS, WSL and Windows) and monitor-system-logs (system log errors and critical events on Linux, macOS, WSL and Windows, with any filter and an investigate window) and monitor-networking (packet loss and latency to the gateway and internet hosts, DNS time per resolver, loss episodes classed local, ISP or one provider). Generic presets with options, rendered for your machine and started by the orchestrator. Requires herdr-graph-engineering, jq, yq and git.",
+            "version": "0.16.0",
             "author": {
                 "name": "event-sorcerer"
             },

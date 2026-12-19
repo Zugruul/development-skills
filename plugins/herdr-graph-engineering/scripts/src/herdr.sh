@@ -168,11 +168,58 @@ hx() {
         sock="${HERDR_SOCKET_PATH:-}"
     fi
     herdr_bin || { printf '%s\n' "$HERDR_BIN_ERROR" >&2; return 127; }
+    # a call that may change the agents drops the tick's agent list (agent_list_memo)
+    [ -z "${HERDR_GRAPH_AGENT_LIST_MEMO:-}" ] || herdr_read_verb "${1:-}" "${2:-}" || [ ! -f "$HERDR_GRAPH_AGENT_LIST_MEMO" ] || : 2>/dev/null >"$HERDR_GRAPH_AGENT_LIST_MEMO"
+    case "${1:-} ${2:-}" in
+        "agent prompt") send_mark "${3:-}" "${4:-}" ;;
+        "agent send" | "agent send-keys") send_mark "${3:-}" ;;
+    esac
     if [ -n "$sock" ]; then
         env -u HERDR_SESSION -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} HERDR_SOCKET_PATH="$sock" "$HERDR_BIN_FOUND" "$@"
     else
         env -u HC_SOCKET -u HC_SESSION ${envs[@]+"${envs[@]}"} "$HERDR_BIN_FOUND" "$@"
     fi
+}
+
+# The last text or keys the plugin or a graph agent sent to an agent, so that its client's hook knows
+# that message from one of the user's (hook.sh from_user): <state>/herdr-graph/panes/<target>.sent
+# {at, sum}. sum: a checksum of the start of the text, "" for keys or an unknown text; never the text.
+sent_file() { printf '%s/herdr-graph/panes/%s.sent\n' "${XDG_STATE_HOME:-$HOME/.local/state}" "${1//[^A-Za-z0-9_-]/_}"; }
+# text_sum TEXT: without white space and the tags a client puts around a pasted text
+text_sum() { printf '%s' "$1" | jq -Rrs 'gsub("</?pasted_content[^>]*>"; "") | gsub("\\s+"; "") | .[0:200]' 2>/dev/null | cksum | tr ' ' -; }
+send_mark() { # target [text]
+    local f sum=""
+    f="$(sent_file "$1")"
+    [ -z "${2:-}" ] || sum="$(text_sum "$2")"
+    mkdir -p "${f%/*}" 2>/dev/null && printf '{"at":%s,"sum":"%s"}\n' "$(date +%s)" "$sum" 2>/dev/null >"$f.$$" && mv -f "$f.$$" "$f" 2>/dev/null
+    return 0
+}
+
+# hx_sock -> HX_SOCK: the socket of hx's endpoint as a path; "" when only a session name is known
+HX_SOCK=""
+hx_sock() {
+    HX_SOCK="${HERDR_GRAPH_SOCKET:-${HERDR_SOCKET_PATH:-}}"
+    [ -n "$HX_SOCK" ] || [ -n "${HERDR_SESSION:-}" ] || HX_SOCK="${XDG_CONFIG_HOME:-$HOME/.config}/herdr/herdr.sock"
+}
+
+# hx_socket REQUEST: one request (one JSON line) to the socket of hx's endpoint, for the methods that the
+# herdr CLI does not have; prints the answer. 1: no socket, no perl and no node, no answer in 5 s, or an
+# error of Herdr. The client runs in the folder of the socket: a socket path has at most 103 bytes
+hx_socket() {
+    local out="" d n
+    hx_sock
+    [ -n "$HX_SOCK" ] && [ -S "$HX_SOCK" ] || return 1
+    d="${HX_SOCK%/*}" n="${HX_SOCK##*/}"
+    # shellcheck disable=SC2016  # perl and JavaScript
+    if command -v perl >/dev/null 2>&1; then
+        out="$(cd "$d" 2>/dev/null && perl -MIO::Socket::UNIX -e 'alarm 5; my $s = IO::Socket::UNIX->new(Peer => $ARGV[0]) or exit 1;
+            print $s "$ARGV[1]\n"; $s->flush; my $a = <$s>; print $a if defined $a' "$n" "$1" 2>/dev/null)"
+    elif command -v node >/dev/null 2>&1; then
+        out="$(cd "$d" 2>/dev/null && node -e 'const [n, q] = process.argv.slice(1); let a = ""; const s = require("net").connect("./" + n, () => s.write(q + "\n"));
+            s.on("data", (b) => { a += b; if (a.includes("\n")) { process.stdout.write(a); s.destroy(); } }); s.on("error", () => process.exit(1)); setTimeout(() => process.exit(1), 5000).unref()' "$n" "$1" 2>/dev/null)"
+    fi
+    case "$out" in '' | *'"error":{'*) return 1 ;; esac
+    printf '%s\n' "$out"
 }
 
 herdr_call() {
@@ -201,6 +248,27 @@ hj() { # jq arguments, applied to the last herdr answer
 err_code() {
     [ "$HC_JSON" -eq 1 ] || return 0
     hj -r '(.error | objects | .code) // ""'
+}
+
+# herdr_read_verb VERB SUB: 0 for a call that only reads (it changes no agent, pane or workspace)
+herdr_read_verb() {
+    case "$1 $2" in
+        "agent list" | "agent get" | "agent read" | "api snapshot" | "pane list" | "pane get" | "pane read" | "workspace list" | "workspace get" | "tab list" | "tab get" | "plugin list" | "--version "* | "--help "*) return 0 ;;
+    esac
+    return 1
+}
+
+# agent_list_memo: `hx agent list`, read at most once while HERDR_GRAPH_AGENT_LIST_MEMO names a file
+# that exists (engine.sh tick makes it empty at its start and removes it at its end, and its lane
+# steps, the processes it starts included, read the one list). An empty file is no memo; a failed
+# read is not kept; hx empties it on any call that may change the agents. A loop that waits for an
+# agent's state calls hx itself, never this.
+agent_list_memo() {
+    local m="${HERDR_GRAPH_AGENT_LIST_MEMO:-}" out
+    if [ -n "$m" ] && [ -s "$m" ]; then cat "$m" 2>/dev/null && return 0; fi
+    out="$(hx agent list)" || return $?
+    if [ -n "$m" ] && [ -f "$m" ]; then printf '%s\n' "$out" >"$m.$$" 2>/dev/null && mv -f "$m.$$" "$m" 2>/dev/null; rm -f "$m.$$" 2>/dev/null; fi
+    printf '%s\n' "$out"
 }
 
 err_text() {

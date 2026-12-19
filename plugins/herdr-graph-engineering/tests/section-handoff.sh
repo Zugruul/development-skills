@@ -105,6 +105,46 @@ H_OUT="$(hs engine tick --repo "$H_REPO" --lane p2 --wait 2>&1)"
 check_absent "once recorded, the DO line ends" "late-result" "$H_OUT"
 check "and its file is removed" "gone" "$([ -e "$H_DIR/late/p2/review.json" ] && echo kept || echo gone)"
 
+echo "== handoff: each follow-up round to a finished node's agent wakes the orchestrator once when it ends =="
+hlane pf pair
+hs engine start --repo "$H_REPO" --lane pf --node impl >/dev/null 2>&1
+H_IMP="$(hl pf .nodes.impl.agent)"
+hw node --lane pf --node impl --status "done" --result pass --ref abc1234
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+hagent "$H_IMP" idle
+H_FU="$H_TMP/followup.md" && printf 'Write a plan for the next step.\n' >"$H_FU"
+check "a follow-up is sent to the finished agent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+check_absent "while it works, no follow-up event" "followup-result" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+H_RC=0; hs report --repo "$H_REPO" --lane pf --node impl --result pass --ref abc1234 >/dev/null 2>&1 || H_RC=$?
+check_rc "the same RESULT as recorded is refused by report.sh" 6 "$H_RC"
+hagent "$H_IMP" idle
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check "its round ended with the same RESULT: a DO line" "DO pf followup-result - impl ($H_IMP) ended the follow-up round" "$H_OUT"
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+check "one event, also when the tick says it again" "1" "$(hs notify list --session graph 2>&1 | grep -c 'pf/- do-followup-result')"
+check "acking it" "ACKED pf/- do-followup-result" "$(hs notify ack --session graph --lane pf --reason do-followup-result 2>&1)"
+check_absent "clears it: the next tick says no more" "followup-result" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check_absent "and no event of it waits for the orchestrator" "do-followup-result" "$(hs notify list --session graph 2>&1 | grep -v acknowledged)"
+check "a second follow-up is sent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+hagent "$H_IMP" "done"
+check "its round ends without a RESULT: a DO line again" "DO pf followup-result - impl ($H_IMP)" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check "a second event" "pf/- do-followup-result" "$(hs notify list --session graph 2>&1)"
+hs notify ack --session graph --lane pf --reason do-followup-result >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+check "a third follow-up is sent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+hagent "$H_IMP" blocked
+check "its round ends on a question: a DO line" "DO pf followup-result - impl ($H_IMP)" "$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+hs notify ack --session graph --lane pf --reason do-followup-result >/dev/null 2>&1
+hs engine tick --repo "$H_REPO" --lane pf --wait >/dev/null 2>&1
+hagent "$H_IMP" idle
+check "a fourth follow-up is sent" "SENT" "$(hs brief send --agent "$H_IMP" --file "$H_FU" 2>&1)"
+check "its new RESULT is kept late" "LATE pf impl pass" "$(hs report --repo "$H_REPO" --lane pf --node impl --result pass --ref def5678 2>&1)"
+hagent "$H_IMP" idle
+H_OUT="$(hs engine tick --repo "$H_REPO" --lane pf --wait 2>&1)"
+check "a new RESULT is the late-result line" "DO pf late-result - impl printed RESULT pass def5678" "$H_OUT"
+check_absent "and no second event for the same round" "followup-result" "$H_OUT"
+check_absent "a node's own start brief is no follow-up round (p1's nodes ran and ended)" "p1/- do-followup-result" "$(hs notify list --session graph 2>&1)"
+
 echo "== handoff: a retry's older run id counts for the live run =="
 hlane pr9 pair
 hs engine start --repo "$H_REPO" --lane pr9 --node impl >/dev/null 2>&1
@@ -315,11 +355,14 @@ mkdir -p "$H_TMP/co-i1"; hw own --lane i1-slow --kind worktree --id x --workspac
 hlane i2-fast solo
 # every herdr call for the slow lane's workspace hangs (120 s, its own output closed, so a sleep that
 # outlives its stop cannot hold this capture). The budget of 8 s leaves the fast lane room on a
-# loaded runner; the tick must end well before the slow call would (under 90 s).
+# loaded runner; the tick must end well before the slow call would (under 90 s). The tick budget of
+# 600 s keeps the ~20 lanes before them from eating the run's budget on a slow runner (a step is
+# clamped to what is left), and a start reserve of 0 keeps the fast lane's start in its step: the
+# reserve (section-start) would defer it once a second of its 8 s has passed.
 mkdir -p "$H_TMP/slow"
 printf '#!/usr/bin/env bash\ncase " $* " in *w-i1*) exec sleep 120 </dev/null >/dev/null 2>&1 ;; esac\nexec %q "$@"\n' "$FIX/stub-herdr/herdr" >"$H_TMP/slow/herdr" && chmod +x "$H_TMP/slow/herdr"
 H_T0=$SECONDS
-H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
+H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_HOME="$H_TMP/config" PATH="$H_TMP/slow:$H_BIN:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_STUB_KINDS="claude, codex" GRAPH_GH=/nonexistent NO_COLOR=1 HERDR_GRAPH_LANE_BUDGET=8 HERDR_GRAPH_TICK_BUDGET=600 HERDR_GRAPH_START_RESERVE=0 bash "$PLUGIN/scripts/engine.sh" tick --repo "$H_REPO" --wait 2>&1)"
 check "the slow lane is stopped at the lane budget, and says why" "DO i1-slow look; why: its tick step ran past the lane budget of 8s" "$H_OUT"
 check "the other lane starts its node in the same tick" "STARTED i2-fast impl" "$H_OUT"
 check "the tick did not wait for the slow call" "yes" "$([ $((SECONDS - H_T0)) -lt 90 ] && echo yes || echo "no, $((SECONDS - H_T0))s")"
@@ -340,5 +383,8 @@ H_OUT="$(cd "$H_REPO" && env -u HERDR_PANE_ID -u HERDR_GRAPH_IN_TICK XDG_CONFIG_
 check_absent "a stopped watchdog: no DO look" "DO i3-ok look" "$H_OUT"
 check "and the step's work stands" "STARTED i3-ok impl" "$H_OUT"
 
+# a tick this section's ticks handed off (a deferred lane) may still run: stop it before the scratch
+# goes (run-tests.sh: LEFTOVER)
+stop_loops "$H_TMP"
 rm -rf "${H_TMP:?}"
 unset -f hs hw hl hagent hlane hreport

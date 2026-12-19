@@ -1,0 +1,4 @@
+Wi-Fi;Example 802.11ax Wireless Adapter;866.7 Mbps;False;0;0;0;Up
+Ethernet;Example Gigabit Network Connection;0 bps;False;0;0;0;Disconnected
+vEthernet (WSL);Hyper-V Virtual Ethernet Adapter;10 Gbps;True;0;0;0;Up
+Example VPN;Example VPN Virtual Adapter;100 Mbps;True;3;12;0;Up

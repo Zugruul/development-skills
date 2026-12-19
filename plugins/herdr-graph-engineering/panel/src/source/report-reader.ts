@@ -2,18 +2,8 @@
 // stat stamp changes. The live source's poll calls check() (one stat of the shown file each
 // poll); nothing here starts a timer, a watcher or a process.
 
-import {statSync} from 'node:fs';
 import type {ReportDoc} from '../model/report-doc.js';
-import {readBounded, REPORT_MAX, stampOf, type Bounded} from './bounded-read.js';
-
-/** A path's stamp (stat follows a link), or "missing". */
-function stampAt(path: string): string {
-  try {
-    return stampOf(statSync(path));
-  } catch {
-    return 'missing';
-  }
-}
+import {readBounded, REPORT_MAX, stampAt, type Bounded} from './bounded-read.js';
 
 export class ReportReader {
   private path: string | null = null;
@@ -21,6 +11,9 @@ export class ReportReader {
   private stamp = '';
   private token = 0;
   private running: Promise<void> = Promise.resolve();
+  private checking = false;
+  /** A read of the shown file runs: a check waits for it, so a slow read ends and shows. */
+  private reading = false;
   private readonly listeners = new Set<() => void>();
 
   /** read: how a file is read (readBounded, its start; readTail, its end for the notification log). */
@@ -41,6 +34,7 @@ export class ReportReader {
     this.stamp = '';
     this.doc = path ? {path, state: 'reading'} : null;
     this.token += 1;
+    this.reading = false;
     this.emit();
     if (path) this.read(path);
   }
@@ -48,8 +42,15 @@ export class ReportReader {
   /** One stat of the shown file; a changed stamp reads it again. */
   check(): void {
     const path = this.path;
-    if (!path || this.doc?.state === 'reading') return;
-    if (stampAt(path) !== this.stamp) this.read(path);
+    if (!path || this.checking || this.reading) return;
+    const token = this.token;
+    this.checking = true;
+    this.running = stampAt(path).then((stamp) => {
+      this.checking = false;
+      if (token !== this.token || stamp === this.stamp) return undefined;
+      this.read(path);
+      return this.running;
+    });
   }
 
   /** Resolves when the last read has finished (tests). */
@@ -59,10 +60,13 @@ export class ReportReader {
 
   private read(path: string): void {
     const token = ++this.token;
-    this.stamp = stampAt(path);
+    this.reading = true;
     this.running = (this.opt.read ?? readBounded)(path, this.opt.max ?? REPORT_MAX, {timeoutMs: this.opt.timeoutMs ?? 2000}).then((r) => {
-      if (token !== this.token || path !== this.path) return;
-      if (r.ok) this.stamp = r.stamp;
+      if (token !== this.token) return;
+      this.reading = false;
+      // a file that could not be read has no stamp: the next check reads it again, and draws only another reason
+      this.stamp = r.ok ? r.stamp : '';
+      if (!r.ok && this.doc?.state === 'error' && this.doc.reason === r.reason) return;
       this.doc = r.ok ? {path, state: 'ok', text: r.text, cut: r.cut, size: r.size} : {path, state: 'error', reason: r.reason};
       this.emit();
     });

@@ -17,6 +17,7 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions. R
 - **Approved only.** An option is approved only when its page in `docs/ui-options/` has a `design-meta` block with that design id and `finalizedOption` equal to the option (recorded by `design-registry.sh pick`). Read the pages, not a summary. Never include an option with no recorded approval, also not as "for reference" or "rejected": leave it out and say in your output that you left it out. A screen with no approved alternative: stop and ask (`NEED DECISION:`), do not invent one.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty.
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line, and never a loop without a time limit.
 
 ## Tools and sources
@@ -49,6 +50,7 @@ Commits on this branch. In `{output_path}`: the report paths, the result of the 
 ## Ask
 When you need a decision (an option with no recorded approval that the user wants in, a screen with no alternative), stop and ask it in this pane, then wait. The orchestrator brings the user's answer back.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

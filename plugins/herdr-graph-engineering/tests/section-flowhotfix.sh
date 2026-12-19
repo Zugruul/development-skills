@@ -51,7 +51,7 @@ hf engine tick --repo "$H_REPO" >/dev/null 2>&1
 check "merged main in: landable again" "landable" "$(hl cf .state)"
 check_eq "no conflict event any more" "0" "$(hconds | jq '[.[] | select(.lane == "cf" and .reason == "pr-conflicts")] | length')"
 
-echo "== flowhotfix: a merged lane refuses node writes that start work again, and names lane.sh new =="
+echo "== flowhotfix: a merged lane (a node that runs again re-opens it: section-rework.sh) =="
 hf lane new --repo "$H_REPO" --lane mg --pattern solo --idea x --gate true --branch feat/mg >/dev/null
 hf lane set --repo "$H_REPO" --lane mg --key pr --value https://github.com/o/r/pull/41 >/dev/null
 printf "%s" "$H_LIVE" >"$H_TMP/state.json"
@@ -60,14 +60,6 @@ for nd in impl tests; do hf lane node --repo "$H_REPO" --lane mg --node "$nd" --
 hgh "{\"https://github.com/o/r/pull/41\": $(hpr 41 feat/mg MERGED UNKNOWN)}"
 hf engine tick --repo "$H_REPO" >/dev/null 2>&1
 check "the lane is merged" "merged" "$(hl mg .state)"
-out="$(hf lane node --repo "$H_REPO" --lane mg --node impl --status running --agent claude-mg-impl 2>&1)"; rc=$?
-check "running on a merged lane is refused" "LANE MERGED: lane mg is merged" "$out"
-check_rc "with exit 6" 6 "$rc"
-check "the refusal names a new lane for the follow-up" "lane.sh new --lane" "$out"
-out="$(hf lane node --repo "$H_REPO" --lane mg --node tests --status waiting 2>&1)"
-check "waiting on a merged lane is refused too" "LANE MERGED" "$out"
-check "the nodes stay as they were" "done done" "$(hl mg '.nodes.impl.status + " " + .nodes.tests.status')"
-check "the lane stays merged" "merged" "$(hl mg .state)"
 
 echo "== flowhotfix: an owned agent whose pane is gone is released, merged lane included =="
 hf lane own --repo "$H_REPO" --lane mg --kind agent --id claude-mg-gone --pane w1:p5 >/dev/null

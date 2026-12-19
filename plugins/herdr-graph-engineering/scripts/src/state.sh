@@ -36,8 +36,12 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   report_evidence  a report lane passed with its report file, or posted its reviews (or the user said no)
 #   report_done      a report lane whose check is met: the engine moves it to done
 #   shown            the state a reader shows
+#   gates_off($n)    node $n is a gate the engine skipped by the gates setting ("gates off"): it counts
+#                    as passed (done, result pass) for the nodes that need it, as merge.sh counts it
 STATE_JQ='
     def deps($n): .graph[$n].needs // [];
+    def gates_off($n): (.graph[$n].gate // null) != null and .nodes[$n].status == "skipped"
+        and (.nodes[$n].by // "") == "setting" and (.nodes[$n].words // "gates off") == "gates off";
     def isplan($n): . as $l | ($n | test("^(re)?plan($|-)")) or ($l.graph[$n].agent | IN("planner", "task-surveyor"))
         or (($l.graph[$n].agent == "reviewer" or $l.graph[$n].human != null)
             and ($l | deps($n) | length) > 0 and all($l | deps($n)[]; . as $d | $l | isplan($d)));
@@ -58,6 +62,12 @@ STATE_JQ='
         then [($l.graph[$p].needs // [])[] | select(($l.graph[.].agent // "") == "reviewer")][0] else null end;
     def lane_pr: .pr // .facts.pr.url // "";
     def pr_open: lane_pr != "" and ((.facts.pr.state // "OPEN") == "OPEN");
+    # the pull requests of the lane still open ("#N" each): its pr: and every attached one, OPEN in the
+    # facts (.facts.pr, .facts.mentioned); a draft counts, a merged or closed one does not
+    def open_prs: ([(.pr // empty), (.attached_prs // [])[]] | map(ascii_downcase)) as $mine
+        | [(.facts.pr // {} | select((.error // null) == null)), (.facts.mentioned // [])[]]
+        | map(select(.state == "OPEN" and ((.url // "" | ascii_downcase) as $u | $mine | index($u)) != null))
+        | unique_by(.url | ascii_downcase) | map("#\(.number)");
     def round_done($r): (.nodes[$r].status // "") == "done" and ((.nodes[$r].result // "") | IN("", "pass", "changes"));
     def post_holds($r): . as $l | round_done($r) and pr_open and (isplan($r) | not)
         and any(.graph | keys_unsorted[]; . as $p | ($l | post_of($p)) == $r
@@ -109,12 +119,35 @@ STATE_JQ='
           elif isplan($n) then "planning" elif review_lane or isreview($n) then "reviewing" else "working" end;
     def monitor_lane: (.pattern // "") | IN("monitor", "ingest");
     def ingest_lane: (.pattern // "") == "ingest";
+    # re-opened work (references/rework.md): the engine records .facts.rework {pr, at, node} when new
+    # work starts after the own pull request merged or closed. rework_open: that old PR is still the
+    # own PR of the lane (no new own PR yet); pr_replaced: a new own PR, not merged, after a settled merge;
+    # reworked: either, so the old merge drives nothing
+    def rework_open: ((.facts.rework.pr // "") | ascii_downcase) as $w
+        | $w != "" and ((.facts.pr.url // "") | ascii_downcase) == $w;
+    def pr_replaced: (.settled.pr // null) != null and (.facts.pr.number // null) != null
+        and (.facts.pr.error // null) == null and .facts.pr.number != .settled.pr and (.facts.pr.state // "") != "MERGED";
+    def reworked: rework_open or pr_replaced;
+    # the state of re-opened work while no new own PR exists: the running node, else the node of the
+    # follow-up round ($fu, from the view entry), else working (it waits for its new PR; a node only ready shows nothing);
+    # a node the pattern places after the merge (after_merge) is never the new work
+    def rework_state($fu): . as $l
+        | ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true)
+            | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0]
+          // ([($fu // [])[] | select(($l.graph[.].after_merge // false) != true)][0])) as $c
+        | if $c != null then stage_of($c) else "working" end;
     def node_state:
         current as $cur
         | if monitor_lane then (if $cur != null then "monitoring" else "done" end)
           elif $cur != null then stage_of($cur)
           elif report_lane then "done"
           else "landable" end;
+    # a lane the engine made done (close-on-merge, auto-done) under a definition that ends at the merge
+    # while one of its pull requests is still open: not done, the engine moves it back. Never a lane
+    # the user made done (engine.sh done) or restored, a report lane or a monitor lane
+    def reopen_done: (.state // "") == "done" and ((.definition.pr // "merged") == "merged")
+        and (.user_done // "") == "" and (.restored // null) == null
+        and (report_lane | not) and (monitor_lane | not) and (open_prs | length) > 0;
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
@@ -144,6 +177,11 @@ STATE_JQ='
                 landable:  ["working", "merged", "done"],
                 merged:    ["done"]}[$a] // []) | index($b) != null
                 or ($a == "planning" and $b == "done" and ($l | report_lane))
+                # re-opened work: from any open state to the state of the new work
+                or (($l | reworked) and ($a | IN("planning", "working", "reviewing", "landable", "merged"))
+                    and ($b | IN("planning", "working", "reviewing", "landable")))
+                # done while a pull request of the lane is still open (reopen_done): back to its state
+                or ($a == "done" and ($l | reopen_done) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
@@ -189,11 +227,12 @@ STATE_JQ='
 #   why_text($section; $am)  the one line engine.sh why prints (without its tick lock line) and
 #                    view.json carries as "why": $section the shown state, $am the lane's
 #                    auto-merge toggle (toggle_state automerge: "on (lane)", "off", ...)
-#   next_step_of($section; $am; $waits; $queue)  the first unmet step on the way to MERGED, as
+#   next_step_of($section; $am; $waits; $queue; $ci_ignored)  the first unmet step on the way to MERGED, as
 #                    {station, kind, waits_for}: kind "node", a node of the graph, or kind "post", a step
 #                    after the pull request (pr, ci, reviews, ready, queue, bump, merge, done; CI from the
 #                    commit's rollup state, checkState); null for a done or closed
-#                    lane. $waits: the merge check's reason (view.json waiting_merge); $queue: the
+#                    lane. $ci_ignored: a check that did not pass does not count (src/ci.sh ci_ignored), so the
+#                    step ci is passed over; without this argument it counts. $waits: the merge check's reason (view.json waiting_merge); $queue: the
 #                    lane's place {pos, of} in its merge queue, or null
 WHY_JQ='
     def why_text($section; $am):
@@ -223,16 +262,17 @@ WHY_JQ='
     def check_failed: (.conclusion // "" | IN("FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"))
         or (.state // "" | IN("FAILURE", "ERROR"));
     def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
-    def next_step_of($section; $am; $waits; $queue): . as $l
+    def next_step_of($section; $am; $waits; $queue; $ci_ignored): . as $l
         | if $section == "closed" or $section == "done" then null
-          elif $section == "merged" or (.facts.pr.state // "") == "MERGED" then {station: "done", waits_for: "the engine releases its agents"}
+          elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: "the engine releases its agents"}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n
-            | ([(.facts.pr.checks // []) | if type == "array" then .[] else empty end]) as $cs
-            | (.facts.pr.checkState // "") as $rs
+            | (if $ci_ignored then [] else [(.facts.pr.checks // []) | if type == "array" then .[] else empty end] end) as $cs
+            | (if $ci_ignored then "" else .facts.pr.checkState // "" end) as $rs
             | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: (.queue.after // "user" | start_text)}
               elif $n != null then {station: $n, kind: "node", waits_for: node_waits($n)}
               elif report_lane then {station: "done", waits_for: "the definition of done (a report lane has no pull request)"}
+              elif rework_open then {station: "pr", waits_for: "a new pull request of the re-opened work (PR \(.facts.pr.number // "?") is \((.facts.pr.state // "") | ascii_downcase))"}
               elif lane_pr == "" then {station: "pr", waits_for: "a pull request of the lane (lane.sh set --key pr)"}
               elif (.facts.pr.error // null) != null or (.facts.pr.state // "") == "" then {station: "pr", waits_for: "PR facts unknown: \(.facts.pr.error // "not read yet")"}
               elif (.facts.pr.state // "") != "OPEN" then {station: "pr", waits_for: "the pull request is \(.facts.pr.state)"}
@@ -259,4 +299,5 @@ WHY_JQ='
               elif ($am | startswith("on") | not) then {station: "merge", waits_for: "you: auto-merge is off"}
               else {station: "merge", waits_for: (if $waits != "" then $waits else "the merge check" end)} end end
           # kind: a node of the graph or a step after the pull request (a node may be named pr)
-          | if . == null then null else {station, kind: (.kind // "post"), waits_for} end;'
+          | if . == null then null else {station, kind: (.kind // "post"), waits_for} end;
+    def next_step_of($section; $am; $waits; $queue): next_step_of($section; $am; $waits; $queue; false);'

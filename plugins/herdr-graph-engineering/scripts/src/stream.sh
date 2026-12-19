@@ -38,7 +38,7 @@ STREAM_EMPTY_AGE=3600         # an open lane folder with no stream this long is 
 STREAM_ORPHAN_AGE=86400       # a folder of no lane this long is deleted
 STREAM_LOCK_WAIT=10           # seconds a writer waits for a lock (a test may set HERDR_GRAPH_STREAM_LOCK_WAIT)
 [ -z "${HERDR_GRAPH_TEST_RUN:-}" ] || STREAM_LOCK_WAIT="${HERDR_GRAPH_STREAM_LOCK_WAIT:-$STREAM_LOCK_WAIT}"
-STREAM_KINDS="line bar spark scatter heatmap gauge log trace table kv md progress alert frame"
+STREAM_KINDS="line bar spark scatter heatmap gauge log trace table kv md progress alert frame pctl"
 
 STREAM_LANE_HELD="" STREAM_ADMIT_HELD=""
 
@@ -525,7 +525,7 @@ STREAM_PUSH_JQ='
 ($ENV | to_entries | map(select((.key | test("TOKEN|SECRET|PASSW|API_?KEY|ACCESS_?KEY|PRIVATE|CREDENTIAL|AUTH"; "i")) and (.value | length) >= 6) | .value)) as $vals
 | def mask: MASK_JQ;
 def tones: ["cyan","amber","red","green","grey"];
-def whys: ["size","type","kind","time","number","series","labels","log","span","table","kv","md","alert","frame","cell","level","parse","format","y","retention","thresholds","style"];
+def whys: ["size","type","kind","time","number","series","labels","log","span","table","kv","md","alert","frame","pctl","cell","level","parse","format","y","retention","thresholds","style"];
 def fin: type == "number" and ((isinfinite or isnan) | not);
 def need(c; w): if c then . else error(w) end;
 def str($n): type == "string" and length <= $n;
@@ -559,14 +559,14 @@ def labels($n): if . == null then null
 def series_obj: need(type == "object" and length >= 1 and length <= 32 and all(.[]; fin) and all(keys[]; length <= 64); "series");
 def opt($k; f): if has($k) and .[$k] != null then .[$k] |= f else del(.[$k]) end;
 def only($ks): with_entries(select(.key as $k | $ks | index($k)));
-def class: if IN("pt","pts","cell","log","span","alert") then "a"
+def class: if IN("pt","pts","cell","log","span","alert","pctl") then "a"
     elif IN("table","kv","bar","gauge","progress","md","frame") then "s"
     elif . == "meta" then "m" else null end;
 def allowed($k): {line: ["pt","pts"], spark: ["pt","pts"], scatter: ["pt","pts"], heatmap: ["cell"],
     bar: ["bar"], gauge: ["gauge"], log: ["log"], trace: ["span"], table: ["table"], kv: ["kv"],
-    md: ["md"], progress: ["progress"], alert: [], frame: ["frame"]}[$k] + ["alert"];
+    md: ["md"], progress: ["progress"], alert: [], frame: ["frame"], pctl: ["pctl"]}[$k] + ["alert"];
 def infer: {pt: "line", pts: "line", cell: "heatmap", bar: "bar", gauge: "gauge", log: "log", span: "trace",
-    table: "table", kv: "kv", md: "md", progress: "progress", alert: "alert", frame: "frame"}[.];
+    table: "table", kv: "kv", md: "md", progress: "progress", alert: "alert", frame: "frame", pctl: "pctl"}[.];
 def style: need(type == "object"; "style")
     | only(["height","padding","format","line","colors","box","title_pos","unit_pos","spark","bar","gauge","heatmap","decimals"])
     | map_values(if fin then . elif type == "string" then .[0:16] elif type == "array" then map(select(type == "string") | .[0:16])[0:8]
@@ -607,6 +607,12 @@ def rec:
     elif $t == "alert" then only(["t","ts","tone","text"]) | .ts |= tsms | .tone = (.tone // "amber") | need(.tone | IN(tones[]); "alert")
         | .text |= (if type == "string" then clean(false) else error("alert") end)
     elif $t == "frame" then only(["t","ts","text"]) | .ts |= tsms | .text |= (if type == "string" then clean_frame else error("frame") end)
+    # command time percentiles: wins {1h|all: {kind: {p50, p75, p95, p99, n}}}, values in ms (finite, at least 0)
+    elif $t == "pctl" then only(["t","ts","wins"]) | .ts |= tsms
+        | .wins |= (need(type == "object" and length >= 1; "pctl") | only(["1h","all"])
+            | map_values(need(type == "object" and length <= 32 and all(keys[]; test("^[A-Za-z0-9:._-]{1,64}$")); "pctl")
+                | map_values(need(type == "object"; "pctl") | only(["p50","p75","p95","p99","n"])
+                    | need(length == 5 and all(.[]; fin and . >= 0); "pctl"))))
     else error("type") end;
 def fromline($k):
     if $fmt == "json" then (try fromjson catch null) | if type == "object" then . else error("parse") end

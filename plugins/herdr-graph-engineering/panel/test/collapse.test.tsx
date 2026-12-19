@@ -8,12 +8,14 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {buildRows, groupButtons, type Row} from '../src/model/rows.js';
 import type {Lane, Section, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
-import {INITIAL, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
+import {INITIAL as START, NO_EXTENT, update, type Context, type PanelState} from '../src/state/hit.js';
 import {SectionHeader} from '../src/ui/SectionHeader.js';
 import type {Key} from 'ink';
 
 const WIDTH = 60;
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
+// every lane starts folded (collapsed-default.test.tsx); these tests start with the active lanes unfolded by the user
+const INITIAL: PanelState = {...START, flipped: new Set(FIXTURE.lanes.filter((l) => !['done', 'closed', 'monitoring', 'ingestion'].includes(l.section)).map(laneKey))};
 
 function ctxFor(state: PanelState, snap: ViewSnapshot = FIXTURE): Context {
   const rows = buildRows(snap, {flipped: state.flipped, allClosed: state.allClosed, filter: state.filter, width: WIDTH});

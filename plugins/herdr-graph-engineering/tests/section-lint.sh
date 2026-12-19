@@ -6,7 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== lint: frontmatter / scripts / patterns / roles / standalone =="
 
-for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note data-rules standup; do
+for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close auto-open-plans auto-open-files force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note data-rules standup regenerate-standup epic lifecycle artifact-proofs; do
     f="$PLUGIN/skills/$skill/SKILL.md"
     head="$(sed -n '2,/^---$/p' "$f" 2>/dev/null)"
     check "$skill: frontmatter name matches its directory" "name: $skill" "$head"
@@ -15,7 +15,7 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
-check_rc "every skill directory is covered above" 21 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+check_rc "every skill directory is covered above" 27 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
 ig="$(cat "$PLUGIN/skills/ingest/SKILL.md" 2>/dev/null)"
 check "ingest: starts a lane through ingest.sh new" 'bash "../../scripts/ingest.sh" new' "$ig"
 check "ingest: renders a preset of monitors-extended when it is installed" "preset.sh ingest-render" "$ig"
@@ -25,10 +25,19 @@ check "ingest: credentials only from the environment or a connector" "never in a
 check "ingest: writeback stays off" "writeback" "$ig"
 check "ingest: mode propose by default" "mode propose" "$ig"
 check "ingest: the panel's INGESTION section" "INGESTION" "$ig"
+rs="$(cat "$PLUGIN/skills/regenerate-standup/SKILL.md" 2>/dev/null)"
+check "regenerate-standup: runs the summary since the start or a day" 'standup summary --repo <repository> --since <start|YYYY-MM-DD>' "$rs"
+check "regenerate-standup: a project is left out only on the user's word" "ask the user before you leave it out" "$rs"
+check "regenerate-standup: never deletes a lane file or an archive line" "never deletes or edits a lane file" "$rs"
+check "regenerate-standup: says how to see it in the panel" "standup settings --repo <repository> --since start" "$rs"
 check "orchestrate: checks it is inside Herdr first" 'bash "../../scripts/check.sh"' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md" "$PLUGIN"/references/*.md)"
 
 py="$(find "$PLUGIN" -name '*.py' -not -path '*/node_modules/*' | sed "s#^$PLUGIN/##")"  # panel/node_modules is never committed (the bundle is); a package there may carry Python
 check_rc "no Python files in the plugin" 0 "${#py}"
+# ShellCheck cannot parse a file with a directive before one branch of a case (SC1124): put it before the case
+bad="$(awk 'FNR == 1 { d = 0 } d && !/^[[:space:]]*(case|for) / && /^[[:space:]]*[^()#]+\)([[:space:]]|$)/ { print FILENAME ":" FNR } { d = /^[[:space:]]*# shellcheck / }' \
+    "$PLUGIN"/scripts/*.sh "$PLUGIN"/scripts/src/*.sh "$PLUGIN"/tests/*.sh)"
+check_eq "no shellcheck directive stands before a case branch" "" "$bad"
 while IFS= read -r ref; do
     ok=0; [[ -f "$PLUGIN/scripts/$ref" ]] || ok=1
     check_rc "skills name an existing script: $ref" 0 "$ok"
@@ -354,7 +363,7 @@ has "orchestrate: the pr node" "$orch" \
     'git ls-remote "$(git remote get-url --push <remote>)" refs/heads/<lane branch>' \
     "**A failure is a question.**" "lane.sh ask --lane L --node N --kind human" "Never use \`--no-verify\`" "Never open a pull request that is not a draft"
 has "orchestrate: a node with no retry edge" "$orch" \
-    "With \`RETRY LIMIT\`, the question is in the lane file. With \`NO RETRY\`, there is none: run \`lane.sh ask --lane L --node N" \
+    "With \`RETRY LIMIT\`, the question is in the lane file. With \`NO RETRY\`, the next tick records one; to ask with your own words, run \`lane.sh ask --lane L --node N" \
     "Run the gate again" "The quick command is wrong" "Accept the broken commit" "Stop the lane" "never rewrites history"
 check_absent "orchestrate: no retry edge no longer claims a question" "or no retry edge: the lane needs the user; the question is already in the lane file" "$orch"
 has "orchestrate: the implementer's commands" "$orch" \

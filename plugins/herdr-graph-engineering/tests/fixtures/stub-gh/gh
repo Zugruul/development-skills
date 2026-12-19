@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic stand-in for gh. Every call is appended to $GH_STUB_DIR/gh.log; a file
-# $GH_STUB_DIR/gh-fail makes every call fail.
+# $GH_STUB_DIR/gh-fail makes every call fail (its content on stderr).
+#   $GH_STUB_DIR/gh-answer  the raw stdout of every call, with gh-answer.err on stderr and the exit
+#                      code in gh-answer.rc (else 0)
 #   pr list --head B   answers from $GH_STUB_DIR/head-<B, / as _>.json (else [])
 #   pr ready|merge REF change that entry of gh.json
 #   api PATH --jq .F   answers field F of $GH_STUB_DIR/gh-api.json {"<path>": {...}}; a null prints
@@ -25,15 +27,22 @@
 #   api -i repos/O/R/pulls?...  the ETag gate: with $GH_STUB_DIR/etag, 304 when If-None-Match
 #                      equals it, else 200 with that ETag
 #   $GH_STUB_DIR/gh-hint  printed on stdout after every answer, as gh adds its "hint: ... gh event listen" block
+#   $GH_STUB_DIR/gh-hint-err  printed on stderr before every answer, a failing one too (gh 2.106.1 prints the block there)
 set -u
 d="${GH_STUB_DIR:?GH_STUB_DIR is not set}"
+[ ! -f "$d/gh-hint-err" ] || [ -n "${GH_STUB_HINTED:-}" ] || cat "$d/gh-hint-err" >&2
 if [ -f "$d/gh-hint" ] && [ -z "${GH_STUB_HINTED:-}" ]; then
     GH_STUB_HINTED=1 "$0" "$@"; rc=$?
     cat "$d/gh-hint"
     exit "$rc"
 fi
 printf '%s\n' "$*" >>"$d/gh.log"
-[ -f "$d/gh-fail" ] && exit 1
+[ -f "$d/gh-fail" ] && { cat "$d/gh-fail" >&2; exit 1; }
+if [ -f "$d/gh-answer" ]; then
+    [ ! -f "$d/gh-answer.err" ] || cat "$d/gh-answer.err" >&2
+    cat "$d/gh-answer"
+    exit "$(cat "$d/gh-answer.rc" 2>/dev/null || echo 0)"
+fi
 if [ "${1:-} ${2:-}" = "api -i" ]; then
     shift 2
     inm="" q="" path=""
@@ -180,10 +189,14 @@ case "${1:-} ${2:-}" in
     [ -f "$f" ] || { echo "no pull requests found for ${3:-}" >&2; exit 1; }
     cat "$f" ;;
 "pr ready" | "pr merge")
-    # changes gh.json: ready clears isDraft; merge sets MERGED ($GH_STUB_DIR/merge-fail refuses)
-    [ "$2" != merge ] || [ ! -f "$d/merge-fail" ] || { echo "merge refused" >&2; exit 1; }
+    # changes gh.json: ready clears isDraft; merge sets MERGED ($GH_STUB_DIR/merge-fail and ready-fail
+    # fail it with their content on stderr; merge-lost: it merges, then fails with its content;
+    # merge-hold: the merge waits while the file is there, at most 30 s)
+    if [ "$2" = merge ]; then i=0; while [ -f "$d/merge-hold" ] && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done; fi
+    [ ! -f "$d/$2-fail" ] || { cat "$d/$2-fail" >&2; exit 1; }
     change='.isDraft = false'
     [ "$2" = ready ] || change='.state = "MERGED"'
-    jq -c --arg r "$3" "if has(\$r) then .[\$r] |= ($change) else . end" "$d/gh.json" >"$d/gh.json.tmp" && mv "$d/gh.json.tmp" "$d/gh.json" ;;
+    jq -c --arg r "$3" "if has(\$r) then .[\$r] |= ($change) else . end" "$d/gh.json" >"$d/gh.json.tmp" && mv "$d/gh.json.tmp" "$d/gh.json"
+    [ "$2" != merge ] || [ ! -f "$d/merge-lost" ] || { cat "$d/merge-lost" >&2; exit 1; } ;;
 *) exit 1 ;;
 esac

@@ -33,4 +33,4 @@ The engine keeps a merged lane in MERGED while an `after_merge` node is not over
 
 ## The three clients
 
-The pattern, the roles and the engine steps are the same for Claude Code, Codex and OpenCode: they are bash scripts and Markdown roles. Only the agent that runs a role differs, chosen as for every node (`kind.sh`).
+The pattern, the roles and the engine steps are the same for Claude Code, Codex, OpenCode and agy: they are bash scripts and Markdown roles. Only the agent that runs a role differs, chosen as for every node (`kind.sh`).

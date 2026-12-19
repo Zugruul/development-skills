@@ -129,6 +129,64 @@ sed "s/^MIGRATE_JQ=.def needs_migrate(\\\$open): /&false or /" "$VC_CP/scripts/s
 check_eq "a change of the migrate rule changes view_cache_code" "changed" "$([ -n "$code_a" ] && [ "$code_a" != "$(vc_code)" ] && echo changed || echo same)"
 check_eq "the test edit hit the rule" "1" "$(grep -c "needs_migrate(\\\$open): false or " "$VC_CP/scripts/src/common.sh" 2>&1)"
 
+
+echo "== viewcache: only the scripts that build the view are in the checksum =="
+code_a="$(vc_code)"
+echo '# a comment' | tee -a "$VC_CP/scripts/src/standup.sh" "$VC_CP/scripts/src/copies.sh" >>"$VC_CP/scripts/src/events.sh"
+check_eq "an update of other scripts keeps the cache" "$code_a" "$(vc_code)"
+echo '# a comment' >>"$VC_CP/scripts/src/state.sh"
+check_eq "an update of src/state.sh does not" "changed" "$([ "$code_a" != "$(vc_code)" ] && echo changed || echo same)"
+vc_files="$(bash -c 'source "$1/src/view.sh"; printf "%s" "$VIEW_CODE_FILES"' _ "$SC")"
+check_eq "each file of the checksum exists" "" "$(for n in $vc_files; do [ -f "$SC/src/$n.sh" ] || echo "$n"; done)"
+# each jq program view.sh takes from another script ('"$X_JQ"' or "$X_JQ"): its file is in the checksum
+check_eq "each jq program view.sh uses is from a file of the checksum" "" \
+    "$(grep -oE '\$[A-Z_]+_JQ' "$SC/src/view.sh" | sort -u | tr -d '$' | while read -r v; do
+        f="$(grep -lE "^$v=" "$SC"/src/*.sh | head -1)"; n="${f##*/}"
+        case " $vc_files " in (*" ${n%.sh} "*) ;; (*) echo "$v in ${n:-no file}" ;; esac
+    done)"
+
+echo "== viewcache: an epic line in the history is no activity =="
+# quiet since two days; then an epic change writes a line of now to the closed lane
+VC_T2=$((VC_CLOCK + 172800))
+vc_iso() { jq -rn --argjson t "$1" '$t | todate'; }
+T="$(vc_iso "$VC_T2")" yq -i '.inputs.epic = "beds" | .history += [strenv(T) + " epic = beds", strenv(T) + " epic cleared (was beds)"]' "$VD/closed/old-a.yaml"
+T="$(vc_iso "$VC_T2")" yq -i '.history += [strenv(T) + " note about the epic = beds"]' "$VD/closed/old-c.yaml"
+VC_AT=$VC_T2 vc engine tick --repo "$VR" >/dev/null 2>&1
+vc_set old-a idea "from the cache"
+vc_set old-c idea "from the cache"
+VC_AT=$((VC_T2 + 3600)) vc engine tick --repo "$VR" >/dev/null 2>&1
+check_eq "a lane with only epic lines in the window stays cached when the hour moves" "from the cache" "$(vc_field old-a idea "$VD/view.json")"
+check_eq "a lane with another line in the window is built again" "closed c" "$(vc_field old-c idea "$VD/view.json")"
+
+echo "== viewcache: a GitHub read that changes no lane writes view-repos.json only =="
+# a write gives a file a new inode (a rename); a touch does not
+vc_gh() { jq -cn --arg t "$1" '{schema: 1, repo: "o/r", fetched_at: $t, ok_at: $t, stale_since: null, backoff_until: null, error: null, prs: {}, branches: {}, foreign: {}}' >"$VD/gh-facts.json"; }
+# shellcheck disable=SC2012  # the lane files are slugs: ls -i gives "inode file" on GNU and BSD alike
+vc_inodes() { (cd "$VD" && ls -i view.json view-panel.json view.seq view.d/*.json); }
+vc_gh "$(vc_iso "$VC_CLOCK")"
+vc engine tick --repo "$VR" --no-gh >/dev/null 2>&1
+vc engine tick --repo "$VR" --no-gh >/dev/null 2>&1
+ino_a="$(vc_inodes)" rep_a="$(ls -i "$VD/view-repos.json")"
+check "the lane files are in the list" "view.d/old-a.json" "$ino_a"
+touch -t 202601010000 "$VD/view.json" "$VD/view-panel.json"
+touch "$VC_TMP/mark"
+sleep 1
+vc_gh "$(vc_iso $((VC_CLOCK + 60)))"
+vc engine tick --repo "$VR" --no-gh >/dev/null 2>&1
+check_eq "no view file and no lane file is written" "$ino_a" "$(vc_inodes)"
+check_eq "view-repos.json is written, with the new time" "new $(vc_iso $((VC_CLOCK + 60)))" \
+    "$([ "$rep_a" != "$(ls -i "$VD/view-repos.json")" ] && echo new || echo same) $(jq -r .gh.fetched_at "$VD/view-repos.json" 2>&1)"
+check_eq "no entry of view.json or view-panel.json has the time" "0 0" \
+    "$(jq '[.[] | select(has("gh"))] | length' "$VD/view.json" 2>&1) $(jq '[.[] | select(has("gh"))] | length' "$VD/view-panel.json" 2>&1)"
+check_eq "the times of view.json and view-panel.json move: the view is current" "2" \
+    "$(find "$VD/view.json" "$VD/view-panel.json" -newer "$VC_TMP/mark" | wc -l | tr -d ' ')"
+check_eq "view-repos.json matches the contract (viewRepos)" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def viewRepos -f "$HERE/view-schema.jq" "$VD/view-repos.json" 2>&1)"
+rep_a="$(ls -i "$VD/view-repos.json")"
+vc engine tick --repo "$VR" --no-gh >/dev/null 2>&1
+check_eq "a tick with no change does not write view-repos.json" "$rep_a" "$(ls -i "$VD/view-repos.json")"
+check_eq "no temporary file of a view write is left in the lane folder" "" "$(find "$VD" -maxdepth 1 -name 'view*.json.*' 2>&1)"
+rm -f "$VD/gh-facts.json"
+
 echo "== viewcache: the tick's skip check =="
 # skip_init: a new cache file written after the stamp is the tick's own output, not a change
 check_eq "skip_init: a new closed-lane cache alone is no change" "1" \
@@ -161,6 +219,16 @@ check_eq "skip_init: a branch named logs/... is still a change" "0" "$(vc_same r
 check_eq "skip_init: a checkout's HEAD is still a change" "0" "$(vc_same worktrees/w/HEAD)"
 check_eq "skip_init: a session file is still a change" "0" "$(vc_same state:/sessions/graph.yaml)"
 check_eq "skip_init: a claim is still a change" "0" "$(vc_same herdr-graph/claims/l/impl.json)"
+# the files a live lane's own tick writes on every tick (each agent's call clock, a monitor's feeder
+# cursor), and the cost caches only the view reads: on a real host one of them changed on every tick,
+# so no lane was ever skipped (0 of the last 300 full ticks)
+check_eq "skip_init: the call clocks, the feeder cursors and the cost caches are no change" "1" \
+    "$(vc_same herdr-graph/calls/claude-l-impl.json herdr-graph/feeders/m/tick-seconds.cursor herdr-graph/costs/l.json herdr-graph/costs/usage/claude-1.jsonl)"
+check_eq "skip_init: a file of the lane folder is still a change" "0" "$(vc_same herdr-graph/late/l.json)"
+check_eq "skip_init: a gate heartbeat in a deep folder is still a change" "0" "$(vc_same herdr-graph/gates/l/impl/x.json)"
+check_eq "skip_init: a file at the top of the lane folder is still a change" "0" "$(vc_same herdr-graph/top.txt)"
+check_eq "skip_init: a user pattern in the config folder is still a change" "0" \
+    "$( (cd "$VR" && XDG_STATE_HOME="$VC_TMP/state" XDG_CONFIG_HOME="$VC_TMP/config" bash -c 'source "$1"; mkdir -p "$3/herdr-graph/patterns"; skip_init "$2"; sleep 1; echo x >"$3/herdr-graph/patterns/p.yaml"; skip_init "$2"; printf %s "$SKIP_SAME"' _ "$SC/src/tickskip.sh" "$VD" "$VC_TMP/config") 2>&1)"
 
 echo "== viewcache: folder maps past the 128 KiB argument limit =="
 # a folder's claims map past 128 KiB (one argument's limit) stopped jq from starting: view.json was []

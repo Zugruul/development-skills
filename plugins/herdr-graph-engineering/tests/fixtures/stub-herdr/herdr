@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Hermetic stand-in for the herdr CLI, in bash + jq. State lives in $HERDR_STUB_DIR/state.json:
 #   {"agents": {key: {...agent fields, "script": [states], "screen": "..."}}, "busy": N,
-#    "start": "ok|not_ready", "prompt": "ok|silent|stalled|blocked",
+#    "start": "ok|not_ready", "start_delay": seconds or {name: seconds}, "prompt": "ok|silent|stalled|blocked",
 #    "workspaces": [...], "worktrees": [...], "root": "/repo"}
 # Every call is appended to $HERDR_STUB_DIR/calls.log.
 set -uo pipefail
@@ -35,6 +35,16 @@ opt() { # name args... -> value after name
         shift
     done
     return 1
+}
+# token_args ARG...: every --token NAME=VALUE as an object; --clear-token NAME: null
+token_args() {
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --token) jq -cn --arg t "${2:-}" '$t | capture("^(?<k>[^=]*)=(?<v>.*)$") | {(.k): .v}'; shift ;;
+            --clear-token) jq -cn --arg k "${2:-}" '{($k): null}'; shift ;;
+        esac
+        shift
+    done | jq -cs 'add // {}'
 }
 # The key of the agent whose name or pane id is $1, or nothing.
 find_key() {
@@ -109,7 +119,7 @@ case "$cmd" in
                            workspace_id: ($p | split(":")[0]), agent: $k,
                            agent_status: (if $m == "not_ready" then "blocked" else "idle" end),
                            state_change_seq: 1, cwd: "/w",
-                           screen: (if $m == "not_ready" then "Do you trust this folder?" else "" end)}')"
+                           screen: (if $m == "not_ready" then "Do you trust this folder?" elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
         save "$new"
         # HERDR_STUB_ON_START: a command run as the started agent's session start (its hooks), in the
         # env its pane was created with (tab create --env), then state.shell_env on top (what a shell
@@ -119,6 +129,10 @@ case "$cmd" in
             ( while IFS= read -r kv; do [ -z "$kv" ] || export "${kv?}"; done <<<"$penv"; eval "$HERDR_STUB_ON_START" ) >/dev/null 2>&1 </dev/null
         fi
         [ "$mode" = "not_ready" ] && fail agent_not_ready
+        # state.start_delay = N, or {name: N}: the agent is made, then the answer takes N seconds (a
+        # slow real start that Herdr completes while the client may be stopped before it sees it)
+        sd="$(st | jq -r --arg n "$name" '.start_delay // 0 | if type == "object" then .[$n] // 0 else . end')"
+        [ "$sd" = 0 ] || sleep "$sd"
         ok "$(printf '%s' "$new" | jq -c --arg n "$name" '{type: "agent_started", agent: .agents[$n]}')" ;;
     "agent prompt")
         k="$(find_key "$3")"
@@ -170,12 +184,14 @@ case "$cmd" in
                 # The new pane joins pane_list in the target's tab, untitled (its title comes later). The
                 # data pane (entrypoint data, a split) and its popup (data-popup) get their own ids
                 # (state.data_pane_id, state.popup_pane_id) and terminal ids, labelled "Data"; the data
-                # split also splits the graph pane's area 50/50 in state.lay (see "pane layout").
+                # split also splits the graph pane's area 50/50 in state.lay (see "pane layout"). A panel
+                # split from the graph panel of state.lay takes its place there (restart closes the old one).
                 save "$(st | jq -c --arg e "$ep" --arg t "$target" --argjson env "$envs" --argjson nf "$nf" '
                     ([(.pane_list // [])[] | select(.pane_id == $t)][0].tab_id // ([(.agents // {})[] | select(.pane_id == $t)][0].tab_id) // "w1:t1") as $tab
                     | ((.data_opens // 0) + 1) as $n | .data_opens = (if $e == "data" or $e == "data-popup" then $n else (.data_opens // 0) end)
                     | .opened += [{entrypoint: $e, target: $t, env: $env, focus: (if $nf then "no-focus" else "focus" end)}]
                     | if $e == "panel" then .pane_list = ((.pane_list // []) + [{pane_id: "w9:p9", tab_id: $tab}])
+                        | (if .lay != null and .lay.graph == $t then .lay.graph = "w9:p9" else . end)
                       elif $e == "data" then .pane_list = ((.pane_list // []) + [{pane_id: (.data_pane_id // "w1:p7"), tab_id: $tab, label: "Data", terminal_id: "term_d\($n)"}])
                         | (if .lay != null then .lay.r1 = 0.5 | .lay.data = (.data_pane_id // "w1:p7") else . end)
                       elif $e == "data-popup" then .popup_open = true
@@ -192,6 +208,9 @@ case "$cmd" in
                 save "$(st | jq -c --arg p "${4:-}" '.closed += [$p] | .pane_list |= map(select(.pane_id != $p))
                     | if .lay != null and .lay.data == $p then .lay.r1 = null | .lay.data = null else . end')"
                 ok '{"type":"plugin_pane_closed"}' ;;
+            focus)
+                save "$(st | jq -c --arg p "${4:-}" '.plugin_focused += [$p]')"
+                ok '{"type":"plugin_pane_focused"}' ;;
         esac ;;
     "pane close")
         # closes the pane with the agent in it. state.pane_close = "fail" refuses.
@@ -249,8 +268,23 @@ case "$cmd" in
         save "$(st | jq -c --arg a "$3" '.focused += [$a]')"
         ok '{"type":"agent_focused"}' ;;
     "pane report-metadata")
-        save "$(st | jq -c --arg p "$3" --arg all "$*" '.tokens += [{pane: $p, args: $all}]')"
+        save "$(st | jq -c --arg p "$3" --arg all "$*" --argjson t "$(token_args "$@")" '.tokens += [{pane: $p, args: $all}]
+            | .agents |= with_entries(if .value.pane_id == $p then .value.tokens = ((.value.tokens // {}) + $t) else . end)')"
         ok '{"type":"pane_metadata_reported"}' ;;
+    "workspace report-metadata")
+        # the tokens of the space, as `workspace list` then gives them; --clear-token takes one away
+        # state.metadata = "fail" refuses
+        [ "$(st | jq -r '.metadata // "ok"')" = ok ] || fail workspace_metadata_failed "refused"
+        w="$3"
+        st | jq -e --arg w "$w" 'any((.workspaces // [])[]; .workspace_id == $w)' >/dev/null || fail workspace_not_found "workspace $w not found"
+        save "$(st | jq -c --arg w "$w" --argjson t "$(token_args "$@")" '.workspaces |= map(if .workspace_id == $w
+            then .tokens = ((.tokens // {}) + $t | with_entries(select(.value != null))) else . end)')"
+        ok '{"type":"workspace_metadata_reported"}' ;;
+    "api snapshot")
+        # workspaces, tabs, agents and the size of the tabs (state.height, default 60 rows)
+        [ "$(st | jq -r '.workspace_list // "ok"')" = ok ] || fail snapshot_failed "refused"
+        ok "$(st | jq -c '{type: "session_snapshot", snapshot: {workspaces: (.workspaces // []), tabs: [(.tabs // {})[]], agents: [.agents[] | del(.last_prompt)],
+            layouts: [{area: {x: 0, y: 0, width: 100, height: (.height // 60)}}]}}')" ;;
     "worktree remove")
         # state.worktree_remove = "fail" makes the removal fail, as for a dirty checkout. The other
         # failures act on the real checkout state.checkouts[<workspace>] and then report that git

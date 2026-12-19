@@ -7,7 +7,7 @@ How the orchestrator turns one idea into one lane. Rules first; your own judgeme
 - One idea, one task or one report is **one** lane. Never split it into lanes by your own choice: not one lane per phase, per part or per action item.
 - The lane does the whole task. One branch with one pull request is the default. When the work is too big for one pull request, the same lane opens several pull requests in sequence, one by one.
 - A split is a **suggestion** to the user, never a decision. When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add one option to the lane type question (section 6): "Split into N lanes: <parts>", with the reason. Recommend it only when the parts are independent and each one lands alone; else "One lane" stays recommended.
-- Make split lanes only after the user says yes. Under AFK a split suggestion waits for the user: AFK never splits.
+- Make split lanes only after the user says yes. Under AFK a split is a tier 2 `choice`: decide it with a fresh second opinion (the `settings` skill, `afk`); it does not wait.
 - New work for a task that a lane runs goes to that lane (`lane.sh note`, a follow-up prompt), not to a new lane.
 
 ## 1. Which repository
@@ -42,6 +42,8 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | fits two | ask the user, naming the candidates |
 
 Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs. Never pick `hotfix` by default either: only for the words above. It has no gate and no review node, and with auto-merge on it merges at once; when in doubt between `fast` and `hotfix`, ask.
+
+**A ticket** ([Tickets](../README.md#tickets)): any pattern carries one. When the idea names a ticket, start the lane with `--input ticket=<id>`; an `investigate` lane and the lane that builds what it found can share it. A ticket made after the lane started: `lane.sh set --lane <lane> --key ticket --value <id>`. No ticket is fine: never ask for one.
 
 About `atomic`:
 
@@ -121,14 +123,98 @@ push_url() { # remote -> its push URL, without a user name or token
 - `task`: branch `task/<lane>` from the same base. Its survey writes the lane's graph of steps (references/steps.md), the user approves it once, and the engine runs it; the work happens where the task lives (input `target`), and the lane opens no pull request. For a folder with no git, pass it as `--repo`: the lane lives in the state folder.
 - Review patterns: one worktree per pull request at its head. Fetch the head first (`git fetch origin pull/<n>/head:look/pr-<n>` on GitHub, which also works for forks), then a worktree on `look/pr-<n>`. A merged pull request gets no worktree and no review: it is read from the default branch as reference only.
 - Path: a worktree location rule counts only from that repository's own instructions (at its toplevel), otherwise Herdr's default. A rule from an enclosing repository, or from the orchestrator's own checkout, never applies to a nested standalone clone. The path must not fall inside another repository's working tree unless the target's own rule puts it there; `herdr:worktree` checks this.
+- A lane that needs one more checkout (another repository, or a second checkout of its own): offer the options of [Worktree options](worktree-options.md), "Same lane, new Git worktree" among them.
 
 ## 6. The lane type question
 
 `scripts/lane-types.sh --recommend <pattern> --repo <repo>` prints every lane type the lookup finds (repository, user and plugin patterns), ranked by fit, one line each: name, label, origin, reason (the pattern's `when:`). Add `--stack` for a review stack and `--custom <name>` when you propose a hand-written graph. Every lane type stays selectable: never drop one, also not at an option limit.
 
+- **One question per lane**; the list of an epic gets one answer for all. A standing approval never skips the lane type question. When `atomic` is an option, first read "The atomic lane" (`references/atomic.md`): its push text belongs to this question.
 - **Order.** Put the recommended one first with its reason. When `atomic` fits and is not recommended, it is second. When it is recommended, it is only first. `atomic` fits an idea that changes files and is not in this list: `atomic` is **never** offered for `improve`, `adopt`, `investigate`, `plan`, `review` or a review stack. Nor for `monitor`, `design-report` or `task`. Then come the other lane types in the script's order: the changing patterns, `design-report`, `task`, the repository and user patterns, the reading patterns, then `improve` and `adopt` (after a reading recommendation the reading patterns come first). `custom` takes a place only when you propose a hand-written graph, and it is last. `fast` can be an option; recommend it only as this router allows.
 - **A split option.** When smaller lanes would land more easily ("One idea, one lane", above), add one option "Split into N lanes: <parts>" after the lane types, with the reason in its description. Recommend it only when the parts are independent and each one lands alone. It is never chosen for the user, also not under AFK.
 - **Each option** carries its graph as the option's `preview` (nodes, `needs`, retries). Where the question tool has no `preview`, write each graph in the details file and name it in the question (`running.md`, "Question dialogs"). Each option's description is one sentence: when this lane type fits.
 - **Labels.** Only a pattern shipped in the plugin's `patterns/` is labelled with its bare name (`check-pattern.sh` prints `(plugin)`). Label every other option (a hand-written graph, a pattern file, a user or repository pattern) `custom` or `custom: <name you suggest>`; the lane then shows as that everywhere. To keep a suggested name, start the lane with `--pattern <name> --pattern-file <file>`. When you propose a hand-written graph, it is one more option labelled `custom`, and its `preview` shows that graph. Never start a hand-written graph without that choice.
 - **With an option limit** (four in AskUserQuestion), page through the list. Write the full ranked list in the question text, numbered, one line per type with its reason. Offer the first 3 types as options and a fourth option `More lane types`. When the user picks `More lane types`, ask again with the next 3 types and `More lane types`; the last page offers up to 4 types. A typed answer ("Other") with a name from the list also selects it. Why this shape: one question per page keeps the ranked order, shows every type in the text from the first page, and keeps every type one pick away. Several questions in one call do not fit: each one needs its own answer.
 - **Without such a limit**, also without a question tool, show every lane type, in this order.
+
+## 7. Epics
+
+An epic is one result that two or more lanes make. An initiative is the reason for several epics. The commands: the `epic` skill (`../skills/epic/SKILL.md`). The model and the files: [Epics](../README.md#epics).
+
+### An epic or a lane
+
+Ask in this order and stop at the first yes:
+
+1. Can one lane finish it, also with a few pull requests in sequence? It is a **lane** ("One idea, one lane", above).
+2. Can you say in one sentence when it is finished, and does it need two or more lanes? It is an **epic**.
+3. Can you not say when it is finished, but it explains why several epics exist? It is an **initiative**.
+4. Else start the lane with no epic. It can get one later.
+
+Make an epic when the user asks for one (`epic: ...`). When a second lane for the same result appears, you may propose one in the line that reports the start. Never make one on your own, and never for one lane.
+
+### The epic of a new lane
+
+Every new lane gets its epic without a question, a `hotfix` and a `fast` lane too. The first rule that fits decides:
+
+1. The user named the epic.
+2. The lane comes from another lane (action items, a fix round): it takes the epic of that lane. The engine does this for the action items it queues.
+3. Another lane with the same ticket has an epic: `epic.sh find --ticket <id>`.
+4. The idea clearly fits one **open** epic (`epic.sh show`): it names the same thing as the epic's name or its "done when". Two possible epics are not clear.
+5. Else: no epic. Do not ask.
+
+- A **small repair** (a hotfix, a typo, a broken check, a small fix of something found on the way) goes under "No epic", unless it clearly belongs to an open epic by rules 1 to 4.
+- A monitor or ingest lane gets no epic unless the user names one.
+- Start the lane with `--input epic=<id>`. An unknown epic never stops a lane: `lane.sh new` warns and starts it. A new lane in a closed epic opens the epic again.
+- The line that tells the user about the start ends with the result: `STARTED cart-cache · epic Faster checkout`, or `STARTED cart-cache · no epic`. The user corrects it in one sentence (`move lane X to epic E`).
+
+### The list of an epic
+
+`plan the epic E`, or the user names the lanes of an epic: show **one list** and ask once.
+
+1. One line per lane, at most 8 lanes: number, lane name, lane type with the reason for the recommendation, repository, branch, gate, start condition. More lanes: plan the next ones when these are done.
+2. **One answer settles the lane types of every lane in the list**, and it approves the lanes as step 3 of the orchestrate skill's "An idea arrives" does. The user can change single lines: `yes, but lane 3 as fast`. With a standing approval the list asks for the lane types only. The options: "Yes, start these lanes" (first), "Change some lines", "Not now".
+3. A type needs its own question (the push remote of `atomic`, the inputs of `design-report`): ask it in the same dialog.
+4. Queue each lane: `lane.sh new ... --queued --after now|slot|done:<lane>|merged:<lane> --input epic=<id> --brief <file>`.
+
+**One lane type question per lane** stays the rule for every lane outside a list (section 6). Under AFK a list is a split of work into lanes: decide it as a tier 2 `choice` with a fresh second opinion (the `settings` skill, `afk`), and queue its lanes; each starts only as that skill's "Start a queued idea" allows. A lane that you start yourself under a rule of today (a follow-up, the user's order "on any problem, start a fix lane", AFK) never waits for a list.
+
+### What is next
+
+`what is next`: read `epic.sh show` and the lanes. Answer with at most 3 lines, in this order:
+
+1. The first item that needs the user, in the order of the epics.
+2. The first lane that is ready to land.
+3. The next queued lane of the first epic.
+
+Then one line names the epics that are `closeable`, if there are any: `Closeable: Faster checkout, Dark theme`.
+
+### The end of an epic
+
+An epic has no open and no queued lane: `epic.sh show` says `closeable`. Compare its "done when" sentence with the reports and the merges of its lanes.
+
+- **With proof**: `epic.sh close <id> --proof "<what shows it>"`. Tell the user one line: `EPIC DONE Faster checkout · 15 tasks · say "resume epic" to open it again`.
+- **Without proof**: it stays open. Send no message and ask nothing. Keep the look: `session.sh add --list notes --text "looked at epic <id> at <closed>/<total>: <what is missing>"`. Look again only when one more lane of it has closed.
+
+A close stops no agent and removes no file. Only the user closes an epic whose sentence is not proved, and only the user closes an initiative.
+
+### The week of use
+
+For 7 days after the first epic, count each of these when it happens, with `epic.sh count <kind>`. Say nothing about it.
+
+| Kind | When |
+| --- | --- |
+| `type` | the user answered a lane type question |
+| `list` | the user answered the list of an epic |
+| `epic` | the user typed the sentence of an epic or an initiative |
+| `correction` | the user moved a lane, or took one out, because its epic was wrong or missing |
+| `question` | the user answered any other question |
+
+At the start, propose at most 4 epics from the open work, in one question. On day 7 run `epic.sh week` and show it once, with the lanes that have no epic. The user names the ones that belong to an epic: `epic.sh count missed` for each, then set their epic. The model stays when corrections are 1 a day or fewer, missed lanes are 1 of 10 or fewer, and the user can name the next step from the list without the chat. Else tell the user that the stop test failed, and ask.
+
+### The word task
+
+For the user a task is a lane. Accept both words in the chat and in a command: `close task X`, `move task X to epic E`. Files, scripts and code keep the word lane.
+
+- `start task: X` (also `new task: X`) asks for a **new lane of any type**. Route X by the table in section 2, as you do for any idea, and ask the lane type question. The word "task" in it does not pick a pattern: `start task: add rate limiting` is `solo`.
+- The lane type `task` is one pattern, for work that is not a code change. It keeps its name. Pick or recommend it only when X itself fits its row in section 2 (`start task: renew the certificate of the test server`), or when the user names the type: `as a task lane`, `lane type task`.
+- In a question, write "lane type `task`" when you mean the pattern.

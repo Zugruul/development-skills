@@ -2,10 +2,11 @@ import {Box, Text} from 'ink';
 import {memo} from 'react';
 import {fit} from '../model/derive.js';
 import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, noteButton, noteText, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
-import type {PlacedButton} from '../model/approval-cells.js';
+import {CHOICES_LEFT, type PlacedButton} from '../model/approval-cells.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
+import {ButtonText} from './ButtonText.js';
 import {StartButton} from './StartButton.js';
 import {osc8, PrLink} from './PrLink.js';
 import {linkUrl} from './LinesView.js';
@@ -27,6 +28,8 @@ interface Props {
   readonly changed?: boolean;
   /** The row's [start] button text with its mark, when it has one. */
   readonly start?: string | undefined;
+  /** That [start] does nothing now: it is grey. */
+  readonly startOff?: boolean;
   /** The mouse pointer is on this row (a PR row shows its hover style). */
   readonly hovered?: boolean;
   /** A choices row's option buttons, with their columns (model/targets-cells.ts choiceRowButtons). */
@@ -35,22 +38,25 @@ interface Props {
   readonly closed?: ClosedMarks | undefined;
   /** A selected note whose [delete] was clicked: its button reads [confirm deletion?], in red. */
   readonly noteArmed?: boolean;
+  /** A lane head's Look part (model/look-cells.ts laneLook): the spinner and the done count. */
+  readonly look?: string | undefined;
 }
 
 /** One list line. A pure function of its row: React.memo skips unchanged rows. */
-export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, choices, hovered = false, closed, noteArmed = false}: Props) {
+export const RowView = memo(function RowView({row, selected, width, mark, changed = false, start, startOff = false, choices, hovered = false, closed, noteArmed = false, look}: Props) {
   const cursor = selected ? '›' : ' ';
   switch (row.kind) {
     case 'gap': return <Text> </Text>;
-    case 'header': return <SectionHeader row={row} width={width} />;
+    case 'header': return <SectionHeader row={row} width={width} selected={selected} />;
     case 'cols': return <Text color={theme.dim} wrap="truncate-end">{row.text}</Text>;
     case 'lane': return row.lane.section === 'monitoring' && row.lane.monitor
       ? <MonitorRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
       : row.lane.section === 'ingestion' && row.lane.ingest
       ? <IngestRow lane={row.lane} folded={row.folded} selected={selected} width={width} />
-      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} />;
-    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} />;
+      : <LaneHead lane={row.lane} folded={row.folded} selected={selected} width={width} changed={changed} start={start} startOff={startOff} look={look} />;
+    case 'title': return <TitleRow row={row} selected={selected} width={width} mark={mark} start={start ?? START_MARK} startOff={startOff} />;
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
+    case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
     case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;
     case 'note': return <NoteRow row={row} selected={selected} width={width} armed={noteArmed} />;
@@ -83,7 +89,7 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
 });
 
 /** A NEEDS YOU title: the mark and a few words, then [x] at the right end of the row. */
-function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined; readonly start: string}) {
+function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: Extract<Row, {kind: 'title'}>; readonly selected: boolean; readonly width: number; readonly mark?: RowMark | undefined; readonly start: string; readonly startOff: boolean}) {
   const orch = row.dismiss.kind === 'orch';
   // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
@@ -102,9 +108,9 @@ function TitleRow({row, selected, width, mark, start}: {readonly row: Extract<Ro
       <Text bold color={orch ? theme.fg : theme.red}>{head}</Text>
       <Text color={theme.amber}>{text.slice(head.length)}</Text>
       <Text>{' '.repeat(pad)}</Text>
-      <StartButton text={start} />
+      <StartButton text={start} off={startOff} />
       <Text> </Text>
-      <Text color={mark?.state === 'done' ? theme.green : theme.red}>{button}</Text>
+      <ButtonText text={button} />
     </Box>
   );
 }
@@ -117,26 +123,25 @@ function NoteRow({row, selected, width, armed}: {readonly row: Extract<Row, {kin
     <Box width={width} backgroundColor={selected ? theme.selectBg : undefined}>
       <Text color={selected ? theme.fg : theme.grey}>{text}</Text>
       {b && <Text>{' '.repeat(Math.max(1, b.from - text.length))}</Text>}
-      {b && (armed
-        ? <Text bold backgroundColor={theme.red} color={theme.startFg}>{b.text}</Text>
-        : <Text italic color={theme.grey}>{b.text}</Text>)}
+      {b && <ButtonText text={b.text} />}
     </Box>
   );
 }
 
-/** A plan approval question's option buttons under its title, at the columns a click is tested against. */
-function ChoicesRow({buttons, width}: {readonly buttons: readonly PlacedButton[]; readonly width: number}) {
+/** A plan approval question's option buttons, or the open buttons of an item's files (lead: the option a file belongs to), under its title, at the columns a click is tested against. */
+function ChoicesRow({buttons, lead = '', width}: {readonly buttons: readonly PlacedButton[]; readonly lead?: string; readonly width: number}) {
   const LEAD = '  │ ';
   return (
     <Box width={width}>
       <Text color={theme.dim}>{LEAD}</Text>
+      {lead && <Text color={theme.fg}>{' '.repeat(CHOICES_LEFT - LEAD.length)}{lead}</Text>}
       {buttons.map((b, i) => {
         // the gap before each button: from the lead, or from the end of the button before it
-        const gap = b.from - (i === 0 ? LEAD.length : (buttons[i - 1] as PlacedButton).to);
+        const gap = b.from - (i === 0 ? (lead ? CHOICES_LEFT + lead.length : LEAD.length) : (buttons[i - 1] as PlacedButton).to);
         return (
           <Text key={i}>
             {' '.repeat(Math.max(0, gap))}
-            <Text color={b.text.includes('✗') ? theme.red : b.text.includes('✓') ? theme.green : theme.blue}>{b.text}</Text>
+            <ButtonText text={b.text} />
           </Text>
         );
       })}
@@ -158,7 +163,7 @@ function Leaf({row, hovered}: {readonly row: Row; readonly hovered: boolean}) {
     case 'attention': return <Text color={theme.amber} wrap="truncate-end">{row.first ? '' : '  '}{row.text}</Text>;
     case 'pr': return <PrLink label={row.label} tone={row.tone} url={row.url} hovered={hovered} />;
     case 'prompt': return row.send
-      ? <Text color={theme.blue} wrap="truncate-end">▶ <Text color={theme.green}>{SEND_MARK}</Text> {row.text}</Text>
+      ? <Text color={theme.blue} wrap="truncate-end">▶ <ButtonText text={SEND_MARK} /> {row.text}</Text>
       : <Text color={theme.blue} wrap="truncate-end">▶ {row.text}  <Text color={theme.dim}>(Enter sends it)</Text></Text>;
     case 'last': return row.open
       ? <Text color={theme.grey} wrap="truncate-end" underline bold={hovered}>{row.first ? '' : '  '}{osc8(linkUrl(row.open), row.text)}</Text>

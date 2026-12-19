@@ -35,9 +35,18 @@
 #                                         auto-done (a finished lane's agent is disposed of without asking) and
 #                                         auto-close (a DONE lane's worktree is removed without asking), both
 #                                         off by default; only their skills set them; scopes as automerge
+#   session.sh autoopenplans on|off|status|clear [--repo DIR [--lane L]]
+#                                         auto-open-plans (off by default): a lane's finished plan opens in the
+#                                         browser once per revision when its NEEDS YOU item is recorded (lane.sh
+#                                         plan), never while AFK is on; scopes as automerge, the narrowest wins
+#   session.sh autoopenfiles on|off|status|clear [--repo DIR [--lane L]]
+#                                         auto-open-files (ON by default): the files a question is about open
+#                                         before the orchestrator asks it (open-files.sh show), at most 4 by
+#                                         themselves, never while AFK is on; scopes as automerge;
+#                                         HERDR_GRAPH_AUTO_OPEN_FILES=off turns the default off
 #   session.sh closeonmerge on|off|status|clear [--repo DIR [--lane L]]
 #                                         close-on-merge (a merged lane with nothing planned after the merge
-#                                         closes by itself): the one setting ON by default; scopes as
+#                                         closes by itself): ON by default; scopes as
 #                                         automerge; HERDR_GRAPH_CLOSE_ON_MERGE=off turns the default off
 #   session.sh prune on|off|status|clear [--repo DIR [--lane L]]
 #                                         prune (a running lane's superseded, finished agents are disposed of,
@@ -45,7 +54,7 @@
 #                                         turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
 #                                         the one command for every setting: afk, auto-ask, auto-merge, auto-done,
-#                                         auto-close, close-on-merge, prune, auto-update, feedback, session-monitor, ignore-ci, ci-local, gates (the toggle
+#                                         auto-close, auto-open-plans, auto-open-files, close-on-merge, prune, auto-update, feedback, session-monitor, ignore-ci, ci-local, gates (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
 #                                         any other key there is ignored and said (repo_setting)
@@ -72,6 +81,12 @@
 #                                         "claude only", "claude except review", "claude; review: codex". Default:
 #                                         every installed kind. Scopes: lane > repository > session, whole; a plain
 #                                         clear clears the session scope only
+#   session.sh setting artifact-proofs on|off|status|clear [--text T] [--repo DIR [--lane L] | --pattern TYPE]
+#                                         (alias: session.sh artifactproofs) proof of a change (a screenshot,
+#                                         a test log) attached to its pull request as GitHub pull request
+#                                         artifacts (src/artifactproofs.sh): off by default. on --text T:
+#                                         one line of extra instructions for the agents. Scopes as gate-policy:
+#                                         lane > lane type > repository > session; a plain clear clears every scope
 #   session.sh setting session-monitor on|off|status|clear
 #                                         the session monitor (off by default; session scope only): one
 #                                         monitor lane per session, monitor-session-<session>, that watches
@@ -93,15 +108,21 @@
 #                                         moved entry leaves the file; one without a lane or whose lane.sh
 #                                         new fails stays (NOT MIGRATED, exit 1). Run it after the user
 #                                         approved the pattern and gate
-#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]...
+#   session.sh add --list needs --title "<a few words>" --text "<what the user must do>" [--prompt "<exact text>"]... [--file "LABEL | PATH"]...
+#                                         [--lane L --repo R]
 #                                         the orchestrator itself needs the user (a slash command only
 #                                         the user can type, a restart, a decision): the graph panel shows
 #                                         it under NEEDS YOU: the title (one line; without it, the first
 #                                         words of the text) with [x], which removes it (del), then the
 #                                         text and one line per prompt (notify.sh prompt).
 #                                         A prompt is one line and does not start with -.
+#                                         --file: a file or folder the user must see for it, with its open
+#                                         button (references/file-refs.md), as lane.sh ask --file
 #                                         --group: one entry that groups items (an investigator's action
 #                                         items): the panel folds it, one line per prompt with [send]
+#                                         --lane L --repo R: the item is about that lane (a merge, a review):
+#                                         while the lane works it waits under the lane, not under NEEDS YOU
+#                                         (src/view.sh WAITING_NEEDS_JQ)
 #   session.sh del --list LIST (--id N | --lane L)
 #   session.sh idea add --name NAME --text T   the user's own notes (the note skill, /note): a note named
 #                                         NAME gets one entry with its time; a new name starts a note.
@@ -131,12 +152,14 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/afk.sh"
 # shellcheck source=src/prefs.sh
 . "$HERE/src/prefs.sh"
+# shellcheck source=src/files.sh
+. "$HERE/src/files.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
-args=() prompts=()
+args=() prompts=() nfiles=()
 session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
 pattern="solo" pattern_given=0 gate="" mafter="user" to=""
 while [ $# -gt 0 ]; do
@@ -157,6 +180,7 @@ while [ $# -gt 0 ]; do
                 '' | -* | *[[:cntrl:]]*) die "--prompt must be one line of text that does not start with -: a newline would submit it" 2 ;;
             esac
             prompts+=("$2"); shift 2 ;;
+        --file) need_value "$1" $#; nfiles+=("$2"); shift 2 ;;
         --group) group=1; shift ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -180,7 +204,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -230,9 +254,17 @@ add)
     [ -n "$text" ] || usage "session.sh add --list $list --text T [--lane L] [--repo DIR] [--ref PATH]"
     [ "$list" != queued ] || die "QUEUED LANES ARE LANES: queue it with lane.sh new --queued --after COND --lane L --pattern P --idea TEXT --branch B [--brief FILE] (the engine starts it when COND holds)" 2
     [ "$list" = needs ] || [ "${#prompts[@]}" -eq 0 ] || die "--prompt is only for --list needs" 2
+    [ "$list" = needs ] || [ "${#nfiles[@]}" -eq 0 ] || die "--file is only for --list needs" 2
     [ "$list" = needs ] || [ -z "$title" ] || die "--title is only for --list needs" 2
     [ "$list" = needs ] || [ "$group" -eq 0 ] || die "--group is only for --list needs" 2
-    no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"}
+    no_secret "$text" "$title" "$ref" ${prompts[@]+"${prompts[@]}"} ${nfiles[@]+"${nfiles[@]}"}
+    # the files the need is about (src/files.sh), as a lane's question keeps them
+    fj='[]'
+    [ "${#nfiles[@]}" -le "$FILES_MAX" ] || die "--file: at most $FILES_MAX files; give their folder" 2
+    for f in ${nfiles[@]+"${nfiles[@]}"}; do
+        one="$(file_ref "$f" 2>&1)" || die "--file: $(head -1 <<<"$one")" 2
+        fj="$(jq -c --argjson f "$one" '. + [$f]' <<<"$fj")"
+    done
     pj='[]'
     [ "${#prompts[@]}" -eq 0 ] || pj="$(jq -cn '$ARGS.positional' --args -- ${prompts[@]+"${prompts[@]}"})"
     update '.next_id as $id | .next_id += 1
@@ -241,9 +273,10 @@ add)
                         + (if $repo != "" then {repo: $repo} else {} end)
                         + (if $ref != "" then {ref: $ref} else {} end)
                         + (if ($ps | length) > 0 then {prompts: $ps} else {} end)
+                        + (if ($fj | length) > 0 then {files: $fj} else {} end)
                         + (if $ti != "" then {title: $ti} else {} end)
                         + (if $g == 1 then {group: true} else {} end)]' \
-        --argjson ps "$pj" --argjson g "$group" \
+        --argjson ps "$pj" --argjson fj "$fj" --argjson g "$group" \
         --arg ti "$title" --arg l "$list" --arg t "$text" --arg lane "$lane" --arg repo "$repo" --arg ref "$ref"
     printf 'ADDED %s %s\n' "$list" "$(yq -r ".${list}[-1].id" "$file")" ;;
 del)
@@ -363,7 +396,7 @@ setting)
     [ "$pattern_given" -eq 0 ] || rest+=(--pattern "$pattern")
     [ -z "$text" ] || rest+=(--text "$text")
     case "$name" in
-        auto-merge | auto-done | auto-close | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
+        auto-merge | auto-done | auto-close | auto-open-plans | auto-open-files | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
         afk) exec bash "$0" afk "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
         session-monitor) exec bash "$0" sessionmonitor "$value" ${rest[@]+"${rest[@]}"} ;;
@@ -371,7 +404,8 @@ setting)
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
         preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+        artifact-proofs) exec bash "$0" artifactproofs "$value" ${rest[@]+"${rest[@]}"} ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -427,7 +461,7 @@ autoask)
         status) printf 'AUTO-ASK %s\n' "$(autoask_state "$session")" ;;
         *) usage "session.sh autoask on|off|status" ;;
     esac ;;
-automerge | autodone | autoclose | closeonmerge | prune | ignore-ci | ci-local | gates)
+automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | ignore-ci | ci-local | gates)
     root=""
     if [ -n "$repo" ] || [ -n "$lane" ]; then
         entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
@@ -516,6 +550,33 @@ gate-policy)
             [ "$sub" = custom ] || text=""
             update "$gpath = {preset: \$v, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg t "$text"
             printf 'GATE-POLICY %s for %s\n' "$sub" "$where" ;;
+    esac ;;
+artifactproofs)
+    # artifact-proofs (src/artifactproofs.sh): off by default; scopes as gate-policy
+    root=""
+    [ "$pattern_given" -eq 0 ] || [ -z "$lane" ] || die "artifact-proofs: --pattern or --lane, not both" 2
+    [ "$pattern_given" -eq 0 ] || [ "$(slug "$pattern")" = "$pattern" ] || die "--pattern must be a lane type's name, for example $(slug "$pattern")" 2
+    if [ -n "$repo" ] || [ -n "$lane" ]; then
+        entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
+        root="${entry#*$'\t'}"
+    fi
+    if [ -n "$lane" ]; then apath='.artifactproofs.lanes[$r + "|" + $l]' where="lane $lane of $root"
+    elif [ "$pattern_given" -eq 1 ]; then apath='.artifactproofs.patterns[$p]' where="lane type $pattern"
+    elif [ -n "$root" ]; then apath='.artifactproofs.repos[$r]' where="$root"
+    else apath='.artifactproofs.session' where="this session"; fi
+    case "$sub" in
+        status) ap_status "$session" "$root" ;;
+        clear)
+            if [ "$where" = "this session" ]; then update 'del(.artifactproofs)'; else update "del($apath)" --arg r "$root" --arg l "$lane" --arg p "$pattern"; fi
+            printf 'ARTIFACT-PROOFS cleared for %s\n' "$where" ;;
+        on | off)
+            [ "$sub" = on ] || [ -z "$text" ] || die "artifact-proofs: --text goes with on" 2
+            no_secret "$text"
+            text="$(printf '%s' "$text" | tr '\t\n\r' '   ')"
+            update "$apath = {state: \$v, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg t "$text"
+            printf 'ARTIFACT-PROOFS %s for %s%s\n' "$sub" "$where" "${text:+ (extra: $text)}"
+            if [ "$sub" = on ]; then ap_setup_line; echo "  preview: $(ap_preview)"; fi ;;
+        *) usage "session.sh setting artifact-proofs on|off|status|clear [--text T] [--repo DIR [--lane L] | --pattern TYPE]" ;;
     esac ;;
 autoupdate)
     root=""

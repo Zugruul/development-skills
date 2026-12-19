@@ -13,9 +13,9 @@
 # shellcheck disable=SC2154,SC2034  # $repo comes from merge.sh; merge.sh reads the CI_ results
 # A head younger than HERDR_GRAPH_CI_GRACE seconds (900) with no check at all, in a repository with
 # workflows at that head, has "no CI run yet": it counts as a check that still runs, never as green.
-# Sets CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs), CI_SKIPPED
-# (names with their reason, "lint (ignore-ci)" / "build (billing)") and CI_BILLED (names skipped for
-# billing).
+# Sets CI_FAILED (names that block), CI_RUNNING (1 when every blocking one still runs) and CI_TEXT,
+# the real state of the checks in words, whatever blocks: "every CI check passed" only with at least
+# one check and all of them passed, else "CI: 9 passed, 1 failed (test), ignored: ignore-ci is on".
 
 # did GitHub never start this job over billing? Only when every annotation of the check run says
 # so: a job that ran and failed has others. An unreadable or empty answer is no.
@@ -36,38 +36,64 @@ billing_not_started() { # owner/repo, check run id
     [ "$v" = true ]
 }
 
-ci_verdict() { # pr-json session repo-root lane
-    local pj="$1" slug checks id verdict_of name ignore=0 why=ignore-ci
-    CI_FAILED="" CI_RUNNING=1 CI_SKIPPED="" CI_BILLED=""
-    case "$(setting_state ignore-ci "$2" "$3" "$4" 2>/dev/null)" in
-        "on"*) ignore=1 ;;
+# ci_ignored SESSION REPO-ROOT LANE: why a check that did not pass does not count for the lane, "ignore-ci" or
+# "gate-policy"; nothing when it counts. The view carries it as ci_ignored (src/view.sh).
+ci_ignored() {
+    case "$(setting_state ignore-ci "$1" "$2" "$3" 2>/dev/null)" in
+        "on"*) echo ignore-ci ;;
         # no explicit ignore-ci value: a set gate-policy whose remote part does not wait for CI
-        off) ! gp_ci_ignored "$2" "$3" "$4" || { ignore=1 why=gate-policy; } ;;
+        off) ! gp_ci_ignored "$1" "$2" "$3" || echo gate-policy ;;
     esac
-    # one line per check that did not pass: its check run's id when it is a failed job whose
+}
+
+# ci_count STATE NAMES: adds ", <how many> STATE (<names>)" to CI_TEXT. NAMES has one name per line (a
+# matrix job's name can hold a comma); nothing is added when it is empty
+ci_count() {
+    [ -n "$2" ] || return 0
+    CI_TEXT="$CI_TEXT, $(grep -c . <<<"$2") $1 ($(jq -Rrn '[inputs | select(. != "")] | join(", ")' <<<"$2"))"
+}
+
+ci_verdict() { # pr-json session repo-root lane [head: the commit the facts must be of]
+    local pj="$1" slug checks id verdict_of name ignore=0 why
+    local total=0 passed=0 failed="" cancelled="" running="" skipped="" neutral="" billed="" held=""
+    CI_FAILED="" CI_RUNNING=1 CI_TEXT=""
+    why="$(ci_ignored "$2" "$3" "$4")"
+    [ -z "$why" ] || ignore=1
+    # one line per check: its check run's id when it is a failed job whose
     # annotations may say it never started (an Actions job's id is its check run's id), else "-";
-    # "bad" when it failed, "run" while it has no verdict yet; its name
+    # its state (pass, skip, neutral, bad, cancel, or run while it has no verdict yet); its name
     # a CANCELLED check run with a later run of the same name on this head is superseded (a
     # workflow's concurrency group cancelled it for the newer run): the newer run counts, not it
     checks="$(jq -r '(.statusCheckRollup // []) as $all | $all[]
         | select(. as $c | ($c.conclusion // "") != "CANCELLED"
             or ([$all[] | select((.name // "") == ($c.name // "") and (.startedAt // "") > ($c.startedAt // ""))] | length) == 0)
-        | select(if has("conclusion") or has("status")
-            then (.status != "COMPLETED" or ((.conclusion // "") | IN("SUCCESS", "NEUTRAL", "SKIPPED") | not))
-            else (.state != "SUCCESS") end)
         | [(if .status == "COMPLETED" and ((.conclusion // "") | IN("FAILURE", "STARTUP_FAILURE"))
               then [.detailsUrl // "" | capture("/(job|runs)/(?<id>[0-9]+)/?$").id][0] else null end // "-"),
-           (if (.status == "COMPLETED") or ((.state // "") | IN("FAILURE", "ERROR")) then "bad" else "run" end),
+           (if has("conclusion") or has("status") then
+                if .status != "COMPLETED" then "run"
+                else {SUCCESS: "pass", SKIPPED: "skip", NEUTRAL: "neutral", CANCELLED: "cancel"}[.conclusion // ""] // "bad" end
+            else {SUCCESS: "pass", FAILURE: "bad", ERROR: "bad"}[.state // ""] // "run" end),
            .name // .context // "check"] | @tsv' <<<"$pj")"
     slug="$(jq -r '.url // "" | capture("^https?://[^/]+/(?<r>[^/]+/[^/]+)/pull/").r' <<<"$pj" 2>/dev/null)"
     while IFS=$'\t' read -r id verdict_of name; do
         [ -n "$id" ] || continue
+        total=$((total + 1))
+        case "$verdict_of" in
+            pass) passed=$((passed + 1)); continue ;;
+            skip) skipped="$skipped$name"$'\n'; continue ;;
+            neutral) neutral="$neutral$name"$'\n'; continue ;;
+        esac
         if [ "$id" != - ] && [ -n "$slug" ] && billing_not_started "$slug" "$id"; then
-            CI_BILLED="${CI_BILLED:+$CI_BILLED, }$name"
-            CI_SKIPPED="${CI_SKIPPED:+$CI_SKIPPED, }$name (billing)"
-        elif [ "$ignore" -eq 1 ]; then
-            CI_SKIPPED="${CI_SKIPPED:+$CI_SKIPPED, }$name ($why)"
-        else
+            billed="$billed$name"$'\n'
+            continue
+        fi
+        case "$verdict_of" in
+            run) running="$running$name"$'\n' ;;
+            cancel) cancelled="$cancelled$name"$'\n' ;;
+            *) failed="$failed$name"$'\n' ;;
+        esac
+        held=1
+        if [ "$ignore" -eq 0 ]; then
             CI_FAILED="${CI_FAILED:+$CI_FAILED, }$name"
             [ "$verdict_of" = run ] || CI_RUNNING=0
         fi
@@ -83,5 +109,30 @@ ci_verdict() { # pr-json session repo-root lane
         [ $(($(date +%s) - t)) -lt "${HERDR_GRAPH_CI_GRACE:-900}" ]; then
         CI_FAILED="no CI run yet on head ${h:0:7}" CI_RUNNING=1
     fi
+    # the text: a state nobody read, or the state of another commit, is never called passed
+    local missing
+    missing="$(jq -r '((.checksTotal // 0) - ((.statusCheckRollup // []) | length)) | if . > 0 then . else 0 end' <<<"$pj")"
+    if [ -n "${5:-}" ] && [ "$h" != "$5" ]; then
+        CI_TEXT="CI: state unknown, the facts are of ${h:0:7}, not of head ${5:0:7}" held=1
+    elif ! jq -e '.statusCheckRollup | type == "array"' >/dev/null 2>&1 <<<"$pj"; then
+        CI_TEXT="CI: state unknown" held=1
+    elif [ "$total" -eq 0 ] && [ "${missing:-0}" -eq 0 ]; then
+        CI_TEXT="CI: no check reported on head ${h:0:7}" held=1
+    elif [ "$passed" -eq "$total" ] && [ "${missing:-0}" -eq 0 ]; then
+        CI_TEXT="every CI check passed"
+    else
+        CI_TEXT="CI: $passed passed"
+        ci_count failed "$failed"
+        ci_count cancelled "$cancelled"
+        ci_count "still running" "$running"
+        ci_count skipped "$skipped"
+        ci_count neutral "$neutral"
+        ci_count "not started by GitHub for billing" "$billed"
+        [ "${missing:-0}" -eq 0 ] || CI_TEXT="$CI_TEXT, $missing missing (not read)" held=1
+    fi
+    case "${held:+$why}" in
+        ignore-ci) CI_TEXT="$CI_TEXT, ignored: ignore-ci is on" ;;
+        gate-policy) CI_TEXT="$CI_TEXT, ignored: the gate policy does not wait for CI" ;;
+    esac
     return 0
 }

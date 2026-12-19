@@ -18,7 +18,9 @@ Run `pwd`. Read the brief and every input path you were given. Before you change
 - Keep a `.bak` copy of each file before you change it, and list every file you changed.
 - Guard every `rm` path: `rm -rf "${DIR:?}/x"` or a full literal path, never `rm -rf "$DIR/x"` with a variable that may be empty (it turns into a path from the root, and the client stops for a permission prompt).
 - Write scratch files, test output and captures to a temporary folder (the system temporary directory or your scratchpad), never into the worktree: an ignored leftover there keeps the lane's worktree from being removed at close.
+- **Trials.** Run a trial of the graph panel, or of any program that can open a browser, only as `T="$(mktemp -d)"`, then `bash {scripts}/trial.sh "$T" <command>`, and without real links. Stub openers record each call in `$T/opened`, so nothing opens on the user's screen.
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
+- **CI.** Read the CI of a pull request with `bash {scripts}/pr-ci.sh --pr <url>`; to wait for it, add `--wait --timeout <seconds>`. It reads the engine's GitHub facts (about a minute old; it prints their age) and sends nothing to GitHub: never a loop with `gh pr checks`, `gh pr view` or `gh run`. Each of those calls takes from the user's GitHub limit, which every lane shares. Read a failed job's log once, with `gh run view <run> --log-failed`.
 
 ## Output
 Write the report as Markdown to `{output_path}`: the outcome in one sentence, each change with the state before and after, every changed file with its `.bak`, how to undo it, and how you checked it.
@@ -26,6 +28,7 @@ Write the report as Markdown to `{output_path}`: the outcome in one sentence, ea
 ## Ask
 When you need a decision, an approval or access you do not have, stop and ask it in this pane, then wait.
 Write the ask on a line of its own that starts `NEED <WHAT>:` (`NEED DECISION:`, `NEED ACCESS:`, `NEED CALL:`) and holds the whole ask, then end your turn with the `question` RESULT line: the graph shows that line under NEEDS YOU, while a question left in prose can be missed.
+When the user must look at a file or a folder to answer, name each one under that line, one per line: `FILE: <label> | <absolute path>` (`FILE: option A | <path>` for the file of an answer option). The user gets a button that opens it. Never ask the user to judge a file that you did not name.
 
 ## End
 Your last line, alone, exactly:

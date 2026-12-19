@@ -21,10 +21,14 @@ import {LiveSource} from './source/live-source.js';
 import {MockSource, type ViewSource} from './source/view-source.js';
 import {yamlToJson} from './source/yq.js';
 import {App} from './ui/App.js';
-import {readGraphView, readMapLayout, readScreen, uiStatePath} from './source/ui-state.js';
+import {NO_BOARD_UI} from './model/ingest-board.js';
+import {readBoardOwners, readEpicsConfig, readEpicsFolds, readGraphView, readLook, readMapLayout, readNeedsOpen, readScreen, readStandupFolds, uiStatePath} from './source/ui-state.js';
 import {startRenderLog} from './ui/render-log.js';
+import {LaneStreams} from './source/lane-streams.js';
 import {SelectionWriter, selectDir, selectionKey} from './source/select-source.js';
 import {crashLogPath, installCrashLog} from './source/crash-log.js';
+import {opTimeRecorder} from './source/optime.js';
+import {JumpReader, jumpPath} from './source/jump.js';
 
 function flag(name: string): string | undefined {
   const i = process.argv.indexOf(name);
@@ -86,6 +90,9 @@ async function runData(): Promise<void> {
   const source = process.env['DATA_SOURCE'] ?? '';
   const keys = [source, process.env['DATA_TAB'] ? `tab-${process.env['DATA_TAB']}` : ''].filter(Boolean);
   const select = keys.length && !mockStreams ? new SelectSource(selectDir(), keys, {watch, pollMs: 1000}) : null;
+  // the Look the graph panel saves (its Look popup): read at start and on each change of panel-ui.json
+  const {LookSource} = await import('./source/look-source.js');
+  const look = new LookSource(uiStatePath(), {watch, pollMs: 1000});
   const scripts = fileURLToPath(new URL('../../scripts/', import.meta.url));
   const close = (): void => {
     // a popup ends itself (Herdr closes it with its process); a split asks the toggle, which closes
@@ -96,10 +103,12 @@ async function runData(): Promise<void> {
   const w = Number(flag('--width') ?? 0);
   const h = Number(flag('--height') ?? 0);
   process.stdout.write('\x1b]0;herdr-graph-data\x07'); // never the graph panel's title (toggle and restore look for that one)
+  // one for the life of the pane: it holds the limit on opened links (source/open-guard.ts)
+  const dataEffects = mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(stateDir, 'herdr-graph', 'sessions')});
   const app = render(
     <DataApp repo={repo} feedFor={feedFor} select={select} initialLane={mockStreams ? 'mock-monitor' : process.env['DATA_LANE'] || null}
-      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal}
-      onOpen={(url) => (mockStreams ? mockEffects : realEffects({scriptsDir: scripts, sessionDir: join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph', 'sessions')})).run({type: 'openUrl', url}).then((o) => o.message)} />,
+      size={w && h ? {columns: w, rows: h} : undefined} onClose={close} mouse={!has('--no-mouse')} onReveal={mockStreams ? undefined : reveal} look={look}
+      onOpen={(url) => dataEffects.run({type: 'openUrl', url}).then((o) => o.message)} />,
     {incrementalRendering: false, maxFps: 30, patchConsole: false},
   );
   const exitAfter = Number(flag('--exit-after') ?? 0);
@@ -116,6 +125,7 @@ if (dump) {
 }
 const viewDirs = process.argv.flatMap((a, i) => (a === '--view-dir' && process.argv[i + 1] ? [process.argv[i + 1] as string] : []));
 const state = join(process.env['XDG_STATE_HOME'] || join(homedir(), '.local', 'state'), 'herdr-graph');
+const refreshTime = mock ? undefined : opTimeRecorder('panel-refresh');
 const sourcesScript = fileURLToPath(new URL('../../scripts/panel-sources.sh', import.meta.url));
 const source: ViewSource = mock
   ? new MockSource(big > 0 ? bigFixture(big) : FIXTURE, has('--live') ? 3000 : 0)
@@ -125,11 +135,15 @@ const source: ViewSource = mock
       registryPath: join(state, 'repos'),
       sessionDir: join(state, 'sessions'),
       ghStatusPath: join(state, 'gh', 'status.json'),
+      uiStatePath: uiStatePath(),
       sessionToJson: (text) => yamlToJson(text),
       pollMs: Number(flag('--poll-ms') ?? FILE_SOURCE_DEFAULTS.pollMs),
       debounceMs: FILE_SOURCE_DEFAULTS.debounceMs,
       watch: !has('--poll-only'),
       clockMs: 30_000,
+      epics: {script: fileURLToPath(new URL('../../scripts/epic.sh', import.meta.url)), epicsFile: join(state, 'epics', 'epics.json')},
+      // one line per refresh of the view in the operation time log (source/optime.ts)
+      ...(refreshTime ? {onRefresh: refreshTime} : {}),
     });
 // --mock only reports the commands; the real panel runs them (scripts/, as the bash panel does)
 const effects = mock
@@ -148,8 +162,9 @@ let firstFrame = true;
 const renderLogFile = process.env['HERDR_GRAPH_PANEL_RENDER_LOG'];
 const logRender = renderLogFile ? startRenderLog(renderLogFile, process.stdout) : null;
 const app = render(
-  <App source={source} effects={effects} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout, screen: readScreen(uiStatePath())}} eventsPath={mock ? null : join(state, 'events.jsonl')}
+  <App source={source} effects={effects} jump={mock ? null : new JumpReader(jumpPath(), process.env['HERDR_TAB_ID'] ?? '')} size={w && h ? {columns: w, rows: h} : undefined} initial={{graphView: saved, savedView: saved, mapLayout: savedLayout, screen: readScreen(uiStatePath()), standupCollapsed: readStandupFolds(uiStatePath()), epicsFolds: readEpicsFolds(uiStatePath()), epicsConfig: readEpicsConfig(uiStatePath()), look: readLook(uiStatePath()), needsOpen: readNeedsOpen(uiStatePath()), board: {...NO_BOARD_UI, owners: readBoardOwners(uiStatePath())}}} eventsPath={mock ? null : join(state, 'events.jsonl')}
     mouse={!process.argv.includes('--no-mouse')} showTimings={process.argv.includes('--timings')}
+    streams={mock ? null : new LaneStreams({watch: !has('--poll-only'), pollMs: 1000})}
     selection={mock ? null : new SelectionWriter(selectDir(), selectionKey(process.env))} />,
   {
     // Not Ink 6.8's incremental mode: with a frame shorter than the pane it moves up one

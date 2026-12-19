@@ -3,14 +3,23 @@
 
 import type {PrTone} from './derive.js';
 import {keepSeen} from './closed-message.js';
-import type {RequestRef} from './requests.js';
-import type {Lane, RepoFacts, Section} from './types.js';
+import {refKey, type RequestRef} from './requests.js';
+import type {AlertRef, Lane, RepoFacts, Section} from './types.js';
+import type {Intent} from '../state/intent.js';
 
 /** What the [x] of a NEEDS YOU title row dismisses: an orchestrator entry, or one question of a lane;
- * 'none': a live ask (or an older view's question line) that no command removes, so it has no [x]. */
+ * 'none': no [x]: a live ask's row in the list (its card has [dismiss], kind 'live'), or an older view's question line. */
 export type Dismiss =
-  | {readonly kind: 'orch'; readonly session: string; readonly id: number}
+  // alert: a panel alert's item; [x] hides this occurrence (panel-ui.json), and it has no [start]
+  | {readonly kind: 'orch'; readonly session: string; readonly id: number; readonly alert?: AlertRef}
   | {readonly kind: 'question'; readonly key: string; readonly id: number}
+  // a ui-design hub decision: [x] hides it (ui-asks.sh dismiss); the agent still waits and the hub keeps the card
+  | {readonly kind: 'ui'; readonly key: string; readonly id: string; readonly created: number}
+  // an agent's live ask, from its card: [dismiss] hides this ask only (ui-asks.sh dismiss-live); nothing is sent to the agent
+  | {readonly kind: 'live'; readonly key: string; readonly node: string; readonly agent: string; readonly gen: string}
+  // a lane's own card (no request): [dismiss] hides it while it is about the same thing (model/lane-next.ts cardId;
+  // ui-asks.sh dismiss-card); nothing changes in the lane
+  | {readonly kind: 'card'; readonly key: string; readonly id: string}
   | {readonly kind: 'none'; readonly key: string};
 
 /** The CLOSED section's buttons: [remove all] (X), [remove some] (K), [configure] (C). */
@@ -30,15 +39,23 @@ export function closedAvailable(lanes: readonly Lane[], b: ClosedButton, repos?:
 export type Row =
   /** collapse/expand: the group has an unfolded / a folded lane card, so its [collapse] / [expand] shows. */
   /** closed (CLOSED only): the "keep N" hint (the smallest closed-keep number in view, else null). */
+  /** needs (NEEDS YOU only): the section is open (its rows drawn) or folded to this one line under the next move card. */
   | {readonly kind: 'header'; readonly id: string; readonly section: Section; readonly title: string; readonly count: number; readonly collapse: boolean; readonly expand: boolean;
-     readonly closed?: {readonly keep: string | null}}
+     /** NEEDS YOU: [N address all] has no item to send. */ readonly addressOff?: boolean;
+     readonly closed?: {readonly keep: string | null}; readonly needs?: 'open' | 'folded';
+     /** NEEDS YOU folded while no card is drawn (m, a short pane): the current item, shown on the header in place of "on the card above". */ readonly item?: string;
+     /** INGESTION: its column titles, at their columns (model/ingest-cells.ts ingestHead), drawn after the title. */ readonly cols?: string}
   /** ref: the lane request this title shows (model/requests.ts); absent for an orchestrator need. */
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}}
+  /** open: a ui-design hub decision's page (a ui request, model/requests.ts): the title shows [open], not [start], and [open] or Enter opens it. */
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}; readonly open?: string}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
-   * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts optionLines). */
+   * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts needsChoiceLines: [open plan], then the options). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
+  /** The open buttons of the item's files (model/file-cells.ts fileLines), under its title: an answer option's text (lead), then buttons with their columns. */
+  | {readonly kind: 'files'; readonly id: string; readonly key?: string; readonly lead?: string;
+     readonly buttons: readonly {readonly text: string; readonly from: number; readonly to: number; readonly intent: Intent}[]}
   | {readonly kind: 'orch'; readonly id: string; readonly session: string; readonly text: string}
   /** send: a line of a grouped need, with its own [send] (SEND_COLS); a click there types it. */
   | {readonly kind: 'prompt'; readonly id: string; readonly session: string; readonly entry: number; readonly index: number; readonly text: string; readonly send?: boolean}
@@ -69,9 +86,17 @@ export type Row =
 /** Joins a lane row id and a child part. A lane key holds a path, so never '/'. */
 export const ID_SEP = '\u001f';
 
-/** Whether a row is a place the cursor can stop on. */
+/** The id of the NEEDS YOU header row. */
+export const NEEDS_HEADER_ID = 'Hneeds';
+
+/** The NEEDS YOU header folded to one line (the next move card holds its items). */
+export function isFoldedNeeds(r: Row | undefined): boolean {
+  return r?.kind === 'header' && r.needs === 'folded';
+}
+
+/** Whether a row is a place the cursor can stop on (the folded NEEDS YOU header too: Space unfolds it). */
 export function isSelectable(r: Row): boolean {
-  return r.kind === 'title' || r.kind === 'note' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
+  return isFoldedNeeds(r) || r.kind === 'title' || r.kind === 'note' || r.kind === 'lane' || r.kind === 'pr' || r.kind === 'prompt' || r.kind === 'more' || (r.kind === 'question' && r.first);
 }
 
 /** The lane key a row belongs to, or null for headers and gaps. */
@@ -87,5 +112,24 @@ export const START_MARK = '[start]';
 
 /** "[send]" in place of [start] on a NEEDS YOU title whose action is a prompt the user sends. */
 export const SEND_MARK = '[send]';
+/** "[open]" in place of [start] on a ui-design hub decision: it opens the lane's hub page. */
+export const OPEN_MARK = '[open]';
 /** "[waiting]" in place of [send] while its prompt waits for the busy orchestrator; a press cancels it. */
 export const WAITING_MARK = '[waiting]';
+
+/** The id of the NEEDS YOU title row of one open request of a lane (model/rows.ts draws it). */
+export function titleRowId(key: string, ref: RequestRef): string {
+  return `L${key}${ID_SEP}t${ref.kind === 'question' ? String(ref.id) : refKey(ref)}`;
+}
+
+/** Every lane starts folded: it shows its details only after the user unfolds it (or its section's [expand]). NEEDS YOU is the one exception: it folds as a whole section, and opening it shows its questions. */
+export function defaultFolded(section: Section): boolean {
+  return section !== 'needs';
+}
+
+/** Whether a lane matches the list's filter: a case-insensitive part of its name, repository, branch or pattern; empty matches all. */
+export function laneMatches(l: Lane, filter: string): boolean {
+  if (!filter) return true;
+  const f = filter.toLowerCase();
+  return [l.lane, l.repo, l.branch, l.pattern_name].some((s) => s.toLowerCase().includes(f));
+}

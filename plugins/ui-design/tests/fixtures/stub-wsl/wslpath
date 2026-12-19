@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Stub wslpath for the hermetic gate tests: `wslpath -w /a/b` prints
+# \\wsl.localhost\Distro\a\b, as WSL does for a path in the Linux file system.
+set -u
+[[ "${1:-}" == -w ]] && shift
+p="${1:?path}"
+printf '\\\\wsl.localhost\\Distro%s\n' "${p//\//\\}"

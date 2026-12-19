@@ -17,6 +17,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/proc.sh
+. "$HERE/src/proc.sh"
 
 USAGE="commit-check.sh [--lane L --repo R] [--commit SHA]"
 lane="${GRAPH_LANE:-}" repo="${GRAPH_REPO:-}" one=""
@@ -54,12 +56,12 @@ tmp="$(mktemp -d)" || die "could not make a temporary folder"
 wt="$tmp/wt" added=0
 # shellcheck disable=SC2329  # run by the trap
 cleanup() {
-    [ "$added" = 0 ] || git -C "$top" worktree remove --force "$wt" >/dev/null 2>&1
+    [ "$added" = 0 ] || git_limit -C "$top" worktree remove --force "$wt" >/dev/null 2>&1
     rm -rf "$tmp"
 }
 trap cleanup EXIT
 trap 'exit 130' HUP INT TERM
-git -C "$top" worktree add -q --detach "$wt" HEAD || die "NO TEMPORARY WORKTREE: nothing was checked or cleaned"
+git_limit -C "$top" worktree add -q --detach "$wt" HEAD || die "NO TEMPORARY WORKTREE: nothing was checked or cleaned"
 added=1
 [ "$(cd "$wt" && git rev-parse --show-toplevel)" = "$(cd "$wt" && pwd -P)" ] || die "NOT A WORKTREE: $wt"
 

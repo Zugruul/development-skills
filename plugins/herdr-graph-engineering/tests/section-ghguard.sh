@@ -136,6 +136,23 @@ bad="$bad$(cd "$PLUGIN/scripts" && grep -nE '(^|[;&|(`[:space:]])(command |exec 
 check "lint: no gh call outside src/gh.sh" "[]" "[$bad]"
 [ -z "$bad" ] || echo "     $bad"
 
+echo "== gh guard: gh's hint block on stderr never reaches the caller, its error text does =="
+# shellcheck disable=SC2016  # the script and its $1 are bash -c's own
+gerr() { (cd "$G_REPO" && env -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL HERDR_GRAPH_GH_PER_MIN=0 XDG_STATE_HOME="$G_STATE" GRAPH_GH="$FIX/stub-gh/gh" GH_STUB_DIR="$G_GH" \
+    bash -c '. "$1/src/gh.sh"; gh_call pr view https://github.com/o/r/pull/1 2>&1 >/dev/null' _ "$G_SCR"); }
+gh_hint >"$G_GH/gh-hint-err"
+check_eq "a call that succeeds: stderr is empty" "" "$(gerr)"
+printf 'gh: Not Found (HTTP 404)\n  request id 12\nhint: check the name\n  see gh help\n' >"$G_GH/gh-fail"
+out="$(gerr)"; rc=$?
+check_rc "a call that fails keeps gh's exit code" 1 "$rc"
+check_eq "the block before the error is gone, the error is whole, with its own hint line" "$(cat "$G_GH/gh-fail")" "$out"
+{ printf 'gh: Not Found (HTTP 404)\n'; gh_hint; printf 'second line\n'; } >"$G_GH/gh-fail"
+rm -f "$G_GH/gh-hint-err"
+check_eq "the block inside the error text: the lines around it stay" "$(printf 'gh: Not Found (HTTP 404)\n\nsecond line')" "$(gerr)"
+printf 'hint: x\nuse gh event listen\n' >"$G_GH/gh-fail"
+check_eq "a hint line with no indented gh event listen line is not the block" "$(cat "$G_GH/gh-fail")" "$(gerr)"
+rm -f "$G_GH/gh-fail"
+
 
 echo "== gh guard: test 5, HERDR_GRAPH_EVENT only on notify.sh's event branches =="
 # jq, yq and git on PATH record HERDR_GRAPH_EVENT: every notify.sh command calls one of them. An

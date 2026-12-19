@@ -1,8 +1,10 @@
 // The data pane (node dist/panel.mjs --data): a monitor's data streams beside the graph panel, in a
 // Herdr pane of its own (plan section 1; addendum for S2: an All tab, then one tab per monitor).
 // It follows its graph panel's selection file (the selected monitor's tab; a repository change switches
-// the feed), and persists nothing of its own: focus, zoom, window and filter stay in memory.
+// the feed), and persists nothing of its own: focus, zoom, window and filter stay in memory. It reads the
+// Look (panel-ui.json, the graph panel's Look popup) at start and on each change (source/look-source.ts).
 
+import {PCTL_WINDOWS, pctlKinds} from '../model/pctl.js';
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
@@ -10,13 +12,20 @@ import {
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
+import {createMouseQueue, type MouseQueue} from '../input/mouse-queue.js';
+import {applyEdit} from '../model/editor.js';
+import {caretLine} from '../model/editor-cells.js';
 import type {Intent} from '../state/intent.js';
 import {seg, type Line} from '../model/lines.js';
 import {WINDOWS} from '../model/stream-history.js';
 import type {DataFeed, DataSnapshot} from '../source/repo-streams.js';
 import type {SelectFeed, Selection} from '../source/select-source.js';
+import {FILTER_HINT} from './Footer.js';
 import {SegText} from './LinesView.js';
-import {theme} from './theme.js';
+import {useTextKeys} from './useTextKeys.js';
+import {colorLevel, theme} from './theme.js';
+import {setDrawLook} from '../model/look-cells.js';
+import {TODAY, type Look} from '../model/look.js';
 import {useTermSize, type Size} from './useTermSize.js';
 
 /** A reveal of a protected stream (the data rules, phase 5): the pane tells it so the reveal file is written. */
@@ -44,6 +53,10 @@ export interface DataAppProps {
   readonly onOpen?: (path: string) => Promise<string>;
   /** r revealed a protected stream (a Reveal), or the reveal ended (null): main.tsx writes or removes the reveal file. */
   readonly onReveal?: (r: Reveal | null) => void;
+  /** The Look the graph panel saved (source/look-source.ts); none: today's look. */
+  readonly look?: {readonly current: () => Look; readonly start: (cb: (l: Look) => void) => void; readonly stop: () => void} | null;
+  /** The terminal's colour depth (ui/theme.ts colorLevel); default: from the environment. */
+  readonly level?: number;
 }
 
 const INITIAL_VIEW: DataViewState = {tab: 'all', focus: 0, zoom: false, windowMs: Number.POSITIVE_INFINITY, filter: '', minLevel: 'debug', follow: true, rowScroll: 0};
@@ -58,7 +71,7 @@ function Lines({lines}: {readonly lines: readonly Line[]}) {
   );
 }
 
-export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen, onReveal}: DataAppProps) {
+export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fixedSize, onClose, mouse = true, onOpen, onReveal, look: lookSource = null, level = colorLevel()}: DataAppProps) {
   const size = useTermSize(fixedSize);
   const {exit} = useApp();
   // the first repository and tab: the graph panel's selection file when it names a monitor (the Herdr
@@ -71,6 +84,15 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const [typing, setTyping] = useState(false);
   const [message, setMessage] = useState('');
   const feed = useMemo(() => feedFor(repo), [feedFor, repo]);
+  // the Look: read at start and on each change of panel-ui.json; set before any card of this render is drawn
+  const [look, setLook] = useState<Look>(() => lookSource?.current() ?? TODAY);
+  useEffect(() => {
+    if (!lookSource) return undefined;
+    setLook(lookSource.current());
+    lookSource.start(setLook);
+    return () => lookSource.stop();
+  }, [lookSource]);
+  setDrawLook(look, level);
   const [snap, setSnap] = useState<DataSnapshot>(() => feed.current());
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
@@ -79,6 +101,8 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   // the mouse handler of the last render: it reads that render's layout (tab rows, grid, body height)
   const onMouse = useRef<(i: Intent) => void>(() => {});
+  // the mouse reports of one turn (input/mouse-queue.ts); a key first runs the scroll that came before it
+  const queue = useRef<MouseQueue | null>(null);
 
   // the mouse (as the graph panel, ui/App.tsx): SGR reports straight from stdin, one batch per chunk.
   // Herdr passes them only to a pane app that asks for them, so the pane asks while it runs.
@@ -88,12 +112,16 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     if (!mouse || isRawModeSupported !== true) return undefined;
     const tty = stdout.isTTY === true;
     if (tty) stdout.write(MOUSE_ON);
+    const q = createMouseQueue((i) => onMouse.current(i));
+    queue.current = q;
     const onInput = (chunk: string): void => {
-      for (const i of mouseIntents(String(chunk), 1, 1)) onMouse.current(i);
+      for (const i of mouseIntents(String(chunk), 1, 1)) q.push(i);
     };
     events.on('input', onInput);
     return () => {
       events.off('input', onInput);
+      q.stop();
+      queue.current = null;
       if (tty) stdout.write(MOUSE_OFF);
     };
   }, [mouse, isRawModeSupported, events, stdout]);
@@ -148,15 +176,24 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     setView((s) => ({...s, tab: next, focus: 0, zoom: false, rowScroll: 0}));
   };
 
+  // the filter: the same text box as the graph panel's (model/editor.ts), one line of at most 64 characters
+  const typingNow = useRef(typing);
+  typingNow.current = typing;
+  const text = useTextKeys(() => typingNow.current, typing, (i) => {
+    queue.current?.flushWheel();
+    if (i.type === 'submit') { setTyping(false); return; }
+    if (i.type === 'back') { setTyping(false); setView((s) => ({...s, filter: ''})); return; }
+    setView((s) => {
+      const now = applyEdit({text: s.filter, cursor: s.filterCursor ?? s.filter.length}, i.type === 'text' ? {...i, text: i.text.replace(/[\r\n]+/g, ' ')} : i);
+      if (!now) return s;
+      const filter = now.text.slice(0, 64);
+      return {...s, filter, filterCursor: Math.min(now.cursor, filter.length)};
+    });
+  });
   useInput((input, key) => {
     if (isMouseReport(input)) return; // the mouse handler reads it; never a key, never filter text
-    if (typing) {
-      if (key.escape) { setTyping(false); setView((s) => ({...s, filter: ''})); return; }
-      if (key.return) { setTyping(false); return; }
-      if (key.backspace || key.delete) { setView((s) => ({...s, filter: s.filter.slice(0, -1)})); return; }
-      if (input && !key.ctrl && !key.meta) setView((s) => ({...s, filter: (s.filter + input).slice(0, 64)}));
-      return;
-    }
+    if (text.took.current) return;
+    queue.current?.flushWheel();
     if (key.ctrl && input === 'c') { exit(); return; }
     if (help) { if (input === '?' || key.escape) setHelp(false); return; }
     if (key.tab) { stepTab(key.shift ? -1 : 1); return; }
@@ -179,8 +216,18 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
         setView((s) => ({...s, windowMs: WINDOWS[(i + 1) % WINDOWS.length]?.ms ?? Number.POSITIVE_INFINITY}));
         return;
       }
+      case 'J':
+      case 'K': {
+        // the focused command time table (pctl): the next or previous row
+        const x = shown[focus];
+        if (!x || x.stream.kind !== 'pctl') return;
+        const n = pctlKinds(x.stream.pctl, view.pctlWin ?? '1h').length;
+        if (n) setView((s) => ({...s, pctlRow: ((s.pctlRow ?? 0) + (input === 'J' ? 1 : n - 1)) % n}));
+        return;
+      }
+      case 'h': setView((s) => ({...s, pctlWin: PCTL_WINDOWS[(PCTL_WINDOWS.indexOf(s.pctlWin ?? '1h') + 1) % PCTL_WINDOWS.length]})); return;
       case 'p': setPaused((p) => !p); return;
-      case '/': setTyping(true); setView((s) => ({...s, filter: ''})); return;
+      case '/': setTyping(true); setView((s) => ({...s, filter: '', filterCursor: 0})); return;
       case 'L': setView((s) => ({...s, minLevel: LEVELS[(LEVELS.indexOf(s.minLevel) + 1) % LEVELS.length] as Level})); return;
       case 'F': setView((s) => ({...s, follow: !s.follow})); return;
       case 'g': setView((s) => ({...s, follow: false, rowScroll: 0})); return;
@@ -302,7 +349,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     if (visibleKey !== null) feed.setShown?.(visibleKey ? visibleKey.split('\t') : []);
   }, [feed, visibleKey]);
   const footer = typing
-    ? `/ ${view.filter}▏  (Enter keeps it, Esc clears)`
+    ? `/ ${caretLine({text: view.filter, cursor: view.filterCursor ?? view.filter.length}, size.columns - FILTER_HINT.length - 2)}${FILTER_HINT}`
     : `${flagsText(v, paused)} │ ${message || 'Esc close · j k focus · Enter zoom · Tab monitor · / filter · ? keys'}`;
 
   return (

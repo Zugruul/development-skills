@@ -1,0 +1,8 @@
+PING6(56=40+8+8 bytes) 2001:db8::10 --> 2606:4700:4700::1111
+16 bytes from 2606:4700:4700::1111, icmp_seq=0 hlim=57 time=18.100 ms
+16 bytes from 2606:4700:4700::1111, icmp_seq=1 hlim=57 time=19.200 ms
+16 bytes from 2606:4700:4700::1111, icmp_seq=2 hlim=57 time=21.000 ms
+
+--- 2606:4700:4700::1111 ping6 statistics ---
+3 packets transmitted, 3 packets received, 0.0% packet loss
+round-trip min/avg/max/std-dev = 18.100/19.200/21.000/1.200 ms

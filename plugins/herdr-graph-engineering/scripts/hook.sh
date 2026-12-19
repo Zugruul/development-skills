@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
 # hook.sh -- the client hooks (hooks/hooks.json): what an agent's own client says, as it happens.
-# Usage: hook.sh stop|prompt|ask|ask-done|permission|stop-failure     (the hook's JSON on stdin)
+# Usage: hook.sh stop|prompt|ask|ask-done|permission|stop-failure|tool|send     (the hook's JSON on stdin)
 # These hooks load in every chat where the plugin is enabled, so a pane that is neither a lane
 # agent's nor the orchestrator's leaves after one file test, with no tool run (src/panes.sh).
 #
@@ -10,12 +10,18 @@
 # nothing, decide nothing, answer nothing and always exit 0.
 #   stop          the last non-empty line of the final message, read strictly (src/result.sh);
 #                 background tasks or crons with no result mean not finished
-#   prompt        a new turn: the old claim goes
+#   prompt        a new turn: the old claim goes. A message of the user's (from_user) also answers what the
+#                 agent asked: lane.sh tab-answer closes its recorded question, in the background
 #   ask, ask-done the question dialog's exact questions and options; gone once answered. The
 #                 tool is AskUserQuestion (Claude Code), request_user_input (Codex) or question
-#                 (OpenCode, through opencode/herdr-graph.js)
+#                 (OpenCode, through opencode/herdr-graph.js). An answer the user gave there counts
+#                 as a message of the user's
 #   permission    the tool an approval is asked for
 #   stop-failure  the client's own error (rate limit, login, ...)
+#   tool          a shell call ended: a pull request it closed (gh pr close) is attached to the lane
+#   send          (also in the orchestrator's pane) before a shell call that runs herdr agent prompt or the
+#                 like: the target's next message is not the user's (src/herdr.sh send_mark)
+#   stop and tool attach each PR URL of a RESULT line, or closed, also outside a run (link_prs)
 #
 # In the orchestrator's pane:
 #   stop    asks the client not to end the turn while a lane it owns has an open question never put
@@ -26,14 +32,31 @@
 #           panel ([start], an answer, a close) is the user, there for that item: one question dialog
 #           with previews for it, and AFK stays on
 HERE="${BASH_SOURCE[0]%/*}"
+# the start, for the operation time log (src/optime.sh): a builtin, before the first exit
+HOOK_T0="${EPOCHREALTIME:-}"
 [ -n "${HERDR_PANE_ID:-}" ] || exit 0
 key="${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
 panes="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
 [ -f "$panes/$key.lane" ] || [ -f "$panes/$key.orch" ] || exit 0
 
+# before every shell call of a graph pane: one that names no herdr leaves with no tool run
+if [ "${1:-}" = send ]; then
+    IFS= read -r -d '' input || :
+    case "$input" in *herdr*) ;; *) exit 0 ;; esac
+    exec <<<"$input" # read again below, or by the copy this hands over to
+fi
 HERE="$(cd "$HERE" 2>/dev/null && pwd)" || exit 0
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/copies.sh
+. "$HERE/src/copies.sh"
+# started from another copy of the plugin: run the copy the loop runs (src/copies.sh)
+copy_handover hook.sh "$@"
+# one line a hook run of a graph pane in the operation time log (src/optime.sh), from its start:
+# agent-hook:<event>
+ot_begin
+[ -z "$OT_T0" ] || [ -z "$HOOK_T0" ] || OT_T0="${HOOK_T0/[.,]/}"
+trap 'ot_end "agent-hook:${1:-}"' EXIT
 # a hook runs on every agent turn: it never calls gh (src/gh.sh refuses it on this path)
 export HERDR_GRAPH_PANEL=1
 # shellcheck source=src/result.sh
@@ -49,6 +72,8 @@ for t in jq yq git; do command -v "$t" >/dev/null 2>&1 || exit 0; done
 field() { jq -r "$1" <<<"$input" 2>/dev/null; }
 # the first words of the messages a click in the graph panel sends the orchestrator (panel/src/source/effects.ts)
 PANEL_CLICK_RE='^(Start NEEDS YOU item|Answer for lane |Clean up lane )'
+# a close or a done the user already confirmed in the graph panel ([confirm?] or its confirm popup): run it, ask nothing
+PANEL_CONFIRMED_RE='^(Close lane |Mark lane )'
 question_tool() { case "$(field '.tool_name // ""')" in AskUserQuestion | request_user_input | question) return 0 ;; *) return 1 ;; esac; }
 
 signal() { # repo, lane: look again, once herdr has caught up with the agent's state
@@ -57,12 +82,88 @@ signal() { # repo, lane: look again, once herdr has caught up with the agent's s
     (nohup env -u HERDR_GRAPH_PANEL bash "$HERE/notify.sh" signal --delay 5 >/dev/null 2>&1 </dev/null &)
 }
 
+# send_hook: marks each agent or pane a shell call types into with the herdr CLI; a target the shell
+# still has to fill in ($A) marks any agent
+send_hook() {
+    local t
+    while IFS= read -r t; do
+        t="${t##*[[:space:]]}" t="${t//[\"\']/}"
+        case "$t" in '' | -*) ;; *[\$\`]*) send_mark _any ;; *) send_mark "$t" ;; esac
+    done < <(field '.tool_input.command // .tool_input.cmd // "" | if type == "array" then join(" ") else tostring end' |
+        grep -oE '(agent[[:space:]]+(prompt|send|send-keys)|pane[[:space:]]+(run|send-text|send-keys))[[:space:]]+[^[:space:]]+')
+}
+
+# from_user AGENT [MESSAGE]: 0 when the user typed this message, or (no MESSAGE) answered the dialog. Not the
+# user's: a notification of the client, the watcher's message, and what a mark of send_mark covers: the same
+# text, or anything within 120 s of keys or an unknown text. A mark covers one message.
+NOTICE_RE='^[[:space:]]*<(task-notification|system-reminder|agent-message|teammate-message|cross-session-message)'
+from_user() {
+    local f at sum
+    if [ $# -gt 1 ]; then
+        [ -n "${2//[[:space:]]/}" ] || return 1
+        [[ ! "$2" =~ $NOTICE_RE ]] && [[ ! "$2" =~ $EVENT_MESSAGE_RE ]] || return 1
+    fi
+    for f in "$(sent_file "$1")" "$(sent_file "$HERDR_PANE_ID")" "$(sent_file _any)"; do
+        [ -f "$f" ] || continue
+        IFS=$'\t' read -r at sum < <(jq -r '[.at, .sum] | @tsv' "$f" 2>/dev/null)
+        if [ $# -gt 1 ] && [ -n "$sum" ]; then [ "$sum" = "$(text_sum "$2")" ] || continue
+        else [ $(($(date +%s) - ${at:-0})) -lt 120 ] || continue; fi
+        rm -f "${f:?}"
+        return 1
+    done
+    return 0
+}
+
+# tab_answer REPO LANE NODE TEXT LIVE: the user answered in this tab (lane.sh tab-answer). In the background: its
+# lock and its tick must not hold the agent's turn; the time keeps a question asked after it open
+tab_answer() {
+    set -- env -u HERDR_GRAPH_PANEL bash "$HERE/lane.sh" tab-answer --repo "$1" --lane "$2" --node "$3" --until "$(now)" --text "$4" ${5:+--live}
+    if [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ]; then "$@" >/dev/null 2>&1; else (nohup "$@" >/dev/null 2>&1 </dev/null &); fi
+}
+
+PR_URL_RE='https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+'
+# closed_prs: the pull requests a shell call closed (gh pr close URL|N [-R|--repo OWNER/REPO]), as URLs;
+# a bare number is of the -R repository, else of the call's folder's origin remote
+closed_prs() {
+    local cmd seg num nwo
+    cmd="$(field '.tool_input.command // .tool_input.cmd // "" | if type == "array" then join(" ") else tostring end')"
+    case "$cmd" in *"gh pr close"*) ;; *) return 0 ;; esac
+    while IFS= read -r seg; do
+        case "$seg" in *"gh pr close"*) ;; *) continue ;; esac
+        seg="${seg#*gh pr close}"
+        if grep -qE "$PR_URL_RE" <<<"$seg"; then grep -oE "$PR_URL_RE" <<<"$seg"; continue; fi
+        num="$(grep -oE '(^|[[:space:]])#?[0-9]+([[:space:]]|$)' <<<"$seg" | head -1 | tr -dc '0-9')"
+        [ -n "$num" ] || continue
+        nwo="$(grep -oE '(-R|--repo)[= ]+[^[:space:]]+' <<<"$seg" | head -1 | sed -E 's/^(-R|--repo)[= ]+//')"
+        [ -n "$nwo" ] || nwo="$(git -C "$(field '.cwd // "."')" remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed -E 's/\.git$//')"
+        nwo="${nwo#https://github.com/}"
+        case "$nwo" in */*) printf 'https://github.com/%s/pull/%s\n' "$nwo" "$num" ;; esac
+    done < <(tr ';&|' '\n' <<<"$cmd")
+}
+
+# link_prs REPO LANE: each pull request an agent of the lane names on a RESULT line of its final message
+# (any word: pass, pending, a follow-up round's) or closes in a shell call is attached to the lane at once
+# (lane.sh pr --add, no facts needed; engine.sh own_pr makes one of its own branch its own PR, and the
+# fetcher fills in the facts later). Also while the node is not running (a follow-up round)
+link_prs() {
+    local u urls=""
+    case "$event" in
+        stop) urls="$(field '.last_assistant_message // ""' | grep -E 'RESULT:' | grep -oE "$PR_URL_RE")" ;;
+        tool) urls="$(closed_prs)" ;;
+    esac
+    for u in $urls; do
+        HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" pr --repo "$1" --lane "$2" --add "$u" >/dev/null 2>&1 || true
+    done
+}
+
 lane_hook() {
-    local ref repo lane node agent file run dir out claim bg
+    local ref repo lane node agent file run dir out claim bg said ask live=""
     ref="$(cat "$panes/$key.lane" 2>/dev/null)"
     repo="$(jq -r .repo <<<"$ref")" lane="$(jq -r .lane <<<"$ref")" node="$(jq -r .node <<<"$ref")" agent="$(jq -r .agent <<<"$ref")"
     file="$(lane_file "$repo" "$lane")"
     [ -f "$file" ] || return 0
+    case "$event" in stop | tool) link_prs "$repo" "$lane" ;; esac
+    [ "$event" != tool ] || return 0
     # only while the node still runs with this agent; the claim belongs to its current run
     run="$(read_json "$file" | jq -r --arg n "$node" --arg a "$agent" '.nodes[$n] | select((.status == "running" or .status == "blocked") and .agent == $a) | .run // ""')"
     [ -n "$run" ] || return 0
@@ -73,13 +174,35 @@ lane_hook() {
         stop)
             claim="$(message_claim "$node" "$(field '.last_assistant_message // ""')")" || return 0
             bg="$(field '((.background_tasks // []) | length) + ((.session_crons // []) | length)')"
-            claim="$(jq -c --argjson bg "${bg:-0}" '.background = $bg | if .kind == "none" and $bg > 0 then .kind = "busy" else . end | .source = "stop-hook"' <<<"$claim")" ;;
-        prompt) rm -f "$out"; signal; return 0 ;;
+            claim="$(jq -c --argjson bg "${bg:-0}" '.background = $bg | if .kind == "none" and $bg > 0 then .kind = "busy" else . end | .source = "stop-hook"' <<<"$claim")"
+            # a question without files: what report.sh kept for this run still counts. The message repeats that
+            # ask: its files. A RESULT question line with no ask (the agent wrote it before its last command):
+            # its ask and files, else those on the screen. Another ask takes nothing.
+            if jq -e '.result == "question" and (.files // []) == []' >/dev/null 2>&1 <<<"$claim"; then
+                ask="$(jq -r '.ask // ""' <<<"$claim")"
+                said="$(jq -c --arg r "$run" 'select(.run == $r and .result == "question" and (.ask // "") != "") | {ask} + (if .files then {files} else {} end)' "$out" 2>/dev/null)"
+                if [ -z "$ask" ]; then
+                    [ -n "$said" ] || said="$(screen_ask "$(screen_of "$agent")")"
+                elif [ -n "$said" ] && same_ask "$ask" "$(jq -r .ask <<<"$said")"; then said="$(jq -c 'del(.ask)' <<<"$said")"
+                else said=""; fi
+                [ -z "$said" ] || claim="$(jq -c --argjson s "$said" '. + $s' <<<"$claim")"
+            fi ;;
+        prompt)
+            ! jq -e '.kind == "question" or .result == "question"' "$out" >/dev/null 2>&1 || live=1
+            rm -f "$out"
+            ask="$(field '.prompt // ""')"
+            ! from_user "$agent" "$ask" || tab_answer "$repo" "$lane" "$node" "${ask:0:1000}" "$live"
+            signal
+            return 0 ;;
         ask)
             question_tool || return 0
             claim="$(field '{kind: "question", source: "ask-hook", ref: ([.tool_input.questions[]? | .question + " [" + ([.options[]?.label] | join(" | ")) + "]"] | join("; ") | gsub("[\r\n\t]+"; " "))} | tojson')" ;;
         ask-done)
-            [ "$(jq -r '.source // ""' "$out" 2>/dev/null)" != ask-hook ] || rm -f "$out"
+            [ "$(jq -r '.source // ""' "$out" 2>/dev/null)" != ask-hook ] || { rm -f "$out"; live=1; }
+            # the answers of the dialog, as words; a dialog that ended with none (dismissed, timed out) is no answer
+            ask="$(field '(.tool_response // .tool_output // null) | (if type == "string" then (fromjson? // .) else . end)
+                | if type == "object" and has("answers") then [.answers | .. | strings | select(test("\\S"))] | join("; ") else "" end')"
+            [ -z "$ask" ] || ! from_user "$agent" || tab_answer "$repo" "$lane" "$node" "${ask:0:1000}" "$live"
             signal
             return 0 ;;
         permission)
@@ -99,7 +222,19 @@ lane_hook() {
 
 # The open questions of this session's lanes that were never put to the user.
 unasked() { # session
-    local name root lane id d list=""
+    local name root lane id d f list="" asks=()
+    # the lane files first: only a repository with such a question needs its view, which holds every
+    # closed lane too
+    while IFS= read -r root; do
+        d="$(lane_dir "$root" 2>/dev/null)" || continue
+        for f in "$d"/*.yaml; do
+            [ -f "$f" ] || continue
+            read_json "$f" 2>/dev/null | jq -e 'any(.questions[]?; .asked_at == null and .answer == null)' >/dev/null 2>&1 || continue
+            asks+=(--repo "$root")
+            break
+        done
+    done < <(lane_repos)
+    [ ${#asks[@]} -gt 0 ] || return 0
     name="$(session_json "$1" | jq -r --arg s "$1" 'if (.orchestrator // "") != "" then .orchestrator else $s end')"
     # the view may still lag a lane.sh asked that just ran (its tick waits behind another tick's
     # lock): each question it gives is checked in the lane file, which lane.sh writes at once
@@ -108,7 +243,7 @@ unasked() { # session
         d="$(lane_dir "$root" 2>/dev/null)" || continue
         yq -e "(has(\"questions\") | not) or (.questions | any_c(.id == $id and .asked_at == null and .answer == null))" "$d/$lane.yaml" >/dev/null 2>&1 || continue
         list="${list:+$list, }$lane #$id"
-    done < <(bash "$HERE/status.sh" --json --no-gh --cached 2>/dev/null |
+    done < <(bash "$HERE/status.sh" --json --no-gh --cached ${asks[@]+"${asks[@]}"} 2>/dev/null |
         jq -r --arg o "$name" '.[] | select(.owner == $o and .section != "closed") | .root as $r | .lane as $l | (.questions // [])[] | select(.asked_at == null) | [$r, $l, (.id | tostring)] | @tsv')
     printf '%s\n' "$list"
 }
@@ -134,7 +269,13 @@ orchestrator_hook() {
         prompt)
             [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
             [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
-            # a click in the graph panel ([start], an answer, a close): the user is here for that one item
+            # a close or a done confirmed in the graph panel: the confirm was the user's yes
+            if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
+                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
+                    "herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away."}}'
+                return 0
+            fi
+            # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
             if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
                 jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
                     "herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog."}}'
@@ -145,7 +286,9 @@ orchestrator_hook() {
     esac
 }
 
-if [ -f "$panes/$key.orch" ]; then
+if [ "$event" = send ]; then
+    send_hook >/dev/null 2>&1
+elif [ -f "$panes/$key.orch" ]; then
     orchestrator_hook 2>/dev/null
 elif [ -f "$panes/$key.lane" ]; then
     lane_hook >/dev/null 2>&1

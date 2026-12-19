@@ -5,13 +5,17 @@ import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {laneKey, shortTitle} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
-import {buildRows, isSelectable, type Row} from '../src/model/rows.js';
+import {buildRows, isSelectable, laneHeadPrs, type Row} from '../src/model/rows.js';
+import {laneHeadStart} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mouseIntents} from '../src/input/mouse.js';
 import {mockEffects, DISMISS_REASON} from '../src/source/effects.js';
 import {sessionNeeds} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {panelLayout, splitWidth} from '../src/model/layout.js';
 import {App} from '../src/ui/App.js';
 
@@ -69,8 +73,10 @@ test('old entries without a title still render, with a title from their text', (
 
 for (const columns of [40, 70, 130]) {
   test(`at ${columns} columns the title line ends with [x] at the right edge of the list`, () => {
-    const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
-    const lines = strip(app.lastFrame()).split('\n');
+    const app = render(<App initial={{needsOpen: true}} source={new MockSource(TITLED)} effects={mockEffects} size={{columns, rows: 40}} mouse={false} />);
+    const all = strip(app.lastFrame()).split('\n');
+    // the list under the next move card (its dashed rule): the card shows the first title too
+    const lines = all.slice(all.findIndex((l) => /^ ╌+$/.test(l)) + 1);
     const {list} = splitWidth(columns);
     // [start] sits left of [x]: at 40 columns the titles are cut, never a button
     for (const title of columns < 70 ? ['Reload the', 'Retry or fail'] : ['Reload the plugins', 'Retry or fail on 409?']) {
@@ -185,7 +191,7 @@ test('Enter acts on the selected NEEDS YOU item', () => {
 
 test('mounted: down then Enter on the first NEEDS YOU item runs its action', async () => {
   const seen: Effect[] = [];
-  const app = render(<App source={new MockSource(TITLED)} effects={mockEffects} size={{columns: 70, rows: 40}} mouse={false} onEffect={(e) => seen.push(e)} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(TITLED)} effects={mockEffects} size={{columns: 70, rows: 40}} mouse={false} onEffect={(e) => seen.push(e)} />);
   app.stdin.write('\x1b[B');
   await tick();
   app.stdin.write('\r');
@@ -239,7 +245,7 @@ test('Enter unfolds the group: the report once, then one line per item with its 
 });
 
 test('mounted: an unfolded group draws [send] on each item line', async () => {
-  const app = render(<App source={new MockSource(GROUPED)} effects={mockEffects} size={{columns: 80, rows: 40}} mouse={false} initial={{flipped: new Set(['Ggraph:9'])}} />);
+  const app = render(<App source={new MockSource(GROUPED)} effects={mockEffects} size={{columns: 80, rows: 40}} mouse={false} initial={{needsOpen: true, flipped: new Set(['Ggraph:9'])}} />);
   await tick();
   const frame = strip(app.lastFrame());
   assert.equal((frame.match(/▶ \[send\]/g) ?? []).length, 3);
@@ -283,15 +289,20 @@ test('in the detail, [x] of a NEEDS YOU item withdraws it and [start] starts it,
   }
 });
 
-test('no click on a list row opens a link or a path (only a PR number opens its pull request), in the list and the detail', () => {
+test('no click on a list row opens a link or a path (only a PR number opens its pull request, also on a lane head), in the list and the detail', () => {
   for (const columns of [80, 130]) {
     for (const mode of ['list', 'detail'] as const) {
       const ctx = layoutCtx(columns, mode);
       for (const state of [INITIAL, laneState(ctx, mode)]) {
         for (let line = 0; line < Math.min(ctx.rows.length, ctx.layout.listRows); line++) {
-          if (ctx.rows[line]?.kind === 'pr') continue;
-          for (let col = 0; col < ctx.layout.listWidth; col++) {
+          const row = ctx.rows[line];
+          if (row?.kind === 'pr') continue;
+          const w = ctx.layout.listWidth;
+          const heads = row?.kind === 'lane' ? laneHeadPrs(row.lane, w, false, laneHeadStart(row.lane, w, state.pending, state.outcomes)?.text).prs : [];
+          for (let col = 0; col < w; col++) {
             const e = update(state, {type: 'click', line, col}, ctx)[1];
+            const own = heads.find((p) => col >= p.from && col < p.to);
+            if (own) { assert.deepEqual(e, {type: 'openUrl', url: own.url}); continue; }
             assert.notEqual(e?.type, 'openUrl', `${columns} ${mode} line ${line} (${ctx.rows[line]?.kind}) col ${col}: ${JSON.stringify(e)}`);
           }
         }

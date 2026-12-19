@@ -167,6 +167,45 @@ check "a second one within 15 s skips" "SKIP" "$out"
 check "two refreshes within 15 s: one fetch (one query per repository)" "[2]" "[$(kq)]"
 check "the refresh request file is honoured and removed" "gone" "$(kx ghfacts request >/dev/null; kx engine facts --refresh >/dev/null 2>&1; [ -f "$K_STATE/herdr-graph/gh/refresh.request" ] && echo there || echo gone)"
 
+echo "== gh facts: gh's hint block on stderr changes nothing =="
+klift; gh_hint >"$K_GH/gh-hint-err"
+kold a b; kclear
+out="$(kx ghfacts fetch 2>&1)"; rc=$?
+check_rc "the hint on stderr: the fetch succeeds" 0 "$rc"
+check "the hint on stderr: the facts are fetched" "FETCHED $K_TMP/a o/a" "$out"
+printf '120' >"$K_GH/gh-ratelimit"
+kold a b
+out="$(kx ghfacts fetch 2>&1)"; rc=$?
+check_rc "the hint and a rate limit: exit 4" 4 "$rc"
+check "the hint and a rate limit: the kind and the message stay" "(ratelimit: API rate limit already exceeded for user ID 1.)" "$out"
+rm -f "$K_GH/gh-ratelimit"; klift
+echo "error connecting to api.github.com" >"$K_GH/gh-fail"
+kold a b
+check "the hint and a network error: the error is gh's" "(network: error connecting to api.github.com)" "$(kx ghfacts fetch 2>&1)"
+rm -f "$K_GH/gh-fail" "$K_GH/gh-hint-err"; klift
+kx ghfacts fetch >/dev/null 2>&1
+
+echo "== gh facts: the panel's [why] facts - the first error of the episode, each try, cleared by a success =="
+echo "Could not resolve hostname github.com" >"$K_GH/gh-fail"
+kold a b; kx ghfacts fetch >/dev/null 2>&1; klift
+echo "dial tcp: lookup api.github.com: no such host" >"$K_GH/gh-fail"
+kold a b; kx ghfacts fetch >/dev/null 2>&1
+check "the first error of the episode stays" "Could not resolve hostname github.com" "$(kst '.first_error // ""')"
+check "the last error is the newest" "no such host" "$(kst '.error // ""')"
+check "each try with its time and its error" "[2]" "[$(kst '[.tries[] | select(.at != null and .error != null)] | length')]"
+check "the tries in order" "Could not resolve hostname github.com|dial tcp: lookup api.github.com: no such host" "$(kst '[.tries[].error] | join("|")')"
+# a direct gh call backs off longer than the fetcher: the next try the panel shows is that later time
+klift
+later=$(( $(date -u +%s) + 900 ))
+printf '5000 %s %s 1 ratelimit: limited\n' "$(date -u +%s)" "$later" >"$K_STATE/herdr-graph/gh/budget"
+kold a b; kx ghfacts fetch >/dev/null 2>&1
+check "the next try follows the later gh backoff" "$(jq -rn --argjson s "$later" '$s | todate')" "$(kst '.backoff_until // ""')"
+rm -f "$K_GH/gh-fail"; klift
+kold a b; kx ghfacts fetch >/dev/null 2>&1
+check "a success clears the stale mark (the alert ends by itself)" "[]" "[$(kst '.stale_since // ""')]"
+check "and the first error" "[]" "[$(kst '.first_error // ""')]"
+check "and the tries" "[0]" "[$(kst '.tries | length')]"
+
 echo "== gh facts: one repo view per repository (repo_nwo) =="
 krepo c "" 3
 kpr c 11 OPEN
@@ -242,6 +281,36 @@ check "the query is not sent" "[0]" "[$(kq)]"
 check "the cache is marked stale" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)")"
 rm -f "$K_GH/gh-ratelimit" "$K_GH/etag" "$K_TMP/a/.git/herdr-graph/x9.yaml"
 klift
+
+echo "== gh facts: a repository with no GitHub remote is never stale =="
+krepo e "" 2
+: >"$K_GH/repo.json" # gh names no repository, as the real one without a GitHub remote
+git init -q --bare "$K_TMP/e-origin.git"
+kclear
+out="$(kx ghfacts fetch --repo "$K_TMP/e" 2>&1)"
+check "no remote: skipped" "SKIP $K_TMP/e not a GitHub repository" "$out"
+check "and no query" "[0]" "[$(kq)]"
+: >"$K_GH/gh-ratelimit"
+kold a b
+# a mark an earlier release left
+mkdir -p "$(dirname "$(kcache e)")"
+printf '{"schema":1,"stale_since":"2026-12-01T01:13:00Z","backoff_until":"2026-12-01T02:02:00Z","error":"x"}\n' >"$(kcache e)"
+kx ghfacts fetch >/dev/null 2>&1
+check "a failed cycle marks a GitHub repository stale" "Z" "$(jq -r '.stale_since // ""' "$(kcache a)")"
+check "and clears the mark of the one with no remote" "[]" "[$(jq -r '.stale_since // ""' "$(kcache e)")]"
+kx ghfacts fetch >/dev/null 2>&1
+check "a cycle during the backoff does not mark it either" "[]" "[$(jq -r '.stale_since // ""' "$(kcache e)")]"
+git -C "$K_TMP/e" remote add origin "$K_TMP/e-origin.git"
+kx ghfacts fetch >/dev/null 2>&1
+check "a remote that is a local folder is no GitHub remote" "[]" "[$(jq -r '.stale_since // ""' "$(kcache e)")]"
+rm -f "$K_GH/gh-ratelimit"; klift; kclear
+check "the alert is there until a fetch works" "Z" "$(kst '.stale_since // ""')"
+out="$(kx ghfacts fetch --repo "$K_TMP/e" 2>&1)"
+check "its fetch sends no query" "[0]" "[$(kq)]"
+check "a fetch of one repository that wants nothing does not clear the alert" "Z" "$(kst '.stale_since // ""')"
+for r in a b c d; do rm -f "$K_TMP/$r/.git/herdr-graph/"*.yaml; done
+kx ghfacts fetch >/dev/null 2>&1
+check "no repository wants facts any more: the alert clears" "[]" "[$(kst '.stale_since // ""')]"
 
 unset -f kx kq kcalls kclear kcache kold kst krepo kpr
 rm -rf "$K_TMP"
@@ -359,6 +428,14 @@ gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
 gq facts --repo "$G_REPO" --lane dup --key mentioned --value '[{"number": 668, "url": "https://github.com/o/r/pull/668", "state": "MERGED"}, {"number": 669, "url": "https://github.com/o/r/pull/669", "state": "MERGED"}, {"number": 669, "url": "https://github.com/O/R/pull/669", "state": "MERGED"}]' >/dev/null
 gf engine tick --repo "$G_REPO" --no-gh >/dev/null 2>&1
 check "view.json lists each pull request of the lane once" "count 2: 668 669" "$(jq -r '[.[] | select(.lane == "dup") | .prs[].number] | sort | map(tostring) | "count \(length): \(join(" "))"' "$G_DIR/view.json")"
+
+echo "== ghfacts: PR facts with no pull request read 'no pull request yet', never '#null null' =="
+gq new --repo "$G_REPO" --lane nopr --pattern pair --idea x --gate true --branch feat/nopr >/dev/null
+gq facts --repo "$G_REPO" --lane nopr --key pr --value '{}' >/dev/null
+check "no PR: the history line says so" "PR facts: no pull request yet" "$(yq -r '.history[-1]' "$G_DIR/nopr.yaml")"
+check_absent "no PR: no '#null' in the history" "#null" "$(yq -r '.history[]' "$G_DIR/nopr.yaml")"
+gq facts --repo "$G_REPO" --lane nopr --key pr --value '{"number": 7, "url": "https://github.com/o/r/pull/7", "state": "OPEN"}' >/dev/null
+check "a PR: the history line is unchanged" "PR facts: #7 OPEN" "$(yq -r '.history[-1]' "$G_DIR/nopr.yaml")"
 
 echo "== ghfacts: engine.sh facts expands its repository list with a guard (bash 3.2, set -u) =="
 # shellcheck disable=SC2016  # the literal text of an unguarded expansion

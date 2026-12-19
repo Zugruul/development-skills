@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import {test} from 'node:test';
 import {deletedLabel, LOG_MAX, logLabel, pointLabel, RAW_MAX, stateLabel} from '../src/model/stream-history.js';
 import {StreamReader} from '../src/source/stream-reader.js';
+import {budget} from './budget.js';
 
 const T0 = Date.UTC(2026, 11, 4, 15, 0, 0);
 const log = (i: number, msg = `line ${i}`): string => JSON.stringify({t: 'log', ts: T0 + i, level: 'info', msg});
@@ -197,7 +198,7 @@ test('a 16 MiB lane opens in 1 s or less, and the event loop keeps running durin
     for (const r of readers) await r.open();
     const ms = Date.now() - t0;
     clearInterval(tick);
-    assert.ok(ms <= 1000, `opened in ${ms} ms`);
+    assert.ok(ms <= budget(1000), `opened in ${ms} ms`);
     assert.ok(ticks >= 2, `the event loop ran ${ticks} times during the scan`);
     assert.equal(readers[0]?.history.logs.length, LOG_MAX);
   } finally { rmSync(root, {recursive: true, force: true}); }

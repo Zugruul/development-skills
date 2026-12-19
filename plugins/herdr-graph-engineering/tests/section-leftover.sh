@@ -47,6 +47,25 @@ check "its shell killed: the watchdog ends within 10 s" "none" "$(lv_alive "$LV_
 lv_waitgone 5 "$LV_TMP/hang.sh"
 check "and its command too" "none" "$(lv_alive "$LV_TMP/hang.sh")"
 
+echo "== leftover: a watchdog stopped with TERM stops its own sleep too (LEFTOVER sleep 5) =="
+printf 'sleep 60\n' >"$LV_TMP/hang2.sh"
+printf '. "%s/scripts/src/proc.sh"\nrun_limit 60 bash "%s/hang2.sh"\n' "$PLUGIN" "$LV_TMP" >"$LV_TMP/rl2.sh"
+bash "$LV_TMP/rl2.sh" &
+lv_rl=$!
+lv_dog="" lv_sl="" lv_i=0
+while [ -z "$lv_sl" ] && [ "$lv_i" -lt 100 ]; do
+    sleep 0.1; lv_i=$((lv_i + 1))
+    # the watchdog: the child of rl2.sh that is a copy of its shell; its sleep: the watchdog's child
+    lv_dog="$(ps -A -o pid=,ppid=,args= 2>/dev/null | awk -v p="$lv_rl" -v s="$LV_TMP/rl2.sh" '$2 == p && index($0, s) { print $1; exit }')"
+    [ -z "$lv_dog" ] || lv_sl="$(ps -A -o pid=,ppid=,args= 2>/dev/null | awk -v p="$lv_dog" '$2 == p && $3 == "sleep" { print $1; exit }')"
+done
+check "the watchdog sleeps" "running" "$([ -n "$lv_sl" ] && echo running || echo none)"
+[ -z "$lv_dog" ] || kill "$lv_dog" 2>/dev/null
+sleep 1
+check "its TERM stops its sleep at once" "gone" "$([ -n "$lv_sl" ] && kill -0 "$lv_sl" 2>/dev/null && echo "alive" || echo gone)"
+kill9_tree "$lv_rl"; [ -z "$lv_sl" ] || kill -9 "$lv_sl" 2>/dev/null; wait "$lv_rl" 2>/dev/null
+lv_waitgone 5 "$LV_TMP/hang2.sh"
+
 echo "== leftover: an engine loop stopped during a tick leaves no process of its copy =="
 LV_E="$LV_TMP/e/herdr-graph-engineering"
 mkdir -p "$LV_E"
@@ -75,6 +94,22 @@ rm -f "$LV_TMP/est/herdr-graph/loop.pid"
 check "the crashed loop's watchdog is still there" "running" "$([ "$(lv_alive "$LV_E/scripts/engine.sh loop")" != none ] && echo running || echo none)"
 stop_loops "$LV_TMP"
 check "stop_loops: no process of its copy is left, at once" "none" "$(lv_alive "$LV_E/scripts")"
+
+echo "== leftover: kill9_tree leaves no child its parent started while it ran (LEFTOVER sleep 5.0) =="
+# a parent that starts a new child every few ms, as a loop starts its next sleep: a child started
+# between kill9_tree's list and its KILL of the parent had no parent left to find it by
+lv_sd="9$$.3"
+# shellcheck disable=SC2016  # the script's own variables, expanded when it runs
+printf 'i=0\nwhile [ "$i" -lt 2000 ]; do sleep %s & sleep 0.002; i=$((i + 1)); done\n' "$lv_sd" >"$LV_TMP/spawn.sh"
+bash "$LV_TMP/spawn.sh" &
+lv_sp=$!
+sleep 0.5
+kill9_tree "$lv_sp"; wait "$lv_sp" 2>/dev/null
+sleep 0.3
+check "kill9_tree: no child of a parent that kept starting children is left" "none" "$(lv_alive "sleep $lv_sd")"
+lv_left="$(lv_alive "sleep $lv_sd")"
+# shellcheck disable=SC2086  # a list of pids
+[ "$lv_left" = none ] || kill -9 $lv_left 2>/dev/null
 
 echo "== leftover: run-tests.sh --one takes a relative section path, and fails on a missing one =="
 printf 'check "relative section ran" "ok" "ok"\n' >"$LV_TMP/section-rel.sh"

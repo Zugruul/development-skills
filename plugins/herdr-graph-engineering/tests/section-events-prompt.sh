@@ -28,37 +28,43 @@ pg session add --list needs --text "Reload" --prompt "/reload-plugins" >/dev/nul
 echo "== prompt: each outcome of [send] says why and what next =="
 pstate working
 out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
-check "a busy orchestrator: it waits, and says so" "waiting: the orchestrator is busy; it is typed when the orchestrator is idle (press [send] again to cancel)" "$out"
-check "the line is marked waiting" "waiting" "$(pmark)"
-out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
-check "a second click cancels, with the cause and the next step" "cancelled: you pressed [send] again while it waited for the busy orchestrator; press [send] to queue it again" "$out"
-check "the cancel removes the mark" "none" "$(pmark)"
+check "a busy orchestrator: the prompt goes to it as a queued message, and says so" "sent: queued for the busy orchestrator" "$out"
+check "queued with herdr agent prompt, never typed in its box" "/reload-plugins|0" "$(jq -r '.agents.graph.last_prompt // ""' "$P_TMP/state.json")|$(ptyped)"
+check "no waiting mark is left" "none" "$(pmark)"
 pg session afk on >/dev/null 2>&1
+pstate working
 out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
-check "under AFK a busy orchestrator gets no queued prompt, and why" "not typed: the orchestrator is busy, and under AFK no prompt waits for it, as nobody may be at the screen to press Enter; press [send] when it is idle" "$out"
+check "under AFK too: a queued message submits itself, nobody must press Enter" "sent: queued for the busy orchestrator" "$out"
 check "under AFK no mark is left" "none" "$(pmark)"
 pg session afk off >/dev/null 2>&1
 
+# a waiting mark from an older version: the poll still ends it
+pwait() { jq -cn --argjson c "$P_CLOCK" '{id: 1, n: 0, text: "/reload-plugins", state: "waiting", since: $c}' >"$pfile"; }
 echo "== prompt: a waiting click expires =="
-pstate working
-pg notify prompt --session graph --id 1 --index 0 >/dev/null 2>&1
+pstate idle
+pwait
+out="$(pg notify prompt --session graph --id 1 --index 0 2>&1)"
+check "a click on a waiting mark cancels it, with the cause and the next step" "cancelled: [send] pressed again while waiting; press [send] to queue it again" "$out"
+check "the cancel removes the mark" "none" "$(pmark)"
+pstate blocked
+pwait
 P_CLOCK=1000059
 pg notify prompt --session graph --retry >/dev/null 2>&1
 check "under 60 s it still waits" "waiting" "$(pmark)"
 P_CLOCK=1000061
 pstate idle
 out="$(pg notify prompt --session graph --retry 2>&1)"
-check "after 60 s it is dropped, and said" "not typed: it waited more than 60 s for the busy orchestrator; press [send] again" "$out"
+check "after 60 s it is dropped, and said" "not sent: orchestrator busy for over 60 s; press [send] again" "$out"
 check "nothing is typed" "0" "$(ptyped)"
 check "the mark is gone" "none" "$(pmark)"
+P_CLOCK=1000000
 
 echo "== prompt: a waiting click is never typed under AFK =="
-pstate working
-pg notify prompt --session graph --id 1 --index 0 >/dev/null 2>&1
+pwait
 pg session afk on >/dev/null 2>&1
 pstate idle
 out="$(pg notify prompt --session graph --retry 2>&1)"
-check "AFK drops it, and says why" "not typed: AFK is on, so nobody may be at the screen to press Enter" "$out"
+check "AFK drops it, and says why" "not sent: AFK turned on while it waited; press [send] again" "$out"
 check "under AFK nothing is typed" "0" "$(ptyped)"
 check "no mark stays" "none" "$(pmark)"
 pg session afk off >/dev/null 2>&1

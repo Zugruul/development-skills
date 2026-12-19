@@ -1,0 +1,9 @@
+
+Tracing route to 8.8.8.8 over a maximum of 4 hops
+
+  1     2 ms     1 ms     1 ms  192.168.50.1
+  2     *        *        *     Request timed out.
+  3    10 ms     9 ms    11 ms  100.64.0.1
+  4    12 ms    11 ms    12 ms  203.0.113.9
+
+Trace complete.

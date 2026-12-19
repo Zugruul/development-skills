@@ -28,6 +28,7 @@ export function nodeMark(n: GraphNode): string {
   switch (n.status) {
     case 'done': return '✓';
     case 'starting': case 'running': return '⟳';
+    case 'paused': return '‖';
     case 'failed': return '✗';
     case 'blocked': return '?';
     case 'skipped': return '–';
@@ -106,6 +107,12 @@ export function prLabel(p: PullRequest): string {
   if (typeof p.checks === 'string') words.push(`checks ${p.checks}`);
   else if (Array.isArray(p.checks) && p.checks.length) words.push(`checks ${p.checks.map(checkText).join(', ')}`);
   return words.join(' · ');
+}
+
+/** The two parts of prLabel: the number (the link) and the state words after it. */
+export function prParts(label: string): {readonly num: string; readonly rest: string} {
+  const cut = label.indexOf(' ');
+  return cut < 0 ? {num: label, rest: ''} : {num: label.slice(0, cut), rest: label.slice(cut)};
 }
 
 /** A gate's counts for the chain: "12✓ 1✗", and "exit 1" when it finished with a failure. No total: the engine has none. */
@@ -197,6 +204,12 @@ export function wrap(text: string, width: number): string[] {
   }
   if (line) lines.push(line);
   return lines.length ? lines : [''];
+}
+
+/** The footer's message lines at `width` columns: a long message (such as why a prompt was not sent) wraps
+ * to as many lines as it needs and is never cut; a word wider than `width` goes on over the next line. */
+export function messageLines(text: string, width: number): readonly string[] {
+  return text.length <= width ? [text] : wrap(text, width);
 }
 
 /** Words a NEEDS YOU title may hold when it comes from the text (src/common.sh TITLE_JQ, the same rule). */

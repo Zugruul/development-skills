@@ -1,4 +1,5 @@
 // update.ts, keys.ts and mouse.ts: intents in, state and effects out.
+import {typed} from './typed.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import type {Key} from 'ink';
@@ -27,16 +28,16 @@ function run(state: PanelState, ...intents: Parameters<typeof update>[1][]): Pan
 const NO_KEY = {} as Key;
 
 test('n jumps to the next lane that needs the user, and wraps', () => {
-  const a = run(INITIAL, {type: 'nextNeeds'});
+  const a = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1});
   assert.equal(selectedLane(a, ctxFor(a))?.lane, 'checkout-retry');
-  const b = run(a, {type: 'nextNeeds'});
+  const b = run(a, {type: 'nextKind', kind: 'needs', delta: 1});
   assert.equal(selectedLane(b, ctxFor(b))?.lane, 'flaky-login-test');
-  const c = run(b, {type: 'nextNeeds'});
+  const c = run(b, {type: 'nextKind', kind: 'needs', delta: 1});
   assert.equal(selectedLane(c, ctxFor(c))?.lane, 'checkout-retry', 'after the last one it starts again');
 });
 
 test('Enter on a lane opens its detail; Esc goes back with the same cursor', () => {
-  const a = run(INITIAL, {type: 'nextNeeds'}, {type: 'activate'});
+  const a = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'activate'});
   assert.equal(a.mode, 'detail');
   const b = run(a, {type: 'back'});
   assert.equal(b.mode, 'list');
@@ -44,7 +45,7 @@ test('Enter on a lane opens its detail; Esc goes back with the same cursor', () 
 });
 
 test('answer: the popup takes text and sends it as an effect', () => {
-  let s = run(INITIAL, {type: 'nextNeeds'}, {type: 'answer'}, {type: 'text', text: 'retry'});
+  let s = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'}, {type: 'text', text: 'retry'});
   assert.equal(s.popup?.kind, 'answer');
   const [next, effect] = update(s, {type: 'submit'}, ctxFor(s));
   s = next;
@@ -53,7 +54,7 @@ test('answer: the popup takes text and sends it as an effect', () => {
 });
 
 test('x on an open lane only explains; on a closed lane it asks first', () => {
-  const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'close'});
+  const open = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'close'});
   assert.equal(open.popup, null);
   assert.match(open.message, /^x moves a DONE lane to CLOSED$/);
   const closed = run(INITIAL, {type: 'edge', to: 'last'}, {type: 'move', delta: -1}, {type: 'close'});
@@ -61,8 +62,8 @@ test('x on an open lane only explains; on a closed lane it asks first', () => {
 });
 
 test('fold keeps the cursor on the lane head when its child row goes away', () => {
-  const a = run(INITIAL, {type: 'nextNeeds'}, {type: 'move', delta: 1});
-  assert.notEqual(a.cursorId, run(INITIAL, {type: 'nextNeeds'}).cursorId, 'the cursor moved to a child row');
+  const a = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'move', delta: 1});
+  assert.notEqual(a.cursorId, run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}).cursorId, 'the cursor moved to a child row');
   const b = run(a, {type: 'fold', open: false});
   assert.equal(b.cursorId, 'L/work/example-app#checkout-retry', 'the cursor is on the lane head');
 });
@@ -76,8 +77,8 @@ test('the wheel scrolls three lines a notch and stops at the last row', () => {
 });
 
 test('keys: letters act in the list, but are text in a field', () => {
-  assert.deepEqual(keyToIntent('n', NO_KEY, 'list'), {type: 'nextNeeds'});
-  assert.deepEqual(keyToIntent('n', NO_KEY, 'text'), {type: 'text', text: 'n'});
+  assert.deepEqual(keyToIntent('n', NO_KEY, 'list'), {type: 'nextKind', kind: 'needs', delta: 1});
+  assert.deepEqual(typed('n'), [{type: 'text', text: 'n'}]);
   assert.equal(keyToIntent('[<64;10;5M', NO_KEY, 'list'), null, 'a mouse report is not a key');
 });
 
@@ -85,7 +86,7 @@ test('keys: Enter acts on a row in the list, and confirms in a popup or a field'
   const enter = {return: true} as Key;
   assert.deepEqual(keyToIntent('\r', enter, 'list'), {type: 'activate'});
   assert.deepEqual(keyToIntent('\r', enter, 'popup'), {type: 'submit'}, 'the confirm popup says Enter confirms');
-  assert.deepEqual(keyToIntent('\r', enter, 'text'), {type: 'submit'});
+  assert.deepEqual(typed('\r'), [{type: 'submit'}]);
 });
 
 test('mouse: a burst of notches is one wheel intent; a press is a click on its line', () => {
@@ -97,7 +98,7 @@ test('store: two intents before any render both apply, and the effect runs', asy
   const ran: string[] = [];
   const effects = {run: async (e: {type: string}) => { ran.push(e.type); return {ok: true, message: `did ${e.type}`}; }};
   const store = createStore(INITIAL, (st) => ctxFor(st), effects);
-  store.dispatch({type: 'nextNeeds'});
+  store.dispatch({type: 'nextKind', kind: 'needs', delta: 1});
   store.dispatch({type: 'openPr'});
   await store.settled();
   assert.deepEqual(ran, ['openUrl'], 'the second intent saw the first one\'s cursor');
@@ -106,7 +107,7 @@ test('store: two intents before any render both apply, and the effect runs', asy
 
 test('store: a failed effect reports its error in the message', async () => {
   const store = createStore(INITIAL, (st) => ctxFor(st), {run: async () => { throw new Error('no herdr'); }});
-  store.dispatch({type: 'nextNeeds'});
+  store.dispatch({type: 'nextKind', kind: 'needs', delta: 1});
   store.dispatch({type: 'goTo'});
   await store.settled();
   assert.equal(store.getState().message, 'failed: no herdr');
@@ -114,7 +115,7 @@ test('store: a failed effect reports its error in the message', async () => {
 
 test('keys: a burst "jjj" in one chunk is three moves in the list, and text in a field', () => {
   assert.deepEqual(keysToIntents('jjj', NO_KEY, 'list'), [1, 1, 1].map((delta) => ({type: 'move', delta})));
-  assert.deepEqual(keysToIntents('jjj', NO_KEY, 'text'), [{type: 'text', text: 'jjj'}], 'a paste stays one text');
+  assert.deepEqual(typed('jjj'), [{type: 'text', text: 'jjj'}], 'a paste stays one text');
 });
 
 test('scrolled: lines, pages, wheel and edges stay inside the window (the indicator takes a row)', () => {
@@ -133,7 +134,7 @@ test('detail in a narrow pane: a click on a tab name switches the tab; on a list
   const ctxFor = (s: PanelState): Context => ctxForHeight(s, 40);
   const run = (s: PanelState, ...intents: Parameters<typeof update>[1][]): PanelState => intents.reduce((st, i) => update(st, i, ctxFor(st))[0], s);
   // checkout-retry folded, so flaky-login-test is the next row of the short list
-  const open = run(INITIAL, {type: 'nextNeeds'}, {type: 'fold', open: false}, {type: 'activate'});
+  const open = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'fold', open: false}, {type: 'activate'});
   const ctx = ctxFor(open);
   const d = ctx.layout.detail;
   assert.ok(d && ctx.layout.listRows > 0 && d.top > ctx.layout.listRows - 1, 'the list keeps rows above the detail');
@@ -158,7 +159,7 @@ test('detail in a narrow pane: a click on a tab name switches the tab; on a list
 });
 
 test('wide pane: a click on a tab name of the preview opens the detail on that tab', () => {
-  const s = run(INITIAL, {type: 'nextNeeds'});
+  const s = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1});
   const layout = panelLayout(130, 20, 'list');
   const d = layout.detail;
   assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
@@ -170,13 +171,13 @@ test('wide pane: a click on a tab name of the preview opens the detail on that t
 
 test('keys: Enter and Tab in one burst with letters keep their meaning', () => {
   // a fast "n Enter" reaches Ink as one input "n\r": the Enter must still act
-  assert.deepEqual(keysToIntents('n\r', NO_KEY, 'list'), [{type: 'nextNeeds'}, {type: 'activate'}]);
+  assert.deepEqual(keysToIntents('n\r', NO_KEY, 'list'), [{type: 'nextKind', kind: 'needs', delta: 1}, {type: 'activate'}]);
   assert.deepEqual(keysToIntents('j\t', NO_KEY, 'list'), [{type: 'move', delta: 1}, {type: 'tab', delta: 1}]);
   assert.deepEqual(keysToIntents('y\r', NO_KEY, 'popup'), [{type: 'submit'}, {type: 'submit'}]);
 });
 
 test('wide pane, list mode: clicks in the preview body, on the divider and below the list never act on a list row', () => {
-  const s = run(INITIAL, {type: 'nextNeeds'});
+  const s = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1});
   const layout = panelLayout(130, 20, 'list');
   const d = layout.detail;
   assert.ok(d && d.left > layout.listWidth, 'the preview is right of the list');
@@ -201,20 +202,20 @@ test('wide pane, list mode: clicks in the preview body, on the divider and below
 });
 
 test('keys: an unknown CSI sequence (the old ESC [99~ wake key) gives no intent in any mode', () => {
-  for (const mode of ['list', 'popup', 'text'] as const) {
+  for (const mode of ['list', 'popup'] as const) {
     for (const s of ['\x1b[99~', '[99~', '[1;5Z']) assert.deepEqual(keysToIntents(s, NO_KEY, mode), [], `${JSON.stringify(s)} in ${mode}`);
-    assert.deepEqual(keysToIntents('j[99~', NO_KEY, mode), mode === 'text' ? [{type: 'text', text: 'j'}] : [{type: 'move', delta: 1}], `inside a burst in ${mode}`);
+    assert.deepEqual(keysToIntents('j[99~', NO_KEY, mode), [{type: 'move', delta: 1}], `inside a burst in ${mode}`);
   }
   assert.deepEqual(keysToIntents('[', NO_KEY, 'list'), [{type: 'tab', delta: -1}], '[ alone still switches the tab');
-  assert.deepEqual(keysToIntents('[', NO_KEY, 'text'), [{type: 'text', text: '['}], '[ alone is still text');
-  assert.deepEqual(keysToIntents('[a', NO_KEY, 'text'), [{type: 'text', text: '[a'}], 'a [ and a letter typed fast stay text');
+  assert.deepEqual(typed('['), [{type: 'text', text: '['}], '[ alone is still text');
+  assert.deepEqual(typed('[a'), [{type: 'text', text: '[a'}], 'a [ and a letter typed fast stay text');
   // the keys the panel uses still work (Ink reports them as flags with no input)
   assert.deepEqual(keysToIntents('', {pageDown: true} as Key, 'list'), [{type: 'page', direction: 1}]);
-  assert.deepEqual(keysToIntents('', {upArrow: true} as Key, 'text'), [{type: 'move', delta: -1}]);
+  assert.deepEqual(typed('\x1b[A'), [{type: 'move', delta: -1}]);
 });
 
 test('answer popup: the stray key leaves the draft empty', () => {
-  let s = run(INITIAL, {type: 'nextNeeds'}, {type: 'answer'});
-  for (const i of keysToIntents('[99~', NO_KEY, 'text')) s = run(s, i);
+  let s = run(INITIAL, {type: 'nextKind', kind: 'needs', delta: 1}, {type: 'answer'});
+  for (const i of typed('\x1b[99~')) s = run(s, i);
   assert.equal(s.popup?.kind === 'answer' ? s.popup.draft : null, '');
 });

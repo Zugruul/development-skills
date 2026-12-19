@@ -28,6 +28,12 @@ export function mockStreamLanes(nowMs: number): LaneData[] {
       ['api-1', 'api-2', 'api-3', 'worker'].flatMap((pod, r) => Array.from({length: 30}, (_, c) => ({t: 'cell', ts: t(c, 60_000), x: new Date(t(c, 60_000)).toTimeString().slice(0, 5), yk: pod, v: ((r + 2) * (c + 5)) % 13 / 13})))),
     historyFrom('times', {t: 'meta', kind: 'scatter', title: 'Job times', unit: 's', created: created + 6}, null,
       Array.from({length: 120}, (_, i) => ({t: 'pt', ts: t(i, 7000), s: 'job', y: ((i * 37) % 23) / 10 + (i % 17 === 0 ? 4 : 0)}))),
+    historyFrom('op-times', {t: 'meta', kind: 'pctl', title: 'Command times', unit: 'ms', created: created + 8}, null,
+      Array.from({length: 40}, (_, i) => {
+        const row = (base: number, n: number): Record<string, number> => ({p50: base, p75: Math.round(base * 1.4), p95: Math.round(base * 2.2 + i * 40), p99: Math.round(base * 3 + i * 60), n});
+        const w = (k: number): Record<string, Record<string, number>> => ({'full-tick': row(2100 + 30 * Math.sin(i / 3) * 10, 40 * k), 'lane-tick': row(900, 25 * k), 'hook:standup': row(300, 6 * k), 'lane-write': row(1200, 80 * k), resume: row(3200, 3 * k), 'brief-send': row(1800, 12 * k)});
+        return {t: 'pctl', ts: t(i, 60_000), wins: {'1h': w(1), all: w(4)}};
+      })),
     historyFrom('events', {t: 'meta', kind: 'log', title: 'Events', created: created + 7}, null,
       Array.from({length: 12}, (_, i) => ({t: 'log', ts: t(n - 12 + i), level: i % 5 === 4 ? 'warn' : 'info', src: 'api', msg: `request batch ${i + 1} served`}))),
   ];

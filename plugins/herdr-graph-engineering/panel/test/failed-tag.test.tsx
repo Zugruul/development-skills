@@ -1,5 +1,5 @@
 // A lane with a failed node shows "<node> failing" after "<pattern> · <repository>"
-// on its head line, in a faint red (theme.red, dim), unfolded and folded.
+// on its head line, in red (theme.red, not faint: faint text loses contrast), unfolded and folded.
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import chalk from 'chalk';
@@ -21,7 +21,7 @@ const rgb = (hex: string | undefined): string => {
 const BASE = FIXTURE.lanes.find((l) => l.lane === 'checkout-retry') as Lane;
 const [IMPL, TESTS, REVIEW] = BASE.nodes as [GraphNode, GraphNode, GraphNode];
 const GATE: GraphNode = {...TESTS, status: 'failed', result: 'fail', role: 'gate'};
-const withNodes = (nodes: readonly GraphNode[]): Lane => ({...BASE, lane: 'data-pane-mouse', section: 'working', questions: [], nodes});
+const withNodes = (nodes: readonly GraphNode[]): Lane => ({...BASE, lane: 'data-pane-mouse', section: 'working', questions: [], prs: [], nodes});
 
 const head = (lane: Lane, folded = false, width = 100): string =>
   render(<LaneHead lane={lane} folded={folded} selected={false} width={width} />).lastFrame() ?? '';
@@ -56,11 +56,11 @@ test('head line: two failed nodes are listed; no failed node shows no tag', () =
   assert.ok(!strip(head(withNodes([IMPL, TESTS, REVIEW]))).includes('failing'));
 });
 
-test('head line: the tag is a faint red (theme.red with the dim attribute)', () => {
+test('head line: the tag is red (theme.red), without the faint attribute', () => {
   const lane = withNodes([IMPL, GATE, REVIEW]);
   const frame = head(lane);
   const before = frame.slice(0, frame.indexOf('tests failing'));
   const open = before.slice(before.lastIndexOf(lane.repo.split('/').at(-1) ?? ''));
-  assert.match(open, /\x1b\[2m/, `dim: ${JSON.stringify(open)}`);
+  assert.doesNotMatch(open, /\x1b\[2m/, `not faint: ${JSON.stringify(open)}`);
   if (!NO_COLOR && theme.red) assert.ok(open.includes(rgb(theme.red)), `red: ${JSON.stringify(open)}`);
 });

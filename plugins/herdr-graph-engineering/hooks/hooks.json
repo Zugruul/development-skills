@@ -81,6 +81,16 @@
                         "timeout": 20
                     }
                 ]
+            },
+            {
+                "matcher": "Bash|shell|exec_command|local_shell|unified_exec",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" send",
+                        "timeout": 20
+                    }
+                ]
             }
         ],
         "PostToolUse": [
@@ -90,6 +100,16 @@
                     {
                         "type": "command",
                         "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" ask-done",
+                        "timeout": 20
+                    }
+                ]
+            },
+            {
+                "matcher": "Bash|shell|exec_command",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\" tool",
                         "timeout": 20
                     }
                 ]

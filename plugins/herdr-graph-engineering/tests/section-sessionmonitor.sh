@@ -15,7 +15,7 @@ for r in "$M_REPO" "$M_REPO2"; do
 done
 mkdir -p "$M_TMP/bin"
 M_STATE_OLD="$XDG_STATE_HOME"; export XDG_STATE_HOME="$M_TMP/state"
-ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+ms() { local s="$1"; shift; (cd "${M_CWD:-$M_REPO}" && env HERDR_GRAPH_SESSION=graph GRAPH_GH="$M_TMP/bin/gh" HERDR_GRAPH_GH_PER_MIN=0 PATH="$M_TMP/bin:$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$M_TMP" HERDR_ENV=1 NO_COLOR=1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 HERDR_GRAPH_SM_PROC_STAT="$M_TMP/no-proc-stat" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 mdir() { git -C "$1" rev-parse --path-format=absolute --git-common-dir; }
 mlane() { printf '%s/herdr-graph/%s.yaml' "$(mdir "$1")" "$2"; }
 mcount() { find "$(mdir "$M_REPO")/herdr-graph" "$(mdir "$M_REPO2")/herdr-graph" -maxdepth 1 \( -name 'monitor-session-*.yaml' -o -name 'session-monitor-*.yaml' \) 2>/dev/null | wc -l | tr -d ' '; }
@@ -152,7 +152,7 @@ ms lane set --repo "$M_REPO" --lane monitor-session-graph --key targets --value 
 echo "== session monitor: host health, read-only =="
 cat >"$M_TMP/bin/ps" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' " 101  2000 bash /p/scripts/engine.sh loop" " 102  3000 bash /p/scripts/engine.sh tick --act" " 103  500 vim notes"
+printf '%s\n' " 101  2000 bash /p/scripts/engine.sh loop" " 102  3000 bash /p/scripts/engine.sh tick --act" " 103  500 vim notes" " 105  2200000 shellcheck -x /p/scripts/engine.sh /p/scripts/lane.sh" " 106  900 grep engine.sh x"
 [ -z "${M_TWO_LOOPS:-}" ] || printf '%s\n' " 104  2500 bash /q/scripts/engine.sh loop"
 EOF
 cat >"$M_TMP/bin/gh" <<'EOF'
@@ -181,9 +181,24 @@ check "past its limit" "WARN: over 600 s" "$out"
 rm -rf "${M_REPO:?}/.git/herdr-graph/.tick"
 out="$(M_GH_OUT='[{"status":"completed","conclusion":"failure","headSha":"0123456789","workflowName":"CI"}]' ms session-monitor health --repo "$M_REPO")"
 check "main's CI failed: a warning" "main CI: failure (CI, 0123456) WARN" "$out"
+out="$(M_GH_OUT='[{"status":"completed","conclusion":"success","headSha":"1111111aaaa","workflowName":"changelog"},{"status":"completed","conclusion":"failure","headSha":"2222222bbbb","workflowName":"ci"},{"status":"completed","conclusion":"success","headSha":"3333333cccc","workflowName":"ci"}]' ms session-monitor health --repo "$M_REPO")"
+check "the newest run is a changelog success, the newest ci run failed: a warning" "main CI: failure (ci, 2222222) WARN" "$out"
 rm -f "$M_TMP/bin/gh"
+rm -rf "${XDG_STATE_HOME:?}/herdr-graph/gh/main-ci"
 out="$(PATH="$M_TMP/bin:$FIX/stub-herdr:/usr/bin:/bin" ms session-monitor health --repo "$M_REPO")"
 check "no gh: main's CI is unknown, never a failure" "main CI: unknown" "$out"
+# two plugin copies: the loop runs one (loop.code), the hooks another (hook.code, copy_handover)
+M_LS="$XDG_STATE_HOME/herdr-graph"
+mkdir -p "$M_LS"
+printf '%s\n' /inst/scripts >"$M_LS/loop.code"
+printf '%s\n' /inst/scripts >"$M_LS/hook.code"
+out="$(ms session-monitor health --repo "$M_REPO")"
+check "the loop and the hooks run one copy: ok" "plugin copy: loop and hooks run /inst/scripts (ok)" "$out"
+printf '%s\n' /checkout/scripts >"$M_LS/hook.code"
+out="$(ms session-monitor health --repo "$M_REPO")"
+check "the hooks run another copy than the loop: a warning" "plugin copy: the loop runs /inst/scripts, the hooks run /checkout/scripts (WARN: two copies run)" "$out"
+check "a warning in the first line" "HEALTH WARN" "$(head -1 <<<"$out")"
+rm -f "$M_LS/loop.code" "$M_LS/hook.code"
 
 echo "== session monitor: a lane with the old name is still the session's monitor =="
 ms monitor finding raise --repo "$M_REPO" --monitor monitor-session-graph --id F1 --symptom "gamma waits" --evidence "history line 2" --action none --tier safe --confidence high --undo none >/dev/null 2>&1

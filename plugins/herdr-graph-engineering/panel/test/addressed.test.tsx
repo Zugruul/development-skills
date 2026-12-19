@@ -11,7 +11,10 @@ import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {parseView} from '../src/source/parse-view.js';
 import type {Effects, Outcome} from '../src/source/effects.js';
 import type {ViewSource} from '../src/source/view-source.js';
-import {INITIAL, settle, type Effect} from '../src/state/update.js';
+import {INITIAL as INITIAL_FOLDED, settle, type Effect} from '../src/state/update.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 
 const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\[[0-9;]*m/g, '');
@@ -99,7 +102,7 @@ test('mounted: an answer that exits 0 hides the item at once; one that exits 1 k
   for (const ok of [true, false]) {
     let release: (o: Outcome) => void = () => undefined;
     const effects: Effects = {run: () => new Promise<Outcome>((r) => { release = r; })};
-    const app = render(<App source={new PushSource(SNAP)} effects={effects} size={{columns: 80, rows: 40}} mouse={false} />);
+    const app = render(<App initial={{needsOpen: true}} source={new PushSource(SNAP)} effects={effects} size={{columns: 80, rows: 40}} mouse={false} />);
     // Esc hides the sending popup; the list shows under it
     for (const k of ['n', 'a', 'r', 'e', 't', 'r', 'y', '\r', '\x1b']) { app.stdin.write(k); await sleep(3); }
     await sleep(30);

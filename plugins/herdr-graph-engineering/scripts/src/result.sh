@@ -11,6 +11,10 @@
 # The variables are read by the scripts that source this file.
 # shellcheck disable=SC2016,SC2034
 
+# the files an agent names with its ask (its FILE: lines)
+# shellcheck source-path=SCRIPTDIR source=files.sh
+. "${BASH_SOURCE[0]%/*}/files.sh"
+
 CLAIM_JQ='
     def nothing: {kind: "none", result: "", ref: "", name: "", line: ""};
     def lineclaim($node):
@@ -33,11 +37,19 @@ CLAIM_JQ='
 # Tool output is never the agent's text: a tool call's line, its first output line (claude `⎿`,
 # codex `└`) and the indented lines under it, up to the next bullet, prompt or unindented line.
 # A template (`NEED <WHAT>:`), a quote in prose and a question in the middle of the turn are none.
+# The files the ask is about stand on lines of their own, `FILE: LABEL | PATH` (references/file-refs.md),
+# anywhere in the turn: the turn is read as if they were not there. A terminal may wrap a path: on a
+# screen the lines under it (3 at most) give the other readings, the longest first, and only the lines of
+# the reading that exists go with it (src/files.sh file_marks). A final message is never wrapped. Every
+# other line stays a word of the agent.
+# A RESULT question line says that the agent asks: without an ask at the end of the turn, its last
+# marker line anywhere in the turn is the ask (asked_of).
 ASK_JQ='
     def ask_deco: test("^\\s*$") or test("───") or test("^\\s*[✻✽✶✳✢✦∗]\\s") or test("^\\s*[│╭╰]");
     def ask_body: sub("^\\s+"; "") | sub("^[⏺●•◦▪⬤]\\s*"; "") | gsub("\\*\\*"; "") | sub("\\s+$"; "");
     def ask_marker: ask_body | test("^(NEED|ASK|QUESTION)( [A-Z][A-Z0-9_-]*)*:\\s+\\S");
     def ask_protocol: ask_body | sub("^`"; "") | test("^NODE \\S+ (RESULT|STEP):");
+    def ask_file: ask_body | test("^FILE:\\s+\\S");
     def ask_text: map(ask_body) | join(" ") | gsub("\\s+"; " ") | .[0:300];
     def ask_tools: # the indexes of the lines of tool calls in a list of lines
         . as $t
@@ -52,8 +64,27 @@ ASK_JQ='
               else . end
             | if ($x | test("\\S")) then .prev = $i else . end)
         | .out;
+    def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "");
+    def file_lines($wrapped): # the FILE: lines of a text, {at, miss, raw: the readings {n: lines under it, text}}
+        map(plain) as $t
+        | ($t | ask_tools) as $tool
+        | def tool($i): any($tool[]; . == $i);
+          def rest($i): $t[$i] | (ask_deco or ask_protocol or ask_marker or ask_file or test("^\\s*[⏺●•◦▪⬤❯›]|\\?\\s*$") or tool($i)) | not;
+          [range(0; $t | length) as $i | select($t[$i] | ask_file) | select(tool($i) | not)
+           | (if $wrapped then [range($i + 1; [$i + 4, ($t | length)] | min)] else [] end) as $under
+           | ([$under[] | select(rest(.) | not)] | first // ($i + 1 + ($under | length))) as $end
+           | ([$t[$i] | ask_body | sub("^FILE:\\s+"; "")] + [$t[$i + 1:$end][] | ask_body]) as $p
+           | {at: $i,
+              # of a path that is nowhere: the lines under it that can only be its rest (one word, with a / or an extension)
+              miss: ([range(1; $p | length) | select($p[.] | test("^\\S*(/\\S*|\\.[A-Za-z0-9]+)$") | not)] | first // ($p | length) | . - 1),
+              raw: [range($p | length; 0; -1) as $n | {n: ($n - 1), text: ($p[:$n] | join(""))}, (select($n > 1) | {n: ($n - 1), text: ($p[:$n] | join(" "))})]}];
+    def turn($marks; $a; $b): # the lines from $a to before $b, as if its FILE: lines were not there
+        [range($a; $b) as $i | select(any($marks[]; .at <= $i and $i <= .at + .n) | not) | .[$i] | plain];
+    def with_files($marks; $a; $b):
+        (reduce ($marks[] | select(.at >= $a and .at < $b) | .file | values) as $f ([]; if any(.[]; .path == $f.path) then . else . + [$f] end)) as $f
+        | if ($f | length) > 0 then . + {files: $f} else . end;
     def askof:
-        [.[] | gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "")] as $t
+        . as $t
         | ($t | ask_tools) as $tool
         | def tool($i): any($tool[]; . == $i);
           def stop($i): ($t[$i] | ask_deco) or ($t[$i] | ask_protocol) or tool($i);
@@ -73,7 +104,23 @@ ASK_JQ='
                   | {at: $l, text: ($t[$b + 1:$l + 1] | ask_text)}
               else null end
           end;
+    def asked_of:
+        . as $t | ($t | askof) as $a
+        | if $a != null then $a else
+            ($t | ask_tools) as $tool
+            | ([range(0; $t | length) as $i | select(any($tool[]; . == $i) | not) | select($t[$i] | ask_marker) | $i] | last) as $m
+            | if $m == null then null else
+                ([range($m + 1; $t | length) | . as $i | select(($t[$i] | ask_deco) or ($t[$i] | ask_protocol) or any($tool[]; . == $i) or ($t[$i] | test("^\\s*[⏺●•◦▪⬤]")))] | first // ($t | length)) as $e
+                | {at: $m, text: ($t[$m:$e] | ask_text)} end
+          end;
     def askclaim: nothing + {kind: "question", result: "question", ref: .text, ask: .text, line: ""};'
+
+# agy_prompts SCREEN: the screen, with the prompts and the input box of agy as "❯": agy shows a ">" at
+# the start of a line right under a rule. A ">" elsewhere is a quote and stays.
+agy_prompts() {
+    case $'\n'"$1" in *$'\n>'*) ;; *) printf '%s' "$1"; return 0 ;; esac
+    printf '%s\n' "$1" | awk '{ if (rule && /^>( |$)/) sub(/^>/, "❯"); rule = ($0 ~ /^──────────/); print }'
+}
 
 # The last protocol line anywhere in a screen. A question line followed by a newer prompt (the
 # user's or the orchestrator's, "❯ text" or "› text") was already answered: it is nothing. The
@@ -83,7 +130,10 @@ ASK_JQ='
 # claim {kind: question, ref: the asked text}; a RESULT question line of that turn carries it as
 # "ask". A turn with no line of the agent's (a brief echoed in the prompt) has no ask.
 screen_claim() { # node, text
-    printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ$ASK_JQ"'
+    local marks
+    set -- "$1" "$(agy_prompts "$2")"
+    marks="$(file_marks "$2" true)"
+    printf '%s' "$2" | jq -Rsc --arg n "$1" --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         def asked: test("^ ?[❯›][\\s ]+[^\\s ]");
         split("\n") as $lines
         | ([range(0; $lines | length) as $i | $lines[$i] | lineclaim($n) | {at: $i, claim: .}] | last) as $hit
@@ -91,13 +141,15 @@ screen_claim() { # node, text
         | ($prompts | last // ($lines | length)) as $box
         | ([$prompts[:-1][] | select($lines[.] | asked)] | last) as $newest
         | (if $newest == null then 0
-           else [range($newest + 1; $box) | select($lines[.] | test("^\\s*[⏺●•]"))] | first // $box end) as $start
+           else [range($newest + 1; $box) | select($lines[.] | test("^\\s*[⏺●•○]"))] | first // $box end) as $start
         | if $hit != null and $hit.at >= $start and $hit.at < $box then
-              (if $hit.claim.result == "question" then ($lines[$start:$hit.at] | askof) else null end) as $a
-              | $hit.claim + (if $a != null then {ask: $a.text} else {} end)
+              if $hit.claim.result == "question" then
+                  ($lines | turn($marks; $start; $hit.at) | asked_of) as $a
+                  | $hit.claim + (if $a != null then {ask: $a.text} else {} end) | with_files($marks; $start; $hit.at)
+              else $hit.claim end
           else
-              ($lines[$start:$box] | askof) as $a
-              | if $a != null then $a | askclaim
+              ($lines | turn($marks; $start; $box) | askof) as $a
+              | if $a != null then $a | askclaim | with_files($marks; $start; $box)
                 elif $hit == null then nothing
                 elif $hit.claim.result == "question"
                      and any($prompts[:-1][]; . > $hit.at and ($lines[.] | asked)) then nothing
@@ -105,18 +157,53 @@ screen_claim() { # node, text
           end'
 }
 
+# screen_ask SCREEN: what the agent asks in the turn its screen shows, also while it still works (its
+# report command runs after it wrote its ask): {ask?, files?}
+screen_ask() {
+    local marks
+    set -- "$(agy_prompts "$1")"
+    marks="$(file_marks "$1" true)"
+    printf '%s' "$1" | jq -Rsc --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
+        split("\n") as $lines
+        | ([range(0; $lines | length) as $i | select($lines[$i] | test("^ ?[❯›]")) | $i]) as $prompts
+        | ($prompts | last // ($lines | length)) as $box
+        | (([$prompts[:-1][] | select($lines[.] | test("^ ?[❯›][\\s ]+[^\\s ]"))] | last) // -1) as $newest
+        | ([range($newest + 1; $box) | select($newest < 0 or ($lines[.] | test("^\\s*[⏺●•○]")))] | first // $box) as $start
+        | ($lines | turn($marks; $start; $box) | asked_of) as $a
+        | if $a == null then {} else {ask: $a.text} | with_files($marks; $start; $box) end'
+}
+
+# same_ask A B: 0 when both are one ask, as the readers above write it (no bold, one space, 300 characters)
+same_ask() { jq -ne --arg a "$1" --arg b "$2" "$CLAIM_JQ$ASK_JQ"'([$a] | ask_text) == ([$b] | ask_text)' >/dev/null 2>&1; }
+
+# The text of `herdr agent read`: plain text, or the text field of a JSON answer.
+screen_of() { # agent [source] [lines]
+    local out
+    out="$(hx agent read "$1" --source "${2:-recent-unwrapped}" --lines "${3:-120}" 2>/dev/null)" || return 0
+    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$out"; then
+        jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$out"
+    else
+        printf '%s\n' "$out"
+    fi
+}
+
 # What a final message (a Stop hook has it) claims: its last non-empty line when that is a
 # protocol line (a RESULT question line carries the ask above it as "ask"), else an ask in plain
 # text at its end (askof) as a question claim, else nothing.
 message_claim() { # node, message
-    printf '%s' "$2" | jq -Rsc --arg n "$1" "$CLAIM_JQ$ASK_JQ"'
+    local marks
+    marks="$(file_marks "$2" false)"
+    printf '%s' "$2" | jq -Rsc --arg n "$1" --argjson marks "${marks:-[]}" "$CLAIM_JQ$ASK_JQ"'
         split("\n") as $lines
         | ([range(0; $lines | length) | select($lines[.] | test("\\S"))] | last) as $l
         | (if $l == null then null else [$lines[$l] | lineclaim($n)] | .[0] end) as $hit
-        | if $hit != null then
-              (if $hit.result == "question" then ($lines[:$l] | askof) else null end) as $a
-              | $hit + (if $a != null then {ask: $a.text} else {} end)
-          else ($lines | askof) as $a | if $a != null then $a | askclaim else nothing end end'
+        | if $hit != null and $hit.result == "question" then
+              ($lines | turn($marks; 0; $l) | asked_of) as $a
+              | $hit + (if $a != null then {ask: $a.text} else {} end) | with_files($marks; 0; $l)
+          elif $hit != null then $hit
+          else ($lines | length) as $end
+              | ($lines | turn($marks; 0; $end) | askof) as $a
+              | if $a != null then $a | askclaim | with_files($marks; 0; $end) else nothing end end'
 }
 
 # Whether an idle agent's screen says work of its own still runs in the background. Only the
@@ -124,6 +211,8 @@ message_claim() { # node, message
 #   claude    the footer under the input box ("1 shell"), or the spinner line right above it
 #             ("2 shells still running", "Waiting for 1 background agent")
 #   codex     "N background terminal(s) running · /ps to view" among the last lines
+#   agy       "N task(s)" or "N subagent(s)" in the footer, the last line (Herdr says idle while agy
+#             waits for its own subagent), or a text that waits in its queue (agy_queue)
 # No status text is known for other clients: for them nothing is background work.
 background_work() { # client kind, screen text -> 0 when it does
     printf '%s' "$2" | jq -Rse --arg kind "$1" '
@@ -137,7 +226,40 @@ background_work() { # client kind, screen text -> 0 when it does
                             test("^\\s*[✻✽✶✳✢✦∗*·].*\\b[0-9]+ (shells?|monitors?|background (tasks?|agents?|shells?|commands?))\\b")))
           elif $kind == "codex" then
               any($l[-8:][]; test("^\\s*[0-9]+ background terminals? running · /ps"))
+          elif $kind == "agy" then
+              ($l[-1] // "" | test("(^|\\s)[1-9][0-9]* (tasks?|subagents?)\\b"))
+                or any($l[-12:][]; test("^\\s*Press up to edit queued messages"))
           else false end' >/dev/null 2>&1
+}
+
+# agy_box SCREEN: 0 when agy shows its input box, or when nothing could be read of the screen. The box is
+# at the bottom: a ">" right under a rule (a "❯" is the prompt of a shell), only the indented lines of a
+# draft, a closing rule, then at most two footer lines. An earlier prompt in the transcript has the same
+# ">" under a rule, but the answer follows it; a menu item or an answer after the closing rule is no footer
+agy_box() {
+    [ -z "${1//[[:space:]]/}" ] || awk '
+        { line = ($0 ~ /^──────────/) }
+        rule && /^>( |$)/ { at = "draft"; rule = 0; next }
+        at == "draft" { if (line) { at = "footer"; n = 0 } else if (NF && !/^  /) at = ""; rule = line; next }
+        at == "footer" && NF { if (line || ++n > 2 || /^[ \t]*([0-9]+[.)]|>|❯|›|●|○)/) at = "" }
+        { rule = line }
+        END { exit (at != "footer") }' <<<"$1"
+}
+# agy_busy SCREEN: 0 when agy goes on by itself though Herdr says idle: a subagent of it runs (the last
+# line), or a text waits in its queue. A task alone, such as a server, does not count: agy takes a text
+agy_busy() {
+    agy_queue "$1" || awk 'NF { l = $0 } END { exit !(l ~ /(^|[ \t])[1-9][0-9]* subagent/) }' <<<"$1"
+}
+# agy_queue SCREEN: 0 when a text waits in agy's queue; agy reads it only after its present work
+agy_queue() { grep -q '^[[:space:]]*Press up to edit queued messages' <<<"$1"; }
+# agent_turn AGENT STATUS AGENT-LIST-JSON: the Herdr status, but working for an agy that goes on by
+# itself while Herdr says idle (agy_busy). The client is the one Herdr names: an agent can have any name
+agent_turn() {
+    case "$2" in idle | done)
+        if [ "$(jq -r --arg a "$1" '[(.result.agents // .agents // [])[]? | select(.name == $a)][0].agent // ""' <<<"$3" 2>/dev/null)" = agy ] &&
+            agy_busy "$(screen_of "$1" visible 40)"; then echo working; return 0; fi ;;
+    esac
+    printf '%s\n' "$2"
 }
 
 # What one more look says about a finished agent with background work, from the verdict kept for

@@ -43,6 +43,7 @@ run_one() {
     fields="$(jq -r '[.kind, .session, .repo, .lane, .node, .reason, .run, .ref] | map(. // "" | tostring | gsub("[\n\u001f]"; " ")) | join("\u001f")' <<<"$line" 2>/dev/null)" || return 0
     IFS=$'\037' read -r kind session repo lane node reason run ref <<<"$fields"
     # its own process group, so the timeout stops what the command started too
+    ot_begin
     set -m
     # no mark of the event, panel or tick path that started it: the hook is the user's own command
     HERDR_GRAPH_EVENT_JSON="$line" HERDR_GRAPH_EVENT_KIND="$kind" HERDR_GRAPH_EVENT_SESSION="$session" \
@@ -57,6 +58,8 @@ run_one() {
     ( sleep "$limit" && { : >"$timed_out"; kill -TERM -- "-$pid" 2>/dev/null; sleep 2; kill -KILL -- "-$pid" 2>/dev/null; } ) >/dev/null 2>&1 &
     watch=$!
     wait "$pid"; rc=$?
+    # one line a hook run in the operation time log (src/optime.sh), its timeout or failure included
+    ot_end "hook:$name"
     # the watchdog and its sleep (kill_tree: pgrep, else ps)
     kill_tree "$watch"
     what=""

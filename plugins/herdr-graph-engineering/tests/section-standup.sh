@@ -106,7 +106,7 @@ check_eq "started: not before work starts" "0" "$(sul e '(.standup.entries // []
 su lane node --repo "$SU_REPO" --lane e --node impl --status running --agent claude-e >/dev/null 2>&1
 su engine tick --repo "$SU_REPO" >/dev/null 2>&1
 check_eq "started: once the lane starts work" "started" "$(sul e '[.standup.entries[] | select(.by == "engine")][0].type')"
-check_eq "started: the first sentence of the idea, as one short line" 'ship the timeline' "$(sul e '.standup.entries[0].text')"
+check_eq "started: the first sentence of the idea, as one short line" 'Ship the timeline' "$(sul e '.standup.entries[0].text')"
 check_eq "engine entries hold no absolute path and stay short" "[]" "$(suj e '[.standup.entries[] | select(.by == "engine") | select((.text | length) > 120 or (.text | test("(^|[^A-Za-z0-9])/[A-Za-z0-9._-]+/")))]')"
 su lane set --repo "$SU_REPO" --lane e --key pr --value "$SU_PR" >/dev/null 2>&1
 sugh "{\"$SU_PR\": $(supr 7 feat/e OPEN)}"

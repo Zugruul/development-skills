@@ -13,6 +13,7 @@ import {sessionNotes} from '../src/source/live-source.js';
 import {effectTarget, INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
 import {mockEffects} from '../src/source/effects.js';
 import {RowView} from '../src/ui/RowView.js';
+import {theme} from '../src/ui/theme.js';
 
 chalk.level = 3; // truecolor escapes in the fake terminal, as a real one gets them
 
@@ -106,7 +107,8 @@ test('a click on [delete] asks [confirm deletion?] in red; a click on that delet
   const frame = render(<RowView row={row} selected width={WIDTH} noteArmed />).lastFrame() ?? '';
   assert.ok(strip(frame).includes(NOTE_CONFIRM), 'the button reads [confirm deletion?]');
   assert.ok(!strip(frame).includes(NOTE_DELETE));
-  assert.ok(frame.includes('48;2;224;108;117'), 'drawn in red (the red of the theme behind it)');
+  const red = parseInt((theme.red ?? '').slice(1), 16);
+  if (theme.red) assert.ok(frame.includes(`48;2;${red >> 16};${(red >> 8) & 255};${red & 255}`), 'drawn in red (the red of the theme behind it)');
   const b = noteButton(true, WIDTH);
   assert.equal(strip(frame).indexOf(NOTE_CONFIRM), b.from, 'drawn where a click is tested');
   const [done, e2] = click(armed, line, b.from);

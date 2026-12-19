@@ -3,6 +3,7 @@
 // Data only (panel/module-kinds.txt): no terminal cells; model/standup-cells.ts draws it.
 
 import {laneKey} from './derive.js';
+import {openFirst} from './epics.js';
 import type {Lane, Standup, StandupEntry} from './types.js';
 
 export const NO_STANDUP: Standup = {entries: [], in_progress: null, shared: null, unshared: 0};
@@ -161,10 +162,21 @@ export function applyStandupShared<T extends {readonly lanes: readonly Lane[]}>(
 /** Only the writes the view does not show yet (a lane gone, or past the timeout, is dropped). */
 export function reconcileStandupShared(map: StandupShared, snap: {readonly lanes: readonly Lane[]}, now = Date.now()): StandupShared {
   if (!map.size) return map;
-  const byKey = new Map(snap.lanes.map((l) => [laneKey(l), l]));
+  const byKey = openFirst(snap.lanes);
   const kept = new Map([...map].filter(([k, o]) => {
     const l = byKey.get(k);
     return l !== undefined && now - o.at < STANDUP_SHARED_TIMEOUT_MS && !agrees(l, o);
   }));
   return kept.size === map.size ? map : kept;
+}
+
+/** The newest entry of a lane's standup: where [share all] puts the marker (as the [ ] click on it); null with no entry. */
+export function newestEntry(lane: Lane): number | null {
+  const ids = standupOf(lane).entries.map((e) => e.id);
+  return ids.length ? Math.max(...ids) : null;
+}
+
+/** Whether [share all] has something to share: an entry (not excluded) the marker does not cover yet. */
+export function canShareAll(lane: Lane): boolean {
+  return standupBadge(lane) > 0;
 }

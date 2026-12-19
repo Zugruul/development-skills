@@ -3,6 +3,8 @@
 // panel reads are typed; the engine may add more, and the panel ignores them.
 
 /** The engine's shown state of a lane (src/state.sh), in display order. */
+import type {FileRef} from './file-refs.js';
+
 export type Section =
   | 'needs'
   | 'monitoring'
@@ -18,8 +20,9 @@ export type Section =
   | 'done'
   | 'closed';
 
-/** 'starting': the engine claimed the node and its agent is starting (lane.sh); drawn as running. */
-export type NodeStatus = 'waiting' | 'starting' | 'running' | 'done' | 'failed' | 'blocked' | 'skipped';
+/** 'starting': the engine claimed the node and its agent is starting (lane.sh); drawn as running.
+ * 'paused': panel only (model/pause.ts shownLane), a running node of a paused lane; view.json never has it. */
+export type NodeStatus = 'waiting' | 'starting' | 'running' | 'paused' | 'done' | 'failed' | 'blocked' | 'skipped';
 
 /**
  * A gate run as the panel shows it, from the engine's heartbeat (scripts/gate.sh,
@@ -164,6 +167,25 @@ export interface MonitorFacts {
   readonly source?: string;
   /** On WSL, the Windows form of source (wslpath -w); missing elsewhere. */
   readonly source_win?: string;
+  /** A failed check (view.json monitor.check_failed, src/view.sh): one card item with [why] and [fix]; missing while no check failed. */
+  readonly check_failed?: MonitorCheckFailed;
+}
+
+/** A failed monitor check as one item: under NEXT (tier next) or NEEDS YOU (tier needs); fix: the one safe recovery, sent to the orchestrator. */
+export interface MonitorCheckFailed {
+  readonly node: string;
+  readonly agent: string;
+  readonly check: string;
+  /** The report path the step named; '' when none. */
+  readonly ref: string;
+  readonly at: string;
+  /** The report's last "check <n>: <ok|warn|fail>, ..." line; '' when the report has none. */
+  readonly summary: string;
+  readonly fails: number;
+  /** The newest open finding id, or ''. */
+  readonly finding: string;
+  readonly tier: 'next' | 'needs';
+  readonly fix: {readonly kind: 'route' | 'rerun'; readonly text: string};
 }
 
 /** An ingest lane's row facts (view.json ingest, src/view.sh from its status.json, references/ingest.md). */
@@ -185,13 +207,54 @@ export interface IngestFacts {
   readonly last_fetch: string | null;
   readonly next_fetch: string | null;
   readonly error: {readonly text: string; readonly fails: number} | null;
+  /** Every task of the last fetch by upstream status (view.json ingest.board); absent from an older engine. */
+  readonly board?: IngestBoard;
+}
+
+/** One task of an ingest board: sanitized fields only (references/ingest.md "The board"). */
+export interface BoardTask {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  /** The upstream status name (a ClickUp or Jira status), or null when the adapter gives none. */
+  readonly status: string | null;
+  /** open or closed. */
+  readonly state: string;
+  /** The names of the lanes that work on it: the lane it fed and every linked lane. */
+  readonly lanes: readonly string[];
+  /** The upstream handles of its assignees; empty when none or from an older engine. */
+  readonly assignees: readonly string[];
+  /** The group of its status (not-started, active, done, closed), or null when none is known. */
+  readonly group: string | null;
+}
+
+/** A section of an ingest board: a label, its group and the upstream statuses it holds, in the order of the board. */
+export interface BoardSection {
+  readonly label: string;
+  readonly group: string | null;
+  readonly statuses: readonly string[];
+}
+
+/** An ingest lane's board (view.json ingest.board). statuses: the ones to show, in order; empty: every status present. */
+export interface IngestBoard {
+  readonly statuses: readonly string[];
+  readonly at: string | null;
+  readonly items: readonly BoardTask[];
+  /** The handle of the user on the source (the owner filter's me), or null. */
+  readonly me: string | null;
+  /** The finished tasks the fetch keeps: those of the last done_days days, or null. */
+  readonly done_days: number | null;
+  /** The workflow file the sections come from, or null. */
+  readonly workflow: string | null;
+  /** The sections in order; absent: one per status of `statuses`. */
+  readonly sections?: readonly BoardSection[];
 }
 
 /** One run of a node: a "<node> running" history line and the end line after it (src/view.sh). */
 export interface Run {
   readonly s: string | null;
   readonly e: string | null;
-  /** pass, fail, changes, done, failed, skipped, running, or unknown (no end recorded). */
+  /** pass, fail, changes, done, failed, skipped, running, or unknown (no end recorded); panel only: paused (model/pause.ts). */
   readonly result: string;
   /** The run's number in the node's whole history (PR 6); missing in an older view. */
   readonly n?: number;
@@ -234,6 +297,10 @@ export interface Check {
   readonly status?: string;
   readonly conclusion?: string | null;
   readonly state?: string;
+  /** Its page on GitHub or of its CI: a CheckRun has detailsUrl, a StatusContext targetUrl. */
+  readonly detailsUrl?: string | null;
+  readonly completedAt?: string | null;
+  readonly targetUrl?: string | null;
 }
 
 export interface PullRequest {
@@ -246,6 +313,8 @@ export interface PullRequest {
   /** The mock's CI roll-up, or the facts cache's list of checks. */
   readonly checks?: 'pass' | 'fail' | 'pending' | readonly Check[] | null;
   readonly error?: string;
+  /** The commit its branch is at; missing on a mentioned pull request. */
+  readonly headRefOid?: string;
 }
 
 export interface Question {
@@ -271,6 +340,16 @@ export interface Question {
   readonly ref?: string;
   /** Its answer options (lane.sh ask --option), in their order: the panel offers them as buttons. */
   readonly options?: readonly string[];
+  /** The files it is about (lane.sh ask --file), with their open buttons (model/file-refs.ts). */
+  readonly files?: readonly FileRef[];
+}
+
+/** A ui-design hub decision a lane waits on (src/uiasks.sh): the hub card, the hub page of its port, its ask time (epoch s). */
+export interface UiAsk {
+  readonly id: string;
+  readonly title: string;
+  readonly url: string;
+  readonly created: number;
 }
 
 /** A live ask of an agent (its screen or its Stop hook): a reason of its own, beside the recorded questions. */
@@ -281,6 +360,8 @@ export interface LiveAsk {
   /** The ask's generation (src/view.sh: a hash of its text, the agent's run and its Herdr state seq):
    * a new ask of the same agent has a new one. An older view.json has none (model/requests.ts askGen). */
   readonly gen?: string;
+  /** The files it is about (the agent's FILE lines). */
+  readonly files?: readonly FileRef[];
 }
 
 export interface Goal {
@@ -361,11 +442,12 @@ export interface StandupDay {
   readonly day: string;
   readonly done: readonly StandupDone[];
 }
-/** One repository and project of the standup screen (model/standup-summary.ts standupGroups): its heading, then its Still going, then its days. */
+/** One repository of the standup screen (model/standup-summary.ts standupGroups): its heading, then its Still going, then its days, its items by project. */
 export interface StandupGroup {
   readonly repo: string;
+  /** Always null: the screen shows no project heading (kept for the view contract). */
   readonly project: string | null;
-  /** The heading: "repo (project)", or the repository alone. */
+  /** The heading: the repository. */
   readonly label: string;
   readonly still_going: readonly StandupGoing[];
   readonly days: readonly StandupDay[];
@@ -379,6 +461,8 @@ export interface StandupArchiveCounts {
 export interface StandupSummary {
   readonly since: string;
   readonly today: string;
+  /** The plain summary on top (1 to 3 sentences, written by the engine); absent in a file of an older engine. */
+  readonly summary?: string;
   readonly still_going: readonly StandupGoing[];
   readonly days: readonly StandupDay[];
   /** What the standup archive holds (lane.sh standup archive): absent before the first archive run. */
@@ -386,7 +470,7 @@ export interface StandupSummary {
   /** The repositories it holds (one summary per lane folder, merged). */
   readonly roots: readonly string[];
 }
-/** The GitHub facts block of a view.json entry, copied from the facts cache (gh-facts.json). */
+/** The GitHub facts block of view-repos.json, copied from the facts cache (gh-facts.json); an older engine has it in each view.json entry. */
 export interface GhFacts {
   readonly fetched_at: string | null;
   readonly ok_at: string | null;
@@ -416,6 +500,22 @@ export interface Orchestrator {
 export interface RepoFacts {
   readonly orchestrators: readonly Orchestrator[];
   readonly keeps: readonly {readonly root: string; readonly value: string; readonly from: string}[];
+  /** The facts cache state of the folder's repository; missing from an older engine: each lane has its copy. */
+  readonly gh?: GhFacts;
+}
+
+/** The pause of a lane (view.json paused): who set it ('' when not known), its reason, its time, and the lane or pull request it waits for. */
+export interface Pause {
+  readonly by: string;
+  readonly text: string;
+  readonly at: string;
+  readonly until?: {readonly lane?: string; readonly pr?: string};
+}
+
+/** Who moves a merged or done lane on (view.json finish, src/afk.sh finish_owner). */
+export interface LaneFinish {
+  readonly by: 'engine' | 'user';
+  readonly why: string;
 }
 
 export interface Lane {
@@ -440,13 +540,26 @@ export interface Lane {
   readonly state_since: string | null;
   /** Each live ask of an agent (view.json asks[]); missing in an older view. */
   readonly asks?: readonly LiveAsk[];
+  /** Each ui-design hub decision an agent of the lane waits on (view.json ui_asks[]): its card id and title,
+   * its hub page and when it was asked; missing in an older view. */
+  readonly ui_asks?: readonly UiAsk[];
+  /** The lane is paused (view.json paused); missing when it is not, or in an older view. */
+  readonly paused?: Pause | undefined;
   /** The section without needs (view.json): where the lane goes once nothing waits for the user. */
   readonly base_section?: Section;
+  /** Who finishes a merged or done lane (view.json finish); missing in an older view (the lane is then the user's). */
+  readonly finish?: LaneFinish | null;
   /** Panel only (model/addressed.ts): "answer sent 12s ago" until the engine agrees. */
   readonly addressedNote?: string;
   readonly closed: string | null;
   /** The id of the lane's last close (view.json close_id; lane.sh close writes it): the CLOSED snapshot hash. */
   readonly close_id?: string;
+  /** The id of the lane's epic (view.json epic); missing when it has none, or in an older view. */
+  readonly epic?: string;
+  /** When the lane was made (view.json created); missing in an older view. */
+  readonly created?: string;
+  /** The lane's priority: emergency, high, normal or low (view.json priority); missing when none is set, or in an older view. */
+  readonly priority?: string;
   /** The live orchestrators (view.json orchestrators, the same list on every entry); missing in an older view. */
   readonly orchestrators?: readonly Orchestrator[];
   /** The repository's closed-keep, {value: all or N, from}; missing in an older view: all. */
@@ -476,12 +589,24 @@ export interface Lane {
   readonly ingest?: IngestFacts;
   /** The ingest lane and item a lane was fed from (view.json ingest_from); absent for every other lane. */
   readonly ingest_from?: {readonly lane: string; readonly id: string};
+  /** The session needs linked to the lane that wait while it works (view.json waiting_needs, src/view.sh WAITING_NEEDS_JQ): not under NEEDS YOU until it settles. */
+  readonly waiting_needs?: readonly {readonly session: string; readonly id: number; readonly title: string}[];
+  /** The lane's lifecycle (view.json lifecycle, model/lifecycle.ts); absent when the lane joined none. */
+  readonly lifecycle?: LaneLifecycle;
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
   /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
   readonly next_step?: {readonly station: string; readonly kind?: 'node' | 'post'; readonly waits_for: string} | null;
   /** The lane file's absolute path, for [open lane history]. */
   readonly lane_file?: string;
+  /** A failed or running GitHub check does not block the lane's merge (view.json ci_ignored: ignore-ci, or the gate policy). */
+  readonly ci_ignored?: boolean;
+  /** After how many seconds with no work a problem of the lane is stuck (view.json stuck_after). */
+  readonly stuck_after?: number;
+  /** The lane's open pull request has a merge conflict with its base (view.json conflict). */
+  readonly conflict?: boolean;
+  /** The cards of this lane the user dismissed, by what they are about (model/lane-next.ts cardId; ui-asks.sh dismiss-card). */
+  readonly dismissed_cards?: readonly string[];
   /** What the merge waits for (merge.sh's last check). */
   readonly waiting_merge?: string;
   /** The newest review summary of the lane (view.json "review", from the reviewer's <report>.summary.json); null or missing: none. */
@@ -606,6 +731,28 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** The files it is about (session.sh add --list needs --file). */
+  readonly files?: readonly FileRef[];
+  /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */
+  readonly alert?: AlertRef;
+}
+
+/** An alert and its occurrence: a dismissal hides this occurrence only (source/ui-state.ts). */
+export interface AlertRef {
+  readonly key: string;
+  readonly of: string;
+  /** What the fetcher got, for [why] and [fix] (model/alert-why.ts); only the stale GitHub facts have it. */
+  readonly detail?: AlertDetail;
+}
+
+/** The facts of a GitHub fetch fault (gh/status.json): the raw error texts and the times of the tries. */
+export interface AlertDetail {
+  readonly error: string;
+  readonly firstError?: string;
+  readonly kind?: string;
+  readonly since?: string;
+  readonly nextAt?: string;
+  readonly tries?: readonly {readonly at: string; readonly error: string}[];
 }
 
 /** A note of the user's (the note skill, session.sh idea): a name and its entries, oldest first. Not a lane. */
@@ -614,6 +761,79 @@ export interface UserNote {
   readonly name: string;
   readonly at?: string;
   readonly entries: readonly {readonly text: string; readonly at: string}[];
+}
+
+/** The top tabs of the panel: the lanes, the epics, the standup. */
+export type Screen = 'control' | 'epics' | 'standup';
+
+/** The state of an epic's work, from its open lanes (view.schema.json epicWork); close: every lane is closed. */
+export type EpicWork = 'needs' | 'working' | 'landable' | 'queued' | 'quiet' | 'close';
+
+/** The open and queued lanes of a group, by what their work is. */
+export interface EpicOpen {
+  readonly needs: number;
+  readonly working: number;
+  readonly landable: number;
+  readonly queued: number;
+  readonly quiet: number;
+}
+
+export interface EpicRepo {
+  readonly root: string;
+  readonly repo: string;
+}
+
+/** A lane as epic.sh show --json names it in its epic. */
+export interface EpicLane {
+  readonly lane: string;
+  readonly place: string;
+  readonly work: string;
+  readonly section: string;
+  readonly root: string;
+  readonly repo: string;
+}
+
+/** The counts of an epic, or of the lanes with no epic, over every repository (epic.sh show --json). */
+export interface EpicGroup {
+  readonly id: string;
+  readonly name: string;
+  readonly work: EpicWork;
+  readonly work_text: string;
+  readonly total: number;
+  readonly closed: number;
+  readonly open: EpicOpen;
+  readonly repos: readonly EpicRepo[];
+  readonly lanes: readonly EpicLane[];
+}
+
+/** One epic: its counts and what the user decided. done: the "done when" sentence; initiative: an id, empty when none. */
+export interface Epic extends EpicGroup {
+  readonly done: string;
+  readonly initiative: string;
+  readonly state: 'open' | 'parked' | 'closed';
+  readonly closed_at: string;
+  /** False: an id of a lane that the list of epics does not have. */
+  readonly known: boolean;
+}
+
+export interface Initiative {
+  readonly id: string;
+  readonly name: string;
+}
+
+/** The output of epic.sh show --json, as far as the panel reads it. The lists are in the order of the user. */
+export interface EpicsShow {
+  readonly warning: string;
+  readonly missing: readonly string[];
+  readonly initiatives: readonly Initiative[];
+  readonly epics: readonly Epic[];
+  readonly none: EpicGroup;
+}
+
+/** The panel's last read of the epics (source/epics-source.ts): data null until the first good one; error: why the last read failed, else empty. */
+export interface EpicsRead {
+  readonly data: EpicsShow | null;
+  readonly error: string;
 }
 
 /** One read of every repository's view.json, plus the session needs. */
@@ -628,10 +848,46 @@ export interface ViewSnapshot {
   readonly now: string;
   /** Files that could not be read or parsed; their last good lanes stay. */
   readonly problems?: readonly string[];
+  /** The newest view_version this panel does not know, while a view.json has one (its line is in `problems`). */
+  readonly viewNewer?: number;
   /** "GitHub facts stale since ..." while the facts fetcher is stale, else empty or missing. */
   readonly ghStale?: string;
   /** The repository facts of every lane folder (view-repos.json); missing from an older engine: the lanes' copies. */
   readonly repos?: RepoFacts;
   /** The standup summary of every lane folder (view-standup.json, merged); undefined: no folder has it yet (an older engine). */
   readonly standup?: StandupSummary;
+  /** Why the engine could not build the standup summary (view-standup.error), else missing. */
+  readonly standupError?: string;
+  /** The epics; missing when nothing gives them (an older engine, no file of the epics yet). */
+  readonly epics?: EpicsRead;
+}
+
+/** One stage of a lane's lifecycle (view.json lifecycle.stages). */
+export interface LifecycleStage {
+  readonly id: string;
+  readonly on: string;
+  readonly by: 'plugin' | 'me';
+  readonly status: string | null;
+  readonly manual: boolean;
+  readonly lane: 'done' | 'closed' | null;
+  readonly done: boolean;
+  /** When the lane entered it, and who moved it (plugin, me, catch-up). */
+  readonly at: string | null;
+  readonly who: string | null;
+}
+
+/** A lane's lifecycle (view.json lifecycle, references/lifecycle.md). */
+export interface LaneLifecycle {
+  readonly name: string;
+  readonly file: string | null;
+  readonly items: readonly string[];
+  readonly stage: string | null;
+  readonly status: string | null;
+  readonly lane: 'done' | 'closed' | null;
+  /** When the lane entered its stage: a stage may take days. */
+  readonly since: string | null;
+  readonly stages: readonly LifecycleStage[];
+  readonly next: {readonly id: string; readonly on: string; readonly by: 'plugin' | 'me'; readonly status: string | null} | null;
+  readonly problem: {readonly stage: string; readonly at: string | null} | null;
+  readonly deploy_window: string | null;
 }

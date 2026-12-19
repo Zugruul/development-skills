@@ -33,7 +33,7 @@ Spot it **before** starting a lane:
 The orchestrator bumps right before a merge, one pull request at a time:
 
 1. Run the plugin's `bump-at-merge.sh` in the lane's checkout (the `orchestrate` skill has the command; `--base origin/<branch>` for a pull request that does not target the default branch; `--level patch|minor|major` to choose the step; without it, a later run keeps a larger step an earlier one took). It takes the next version from the base, sets it in both plugin manifests, the marketplace entry and `herdr-plugin.toml`, and commits it. It merges the base only when the base moved the version of a changed plugin since the branch left it.
-2. Push the lane branch and wait for CI.
+2. Push the lane branch and wait for CI: run the plugin's `pr-ci.sh --pr <url> --repo <repo> --wait --timeout <seconds>`. It reads the facts cache and sends nothing to GitHub. Never wait in a loop with `gh pr checks`, `gh pr view` or `gh run`: one `gh pr checks` is 4 GraphQL requests of the limit that every lane shares.
 3. Merge (`merge.sh run`, or the user merges). `merge.sh` accepts these commits after the gate: version lines and clean merges of the base need no new gate.
 4. If another pull request merges first, no agent is needed for the version. When GitHub reports a conflict, `merge.sh run` (and `sweep`) runs the script itself. If only version lines conflicted, it pushes the lane branch and prints `re-bumped and pushed`; sweep again once CI passes. The gate and review passes still hold. Any other conflict is refused as before, with the branch left as it was. For a missing or stale version without a conflict, or when the user merges, run the script again. It is safe to run again. `merge.sh` fetches the base and refuses a branch with no version above it, so a missing or stale bump cannot merge through it. Its `next:` action is this script and a push.
 
@@ -42,6 +42,8 @@ The script knows the `plugins/<name>/` layout only (`BUMP NOTHING` elsewhere): i
 ## One writer per checkout
 
 **One writer per checkout.** Only one agent edits a given worktree at a time. Two writers in one checkout interleave edits, commit each other's half-finished work and break each other's tests. A second implementer gets its own lane and worktree. Readers (reviewers, investigators) may share a checkout only if they do not write: no edits, no commits, no `git checkout` of another ref.
+
+A writer that needs a checkout of another repository, or a second checkout, asks first with the options of [Worktree options](worktree-options.md). With "Same lane, new Git worktree", the same agent writes there, in the same lane: it is still one writer per checkout.
 
 ## A reviewer and an implementer on the same pull request
 

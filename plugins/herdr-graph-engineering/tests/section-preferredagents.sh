@@ -90,6 +90,16 @@ pset "claude; second-opinion: codex" >/dev/null
 check "a second opinion takes its own scenario" "KIND codex" "$(kind --role reviewer --scenario second-opinion --not claude)"
 check "a review keeps the default list" "KIND claude" "$(kind --role reviewer --not claude)"
 
+# an AFK second opinion is a fresh agent, also of the orchestrator's own kind
+pset "claude only" >/dev/null
+out="$(kind --role reviewer --scenario second-opinion --not claude)"; rc=$?
+check_rc "only claude: a second opinion is picked" 0 "$rc"
+check "only claude: the second opinion is that kind" "KIND claude" "$out"
+check_absent "a same-kind second opinion is no diversity loss" "DIVERSITY-OFF" "$out"
+check_absent "nor a same-model note" "SAME-KIND" "$out"
+pset "claude; second-opinion: any other" >/dev/null
+check_absent "second-opinion: any other: another kind" "KIND claude" "$(kind --role reviewer --scenario second-opinion --not claude)"
+
 pset "claude, gemini" >/dev/null
 out="$(kind --role implementer --list)"
 check "a kind in the list that is not installed is ignored with a warning" "WARNING gemini is not installed; ignored" "$out"

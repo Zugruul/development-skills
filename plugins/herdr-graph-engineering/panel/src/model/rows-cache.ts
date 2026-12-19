@@ -10,6 +10,7 @@ interface Key {
   readonly allClosed: boolean;
   readonly filter: string;
   readonly width: number;
+  readonly needsOpen?: boolean;
 }
 
 export function createRowsCache(): (key: Key) => readonly Row[] {
@@ -22,7 +23,8 @@ export function createRowsCache(): (key: Key) => readonly Row[] {
       last.flipped === key.flipped &&
       last.allClosed === key.allClosed &&
       last.filter === key.filter &&
-      last.width === key.width
+      last.width === key.width &&
+      last.needsOpen === key.needsOpen
     ) {
       return rows;
     }

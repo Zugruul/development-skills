@@ -19,7 +19,10 @@ import {keyToIntent} from '../src/input/keys.js';
 import {realEffects} from '../src/source/effects.js';
 import {sessionNeeds} from '../src/source/live-source.js';
 import {MockSource} from '../src/source/view-source.js';
-import {INITIAL, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+import {INITIAL as INITIAL_FOLDED, NO_EXTENT, update, type Context, type Effect, type PanelState} from '../src/state/hit.js';
+// the NEEDS YOU list open, as these tests read its rows (test/card-needs.test.tsx: the folded default)
+const INITIAL: PanelStateOpen = {...INITIAL_FOLDED, needsOpen: true};
+type PanelStateOpen = typeof INITIAL_FOLDED;
 import {App} from '../src/ui/App.js';
 import {StartButton} from '../src/ui/StartButton.js';
 import {NO_COLOR} from '../src/ui/theme.js';
@@ -135,7 +138,7 @@ test('a click on [start] starts that item, never a dismiss; key s does the same;
 test('mounted: [start] is drawn as a filled green button left of [x], and shows … while it runs', async () => {
   let release: () => void = () => undefined;
   const app = render(<App source={new MockSource(SNAP)} effects={{run: () => new Promise((r) => { release = () => r(OK); })}} size={{columns: 80, rows: 30}} mouse={false}
-    initial={{cursorId: titleRow(ctxFor(INITIAL).rows, (r) => r.dismiss.kind === 'orch')?.id ?? null}} />);
+    initial={{needsOpen: true, cursorId: titleRow(ctxFor(INITIAL).rows, (r) => r.dismiss.kind === 'orch')?.id ?? null}} />);
   const raw = app.lastFrame() ?? '';
   assert.match(strip(raw), /Reload the plugins\s+\[start\] \[x\]/);
   // the test terminal has no colour: check the element the row draws
@@ -182,7 +185,7 @@ test('a lane head draws [start] left of its badges, bold, and a click there star
   const s = laneHeadStart(flaky, 76, new Map(), new Map());
   assert.deepEqual(s ? [s.from, s.to] : null, [76 - ' ‼ manual'.length - '[start]'.length, 76 - ' ‼ manual'.length]);
   assert.equal((StartButton({text: '[start]'}).props as {bold?: boolean}).bold, true);
-  const app = render(<App source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
+  const app = render(<App initial={{needsOpen: true}} source={new MockSource(SNAP)} effects={{run: async () => OK}} size={{columns: 80, rows: 30}} mouse={false} />);
   assert.match(strip(app.lastFrame()), /flaky-login-test .*\[start\] ‼ manual/);
   app.unmount();
 });
