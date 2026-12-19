@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.1 — 2026-12-19
+
+- fix(herdr-graph-engineering): the full suite passes on main (#1068) (`68bbe646`)
+
 ### v0.149.0 — 2026-12-19
 
 - feat(herdr-graph-engineering): auto-resolve-conflicts setting (#1067) (`080584a8`)
