@@ -15,6 +15,7 @@ import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, r
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
+import {checkFailed, checkFailedWhy, checkFixKey, checkFixMessage} from '../model/monitor-check.js';
 import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
@@ -69,7 +70,7 @@ export type Popup =
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
   /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
    * title archive: A, the standup archive as lane.sh standup archive printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert'}
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert' | 'monitor'}
   /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
   | {readonly kind: 'look'; readonly cursor: number}
   /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
@@ -641,6 +642,17 @@ function alertFix(state: PanelState, n: OrchestratorNeed, ctx: Context): [PanelS
   const targets = closedTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
   if (!targets.length) return [{...state, message: NO_ORCHESTRATOR}, null];
   return [{...state, message: ''}, {type: 'alertFix', key, title: n.title ?? shortTitle('', n.text), targets, message: alertFixMessage(n, [...ctx.lanes.values()])}];
+}
+
+/** [fix] of a failed monitor check: its one safe recovery to the first live orchestrator, once per failed check; the panel runs no fix itself. */
+function checkFix(state: PanelState, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
+  const f = lane ? checkFailed(lane) : null;
+  if (!lane || !f) return [{...state, message: 'that item is gone'}, null];
+  const key = checkFixKey(lane, f);
+  if (state.handed.has(key)) return [{...state, message: 'the fix is asked already: nothing sent again'}, null];
+  const targets = closedTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+  if (!targets.length) return [{...state, message: NO_ORCHESTRATOR}, null];
+  return [{...state, message: ''}, {type: 'alertFix', key, title: `${lane.lane} ${f.check}`, targets, message: checkFixMessage(lane, f)}];
 }
 
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
@@ -1363,11 +1375,15 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return lane && m.ref.kind === 'request' ? answerPopup(state, lane, m.ref.ref) : [{...state, message: 'nothing to answer here'}, null];
     case 'start':
       return startOf(state, moveTitleRow(m) ?? undefined, lane, ctx);
-    case 'why':
+    case 'why': {
+      const cf = m.kind === 'monitor-check' && lane ? checkFailed(lane) : null;
+      if (cf && lane) return [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'monitor', text: checkFailedWhy(lane, cf), scroll: 0}}, null];
       return m.kind === 'alert' && m.need ? [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'alert', text: alertWhyText(m.need, [...ctx.lanes.values()]), scroll: 0}}, null]
         : [{...state, message: 'nothing to explain here'}, null];
+    }
     case 'fix': case 'approve': {
       if (m.kind === 'alert' && m.need) return alertFix({...state, cardArmed: null}, m.need, ctx);
+      if (m.kind === 'monitor-check') return checkFix({...state, cardArmed: null}, lane, ctx);
       const next = lane ? laneNext(lane) : null;
       const over = handOver(m);
       if (!lane || !next?.wanted || over?.act !== intent.act) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
@@ -1522,7 +1538,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
     case 'note':
-      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
+      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' || popup.title === 'monitor' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];

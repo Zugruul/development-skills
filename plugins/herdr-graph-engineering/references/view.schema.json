@@ -910,7 +910,25 @@
         "error": {"type": "integer"},
         "stages": {"type": "object", "additionalProperties": {"type": "string"}},
         "routed": {"type": "integer"},
-        "updated": {"type": "string"}
+        "updated": {"type": "string"},
+        "check_failed": {"description": "A failed check of its agent (NODE <n> STEP: <check> fail <report>): one item with [why] and [fix]; missing once a later check passes.", "$ref": "#/$defs/monitorCheckFailed"}
+      }
+    },
+    "monitorCheckFailed": {
+      "description": "A failed monitor check as one item (references/monitor.md, \"A failed check\").",
+      "type": "object",
+      "required": ["node", "check", "ref", "summary", "fails", "finding", "tier", "fix"],
+      "properties": {
+        "node": {"type": "string"},
+        "agent": {"type": "string"},
+        "check": {"type": "string"},
+        "ref": {"description": "The report path the step named.", "type": "string"},
+        "at": {"type": "string"},
+        "summary": {"description": "The report's last \"check <n>: <ok|warn|fail>, ...\" line; empty when none.", "type": "string"},
+        "fails": {"description": "Its fail lines in a row at the end of the report.", "type": "integer"},
+        "finding": {"description": "The newest open finding id, or empty.", "type": "string"},
+        "tier": {"enum": ["next", "needs"]},
+        "fix": {"type": "object", "required": ["kind", "text"], "properties": {"kind": {"enum": ["route", "rerun"]}, "text": {"type": "string"}}}
       }
     },
     "ingestFacts": {
