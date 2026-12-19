@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.147.1 — 2026-12-19
+
+- fix(herdr-graph-engineering): coalesce queued engine ticks (#1061) (`16d92c1e`)
+
 ### v0.147.0 — 2026-12-19
 
 - feat(herdr-graph-engineering): opt-in artifact-proofs setting (#1059) (`b8c04d77`)
