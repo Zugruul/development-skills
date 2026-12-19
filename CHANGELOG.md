@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.2 — 2026-12-19
+
+- fix(herdr-graph-engineering): a stale gate run never records over a newer run (#1069) (`25d0628f`)
+
 ### v0.149.1 — 2026-12-19
 
 - fix(herdr-graph-engineering): the full suite passes on main (#1068) (`68bbe646`)
