@@ -148,14 +148,21 @@ export function startMessage(item: StartItem, now: string): string {
 /** The total cap of one [address all] message: the items that do not fit are named, not sent. */
 const ALL_MAX = 64 * 1024;
 
+/** One item of the items: line: its number, its title and where it comes from ("#611 Reload plugins (orchestrator)"). */
+function itemName(it: StartItem): string {
+  const source = it.kind === 'session-need' ? 'orchestrator' : `lane ${it.lane.lane}`;
+  return `${it.id === null ? '' : `#${it.id} `}${field(it.title).slice(0, 80)} (${field(source)})`;
+}
+
 /**
  * The one message [address all] sends to an orchestrator: every open NEEDS YOU item it owns, each as
- * its own "Start NEEDS YOU item v1" block (the same text [start] sends), in list order. Blocks that
- * would pass ALL_MAX are left out and counted on the last line; at least one block is always sent.
+ * its own "Start NEEDS YOU item v1" block (the same text [start] sends), in list order, after an items:
+ * line that names each one. Blocks that would pass ALL_MAX are left out and counted on the last line;
+ * at least one block is always sent.
  */
 export function addressAllMessage(items: readonly StartItem[], now: string): string {
   const blocks = items.map((it) => startMessage(it, now));
-  const head = `Address all NEEDS YOU items v1\ncount: ${items.length}\nAddress every block below, one at a time, each by "Start NEEDS YOU item" in the orchestrate skill.`;
+  const head = `Address all NEEDS YOU items v1\ncount: ${items.length}\nitems: ${items.map(itemName).join('; ')}\nAddress every block below, one at a time, each by "Start NEEDS YOU item" in the orchestrate skill.`;
   const kept: string[] = [];
   let bytes = platform().utf8Bytes(head);
   for (const b of blocks) {
