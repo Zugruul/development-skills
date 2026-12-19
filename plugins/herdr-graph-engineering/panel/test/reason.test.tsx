@@ -67,7 +67,9 @@ test('every kind of card: the line under the head starts with Reason:, at most 3
     assert.ok(want.split(/(?<=[.!?])\s/).length <= 3, want);
     const lines = textOf(ctxOf(snap, 100, 40));
     assert.match(lines[0] ?? '', /^▌ (NEEDS YOU|NEXT) /);
-    assert.match(lines[1] ?? '', /^▌ Reason: \S/, kind);
+    // a question or a need has its number on the line under the head (moveId), then the Reason
+    const r = /^▌ +#\d+$/.test(lines[1] ?? '') ? 2 : 1;
+    assert.match(lines[r] ?? '', /^▌ Reason: \S/, kind);
   }
 });
 
@@ -187,15 +189,16 @@ test('narrow or short: the Reason wraps, then is cut with …; the link, the but
     const ctx = ctxOf(snap, columns, paneRows, links);
     const lines = textOf(ctx);
     const at = `${columns}x${paneRows}:\n${lines.join('\n')}`;
-    assert.equal(lines.length, 3 + reason + 1, at);
+    assert.equal(lines.length, 3 + reason + 1 + 1, at);
     assert.equal(ctx.card.rows, lines.length);
     assert.equal(ctx.layout.listTop, 2 + lines.length, 'the list starts under the card');
     assert.ok(lines.every((l) => l.length <= columns - 2), at);
     assert.match(lines[0] ?? '', /1 of 2 \[‹\]\[›\]$/, at);
-    assert.match(lines[reason] ?? '', /open file$/, at);
-    assert.match(lines.slice(1, reason + 1).join(' '), /…/, at);
-    assert.match(lines[reason + 1] ?? '', /\[answer\] \[start\]/, at);
-    assert.match(lines[reason + 2] ?? '', /^▌ also: b/, at);
+    assert.match(lines[1] ?? '', /^▌ +#\d+$/, `the question's number: ${at}`);
+    assert.match(lines[reason + 1] ?? '', /open file$/, at);
+    assert.match(lines.slice(2, reason + 2).join(' '), /…/, at);
+    assert.match(lines[reason + 2] ?? '', /\[answer\] \[start\]/, at);
+    assert.match(lines[reason + 3] ?? '', /^▌ also: b/, at);
   }
   const short = textOf(ctxOf(snap, 60, 15, links));
   assert.equal(short.length, 1);

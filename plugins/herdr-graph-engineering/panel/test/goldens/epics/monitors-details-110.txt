@@ -1,6 +1,7 @@
  control│▌epics│standup  ` switches
  ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
  ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
+ ▌                                                                                                         #3
  ▌ Reason: Question 3 text
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
@@ -36,7 +37,6 @@
   ▾ No epic  1 open                                 │
      ● sweep-yard  impl              working 1h 30m │
                                                     │
-  ▸ Done                           1 epic · 14 days │
-                                                    │ [f focus] [S stop → done] [x move to closed]
+  ▸ Done                           1 epic · 14 days │ [f focus] [S stop → done] [x move to closed]
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
