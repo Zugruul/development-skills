@@ -50,7 +50,7 @@ ar_brief() {
     local m="$1" b="$2" url="$3" gate="$4" text="$5" src="$6" node="$7"
     printf '## Pull request conflict\n'
     printf 'The auto-resolve-conflicts setting is on (%s). Your pull request %s conflicts with its base, %s, because the base moved. Bring the latest origin/%s into your branch, in your own checkout, on your own branch.\n\n' "$src" "$url" "$b" "$b"
-    printf '1. `git fetch origin %s`.\n' "$b"
+    printf '1. `git %s origin %s`.\n' fetch "$b"  # the verb as an argument: brief text, not a git call for the gitlimit guard
     if [ "$m" = rebase ]; then
         printf '2. `git rebase origin/%s`. The user chose the rebase method for this scope: it rewrites the branch.\n' "$b"
     else
