@@ -67,6 +67,7 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ### Unreleased — 2026-12-19
 
+- perf(herdr-graph-engineering): the goals tests run well under the section limit (#1072) (`2c2f4c21`)
 - fix(herdr-graph-engineering): standup group tests pass again (#1071) (`a72e6542`)
 - fix(herdr-graph-engineering): test lanes take the branch their worktree made (#1070) (`f84137b0`)
 
