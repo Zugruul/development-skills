@@ -32,8 +32,9 @@ import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove,
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
+import {EPICS_CONFIG, type EpicsConfig} from '../model/epics-config.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
-import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
+import {epicsConfigUpdate, epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {applyEdit} from '../model/editor.js';
 import {shownTab, tabsOf, type DetailTab, type Intent} from './intent.js';
@@ -73,6 +74,8 @@ export type Popup =
   | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert' | 'monitor'}
   /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
   | {readonly kind: 'look'; readonly cursor: number}
+  /** C or [configure] on the epics screen: its settings (model/epics-config.ts); cursor: the selected row. */
+  | {readonly kind: 'epicsConfig'; readonly cursor: number}
   /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
   | {readonly kind: 'files'; readonly buttons: readonly Button[]; readonly cursor: number};
 
@@ -150,6 +153,8 @@ export interface PanelState {
   readonly epicsCursor: EpicCursor | null;
   readonly epicsScroll: number;
   readonly epicsFolds: EpicFolds;
+  /** The settings of the epics screen ([configure], C): the states that hide, the columns that are off, the order; kept in panel-ui.json. */
+  readonly epicsConfig: EpicsConfig;
   /** The row of the epics screen whose marker or number had the last click: the next click on it only selects it. In memory only. */
   readonly epicsHeld: string | null;
   /** The details open on the epics or the standup screen (state/in-place.ts); null: none. In memory only. */
@@ -221,6 +226,7 @@ export type Effect =
   | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
   /** A fold on the epics screen: keep the folds across restarts (source/ui-state.ts). */
   | {readonly type: 'saveEpicsFold'; readonly folds: readonly string[]}
+  | {readonly type: 'saveEpicsConfig'; readonly config: EpicsConfig}
   /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
   | {readonly type: 'saveNeedsFold'; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
@@ -347,6 +353,7 @@ export const INITIAL: PanelState = {
   epicsCursor: null,
   epicsScroll: 0,
   epicsFolds: new Set(),
+  epicsConfig: EPICS_CONFIG,
   epicsHeld: null,
   inPlace: null,
   standupCursor: 0,
@@ -455,6 +462,7 @@ export function effectTarget(e: Effect): string {
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
     case 'saveEpicsFold': return 'save-epics-fold';
+    case 'saveEpicsConfig': return 'save-epics-config';
     case 'saveNeedsFold': return 'save-needs-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
@@ -503,7 +511,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   const hands = effect.type === 'epicsSetup' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
@@ -1039,7 +1047,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
     }
   }
-  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr') return [state, null];
+  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr' || intent.type === 'epicsConfigSet') return [state, null];
+  if (intent.type === 'epicsConfig') return [{...state, message: 'C opens the settings of the epics screen (` shows it)'}, null];
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll' || intent.type === 'standupShareItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -1490,6 +1499,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       default: return [state, null];
     }
   }
+  if (popup.kind === 'epicsConfig') return epicsConfigUpdate(state, popup, intent, ctx);
   if (popup.kind === 'look') {
     // each change is drawn at once and saved at once: there is no apply step
     const save = (look: Look): [PanelState, Effect | null] => [{...state, look}, {type: 'saveLook', look}];

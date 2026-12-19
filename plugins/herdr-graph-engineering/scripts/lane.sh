@@ -1601,7 +1601,7 @@ plan)
     [ -f "$ref" ] || die "NO PLAN FILE: $ref is not a regular file" 2
     pref="$(cd "$(dirname "$ref")" && pwd)/$(basename "$ref")"
     case "$pref" in
-    *.md) phtml="$(bash "$HERE/plan-view.sh" render-file --file "$pref" 2>&1)" || die "the HTML view could not be rendered: $(tail -1 <<<"$phtml")" 1 ;;
+    *.md) phtml="$(bash "$HERE/plan-view.sh" render-file --kind plan --file "$pref" 2>&1)" || die "the HTML view could not be rendered: $(tail -1 <<<"$phtml")" 1 ;;
     *.html) phtml="$pref" ;;
     *) die "NOT A PLAN: $ref is no .md or .html file" 2 ;;
     esac

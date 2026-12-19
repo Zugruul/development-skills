@@ -19,11 +19,13 @@ Run `pwd`. Read the survey report, each step's report or log, the snapshot repor
 - **Waiting.** Wait for a process or a file with `bash {scripts}/wait.sh --timeout <seconds> --pid <pid>` (or `--file <path> [--contains <text>]`, `--gone <path>`): never `pgrep -f` or `grep` on a path that is in your own command line (it finds your own shell), and never a loop without a time limit.
 
 ## Output
-Write the report as Markdown to `{output_path}`:
-1. The outcome in one sentence, as verify found it.
-2. What changed: every file, setting, download and install, with its size and where it is.
-3. The undo list: one step per change, in reverse order (the `.bak` files, what to delete, what to stop).
-4. What the user must still do, and why only they can.
+Write the report as Markdown to `{output_path}`, in the order of `{scripts}/../references/brief-format.md`, "Document views":
+1. `## Outcome`: the outcome in one sentence, as verify found it.
+2. `## What you must still do`: each step only the user can do or decide, with its role tag (`[USER]`), and why only they can.
+3. `## What changed`: every file, setting, download and install, with its size and where it is.
+4. `## Undo list`: one step per change, in reverse order (the `.bak` files, what to delete, what to stop).
+
+Then render its HTML view: `bash {scripts}/plan-view.sh render-file --file {output_path}`. Never write that HTML by hand. The orchestrator opens it for the user.
 
 End the report with a `## Action items` section that the engine reads, in the format of the investigator role: one item per line, `- [<who>] <kind> | <title> | <why> | <target lane or ->`. `[user]` for a step only the user can do or decide. No action: the one line `- none`. When the lane is DONE, the engine adds the user items to NEEDS YOU as one entry for this lane, and queues all `[agent]` items as one lane. A split goes under `## Split suggestion` (the investigator role's format): only the user decides.
 
