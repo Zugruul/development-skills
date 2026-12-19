@@ -1,0 +1,6 @@
+# The Rust toolchain of the engine binary, pinned: every build, lint and test uses this release
+# (rustup reads this file; scripts/engine-preflight.sh installs it). Change it in its own pull request.
+[toolchain]
+channel = "1.99.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

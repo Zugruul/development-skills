@@ -1,0 +1,84 @@
+# The Rust engine of herdr-graph-engineering: one binary, herdr-graph, behind the same script names
+# (docs/engine-rust.md). The bash engine stays the default; scripts/src/bin.sh switches.
+[workspace]
+resolver = "3"
+members = ["crates/cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+# The Google Rust style guide as lints (docs/engine-rust.md, "Code style"). CI runs clippy with
+# -D warnings, so warn fails there too. The only way to lift a lint is
+# #[expect(lint, reason = "...")] on the smallest item: a bare #[allow] fails.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+unused_must_use = "deny"
+rust_2018_idioms = { level = "deny", priority = -1 }
+unreachable_pub = "deny"
+unused_qualifications = "deny"
+
+[workspace.lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "deny"
+missing_safety_doc = "deny"
+multiple_unsafe_ops_per_block = "deny"
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+missing_docs_in_private_items = "deny"
+missing_panics_doc = "deny"
+missing_errors_doc = "deny"
+doc_markdown = "deny"
+borrowed_box = "deny"
+ptr_arg = "deny"
+should_implement_trait = "deny"
+new_without_default = "deny"
+derivable_impls = "deny"
+wrong_self_convention = "deny"
+len_without_is_empty = "deny"
+wildcard_imports = "deny"
+enum_glob_use = "deny"
+unnecessary_unwrap = "deny"
+unnecessary_literal_unwrap = "deny"
+unwrap_used = "deny"
+wildcard_enum_match_arm = "deny"
+wildcard_in_or_patterns = "deny"
+match_wildcard_for_single_variants = "deny"
+missing_assert_message = "deny"
+needless_for_each = "deny"
+string_add = "deny"
+format_push_string = "deny"
+uninlined_format_args = "deny"
+must_use_candidate = "deny"
+double_must_use = "deny"
+disallowed_methods = "deny"
+disallowed_types = "warn"
+suspicious_arithmetic_impl = "deny"
+suspicious_op_assign_impl = "deny"
+cast_possible_truncation = "deny"
+cast_sign_loss = "deny"
+cast_possible_wrap = "deny"
+# workspace-private crates (publish = false): no other team uses them, the guide's own exception
+exhaustive_enums = "allow"
+exhaustive_structs = "allow"
+
+# panic = abort: a panic ends the process (SIGABRT, status 134), never caught (the guide forbids
+# catch_unwind); the bash body is the way back (HERDR_GRAPH_ENGINE=bash)
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+strip = true

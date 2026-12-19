@@ -10,6 +10,10 @@
 # Why a script: an agent's `until ! pgrep -f "<path>"` loop found its own shell, whose command line
 # holds the same path, and ran to the tool's limit; an `until grep -q ...` loop had no limit at all.
 # This one never searches process command lines, and it always ends.
+# The Rust binary runs it when HERDR_GRAPH_ENGINE is auto or rust (src/bin.sh); the body below is the
+# bash engine and the fallback.
+# shellcheck source-path=SCRIPTDIR source=src/bin.sh
+. "$(dirname "${BASH_SOURCE[0]}")/src/bin.sh" && bin_exec wait "$@"
 set -uo pipefail
 
 usage() { echo "usage: wait.sh --timeout S (--pid PID | --file PATH [--contains TEXT] | --gone PATH) [--every S]" >&2; exit 2; }
