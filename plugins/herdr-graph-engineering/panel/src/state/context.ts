@@ -221,7 +221,10 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: suRows, fullRows: Math.max(1, listHeight - 1), top: top(state.standupScroll, state.standupCursor, screen, screen.lines.length, suRows), roots: su?.roots ?? [], ready: su !== undefined,
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
   };
-  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  // no card drawn (m hides it, a short pane): the folded NEEDS YOU header names the current item, never "on the card above"
+  const needsItem = cardH === 0 && state.screen === 'control' ? (current?.tier === 1 ? current : moves.find((m) => m.tier === 1))?.name : undefined;
+  const shownRows = needsItem === undefined ? rows : rows.map((r): Row => (r.kind === 'header' && r.needs === 'folded' ? {...r, item: needsItem} : r));
+  const base: Context = {rows: shownRows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const own = placed ? asDetail(state, placed) : null;
   const lane = placed ?? selectedLane(state, base);
   const tab = shownTab(state.tab, lane);
