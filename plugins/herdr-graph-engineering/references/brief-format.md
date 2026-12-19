@@ -63,13 +63,35 @@ Notes: use GIT_PAGER=cat. Do not bump versions: they are set at merge time.
 Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.sh question` reads these sections for the approval question (running.md, "The approval question"); a plan without them still works, through its fallbacks.
 
 ```markdown
+# <the plan's title>
 ## TL;DR
 <1-3 lines: what the plan does>
+## Goal
+<plain words: why, and what is better after it>
+## What changes for you
+- <what the user sees or does differently>
 ## Decisions
 - S<n> <topic>: a (recommended) … | b …
+## Steps
+1. <one step, plain words>
 ## Risks
 - <secrets, pushes, deletions, migrations, anything that cannot be undone; or "none">
+## Architecture
+<a ```mermaid flowchart (graph TD or graph LR, up to 30 nodes)>
+## Breakdown
+| Step | Work | Depends on |
+## Data model
+## Tests
+## Open questions
+## Changes since revision <n>   (from revision 2 on)
+- <what changed>
 ```
+
+Write it concise and coherent: say each thing once, short sentences, active voice. Part 1 (Goal to Risks) is for a reader who does not code: simple words. Part 2 (Architecture to Open questions) is simple technical English. Use the same names, numbers and decision ids (`S<n>`) in both parts. Put numbers (sizes, effort, counts per step) in a ```chart block of `label: number unit` lines, with an optional `title:` line first; the view draws a bar chart.
+
+`plan-view.sh render` builds the HTML view from this Markdown with one template (`scripts/src/plan-html.awk`): a header, Part 1, Part 2. It draws the Mermaid flowcharts, the `Depends on` column and the charts as SVG, at build time, so the page works offline. A missing section shows as "Not given in this plan." A decision id or a dependency that the plan does not define shows under "Check before you approve". The colour follows the lane; the layout is the same for every plan.
+
+**A preferred presentation.** The setting `plan-format` names it: `default`; `skill:<name>`, a skill for documents or plans that the user prefers; or `command:<command>`, which gets the Markdown path and prints the HTML. Set it in the environment as `HERDR_GRAPH_PLAN_FORMAT` (the user's own; it wins), or in the repository file `.herdr-graph/settings.yaml` as `plan-format` (there no `command:`: a command runs only from the user's environment). With `skill:<name>`, write the HTML view yourself with that skill, beside the Markdown, as `<lane>-plan-r<N>.html`, after the Markdown: `plan-view.sh` keeps it while it is not older than the Markdown, and else renders the default.
 
 ## The pull request section
 
