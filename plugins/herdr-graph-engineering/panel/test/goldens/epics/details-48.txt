@@ -11,7 +11,7 @@
      ● fill-beds               reviewing 1h 30m
 
   ▾ New fence !1 ↔2                   needs you
-    ████░░░░ 2/4  #712 #715
+    ████░░░░ 2/4  2 PRs
  › ▾ ! paint-fence  #712 #715  needs you 1h 30m
   ↓ lines 1–9 of 31 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
