@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.8 — 2026-12-18
+
+- fix(herdr-graph-engineering): the lanes pass counts its gap wait and stop hold as wait, not work, and times its steps (#1037) (`f79af2da`)
+
 ### v0.145.7 — 2026-12-18
 
 - fix(herdr-graph-engineering): a signal and the graph look tick only the repositories whose inputs changed (#1036) (`b971dba4`)
