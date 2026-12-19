@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.147.2 — 2026-12-19
+
+- fix(herdr-graph-engineering): lint passes on main (#1062) (`943ef663`)
+
 ### v0.147.1 — 2026-12-19
 
 - fix(herdr-graph-engineering): coalesce queued engine ticks (#1061) (`16d92c1e`)
