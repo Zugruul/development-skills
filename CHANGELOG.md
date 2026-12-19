@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.23 — 2026-12-19
+
+- fix(herdr-graph-engineering): a lane is never landable on a gate or review pass of an older head (#1053) (`e333b6e1`)
+
 ### v0.145.22 — 2026-12-19
 
 - fix(herdr-graph-engineering): a gate skipped by the gates setting satisfies the needs of the nodes after it (#1051) (`9fb2c275`)
