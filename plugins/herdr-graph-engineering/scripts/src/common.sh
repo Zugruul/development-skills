@@ -731,7 +731,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate gate-policy browser-forbid monitor_allow plan-format"
+REPO_SETTING_KEYS="ignore-ci gate gate-policy browser-forbid monitor_allow plan-format pr-abbrev"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -742,6 +742,25 @@ repo_setting() { # name repo -> the value from the committed file, or nothing
     done
     case " $REPO_SETTING_KEYS " in *" $1 "*) ;; *) return 0 ;; esac
     K="$1" yq -r '.[strenv(K)] // "" | tostring' "$f" 2>/dev/null | sed 's/^true$/on/; s/^false$/off/'
+}
+
+# pr-abbrev: the short name of a repository before a pull request number in the PRs column of the epics
+# screen ("ds#12"; panel model/pr-abbrev.ts). session.sh setting pr-abbrev ABBR --repo DIR writes
+# <lane folder>/pr-abbrev; the committed settings.yaml key pr-abbrev comes after it. None: the panel makes one.
+prabbrev_valid() { [[ "$1" =~ ^[A-Za-z0-9]{1,8}$ ]]; }
+prabbrev_state() { # repo root -> "<abbr>\t<from>": from is repository or repository file; nothing when unset
+    local d v=""
+    d="$(lane_dir "$1" 2>/dev/null)" && { read -r v <"$d/pr-abbrev"; } 2>/dev/null && prabbrev_valid "$v" &&
+        { printf '%s\trepository\n' "$v"; return 0; }
+    v="$(repo_setting pr-abbrev "$1" 2>/dev/null)"
+    ! prabbrev_valid "$v" || printf '%s\trepository file\n' "$v"
+}
+# The repository's name as its pull request URLs have it: from the origin remote, else its folder name.
+prabbrev_name() { # repo root
+    local u
+    u="$(git -C "$1" remote get-url origin 2>/dev/null)" || u=""
+    u="${u%.git}"; u="${u%/}"
+    if [ -n "$u" ]; then printf '%s\n' "${u##*[/:]}"; else printf '%s\n' "${1##*/}"; fi
 }
 
 # The browser check never opens a production site: browser-forbid, a repository setting, is a
