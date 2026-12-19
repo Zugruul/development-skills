@@ -7,8 +7,8 @@
 # event hook run), agent-hook:<event> (hook.sh, a client hook of a graph pane), lane-write (lane.sh,
 # each command that takes the lane lock), resume (resume.sh), close (engine.sh close), notify
 # (notify.sh reconcile), event-tick:N (drift.sh on the event path: its tick of N repositories; all
-# when it ticked every one), brief-send (brief.sh send), panel-refresh (the Ink panel, one line per
-# refresh of its view: panel/src/source/optime.ts).
+# when it ticked every one), step:NAME (a step of the lanes pass, ot_step), brief-send (brief.sh send),
+# panel-refresh (the Ink panel, one line per refresh of its view: panel/src/source/optime.ts).
 # The plugin-health monitor reads it for its p50, p75, p95 and p99 per kind (stream op-times).
 # Builtins only (bash 5 EPOCHREALTIME): no process, one appended line. Bash 3.2 has no
 # EPOCHREALTIME: nothing is timed there. HERDR_GRAPH_TICKTIME=0 turns it off with the tick timings.
@@ -57,5 +57,22 @@ ot_end() {
     local e="${EPOCHREALTIME/[.,]/}"
     ot_add "$1" "$(((10#$e - 10#$OT_T0) / 1000))" "${2:-}"
     OT_T0=""
+    return 0
+}
+
+# ot_step_begin, ot_step NAME [DIR]: the time of one step of a pass, as op "step:NAME" (the time since
+# ot_step_begin or the last ot_step). The lanes pass (signal.sh, notify.sh signal, scan in
+# src/events.sh) times its steps so the plugin-health monitor sees where the pass spends its time.
+# Only where OT_STEPS is set (notify.sh signal): a scan of the panel's refresh writes no step lines.
+OT_S0="" OT_STEPS=""
+ot_step_begin() {
+    [ -n "$OT_STEPS" ] && [ "${HERDR_GRAPH_TICKTIME:-1}" != 0 ] && [ -n "${EPOCHREALTIME:-}" ] || return 0
+    OT_S0="${EPOCHREALTIME/[.,]/}"
+}
+ot_step() {
+    [ -n "$OT_S0" ] && [ -n "${EPOCHREALTIME:-}" ] || return 0
+    local e="${EPOCHREALTIME/[.,]/}"
+    ot_add "step:$1" "$(((10#$e - 10#$OT_S0) / 1000))" "${2:-}"
+    OT_S0="$e"
     return 0
 }

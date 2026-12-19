@@ -342,6 +342,7 @@ owned_view() { # orchestrator name [cached]
 
 scan() { # session, full
     local s="$1" full="$2" name view now before added
+    ot_step_begin
     name="$(orchestrator_name "$s")"
     # one tick per pass: drift.sh's tick covers every repository status.sh reads (lane_repos), the
     # roots of the orchestrator's lanes too, so a full scan runs no tick of its own (the panel's
@@ -349,12 +350,15 @@ scan() { # session, full
     # drift.sh reads the screens, runs the one tick and rewrites view.json after each file of its own
     # it writes (live.json, busy.json): view.json is current, so the events read it as it is
     bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
+    ot_step scan-drift
     view="$(owned_view "$name" cached)"
+    ot_step scan-view
     # a self-update report nobody read yet (self-update.sh report) is an event
     local updates
     updates="$(jq -c 'if (.report // "") == "" then [] else [{repo: .lane_repo, lane: "plugins", node: "", reason: "self-updated", run: "", rev: 0, ref: .stamp, deliver: true}] end' \
         "$(session_dir)/$s.selfupdate.json" 2>/dev/null)" || updates=""
     index_panes "$view"
+    ot_step scan-panes
     # auto-ask (AFK off): each question never put to the user, and each session need, is an event
     local ask=false needs='[]'
     if autoask_active "$s"; then
@@ -375,6 +379,7 @@ scan() { # session, full
         | [($v[] | select(.state == "merged") | [.root, .lane]),
            (($st[0].open // {})[] | select(.reason == "feedback-due") | . as $e | select(any($v[]; .root == $e.repo and .lane == $e.lane)) | [.repo, .lane])]
         | unique[] | @tsv' <<<"$view" 2>/dev/null)
+    ot_step scan-feedback
     # an event raised again (its cause still held after it closed) is raised at most once more per
     # stuck limit of its lane's state (HERDR_GRAPH_STUCK, as engine.sh stuck reads it)
     stuck="$(jq -cn --arg e "${HERDR_GRAPH_STUCK:-}" '{planning: 3600, working: 3600, reviewing: 2700, landable: 1200, merged: 300, done: 600, monitoring: 3600, monitor: 3600}
@@ -445,11 +450,14 @@ scan() { # session, full
     ' <<<"$before")" || { state_unlock; return 1; }
     state_write "$s" "$added"
     state_unlock
+    ot_step scan-events
     remind_user "$s"
+    ot_step scan-remind
     # the panel redraws after a real change
     if [ "$(jq -c '.open | keys' <<<"$before")" != "$(jq -c '.open | keys' <<<"$added")" ] && herdr_bin; then
         bash "$HERE/panel-action.sh" refresh >/dev/null 2>&1 || true
     fi
+    ot_step scan-refresh
 }
 
 # The reminders due to the user, as one notification per lane.

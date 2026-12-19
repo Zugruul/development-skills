@@ -158,9 +158,11 @@ pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
 push) [ -n "$session" ] || usage "$USAGE"; push "$session"; reload_push "$session" ;;
 signal)
     export HERDR_GRAPH_EVENT=1
+    # the lanes pass times its steps (step:NAME in the time log, src/optime.sh ot_step)
+    OT_STEPS=1
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once
-    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; reload_push "$s"; done; }
+    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; ot_step_begin; push "$s"; ot_step push; reload_push "$s"; ot_step reload-push; done; }
     # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5) or more,
     # not back to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
     coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" notify-signal signal_pass ;;
