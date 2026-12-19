@@ -265,18 +265,20 @@ lock() { # repo dir
 }
 
 lock_in() { # folder: take the lock folder inside it
-    local dir="$1" tries=0 pid seen="" hint=""
+    # each holder gets 100 x 0.1 s; the whole wait, across holder changes, HERDR_GRAPH_LOCK_WAIT s (30)
+    local dir="$1" tries=0 total=0 limit="${HERDR_GRAPH_LOCK_WAIT:-30}" start="$SECONDS" pid seen="" hint=""
+    case "$limit" in "" | *[!0-9]*) limit=30 ;; esac
     mkdir -p "$dir"
     LOCK_DIR="$dir/.lock"
     while ! lock_mkdir "$LOCK_DIR"; do
         pid="$(cat "$LOCK_DIR/pid" 2>/dev/null)"
         lock_reap "$LOCK_DIR" && continue
         if [ -n "$pid" ] && [ "$pid" != "$seen" ]; then seen="$pid" tries=0; fi
-        tries=$((tries + 1))
-        if [ "$tries" -ge 100 ]; then
+        tries=$((tries + 1)) total=$((total + 1))
+        if [ "$tries" -ge 100 ] || [ "$total" -ge $((limit * 10)) ] || [ $((SECONDS - start)) -ge "$limit" ]; then
             [ ! -d "$LOCK_DIR.reap" ] || hint="; if no script is running, remove the folder $LOCK_DIR.reap"
             # not ours: clear LOCK_DIR first, so an EXIT trap's unlock never removes the holder's lock
-            hint="LOCKED: $LOCK_DIR is held by process ${pid:-?}$hint"
+            hint="LOCKED: $LOCK_DIR is held by process ${pid:-?} (waited $((SECONDS - start)) s, $total tries)$hint"
             LOCK_DIR=""
             die "$hint"
         fi
