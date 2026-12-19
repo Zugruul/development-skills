@@ -63,6 +63,8 @@ export type Intent =
   | {readonly type: 'open'; readonly url: string}
   /** Open these files or folders, each in the right program (open-files.sh): an open button of a question's files. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
+  /** Alt+1 to Alt+9 in the answer box: open that file of the question (0 is the first); the box and its text stay. */
+  | {readonly type: 'answerFile'; readonly index: number}
   /** O: the files of the selected NEEDS YOU item: its one button at once, several in a list. */
   | {readonly type: 'itemFiles'}
   /** A narrow pane: the detail takes the whole list area, or gives it back. */
