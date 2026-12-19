@@ -45,10 +45,10 @@
 #                                      the event state stays locked (LOCKED), retry
 #   notify.sh answered --repo R --lane L --node N  (lane.sh answer) the node's question is acknowledged
 #   notify.sh gate --repo R --lane L --node N     a gate that ran in its tab recorded itself: an event
-#                                      until acknowledged or the lane closes
+#                                      until acknowledged, superseded or the lane closes
 #   notify.sh recorded --repo R --lane L --node N  (engine.sh tick) the engine recorded a finished
 #                                      RESULT itself (reason recorded-<result>): an event until it is
-#                                      acknowledged or the lane closes
+#                                      acknowledged, superseded or the lane closes
 #   notify.sh feedback --repo R --lane L [--note DUE]  (engine.sh tick) auto-done is refused because
 #                                      feedback is due: one feedback-due event for the lane
 #   notify.sh monitor-finding --repo R --lane L --id F --round N [--close] [--note T]
@@ -84,8 +84,12 @@
 # notifications}. One event per key (repo, lane, node, reason, run, record count, ref). A key is
 # sent once; one that clears and comes back within a minute is not sent again. "stopped" must hold
 # 30 s. Delivered events stay open until the lane's facts change. A reminder follows after 5 and
-# 15 minutes (also as a Herdr notification); with the second one the lane is marked "needs manual
-# intervention" in the graph panel. A lane's question waiting for the user reminds the user only. A message carries
+# 15 minutes (also as a Herdr notification); with the second one an event that waits for the user
+# marks the lane "needs manual intervention" under NEEDS YOU, and one of the orchestrator adds an
+# "‼ orchestrator:" line to the lane (src/view.sh). A gate or engine record (gate-*, recorded-*)
+# never escalates: it closes by itself (auto-acked: superseded by <what>) when the lane merges or
+# is done, its node runs again or records a newer result, or once delivered with no DO line left
+# for its node. A lane's question waiting for the user reminds the user only. A message carries
 # lane and node names and a reason code, never any text of an agent: a pushed message looks like
 # typing, so agent text in it could pass as the user's words.
 # Times (seconds): HERDR_GRAPH_STOP_HOLD 30, HERDR_GRAPH_REARM 60, HERDR_GRAPH_REMIND_1 300,

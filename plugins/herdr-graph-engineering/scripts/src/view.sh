@@ -1160,15 +1160,20 @@ view_build() {
     # The steps below read data that grows (session files, review summaries): each goes to jq through
     # a file (--slurpfile), never one argument (128 KiB at most on Linux: jq would not start), and a
     # step that fails keeps the view as it is, so no lane drops out of it (and out of its events).
-    # what was left unhandled after both reminders (notify.sh's events) marks its lane and puts it
-    # under NEEDS YOU (base_section stays), with who acts: an event the orchestrator gets (deliver) is
-    # its own, an awaiting-user one the user's. An acked event is handled: it marks nothing
+    # what was left unhandled after both reminders (notify.sh's events), with who acts: an event the
+    # orchestrator gets (deliver) is its own, an awaiting-user one the user's. The user's marks its
+    # lane and puts it under NEEDS YOU (base_section stays); the orchestrator's only adds an
+    # "‼ orchestrator:" attention line, the lane stays in its own section and out of the NEEDS YOU
+    # count. An acked event is handled: it marks nothing
     manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
         jq -cs '[.[] | .open? // {} | .[] | select(.manual and (.acked != true) and ((.reason // "") | startswith("cleanup-") | not))
             | {repo, lane, orch: (.deliver != false), what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
     if [ "${manual:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$manual") '$mf[0] as $m | map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
-        | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
-            | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"; then view="$v2"; fi
+        | [$e[] | select(.orch | not)] as $u | [$e[] | select(.orch)] as $o
+        | if ($e | length) == 0 or $l.section == "closed" then .
+          else (if ($u | length) == 0 then . else .manual = true | .section = "needs"
+                    | .attention += ["‼ needs manual intervention: \([$u[].what] | unique | join(", ")) unhandled after two reminders; you act"] end)
+               | (if ($o | length) == 0 then . else .attention += ["‼ orchestrator: \([$o[].what] | unique | join(", ")) unhandled after two reminders; the orchestrator acts"] end) end)' <<<"$view")"; then view="$v2"; fi
 
     # each ui-design hub decision an agent of an open lane waits on (src/uiasks.sh): .ui_asks, and the lane
     # under NEEDS YOU while one is open; it clears when the pick is sent back, the card is withdrawn or the lane closes
