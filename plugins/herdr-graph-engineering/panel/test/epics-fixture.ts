@@ -46,10 +46,12 @@ export interface Show {
   readonly none?: readonly Record<string, unknown>[];
   readonly warning?: string;
   readonly missing?: readonly string[];
+  /** pr_abbrevs: the short repository names that the user set. */
+  readonly abbrevs?: Readonly<Record<string, string>>;
 }
 /** The text that epic.sh show --json prints. */
 export const showText = (s: Show): string => JSON.stringify({view_version: 1, warning: s.warning ?? '', missing: s.missing ?? [], initiatives: s.initiatives ?? [], epics: s.epics ?? [],
-  none: group('', 'No epic', s.none ?? [], {state: 'closed'})});
+  none: group('', 'No epic', s.none ?? [], {state: 'closed'}), ...(s.abbrevs ? {pr_abbrevs: s.abbrevs} : {})});
 export const read = (s: Show): EpicsRead => ({data: parseEpics(showText(s)), error: ''});
 
 /** The garden: two initiatives, one epic that needs the user, one closeable, one parked, two closed. */

@@ -32,11 +32,11 @@ test('PTY 40 columns: the strip, m, t and M', {skip: !hasScript && 'needs script
   };
   const key = async (k: string): Promise<void> => { child.stdin.write(k); await sleep(150); };
   try {
-    let lines = await until((l) => /NEEDS YOU/.test(l[10] ?? ''));
+    let lines = await until((l) => /NEEDS YOU/.test(l[9] ?? ''));
     assert.match(lines[0] ?? '', /▌control│epics│standup/, `the top tabs are the first line:\n${lines.join('\n')}`);
     assert.match(lines[1] ?? '', /●2 .*ask \d+m/, `the strip is under them and fits:\n${lines.join('\n')}`);
     assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card under it');
-    assert.match(lines[10] ?? '', /NEEDS YOU \(/, 'the list starts under the card (a Reason of 3 lines and the also: line: 3 items need you)');
+    assert.match(lines[9] ?? '', /NEEDS YOU \(/, 'the list starts under the card (a Reason of 3 lines beside the id and the also: line: 3 items need you)');
     await key('m');
     lines = await until((l) => /NEEDS YOU/.test(l[1] ?? ''));
     assert.match(lines[1] ?? '', /NEEDS YOU/, `m hides the strip and the card; the list takes their rows:\n${lines.join('\n')}`);

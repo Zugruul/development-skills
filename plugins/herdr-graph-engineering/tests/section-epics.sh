@@ -230,6 +230,29 @@ check_eq "undo of the merge: both are rows" '["fast-checkout","new-look"]' "$(jq
 check_eq "every lane closed, the epic open: closeable" '["close","closeable"]' "$(jq -c '.epics[] | select(.id == "new-look") | [.work, .work_text]' <<<"$js")"
 check "show E: closeable in the text" "EPIC new-look · New look · closeable · " "$(epic show new-look)"
 
+echo "== epics: show gives the short PR names that the user set (pr-abbrev) =="
+pa() { ep session --session t setting pr-abbrev "$@"; }
+check_eq "none set: an empty object" "{}" "$(epic show --json | jq -c '.pr_abbrevs')"
+check "status: none, made from the name" "PR-ABBREV $EP_A none (the panel makes one from the name shop)" "$(pa status --repo "$EP_A")"
+check "set for one repository" "PR-ABBREV sp for $EP_A" "$(pa sp --repo "$EP_A")"
+check_eq "is kept in the lane folder" "sp" "$(cat "$EP_A/.git/herdr-graph/pr-abbrev")"
+check "status: the value and where it is from" "PR-ABBREV $EP_A sp (repository)" "$(pa status --repo "$EP_A")"
+mkdir -p "$EP_B/.herdr-graph"; printf 'pr-abbrev: ar\n' >"$EP_B/.herdr-graph/settings.yaml"
+git -C "$EP_A" remote add origin https://example.com/acme/tidy-shop.git
+js="$(epic show --json)"
+check_eq "show --json with pr_abbrevs validates" "" "$(valid epicsShow <<<"$js" 2>&1)"
+check_eq "by the repository name of the remote, else of the folder; also from the repository file" '{"ar":"art","sp":"tidy-shop"}' "$(jq -cS '.pr_abbrevs | to_entries | map({(.value): .key}) | add' <<<"$js")"
+for v in "" "a-b" "toolongname" "x y"; do
+    check_rc "pr-abbrev '$v' is refused" 2 "$(pa "$v" --repo "$EP_A" >/dev/null 2>&1; echo $?)"
+done
+check_rc "pr-abbrev without --repo is refused" 2 "$(pa sp >/dev/null 2>&1; echo $?)"
+check "clear" "PR-ABBREV cleared for $EP_A" "$(pa clear --repo "$EP_A")"
+rm -rf "${EP_B:?}/.herdr-graph"; git -C "$EP_A" remote remove origin
+check_eq "cleared: none again" "{}" "$(epic show --json | jq -c '.pr_abbrevs')"
+check "settings: the pr-abbrev row" '`pr-abbrev`' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "contract: pr_abbrevs" '`pr_abbrevs`' "$(cat "$PLUGIN/references/view-contract.md")"
+unset -f pa
+
 echo "== epics: rule 4, another lane with the same ticket =="
 lane "$EP_A" set --lane cart --key ticket --value SHOP-7 >/dev/null
 check "find --ticket: the epic of that lane" "EPIC fast-checkout" "$(epic find --ticket SHOP-7)"
