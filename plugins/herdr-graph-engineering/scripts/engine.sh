@@ -25,6 +25,14 @@
 #       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       A request that does not wait, with each repository named by --repo, first leaves its flags
+#       and looks for a tick that takes them: a live holder of the lock, or another request that is
+#       starting (the start slot .tick-start). Then it prints COALESCED and exits at once, before the
+#       engine loads (src/tickgate.sh), so a burst keeps one tick running and at most one starting.
+#       A --wait reader that finds another reader waiting runs no tick: it waits for a run that
+#       started after its request and served its scope to end, and prints COALESCED.
+#       One process runs at most one extra round for the requests made during its run
+#       (HERDR_GRAPH_TICK_ROUNDS, 2 rounds in all); the requests left go to one detached tick.
 #       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
 #       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
 #       its lane; a reader runs its own lane once and hands the full request to a detached tick
@@ -252,6 +260,12 @@ case "${1:-}" in tick | view) tl_verb="$1" ;; *) tl_verb="" ;; esac
 if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     # shellcheck source=src/proc.sh
     . "$HERE/src/proc.sh"
+    # a request that a running or starting tick takes ends here, before the engine loads (src/tickgate.sh)
+    # shellcheck source=src/lockid.sh
+    . "$HERE/src/lockid.sh"
+    # shellcheck source=src/tickgate.sh
+    . "$HERE/src/tickgate.sh"
+    ! tick_gate "$@" || exit 0
     tl_b="${HERDR_GRAPH_TICK_BUDGET:-}" tl_l="${HERDR_GRAPH_LANE_BUDGET:-}" tl="${HERDR_GRAPH_LOOP_TICK_LIMIT:-}"
     case "$tl_b" in '' | *[!0-9]* | 0) tl_b=60 ;; esac
     case "$tl_l" in '' | *[!0-9]* | 0) tl_l=45 ;; esac
@@ -271,6 +285,7 @@ if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     trap 'tl_stop 130' INT
     HERDR_GRAPH_TICK_LIMITED=1 run_limit "$tl" bash "$HERE/engine.sh" "$@"
     rc=$?
+    tick_gate_end
     if [ "$rc" -eq 124 ]; then
         printf '%s engine.sh %s ran past %s s and was stopped\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tl_verb" "$tl" >>"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.log" 2>/dev/null
     fi
@@ -309,6 +324,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/stream.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
+# shellcheck source=src/tickgate.sh
+. "$HERE/src/tickgate.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/proc.sh
@@ -2263,7 +2280,7 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 tick() {
     # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
-    local r d w rest=() scope="$lane" lane="$lane" widened="" old=""
+    local r d w tw rounds rest=() scope="$lane" lane="$lane" widened="" old=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS TICK_STEPS=0
     # where each run spends its time: <lane folder>/ticktime.jsonl (src/ticktime.sh)
@@ -2281,20 +2298,33 @@ tick() {
         # (newest_scripts), so it moves the link after an update; a readlink when nothing changed
         [ ! -L "$d/live-scripts" ] || [ "$(readlink "$d/live-scripts")" = "$HERE" ] || live_scripts "$d" "$HERE" >/dev/null
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
-        if ! tick_request "$d" "$lane"; then
+        # a request whose start slot (src/tickgate.sh) held off the others frees it once it has the
+        # lock, or, refused, frees it and takes a lock the holder freed meanwhile: a request folded
+        # into this one after the holder's last look is then still run
+        if tick_request "$d" "$lane"; then
+            tick_start_free "$d" "$TICK_START_PID"
+        elif ! { tick_start_free "$d" "$TICK_START_PID" && tick_take "$d"; }; then
             w=$SECONDS
-            { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
+            tw=1
+            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}" "$lane"; tw=$?; fi
+            # another reader waits already: a run that started after this request has ended, so
+            # the view is fresh without a run of its own (src/ticklock.sh tick_wait)
+            [ "$tw" -ne 2 ] || printf 'COALESCED a tick that started after this request has run\n'
+            [ "$tw" -eq 0 ] || continue
             # the wait held no lock: it spends none of the budget
             TICK_T0=$((TICK_T0 + SECONDS - w))
             TT_WAIT=$(((SECONDS - w) * 1000))
         fi
         TICK_HELD="${TICK_HELD:-}$d"$'\n'
+        rounds=0
         while :; do
             # a full request waits (the loop's tick found the lock busy): a holder that is not a
             # reader runs this round without its lane, so lane writes never starve the full tick
             if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then widened="$lane" lane=""; fi
             tick_run "$d" "$lane"
             tick_repo "$r" "$d"
+            tick_ran "$d"
+            rounds=$((rounds + 1))
             widened=""
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
@@ -2304,7 +2334,9 @@ tick() {
             # An update installed a newer herdr copy during this run (copy_old): this process runs
             # old code, so it runs no next round and the flag goes to a detached tick, which runs
             # from the newest copy (engine.sh starts as newest_scripts)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail || round_short || { copy_old && old=1; }; then
+            # One process runs at most one extra round (HERDR_GRAPH_TICK_ROUNDS, 2 in all): the
+            # requests made during it go to a waiting reader or to one detached tick
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || [ "$rounds" -ge "$(tick_rounds)" ] || over_budget_tail || round_short || { copy_old && old=1; }; then
                 # a full request left goes to a detached tick without the lane
                 [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
@@ -2378,6 +2410,9 @@ tick_tail() {
 }
 # over_budget_tail: over_budget, with the time the steps after the lanes need (tick_tail) kept
 over_budget_tail() { [ $((SECONDS - ${TICK_T0:-$SECONDS} + (${TICK_TAIL_MS:-0} + 999) / 1000)) -ge "$(tick_budget)" ]; }
+# tick_rounds: the most rounds one tick process runs in a lane folder (HERDR_GRAPH_TICK_ROUNDS, 2: its
+# own and one extra for the requests made during it)
+tick_rounds() { case "${HERDR_GRAPH_TICK_ROUNDS:-2}" in '' | *[!0-9]* | 0) echo 2 ;; *) echo "${HERDR_GRAPH_TICK_ROUNDS:-2}" ;; esac; }
 tick_budget() { echo "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))"; }
 # start_reserve: HERDR_GRAPH_START_RESERVE, the seconds an agent start needs at least (20: herdr agent
 # start takes 4 s at p50 and 14 s at p99); 0 turns the check off
@@ -5082,6 +5117,9 @@ if [ -z "${HERDR_GRAPH_USE_LOCAL:-}" ] && copy_linked "$HERE"; then
     newest="$(loop_newest)"
     [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
 fi
+# the start slot of this request (src/tickgate.sh): its pid, for tick() only; no process started from here holds it
+TICK_START_PID="${HERDR_GRAPH_TICK_START_PID:-}"
+unset HERDR_GRAPH_TICK_START_PID
 
 case "$cmd" in
 tick)
