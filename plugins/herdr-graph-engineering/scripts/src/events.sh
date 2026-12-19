@@ -229,10 +229,11 @@ ACK_JQ='
     def capacks: .acks |= (to_entries | sort_by(.value.at) | .[-200:] | from_entries);'
 
 # Mark the open events of a lane handled. Prints each; fails when none matches. Without a reason, an
-# event that only waits for the user (awaiting-user, never delivered) is left out.
+# event that only waits for the user (awaiting-user, never delivered) is left out. Returns 2 when the
+# state lock stays busy (state_lock gave up): the events are not read, so none is said to be missing.
 ack_events() { # session, lane, node or "" (every node; "-": the lane's own), reason or "", note
     local found
-    state_lock "$1" || return 1
+    state_lock "$1" || return 2
     found="$(state_read "$1" | jq -c --arg l "$2" --arg n "$3" --arg r "$4" \
         '[.open[] | select(.lane == $l and ($n == "" or .node == (if $n == "-" then "" else $n end)) and (if $r == "" then .deliver != false else .reason == $r end))]')"
     if [ "$(jq length <<<"$found")" -eq 0 ]; then
