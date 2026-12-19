@@ -27,7 +27,7 @@ slane() { # lane number: a pair lane, its change pushed, every node passed on th
     git -C "$S_REPO" worktree add -q -b "feat/$1" "$S_TMP/wt-$1" main
     echo "$1" >"$S_TMP/wt-$1/plugins/demo/$1.sh" && git -C "$S_TMP/wt-$1" add -A && git -C "$S_TMP/wt-$1" commit -qm "fix: $1"
     git -C "$S_TMP/wt-$1" push -q origin "feat/$1" 2>/dev/null
-    sd lane new --repo "$S_REPO" --lane "$1" --pattern pair --idea x --gate true --branch "feat/$1" >/dev/null
+    sd lane new --repo "$S_REPO" --lane "$1" --pattern pair --idea x --gate true --branch "feat/$1" --reuse-branch >/dev/null
     (cd "$S_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$S_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$S_TMP/wt-$1" >/dev/null)
     sd lane set --repo "$S_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
     for n in impl tests review; do sd lane node --repo "$S_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null 2>&1; done

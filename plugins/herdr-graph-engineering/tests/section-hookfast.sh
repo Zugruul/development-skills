@@ -102,6 +102,9 @@ HF_SC="$HF_TMP/full/scripts" HF_REPO="$HF_TMP/repo"
 mkdir -p "$HF_TMP/full"
 cp -R "$PLUGIN/scripts" "$PLUGIN/patterns" "$PLUGIN/roles" "$PLUGIN/references" "$PLUGIN/.claude-plugin" "$HF_TMP/full/"
 awk '{ print } $0 == "tick() {" { print "    : >\"$HF_TICK.began\"; for _ in $(seq 1 600); do [ ! -e \"$HF_TICK.go\" ] || break; sleep 0.1; done" }' "$PLUGIN/scripts/engine.sh" >"$HF_SC/engine.sh"
+# a request folded into a live tick (src/tickgate.sh) runs as its next round, not as a new tick():
+# each round (tick_run) marks that a tick began too
+awk '{ print } $0 == "tick_run() {" { print "    [ -z \"${HF_TICK:-}\" ] || : >\"$HF_TICK.began\"" }' "$PLUGIN/scripts/src/ticklock.sh" >"$HF_SC/src/ticklock.sh"
 git init -q -b main "$HF_REPO" && git -C "$HF_REPO" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 rm -f "$HF_ST/copies" "$HF_ST/loop.code"
 hfsc() { local s="$1"; shift; hfrun env HF_TICK="$HF_TMP/tick" HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$HF_SC/$s.sh" "$@" </dev/null 2>&1; }

@@ -48,6 +48,7 @@ data model/look.ts
 data model/next-move.ts
 data model/reason.ts
 data model/lane-next.ts
+data model/lifecycle.ts
 data model/epics.ts
 data model/epics-config.ts
 data model/epics-message.ts
@@ -66,6 +67,7 @@ cell model/rows.ts
 cell model/rows-cache.ts
 cell model/lines.ts
 cell model/detail-lines.ts
+cell model/lifecycle-lines.ts
 cell model/popup-lines.ts
 cell model/layout.ts
 cell model/flow-tall.ts

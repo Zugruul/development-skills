@@ -30,9 +30,8 @@ while [ $# -gt 0 ]; do
         *) usage "$USAGE" ;;
     esac
 done
-GH="${GRAPH_GH:-gh}"
 echo "ARTIFACT-PROOFS SETUP"
-if ! command -v "$GH" >/dev/null 2>&1; then
+if ! gh_installed; then
     echo "  gh: not found. Install the GitHub CLI, then: $AP_INSTALL"
     echo "  preview: $(ap_preview)"
     echo "  check: not run. The setting stays usable: a lane without the extension goes on (ARTIFACTS SKIPPED)."
@@ -45,11 +44,11 @@ fi
 echo "  preview: $(ap_preview)"
 if ! ap_ext; then
     echo "  check: not run. The setting stays usable: a lane without the extension goes on (ARTIFACTS SKIPPED)."
-elif ! "$GH" pr-artifact --help >/dev/null 2>&1; then
+elif ! gh_local pr-artifact --help >/dev/null 2>&1; then
     echo "  check: gh pr-artifact --help failed: upgrade it (gh extension upgrade github/gh-pr-artifact). Lanes go on without artifacts."
 elif [ -z "$pr" ]; then
     echo "  check: the extension runs. To check an upload on a pull request, read-only: artifact-proofs.sh setup --pr PR-URL"
-elif out="$("$GH" pr-artifact list "$pr" --limit 1 2>&1)"; then
+elif out="$(gh_call pr-artifact list "$pr" --limit 1 2>&1)"; then
     echo "  check: the extension can read the artifacts of $pr: an upload can work"
 else
     echo "  check: the preview is off or not available for $pr ($(printf '%s' "$out" | head -1 | cut -c1-120)). The setting stays usable; lanes go on without artifacts."

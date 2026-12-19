@@ -8,6 +8,8 @@
 # Stored in the session file: .artifactproofs = {session: V, repos: {root: V}, patterns: {type: V},
 # lanes: {"root|lane": V}}, V = {state: on|off, text}: text is the user's extra instructions, one line.
 # Needs: session_json (src/afk.sh), gp_cut, GP_TYPES (src/gatepolicy.sh).
+# shellcheck source-path=SCRIPTDIR source=gh.sh
+. "${BASH_SOURCE[0]%/*}/gh.sh"
 
 AP_INSTALL="gh extension install github/gh-pr-artifact"
 
@@ -31,8 +33,8 @@ ap_resolve() {
 
 # ap_ext: 0 when the gh extension gh-pr-artifact is installed (a local read, no network)
 ap_ext() {
-    command -v "${GRAPH_GH:-gh}" >/dev/null 2>&1 || return 1
-    "${GRAPH_GH:-gh}" extension list 2>/dev/null | grep -q 'gh-pr-artifact'
+    gh_installed || return 1
+    gh_local extension list 2>/dev/null | grep -q 'gh-pr-artifact'
 }
 
 # ap_setup_line: one line on the extension, with the install command when it is missing

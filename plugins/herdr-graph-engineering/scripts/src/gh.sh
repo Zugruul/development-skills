@@ -68,6 +68,9 @@ gh_refuse_log() {
 
 # gh_installed: 0 when the gh binary is on PATH
 gh_installed() { command -v "${GRAPH_GH:-gh}" >/dev/null 2>&1; }
+# gh_local ARGS...: a gh call that never reaches GitHub (gh extension list, a --help): no guard and no
+# budget, so a local read works on every path. A call that reaches GitHub goes through gh_call.
+gh_local() { "${GRAPH_GH:-gh}" "$@"; }
 
 gh_state_dir() { printf '%s/herdr-graph/gh' "${XDG_STATE_HOME:-$HOME/.local/state}"; }
 gh_num() { case "${1:-}" in '' | *[!0-9-]* | -) printf '%s' "${2:-0}" ;; *) printf '%s' "$1" ;; esac; }

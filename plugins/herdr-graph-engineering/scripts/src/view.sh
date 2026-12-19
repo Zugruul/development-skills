@@ -1234,8 +1234,8 @@ view_build() {
     # is back under NEEDS YOU, with no new write
     linked="$(for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
-        yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // "")}]' "$f" 2>/dev/null |
-            jq -c --arg s "$(basename "$f" .yaml)" 'map(. + {session: $s})' 2>/dev/null
+        # the session's name comes from yq itself (strenv): no jq a session file
+        NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
     if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
 

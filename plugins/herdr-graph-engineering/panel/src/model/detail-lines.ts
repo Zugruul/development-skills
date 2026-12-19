@@ -2,7 +2,7 @@
 // question, goal, activity and facts, wrapped to the width. DetailView shows
 // a window of them and scrolls; nothing is cut.
 
-import {lifecycleLines} from './lifecycle.js';
+import {lifecycleLines} from './lifecycle-lines.js';
 import {duration, fit, nodeMark, nodeTime, prLabel, prParts, prTone, seconds, splitRecent} from './derive.js';
 import {lanePrs} from './epics.js';
 import {prLine} from './epics-cells.js';

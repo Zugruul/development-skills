@@ -38,6 +38,8 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
+# shellcheck source=src/gh.sh
+. "$HERE/src/gh.sh"
 epoch_guard
 
 USAGE="lifecycle.sh list|show|check|new|use|unuse|for|export|import|writes|items|stage|step|mark [NAME|FILE] [--repo R] [--lane L] [--event E] [--json] [--out FILE] [--name NAME] [--source S] [--sha] [--force] (see the header of lifecycle.sh)"
@@ -191,7 +193,7 @@ lc_write() {
 }
 
 lc_pr_url() { jq -r '.facts.pr.url // ""' <<<"$LJ"; }
-lc_gh() { "${GRAPH_GH:-gh}" "$@"; }
+lc_gh() { gh_call "$@"; }
 
 # lc_labels STAGE-JSON quiet: the stage's always labels on the PR; the asked ones as questions
 lc_labels() {
