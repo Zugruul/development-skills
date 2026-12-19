@@ -45,10 +45,10 @@ skip_newer() {
     local s="$1" d="$2" common="$3" st="$4" cfg="$5" f pd
     pd=(\( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'view-standup*' -o -name 'view-epics*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json" -o -path "$d/busy.json" -o -path "$d/streams" -o -path "$d/costs" -o -path "$d/calls" -o -path "$d/feeders" \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print)
     {
-        find "$d" -mindepth 1 -maxdepth 1 "${pd[@]}" 2>/dev/null | head -1 &
+        find "$d" -mindepth 1 -maxdepth 1 ${pd[@]+"${pd[@]}"} 2>/dev/null | head -1 &
         # a pruned name stays pruned as a start point
         for f in "$d"/* "$d"/.[!.]*; do
-            [ ! -d "$f" ] || { find "$f" "${pd[@]}" 2>/dev/null | head -1 & }
+            [ ! -d "$f" ] || { find "$f" ${pd[@]+"${pd[@]}"} 2>/dev/null | head -1 & }
         done
         find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' -o -path "$common/logs" -o -path "$common/worktrees/*/logs" -o -path "$common/ORIG_HEAD" -o -path "$common/FETCH_HEAD" -o -path "$common/worktrees/*/ORIG_HEAD" -o -path "$common/worktrees/*/FETCH_HEAD" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &
         [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -name 'repos.map*' -o -name 'hook.code' -o -name '*.scanned' -o -name '*.rescan' -o -name '*.scan' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &

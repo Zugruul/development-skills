@@ -658,7 +658,7 @@ view_build() {
             [ ! -f "$d/$n-status.json" ] || files+=("$d/$n-status.json")
         done
         if [ ${#files[@]} -gt 0 ]; then
-            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "${files[@]}" 2>/dev/null)"$'\n'
+            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         fi
         # a second line: the agent names of the running and blocked nodes (names_back)
         out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs 'add | ., ([.[] | select(.closed_file | not) | (.nodes // {})[]
