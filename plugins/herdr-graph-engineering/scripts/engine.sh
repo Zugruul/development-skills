@@ -25,6 +25,14 @@
 #       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       A request that does not wait, with each repository named by --repo, first leaves its flags
+#       and looks for a tick that takes them: a live holder of the lock, or another request that is
+#       starting (the start slot .tick-start). Then it prints COALESCED and exits at once, before the
+#       engine loads (src/tickgate.sh), so a burst keeps one tick running and at most one starting.
+#       A --wait reader that finds another reader waiting runs no tick: it waits for a run that
+#       started after its request and served its scope to end, and prints COALESCED.
+#       One process runs at most one extra round for the requests made during its run
+#       (HERDR_GRAPH_TICK_ROUNDS, 2 rounds in all); the requests left go to one detached tick.
 #       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
 #       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
 #       its lane; a reader runs its own lane once and hands the full request to a detached tick
@@ -252,6 +260,12 @@ case "${1:-}" in tick | view) tl_verb="$1" ;; *) tl_verb="" ;; esac
 if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     # shellcheck source=src/proc.sh
     . "$HERE/src/proc.sh"
+    # a request that a running or starting tick takes ends here, before the engine loads (src/tickgate.sh)
+    # shellcheck source=src/lockid.sh
+    . "$HERE/src/lockid.sh"
+    # shellcheck source=src/tickgate.sh
+    . "$HERE/src/tickgate.sh"
+    ! tick_gate "$@" || exit 0
     tl_b="${HERDR_GRAPH_TICK_BUDGET:-}" tl_l="${HERDR_GRAPH_LANE_BUDGET:-}" tl="${HERDR_GRAPH_LOOP_TICK_LIMIT:-}"
     case "$tl_b" in '' | *[!0-9]* | 0) tl_b=60 ;; esac
     case "$tl_l" in '' | *[!0-9]* | 0) tl_l=45 ;; esac
@@ -271,6 +285,7 @@ if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     trap 'tl_stop 130' INT
     HERDR_GRAPH_TICK_LIMITED=1 run_limit "$tl" bash "$HERE/engine.sh" "$@"
     rc=$?
+    tick_gate_end
     if [ "$rc" -eq 124 ]; then
         printf '%s engine.sh %s ran past %s s and was stopped\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tl_verb" "$tl" >>"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.log" 2>/dev/null
     fi
@@ -309,6 +324,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/stream.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
+# shellcheck source=src/tickgate.sh
+. "$HERE/src/tickgate.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/proc.sh
@@ -1955,6 +1972,22 @@ rework_mark() {
         done
 }
 
+# landable_stale REPO FILE LANE LANE-JSON: each gate or review whose pass does not hold on the
+# branch head (src/owndiff.sh stale_passes, the rule of merge.sh) goes back to waiting, with a DID
+# line, so the lane is not landable and shows no approve-merge item while merge.sh would refuse it
+landable_stale() {
+    local r="$1" f="$2" n="$3" lj="$4" b head node kind
+    b="$(jq -r '.branch // ""' <<<"$lj")"
+    [ -n "$b" ] && head="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")" || return 0
+    while IFS=$'\t' read -r node kind; do
+        [ -n "$node" ] && [ "$kind" != implementer ] || continue
+        if lane_sh node --repo "$r" --lane "$n" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head ${head:0:7}, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$n" "$kind" "$node" "${head:0:7}"; MOVED=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$n" "$kind" "$node" "${head:0:7}"; fi
+    done <<<"$(stale_passes "$r" "$lj" "$head" "$(lane_base "$r" "$lj")")"
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
     local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu
@@ -1967,6 +2000,9 @@ reconcile() {
         fu="$(followup_nodes "$ve")"
         ve="$(jq -c --argjson fu "$fu" '(. // {}) + {followup: $fu}' <<<"$ve")"
         rework_mark "$r" "$f" "$fu"
+        # never landable on a pass of an older head (the rule of merge.sh): such passes rerun first
+        lj="$(read_json "$f" 2>/dev/null)" && { [ "$(jq -r '.state // ""' <<<"$lj")" = landable ] || [ "$(target "$lj" 0 "$ve")" = landable ]; } &&
+            landable_stale "$r" "$f" "$n" "$lj"
     fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
@@ -2244,7 +2280,7 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 tick() {
     # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
-    local r d w rest=() scope="$lane" lane="$lane" widened="" old=""
+    local r d w tw rounds rest=() scope="$lane" lane="$lane" widened="" old=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS TICK_STEPS=0
     # where each run spends its time: <lane folder>/ticktime.jsonl (src/ticktime.sh)
@@ -2262,20 +2298,33 @@ tick() {
         # (newest_scripts), so it moves the link after an update; a readlink when nothing changed
         [ ! -L "$d/live-scripts" ] || [ "$(readlink "$d/live-scripts")" = "$HERE" ] || live_scripts "$d" "$HERE" >/dev/null
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
-        if ! tick_request "$d" "$lane"; then
+        # a request whose start slot (src/tickgate.sh) held off the others frees it once it has the
+        # lock, or, refused, frees it and takes a lock the holder freed meanwhile: a request folded
+        # into this one after the holder's last look is then still run
+        if tick_request "$d" "$lane"; then
+            tick_start_free "$d" "$TICK_START_PID"
+        elif ! { tick_start_free "$d" "$TICK_START_PID" && tick_take "$d"; }; then
             w=$SECONDS
-            { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
+            tw=1
+            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}" "$lane"; tw=$?; fi
+            # another reader waits already: a run that started after this request has ended, so
+            # the view is fresh without a run of its own (src/ticklock.sh tick_wait)
+            [ "$tw" -ne 2 ] || printf 'COALESCED a tick that started after this request has run\n'
+            [ "$tw" -eq 0 ] || continue
             # the wait held no lock: it spends none of the budget
             TICK_T0=$((TICK_T0 + SECONDS - w))
             TT_WAIT=$(((SECONDS - w) * 1000))
         fi
         TICK_HELD="${TICK_HELD:-}$d"$'\n'
+        rounds=0
         while :; do
             # a full request waits (the loop's tick found the lock busy): a holder that is not a
             # reader runs this round without its lane, so lane writes never starve the full tick
             if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then widened="$lane" lane=""; fi
             tick_run "$d" "$lane"
             tick_repo "$r" "$d"
+            tick_ran "$d"
+            rounds=$((rounds + 1))
             widened=""
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
@@ -2285,7 +2334,9 @@ tick() {
             # An update installed a newer herdr copy during this run (copy_old): this process runs
             # old code, so it runs no next round and the flag goes to a detached tick, which runs
             # from the newest copy (engine.sh starts as newest_scripts)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail || round_short || { copy_old && old=1; }; then
+            # One process runs at most one extra round (HERDR_GRAPH_TICK_ROUNDS, 2 in all): the
+            # requests made during it go to a waiting reader or to one detached tick
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || [ "$rounds" -ge "$(tick_rounds)" ] || over_budget_tail || round_short || { copy_old && old=1; }; then
                 # a full request left goes to a detached tick without the lane
                 [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
@@ -2359,6 +2410,9 @@ tick_tail() {
 }
 # over_budget_tail: over_budget, with the time the steps after the lanes need (tick_tail) kept
 over_budget_tail() { [ $((SECONDS - ${TICK_T0:-$SECONDS} + (${TICK_TAIL_MS:-0} + 999) / 1000)) -ge "$(tick_budget)" ]; }
+# tick_rounds: the most rounds one tick process runs in a lane folder (HERDR_GRAPH_TICK_ROUNDS, 2: its
+# own and one extra for the requests made during it)
+tick_rounds() { case "${HERDR_GRAPH_TICK_ROUNDS:-2}" in '' | *[!0-9]* | 0) echo 2 ;; *) echo "${HERDR_GRAPH_TICK_ROUNDS:-2}" ;; esac; }
 tick_budget() { echo "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))"; }
 # start_reserve: HERDR_GRAPH_START_RESERVE, the seconds an agent start needs at least (20: herdr agent
 # start takes 4 s at p50 and 14 s at p99); 0 turns the check off
@@ -3433,6 +3487,11 @@ start_node() {
     local dtags
     dtags="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
     [ -z "$dtags" ] || kargs+=(--data "$dtags")
+    # the model override (lane.sh --input model.<node>=M, else model=M): the node's entry wins over the
+    # lane's, the lane's over the role's model: (kind.sh --model); read at each start, retry and reopen
+    local lmodel
+    lmodel="$(jq -r --arg n "$node" '(.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end' <<<"$lj")"
+    [ -z "$lmodel" ] || kargs+=(--model "$lmodel")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
@@ -3711,6 +3770,8 @@ start_node() {
         retry_brief "$node" "$lj"
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
+        # artifact-proofs on for the lane: proof goes to its pull request (src/artifactproofs.sh); off: nothing
+        ap_brief "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$(jq -r '.pattern // ""' <<<"$lj")" "$n" "$role" "$scr"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
         # a prepared brief (lane.sh new --brief: .queue.brief of a queued lane, else the copy in .brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" '(if (.queue.brief // "") != "" then .queue.brief else (.brief // "") end) as $b | if $b != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then $b else "" end' <<<"$lj")"
@@ -5063,6 +5124,9 @@ if [ -z "${HERDR_GRAPH_USE_LOCAL:-}" ] && copy_linked "$HERE"; then
     newest="$(loop_newest)"
     [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
 fi
+# the start slot of this request (src/tickgate.sh): its pid, for tick() only; no process started from here holds it
+TICK_START_PID="${HERDR_GRAPH_TICK_START_PID:-}"
+unset HERDR_GRAPH_TICK_START_PID
 
 case "$cmd" in
 tick)
@@ -5154,10 +5218,11 @@ start)
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
     [ -f "$(lane_file "$r" "$lane")" ] || die "NO LANE: $lane" 6
-    # a node whose needs have not passed (done, as ready.sh counts them) never starts by hand, unless --force
+    # a node whose needs have not passed (done, as ready.sh counts them; a gate skipped by the gates
+    # setting counts as passed, src/state.sh gates_off) never starts by hand, unless --force
     if [ "$force" -eq 0 ]; then
-        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" '. as $l | [($l.graph[$n].needs // [])[]
-            | select(($l.nodes[.].status // "waiting") != "done") | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
+        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" "$STATE_JQ"'. as $l | [($l.graph[$n].needs // [])[]
+            | select(. as $x | ($l.nodes[$x].status // "waiting") != "done" and ($l | gates_off($x) | not)) | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
             die "could not read lane $lane" 1
         [ -z "$open" ] || die "NOT STARTED: $lane $node needs $open, not passed yet; start it once they pass, or with --force" 6
     fi

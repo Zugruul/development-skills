@@ -89,7 +89,8 @@ test('PTY answer box: an Alt key cut in two never closes the box; Esc closes it 
     p.send('Y');
     await p.draft('one YXtwo', 'a cut Alt+← jumps to the start of the word');
     p.send('\x1b');
-    await p.until((l) => !open(l), 'Esc alone closes the box');
+    // the box's title row: a row the box covered may keep a piece of its frame until the next full draw
+    await p.until((l) => !l.some((x) => x.includes('Answer checkout-retry')), 'Esc alone closes the box');
     p.send('a');
     await p.draft('one YXtwo', 'the same question opens with the text again');
   });

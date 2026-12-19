@@ -8,6 +8,7 @@ import {cleanText} from './clean.js';
 import {laneNext, nobody} from './lane-next.js';
 import type {Move} from './next-move.js';
 import {reportFiles} from './targets.js';
+import {checkFailed, checkFailedReason} from './monitor-check.js';
 import type {Lane} from './types.js';
 import {platform} from '../platform/index.js';
 
@@ -209,6 +210,9 @@ export function reasonOf(m: Move): Reason {
     const refs = m.kind === 'failed' ? lane.nodes.filter((n) => n.status === 'failed').flatMap((n) => reportsOf(lane, n.node)) : [];
     return {text: m.handed ? `${next.says} ${HAS_IT}` : next.text, refs, label: 'open report'};
   }
+  // a failed monitor check (model/monitor-check.ts) names its check, never the NEEDS YOU lane fallback
+  const cf = m.kind === 'monitor-check' ? checkFailed(lane) : null;
+  if (cf) return {text: checkFailedReason(cf), refs: [], label: 'open report'};
   if (m.kind === 'merged' || m.kind === 'done') return {text: finishedReason(lane), refs: [], label: 'open report'};
   const c = laneCause(lane);
   return {text: [c.says, m.handed ? HAS_IT : c.act].filter(Boolean).join(' '), refs: c.refs, label: lane.question ? 'open file' : 'open report'};

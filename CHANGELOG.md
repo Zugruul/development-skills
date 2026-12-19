@@ -65,6 +65,62 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.147.1 — 2026-12-19
+
+- fix(herdr-graph-engineering): coalesce queued engine ticks (#1061) (`16d92c1e`)
+
+### v0.147.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): opt-in artifact-proofs setting (#1059) (`b8c04d77`)
+
+### v0.146.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): model override per lane and node (#1060) (`31f669d5`)
+
+### v0.145.28 — 2026-12-19
+
+- fix(herdr-graph-engineering): PRs column and working [configure] on the epics screen (#1058) (`04e2d70a`)
+
+### v0.145.27 — 2026-12-19
+
+- fix(herdr-graph-engineering): a report or guide gets a readable HTML view, summary and to-do first (#1056) (`38ff07d1`)
+
+### v0.145.26 — 2026-12-19
+
+- fix(herdr-graph-engineering): show item number in the NEEDS YOU card (#1057) (`b86e57a9`)
+
+### v0.145.25 — 2026-12-19
+
+- fix(herdr-graph-engineering): a tick skips unchanged lanes again; the state folder's notes are no watched files (#1055) (`abf0cf1f`)
+
+### v0.145.24 — 2026-12-19
+
+- fix(herdr-graph-engineering): [send] on a NEEDS YOU prompt reaches a busy orchestrator as a queued message (#1054) (`bab8650a`)
+
+### v0.145.23 — 2026-12-19
+
+- fix(herdr-graph-engineering): a lane is never landable on a gate or review pass of an older head (#1053) (`e333b6e1`)
+
+### v0.145.22 — 2026-12-19
+
+- fix(herdr-graph-engineering): a gate skipped by the gates setting satisfies the needs of the nodes after it (#1051) (`9fb2c275`)
+
+### v0.145.21 — 2026-12-19
+
+- fix(herdr-graph-engineering): a failed monitor check card has [dismiss] and names its check (#1049) (`f3788485`)
+
+### v0.145.20 — 2026-12-19
+
+- fix(herdr-graph-engineering): an AFK second opinion may be the same agent kind, and AFK waits only when strictly needed (#1050) (`72e81b50`)
+
+### v0.145.19 — 2026-12-19
+
+- fix(herdr-graph-engineering): post-check.sh accepts none with a reason and nested Verified by lists (#1048) (`05892f5d`)
+
+### v0.145.18 — 2026-12-19
+
+- fix(herdr-graph-engineering): the orchestrator's look reads the cached view and runs no tick (#1047) (`6f6c357e`)
+
 ### v0.145.17 — 2026-12-19
 
 - fix(herdr-graph-engineering): a session need linked to a lane waits under it while the lane works (#1043) (`95c6abba`)

@@ -42,6 +42,7 @@
 # role group review, a role whose name holds "review", a pick with --not, or a second opinion) it stays behind every other allowed kind, the implementer's
 # too: there it runs by --kind, a standing choice, or a preference or a role file that names only agy.
 # A lane's input add_dirs gives its agents more folders (--add-dir: claude, codex, agy).
+# --model M (the engine: the lane's input model.<node>, else model) wins over the role's model:.
 # Read access: agy itself refuses a write in the lane's checkout (GUARD agy: a deny rule in its
 # session settings). No other kind gets a CLI read-only mode. Each kind's mode either blocks writing the
 # report or draft outside the checkout, or blocks running tests (claude --disallowedTools Write,
@@ -61,8 +62,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok] [--data TAGS]"
-role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0 data=""
+USAGE="kind.sh --role R [--repo DIR] [--not KIND] [--without KIND]... [--access read|write] [--session FILE] [--list | --kind KIND | --remember KIND] [--lane L] [--scenario S] [--graph-session NAME] [--same-kind-ok] [--data TAGS] [--model M]"
+role="" repo="" not="" access="" without=" " session="" mode=pick choice="" lane="" scenario="" gsession="" sameok=0 data="" model_over=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --role) need_value "$1" $#; role="$2"; shift 2 ;;
@@ -76,6 +77,7 @@ while [ $# -gt 0 ]; do
         --graph-session) need_value "$1" $#; gsession="$2"; shift 2 ;;
         --same-kind-ok) sameok=1; shift ;;
         --data) need_value "$1" $#; data="$data,$2"; shift 2 ;;
+        --model) need_value "$1" $#; model_over="$2"; shift 2 ;;
         --list) mode=list; shift ;;
         --kind) need_value "$1" $#; choice="$2"; shift 2 ;;
         --remember) need_value "$1" $#; mode=remember; choice="$2"; shift 2 ;;
@@ -98,6 +100,12 @@ require_tools jq yq
 found="$(resolve roles "$role" "$repo")" || die "NO ROLE: $role" 6
 rfile="${found%%	*}"
 front="$(awk 'NR==1 && /^---$/ {f=1; next} f && /^---$/ {exit} f' "$rfile" | yq -o=json '.')" || die "ROLE: $rfile has no valid frontmatter" 6
+# --model M: the lane or node model (lane.sh --input model[.<node>]=M) wins over the role's model:
+# one word, the same for every kind (claude --model, codex and opencode -m, agy --model)
+if [ -n "$model_over" ]; then
+    case "$model_over" in *[!][A-Za-z0-9._:/@+-]*) die "--model must be one word of letters, digits and . _ : / @ + - [ ] (got: $model_over)" 2 ;; esac
+    front="$(jq -c --arg m "$model_over" '.model = $m' <<<"$front")"
+fi
 [ -n "$access" ] || access="$(printf '%s' "$front" | jq -r '.access // "write"')"
 case "$access" in read | write) ;; *) die "--access must be read or write" 2 ;; esac
 model="$(printf '%s' "$front" | jq -r '.model // empty')"

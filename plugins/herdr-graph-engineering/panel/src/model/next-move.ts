@@ -127,6 +127,12 @@ export interface Move {
   readonly text: string;
 }
 
+/** The number the orchestrator names a NEEDS YOU item by: "#610" for a session need, "#1" for a lane question; null for any other move and for a panel alert (the panel's own, no orchestrator entry). */
+export function moveId(m: Move): string | null {
+  if (m.ref.kind === 'need') return m.need?.alert ? null : `#${m.ref.id}`;
+  return m.ref.kind === 'request' && m.ref.ref.kind === 'question' ? `#${m.ref.ref.id}` : null;
+}
+
 /** The same move gives the same key. */
 export function moveKey(ref: MoveRef): string {
   return ref.kind === 'request' ? `request:${ref.key}:${refKey(ref.ref)}` : ref.kind === 'need' ? `need:${ref.session}:${ref.id}` : `lane:${ref.key}`;
@@ -199,12 +205,12 @@ export function moves(snap: ViewSnapshot, filter: string): readonly Move[] {
   // an agent that asks always has its [answer], also while its lane stands in another section (paused, landable)
   for (const l of byEpic(lanes.filter((x) => x.section !== 'needs' && isWaiting(x)), ranks)) for (const r of openRequests(l)) out.push(requestMove(l, r));
   // a failed monitor check that needs a decision of the user (model/monitor-check.ts): NEEDS YOU, after the asks
-  for (const l of lanes) if (l.section === 'monitoring' && !isFailed(l) && checkFailed(l)?.tier === 'needs') out.push(checkMove(l, 1));
+  for (const l of lanes) if (l.section === 'monitoring' && !isFailed(l) && checkFailed(l)?.tier === 'needs' && !cardDismissed(l)) out.push(checkMove(l, 1));
   // a panel alert is information: after everything that waits for an answer
   if (!filter) for (const n of snap.needs) if (n.alert) out.push(needMove(n));
   for (const l of lanes) if (isFailed(l) && laneAsks(l, snap.now)) card(l, 'failed', 2);
   // a failed monitor check the orchestrator acts on: NEXT
-  for (const l of lanes) if (l.section === 'monitoring' && !isFailed(l) && checkFailed(l)?.tier === 'next') out.push(checkMove(l, 2));
+  for (const l of lanes) if (l.section === 'monitoring' && !isFailed(l) && checkFailed(l)?.tier === 'next' && !cardDismissed(l)) out.push(checkMove(l, 2));
   for (const l of lanes) if (l.section === 'landable' && !isFailed(l) && laneAsks(l, snap.now)) card(l, 'landable', 3);
   // the engine finishes it, but a step of it stopped (an after-merge assert whose agent is gone): that step is the move, never [move to DONE]
   for (const l of lanes) if ((l.section === 'merged' || l.section === 'done') && !isFailed(l)) {
@@ -531,11 +537,11 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
       const fk = m.need ? alertFixKey(m.need) : '';
       return [keyed('w', 'why', 'why', []), inp.handed?.has(fk) ? {text: FIX_ASKED, act: 'fix', bold: false} : keyed('s', 'fix', 'fix', [fk]), dismiss()];
     }
-    // a failed monitor check: [why] shows the report's summary, [fix] sends its one safe recovery (once: then [fix asked] while it lasts), [open report]
+    // a failed monitor check: [why] shows the report's summary, [fix] sends its one safe recovery (once: then [fix asked] while it lasts), [open report], [dismiss]
     case 'monitor-check': {
       const f = m.lane ? checkFailed(m.lane) : null;
       const fk = f && m.lane ? checkFixKey(m.lane, f) : '';
-      return [plain('why', 'why'), inp.handed?.has(fk) ? {text: FIX_ASKED, act: 'fix', bold: false} : plain('fix', 'fix', [fk], true), ...files];
+      return [plain('why', 'why'), inp.handed?.has(fk) ? {text: FIX_ASKED, act: 'fix', bold: false} : plain('fix', 'fix', [fk], true), ...files, dismiss()];
     }
     case 'needs-lane': return [lk && inp.handed?.has(needsTarget(lk)) ? {text: WAITING_MARK, act: 'start', bold: true} : start(true), focus(), show, dismiss()];
     case 'failed': return [...hand(), focus(), ...(m.lane?.prs.some(prFailing) ? openPr() : []), show, dismiss()];

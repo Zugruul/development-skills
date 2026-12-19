@@ -25,7 +25,7 @@ Run `pwd`, read `git log --oneline -20` and the repository's own instructions. R
 Start wide, then narrow: the code, `git log` and `git blame`, tests, documentation, logs the brief points to. Say where each fact came from.
 
 ## Output
-Write the report as Markdown to `{output_path}`: the answer first, then the evidence (file and line, commit, command and its output), then what is still unknown and how to find out.
+Write the report as Markdown to `{output_path}`: the answer first (`## TL;DR`), then `## What you must still do` when the user must act, then the evidence (file and line, commit, command and its output), then what is still unknown and how to find out. Follow `{scripts}/../references/brief-format.md`, "Document views", and render its HTML view with `bash {scripts}/plan-view.sh render-file --file {output_path}`, never by hand.
 
 End the report with a `## Action items` section that the engine reads. Write one item per line, in this form:
 `- [<who>] <kind> | <title> | <why> | <target lane or ->`

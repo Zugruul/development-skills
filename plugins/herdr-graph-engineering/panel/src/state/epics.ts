@@ -4,6 +4,7 @@
 // Data module (panel/module-kinds.txt): the lines of the rows come from the context.
 
 import {laneKey} from '../model/derive.js';
+import {EPICS_CONFIG_ROWS, onlyState, toggleConfig, type EpicsConfig} from '../model/epics-config.js';
 import {doneWhen, DONE_ID, epicCursorIndex, groupOf, laneOf, liveFolds, monitorItemId, setFold, taskOf, type EpicCursor, type EpicFolds, type EpicItem, type EpicSetupItem, type EpicTableItem, type EpicTask} from '../model/epics.js';
 import {currentMoveAt, handOver, KIND_NONE, kindLine, moveKey, moveLaneKey, nextOfKind, type CardAct, type Move, type NextKind} from '../model/next-move.js';
 import type {Row} from '../model/row-model.js';
@@ -11,7 +12,7 @@ import {keepStop, windowFor} from '../model/scroll.js';
 import type {Lane} from '../model/types.js';
 import type {Intent} from './intent.js';
 import {closeInPlace, followInPlace, openInPlace, sameInPlace} from './in-place.js';
-import {openSetup, switchScreen, update, type Context, type Effect, type PanelState} from './update.js';
+import {openSetup, switchScreen, update, type Context, type Effect, type PanelState, type Popup} from './update.js';
 
 /** The rows of the screen and where they are drawn, for one fold set. */
 export interface EpicsLayout {
@@ -247,6 +248,8 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
     }
     case 'epicsPr': {
       const on = items[intent.index];
+      // a number of the PRs column of an epic or a task: that pull request
+      if (on && on.kind !== 'pr' && on.kind !== 'monitor' && intent.url) return [held(go(intent.index)[0], state, on.id), {type: 'openUrl', url: intent.url}];
       if (on?.kind !== 'pr') return [state, null];
       const [next, effect] = openPr(go(intent.index)[0], on);
       return [held(next, state, on.id), effect];
@@ -288,6 +291,9 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
       // a lane that left the open ones since the last read is not cleared from here
       return task.lane && task.lane.section !== 'closed' ? onTask(state, intent, ctx, task.lane) : [{...state, message: 'x moves a DONE lane to CLOSED'}, null];
     }
+    // C and [configure]: the settings of this screen (on the control screen C is CLOSED's [configure])
+    case 'epicsConfig': return openConfig(state);
+    case 'closedButton': return intent.button === 'configure' ? openConfig(state) : [{...state, message: 'that key acts on the control screen (` switches the screen)'}, null];
     // n: the next item of the card (state/update.ts nextNeeds)
     case 'nextKind': return intent.kind === 'needs' ? null : nextTask(state, ctx, at, intent.kind, intent.delta);
     case 'back':
@@ -296,5 +302,47 @@ export function epicsUpdate(state: PanelState, intent: Intent, ctx: Context): Re
     case 'help': case 'alerts': case 'stats': case 'look': case 'lookStep': case 'lookReset': case 'strip': case 'refresh': case 'open': case 'openFiles': case 'openPlan':
     case 'choose': case 'disarm': case 'filterStart': case 'card': case 'cardStep': case 'cardDismiss': case 'afkOff': case 'text': case 'edit': case 'caret': return null;
     default: return [{...state, message: 'that key acts on the control screen (` switches the screen)'}, null];
+  }
+}
+
+// ---- the settings popup ([configure], C) ----
+
+const openConfig = (state: PanelState): Result => [{...state, popup: {kind: 'epicsConfig', cursor: 0}, message: ''}, null];
+
+/** Every epic folded (open false) or open; not those that the filter holds open. */
+function foldAll(state: PanelState, ctx: Context, open: boolean): Result {
+  const items = ctx.epics?.items ?? [];
+  const epics = items.flatMap((i) => (i.kind === 'epic' && !i.forced ? [i] : []));
+  const first = epics[0];
+  if (!first) return [{...state, message: state.filter ? HELD : 'no epic to fold'}, null];
+  const folds = epics.reduce<EpicFolds>((f, i) => setFold(f, i.id, !open, i.byDefault), state.epicsFolds);
+  const at = epicItemAt(state, ctx);
+  return withFolds(state, ctx, folds, at && at.kind !== 'monitor' ? groupOf(at) : first.id);
+}
+
+/** A key or a click in the settings popup: each change is drawn at once and saved at once, as in the Look popup. */
+export function epicsConfigUpdate(state: PanelState, popup: Extract<Popup, {kind: 'epicsConfig'}>, intent: Intent, ctx: Context): Result {
+  const to = (cursor: number): PanelState => ({...state, popup: {...popup, cursor: Math.max(0, Math.min(EPICS_CONFIG_ROWS.length - 1, cursor))}});
+  const save = (s: PanelState, config: EpicsConfig): Result => [{...s, epicsConfig: config}, {type: 'saveEpicsConfig', config}];
+  switch (intent.type) {
+    case 'move': return [to(popup.cursor + intent.delta), null];
+    case 'edge': return [to(intent.to === 'first' ? 0 : EPICS_CONFIG_ROWS.length - 1), null];
+    case 'epicsConfig': return [{...state, popup: null}, null];
+    case 'closedButton': return intent.button === 'configure' ? [{...state, popup: null}, null] : [state, null];
+    case 'submit': case 'activate': return epicsConfigUpdate(state, popup, {type: 'epicsConfigSet', op: 'toggle'}, ctx);
+    case 'epicsConfigSet': {
+      const at = intent.row ?? popup.cursor;
+      const row = EPICS_CONFIG_ROWS[at];
+      if (!row) return [state, null];
+      const s = to(at);
+      if (intent.op === 'all') return save(s, toggleConfig(state.epicsConfig, {kind: 'all'}));
+      if (intent.op === 'only') return row.kind === 'state' ? save(s, onlyState(state.epicsConfig, row.state)) : [{...s, message: 'o acts on a state row'}, null];
+      if (row.kind === 'fold') {
+        const [next, effect] = foldAll(s, ctx, row.open);
+        return [{...next, popup: s.popup}, effect];
+      }
+      return save(s, toggleConfig(state.epicsConfig, row));
+    }
+    default: return [state, null];
   }
 }

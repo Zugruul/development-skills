@@ -136,6 +136,7 @@ text)
                     + (if $f.ref != "" then "\n    report: \($f.ref)" else "" end)
                     + "\n    fix: \($f.fix.text)" end) end;
         def row: "  \(.lane)  \(.pattern)  \(chain)" + monline + goalline
+                 + (if (.model // "") != "" then "\n    model: \(.model)" else "" end)
                  + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if (.waiting_merge // "") != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
                  + (if (.error // "") != "" then "\n    \(.error)" else "" end)

@@ -55,6 +55,7 @@ A front end also reads files that are not in this contract: the session files (`
 | `review` | the lane is open and a review summary exists (it can also be null) |
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
+| `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
 | `dismissed_cards` | the user dismissed a card of the lane |
 | `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |

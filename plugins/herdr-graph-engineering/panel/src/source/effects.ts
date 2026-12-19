@@ -17,7 +17,7 @@ import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
 import {weekdayText} from '../model/standup-summary.js';
 
@@ -94,6 +94,7 @@ function mockLine(effect: Effect): string {
       case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
       case 'saveEpicsFold': return `mock: epics folds ${effect.folds.length} (not saved in --mock)`;
+      case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
       case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
@@ -602,6 +603,19 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             if (saveFailed) return ok('');
             saveFailed = true;
             return bad(`epics fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveEpicsConfig': {
+          // the settings of the epics screen, kept like its folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('epics settings (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeEpicsConfig(uiStatePath(env), effect.config);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`epics settings (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
         case 'saveNeedsFold': {

@@ -279,11 +279,11 @@ test('[dismiss] on the card: the first press arms it, the second sends; another 
   assert.ok(hover.cardArmed, 'the mouse moving keeps it');
   // [confirm?] shows only on the armed move: the card on another move shows [dismiss]
   const other: PanelState = {...onLane('term-graphics-plan'), cardArmed: armed.cardArmed};
-  const line3 = (ctxFor(other).card.lines[2] ?? []).map((x) => x.text).join("");
+  const line3 = (ctxFor(other).card.lines[3] ?? []).map((x) => x.text).join("");
   assert.match(line3, /\[dismiss\]/, 'another move: [dismiss]');
   assert.doesNotMatch(line3, /\[confirm\?\]/, 'another move');
   const same: PanelState = {...INITIAL, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 7}), cardArmed: armed.cardArmed};
-  assert.match((ctxFor(same).card.lines[2] ?? []).map((x) => x.text).join(""), /\[confirm\?\]/, 'the armed move');
+  assert.match((ctxFor(same).card.lines[3] ?? []).map((x) => x.text).join(""), /\[confirm\?\]/, 'the armed move');
 });
 
 test('a live ask card: [dismiss], then [confirm?], then that ask is gone; a new gen shows again', () => {
@@ -320,7 +320,7 @@ test('heights: the full card at 22 rows or more, one line from 10, none under 10
   assert.equal(cardRows({...INITIAL, screen: 'standup'}, 40, true), 0);
   assert.equal(cardRows(INITIAL, 40, false), 1, 'nothing waits: one line');
   const ctx = ctxFor(INITIAL);
-  assert.equal(ctx.layout.listTop, 1 + 1 + 5, 'the list starts under the tabs, the strip and the card (with its also: line: 4 items need you)');
+  assert.equal(ctx.layout.listTop, 1 + 1 + 6, 'the list starts under the tabs, the strip and the card (with its id line and its also: line: 4 items need you)');
 });
 
 const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) => l.map((s) => s.text).join(''));
@@ -328,13 +328,14 @@ const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) =>
 test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the question, the buttons and a rule', () => {
   const ctx = ctxFor(onLane('term-graphics-plan'));
   const lines = text(ctx.card.lines);
-  assert.equal(lines.length, 5, 'four items need you: the also: line');
+  assert.equal(lines.length, 6, 'four items need you: the id line and the also: line');
   assert.match(lines[0] as string, /^▌ NEEDS YOU +● Plugins updated · orchestrator/, 'a NEEDS YOU move: its word is NEEDS YOU');
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
-  assert.match(lines[1] as string, /^▌ Reason: Reload the plugins/);
-  assert.match(lines[2] as string, /^▌ \[send\] \[dismiss\]/);
-  assert.match(lines[3] as string, /^▌ also: next-move-card · plan approval|^▌ also: next-move-card/, 'also: the next NEEDS YOU item');
-  assert.match(lines[4] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
+  assert.match(lines[1] as string, /^▌ +#1$/, 'the need\'s number under the pager');
+  assert.match(lines[2] as string, /^▌ Reason: Reload the plugins/);
+  assert.match(lines[3] as string, /^▌ \[send\] \[dismiss\]/);
+  assert.match(lines[4] as string, /^▌ also: next-move-card · plan approval|^▌ also: next-move-card/, 'also: the next NEEDS YOU item');
+  assert.match(lines[5] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
   for (const l of lines) assert.ok(l.length <= COLS - 2, `fits: ${l}`);
 });
 
@@ -350,7 +351,7 @@ test('short line: a plan approval shows [answer], never an option and never [dis
 test('narrow: option buttons never drop; keyless buttons drop first', () => {
   const s = {...INITIAL, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})};
   const narrow = contextFor(s, {snap: SNAP, lanes: new Map(SNAP.lanes.map((l) => [laneKey(l), l])), columns: 44, paneRows: ROWS, listWidth: splitWidth(44).list, rowsFor: createRowsCache()});
-  const buttons = text(narrow.card.lines)[2] as string;
+  const buttons = text(narrow.card.lines)[3] as string;
   assert.match(buttons, /\[Approve\] \[Request changes\]/);
   assert.doesNotMatch(buttons, /\[dismiss\]/);
   // no label turns into a bare key letter: at 44 and 30 columns never, [dismiss] either
@@ -358,7 +359,7 @@ test('narrow: option buttons never drop; keyless buttons drop first', () => {
     for (const cursor of [titleRowId(key('checkout-retry'), {kind: 'question', id: 7}), `L${key('cache-bundle')}`]) {
       const st = {...INITIAL, cursorId: cursor};
       const c = contextFor(st, {snap: SNAP, lanes: new Map(SNAP.lanes.map((l) => [laneKey(l), l])), columns: cols, paneRows: ROWS, listWidth: splitWidth(cols).list, rowsFor: createRowsCache()});
-      const segs = (c.card.lines[2] ?? []).filter((x) => x.intent).map((x) => x.text);
+      const segs = c.card.lines.slice(1).flat().filter((x) => x.intent).map((x) => x.text);
       assert.ok(!segs.some((t) => /^\[[a-zA-Z]\]$/.test(t)), `${cols} columns: ${segs.join(' ')}`);
     }
   }
@@ -396,15 +397,15 @@ test('colours: the bar and the words take the colours of the move\'s section; a 
   const need = ctxFor(onLane('term-graphics-plan')).card.lines;
   assert.deepEqual([segOf(need[0], '▌').tone, segOf(need[0], '▌').color], ['move', 'red']);
   assert.deepEqual([segOf(need[0], 'NEEDS YOU').tone, segOf(need[0], 'NEEDS YOU').color, segOf(need[0], 'NEEDS YOU').bold], ['move', 'red', true]);
-  assert.deepEqual([segOf(need[1], 'Reload').tone, segOf(need[1], 'Reload').color], ['text', 'amber']);
-  assert.equal(segOf(need[2], '[send]').tone, 'start', 'the filled green [send]');
-  assert.equal(segOf(need[2], '[dismiss]').tone, 'on');
+  assert.deepEqual([segOf(need[2], 'Reload').tone, segOf(need[2], 'Reload').color], ['text', 'amber']);
+  assert.equal(segOf(need[3], '[send]').tone, 'start', 'the filled green [send]');
+  assert.equal(segOf(need[3], '[dismiss]').tone, 'on');
   assert.equal(segOf(need[0], '[‹]').tone, 'on', 'the step buttons');
   // a plan approval: its options bold; [s start] filled green; [a answer] works too
   const appr = ctxFor({...INITIAL, cursorId: titleRowId(key('next-move-card'), {kind: 'question', id: 4})}).card.lines;
-  assert.deepEqual([segOf(appr[2], '[Approve]').tone, segOf(appr[2], '[Approve]').bold], ['on', true]);
-  assert.equal(segOf(appr[2], '[s start]').tone, 'start');
-  assert.equal(segOf(appr[2], '[a answer]').tone, 'on');
+  assert.deepEqual([segOf(appr[3], '[Approve]').tone, segOf(appr[3], '[Approve]').bold], ['on', true]);
+  assert.equal(segOf(appr[3], '[s start]').tone, 'start');
+  assert.equal(segOf(appr[3], '[a answer]').tone, 'on');
   // tier 2 failed: red; line 2 in the plain text colour; [fix] filled green; [focus] grey, as no agent of the lane runs; the others work
   const failed = ctxFor(onLane('cache-bundle')).card.lines;
   assert.deepEqual([segOf(failed[0], '▌').color, segOf(failed[0], 'NEXT').color], ['red', 'red']);
@@ -426,7 +427,7 @@ test('colours: an armed button is a filled red [confirm?]; the one-line lead in 
   const m = (moves(SNAP, '')[2] as Move).ref;
   const [armed] = act(INITIAL, {type: 'card', move: m, act: 'dismiss'});
   const st: PanelState = {...armed, cursorId: titleRowId(key('checkout-retry'), {kind: 'question', id: 7})};
-  assert.equal(segOf(ctxFor(st).card.lines[2], '[confirm?]').tone, 'confirm');
+  assert.equal(segOf(ctxFor(st).card.lines[3], '[confirm?]').tone, 'confirm');
   const one = ctxFor(onLane('cache-bundle'), SNAP, 15).card.lines[0];
   assert.deepEqual([segOf(one, '▶ next:').tone, segOf(one, '▶ next:').color], ['move', 'red']);
   const oneNeed = ctxFor(onLane('term-graphics-plan'), SNAP, 15).card.lines[0];
