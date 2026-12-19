@@ -7,7 +7,7 @@
 # or the poster's corrected copy when it reported deviations). The checks of references/reviews.md,
 # step 5 and 6, for the lane's own pull request (lane.sh: .pr, else the facts):
 #   - the posting file is whole before anything is compared: its ## Findings and ## Replies sections
-#     (each empty or "none" outside its ### items), every finding with a Where line (file and lines)
+#     (each empty, "none" or "none (<reason>)" outside its ### items), every finding with a Where line (file and lines)
 #     and a comment body, every reply with a #discussion_r<id> URL and its text (the lines after its
 #     "Verdict: <word>" line; a one-line "Verdict: <text>" alone, more than a verdict word: that
 #     text), and a "Reviewed at
@@ -135,8 +135,8 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
     def section($n): ("\n" + .) | [splits("\n## ")] | .[1:] | map(select((split("\n")[0] | trim) == $n))[0] // "" | split("\n")[1:] | join("\n");
     def items: ("\n" + .) | [splits("\n### ")] | .[1:] | map({head: (split("\n")[0] | trim), lines: split("\n")[1:]});
     def has_section($n): ("\n" + .) | [splits("\n## ")] | .[1:] | any(.[]; (split("\n")[0] | trim) == $n);
-    # the text of a section before its first item: nothing, or "none"
-    def stray: ("\n" + .) | [splits("\n### ")][0] | trim | ascii_downcase | . != "" and . != "none";
+    # the text of a section before its first item: nothing, "none", or "none (<a short reason>)"
+    def stray: ("\n" + .) | [splits("\n### ")][0] | trim | ascii_downcase | . != "" and (test("^none(\\s*\\(.*\\))?\\.?$"; "s") | not);
     # a regex capture kept as null when it fails, so the item stays and is refused
     def cap($re): [capture($re)?][0] // null;
     def rng($p; $a; $b): "\($p):\($a)" + (if $a != $b then "-\($b)" else "" end);
@@ -145,7 +145,7 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
     . as $text
     | ($text | section("Findings") | items | map(
         (.lines | length) as $len
-        | (.lines | to_entries | map(select(.value | (test("^\\s*$") or test("^- ")) | not)) | .[0].key // $len) as $k
+        | (.lines | to_entries | map(select(.value | (test("^\\s*$") or test("^- ") or test("^\\s+\\S")) | not)) | .[0].key // $len) as $k
         | (.lines[:$k] | map(select(test("^- Where: "))) | .[0] // "") as $w
         | ($w | cap("`(?<path>[^`]+)`, lines? (?<a>[0-9]+)(-(?<b>[0-9]+))?")) as $m
         | (.lines[:$k] | map(select(test("^- Pull request that should change: "))) | .[0] // "" | sub("^- Pull request that should change: "; "") | trim) as $fpr
