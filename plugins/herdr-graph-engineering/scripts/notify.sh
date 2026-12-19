@@ -41,7 +41,8 @@
 #                                      mark the lane's matching open events handled (--node -: the
 #                                      lane's own): no reminder and no second message until the
 #                                      facts change (a new RESULT line or question, a new gate run,
-#                                      a status change). Exit 1: nothing open matches
+#                                      a status change). Exit 1: nothing open matches; exit 3:
+#                                      the event state stays locked (LOCKED), retry
 #   notify.sh answered --repo R --lane L --node N  (lane.sh answer) the node's question is acknowledged
 #   notify.sh gate --repo R --lane L --node N     a gate that ran in its tab recorded itself: an event
 #                                      until acknowledged or the lane closes
@@ -194,8 +195,10 @@ prompt)
 ack)
     if [ -z "$session" ] || [ -z "$lane" ]; then usage "notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]"; fi
     ! looks_secret "$note" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-    acked="$(ack_events "$session" "$lane" "$node" "$reason" "$note")" ||
+    acked="$(ack_events "$session" "$lane" "$node" "$reason" "$note")" || {
+        [ $? -ne 2 ] || die "LOCKED: the event state of session $session is busy; nothing was acknowledged, retry" 3
         die "NOTHING TO ACK: no open event matches lane $lane${node:+ node $node}${reason:+ reason $reason} (notify.sh list --session $session)" 1
+    }
     printf '%s\n' "$acked"
     # an acked follow-up round is handled: its record goes, so the engine says it no more (engine.sh followup_results)
     if grep -q ' do-followup-result$' <<<"$acked"; then
