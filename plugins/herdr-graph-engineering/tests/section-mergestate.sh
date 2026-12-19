@@ -15,7 +15,7 @@ mg() { git -C "$M_TMP/wt-$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 mlane() { # lane pattern pr-number [gate]
     git -C "$M_REPO" worktree add -q -b "feat/$1" "$M_TMP/wt-$1" main
     mg "$1" commit -q --allow-empty -m work
-    ms lane new --repo "$M_REPO" --lane "$1" --pattern "$2" --idea x --gate "${4:-true}" --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
+    ms lane new --repo "$M_REPO" --lane "$1" --pattern "$2" --idea x --gate "${4:-true}" --branch "feat/$1" --reuse-branch --workspace "w-$1" --owner graph >/dev/null
     ms lane set --repo "$M_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     ms session automerge on --repo "$M_REPO" --lane "$1" --session graph >/dev/null
 }
