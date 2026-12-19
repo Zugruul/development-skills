@@ -1604,8 +1604,8 @@ queue_action() {
 # items are one need of the lane's session, never more (session.sh add --list needs --group --lane L
 # --ref REPORT): "N action items from lane L", the report once, one short prompt per item to send.
 # A "## Split suggestion" of two parts or more is one more need with two options, one lane
-# (recommended) or the split; the engine never makes split lanes, also under AFK: only the user
-# decides. lane.sh set --key actions records how many were handled, so a later tick adds none again.
+# (recommended) or the split; the engine never makes split lanes, also under AFK: the user decides,
+# or under AFK the orchestrator with a second opinion (a tier 2 choice). lane.sh set --key actions records how many were handled, so a later tick adds none again.
 action_items() {
     local r="$1" f="$2" sess="$3" lj n rep own epic k=0 q=0 who pat kind title why tl out it c=0 parts="" whys="" part pwhy
     local pargs=() inv=() fast=()
@@ -1660,7 +1660,7 @@ action_items() {
             --lane "$n" --repo "$r" --ref "$rep" ${pargs[@]+"${pargs[@]}"} >/dev/null 2>&1 || k=0
     fi
     [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU as one entry\n' "$n" "$k"
-    # a split is a suggestion to the user, never a decision of the engine (also under AFK)
+    # a split is a suggestion, never a decision of the engine (also under AFK: there the orchestrator decides it)
     while IFS=$'\t' read -r part pwhy; do
         [ -n "$part" ] || continue
         if [ -n "$mtags" ]; then

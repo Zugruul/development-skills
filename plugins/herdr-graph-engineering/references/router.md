@@ -7,7 +7,7 @@ How the orchestrator turns one idea into one lane. Rules first; your own judgeme
 - One idea, one task or one report is **one** lane. Never split it into lanes by your own choice: not one lane per phase, per part or per action item.
 - The lane does the whole task. One branch with one pull request is the default. When the work is too big for one pull request, the same lane opens several pull requests in sequence, one by one.
 - A split is a **suggestion** to the user, never a decision. When smaller lanes would land more easily (independent parts, a large diff, different reviewers or risk), add one option to the lane type question (section 6): "Split into N lanes: <parts>", with the reason. Recommend it only when the parts are independent and each one lands alone; else "One lane" stays recommended.
-- Make split lanes only after the user says yes. Under AFK a split suggestion waits for the user: AFK never splits.
+- Make split lanes only after the user says yes. Under AFK a split is a tier 2 `choice`: decide it with a fresh second opinion (the `settings` skill, `afk`); it does not wait.
 - New work for a task that a lane runs goes to that lane (`lane.sh note`, a follow-up prompt), not to a new lane.
 
 ## 1. Which repository
@@ -175,7 +175,7 @@ Every new lane gets its epic without a question, a `hotfix` and a `fast` lane to
 3. A type needs its own question (the push remote of `atomic`, the inputs of `design-report`): ask it in the same dialog.
 4. Queue each lane: `lane.sh new ... --queued --after now|slot|done:<lane>|merged:<lane> --input epic=<id> --brief <file>`.
 
-**One lane type question per lane** stays the rule for every lane outside a list (section 6). AFK never adds a lane to an approved list, and it never answers a list. A lane that you start yourself under a rule of today (a follow-up, the user's order "on any problem, start a fix lane", AFK) never waits for a list.
+**One lane type question per lane** stays the rule for every lane outside a list (section 6). Under AFK a list is a split of work into lanes: decide it as a tier 2 `choice` with a fresh second opinion (the `settings` skill, `afk`), and queue its lanes; each starts only as that skill's "Start a queued idea" allows. A lane that you start yourself under a rule of today (a follow-up, the user's order "on any problem, start a fix lane", AFK) never waits for a list.
 
 ### What is next
 

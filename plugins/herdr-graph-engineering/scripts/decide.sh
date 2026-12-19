@@ -14,7 +14,7 @@
 #               (a merge-main follow-up for a pull request conflict) dismiss-duplicate (a duplicate monitor finding)
 #                           (answer needs --source: the user's words it follows from)
 #       tier 2: choice replace-agent rerun-gate human-node   (needs --second-opinion: a file with the
-#               opinion of a fresh read-only agent of another kind that agrees)
+#               opinion of a fresh read-only agent that agrees; any kind, also the orchestrator's own)
 #       no-post (tier 1) and human-node decide a human node (human-node without --node: a {human:}
 #               done check). Both need auto-merge on for the lane and --reversible yes; no-post is
 #               only for a node a poster needs, and human-node never is (posting is tier 3).
@@ -141,7 +141,7 @@ add)
         jq -e --arg l "$lane" '(.lanes | length) == 0 or (.lanes | index($l)) != null' >/dev/null <<<"$afk" || die "NOT DECIDED: lane $lane is not in the AFK scope" 6
         [ "$class" != start-queued ] || [ "$(jq -r .queued <<<"$afk")" = true ] || die "NOT DECIDED: queued ideas are not in the AFK scope" 6
         [ "$class" != answer ] || [ -n "$source" ] || die "NOT DECIDED: an answer must follow from the user's recorded words or a standing answer: quote them with --source" 6
-        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent of another kind (of the same kind when preferred-agents allows only it), as a file (--second-opinion)" 6
+        [ "$need" -ne 2 ] || [ -s "$opinion" ] || die "NOT DECIDED: tier 2 needs the second opinion, from a fresh read-only agent (any kind that preferred-agents allows), as a file (--second-opinion)" 6
     else
         tier="$class"
     fi
