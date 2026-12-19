@@ -12,9 +12,9 @@ qs() { local s="$1"; shift; (cd "$Q_REPO" && { [ "$s" != merge ] || gh_stub_cach
 printf '{}' >"$Q_TMP/state.json"; printf '{}' >"$Q_TMP/gh.json"; : >"$Q_TMP/gh.log"
 qg() { git -C "$Q_TMP/wt-$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 qlane() { # lane pr-number queued_at
+    qs lane new --repo "$Q_REPO" --lane "$1" --pattern fast --idea x --gate true --branch "feat/$1" --owner graph >/dev/null
     git -C "$Q_REPO" worktree add -q -b "feat/$1" "$Q_TMP/wt-$1" main
     qg "$1" commit -q --allow-empty -m work
-    qs lane new --repo "$Q_REPO" --lane "$1" --pattern fast --idea x --gate true --branch "feat/$1" --owner graph >/dev/null
     qs lane set --repo "$Q_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
     T="$3" yq -i '.queued_at = strenv(T)' "$Q_REPO/.git/herdr-graph/$1.yaml"
     qs session automerge on --repo "$Q_REPO" --lane "$1" --session graph >/dev/null

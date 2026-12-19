@@ -317,9 +317,9 @@ lane_close_fixture ns "$N_REPO" big >/dev/null 2>&1
 check "gate.sh signals the end of a gate run in its tab" 'notify.sh" gate' "$(sed -n '/^exec)/,/^start)/p' "$PLUGIN/scripts/gate.sh")"
 
 echo "== notify: the full sweep checks cleanup and merges =="
+ns lane new --repo "$N_REPO" --lane s --pattern investigate --idea x --branch feat/s --workspace w-s --owner graph >/dev/null
 git -C "$N_REPO" worktree add -q -b feat/s "$N_TMP/wt-s" main
 git -C "$N_TMP/wt-s" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-ns lane new --repo "$N_REPO" --lane s --pattern investigate --idea x --branch feat/s --workspace w-s --owner graph >/dev/null
 ns lane node --repo "$N_REPO" --lane s --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1010000
 ns notify reconcile --session graph >/dev/null 2>&1
@@ -354,9 +354,9 @@ check "what was handled closes, so no mark sticks" "0" "$(nev '[.open[] | select
 nst "$(nstate)"
 
 echo "== notify: what auto-merge can merge, the engine merges (no merge-ready event) =="
+ns lane new --repo "$N_REPO" --lane mr --pattern solo --idea x --gate true --branch feat/mr --owner graph >/dev/null
 git -C "$N_REPO" worktree add -q -b feat/mr "$N_TMP/wt-mr" main
 git -C "$N_TMP/wt-mr" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-ns lane new --repo "$N_REPO" --lane mr --pattern solo --idea x --gate true --branch feat/mr --owner graph >/dev/null
 ns lane set --repo "$N_REPO" --lane mr --key pr --value https://github.com/o/r/pull/8 >/dev/null
 for n in impl tests; do ns lane node --repo "$N_REPO" --lane mr --node "$n" --status "done" --result pass >/dev/null; done
 jq -cn --arg h "$(git -C "$N_TMP/wt-mr" rev-parse HEAD)" '{"https://github.com/o/r/pull/8": {number: 8, url: "https://github.com/o/r/pull/8", state: "OPEN", isCrossRepository: false, headRefName: "feat/mr", headRefOid: $h, baseRefName: "main", isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [], createdAt: "2999-01-01T00:00:00Z"}}' >"$N_TMP/gh.json"

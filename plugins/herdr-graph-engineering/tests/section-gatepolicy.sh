@@ -86,9 +86,9 @@ check_eq "a plain clear clears every scope" "$(gn gate-policy status | sed -n 2p
 
 echo "== gate-policy: it maps onto ignore-ci =="
 LINT='[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "name": "lint", "detailsUrl": "https://github.com/o/r/actions/runs/7/job/43"}]'
+gc lane new --repo "$G_REPO" --lane g --pattern solo --idea x --gate true --branch feat/g >/dev/null
 git -C "$G_REPO" worktree add -q -b feat/g "$G_TMP/wt-g" main
 git -C "$G_TMP/wt-g" commit -q --allow-empty -m "docs: g"
-gc lane new --repo "$G_REPO" --lane g --pattern solo --idea x --gate true --branch feat/g >/dev/null
 gc lane set --repo "$G_REPO" --lane g --key pr --value https://github.com/o/r/pull/9 >/dev/null
 for n in impl tests; do gc lane node --repo "$G_REPO" --lane g --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 gc session automerge on --repo "$G_REPO" --lane g >/dev/null

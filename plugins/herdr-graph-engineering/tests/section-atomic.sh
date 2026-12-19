@@ -251,10 +251,10 @@ echo "== atomic: merge.sh =="
 AT_PRURL=https://github.com/o/r/pull/7
 at_mlane() { # lane, pattern: a lane whose every node passed on its head, with auto-merge on
     local l="$1" n
+    a_ lane new --repo "$AT_REPO" --lane "$l" --pattern "$2" --idea x --gate true "${AT_IN[@]}" --branch "feat/$l" >/dev/null
     git -C "$AT_REPO" worktree add -q -b "feat/$l" "$AT_TMP/wt-$l" main
     git -C "$AT_TMP/wt-$l" commit -q --allow-empty -m "chore: open"
     echo "$l" >"$AT_TMP/wt-$l/$l" && git -C "$AT_TMP/wt-$l" add "$l" && git -C "$AT_TMP/wt-$l" commit -qm "feat: $l"
-    a_ lane new --repo "$AT_REPO" --lane "$l" --pattern "$2" --idea x --gate true "${AT_IN[@]}" --branch "feat/$l" >/dev/null
     for n in $(at_lf "$l" '.graph | keys | .[]'); do at_node_done "$l" "$n"; done
     a_ lane set --repo "$AT_REPO" --lane "$l" --key pr --value "$AT_PRURL" >/dev/null
     a_ session automerge on --repo "$AT_REPO" --lane "$l" >/dev/null

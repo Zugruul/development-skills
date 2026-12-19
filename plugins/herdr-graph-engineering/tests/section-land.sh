@@ -25,10 +25,10 @@ lpr() { # lane number: the stub answers the lane's open PR at the branch head as
         '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [{__typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS"}], createdAt: "2999-01-01T00:00:00Z"}}' >"$L_TMP/gh.json"
 }
 llane() { # lane number: a solo lane, its change pushed, every node passed, its PR open
+    ld lane new --repo "$L_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null
     git -C "$L_REPO" worktree add -q -b "feat/$1" "$L_TMP/wt-$1" main
     echo "$1" >"$L_TMP/wt-$1/plugins/demo/$1.sh" && git -C "$L_TMP/wt-$1" add -A && git -C "$L_TMP/wt-$1" commit -qm "fix: $1"
     git -C "$L_TMP/wt-$1" push -q origin "feat/$1" 2>/dev/null
-    ld lane new --repo "$L_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null
     (cd "$L_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$L_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$L_TMP/wt-$1" >/dev/null)
     ld lane set --repo "$L_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
     for n in impl tests review; do ld lane node --repo "$L_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null 2>&1; done

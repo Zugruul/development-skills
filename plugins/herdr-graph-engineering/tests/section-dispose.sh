@@ -16,9 +16,9 @@ xagent() { # lane state: its agent as herdr lists it
     jq -cn --arg l "$1" --arg s "$2" --arg c "$X_TMP/wt-$1" '{agents: {a: {name: "claude-\($l)", pane_id: "w-\($l):p2", workspace_id: "w-\($l)", agent: "claude", agent_status: $s, cwd: $c, agent_session: {kind: "id", value: "sess-\($l)"}}}}' >"$X_TMP/state.json"; : >"$X_TMP/calls.log"; }
 # a finished solo lane with its merged pull request, on its own worktree, its agent idle
 xlane() { # lane pr-number
+    x lane new --repo "$X_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     git -C "$X_REPO" worktree add -q -b "feat/$1" "$X_TMP/wt-$1" main
     git -C "$X_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-    x lane new --repo "$X_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     xagent "$1" idle
     x lane node --repo "$X_REPO" --lane "$1" --node impl --status running --agent "claude-$1" >/dev/null
     x lane node --repo "$X_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null

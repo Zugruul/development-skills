@@ -21,10 +21,10 @@ kstate() { # lane: the stub knows the lane's workspace and its checkout
 }
 klane() { # lane [pattern]: a done lane whose pull request merged from its branch, with its linked worktree
     local head
+    k lane new --repo "$K_REPO" --lane "$1" --pattern "${2:-solo}" --idea x --gate true --branch "feat/$1" --owner graph >/dev/null
     git -C "$K_REPO" worktree add -q -b "feat/$1" "$K_TMP/wt-$1" main
     git -C "$K_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
     head="$(git -C "$K_TMP/wt-$1" rev-parse HEAD)"
-    k lane new --repo "$K_REPO" --lane "$1" --pattern "${2:-solo}" --idea x --gate true --branch "feat/$1" --owner graph >/dev/null
     (cd "$K_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$K_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$K_TMP/wt-$1" >/dev/null)
     k lane set --repo "$K_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/9" >/dev/null
     (cd "$K_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" facts --repo "$K_REPO" --lane "$1" --key pr --value \

@@ -30,10 +30,10 @@ bpr() { # lane number draft ci: the lane's open pull request (its head follows t
         "$B_TMP/gh.json" >"$B_TMP/gh.json.tmp" && mv "$B_TMP/gh.json.tmp" "$B_TMP/gh.json"
 }
 blane() { # lane number [file]: a solo lane, its change pushed (no version bump), impl done, its gate true passed at once by the engine (#716), so it is landable
+    bd lane new --repo "$B_REPO" --lane "$1" --pattern solo --gate true --idea x --branch "fix/$1" >/dev/null
     git -C "$B_REPO" worktree add -q -b "fix/$1" "$B_TMP/wt-$1" main
     echo "$1" >"$B_TMP/wt-$1/plugins/demo/${3:-$1.sh}" && git -C "$B_TMP/wt-$1" add -A && git -C "$B_TMP/wt-$1" commit -qm "fix: $1"
     git -C "$B_TMP/wt-$1" push -q origin "fix/$1" 2>/dev/null
-    bd lane new --repo "$B_REPO" --lane "$1" --pattern solo --gate true --idea x --branch "fix/$1" >/dev/null
     (cd "$B_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$B_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$B_TMP/wt-$1" >/dev/null)
     bd lane node --repo "$B_REPO" --lane "$1" --node impl --status "done" --result pass >/dev/null 2>&1
     bd lane set --repo "$B_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null 2>&1
