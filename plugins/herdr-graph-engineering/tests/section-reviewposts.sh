@@ -226,6 +226,13 @@ rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
 rpvar '/^Verdict: /{n;d;}'
 check "a reply without its text is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
+# the convergence verdicts of a later round are verdict words too: alone they are no reply text
+for vw in fixed "partly fixed" "not fixed" conceded disputed; do
+    rpvar "/^Verdict: /{s/.*/Verdict: $vw/;n;d;}"
+    check "a reply of the verdict \"$vw\" alone is refused" "POST BAD: the reply to $RP_PR#discussion_r3 has no text" "$(rpcheck3 --reply 7)"
+done
+rpvar 's/^Verdict: already fixed$/Verdict: conceded/'
+check_absent "a conceded verdict with its text is a reply" "has no text" "$(rpcheck3 --reply 7)"
 # the verdict and the reply text on one line ("Verdict: <text>", Addition 7): the text after the
 # verdict word is the reply. The review is an approval here, so nothing is recorded: only the reply
 # lines are checked.
@@ -252,6 +259,16 @@ rpapi APPROVED "$RP_HEAD" "$(cat "$RP_TMP/summary0.md")"
 out="$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary0.md" --posting "$RP_TMP/posting2.md" --reply 7)"
 check "a summary of 0 findings: the check runs" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
 check_absent "a summary of 0 findings needs no fix prompt" 'Prompt for AI Agents' "$out"
+# a round of non-blocking findings only (references/review-summary.md, the split count line): the
+# Prompt block is optional, and the convergence lines are part of the body
+printf '## Review: x, adversarial round 2\n\nRound 2/3 · Agents: implementer claude · reviewer codex · Scope: incremental since abc1234.\n\n**2 findings (0 blocking, 2 non-blocking):** 0 critical, 0 major (blocking); 2 minor (non-blocking).\n\n**Convergence:** clean · 1 fixed, 1 conceded, 0 still open, 0 disputed, 0 new regressions.\n' >"$RP_TMP/summarynb.md"
+rpapi APPROVED "$RP_HEAD" "$(cat "$RP_TMP/summarynb.md")"
+out="$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summarynb.md" --posting "$RP_TMP/posting2.md" --reply 7)"
+check "a summary of 0 blocking findings: the check runs" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
+check_absent "a summary of 0 blocking findings needs no fix prompt" 'Prompt for AI Agents' "$out"
+printf '## Review: x\n\n**2 findings (1 blocking, 1 non-blocking):** 0 critical, 1 major (blocking); 1 minor (non-blocking).\n' >"$RP_TMP/summaryb.md"
+rpapi COMMENTED "$RP_HEAD" "$(cat "$RP_TMP/summaryb.md")"
+check "a blocking finding still needs its fix prompt" 'POST BAD: the summary has no "Prompt for AI Agents" block' "$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summaryb.md" --posting "$RP_TMP/posting2.md" --reply 7)"
 # the pull request's head moved since the review: a new round (round 2, class 4)
 rpapi COMMENTED "$RP_HEAD" "$summary"
 printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "fffffff"}}' "$RP_PR" "$RP_PR" >"$RP_TMP/gh.json"
