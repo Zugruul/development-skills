@@ -10,6 +10,7 @@ import {checkFixKey} from '../src/model/monitor-check.js';
 import {buildRows} from '../src/model/rows.js';
 import type {ViewSnapshot} from '../src/model/types.js';
 import {parseView} from '../src/source/parse-view.js';
+import {reasonOf} from '../src/model/reason.js';
 import {INITIAL, openHanded, update, type Context, type PanelState} from '../src/state/update.js';
 
 const NOW = '2026-12-04T00:20:00Z';
@@ -47,7 +48,7 @@ test('placement: tier next is a NEXT item (tier 2), tier needs a NEEDS YOU item 
 test('[why] shows the summary line and its new finding, and the report opens from the card', () => {
   const snap = snapOf(MON);
   const m = checkMove(snap)!;
-  assert.deepEqual(moveButtons(m, inp).map((b) => b.act), ['why', 'fix', 'files']);
+  assert.deepEqual(moveButtons(m, inp).map((b) => b.act), ['why', 'fix', 'files', 'dismiss']);
   const [st, effect] = update(INITIAL as PanelState, {type: 'card', move: m.ref, act: 'why'}, ctxOf(snap));
   assert.equal(effect, null, '[why] only shows');
   const text = st.popup?.kind === 'note' ? st.popup.text : '';
@@ -66,7 +67,7 @@ test('[fix] sends its one safe recovery to the orchestrator once; then it reads 
     assert.ok(msg.includes(want), msg);
     const key = checkFixKey(snap.lanes[0]!, snap.lanes[0]!.monitor!.check_failed!);
     const handed = new Map([[key, 0]]);
-    assert.deepEqual(moveButtons(m, {...inp, handed}).map((b) => b.text).slice(0, 2), ['[why]', '[fix asked]']);
+    assert.deepEqual(moveButtons(m, {...inp, handed}).map((b) => b.text), ['[why]', '[fix asked]', '[open]', '[dismiss]'], 'fix asked keeps [dismiss]');
     assert.equal(update({...st, handed} as PanelState, {type: 'card', move: m.ref, act: 'fix'}, ctxOf(snap))[1], null, 'never sent twice');
     assert.equal(openHanded(handed, snap.lanes, 10 ** 13, false, [key]), handed, 'kept while the check stays failed');
   }
@@ -79,4 +80,27 @@ test('a later passing check clears the item: no move, no line', () => {
   const key = laneKey(snap.lanes[0]!);
   const open = buildRows(snap, {...OPT, flipped: new Set([key])}).map((r) => ('text' in r ? r.text : '')).join('\n');
   assert.ok(!open.includes('failed'), open);
+});
+
+test('[dismiss] hides the card through ui-asks.sh dismiss-card until another check id fails', () => {
+  const snap = snapOf(MON);
+  const m = checkMove(snap)!;
+  const [armed, none] = update(INITIAL as PanelState, {type: 'card', move: m.ref, act: 'dismiss'}, ctxOf(snap));
+  assert.equal(none, null, 'the first press arms [confirm?]');
+  const [, effect] = update(armed, {type: 'card', move: m.ref, act: 'dismiss'}, ctxOf(snap));
+  assert.equal(effect?.type, 'dismiss');
+  const target = effect?.type === 'dismiss' ? effect.target : null;
+  assert.equal(target?.kind, 'card', 'the same path as a lane card: ui-asks.sh dismiss-card');
+  const id = target?.kind === 'card' ? target.id : '';
+  assert.ok(id.includes('check-107'), id);
+  assert.equal(checkMove(snapOf({...MON, dismissed_cards: [id]})), undefined, 'dismissed: hidden');
+  assert.equal(checkMove(snapOf({...MON, dismissed_cards: [id], monitor: {...MON.monitor, check_failed: {...FAILED, at: '2026-12-04T00:18:00Z', fails: 3}}})), undefined, 'the same check again: still hidden');
+  assert.equal(checkMove(snapOf({...MON, dismissed_cards: [id], monitor: {...MON.monitor, check_failed: {...FAILED, check: 'check-108'}}}))?.kind, 'monitor-check', 'a new check id: shown again');
+});
+
+test('the Reason names the failed check and the first words of its summary', () => {
+  const text = reasonOf(checkMove(snapOf(MON))!).text;
+  assert.ok(!text.includes('no cause is recorded'), text);
+  assert.ok(text.includes('check-107'), text);
+  assert.ok(text.includes('check 107: fail, load 9.5'), text);
 });

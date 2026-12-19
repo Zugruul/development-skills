@@ -156,6 +156,8 @@ const timeless = (s: string): string => s.replace(/\(last: .*$/, '').replace(/\b
 export function cardId(l: Lane): string | null {
   const id = (kind: string, ...parts: readonly string[]): string => [kind, ...parts].filter(Boolean).join(' ').replace(/[\s\x00-\x1f\x7f]+/g, ' ').trim();
   if (l.section === 'closed') return null;
+  // a failed monitor check (model/monitor-check.ts): its id is the check, so a dismiss holds until another check fails
+  if (l.section === 'monitoring') return l.monitor?.check_failed ? id('check', l.monitor.check_failed.check) : null;
   if (l.section === 'needs') {
     // "answer sent 12s ago" is the panel's own line (model/addressed.ts)
     const lines = l.attention.filter((a) => !a.startsWith('answer sent '));
