@@ -618,7 +618,6 @@ autoresolve)
             else printf 'AUTO-RESOLVE-CONFLICTS off for %s\n' "$where"; fi ;;
         *) usage "session.sh setting auto-resolve-conflicts on|off|status|clear [--method merge|rebase] [--text T] [--repo DIR [--lane L] | --pattern TYPE]" ;;
     esac ;;
-
 autoupdate)
     root=""
     if [ -n "$repo" ]; then
