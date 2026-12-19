@@ -69,7 +69,7 @@ tick_gate() { # engine.sh's arguments
     done
     [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ] || return 1
     [ ${#repos[@]} -gt 0 ] || return 1
-    for r in "${repos[@]}"; do
+    for r in ${repos[@]+"${repos[@]}"}; do
         r="$(cd "$r" 2>/dev/null && pwd)" || return 1
         # a test run or a trial acts only on a repository in its own folders (trial_repos, src/common.sh)
         if [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ]; then

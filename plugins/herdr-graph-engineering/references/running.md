@@ -221,13 +221,15 @@ bash "../../scripts/merge.sh" sweep --repo R --lane L1 --lane L2 --bypass-checks
 
 Detail the orchestrate skill points to.
 
-**Clients.** Without a question tool, the details file is the one of "Question dialogs". Only AskUserQuestion has an option `preview`; in the other clients the detail goes to that file.
+**Clients.** Without a question tool (Codex by default), ask in plain text with lettered options, the detail in a details file, end your turn and wait. That details file is the one of "Question dialogs". Only AskUserQuestion has an option `preview`; in the other clients the detail goes to that file.
 
 **The resume block.** `resume.sh` prints every open lane of every repository with lanes (nodes, agents live or gone, what a finished agent printed as its RESULT line, open question, pull requests, done checks and the extra ones, notes) with its `next:` action (for a finished agent: check it, then the `lane.sh` command to record). Then come the queued lanes (state QUEUED, with their start conditions), and the standing answers, renames, notes and files of your session file.
 
 **Graph panel.** Check it: `herdr plugin list --json | jq -r '.result.plugins[] | select(.plugin_id == "herdr-graph-engineering.graph") | .enabled'`. Not installed: offer once, with the command `herdr plugin install Zugruul/development-skills/plugins/herdr-graph-engineering`; run it only if the user says yes (it shows its own preview). Installed and enabled: open it with `herdr plugin action invoke herdr-graph-engineering.graph.toggle`, unless a panel is already open in this tab. Installed: also run `bash "../../scripts/install-keys.sh" --check`. It prints one `KEYS` line for PREFIX then Alt+G (the panel) and one for PREFIX then Alt+D (the data pane). Handle any `KEYS MISSING` or `KEYS UNLABELED` as "Panel keys" says.
 
 **Panel keys.** On `KEYS MISSING` or `KEYS UNLABELED` from `install-keys.sh --check`, for either key, offer once what its `Fix:` lines say: one `--write` adds or labels each key that is free; a key that something else already uses is never written: offer its hand-binding `Fix:` line. It edits the user's Herdr config, so run it only after the user says yes, then `herdr server reload-config`. Never hold a lane for the answer.
+
+**Feedback loop.** The orchestrate skill asks once whether to turn it on for this session: **off by default** (Off is the first option; no answer is off), recorded with `bash "../../scripts/session.sh" set --key feedback --value on|off`. Do not ask when `bash "../../scripts/feedback.sh" state` already shows `on`, nor after a compaction: the `RESUME` block's `FEEDBACK LOOP:` line holds the answer.
 
 **Session monitor.** The orchestrate skill asks once whether to start it. Do not ask when the setting answers it (`bash "../../scripts/session.sh" setting session-monitor status` shows `on` or `off (session)`), when a standing answer holds it, nor after a compaction: while it is on, `start.sh` and `resume.sh` already start it. After a compaction the `SETTINGS` lines of the resume block hold it.
 
@@ -263,4 +265,4 @@ Only lanes that produced a plan for the user to approve get this item. A gate, a
 
 **Resume hooks.** The hooks bring the resume block after a compaction (Codex: once trusted with `/hooks`; OpenCode: `opencode/herdr-graph.js`).
 
-**Queued lanes.** Start a lane queued `--after user`: `lane.sh set --lane <lane> --key after --value now`. Old session entries of queued work: `session.sh migrate-queued`.
+**Queued lanes.** Queue a lane, after the user approved it as any new lane: `lane.sh new --lane <lane> --pattern <p> --idea "<idea>" --gate "<gate>" --branch <branch> --queued --after slot|merged:<lane>|done:<lane>|user|now --brief <brief file>`. The engine makes its worktree and starts it when the condition holds (`docs/lane-types.md`). Start a lane queued `--after user`: `lane.sh set --lane <lane> --key after --value now`. Old session entries of queued work: `session.sh migrate-queued`.

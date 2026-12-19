@@ -70,7 +70,7 @@ browser_command() {
     fi
     if [ -n "${HERDR_GRAPH_BROWSER:-}" ]; then
         read -r -a user <<<"$HERDR_GRAPH_BROWSER"
-        printf '%s\n' "${user[@]}"
+        printf '%s\n' ${user[@]+"${user[@]}"}
         case "$sys:${user[0]}" in wsl:*.exe | windows:*) printf '%s\n' "${winurl:-$url}" ;; *) printf '%s\n' "$url" ;; esac
         return 0
     fi

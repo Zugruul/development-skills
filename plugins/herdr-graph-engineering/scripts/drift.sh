@@ -282,7 +282,7 @@ event_tick() {
     [ -z "${EPOCHREALTIME:-}" ] || t0="${EPOCHREALTIME/[.,]/}"
     if [ ${#args[@]} -eq 0 ] && [ "${HERDR_GRAPH_EVENT_TICK_ALL:-0}" != 1 ] && due="$(due_roots "$v" "$AGENT_LIST")"; then
         while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$due"
-        [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick --wait --no-gh "${rargs[@]}" >/dev/null 2>&1 || true
+        [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick --wait --no-gh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
         v="$(bash "$HERE/status.sh" --json --open --no-gh --cached 2>/dev/null)" || v='[]'
         n=$((${#rargs[@]} / 2))
     else
