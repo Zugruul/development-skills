@@ -291,7 +291,11 @@ if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     fi
     exit "$rc"
 fi
-# the mark is for this one process: a tick it starts (a detached one too) runs under its own limit
+# the mark is for this one process: a tick it starts (a detached one too) runs under its own limit.
+# A hand-over to another copy below (exec: the same process) keeps it: that copy runs under this
+# limit and with the start slot its gate took, so it runs no gate of its own, which would find that
+# slot held by this request and fold the request into a tick that never runs
+TICK_LIMITED="${HERDR_GRAPH_TICK_LIMITED:-}"
 unset HERDR_GRAPH_TICK_LIMITED tl_verb
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
@@ -353,7 +357,7 @@ USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
     newest="$(newest_scripts)"
-    [ "$newest" = "$HERE" ] || HERDR_GRAPH_NEWEST=1 exec bash "$newest/engine.sh" "$@"
+    [ "$newest" = "$HERE" ] || HERDR_GRAPH_NEWEST=1 HERDR_GRAPH_TICK_LIMITED="$TICK_LIMITED" exec bash "$newest/engine.sh" "$@"
 fi
 # the mark is only for that one exec: what this run starts checks again
 unset HERDR_GRAPH_NEWEST
@@ -2065,7 +2069,7 @@ landable_stale() {
 
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
-    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu
+    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu lj0="" to0=""
     n="$(path_base "$f" .yaml)"
     view_entry "$n" null; ve="$VE" ves="$VE_SECTION"
     if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
@@ -2075,14 +2079,21 @@ reconcile() {
         fu="$(followup_nodes "$ve")"
         ve="$(jq -c --argjson fu "$fu" '(. // {}) + {followup: $fu}' <<<"$ve")"
         rework_mark "$r" "$f" "$fu"
-        # never landable on a pass of an older head (the rule of merge.sh): such passes rerun first
-        lj="$(read_json "$f" 2>/dev/null)" && { [ "$(jq -r '.state // ""' <<<"$lj")" = landable ] || [ "$(target "$lj" 0 "$ve")" = landable ]; } &&
-            landable_stale "$r" "$f" "$n" "$lj"
+        # never landable on a pass of an older head (the rule of merge.sh): such passes rerun first.
+        # lane_fields keeps its answer for the same text, and the first move below reuses this target
+        # while the lane file is the same: the check starts no jq of its own
+        if lj="$(read_json "$f" 2>/dev/null)"; then
+            lane_fields "$lj"
+            if [ "$LF_STATE" = landable ] || { lj0="$lj" to0="$(target "$lj" 0 "$ve")"; [ "$to0" = landable ]; }; then
+                landable_stale "$r" "$f" "$n" "$lj"
+            fi
+        fi
     fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
         lane_fields "$lj"; from="$LF_STATE"
-        to="$(target "$lj" "$c" "$ve")"
+        if [ -n "$lj0" ] && [ "$lj" = "$lj0" ]; then to="$to0"; else to="$(target "$lj" "$c" "$ve")"; fi
+        lj0=""
         [ -n "$to" ] && [ "$to" != "$from" ] || break
         if [ "$c" -eq 1 ]; then
             lane_sh transition --repo "$r" --lane "$n" --closed --to "$to" --reason "the lane file is closed" >/dev/null || break
@@ -5197,7 +5208,7 @@ why_lane() { # one line: shown, reason, next, since
 # HERDR_GRAPH_USE_LOCAL=1 keeps this copy (development; src/copies.sh copy_handover).
 if [ -z "${HERDR_GRAPH_USE_LOCAL:-}" ] && copy_linked "$HERE"; then
     newest="$(loop_newest)"
-    [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+    [ -z "$newest" ] || [ "$newest" = "$HERE" ] || HERDR_GRAPH_TICK_LIMITED="$TICK_LIMITED" exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
 fi
 # the start slot of this request (src/tickgate.sh): its pid, for tick() only; no process started from here holds it
 TICK_START_PID="${HERDR_GRAPH_TICK_START_PID:-}"

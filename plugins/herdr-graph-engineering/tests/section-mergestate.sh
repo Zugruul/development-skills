@@ -15,7 +15,7 @@ mg() { git -C "$M_TMP/wt-$1" -c user.name=t -c user.email=t@t "${@:2}"; }
 mlane() { # lane pattern pr-number [gate]
     git -C "$M_REPO" worktree add -q -b "feat/$1" "$M_TMP/wt-$1" main
     mg "$1" commit -q --allow-empty -m work
-    ms lane new --repo "$M_REPO" --lane "$1" --pattern "$2" --idea x --gate "${4:-true}" --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
+    ms lane new --repo "$M_REPO" --lane "$1" --pattern "$2" --idea x --gate "${4:-true}" --branch "feat/$1" --reuse-branch --workspace "w-$1" --owner graph >/dev/null
     ms lane set --repo "$M_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     ms session automerge on --repo "$M_REPO" --lane "$1" --session graph >/dev/null
 }
@@ -78,7 +78,9 @@ mnode cr "done" impl tests review review-post
 echo more >>"$M_TMP/wt-cr/code.txt"; mg cr commit -q -am more
 mnode cr "done" tests
 mpr cr 4 OPEN
-check "a code review still goes stale" "next: rerun review review on $(mg cr rev-parse --short=7 HEAD)" "$(mcheck cr)"
+# a pass at the new head sends the review of the older head back to waiting (#1053, src/owndiff.sh stale_passes)
+check "a code review still goes stale" "NOT MERGEABLE: cr: nodes not passed: review" "$(mcheck cr)"
+check "the review waits again" "waiting" "$(yq -r .nodes.review.status "$M_REPO/.git/herdr-graph/cr.yaml")"
 
 echo "== merge state: a conflict in the version lines only needs no agent =="
 vman() { # checkout, version: the manifests of plugin demo
