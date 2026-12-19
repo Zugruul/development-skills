@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.16 — 2026-12-19
+
+- fix(herdr-graph-engineering): handled events close by themselves and orchestrator reminders stay out of NEEDS YOU (#1046) (`1a548ed7`)
+
 ### v0.145.15 — 2026-12-19
 
 - fix(herdr-graph-engineering): a failed monitor check is a NEXT or NEEDS YOU item with [why] and [fix] (#1045) (`5f386e57`)
