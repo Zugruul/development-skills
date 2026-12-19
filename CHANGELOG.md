@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.27 — 2026-12-19
+
+- fix(herdr-graph-engineering): a report or guide gets a readable HTML view, summary and to-do first (#1056) (`38ff07d1`)
+
 ### v0.145.26 — 2026-12-19
 
 - fix(herdr-graph-engineering): show item number in the NEEDS YOU card (#1057) (`b86e57a9`)
