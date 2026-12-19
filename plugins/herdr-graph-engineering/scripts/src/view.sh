@@ -1224,6 +1224,18 @@ view_build() {
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"; then view="$v2"; fi
 
+    # a session need linked to a lane (session.sh add --list needs --lane L --repo R) waits while the
+    # lane is not settled: an agent of it works, or a node or gate runs (a human node, or an agent
+    # blocked on the user, does not count). It is then not under NEEDS YOU: the lane's waiting_needs
+    # names it, and its attention line says "waiting for the lane: <title>"; once the lane settles it
+    # is back under NEEDS YOU, with no new write
+    linked="$(for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // "")}]' "$f" 2>/dev/null |
+            jq -c --arg s "$(basename "$f" .yaml)" 'map(. + {session: $s})' 2>/dev/null
+    done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
+    if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
+
     # each lane's repository closed-keep, {value, from} (a missing field: all), and the live orchestrators
     if v2="$(jq -c --argjson k "$keeps" --argjson o "$orchs" 'map(. + {closed_keep: ($k[.root] // {value: "all", from: "default"}), orchestrators: $o})' <<<"$view")"; then view="$v2"; fi
 
@@ -1404,6 +1416,17 @@ MONITOR_ROW_JQ='([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then 
         until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
                 left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
         + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end))}'
+
+# the session needs linked to each open lane ($nf[0], view_build) while the lane is not settled: an
+# agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user.
+# .waiting_needs [{session, id, title}] and one attention line per need; an empty list when none
+# shellcheck disable=SC2016
+WAITING_NEEDS_JQ='$nf[0] as $n | map(. as $l
+    | (($l.section // "") != "closed" and any(($l.nodes // [])[]; .live == "working" or (.status == "running" and .human == null and .live != "blocked"))) as $busy
+    | [if $busy then $n[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))
+        | {session, id, title: (if .title != "" then .title else (.text | split("\n") | .[0] | .[0:60]) end)} else empty end] as $w
+    | .waiting_needs = $w
+    | .attention = ((.attention // []) + [$w[] | "waiting for the lane: \(.title)"]))'
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor

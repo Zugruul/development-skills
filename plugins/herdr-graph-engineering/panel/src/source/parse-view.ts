@@ -483,6 +483,8 @@ function toLane(raw: unknown): Lane | null {
     ...((m) => (m ? {monitor: m} : {}))(toMonitor(raw['monitor'])),
     ...((g) => (g ? {ingest: g} : {}))(toIngest(raw['ingest'])),
     ...(isObject(raw['ingest_from']) ? {ingest_from: {lane: str(raw['ingest_from']['lane']), id: str(raw['ingest_from']['id'])}} : {}),
+    ...(Array.isArray(raw['waiting_needs']) ? {waiting_needs: raw['waiting_needs'].filter(isObject).filter((w) => typeof w['id'] === 'number')
+      .map((w) => ({session: str(w['session']), id: w['id'] as number, title: str(w['title'])}))} : {}),
     ...((lc) => (lc ? {lifecycle: lc} : {}))(toLifecycle(raw['lifecycle'])),
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),

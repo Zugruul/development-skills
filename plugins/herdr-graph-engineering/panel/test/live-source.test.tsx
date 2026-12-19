@@ -195,6 +195,29 @@ test('LiveSource: the orchestrator needs come from the session files and follow 
   } finally { rmSync(root, {recursive: true, force: true}); }
 });
 
+test('LiveSource: a session need linked to a lane that works waits under the lane, not under NEEDS YOU', async () => {
+  const root = folder();
+  const lane = join(root, 'lane');
+  const sessions = join(root, 'sessions');
+  try {
+    mkdirSync(lane);
+    mkdirSync(sessions);
+    const [busy] = lanes(['fix']) as Record<string, unknown>[];
+    put(join(lane, 'view.json'), JSON.stringify([{...busy, waiting_needs: [{session: 'orch-1', id: 2, title: 'Merge the fix'}]}]));
+    put(join(sessions, 'orch-1.yaml'), JSON.stringify({needs: [{id: 1, text: 'reload the plugins'}, {id: 2, title: 'Merge the fix', text: 'merge it', lane: 'fix', repo: '/r'}]}));
+    const source = new LiveSource(options(root, {laneDirs: [lane]}));
+    let snap = await until(source, (s) => s.needs.length === 1 && s.lanes.length === 1, 1000, 'the unlinked need is read, the held one is left out');
+    assert.deepEqual(snap.needs.map((n) => n.id), [1], 'only the unlinked need is under NEEDS YOU');
+    const text = buildRows(snap, {...OPT, width: 120}).flatMap((r) => ('text' in r && typeof r.text === 'string' ? [r.text] : []));
+    assert.ok(text.includes('waiting for the lane: Merge the fix'), `the lane row names the held need: ${JSON.stringify(text)}`);
+    // the lane settles: the engine writes waiting_needs empty, and the need is back with no write to the session file
+    put(join(lane, 'view.json'), JSON.stringify([{...busy, waiting_needs: []}]));
+    snap = await until(source, (s) => s.needs.length === 2, 1000, 'the settled lane gives the need back');
+    assert.deepEqual(snap.needs.map((n) => n.id), [1, 2]);
+    source.close();
+  } finally { rmSync(root, {recursive: true, force: true}); }
+});
+
 test('LiveSource: the GitHub stale line follows status.json; it is never a lane problem', async () => {
   const root = folder();
   const lane = join(root, 'lane');

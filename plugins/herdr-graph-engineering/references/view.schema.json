@@ -165,6 +165,7 @@
         "costs": {"description": "Present when costs.sh collected the lane.", "$ref": "#/$defs/costs"},
         "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
         "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
+        "waiting_needs": {"description": "The session needs linked to the lane (session.sh add --list needs --lane --repo) while it is not settled: an agent of it works, or a node or gate runs. They are not under NEEDS YOU until it settles. Not in older views: none.", "type": "array", "items": {"type": "object", "required": ["session", "id", "title"], "properties": {"session": {"type": "string"}, "id": {"type": "integer"}, "title": {"type": "string"}}}},
         "ingest_from": {"description": "Present on a lane an ingest lane fed.", "type": "object", "required": ["lane", "id"], "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}},
         "lifecycle": {"$ref": "#/$defs/lifecycle"},
         "review": {"description": "The newest review summary of an open lane; null or missing when none.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/review"}]}
