@@ -65,7 +65,7 @@ More than one agent reads each checkout, and a reused one may hold someone else'
 
 ## Draft format
 
-One Markdown file, with these sections in this order. An empty section says `none`.
+One Markdown file, with these sections in this order. An empty section says `none`, or `none (<a short reason>)` on one line. In a finding, a bullet may hold a nested list or continuation lines, each indented; the comment body starts at the first line after the bullets that is not indented, and it is posted as it is.
 
 ```markdown
 # Draft: <agent name> - <pull request URL or "cross-PR">

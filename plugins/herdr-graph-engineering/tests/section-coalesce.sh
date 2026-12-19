@@ -207,7 +207,7 @@ C_SC="$C_TMP/scripts-copy"
 cp -R "$PLUGIN/scripts" "$C_SC"
 # a spy for notify.sh: each call, its time
 # shellcheck disable=SC2016  # the spy expands it when it runs
-printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\necho "${COALESCE_GAP:-none}" >"%s"\n' "$C_RUNS" "$C_TMP/spy.env" >"$C_SC/notify.sh"
+printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\necho "${COALESCE_GAP:-none}" >"%s"\necho "$1 ${HERDR_GRAPH_PANEL:-none}" >>"%s"\n' "$C_RUNS" "$C_TMP/spy.env" "$C_TMP/spy.panel" >"$C_SC/notify.sh"
 mkdir -p "$C_TMP/herdr-graph/sessions" "$C_TMP/herdr-graph/panes"
 printf 'pane: w1:p1\n' >"$C_TMP/herdr-graph/sessions/graph.yaml"
 echo graph >"$C_TMP/herdr-graph/panes/w1_p1.orch"
@@ -220,6 +220,12 @@ sig w1:p1 2; sig w1:p1 2
 check_eq "the orchestrator's look: two passes" "2" "$(runs)"
 check_eq "the second 2 s or more after the first (HERDR_GRAPH_SIGNAL_GAP=2)" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
 check_eq "the look's command gets no COALESCE_GAP in its environment" "none" "$(cat "$C_TMP/spy.env" 2>/dev/null)"
+# monitor finding F27: a look that ticked every due repository (drift.sh's event tick, 30-130 s on a
+# busy host, up to 3 scans) made the look's work p95 28-68 s; the look reads view.json as it is
+# (the cached path), while the lanes pass and the engine loop keep ticking
+check_eq "the look's reconcile runs on the cached view (HERDR_GRAPH_PANEL=1: no tick)" "reconcile 1" "$(tail -1 "$C_TMP/spy.panel" 2>/dev/null)"
+rm -f "$C_TMP/spy.panel"; sig w2:p1 0
+check_eq "the lanes pass still ticks (no HERDR_GRAPH_PANEL)" "signal none" "$(tail -1 "$C_TMP/spy.panel" 2>/dev/null)"
 rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 # the real gap between the passes for the lower bound, the sleep spy for the upper one (a slow
 # runner stretches the wall time, never the sleep the code asks for: at most the gap + 1 s)

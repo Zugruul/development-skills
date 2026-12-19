@@ -202,6 +202,26 @@ check "a finding without a comment body is refused" 'POST BAD: finding "No test 
 rpvar '/^## Findings$/a\
 stray text'
 check "text outside a finding is refused" "POST BAD: the ## Findings section holds text outside a ### item" "$(rpcheck3 --reply 7)"
+# "none (<a short reason>)" is an empty section, like "none" alone (references/review-brief.md)
+rpvar '/discussion_r3$/,/^The fix holds/d
+/^## Replies$/a\
+none (the pull request has no earlier review comments).'
+out="$(rpcheck3)"
+check "a posting file of none (a reason) replies: the file has it" "none (the pull request has no earlier review comments)." "$(cat "$RP_TMP/posting3.md")"
+check_absent "none with a reason is an empty Replies section" "holds text outside a ### item" "$out"
+# a Verified by bullet with a nested list and an indented continuation line: the body starts after
+# them, so it is the comment that was posted. The review is an approval: nothing is recorded.
+rpapi APPROVED "$RP_HEAD" "$summary"
+rpvar '/^- Verified by: ran it with a space in the path$/a\
+  - `a.sh:3`: the copy splits the path\
+  - `t.sh:2`: no test has a space\
+    in its path
+'
+out="$(rpcheck3 --reply 7)"
+check "a finding with a nested Verified by list: the file has it" "  - \`t.sh:2\`: no test has a space" "$(cat "$RP_TMP/posting3.md")"
+check_absent "its body is the posted comment" "the body of inline comment 11" "$out"
+check_absent "and it is posted" "Unquoted path breaks the copy\" (a.sh:3-4) is not posted" "$out"
+rpapi COMMENTED "$RP_HEAD" "$summary"
 rpvar "s|^### $RP_PR#discussion_r3\$|### the earlier thread|"
 check "a reply without a comment URL is refused" 'POST BAD: reply "the earlier thread" names no review comment URL' "$(rpcheck3 --reply 7)"
 rpvar '/^Verdict: /{n;d;}'
