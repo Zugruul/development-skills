@@ -89,9 +89,25 @@ Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.
 
 Write it concise and coherent: say each thing once, short sentences, active voice. Part 1 (Goal to Risks) is for a reader who does not code: simple words. Part 2 (Architecture to Open questions) is simple technical English. Use the same names, numbers and decision ids (`S<n>`) in both parts. Put numbers (sizes, effort, counts per step) in a ```chart block of `label: number unit` lines, with an optional `title:` line first; the view draws a bar chart.
 
-`plan-view.sh render` builds the HTML view from this Markdown with one template (`scripts/src/plan-html.awk`): a header, Part 1, Part 2. It draws the Mermaid flowcharts, the `Depends on` column and the charts as SVG, at build time, so the page works offline. A missing section shows as "Not given in this plan." A decision id or a dependency that the plan does not define shows under "Check before you approve". The colour follows the lane; the layout is the same for every plan.
+`plan-view.sh render` builds the HTML view from this Markdown with one template (`scripts/src/plan-html.awk`, on the Markdown blocks of `scripts/src/md-html.awk`): a header, Part 1, Part 2. It draws the Mermaid flowcharts, the `Depends on` column and the charts as SVG, at build time, so the page works offline. A missing section shows as "Not given in this plan." A decision id or a dependency that the plan does not define shows under "Check before you approve". The colour follows the lane; the layout is the same for every plan.
 
 **A preferred presentation.** The setting `plan-format` names it: `default`; `skill:<name>`, a skill for documents or plans that the user prefers; or `command:<command>`, which gets the Markdown path and prints the HTML. Set it in the environment as `HERDR_GRAPH_PLAN_FORMAT` (the user's own; it wins), or in the repository file `.herdr-graph/settings.yaml` as `plan-format` (there no `command:`: a command runs only from the user's environment). With `skill:<name>`, write the HTML view yourself with that skill, beside the Markdown, as `<lane>-plan-r<N>.html`, after the Markdown: `plan-view.sh` keeps it while it is not older than the Markdown, and else renders the default.
+
+## Document views
+
+A report, guide or investigation that a person reads gets the same kind of HTML view as a plan, made the same way every time. Never write that HTML by hand.
+
+1. Write the document as Markdown, in this order:
+   - `# <title>`.
+   - `## TL;DR` (or `## Summary`, `## Outcome`): the result in 1 to 3 plain sentences.
+   - `## What you must still do`: each step only a person can do or decide, with its role tag first (`[USER]`, `[ADMIN]`, one word in capitals), and why only they can. A report with none says so.
+   - Then the technical parts, one `##` section each: what changed, evidence, undo list, guides.
+   - Keep the machine sections last (`## Action items`, `## Split suggestion`).
+2. Use plain Markdown blocks: headings, tables with a header row, `-` and `1.` lists (indent a nested list or a wrapped line under its item), fenced code with its language, inline code, `**bold**`, `[links](url)`, `>` quotes. Simple words in the summary and the to-do; simple technical English in the rest. Put numbers in tables, or in a ```chart block.
+3. Render the view: `bash <scripts>/plan-view.sh render-file --file <doc>.md`. It writes `<doc>.html` beside it and prints its path. A file name with `plan` gets the plan template; `--kind doc` or `--kind plan` chooses.
+4. Open it for the user: `bash <scripts>/plan-view.sh open-file --file <doc>.md`. It renders again and opens the page in the user's preferred browser (`HERDR_GRAPH_BROWSER`, else the system's default browser), never in an editor. `NOT OPENED: <why>` means it could not: give the user the HTML path.
+
+The document view (`scripts/src/doc-html.awk`) has one layout: a header, a pill navigation, Part 1 in plain words (the summary card, then the "What you must still do" card), then Part 2 technical (one card per other section, in the document's order). Tables scroll on their own, role tags are coloured, a code block of more than 12 lines folds (a paste file), and the page has light and dark themes, 920 px wide, 16 px text, no script. The preferred presentation (`plan-format`, above) applies to every document view too.
 
 ## The pull request section
 
