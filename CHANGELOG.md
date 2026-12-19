@@ -65,8 +65,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
-### Unreleased — 2026-12-19
+### v0.149.3 — 2026-12-19
 
+- fix(herdr-graph-engineering): gitlimit and e2e-pr pass on main (#1073) (`1f13bb68`)
 - perf(herdr-graph-engineering): the goals tests run well under the section limit (#1072) (`2c2f4c21`)
 - fix(herdr-graph-engineering): standup group tests pass again (#1071) (`a72e6542`)
 - fix(herdr-graph-engineering): test lanes take the branch their worktree made (#1070) (`f84137b0`)
