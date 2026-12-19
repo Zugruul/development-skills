@@ -1,8 +1,7 @@
  control│▌epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
- ▌                                           #3
- ▌ Reason: Question 3 text
+ ▌ Reason: Question 3 text                   #3
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  MONITORING (2)                        [expand]
@@ -13,7 +12,8 @@
                                     [configure]
  A GREEN GARDEN
   ▾ Raised beds                         working
-  ↓ lines 1–8 of 34 · ↑↓ PgUp PgDn
+    ██████░░ 4/5
+  ↓ lines 1–9 of 34 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
  watch-soil  monitoring · monitor  (Esc: back)
  ‹ gra  rep  act  4 info  obs  sta  dat ›

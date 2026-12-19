@@ -77,9 +77,9 @@ function taskCells(i: Extract<EpicTableItem, {kind: 'task'}>, now: string): {mar
 export const PULL_COLOR: Readonly<Record<PrTone, ColorName>> = {merged: 'purple', closed: 'red', draft: 'grey', open: 'green', approved: 'green', changes: 'green', unknown: 'dim'};
 
 /**
- * The PRs cell in `room` columns: the numbers, oldest first, one space apart, each a link (Seg open) in the
- * colour of its state. When they do not fit, the newest ones that fit, after "+N" for the older rest.
- * None: a dim "-" when `dash`, else nothing.
+ * The PRs cell in `room` columns: the numbers in their order (model/epics.ts lanePulls: open first), one space
+ * apart, each a link (Seg open) in the colour of its state. When they do not fit, the first ones that fit, then
+ * "+N" for the rest that is cut from the end. None: a dim "-" when `dash`, else nothing.
  */
 export function pullCells(pulls: readonly EpicPull[], room: number, dash = true): Seg[] {
   if (room <= 0) return [];
@@ -90,14 +90,21 @@ export function pullCells(pulls: readonly EpicPull[], room: number, dash = true)
   if (len(pulls) <= room) return spaced(pulls);
   for (let k = pulls.length - 1; k > 0; k -= 1) {
     const more = `+${pulls.length - k}`;
-    const newest = pulls.slice(pulls.length - k);
-    if (more.length + 1 + len(newest) <= room) return [seg(more, 'grey'), seg(' '), ...spaced(newest)];
+    const first = pulls.slice(0, k);
+    if (len(first) + 1 + more.length <= room) return [...spaced(first), seg(' '), seg(more, 'grey')];
   }
   return [seg(fit(`+${pulls.length}`, room), 'grey')];
 }
 
+/** The PRs cell of an epic: only how many pull requests its tasks have ("5 PRs"); each one is in the row of its task. */
+export function pullCount(pulls: readonly EpicPull[], room: number, dash = true): Seg[] {
+  if (room <= 0) return [];
+  if (!pulls.length) return dash ? [seg('-', 'dim')] : [];
+  return [seg(fit(`${pulls.length} PR${pulls.length === 1 ? '' : 's'}`, room), 'grey')];
+}
+
 /** A row in the columns that show: the name, then each cell at its column; the PRs cell takes the room that is left. */
-function inColumns(name: readonly Seg[], cells: {readonly state?: readonly Seg[]; readonly done?: readonly Seg[]; readonly pulls?: readonly EpicPull[]}, cols: Columns, width: number): Seg[] {
+function inColumns(name: readonly Seg[], cells: {readonly state?: readonly Seg[]; readonly done?: readonly Seg[]; readonly pulls?: readonly EpicPull[]; readonly count?: boolean}, cols: Columns, width: number): Seg[] {
   let row: Seg[] = [...name];
   for (const col of ['state', 'done'] as const) {
     const at = cols[col];
@@ -105,7 +112,7 @@ function inColumns(name: readonly Seg[], cells: {readonly state?: readonly Seg[]
   }
   if (cols.prs === undefined || !cells.pulls) return row;
   row = padTo(row, cols.prs);
-  return [...row, ...pullCells(cells.pulls, width - widthOf(row))];
+  return [...row, ...(cells.count ? pullCount : pullCells)(cells.pulls, width - widthOf(row))];
 }
 
 /** A pull request on one line after `indent` spaces, as ui/PrLink.tsx draws it: the sign, the number (the link), the state words, cut to the width. */
@@ -137,12 +144,12 @@ function itemLines(i: EpicTableItem, width: number, now: string, config: EpicsCo
       const e = i.epic;
       const state = stateOf(e);
       const head = caret(i.folded, i.id, state.color ?? 'grey');
-      if (wide) return [inColumns([seg(' '), ...head, ...nameAndMarks(e, STATE_AT - 4)], {state: [state], done: bar(e.closed, e.total, 10), pulls: i.pulls}, cols, width)];
+      if (wide) return [inColumns([seg(' '), ...head, ...nameAndMarks(e, STATE_AT - 4)], {state: [state], done: bar(e.closed, e.total, 10), pulls: i.pulls, count: true}, cols, width)];
       const right = on('state') ? [state] : [];
       const first = ends([seg(' '), ...head, ...nameAndMarks(e, width - 4 - widthOf(right))], right, width);
       // the second line: the bar, then the pull requests in the room that it leaves
       const second = [seg('   '), ...(on('done') ? bar(e.closed, e.total, Math.max(2, Math.min(8, width - 18))) : [])];
-      const pulls = on('prs') ? pullCells(i.pulls, width - widthOf(second) - 2, false) : [];
+      const pulls = on('prs') ? pullCount(i.pulls, width - widthOf(second) - 2, false) : [];
       const line = pulls.length ? [...second, seg(widthOf(second) > 3 ? '  ' : ''), ...pulls] : second;
       return widthOf(line) > 3 ? [first, line] : [first];
     }
@@ -167,7 +174,7 @@ function itemLines(i: EpicTableItem, width: number, now: string, config: EpicsCo
       const count = `${e.closed}/${e.total}`;
       const day = e.closed_at.slice(0, 10);
       const mark = [seg('    '), seg('✓', 'green'), seg(' ')];
-      if (wide) return [inColumns([...mark, seg(fit(e.name, STATE_AT - 7))], {state: [seg(day, 'grey')], done: [seg(count, 'grey')], pulls: i.pulls}, cols, width)];
+      if (wide) return [inColumns([...mark, seg(fit(e.name, STATE_AT - 7))], {state: [seg(day, 'grey')], done: [seg(count, 'grey')], pulls: i.pulls, count: true}, cols, width)];
       return [ends([...mark, seg(fit(e.name, Math.max(1, width - 8 - count.length - day.length)))], [seg(`${count} ${day}`, 'grey')], width)];
     }
   }

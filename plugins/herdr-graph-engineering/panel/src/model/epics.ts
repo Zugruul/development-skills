@@ -3,9 +3,10 @@
 // come from the output: the panel has no rule of its own for them, and never sorts epics by state.
 // Data module (panel/module-kinds.txt): no terminal cells. model/epics-cells.ts draws it.
 
-import {laneKey, prLabel, prParts, prTone, type PrTone} from './derive.js';
+import {laneKey, prLabel, prTone, type PrTone} from './derive.js';
 import {cleanText} from './clean.js';
 import {EPICS_CONFIG, epicState, type EpicsConfig} from './epics-config.js';
+import {abbrevs} from './pr-abbrev.js';
 import type {Row} from './row-model.js';
 import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, PullRequest, Screen} from './types.js';
 
@@ -55,6 +56,7 @@ export function parseEpics(text: string): EpicsShow {
     initiatives: list(v['initiatives']).map((i) => ({id: str(i['id']), name: line(i['name']) || str(i['id'])})),
     epics: list(v['epics']).filter((e) => str(e['id']) !== '').map(toEpic),
     none: toGroup(isObject(v['none']) ? v['none'] : {}),
+    pr_abbrevs: Object.fromEntries(Object.entries(isObject(v['pr_abbrevs']) ? v['pr_abbrevs'] : {}).map(([k, a]) => [k, line(a).replace(/[^A-Za-z0-9]/g, '').slice(0, 8)]).filter(([k, a]) => k !== '' && a !== '')),
   };
 }
 
@@ -237,23 +239,33 @@ export function lanePrs(lane: Lane): NamedPr[] {
   });
 }
 
-/** The pull requests of the PRs column of these lanes: each one once, oldest (the lowest number) first. */
-export function lanePulls(lanes: readonly (Lane | null)[]): EpicPull[] {
+/** The short repository name before a number: by the slug of a pull request ("" while the screen has one repository only). */
+export type ShortName = (slug: string) => string;
+const NO_SHORT: ShortName = () => '';
+
+/** The slug of a pull request of a lane: from its URL, else the name of the lane's folder. */
+export const prSlug = (lane: Lane, p: PullRequest): string => slugOf(p.url) || lane.repo;
+
+/** The order of the PRs column: open, then draft, merged and closed; the newest (the highest number) first in each. */
+const TONE_RANK: Readonly<Record<PrTone, number>> = {open: 0, approved: 0, changes: 0, unknown: 0, draft: 1, merged: 2, closed: 3};
+
+/** The pull requests of the PRs column of these lanes: each one once, as "ds#12" (short), open ones first (TONE_RANK). */
+export function lanePulls(lanes: readonly (Lane | null)[], short: ShortName = NO_SHORT): EpicPull[] {
   const seen = new Set<string>();
   const out: EpicPull[] = [];
   for (const l of lanes) {
-    for (const {pr, label, tone, url} of l ? lanePrs(l) : []) {
-      const text = prParts(label).num;
-      const id = url || text;
+    for (const p of l ? l.prs : []) {
+      const text = `${short(prSlug(l as Lane, p))}#${p.number}`;
+      const id = p.url || text;
       if (seen.has(id)) continue;
       seen.add(id);
-      out.push({text, number: pr.number, tone, url});
+      out.push({text, number: p.number, tone: prTone(p), url: p.url});
     }
   }
-  return out.sort((a, b) => a.number - b.number);
+  return out.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.number - a.number);
 }
 
-/** The pull request lines of a task (lanePrs). */
+/** The pull request lines of a task (lanePrs), as the details name them. */
 export function taskPrs(task: EpicTaskItem): EpicPrItem[] {
   return (task.lane ? lanePrs(task.lane) : []).map(({pr, label, tone, url}) => ({kind: 'pr', id: `p:${task.key}:${url || pr.number}`, task, label, tone, url}));
 }
@@ -305,9 +317,13 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
   const d = read.data;
   if (!d) return {notes: [], setup: false, groups: [], items: [], tasks: [], empty: read.error ? [read.error, 'r tries again'] : [READING], hidden: 0};
   let hidden = 0;
+  // the short repository names of every pull request of the screen; with one repository a bare "#12"
+  const screenLanes = [...d.epics.flatMap((e) => e.lanes), ...d.none.lanes].map((l) => lanes.get(refKey(l))).filter((l): l is Lane => l !== undefined);
+  const short = abbrevs(screenLanes.flatMap((l) => l.prs.map((p) => prSlug(l, p))), d.pr_abbrevs);
+  const shortOf: ShortName = short.of.size > 1 ? (s) => short.of.get(s) ?? '' : NO_SHORT;
   const shows = (e: Epic): boolean => !config.hidden.includes(epicState(e));
   const sorted = (es: readonly Epic[]): readonly Epic[] => (config.sort === 'name' ? [...es].sort((a, b) => a.name.localeCompare(b.name)) : es);
-  const epicPulls = (e: Epic): EpicPull[] => lanePulls(e.lanes.map((l) => lanes.get(refKey(l)) ?? null));
+  const epicPulls = (e: Epic): EpicPull[] => lanePulls(e.lanes.map((l) => lanes.get(refKey(l)) ?? null), shortOf);
   const f = filter.toLowerCase();
   const hit = (name: string): boolean => f !== '' && name.toLowerCase().includes(f);
   const groups: EpicEntry[][] = [];
@@ -318,7 +334,7 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
     .map((l) => {
       const lane = lanes.get(refKey(l)) ?? null;
       const fold = `t:${l.repo}#${l.lane}`;
-      return {kind: 'task', id: `t:${refKey(l)}`, key: refKey(l), group, name: l.lane, ref: l, lane, prs: lane?.prs.length ?? 0, fold, pulls: lanePulls([lane]), ...foldOf(fold, true, false)};
+      return {kind: 'task', id: `t:${refKey(l)}`, key: refKey(l), group, name: l.lane, ref: l, lane, prs: lane?.prs.length ?? 0, fold, pulls: lanePulls([lane], shortOf), ...foldOf(fold, true, false)};
     });
   const keep = (items: readonly EpicTaskItem[]): void => { for (const i of items) tasks.push({key: i.key, group: i.group, lane: i.lane, fold: i.fold}); };
   const drawn = (items: readonly EpicTaskItem[]): EpicTableItem[] => items.flatMap((i): EpicTableItem[] => (i.folded ? [i] : [i, ...taskPrs(i)]));
@@ -366,6 +382,7 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
     ...(read.error ? [`epics not read: ${read.error} · r tries again`] : []),
     ...(d.warning ? [d.warning] : []),
     ...(d.missing.length ? [`not counted yet: ${d.missing.map((r) => line(r.split('/').filter(Boolean).at(-1) ?? r)).join(', ')}`] : []),
+    ...(short.changed.length && shortOf !== NO_SHORT ? [`PR names made unique: ${short.changed.join(', ')}`] : []),
   ];
   const setup = noEpics(read);
   const empty = f ? [`No match for "${filter}". Esc clears the filter.`] : setup ? [] : hidden ? ['The state filter hides every epic. C or [configure] changes it.']

@@ -527,6 +527,7 @@
         "view_version": {"const": 1},
         "warning": {"description": "One sentence for the user when the list of epics is lost or broken; else empty. The epics are then shown by their ids.", "type": "string"},
         "missing": {"description": "The repositories with lanes and no view-epics.json yet: they are not in the counts.", "$ref": "#/$defs/texts"},
+        "pr_abbrevs": {"description": "The short repository names that the user set (session.sh setting pr-abbrev), by the repository name of its pull request URLs.", "type": "object", "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9]{1,8}$"}},
         "initiatives": {"description": "In the order of the user.", "type": "array", "items": {"$ref": "#/$defs/showInitiative"}},
         "epics": {"description": "In the order of the user: open, then parked, then closed. A merged epic is no entry; its lanes count for its target. An id that no epic has is an entry with known false.", "type": "array", "items": {"$ref": "#/$defs/showEpic"}},
         "none": {"description": "The lanes with no epic.", "$ref": "#/$defs/showGroup"}

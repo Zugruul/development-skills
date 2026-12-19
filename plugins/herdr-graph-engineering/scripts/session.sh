@@ -75,6 +75,12 @@
 #                                         ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/closed-keep (src/afk.sh
 #                                         closedkeep_state). status: one row per repository of lane_repos (or
 #                                         the --repo one) with its value and where it comes from
+#   session.sh setting pr-abbrev ABBR|clear|status --repo DIR   (alias: session.sh prabbrev)
+#                                         the short name of the repository before a pull request number in
+#                                         the PRs column of the epics screen ("ds#12"): 1 to 8 letters or
+#                                         digits, in <lane folder>/pr-abbrev (src/common.sh prabbrev_state);
+#                                         the committed settings.yaml key pr-abbrev comes after it. Unset: the
+#                                         panel makes one from the name (panel model/pr-abbrev.ts)
 #   session.sh setting preferred-agents "DIRECTIVES"|status|clear [--repo DIR [--lane L]]   (alias: session.sh preferredagents)
 #                                         which agent kinds run which scenario (src/prefs.sh): a default list
 #                                         and overrides per role group, role, second-opinion or lane type, e.g.
@@ -87,6 +93,13 @@
 #                                         artifacts (src/artifactproofs.sh): off by default. on --text T:
 #                                         one line of extra instructions for the agents. Scopes as gate-policy:
 #                                         lane > lane type > repository > session; a plain clear clears every scope
+#   session.sh setting auto-resolve-conflicts on|off|status|clear [--method merge|rebase] [--text T] [--repo DIR [--lane L] | --pattern TYPE]
+#                                         (alias: session.sh autoresolve) a lane whose open pull request
+#                                         conflicts with its base: the engine sends its implementer one brief
+#                                         to merge (default) or rebase origin/<base>, resolve, gate, push
+#                                         (src/autoresolve.sh, engine.sh autoresolve_step): off by default.
+#                                         rebase needs a push with --force-with-lease: only where set. Scopes as
+#                                         artifact-proofs; a plain clear clears every scope
 #   session.sh setting session-monitor on|off|status|clear
 #                                         the session monitor (off by default; session scope only): one
 #                                         monitor lane per session, monitor-session-<session>, that watches
@@ -157,11 +170,11 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
 session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
-pattern="solo" pattern_given=0 gate="" mafter="user" to=""
+pattern="solo" pattern_given=0 gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -197,6 +210,7 @@ while [ $# -gt 0 ]; do
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --after) need_value "$1" $#; mafter="$2"; shift 2 ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
+        --method) need_value "$1" $#; method="$2"; shift 2 ;;
         -*) usage "$USAGE" ;;
         *) args+=("$1"); shift ;;
     esac
@@ -204,7 +218,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | afk | autoask | sessionmonitor | closedkeep | prabbrev | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs | autoresolve) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -395,17 +409,20 @@ setting)
     [ -z "$lane" ] || rest+=(--lane "$lane")
     [ "$pattern_given" -eq 0 ] || rest+=(--pattern "$pattern")
     [ -z "$text" ] || rest+=(--text "$text")
+    [ -z "$method" ] || rest+=(--method "$method")
     case "$name" in
         auto-merge | auto-done | auto-close | auto-open-plans | auto-open-files | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
         afk) exec bash "$0" afk "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
         session-monitor) exec bash "$0" sessionmonitor "$value" ${rest[@]+"${rest[@]}"} ;;
         closed-keep) exec bash "$0" closedkeep "$value" ${rest[@]+"${rest[@]}"} ;;
+        pr-abbrev) exec bash "$0" prabbrev "$value" ${rest[@]+"${rest[@]}"} ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
         preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
         artifact-proofs) exec bash "$0" artifactproofs "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+        auto-resolve-conflicts) exec bash "$0" autoresolve "$value" ${rest[@]+"${rest[@]}"} ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs|auto-resolve-conflicts on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR]; pr-abbrev: ABBR, clear or status --repo DIR)" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -443,6 +460,30 @@ closedkeep)
             unlock
             if [ -n "$kroot" ]; then printf 'CLOSED-KEEP %s for %s\n' "$sub" "$kroot"
             else printf 'CLOSED-KEEP %s as the user default\n' "$sub"; fi ;;
+    esac ;;
+prabbrev)
+    # pr-abbrev (src/common.sh prabbrev_state): a repository value only, no session or lane scope
+    [ -n "$repo" ] && [ -z "$lane" ] || die "pr-abbrev needs --repo DIR and has no lane scope" 2
+    entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
+    kroot="${entry#*$'\t'}"; kfile="$(lane_dir "$kroot")/pr-abbrev"
+    case "$sub" in
+        status)
+            kv="$(prabbrev_state "$kroot")"
+            if [ -n "$kv" ]; then printf 'PR-ABBREV %s %s (%s)\n' "$kroot" "${kv%%$'\t'*}" "${kv#*$'\t'}"
+            else printf 'PR-ABBREV %s none (the panel makes one from the name %s)\n' "$kroot" "$(prabbrev_name "$kroot")"; fi ;;
+        clear)
+            lock_in "${kfile%/*}"
+            rm -f "$kfile"
+            unlock
+            printf 'PR-ABBREV cleared for %s\n' "$kroot" ;;
+        *)
+            prabbrev_valid "$sub" || die "pr-abbrev takes 1 to 8 letters or digits (or clear, status)" 2
+            mkdir -p "${kfile%/*}"
+            lock_in "${kfile%/*}"
+            tmp="$(mktemp "$kfile.XXXXXX")" || { unlock; die "could not write $kfile"; }
+            if ! { printf '%s\n' "$sub" >"$tmp" && mv -f "$tmp" "$kfile"; }; then rm -f "$tmp"; unlock; die "could not write $kfile"; fi
+            unlock
+            printf 'PR-ABBREV %s for %s\n' "$sub" "$kroot" ;;
     esac ;;
 sessionmonitor)
     # the session monitor (off by default; session scope only): one monitor lane per session that
@@ -577,6 +618,36 @@ artifactproofs)
             printf 'ARTIFACT-PROOFS %s for %s%s\n' "$sub" "$where" "${text:+ (extra: $text)}"
             if [ "$sub" = on ]; then ap_setup_line; echo "  preview: $(ap_preview)"; fi ;;
         *) usage "session.sh setting artifact-proofs on|off|status|clear [--text T] [--repo DIR [--lane L] | --pattern TYPE]" ;;
+    esac ;;
+autoresolve)
+    # auto-resolve-conflicts (src/autoresolve.sh): off by default; scopes as artifact-proofs
+    root=""
+    [ "$pattern_given" -eq 0 ] || [ -z "$lane" ] || die "auto-resolve-conflicts: --pattern or --lane, not both" 2
+    [ "$pattern_given" -eq 0 ] || [ "$(slug "$pattern")" = "$pattern" ] || die "--pattern must be a lane type's name, for example $(slug "$pattern")" 2
+    case "$method" in "" | merge | rebase) ;; *) die "auto-resolve-conflicts: --method is merge or rebase" 2 ;; esac
+    if [ -n "$repo" ] || [ -n "$lane" ]; then
+        entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
+        root="${entry#*$'\t'}"
+    fi
+    if [ -n "$lane" ]; then rpath='.autoresolve.lanes[$r + "|" + $l]' where="lane $lane of $root"
+    elif [ "$pattern_given" -eq 1 ]; then rpath='.autoresolve.patterns[$p]' where="lane type $pattern"
+    elif [ -n "$root" ]; then rpath='.autoresolve.repos[$r]' where="$root"
+    else rpath='.autoresolve.session' where="this session"; fi
+    case "$sub" in
+        status) ar_status "$session" "$root" ;;
+        clear)
+            if [ "$where" = "this session" ]; then update 'del(.autoresolve)'; else update "del($rpath)" --arg r "$root" --arg l "$lane" --arg p "$pattern"; fi
+            printf 'AUTO-RESOLVE-CONFLICTS cleared for %s\n' "$where" ;;
+        on | off)
+            [ "$sub" = on ] || { [ -z "$text" ] && [ -z "$method" ]; } || die "auto-resolve-conflicts: --method and --text go with on" 2
+            no_secret "$text"
+            text="$(printf '%s' "$text" | tr '\t\n\r' '   ')"
+            update "$rpath = {state: \$v, method: \$m, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg m "${method:-merge}" --arg t "$text"
+            if [ "$sub" = on ]; then
+                printf 'AUTO-RESOLVE-CONFLICTS on for %s, method %s%s\n' "$where" "${method:-merge}" "${text:+ (extra: $text)}"
+                [ "${method:-merge}" = merge ] || echo "  rebase rewrites the lane branch: the implementer pushes with --force-with-lease"
+            else printf 'AUTO-RESOLVE-CONFLICTS off for %s\n' "$where"; fi ;;
+        *) usage "session.sh setting auto-resolve-conflicts on|off|status|clear [--method merge|rebase] [--text T] [--repo DIR [--lane L] | --pattern TYPE]" ;;
     esac ;;
 autoupdate)
     root=""

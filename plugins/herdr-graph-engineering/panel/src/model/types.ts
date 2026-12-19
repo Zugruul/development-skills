@@ -827,6 +827,8 @@ export interface Initiative {
 export interface EpicsShow {
   readonly warning: string;
   readonly missing: readonly string[];
+  /** The short names of the repositories that the user set (session.sh setting pr-abbrev), by repository name: model/pr-abbrev.ts. */
+  readonly pr_abbrevs?: Readonly<Record<string, string>>;
   readonly initiatives: readonly Initiative[];
   readonly epics: readonly Epic[];
   readonly none: EpicGroup;
