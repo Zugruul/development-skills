@@ -33,6 +33,7 @@ import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.j
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
+import {afkOffMessage, afkTargets} from '../model/afk.js';
 import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {applyEdit} from '../model/editor.js';
@@ -202,6 +203,8 @@ export type Effect =
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
   /** The request of [set up epics] (model/epics-message.ts), to the first live orchestrator of targets as closedRequest; text: the user's words. */
   | {readonly type: 'epicsSetup'; readonly targets: readonly string[]; readonly message: string; readonly text: string}
+  /** [turn off] of the AFK card (model/afk.ts): to the first live orchestrator of targets (AFK on); it runs afk off. */
+  | {readonly type: 'afkOff'; readonly targets: readonly string[]; readonly message: string}
   /** [N address all] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
   | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
@@ -364,6 +367,8 @@ export const HANDED_MS = 30 * 60_000;
 
 /** The key of [set up epics]: its effect, its draft and its sent mark. */
 export const SETUP_TARGET = 'epics-setup';
+/** The target of the AFK card's [turn off] (effectTarget): one request at a time. */
+export const AFK_OFF_TARGET = 'afk-off';
 
 /**
  * The hand-overs still open: their lane's card is about the same problem (the request of [set up epics]: there is still no epic), and HANDED_MS did not pass.
@@ -447,6 +452,7 @@ export function effectTarget(e: Effect): string {
     case 'startItem': return e.item.kind === 'lane-needs' ? needsTarget(laneKey(e.item.lane)) : `start:${itemKey(e.item)}`;
     case 'addressAll': return 'address-all';
     case 'epicsSetup': return SETUP_TARGET;
+    case 'afkOff': return AFK_OFF_TARGET;
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
@@ -633,6 +639,14 @@ export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>,
   if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x] here: [dismiss] on its card hides it, a answers it, s starts it'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
+}
+
+/** [turn off] of the AFK card: one request to an orchestrator with AFK on; the panel never writes the session file. */
+export function afkOffOf(state: PanelState, ctx: Pick<Context, 'lanes' | 'panelTab' | 'repos' | 'now'>): [PanelState, Effect | null] {
+  if (state.pending.has(AFK_OFF_TARGET)) return [{...state, message: 'the AFK off request still runs'}, null];
+  const targets = afkTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+  if (!targets.length) return [{...state, message: 'AFK is off: nothing to turn off'}, null];
+  return [{...state, message: ''}, {type: 'afkOff', targets, message: afkOffMessage(ctx.now ?? new Date().toISOString())}];
 }
 
 /** [fix] of a panel alert: its facts to the first live orchestrator, once per occurrence; the panel runs no fix itself. */
@@ -1209,6 +1223,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'standupShare': return shareLanes(state, intent.keys.flatMap((k) => { const l = ctx.lanes.get(k); return l ? [l] : []; }), '');
     case 'addressAll': return addressAllOf(state, ctx);
+    case 'afkOff': return afkOffOf(state, ctx);
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
       if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];

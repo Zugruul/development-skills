@@ -30,6 +30,8 @@ export type Intent =
   | {readonly type: 'card'; readonly move: MoveRef; readonly act: CardAct; readonly label?: string; readonly delta?: 1 | -1; readonly url?: string}
   /** Shift+← →: step the next move card to the previous (-1) or next (1) move, as its [‹][›], from the card's own move. */
   | {readonly type: 'cardStep'; readonly delta: 1 | -1}
+  /** u or [turn off] of the AFK card: ask the orchestrator to turn AFK off (model/afk.ts). */
+  | {readonly type: 'afkOff'}
   | {readonly type: 'activate'}
   | {readonly type: 'back'}
   | {readonly type: 'fold'; readonly open: boolean | null}

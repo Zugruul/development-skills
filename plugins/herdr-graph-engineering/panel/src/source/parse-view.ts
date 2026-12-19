@@ -27,7 +27,7 @@ export interface Parsed {
 /** An orchestrator entry of view.json or view-repos.json, or null when it has no name. */
 function parseOrchestrator(o: Record<string, unknown>): Orchestrator | null {
   if (typeof o['name'] !== 'string' || o['name'] === '') return null;
-  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab'])};
+  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab']), ...(o['afk'] === true ? {afk: true} : {})};
 }
 
 /** view-repos.json text → the repository facts; null when it is not an object (an older engine has no file). */

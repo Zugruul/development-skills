@@ -33,12 +33,12 @@ function ctxFor(snap: ViewSnapshot, columns = 100, rows = 40, state: PanelState 
 }
 const text = (snap: ViewSnapshot, columns = 100, rows = 40): string[] => ctxFor(snap, columns, rows).card.lines.map((l) => l.map((s) => s.text).join(''));
 
-test('view-repos.json: an orchestrator keeps its afk; a missing one is false', () => {
+test('view-repos.json: an orchestrator keeps its afk; a missing or false one is off', () => {
   const r = parseRepos(JSON.stringify({view_version: 1, repos: [], orchestrators: [
     {name: 'graph', session: 'graph', status: 'idle', pane: 'p1', tab: 't1', afk: true},
     {name: 'graph-2', session: 'two', status: 'idle', pane: 'p2', tab: 't2'},
   ]}));
-  assert.deepEqual(r?.orchestrators.map((o) => [o.name, o.afk]), [['graph', true], ['graph-2', false]]);
+  assert.deepEqual(r?.orchestrators.map((o) => [o.name, o.afk === true]), [['graph', true], ['graph-2', false]]);
 });
 
 test('afkTargets: only the orchestrators with AFK on, the one in the panel tab first', () => {
@@ -76,7 +76,7 @@ test('no NEXT item: the AFK card still shows in the same place', () => {
   assert.match(lines[0] ?? '', /^✓ nothing needs you/);
   assert.equal(lines[0]?.slice(98 - AFK_SIDE_W), ' ▌ AFK ON    ');
   assert.equal(lines[1]?.slice(98 - AFK_SIDE_W), ' ▌ [turn off]');
-  assert.equal(ctxFor(EMPTY_ON).cardHeight, 2, 'the list starts below it');
+  assert.equal(ctxFor(EMPTY_ON).card.rows, 2, 'the list starts below it');
 });
 
 test('a narrow pane: the AFK card drops under the next move card, on one line, and no text is cut', () => {
@@ -86,7 +86,7 @@ test('a narrow pane: the AFK card drops under the next move card, on one line, a
   assert.equal(lines[at]?.trimEnd(), '▌ AFK ON [turn off]');
   assert.match(lines.at(-1) ?? '', /^╌+$/, 'above the rule');
   assert.ok(lines.slice(0, at).every((l) => !l.includes('AFK')), 'nothing of it beside the card');
-  assert.equal(ctxFor(ON, 50).cardHeight, ctxFor(OFF, 50).cardHeight + 1);
+  assert.equal(ctxFor(ON, 50).card.rows, ctxFor(OFF, 50).card.rows + 1);
 });
 
 test('a short pane (the one-line card): the AFK card is one line at its right end', () => {
