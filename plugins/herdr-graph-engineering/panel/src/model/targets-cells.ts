@@ -8,6 +8,7 @@ import {laneKey, wrap} from './derive.js';
 import {factsStatus} from './facts.js';
 import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
+import {epicsConfigScroll} from './epics-cells.js';
 import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} from './editor-cells.js';
@@ -377,11 +378,18 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     case 'answer': case 'setup': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
-    case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
+    case 'look': case 'epicsConfig': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
   }
   const buttonLine = top + content;
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
     choiceLine: choiceRows.length ? buttonLine - draftRows - choiceRows.length : -1, choices, choiceRows, draft};
+}
+
+/** The line of each row of the epics settings popup in its lines: the first line that carries its index. */
+export function configRowLines(lines: readonly Line[]): number[] {
+  const out: number[] = [];
+  lines.forEach((l, n) => { for (const s of l) if (s.epicsConfig !== undefined && out[s.epicsConfig] === undefined) out[s.epicsConfig] = n; });
+  return out;
 }
 
 /** The files popup's first line on screen: the window that keeps the cursor's line in view. */
@@ -422,7 +430,18 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
-  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' || state.popup?.kind === 'look' ? 'close' : null;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' || state.popup?.kind === 'look' || state.popup?.kind === 'epicsConfig' ? 'close' : null;
+  if (state.popup?.kind === 'epicsConfig') {
+    // a row toggles (model/epics-cells.ts epicsConfigLines); the window follows the cursor (epicsConfigScroll)
+    const lines = ctx.popup.lines ?? [];
+    const rowLines = configRowLines(lines);
+    const win = windowFor(lines.length, ctx.popup.rows);
+    const first = epicsConfigScroll(rowLines, lines.length, ctx.popup.rows, state.popup.cursor);
+    const at = line - (box.top + 2);
+    if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
+    const row = (lines[first + at] ?? []).find((s) => s.epicsConfig !== undefined)?.epicsConfig;
+    return row === undefined ? null : {type: 'epicsConfigSet', op: 'toggle', row};
+  }
   if (state.popup?.kind === 'look') {
     // a row's ‹ or › steps that kind (model/look-cells.ts lookLines); the lines start under the border and the title,
     // in the window that follows the cursor (lookScroll); the scroll hint and the rows below the window are not rows

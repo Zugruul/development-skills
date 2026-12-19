@@ -119,6 +119,7 @@
         "status": {"description": "open or closed (the lane file's place); empty when unknown.", "$ref": "#/$defs/text"},
         "recorded_pr": {"description": "The lane's pull request URL; empty when none.", "$ref": "#/$defs/text"},
         "waiting_merge": {"description": "What the merge waits for (merge.sh's last check); empty when nothing.", "$ref": "#/$defs/text"},
+        "model": {"description": "The model override of the lane (lane.sh --input model[.<node>]=M), as lane M · <node> M; empty when none.", "$ref": "#/$defs/text"},
         "next": {"$ref": "#/$defs/text"},
         "stats_window": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/statsWindow"}]},
         "runs_hourly": {"description": "The runs started in each of the last 12 hours, oldest first.", "type": "array", "items": {"type": "integer"}},

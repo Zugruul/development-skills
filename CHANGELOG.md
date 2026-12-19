@@ -65,6 +65,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.147.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): opt-in artifact-proofs setting (#1059) (`b8c04d77`)
+
+### v0.146.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): model override per lane and node (#1060) (`31f669d5`)
+
+### v0.145.28 — 2026-12-19
+
+- fix(herdr-graph-engineering): PRs column and working [configure] on the epics screen (#1058) (`04e2d70a`)
+
+### v0.145.27 — 2026-12-19
+
+- fix(herdr-graph-engineering): a report or guide gets a readable HTML view, summary and to-do first (#1056) (`38ff07d1`)
+
 ### v0.145.26 — 2026-12-19
 
 - fix(herdr-graph-engineering): show item number in the NEEDS YOU card (#1057) (`b86e57a9`)

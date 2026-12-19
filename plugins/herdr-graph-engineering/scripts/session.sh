@@ -81,6 +81,12 @@
 #                                         "claude only", "claude except review", "claude; review: codex". Default:
 #                                         every installed kind. Scopes: lane > repository > session, whole; a plain
 #                                         clear clears the session scope only
+#   session.sh setting artifact-proofs on|off|status|clear [--text T] [--repo DIR [--lane L] | --pattern TYPE]
+#                                         (alias: session.sh artifactproofs) proof of a change (a screenshot,
+#                                         a test log) attached to its pull request as GitHub pull request
+#                                         artifacts (src/artifactproofs.sh): off by default. on --text T:
+#                                         one line of extra instructions for the agents. Scopes as gate-policy:
+#                                         lane > lane type > repository > session; a plain clear clears every scope
 #   session.sh setting session-monitor on|off|status|clear
 #                                         the session monitor (off by default; session scope only): one
 #                                         monitor lane per session, monitor-session-<session>, that watches
@@ -151,7 +157,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
 session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -198,7 +204,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -398,7 +404,8 @@ setting)
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
         preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+        artifact-proofs) exec bash "$0" artifactproofs "$value" ${rest[@]+"${rest[@]}"} ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -543,6 +550,33 @@ gate-policy)
             [ "$sub" = custom ] || text=""
             update "$gpath = {preset: \$v, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg t "$text"
             printf 'GATE-POLICY %s for %s\n' "$sub" "$where" ;;
+    esac ;;
+artifactproofs)
+    # artifact-proofs (src/artifactproofs.sh): off by default; scopes as gate-policy
+    root=""
+    [ "$pattern_given" -eq 0 ] || [ -z "$lane" ] || die "artifact-proofs: --pattern or --lane, not both" 2
+    [ "$pattern_given" -eq 0 ] || [ "$(slug "$pattern")" = "$pattern" ] || die "--pattern must be a lane type's name, for example $(slug "$pattern")" 2
+    if [ -n "$repo" ] || [ -n "$lane" ]; then
+        entry="$(repo_entry "${repo:-$(pwd)}")" || die "${repo:-$(pwd)} is not in a git repository" 2
+        root="${entry#*$'\t'}"
+    fi
+    if [ -n "$lane" ]; then apath='.artifactproofs.lanes[$r + "|" + $l]' where="lane $lane of $root"
+    elif [ "$pattern_given" -eq 1 ]; then apath='.artifactproofs.patterns[$p]' where="lane type $pattern"
+    elif [ -n "$root" ]; then apath='.artifactproofs.repos[$r]' where="$root"
+    else apath='.artifactproofs.session' where="this session"; fi
+    case "$sub" in
+        status) ap_status "$session" "$root" ;;
+        clear)
+            if [ "$where" = "this session" ]; then update 'del(.artifactproofs)'; else update "del($apath)" --arg r "$root" --arg l "$lane" --arg p "$pattern"; fi
+            printf 'ARTIFACT-PROOFS cleared for %s\n' "$where" ;;
+        on | off)
+            [ "$sub" = on ] || [ -z "$text" ] || die "artifact-proofs: --text goes with on" 2
+            no_secret "$text"
+            text="$(printf '%s' "$text" | tr '\t\n\r' '   ')"
+            update "$apath = {state: \$v, text: \$t}" --arg r "$root" --arg l "$lane" --arg p "$pattern" --arg v "$sub" --arg t "$text"
+            printf 'ARTIFACT-PROOFS %s for %s%s\n' "$sub" "$where" "${text:+ (extra: $text)}"
+            if [ "$sub" = on ]; then ap_setup_line; echo "  preview: $(ap_preview)"; fi ;;
+        *) usage "session.sh setting artifact-proofs on|off|status|clear [--text T] [--repo DIR [--lane L] | --pattern TYPE]" ;;
     esac ;;
 autoupdate)
     root=""
