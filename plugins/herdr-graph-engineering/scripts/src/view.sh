@@ -1102,6 +1102,9 @@ view_build() {
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
+             # the model override (lane.sh --input model[.<node>]=M): "lane M · <node> M"; "" when none
+             model: (($l.inputs // {}) | [(if (.model // "") != "" then "lane \(.model)" else empty end),
+                 (to_entries[] | select((.key | startswith("model.")) and (.value // "") != "") | "\(.key | ltrimstr("model.")) \(.value)")] | join(" · ")),
              ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
