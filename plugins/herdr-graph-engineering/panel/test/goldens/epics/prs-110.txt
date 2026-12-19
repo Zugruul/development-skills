@@ -11,7 +11,7 @@
   ▾ Raised beds                      working         ████████░░ 4/5    -
      ● fill-beds                     reviewing       1h 30m            -
 
-  ▾ New fence !1 ↔2                  needs you       █████░░░░░ 2/4    #712 #715
+  ▾ New fence !1 ↔2                  needs you       █████░░░░░ 2/4    2 PRs
  › ▾ ! paint-fence                   needs you       1h 30m            #712 #715
        ● #712 · draft · checks pending
        ● #715 · merged

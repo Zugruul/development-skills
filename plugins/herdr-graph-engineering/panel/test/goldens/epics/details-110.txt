@@ -12,7 +12,7 @@
      ● fill-beds                   reviewing 1h 30m │ pattern pair
                                                     │ branch  feat/paint-fence
   ▾ New fence !1 ↔2                       needs you │ repo    garden
-    ████░░░░ 2/4  #712 #715                         │ owner   head
+    ████░░░░ 2/4  2 PRs                             │ owner   head
  › ▾ ! paint-fence  #712 #715      needs you 1h 30m │ PR      #712 · draft · checks pending
        ● #712 · draft · checks pending              │         https://github.com/acme/garden/pull/712
        ● #715 · merged                              │ PR      #715 · merged
