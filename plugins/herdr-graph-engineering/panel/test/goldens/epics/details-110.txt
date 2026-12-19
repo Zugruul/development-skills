@@ -4,37 +4,37 @@
  ▌ Reason: Question 3 text
  ▌ [a answer] [s start] [f focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- A GREEN GARDEN                                     │ paint-fence  needs · pair  (Esc: back)
-  ▾ Raised beds                             working │ ‹ gra●  rep  act  4 info  obs  sta ›
-    ██████░░ 4/5  fill-beds runs                    │
-     ● fill-beds  review-code      reviewing 1h 30m │ state   needs for 1h 30m
-                                                    │ pattern pair
-  ▾ New fence !1 ↔2                       needs you │ branch  feat/paint-fence
-    ████░░░░ 2/4  answer paint-fence                │ repo    garden
- › ▾ ! paint-fence  pick           needs you 1h 30m │ owner   head
-       ● #712 · draft · checks pending              │ PR      #712 · draft · checks pending
-       ● #715 · merged                              │         https://github.com/acme/garden/pull/712
-     ● post-holes  dig               working 1h 30m │ PR      #715 · merged
-                                                    │         https://github.com/acme/garden/pull/715
- TOOLS THAT LAST                                    │
-  ▸ Sharp shears                          closeable │ idea
-    ████████ 3/3  check "done when"                 │   Mock idea for rate-limit.
+                                        [configure] │ paint-fence  needs · pair  (Esc: back)
+ A GREEN GARDEN                                     │ ‹ gra●  rep  act  4 info  obs  sta ›
+  ▾ Raised beds                             working │
+    ██████░░ 4/5                                    │ state   needs for 1h 30m
+     ● fill-beds                   reviewing 1h 30m │ pattern pair
+                                                    │ branch  feat/paint-fence
+  ▾ New fence !1 ↔2                       needs you │ repo    garden
+    ████░░░░ 2/4  #712 #715                         │ owner   head
+ › ▾ ! paint-fence  #712 #715      needs you 1h 30m │ PR      #712 · draft · checks pending
+       ● #712 · draft · checks pending              │         https://github.com/acme/garden/pull/712
+       ● #715 · merged                              │ PR      #715 · merged
+     ● post-holes                    working 1h 30m │         https://github.com/acme/garden/pull/715
+                                                    │
+ TOOLS THAT LAST                                    │ idea
+  ▸ Sharp shears                          closeable │   Mock idea for rate-limit.
+    ████████ 3/3                                    │
                                                     │
  NO INITIATIVE                                      │
   ▾ A pond                                   queued │
-    ░░░░░░░░ 0/1  dig-pond is queued                │
+    ░░░░░░░░ 0/1                                    │
      ○ dig-pond                       queued 1h 30m │
                                                     │
  PARKED                                             │
   ▾ Hedge maze                               parked │
     ░░░░░░░░ 0/1                                    │
-     ○ draw-maze  paused: reason not… paused 1h 30m │
+     ○ draw-maze                      paused 1h 30m │
                                                     │
   ▾ No epic  1 open                                 │
-     ● sweep-yard  impl              working 1h 30m │
+     ● sweep-yard                    working 1h 30m │
                                                     │
   ▸ Done                           1 epic · 14 days │
-                                                    │
                                                     │
                                                     │
                                                     │ [a answer] [f focus] [o open PR #712]

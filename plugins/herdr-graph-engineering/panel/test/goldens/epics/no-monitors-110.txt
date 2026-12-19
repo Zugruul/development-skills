@@ -4,31 +4,31 @@
  ▌ Reason: Question 3 text
  ▌ [a answer] [s start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- EPIC                                STATE           DONE              NEXT STEP
+                                                                                                  [configure]
+ EPIC                                STATE           DONE              PRs
  A GREEN GARDEN
- ›▾ Raised beds                      working         ████████░░ 4/5    fill-beds runs
-     ● fill-beds                     reviewing       1h 30m            review-code
+ ›▾ Raised beds                      working         ████████░░ 4/5    -
+     ● fill-beds                     reviewing       1h 30m            -
 
-  ▾ New fence !1 ↔2                  needs you       █████░░░░░ 2/4    answer paint-fence
-     ! paint-fence                   needs you       1h 30m            pick
-     ● post-holes                    working         1h 30m            dig
+  ▾ New fence !1 ↔2                  needs you       █████░░░░░ 2/4    -
+     ! paint-fence                   needs you       1h 30m            -
+     ● post-holes                    working         1h 30m            -
 
  TOOLS THAT LAST
-  ▸ Sharp shears                     closeable       ██████████ 3/3    check "done when"
+  ▸ Sharp shears                     closeable       ██████████ 3/3    -
 
  NO INITIATIVE
-  ▾ A pond                           queued          ░░░░░░░░░░ 0/1    dig-pond is queued
-     ○ dig-pond                      queued          1h 30m
+  ▾ A pond                           queued          ░░░░░░░░░░ 0/1    -
+     ○ dig-pond                      queued          1h 30m            -
 
  PARKED
-  ▾ Hedge maze                       parked          ░░░░░░░░░░ 0/1
-     ○ draw-maze                     paused          1h 30m            paused: reason not given
+  ▾ Hedge maze                       parked          ░░░░░░░░░░ 0/1    -
+     ○ draw-maze                     paused          1h 30m            -
 
   ▾ No epic  1 open
-     ● sweep-yard                    working         1h 30m            impl
+     ● sweep-yard                    working         1h 30m            -
 
   ▸ Done                                                                                     1 epic · 14 days
-
 
 
 
