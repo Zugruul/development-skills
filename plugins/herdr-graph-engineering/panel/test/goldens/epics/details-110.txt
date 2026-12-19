@@ -1,8 +1,7 @@
  control│▌epics│standup  ` switches
  ● 1 needs  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
  ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
- ▌                                                                                                         #3
- ▌ Reason: Question 3 text
+ ▌ Reason: Question 3 text                                                                                 #3
  ▌ [a answer] [s start] [f focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
                                         [configure] │ paint-fence  needs · pair  (Esc: back)
@@ -12,7 +11,7 @@
      ● fill-beds                   reviewing 1h 30m │ pattern pair
                                                     │ branch  feat/paint-fence
   ▾ New fence !1 ↔2                       needs you │ repo    garden
-    ████░░░░ 2/4  #712 #715                         │ owner   head
+    ████░░░░ 2/4  2 PRs                             │ owner   head
  › ▾ ! paint-fence  #712 #715      needs you 1h 30m │ PR      #712 · draft · checks pending
        ● #712 · draft · checks pending              │         https://github.com/acme/garden/pull/712
        ● #715 · merged                              │ PR      #715 · merged
@@ -36,6 +35,7 @@
      ● sweep-yard                    working 1h 30m │
                                                     │
   ▸ Done                           1 epic · 14 days │
+                                                    │
                                                     │
                                                     │ [a answer] [f focus] [o open PR #712]
  ────────────────────────────────────────────────────────────────────────────────────────────────────────────

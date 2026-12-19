@@ -75,6 +75,12 @@
 #                                         ${XDG_STATE_HOME:-~/.local/state}/herdr-graph/closed-keep (src/afk.sh
 #                                         closedkeep_state). status: one row per repository of lane_repos (or
 #                                         the --repo one) with its value and where it comes from
+#   session.sh setting pr-abbrev ABBR|clear|status --repo DIR   (alias: session.sh prabbrev)
+#                                         the short name of the repository before a pull request number in
+#                                         the PRs column of the epics screen ("ds#12"): 1 to 8 letters or
+#                                         digits, in <lane folder>/pr-abbrev (src/common.sh prabbrev_state);
+#                                         the committed settings.yaml key pr-abbrev comes after it. Unset: the
+#                                         panel makes one from the name (panel model/pr-abbrev.ts)
 #   session.sh setting preferred-agents "DIRECTIVES"|status|clear [--repo DIR [--lane L]]   (alias: session.sh preferredagents)
 #                                         which agent kinds run which scenario (src/prefs.sh): a default list
 #                                         and overrides per role group, role, second-opinion or lane type, e.g.
@@ -164,7 +170,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
 session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
@@ -212,7 +218,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    idea | afk | autoask | sessionmonitor | closedkeep | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs | autoresolve) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | afk | autoask | sessionmonitor | closedkeep | prabbrev | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs | autoresolve) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -410,12 +416,13 @@ setting)
         auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
         session-monitor) exec bash "$0" sessionmonitor "$value" ${rest[@]+"${rest[@]}"} ;;
         closed-keep) exec bash "$0" closedkeep "$value" ${rest[@]+"${rest[@]}"} ;;
+        pr-abbrev) exec bash "$0" prabbrev "$value" ${rest[@]+"${rest[@]}"} ;;
         feedback) case "$value" in on | off) exec bash "$0" set --key feedback --value "$value" ${rest[@]+"${rest[@]}"} ;; *) usage "session.sh setting feedback on|off" ;; esac ;;
         prune | ignore-ci | ci-local | gates | gate-policy) exec bash "$0" "$name" "$value" ${rest[@]+"${rest[@]}"} ;;
         preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
         artifact-proofs) exec bash "$0" artifactproofs "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-resolve-conflicts) exec bash "$0" autoresolve "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs|auto-resolve-conflicts on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR])" ;;
+        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs|auto-resolve-conflicts on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR]; pr-abbrev: ABBR, clear or status --repo DIR)" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -453,6 +460,30 @@ closedkeep)
             unlock
             if [ -n "$kroot" ]; then printf 'CLOSED-KEEP %s for %s\n' "$sub" "$kroot"
             else printf 'CLOSED-KEEP %s as the user default\n' "$sub"; fi ;;
+    esac ;;
+prabbrev)
+    # pr-abbrev (src/common.sh prabbrev_state): a repository value only, no session or lane scope
+    [ -n "$repo" ] && [ -z "$lane" ] || die "pr-abbrev needs --repo DIR and has no lane scope" 2
+    entry="$(repo_entry "$repo")" || die "$repo is not in a git repository" 2
+    kroot="${entry#*$'\t'}"; kfile="$(lane_dir "$kroot")/pr-abbrev"
+    case "$sub" in
+        status)
+            kv="$(prabbrev_state "$kroot")"
+            if [ -n "$kv" ]; then printf 'PR-ABBREV %s %s (%s)\n' "$kroot" "${kv%%$'\t'*}" "${kv#*$'\t'}"
+            else printf 'PR-ABBREV %s none (the panel makes one from the name %s)\n' "$kroot" "$(prabbrev_name "$kroot")"; fi ;;
+        clear)
+            lock_in "${kfile%/*}"
+            rm -f "$kfile"
+            unlock
+            printf 'PR-ABBREV cleared for %s\n' "$kroot" ;;
+        *)
+            prabbrev_valid "$sub" || die "pr-abbrev takes 1 to 8 letters or digits (or clear, status)" 2
+            mkdir -p "${kfile%/*}"
+            lock_in "${kfile%/*}"
+            tmp="$(mktemp "$kfile.XXXXXX")" || { unlock; die "could not write $kfile"; }
+            if ! { printf '%s\n' "$sub" >"$tmp" && mv -f "$tmp" "$kfile"; }; then rm -f "$tmp"; unlock; die "could not write $kfile"; fi
+            unlock
+            printf 'PR-ABBREV %s for %s\n' "$sub" "$kroot" ;;
     esac ;;
 sessionmonitor)
     # the session monitor (off by default; session scope only): one monitor lane per session that

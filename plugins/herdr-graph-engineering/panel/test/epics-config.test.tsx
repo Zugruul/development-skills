@@ -9,7 +9,7 @@ import {after, test} from 'node:test';
 import type {Key} from 'ink';
 import {keyToIntent} from '../src/input/keys.js';
 import {EPICS_CONFIG, EPICS_CONFIG_ROWS, epicsConfigOf, filterText, onlyState, type EpicsConfig} from '../src/model/epics-config.js';
-import {CONFIGURE_MARK, PULL_COLOR, pullCells} from '../src/model/epics-cells.js';
+import {CONFIGURE_MARK, PULL_COLOR, pullCells, pullCount} from '../src/model/epics-cells.js';
 import {lanePulls, type EpicPull} from '../src/model/epics.js';
 import {lineText, type Line} from '../src/model/lines.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
@@ -61,17 +61,20 @@ test('the PRs column: the four states in the colours of GitHub, each number a li
   const {line} = drawnOf(ON, '! paint-fence');
   const nums = line.filter((s) => /^#\d+$/.test(s.text));
   assert.deepEqual(nums.map((s) => [s.text, s.color, s.open]), [
-    ['#32', 'purple', URL(32)], ['#42', 'red', URL(42)], ['#44', 'grey', URL(44)],
-  ], 'oldest first, one space apart, each with its link');
-  assert.match(lineText(line).trimEnd(), /#32 #42 #44$/);
+    ['#44', 'grey', URL(44)], ['#32', 'purple', URL(32)], ['#42', 'red', URL(42)],
+  ], 'draft, merged, closed; one space apart, each with its link');
+  assert.match(lineText(line).trimEnd(), /#44 #32 #42$/);
   const holes = drawnOf(ON, '● post-holes').line.filter((s) => /^#\d+$/.test(s.text));
-  assert.deepEqual(holes.map((s) => [s.text, s.color]), [['#32', 'purple'], ['#50', 'green']]);
+  assert.deepEqual(holes.map((s) => [s.text, s.color]), [['#50', 'green'], ['#32', 'purple']]);
 });
 
-test('an epic row: the pull requests of all its lanes, each once, oldest first', () => {
-  assert.match(lineOf(textOf(ON), 'New fence'), /needs you\s+█████░░░░░ 2\/4\s+#32 #42 #44 #50$/);
+test('an epic row: only how many pull requests its lanes have, each once; each one is in the row of its lane', () => {
+  assert.match(lineOf(textOf(ON), 'New fence'), /needs you\s+█████░░░░░ 2\/4\s+4 PRs$/);
+  assert.doesNotMatch(lineOf(textOf(ON), 'New fence'), /#\d/);
   const lanes = RICH.lanes.filter((l) => l.lane === 'paint-fence' || l.lane === 'post-holes');
-  assert.deepEqual(lanePulls(lanes).map((p) => p.number), [32, 42, 44, 50]);
+  assert.deepEqual(lanePulls(lanes).map((p) => p.number), [50, 44, 32, 42]);
+  assert.deepEqual(pullCount([], 10).map((s) => [s.text, s.color]), [['-', 'dim']]);
+  assert.equal(pullCount(lanePulls(lanes).slice(0, 1), 10)[0]?.text, '1 PR');
 });
 
 test('a lane with no pull request: a dim "-" in the column; in a narrow pane nothing', () => {
@@ -83,30 +86,37 @@ test('a lane with no pull request: a dim "-" in the column; in a narrow pane not
   assert.deepEqual(pullCells([], 10, false), []);
 });
 
-test('the numbers do not fit: the newest ones, after +N for the older rest; never wider than the room', () => {
+test('the order: open, then draft, merged and closed, the newest first in each', () => {
+  const mixed = [pr(10, {state: 'MERGED'}), pr(11, {isDraft: true}), pr(12, {state: 'CLOSED'}), pr(13), pr(14, {state: 'MERGED'}), pr(15, {isDraft: true}), pr(16, {reviewDecision: 'APPROVED'}), pr(17, {state: 'CLOSED'})];
+  const pulls = lanePulls([lane('mixed', 'working', {prs: mixed})]);
+  assert.deepEqual(pulls.map((p) => [p.number, p.tone]), [[16, 'approved'], [13, 'open'], [15, 'draft'], [11, 'draft'], [14, 'merged'], [10, 'merged'], [17, 'closed'], [12, 'closed']]);
+});
+
+test('the numbers do not fit: the first ones, then +N for the rest that is cut from the end; never wider than the room', () => {
   const pulls: EpicPull[] = [32, 42, 44, 50, 51].map((n) => ({text: `#${n}`, number: n, tone: 'open', url: URL(n)}));
   const text = (room: number): string => pullCells(pulls, room).map((s) => s.text).join('');
   assert.equal(text(20), '#32 #42 #44 #50 #51');
-  assert.equal(text(14), '+2 #44 #50 #51');
-  assert.equal(text(6), '+4 #51');
+  assert.equal(text(14), '#32 #42 #44 +2');
+  assert.equal(text(6), '#32 +4');
   assert.equal(text(2), '+5');
   for (let room = 1; room <= 20; room += 1) assert.ok(text(room).length <= room, `${room}: ${text(room)}`);
   const more = pullCells(pulls, 6);
-  assert.deepEqual([more[0]?.text, more[0]?.open, more.at(-1)?.open], ['+4', undefined, URL(51)], '+N is no link');
-  // on the screen: a long list in the PRs column of an epic row
-  const many = snapOf(GARDEN, LANES.map((l) => (l.lane === 'paint-fence' ? {...l, prs: Array.from({length: 12}, (_, i) => pr(100 + i))} : l)));
-  const row = lineOf(textOf(ON, many), 'New fence');
-  assert.match(row, /\+\d+ (#1\d\d ?)+$/);
-  assert.match(row, /#111$/, 'the newest one shows');
+  assert.deepEqual([more[0]?.open, more.at(-1)?.text, more.at(-1)?.open], [URL(32), '+4', undefined], '+N is no link');
+  // on the screen: a long list in the row of its lane; the open ones stay, the merged ones are cut
+  const prs = [...Array.from({length: 8}, (_, i) => pr(100 + i, {state: 'MERGED'})), ...Array.from({length: 4}, (_, i) => pr(200 + i))];
+  const many = snapOf(GARDEN, LANES.map((l) => (l.lane === 'paint-fence' ? {...l, prs} : l)));
+  const row = lineOf(textOf(ON, many), '! paint-fence');
+  assert.match(row, /#203 #202 #201 #200 (#1\d\d )+\+\d+$/);
   assert.ok(row.length <= 108);
+  assert.match(lineOf(textOf(ON, many), 'New fence'), /12 PRs$/);
 });
 
-test('a narrow pane: the PRs of an epic on its second line after the bar, of a task beside its name; every line fits', () => {
+test('a narrow pane: the count of an epic on its second line after the bar, the PRs of a task beside its name; every line fits', () => {
   for (const columns of [48, 40]) {
     const lines = textOf(ON, RICH, columns);
     const i = lines.findIndex((l) => l.includes('New fence'));
-    assert.match(lines[i + 1] ?? '', /░ 2\/4 {2}(\+\d+ )?(#\d+ ?)+$/, `${columns}`);
-    if (columns === 48) assert.match(lineOf(lines, '! paint-fence'), /(\+\d )?(#\d+ )*#44 +needs you/, 'the newest one, beside the name');
+    assert.match(lines[i + 1] ?? '', /░ 2\/4 {2}4 PRs$/, `${columns}`);
+    if (columns === 48) assert.match(lineOf(lines, '! paint-fence'), /#44( #\d+)*( \+\d+)? +needs you/, 'the first one, beside the name');
     for (const l of lines) assert.ok(l.length <= columns - 2, `${l.length}: ${l}`);
   }
 });
@@ -115,10 +125,10 @@ test('a click on a number of the PRs column opens that pull request and selects 
   const [picked, effect] = click(ON, '! paint-fence', '#42');
   assert.deepEqual(effect, {type: 'openUrl', url: URL(42)});
   assert.equal(picked.epicsCursor?.id, 't:/r/garden#paint-fence');
-  const [, onEpic] = click(ON, 'New fence', '#50');
-  assert.deepEqual(onEpic, {type: 'openUrl', url: URL(50)});
-  const [, none] = click(ON, 'New fence', 'needs you');
-  assert.equal(none, null);
+  const [, onHoles] = click(ON, '● post-holes', '#50');
+  assert.deepEqual(onHoles, {type: 'openUrl', url: URL(50)});
+  const [, none] = click(ON, 'New fence', '4 PRs');
+  assert.equal(none, null, 'the count of an epic is no link');
   const [, hover] = act(ON, {type: 'hover', ...place(ON, '! paint-fence', '#42')});
   assert.equal(hover, null, 'a hover opens nothing');
 });
@@ -275,7 +285,7 @@ test('the settings are kept in panel-ui.json and read at start; other keys stay;
   assert.deepEqual(epicsConfigOf([1]), EPICS_CONFIG);
 });
 
-test('a pull request of another repository keeps its repository before the number', () => {
+test('a pull request of another repository: every number has the short name of its repository', () => {
   const snap = snapOf(GARDEN, LANES.map((l) => (l.lane === 'paint-fence' ? {...l, prs: [pr(7, {headRefOid: undefined}, 'acme/shed'), pr(9)]} : l)));
-  assert.match(lineOf(textOf(ON, snap), '! paint-fence'), /shed#7 #9$/);
+  assert.match(lineOf(textOf(ON, snap), '! paint-fence'), / ga#9 sh#7$/, 'both short, the newest first');
 });
