@@ -126,6 +126,9 @@ dv render-file --file "$DV_TMP/notes.md" --kind plan >/dev/null
 check "--kind plan renders any file as a plan" 'content="herdr-graph plan-view"' "$(cat "$DV_TMP/notes.html")"
 dv render-file --file "$DV_TMP/x-plan-r1.md" --kind doc >/dev/null
 check "--kind doc renders a plan file as a document" 'content="herdr-graph doc-view"' "$(cat "$DV_TMP/x-plan-r1.html")"
+cp "$DV_TMP/blocks-guide.md" "$DV_TMP/plan-format-impl-report.md"
+dv render-file --file "$DV_TMP/plan-format-impl-report.md" >/dev/null
+check "a report of a lane named plan-... is still a document" 'content="herdr-graph doc-view"' "$(cat "$DV_TMP/plan-format-impl-report.html")"
 out="$(dv render-file --file "$DV_TMP/notes.md" --kind slides)"; rc=$?
 check_rc "an unknown kind is a usage error" 2 "$rc"
 

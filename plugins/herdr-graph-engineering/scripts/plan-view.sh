@@ -12,7 +12,7 @@
 #   plan-view.sh render-file --file F.md [--kind plan|doc]   write the HTML view beside any lane document
 #       (a report, guide, investigation or plan); print its path. --kind plan: the plan template (lane.sh plan
 #       renders a recorded plan with it); --kind doc: src/doc-html.awk (the summary and "What you must still
-#       do" first, then one card per section). Default: plan when the file name holds "plan", else doc. Both
+#       do" first, then one card per section). Default: plan for a plan file (<lane>-plan-r<N>.md, <lane>-plan.md), else doc. Both
 #       share the Markdown blocks of src/md-html.awk and the preferred presentation (plan-format)
 #   plan-view.sh open-file --file F.md [--kind plan|doc]     render-file, then open the view in the preferred
 #       browser (src/browser.sh): VIEW <html>, then NOT OPENED: <why> when it could not open it
@@ -67,7 +67,7 @@ if [ "$cmd" = render-file ] || [ "$cmd" = open-file ]; then
     # any lane document (a report, guide, investigation, or a plan: lane.sh plan): its HTML view beside it
     [ -n "$pfile" ] || usage "plan-view.sh render-file|open-file --file F.md [--kind plan|doc]"
     case "${pkind:-}" in
-    "") case "$(basename "$pfile")" in *plan*) kind=plan ;; *) kind=doc ;; esac ;;
+    "") case "$(basename "$pfile")" in *-plan.md | *-plan-r[0-9]*.md | plan.md | plan-r[0-9]*.md) kind=plan ;; *) kind=doc ;; esac ;;
     plan | doc) kind="$pkind" ;;
     *) usage "plan-view.sh render-file|open-file --file F.md [--kind plan|doc]" ;;
     esac
