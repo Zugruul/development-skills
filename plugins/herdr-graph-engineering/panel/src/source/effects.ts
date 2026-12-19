@@ -182,6 +182,10 @@ function notAFile(target: string): string {
   }
 }
 
+/** An HTML file: a local path, or a file URL, that ends in .html, .htm or .xhtml. */
+const isPageFile = (target: string): boolean =>
+  /\.x?html?$/i.test(target) && (/^file:/i.test(target) || !/^[a-z][a-z0-9+.-]*:/i.test(target));
+
 /** A path on the message line: cleaned, one line. */
 const shownPath = (s: string): string => cleanText(s).replace(/\n/g, ' ');
 /** The last non-empty line of a command's output. */
@@ -317,8 +321,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
           const closed = await guard(target);
           if (closed) return bad(closed);
-          const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
-          const {code, out} = await open(browser, [target]);
+          let browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
+          let args = [target];
+          // an HTML file goes to the web browser as a file URL (browser-cmd.sh): a bare path opens in the
+          // program of its file type, which can be a code editor
+          if (!env['GRAPH_BROWSER'] && isPageFile(target)) {
+            const got = await script('browser-cmd.sh', [target]);
+            const argv = got.out.replace(/\n$/, '').split('\n');
+            if (got.code !== 0 || !argv[0]) return bad(`could not open ${shown}: ${lastLine(got.out) || 'no browser found'}`);
+            [browser, ...args] = argv as [string, ...string[]];
+          }
+          const {code, out} = await open(browser, args);
           if (code === 'running') return ok(`opened ${shown} (the opener still runs)`);
           if (code === 0) return ok(`opened ${shown}`);
           if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);

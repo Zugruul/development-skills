@@ -581,7 +581,7 @@ export PATH="$FIX/stub-open:$FIX/stub-herdr:$SUITE_PATH" HERDR_STUB_DIR="$TEST_S
 # one while HERDR_GRAPH_TEST_RUN is set; a test that opens sets HERDR_GRAPH_OPEN_CMD to
 # fixtures/stub-open/record-open and reads HERDR_GRAPH_OPEN_LOG
 export HERDR_GRAPH_REAL_OPENER_LOG="$TEST_STATE/real-opener.log"
-unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_GRAPH_OPEN_CMD HERDR_GRAPH_OPEN_LOG BROWSER GRAPH_BROWSER
+unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_GRAPH_OPEN_CMD HERDR_GRAPH_OPEN_LOG BROWSER GRAPH_BROWSER HERDR_GRAPH_BROWSER
 mkdir -p "$HERDR_STUB_DIR"
 unset HERDR_SOCKET_PATH
 # nor a herdr found off PATH (herdr_bin in src/herdr.sh): the binary Herdr passes to its panes, an

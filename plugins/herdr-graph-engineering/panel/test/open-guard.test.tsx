@@ -89,6 +89,26 @@ if (PTY) {
     } finally { t.done(); }
   });
 
+
+  test('an HTML file goes to the browser command of browser-cmd.sh, as a file URL; Markdown keeps the opener', async () => {
+    const t = setup();
+    try {
+      const page = join(t.dir, 'plan r1.html');
+      const md = join(t.dir, 'plan.md');
+      writeFileSync(page, '<p>plan</p>');
+      writeFileSync(md, '# plan');
+      // the stub prints a stub browser and the file URL; the real one picks the user's browser per platform
+      writeFileSync(join(t.dir, 'browser-cmd.sh'), `printf '%s\\n' xdg-open --browser "file://$1"\n`);
+      const fx = realEffects({scriptsDir: t.dir, sessionDir: t.dir, env: {...t.env, ...livePane(t.dir)}});
+      assert.equal((await fx.run({type: 'openUrl', url: page, missing: 'no HTML yet'})).ok, true);
+      assert.equal((await fx.run({type: 'openUrl', url: md, missing: 'no plan file'})).ok, true);
+      assert.deepEqual(t.opened(), [`--browser file://${page}`, md]);
+      writeFileSync(join(t.dir, 'browser-cmd.sh'), `echo 'no browser found; set HERDR_GRAPH_BROWSER' >&2; exit 1\n`);
+      const none = await realEffects({scriptsDir: t.dir, sessionDir: t.dir, env: {...t.env, ...livePane(t.dir)}}).run({type: 'openUrl', url: page});
+      assert.deepEqual(none, {ok: false, message: `could not open ${page}: no browser found; set HERDR_GRAPH_BROWSER`});
+      assert.equal(t.opened().length, 2, 'nothing else opened');
+    } finally { t.done(); }
+  });
   const hasScript = spawnSync('script', ['--version'], {stdio: 'ignore'}).status === 0;
   for (const live of [false, true]) {
     test(`PTY: a click on a pull request ${live ? 'in a faked live pane opens it once' : 'outside Herdr opens nothing, and the footer says why'}`, {skip: !hasScript && 'needs script (util-linux)'}, async () => {
