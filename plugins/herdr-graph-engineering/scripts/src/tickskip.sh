@@ -17,7 +17,10 @@
 #   the monitors' data streams (streams/), the hooks' pane index (state panes/), git's reflogs
 #   (logs/) and ORIG_HEAD/FETCH_HEAD (a fetch changes refs, which count), each live agent's call
 #   clock (calls/) and the monitors' feeder cursors (feeders/), which a live lane's step writes (0
-#   skips in 300 real full ticks), and the cost caches (costs/: only the view reads them);
+#   skips in 300 real full ticks), the cost caches (costs/: only the view reads them), and the
+#   state folder's notes that change many times a minute: the repository map (repos.map), the
+#   hook's copy note (hook.code) and each waiter's scan marks (<session>.scanned, .rescan, .scan)
+#   (0 skips in 40 real lanes);
 # - the view (every built lane's entry: the open lanes and the closed lanes not cached; the
 #   agents), the GitHub facts cache, the HERDR_GRAPH_* settings in the environment and the lane
 #   file's own text are what they were (a key of their checksums);
@@ -48,7 +51,7 @@ skip_newer() {
             [ ! -d "$f" ] || { find "$f" "${pd[@]}" 2>/dev/null | head -1 & }
         done
         find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' -o -path "$common/logs" -o -path "$common/worktrees/*/logs" -o -path "$common/ORIG_HEAD" -o -path "$common/FETCH_HEAD" -o -path "$common/worktrees/*/ORIG_HEAD" -o -path "$common/worktrees/*/FETCH_HEAD" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &
-        [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &
+        [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -name 'repos.map*' -o -name 'hook.code' -o -name '*.scanned' -o -name '*.rescan' -o -name '*.scan' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &
         [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$s" -print 2>/dev/null | head -1 &
         wait
     } | head -1

@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.145.24 — 2026-12-19
+
+- fix(herdr-graph-engineering): [send] on a NEEDS YOU prompt reaches a busy orchestrator as a queued message (#1054) (`bab8650a`)
+
 ### v0.145.23 — 2026-12-19
 
 - fix(herdr-graph-engineering): a lane is never landable on a gate or review pass of an older head (#1053) (`e333b6e1`)
