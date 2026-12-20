@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.5 — 2026-12-19
+
+- fix(herdr-graph-engineering): a waiter's heartbeat no longer stops every tick skip (#1076) (`3094d030`)
+
 ### v0.149.4 — 2026-12-19
 
 - fix(herdr-graph-engineering): a new lane with no epic joins the open epic that fits (#1075) (`35695eed`)
