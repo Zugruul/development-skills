@@ -32,6 +32,7 @@ The `ui-design:ui-options` skill (OpenCode names it `ui-options`). Load it and f
 4. **Derive.** A favorite or liked aspects without `Use:`: build the next round from the picks and liked aspects, as the skill says. Each derived option's origin is `derived from <design-id> <option>`.
 5. **Approve.** A `Use: Option X` is the approval of the primary UI for that screen. Record it at once: `design-registry.sh pick <design-id> "Option X"`. Then ask for the alternatives: a round with the other liked options (and variants of them) under the design id `{lane}-<screen>-alt<N>`, one approval each. Each alternative is approved only by its own `Use:`, recorded with `design-registry.sh pick`. Never mark an option approved by any other way.
 6. Commit every page under `docs/ui-options/` after each recorded pick.
+7. **Servers.** Record each other local server you start for ui-mode (a preview server, for example): `ui-hub.sh serve --pid <pid> --port <port> --design <round id> --lane {lane} --node <your node>`. It stops on the round's `Use:`, at your report and at the lane's close (`references/closing.md`, ui-mode servers). Never leave one unrecorded.
 
 ## Output
 In `{output_path}`, write: for each screen, the primary and each alternative with its design id, option, page path and origin; the taste profile path and the research findings path (the report node reads them); your last commit.
