@@ -137,7 +137,7 @@ check "orchestrate: the summary is the review body" "whose **body is the summary
 check "orchestrate: a finding found twice is posted once" "**a finding two reviewers found is posted once**" "$orch"
 check "orchestrate: the body is put in with a PUT" "gh api -X PUT repos/<owner>/<repo>/pulls/<n>/reviews/<review id>" "$orch"
 check "orchestrate: the posted review is verified" "its state is still \`COMMENTED\`" "$orch"
-check "summary: the count line" "**<N> findings:**" "$rs"
+check "summary: the count line, blocking split from non-blocking" "**<N> findings (<B> blocking, <M> non-blocking):**" "$rs"
 check "summary: the numbered findings table" "| # | Severity | Finding | Where |" "$rs"
 check "summary: worth a look" "Worth a look (not confirmed, not posted inline)" "$rs"
 check "summary: checked and found correct" "Checked and found correct" "$rs"
