@@ -65,6 +65,18 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.12 — 2026-12-20
+
+- fix(herdr-graph-engineering): the standup key of a tick stats no cleared lane file when none changed (#1084) (`2e7e63dc`)
+
+### v0.149.11 — 2026-12-20
+
+- fix(herdr-graph-engineering): the poster brief states the posting copy format post-check.sh parses (#1083) (`a00d169e`)
+
+### v0.149.10 — 2026-12-20
+
+- fix(herdr-graph-engineering): bring the orchestrate skill back under its 25000-byte limit (#1082) (`8908f84e`)
+
 ### v0.149.9 — 2026-12-20
 
 - fix(herdr-graph-engineering): a settled lane's tick skip no longer breaks on another lane's change (#1081) (`bea8064f`)
