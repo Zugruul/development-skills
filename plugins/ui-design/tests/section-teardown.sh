@@ -16,6 +16,7 @@ export UI_HUB_STATE="$_tdtmp/hub"
 _td_pids=()
 # td_server -- a stand-in server process, not a child of this shell (so a stopped one is
 # reaped at once, never a zombie): its pid in TD_PID
+# shellcheck disable=SC2217  # stdin closed so the stand-in holds no pipe of the test
 td_server() { TD_PID="$(sleep 300 >/dev/null 2>&1 </dev/null & echo "$!")"; _td_pids+=("$TD_PID"); }
 td_alive() { if kill -0 "$1" 2>/dev/null; then echo ALIVE; else echo GONE; fi; }
 
