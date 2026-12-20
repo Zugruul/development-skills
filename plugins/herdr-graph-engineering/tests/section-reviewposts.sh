@@ -4,7 +4,7 @@
 # that needs a reviewer node is that review's post step. It runs after each round of a code review
 # whose lane has an open pull request, before the retry; a plan review and a lane without a pull
 # request do not post; post-check.sh verifies the post through the API (stub gh) and records its
-# URLs on the node; AFK and auto-merge keep their rules.
+# URLs on the node; under AFK a lane's own round posts at once, with no question (recorded).
 # the jq programs passed to rpapi name jq variables ($h, $new, $pr): single quotes on purpose
 # shellcheck disable=SC2016
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -445,24 +445,45 @@ out="$(rpready rv)"
 check "the approve node comes first, its question asked" "open question: Post the review of" "$out"
 check_absent "its poster is no post step" "READY post " "$out"
 
-echo "== reviewposts: AFK and auto-merge keep their rules =="
+echo "== reviewposts: AFK posts a lane's own review round at once, with no question =="
 rp session afk on >/dev/null
 rp session automerge on >/dev/null
 rplane ap pair "$RP_PR"
 rpround ap changes
+rpown ap
 out="$(rpready ap)"
-check "AFK and auto-merge: the post step is not posted" "AFK review-post: decide now, do not wait: do not post" "$out"
-check "with its class" "--class no-post" "$out"
+check "AFK and auto-merge: the post step is ready" "READY review-post agent poster" "$out"
+check_absent "no AFK line holds or declines it" "AFK review-post" "$out"
 out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
-check "the tick does not start it" "DO ap no-post review-post" "$out"
-check_absent "nor does it start the poster" "start review-post poster" "$out"
-check "decide.sh takes no-post for a post step" "DECIDED" "$(rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane ap --node review-post --what w --why y --reversible yes --undo u)"
+check "the tick starts the poster, as with AFK off" "STARTED ap review-post" "$out"
+check_absent "it does not decline the post" "no-post review-post" "$out"
+check_absent "nor ask" "ask review-post" "$out"
+check "no question waits (NEEDS YOU)" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
+check "the post is recorded as a tier-1 start-node decision" "1 start-node review-post yes posted round 1 of review" "$(rp decide list --json | jq -r '[.[] | select(.lane == "ap")][-1] | "\(.tier) \(.class) \(.node) \(.reversible) \(.what)"')"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "once per round" "1" "$(rp decide list --json | jq '[.[] | select(.lane == "ap" and .class == "start-node")] | length')"
+rp session automerge off >/dev/null
+rplane aa pair "$RP_PR"
+rpround aa changes
+rpown aa
+check_absent "AFK alone: the post does not wait for the user" "posting waits for the user" "$(rpready aa)"
+out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
+check "AFK alone: the tick starts the poster" "STARTED aa review-post" "$out"
+check "AFK alone: no question waits" "0" "$(rpl aa '[(.questions // [])[] | select(.answer == null)] | length')"
+check "AFK alone: the post is recorded" "1 start-node review-post" "$(rp decide list --json | jq -r '[.[] | select(.lane == "aa")][-1] | "\(.tier) \(.class) \(.node)"')"
+# a question to post from the older AFK rule: withdrawn at the next tick, then the poster starts
+rplane aw pair "$RP_PR"
+rpround aw pass
+rpown aw
+rp lane ask --repo "$RP_REPO" --lane aw --node review-post --kind human --by engine --source afk-waits --text "Post the round of review to $RP_PR?" >/dev/null
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "AFK on: the old question is withdrawn" "0" "$(rpl aw '[(.questions // [])[] | select(.answer == null)] | length')"
+check "with the reason" "a lane's own review round needs no word of the user" "$(rpl aw '.questions[0].withdrawn_reason')"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "and the poster starts" "running" "$(rpl aw '.nodes["review-post"].status')"
+rp session automerge on >/dev/null
 # Addition 9: a declined post is a skip merge.sh counts, and the browser check with no url input is
 # skipped with its reason: neither holds the merge
-check "the tick says how to record the declined post" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$out"
-check "ready.sh says it too" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$(rpready ap)"
-check "the settings skill records a declined post step as that skip" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "reviews.md too" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/references/reviews.md")"
 rplane am pair "$RP_PR"
 rpround am pass
 rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane am --node review-post --what w --why y --reversible yes --undo u >/dev/null
@@ -489,13 +510,12 @@ rpn --lane pv --node plan --status "done" --result pass --ref "$RP_TMP/posting.m
 rpn --lane pv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
 check "a plan approval before a post step is no posting node" "AFK approve: decide now, do not wait: second opinion" "$(rpready pv)"
 rp session automerge off >/dev/null
-out="$(rpready ap)"
-check "AFK alone: posting waits for the user" "AFK review-post: posting waits for the user (tier 3)" "$out"
-check "the tick asks, and does not start it" "DO ap ask review-post" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
-check "and the question to post is in the lane (NEEDS YOU)" "human afk-waits blocked Post the round of review to $RP_PR?" "$(rpl ap '([.questions[] | select(.node == "review-post" and .answer == null)][0] | .kind + " " + .source) + " " + .nodes["review-post"].status + " " + ([.questions[] | select(.node == "review-post" and .answer == null)][0].text)')"
+rplane ao pair "$RP_PR"
+rpround ao pass
+rp lane ask --repo "$RP_REPO" --lane ao --node review-post --kind human --by engine --source afk-waits --text "Post the round of review to $RP_PR?" >/dev/null
 rp session afk off >/dev/null
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
-check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
+check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ao '[(.questions // [])[] | select(.answer == null)] | length')"
 
 
 echo "== reviewposts: the threads of a pull request are read once, for every reviewer (F5b) =="
