@@ -39,6 +39,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/result.sh
 . "$HERE/src/result.sh"
+# shellcheck source=src/uiasks.sh
+. "$HERE/src/uiasks.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -147,6 +149,9 @@ if ! jq -cn --arg res "$result" --arg ref "$ref" --arg run "$cur" --arg at "$(da
 fi
 printf 'REPORTED %s %s %s\n' "$lane" "$node" "$result"
 [ -z "$noted" ] || printf '%s' "$noted"
+# a node that finished stops the ui-mode servers it recorded (ui-hub.sh serve --lane --node); the hub
+# stays for the lane's next nodes, its close stops it once nothing uses it. A question still needs them
+[ "$result" = question ] || ui_hub_release "$repo" --lane "$lane" --node "$node" --keep-hub
 # the agent's own write: its tick is a request like any other (never HERDR_GRAPH_IN_TICK), and it
 # waits for a tick that runs already (HERDR_GRAPH_TICK_WAIT), so its record is done when it returns
 env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait 2>/dev/null |

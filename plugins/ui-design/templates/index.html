@@ -1,0 +1,58 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>ui-mode index</title>
+<style>
+:root{color-scheme:light dark;--border:#8886;--muted:#6b6b6b;--live:#1a7f37;--down:#b42318}
+@media (prefers-color-scheme: dark){:root{--muted:#a3a3a3;--live:#4ac26b;--down:#ff8182}}
+body{font:15px/1.5 system-ui,sans-serif;margin:0 auto;padding:.5rem 1rem 2rem;max-width:1100px}
+h1{font-size:1.1rem;margin:.6rem 0}
+.sub{color:var(--muted);font-size:.85rem}
+table{width:100%;border-collapse:collapse;margin-top:1rem;font-size:.9rem}
+th,td{text-align:left;padding:.45rem .5rem;border-bottom:1px solid var(--border);vertical-align:top}
+th{font-weight:600}
+.live{color:var(--live);font-weight:600}.down{color:var(--down);font-weight:600}
+button{font:inherit;padding:.25rem .7rem;min-height:28px;cursor:pointer}
+a{color:inherit}
+.empty{color:var(--muted);text-align:center;padding:3rem 0}
+</style></head><body>
+<main>
+<h1>ui-mode index</h1>
+<p class="sub">Every active ui-mode card of every repository and lane. Open one to answer it on its hub. A card whose hub is down keeps its page and answers: restore it.</p>
+<p id="msg" class="sub" role="status"></p>
+<div id="list"><p class="empty">Loading…</p></div>
+</main>
+<script>
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when = t => t ? new Date(t * 1000).toLocaleString() : '';
+async function post(path, id){
+  const r = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id})});
+  const j = await r.json().catch(() => ({}));
+  document.getElementById('msg').textContent = r.ok ? (j.message || 'Done: ' + id) : (j.error || 'Failed: ' + id);
+  tick();
+}
+async function tick(){
+  let st; try { st = await (await fetch('/api/index')).json(); } catch { return; }
+  const pending = st.entries.filter(e => e.state === 'pending').length;
+  document.title = (pending ? '(' + pending + ') ' : '') + 'ui-mode index';
+  const box = document.getElementById('list');
+  if (!st.entries.length) { box.innerHTML = '<p class="empty">No ui-mode card is indexed.</p>'; return; }
+  box.innerHTML = '<table><thead><tr><th scope="col">Title</th><th scope="col">Design</th><th scope="col">Lane</th>'
+    + '<th scope="col">Repository</th><th scope="col">State</th><th scope="col">Hub</th><th scope="col">Started</th><th scope="col">Actions</th></tr></thead><tbody>'
+    + st.entries.slice().reverse().map(e => '<tr data-id="' + esc(e.id) + '">'
+      + '<td><a href="/go/' + encodeURIComponent(e.id) + '">' + esc(e.title) + '</a></td>'
+      + '<td>' + esc(e.id) + '</td><td>' + esc(e.lane) + '</td><td>' + esc(String(e.repo || '').split('/').pop()) + '</td>'
+      + '<td>' + esc(e.state) + '</td>'
+      + '<td class="' + (e.live ? 'live">live' : 'down">down') + '</td>'
+      + '<td>' + esc(when(e.started)) + '</td>'
+      + '<td>' + (e.live ? '' : '<button type="button" data-act="restore">Restore</button> ')
+      + '<button type="button" data-act="remove">Remove</button></td></tr>').join('')
+    + '</tbody></table>';
+}
+document.addEventListener('click', ev => {
+  const b = ev.target.closest('button[data-act]'); if (!b) return;
+  const id = b.closest('tr').dataset.id;
+  if (b.dataset.act === 'restore') post('/api/restore', id);
+  else if (confirm('Remove ' + id + ' from the index? Its hub then tears it down.')) post('/api/unregister', id);
+});
+tick(); setInterval(tick, 3000);
+</script>
+</body></html>

@@ -93,7 +93,7 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
     const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});
     const files = toFiles(n['files']);
     needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts, ...(n['group'] === true ? {group: true} : {}),
-      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
+      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('pane', n['pane']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
   }
   return needs;
 }
