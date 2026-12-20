@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.21 — 2026-12-20
+
+- fix(herdr-graph-engineering): the lanes pass ticks no repository for the state folder's fast notes (#1095) (`c9020770`)
+
 ### v0.149.20 — 2026-12-20
 
 - fix(herdr-graph-engineering): close reads build_output from the primary checkout and the default branch (#1093) (`91e271b0`)
