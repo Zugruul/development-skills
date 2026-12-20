@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.9 — 2026-12-20
+
+- fix(herdr-graph-engineering): a settled lane's tick skip no longer breaks on another lane's change (#1081) (`bea8064f`)
+
 ### v0.149.8 — 2026-12-20
 
 - fix(ui-design): stop the ui-mode servers a lane no longer uses (#1079) (`54665fd4`)
