@@ -1809,7 +1809,7 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     case 'standupArchive':
       if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
-    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
+    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': case 'addressAll': return null;
     default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane or folds a heading, Space ← → fold, - + all, o the PR, c the Slack note (a day heading: that day), A the archive, \` or Esc back`}, null];
   }
 }
