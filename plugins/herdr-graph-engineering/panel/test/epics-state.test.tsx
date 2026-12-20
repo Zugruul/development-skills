@@ -401,11 +401,12 @@ test('? ! m M V r and a typed ` act as on control', () => {
   assert.equal(act(ON, {type: 'look'})[0].popup?.kind, 'look');
   assert.equal(act(ON, {type: 'strip'})[0].strip, false);
   assert.deepEqual(act(ON, {type: 'refresh'})[1], {type: 'refresh'});
+  assert.equal(act(ON, {type: 'addressAll'})[1]?.type, 'addressAll', 'N sends the NEEDS YOU items, as on control');
   assert.equal(act(ON, {type: 'screen', screen: 'toggle'})[0].screen, 'standup');
 });
 
 const OTHERS: readonly Intent[] = [
-  {type: 'closedButton', button: 'all'}, {type: 'closedButton', button: 'some'}, {type: 'addressAll'}, {type: 'stopMonitor'}, {type: 'dataPane'},
+  {type: 'closedButton', button: 'all'}, {type: 'closedButton', button: 'some'}, {type: 'stopMonitor'}, {type: 'dataPane'},
   {type: 'timeView'}, {type: 'boxes'}, {type: 'why'}, {type: 'rounds'}, {type: 'zoom'}, {type: 'nodeStep', delta: 1}, {type: 'nodeFile', key: 'P'}, {type: 'reportFile', delta: 1}, {type: 'heading', delta: 1},
   {type: 'tab', delta: 1}, {type: 'tabTo', tab: 'graph'}, {type: 'standupNote'}, {type: 'standupArchive'},
 ];
