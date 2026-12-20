@@ -1425,7 +1425,7 @@ cmd_new_lane() {
         # one newline before >>> in every state: $(...) strips the last newline, the text of none keeps it
         printf '\n\n<<<\n%s\n>>>\n' "${san%$'\n'}"
     } >"$tmp/brief.md"
-    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" ${gate:+--gate "$gate"} 2>&1)" \
+    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" --input epic=none ${gate:+--gate "$gate"} 2>&1)" \
         || die "NOT CREATED: $(head -1 <<<"$out")" 6
     printf 'NEW LANE %s: %s\n' "$lane" "$idea"
 }
@@ -2736,7 +2736,7 @@ cmd_protected_request() {
     n=1
     while [ -f "$(lane_dir "$repo")/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ] || [ -f "$(lane_dir "$repo")/closed/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ]; do n=$((n + 1)); done
     lane="protected-$(slug "$src" | cut -c1-12)-$n"
-    out="$(HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern protected --idea "Protected request to $src: $what" \
+    out="$(HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern protected --input epic=none --idea "Protected request to $src: $what" \
         --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
     bash "$HERE/lane.sh" mark --repo "$repo" --lane "$lane" --tags "$tw" --from "protected request to $src" >/dev/null || die "the lane $lane could not be marked" 1
     # the node waits for the request: the engine never asks it as a human node
