@@ -67,6 +67,14 @@ state() {
         '{hubRev: $rev, stateDir: $sd, hubId: $hid, pending: .[0], answered: .[1]}'
 }
 
+# index_beat <id> <state> -- tell the ui-mode index (ui-index.sh) of an answer, so it keeps
+# a copy; nothing when the index is off or down.
+index_beat() {
+    [[ "${UI_INDEX_OFF:-0}" == 1 ]] && return 0
+    UI_HUB_STATE="$S" bash "$PLUGIN/scripts/ui-hub.sh" beat --id "$1" --state "$2" </dev/null >/dev/null 2>&1
+    return 0
+}
+
 answer() {
     local body="$1" did selection keep now meta req_file
     if ! jq -e 'type == "object" and has("id") and has("selection")' >/dev/null 2>&1 <<<"$body"; then
@@ -85,6 +93,7 @@ answer() {
         # agent but keep the card pending so the human can still decide.
         printf '%s' "$meta" >"$OUTBOX/$did.fix-$now.json"
         send_json 200 '{"ok": true, "kept": true}'
+        index_beat "$did" pending
         return
     fi
     printf '%s' "$meta" >"$OUTBOX/$did.json"
@@ -95,6 +104,7 @@ answer() {
     if ls "$S/servers"/*.json >/dev/null 2>&1; then
         UI_HUB_STATE="$S" bash "$PLUGIN/scripts/ui-hub.sh" release --design "$did" --keep-hub </dev/null >/dev/null 2>&1
     fi
+    index_beat "$did" answered
 }
 
 IFS= read -r line || exit 0
