@@ -41,9 +41,23 @@
 #       the unused ones) and drop their records; then stop the hub when nothing uses
 #       it (not with --keep-hub). --dry-run prints WOULD STOP lines and stops nothing.
 #       The hub's answer handler runs release --design ID --keep-hub on a final answer.
+#   ui-hub.sh beat --id ID [--state pending|answered]
+#       send one heartbeat of that card to the ui-mode index (ui-index.sh): exit 0
+#       indexed, 4 not indexed, 3 the index does not answer
+#   ui-hub.sh keepalive [--once]
+#       the loop start runs beside the hub: every $UI_INDEX_BEAT s it sends a heartbeat
+#       for each pending card. A card the index does not hold is parked (parked/<id>.json)
+#       and its servers stop; when nothing indexed is left, or the index does not answer
+#       for $UI_INDEX_TTL s, the hub and its servers stop (TEARDOWN). Restore a card from
+#       the index (ui-index.sh restore --id ID, or its Restore button).
+#
+# ask (without --draft) and publish register the card with the index on :4747
+# (ask --lane L names the lane), and start starts the index when it is down.
+# $UI_INDEX_OFF=1 turns the index off for this hub.
 #
 # State dir: $UI_HUB_STATE, else <PRIMARY repo root>/.claude/ui-hub (gitignore it).
-# Port: --port, else $UI_HUB_PORT, else 4747. Binds 127.0.0.1 only.
+# Port: --port, else $UI_HUB_PORT, else 4748; never the index port (4747, $UI_INDEX_PORT).
+# Binds 127.0.0.1 only.
 #
 # The server is socat listening on 127.0.0.1 and forking scripts/src/hub-handler.sh
 # for each connection. socat is the one extra tool: bash cannot accept TCP
@@ -57,51 +71,27 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=plugins/ui-design/scripts/src/repo-root.sh
 source "$HERE/src/repo-root.sh"
+# shellcheck source=plugins/ui-design/scripts/src/listen.sh
+source "$HERE/src/listen.sh"
+# shellcheck source=plugins/ui-design/scripts/src/index-lib.sh
+source "$HERE/src/index-lib.sh"
 
 # #463: the PRIMARY repo root, so a hub asked from a linked worktree is the
 # same hub the main checkout and every other worktree see.
 S="$(ui_design_hub_state)"
 INBOX="$S/inbox"; OUTBOX="$S/outbox"; ARCHIVE="$S/archive"; HTML="$S/html"; DRAFTS="$S/drafts"; GATE="$S/gate"
-PIDFILE="$S/pid"; PORTFILE="$S/port"; HUBID="$S/hub-id"; SERVERS="$S/servers"
-DEFAULT_PORT="${UI_HUB_PORT:-4747}"
+PIDFILE="$S/pid"; PORTFILE="$S/port"; HUBID="$S/hub-id"; SERVERS="$S/servers"; PARKED="$S/parked"
+DEFAULT_PORT="${UI_HUB_PORT:-4748}"
+INDEX_PORT="$(ui_index_port)"
 SOCAT="${UI_HUB_SOCAT:-socat}"
 NODE="${UI_HUB_NODE:-node}"
 PYTHON="${UI_HUB_PYTHON:-python3}"
 
-# The fallback servers when socat is missing: the same contract as the socat
-# listener (127.0.0.1 only, one `eval $UI_HUB_EXEC` through /bin/sh per
-# connection, the connection on its stdin and stdout, closed when it exits).
-read -r -d '' NODE_SERVER <<'JS'
-const net = require('net'), { spawn } = require('child_process');
-const server = net.createServer((c) => {
-  const p = spawn('/bin/sh', ['-c', 'eval "$UI_HUB_EXEC"'], { stdio: ['pipe', 'pipe', 'inherit'] });
-  c.on('error', () => p.kill());
-  p.stdin.on('error', () => {});
-  p.on('error', () => c.destroy());
-  c.pipe(p.stdin);
-  p.stdout.pipe(c);
-});
-server.on('error', (e) => { console.error('hub server: ' + e.message); process.exit(1); });
-server.listen(Number(process.env.UI_HUB_LISTEN_PORT), '127.0.0.1');
-process.on('SIGTERM', () => process.exit(0));
-JS
-read -r -d '' PYTHON_SERVER <<'PY'
-import os, socketserver, subprocess
-class Handler(socketserver.BaseRequestHandler):
-    def handle(self):
-        fd = self.request.fileno()
-        subprocess.call(['/bin/sh', '-c', 'eval "$UI_HUB_EXEC"'], stdin=fd, stdout=fd)
-class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-Server(('127.0.0.1', int(os.environ['UI_HUB_LISTEN_PORT'])), Handler).serve_forever()
-PY
-
 usage() {
-    sed -n '9,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '9,58p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
-ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$SERVERS" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
+ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$SERVERS" "$PARKED" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
 
 # pid_alive — prints the server pid when its pid file names a live process.
 pid_alive() {
@@ -214,6 +204,111 @@ hub_users() {
     [[ $((pending + drafts + servers)) -gt 0 ]] && echo "pending=$pending drafts=$drafts servers=$servers"
 }
 
+# --- the ui-mode index (ui-index.sh) ---------------------------------------
+
+# index_register <id> -- register a pending card with the index; prints one line.
+index_register() {
+    local id="$1" card body res code
+    ui_index_off && return 0
+    card="$INBOX/$id.json"
+    [[ -f "$card" ]] || return 0
+    body="$(jq -c --arg u "$(hub_url)/decision/$id" --arg h "$(hub_url)" --arg sd "$S" \
+        --arg repo "$(ui_design_repo_root)" --arg lane "${UI_MODE_LANE:-}" '
+        {id, title, url: $u, hub: $h, hubState: $sd, repo: $repo, state: "pending", started: .created,
+         lane: (.lane // $lane), worktree: (.worktree // "")}' "$card")"
+    if ! res="$(ui_index_request POST /api/register "$body")"; then
+        echo "NOT INDEXED '$id': the index does not answer on $(ui_index_url) -- run: ui-index.sh start; without it this hub tears down after $(ui_index_ttl)s"
+        return 0
+    fi
+    code="$(head -1 <<<"$res")"
+    if [[ "$code" == 200 ]]; then echo "indexed '$id' — open it: $(ui_index_url)/go/$id"
+    else echo "NOT INDEXED '$id': the index answered $code $(tail -n +2 <<<"$res" | jq -r '.error // empty' 2>/dev/null)"
+    fi
+}
+
+# beat_one <id> <state> -- one heartbeat: 0 indexed, 4 not indexed, 3 no answer.
+beat_one() {
+    local res body url=""
+    pid_alive >/dev/null && [[ -f "$PORTFILE" ]] && url="$(hub_url)"
+    body="$(jq -cn --arg id "$1" --arg st "$2" --arg sd "$S" --arg h "$url" \
+        '{id: $id, state: $st, hubState: $sd} + (if $h != "" then {hub: $h, url: ($h + "/decision/" + $id)} else {} end)')"
+    res="$(ui_index_request POST /api/heartbeat "$body")" || return 3
+    case "$(head -1 <<<"$res")" in
+        200) return 0 ;;
+        404) return 4 ;;
+        *) return 3 ;;
+    esac
+}
+
+# teardown <reason> -- stop every recorded server and the hub; the cards stay on disk.
+teardown() {
+    local f spid hpid
+    for f in "$SERVERS"/*.json; do
+        [[ -f "$f" ]] || continue
+        spid="$(jq -r '.pid // ""' "$f")"
+        [[ "$spid" =~ ^[0-9]+$ ]] && kill -0 "$spid" 2>/dev/null && stop_pid "$spid"
+        rm -f "$f"
+    done
+    if hpid="$(pid_alive)"; then
+        stop_pid "$hpid" && rm -f "$PIDFILE"
+        echo "TEARDOWN hub $hpid: $1 -- restore a card from the index: ui-index.sh restore --id ID"
+    fi
+    rm -f "$S/index-lost"
+}
+
+# keepalive_tick -- one round of heartbeats; exit 1 after a teardown.
+keepalive_tick() {
+    local f id ok=0 lost=0 parked=0 rc first now
+    for f in "$INBOX"/*.json; do
+        [[ -f "$f" ]] || continue
+        id="$(jq -r '.id // empty' "$f")"
+        [[ -n "$id" ]] || continue
+        beat_one "$id" pending; rc=$?
+        case "$rc" in
+            0) ok=1 ;;
+            4) mv -f "$f" "$PARKED/$id.json"
+               parked=1
+               bash "$HERE/ui-hub.sh" release --design "$id" --keep-hub >/dev/null 2>&1
+               echo "UNINDEXED $id: the index does not hold it; card parked, its servers stopped" ;;
+            *) lost=1 ;;
+        esac
+    done
+    now="$(date +%s)"
+    if [[ $lost -eq 1 && $ok -eq 0 ]]; then
+        first="$(cat "$S/index-lost" 2>/dev/null)"
+        [[ "$first" =~ ^[0-9]+$ ]] || { first="$now"; echo "$now" >"$S/index-lost"; }
+        if [[ $((now - first)) -ge "$(ui_index_ttl)" ]]; then
+            teardown "the index did not answer for $((now - first))s"
+            return 1
+        fi
+    else
+        rm -f "$S/index-lost"
+    fi
+    if [[ $parked -eq 1 && -z "$(hub_users)" ]]; then
+        teardown "nothing on this hub is indexed"
+        return 1
+    fi
+    return 0
+}
+
+# start_keepalive -- the heartbeat loop beside a running hub (not with the index off).
+start_keepalive() {
+    local kp
+    ui_index_off && return 0
+    [[ "${UI_INDEX_KEEPALIVE:-1}" == 0 ]] && return 0
+    kp="$(cat "$S/keepalive.pid" 2>/dev/null)"
+    [[ "$kp" =~ ^[0-9]+$ ]] && kill -0 "$kp" 2>/dev/null && return 0
+    nohup bash "$HERE/ui-hub.sh" keepalive >>"$S/keepalive.log" 2>&1 </dev/null &
+    echo "$!" >"$S/keepalive.pid"
+}
+
+stop_keepalive() {
+    local kp
+    kp="$(cat "$S/keepalive.pid" 2>/dev/null)"
+    [[ "$kp" =~ ^[0-9]+$ ]] && kill -TERM "$kp" 2>/dev/null
+    rm -f "$S/keepalive.pid"
+}
+
 cmd="${1:-status}"
 [[ $# -gt 0 ]] && shift
 ensure_dirs
@@ -228,6 +323,7 @@ case "$cmd" in
         if [[ "$port" == auto ]]; then
             port=""
             for p in $(seq "$DEFAULT_PORT" $((DEFAULT_PORT + 20))); do
+                [[ "$p" == "$INDEX_PORT" ]] && continue
                 if [[ "$(owner "$p")" == none ]]; then port="$p"; break; fi
             done
             if [[ -z "$port" ]]; then
@@ -236,6 +332,10 @@ case "$cmd" in
             fi
         fi
         if ! [[ "$port" =~ ^[0-9]+$ ]]; then echo "FAILED to start -- --port takes a number or auto"; exit 1; fi
+        if [[ "$port" == "$INDEX_PORT" ]]; then
+            echo "FAILED to start on port $port -- it is the ui-mode index port (ui-index.sh); use --port auto"
+            exit 1
+        fi
         who="$(owner "$port")"
         case "$who" in
             none) ;;
@@ -243,38 +343,16 @@ case "$cmd" in
             "hub $S") echo "FAILED to start on port $port -- a hub for this state dir answers there but its pid file is gone; stop that process, or use --port auto"; exit 1 ;;
             *) echo "FAILED to start on port $port -- another ${who/hub /hub (state dir }) holds it; use --port auto"; exit 1 ;;
         esac
-        if command -v "$SOCAT" >/dev/null 2>&1; then server=socat
-        elif command -v "$NODE" >/dev/null 2>&1; then server=node
-        elif command -v "$PYTHON" >/dev/null 2>&1; then server=python3
-        else
+        if ! server="$(ui_design_server_kind)"; then
             echo "FAILED to start on port $port -- socat is not installed, and no node or python3 for the fallback server (macOS: brew install socat; Debian/Ubuntu/WSL: apt-get install socat)"
             exit 1
         fi
         # A new hub id for each start: ask checks that the port answers with it.
         printf '%s-%s-%s\n' "$(date +%s)" "$$" "$RANDOM" >"$HUBID"
-        # The listener runs `eval $UI_HUB_EXEC` through /bin/sh for each
-        # connection: the handler path is %q-quoted inside the variable, so a
-        # plugin path with spaces survives socat's own address parsing.
-        UI_HUB_EXEC="exec bash $(printf '%q' "$HERE/src/hub-handler.sh")"
-        export UI_HUB_EXEC
         UI_HUB_STATE_DIR="$S"
         export UI_HUB_STATE_DIR
-        UI_HUB_LISTEN_PORT="$port"
-        export UI_HUB_LISTEN_PORT
-        case "$server" in
-            socat)
-                echo "SERVER socat"
-                # shellcheck disable=SC2016  # $UI_HUB_EXEC is expanded by the listener's /bin/sh, not here
-                nohup "$SOCAT" "TCP-LISTEN:$port,bind=127.0.0.1,reuseaddr,fork" 'SYSTEM:eval $UI_HUB_EXEC' \
-                    >>"$S/server.log" 2>&1 </dev/null & ;;
-            node)
-                echo "SERVER node (socat is not installed)"
-                nohup "$NODE" -e "$NODE_SERVER" >>"$S/server.log" 2>&1 </dev/null & ;;
-            python3)
-                echo "SERVER python3 (socat is not installed)"
-                nohup "$PYTHON" -c "$PYTHON_SERVER" >>"$S/server.log" 2>&1 </dev/null & ;;
-        esac
-        child=$!
+        ui_design_listen "$server" "$port" "$HERE/src/hub-handler.sh" "$S/server.log"
+        child="$UI_DESIGN_LISTEN_PID"
         # A bind failure (the port is held — #55) ends socat within
         # milliseconds. Only a listener still alive after that window writes
         # the pid and port files, so a loser never clobbers the winner's.
@@ -289,6 +367,10 @@ case "$cmd" in
         echo "$child" >"$PIDFILE"
         note_script
         echo "RUNNING http://127.0.0.1:$port"
+        if ! ui_index_off && [[ "${UI_INDEX_AUTOSTART:-1}" != 0 ]]; then
+            echo "INDEX $(bash "$HERE/ui-index.sh" start </dev/null 2>&1 | tail -1)"
+        fi
+        start_keepalive
         ;;
     status)
         if has_flag --json "$@"; then
@@ -321,6 +403,7 @@ case "$cmd" in
                 sleep 0.15
                 if ! kill -0 "$pid" 2>/dev/null; then
                     rm -f "$PIDFILE"
+                    stop_keepalive
                     echo "stopped"
                     exit 0
                 fi
@@ -362,16 +445,21 @@ case "$cmd" in
         echo "doctor: the hub and the gate can run" ;;
     ask)
         if [[ $# -lt 3 ]]; then
-            echo "usage: ui-hub.sh ask <id> <title> <html-file> [--blocking] [--draft]" >&2
+            echo "usage: ui-hub.sh ask <id> <title> <html-file> [--blocking] [--draft] [--lane L]" >&2
             exit 1
         fi
         did="$1"; title="$2"; html_file="$3"
         blocking=false
         has_flag --blocking "$@" && blocking=true
+        lane=""
+        for ((i = 4; i <= $#; i++)); do
+            if [[ "${!i}" == --lane ]]; then j=$((i + 1)); lane="${!j:-}"; fi
+        done
         # the worktree that asks (its top folder): the graph engine shows the card under that lane's NEEDS YOU
         wt="$(git rev-parse --show-toplevel 2>/dev/null)" && wt="$(_ui_design_canon "$wt")" || wt=""
-        card="$(jq -n --indent 1 --arg id "$did" --arg t "$title" --argjson b "$blocking" --argjson c "$(date +%s)" --arg wt "$wt" \
-            '{id: $id, title: $t, blocking: $b, created: $c} + (if $wt != "" then {worktree: $wt} else {} end)')"
+        card="$(jq -n --indent 1 --arg id "$did" --arg t "$title" --argjson b "$blocking" --argjson c "$(date +%s)" --arg wt "$wt" --arg lane "$lane" \
+            '{id: $id, title: $t, blocking: $b, created: $c} + (if $wt != "" then {worktree: $wt} else {} end)
+                + (if $lane != "" then {lane: $lane} else {} end)')"
         if has_flag --draft "$@"; then
             # D2: served for the gate, not shown. A pending card of this id
             # leaves the hub BEFORE its page changes, so an open hub tab never
@@ -387,6 +475,7 @@ case "$cmd" in
             rm -f "$DRAFTS/$did.json"
             url="$(check_live)"; live=$?
             echo "asked '$did' — hub: $url"
+            [[ $live -eq 0 ]] && index_register "$did"
         fi
         exit "$live" ;;
     publish)
@@ -409,6 +498,7 @@ case "$cmd" in
         jq --indent 1 --argjson c "$(date +%s)" '.created = $c' "$DRAFTS/$did.json" >"$INBOX/$did.json" && rm -f "$DRAFTS/$did.json"
         url="$(check_live)"; live=$?
         echo "published '$did'$note — hub: $url"
+        [[ $live -eq 0 ]] && index_register "$did"
         exit "$live" ;;
     answers)
         want=""; consume=0; all=0
@@ -479,6 +569,7 @@ case "$cmd" in
         fi
         if [[ "$spid" == "$(pid_alive)" ]]; then echo "not recorded: $spid is the hub itself; release stops the hub when nothing uses it" >&2; exit 1; fi
         if ! kill -0 "$spid" 2>/dev/null; then echo "not recorded: no process $spid" >&2; exit 1; fi
+        if [[ "$sport" == "$INDEX_PORT" ]]; then echo "not recorded: port $sport is the ui-mode index port; only the index binds it" >&2; exit 1; fi
         wt="$(git rev-parse --show-toplevel 2>/dev/null)" && wt="$(_ui_design_canon "$wt")" || wt=""
         jq -n --indent 1 --argjson pid "$spid" --argjson port "$sport" --arg d "$design" --arg l "$lane" \
             --arg n "$node" --arg wt "$wt" --argjson c "$(date +%s)" \
@@ -554,11 +645,36 @@ case "$cmd" in
             users="$(hub_users ${gone[@]+"${gone[@]}"})"
             if [[ -n "$users" ]]; then echo "KEEP hub $hpid: still in use ($users)"
             elif [[ $dry -eq 1 ]]; then echo "WOULD STOP hub $hpid: nothing uses it"
-            elif stop_pid "$hpid"; then rm -f "$PIDFILE"; echo "STOP hub $hpid: nothing uses it"
+            elif stop_pid "$hpid"; then rm -f "$PIDFILE"; stop_keepalive; echo "STOP hub $hpid: nothing uses it"
             else echo "FAILED to stop hub $hpid: still running after SIGTERM"; rc=1
             fi
         fi
         exit "$rc" ;;
+    beat)
+        want=""; st=pending
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --id) want="${2:-}"; shift ;;
+                --state) st="${2:-}"; shift ;;
+            esac
+            shift
+        done
+        if [[ -z "$want" ]]; then echo "usage: ui-hub.sh beat --id ID [--state pending|answered]" >&2; exit 1; fi
+        ui_index_off && { echo "the index is off (UI_INDEX_OFF=1)"; exit 0; }
+        beat_one "$want" "$st"; rc=$?
+        case "$rc" in
+            0) echo "INDEXED $want" ;;
+            4) echo "NOT INDEXED $want" ;;
+            *) echo "NO INDEX: nothing answers on $(ui_index_url)" ;;
+        esac
+        exit "$rc" ;;
+    keepalive)
+        ui_index_off && { echo "the index is off (UI_INDEX_OFF=1)"; exit 0; }
+        if has_flag --once "$@"; then keepalive_tick; exit $?; fi
+        while pid_alive >/dev/null; do
+            keepalive_tick || exit 0
+            sleep "$(ui_index_beat)"
+        done ;;
     *)
         usage
         exit 1 ;;

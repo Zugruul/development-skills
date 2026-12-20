@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.10 — 2026-12-20
+
+- fix(herdr-graph-engineering): bring the orchestrate skill back under its 25000-byte limit (#1082) (`8908f84e`)
+
 ### v0.149.9 — 2026-12-20
 
 - fix(herdr-graph-engineering): a settled lane's tick skip no longer breaks on another lane's change (#1081) (`bea8064f`)
@@ -1953,6 +1957,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.5.0 — 2026-12-20
+
+- feat(ui-design): one ui-mode index on :4747 that lists and opens every active card (#1080) (`c5a60a1e`)
 
 ### v0.4.3 — 2026-12-20
 

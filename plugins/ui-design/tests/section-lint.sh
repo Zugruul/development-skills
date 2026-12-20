@@ -14,9 +14,10 @@ check_rc "no Python files in the plugin" 0 "${#py}"
 [[ -n "$py" ]] && echo "     $py"
 shebang_py="$(grep -rlE '^#!.*python' "$PLUGIN" 2>/dev/null || true)"
 check_rc "no Python scripts behind a shebang" 0 "${#shebang_py}"
-# The one exception: ui-hub.sh falls back to an inline python3 server only when
+# The one exception: the listener of the hub and of the index (src/listen.sh, used
+# by ui-hub.sh and ui-index.sh) falls back to an inline python3 server only when
 # socat and node are both missing (the hub needs something that accepts TCP).
-pycall="$(grep -rnE 'python3? ' "$PLUGIN/skills" "$PLUGIN/scripts" "$PLUGIN/templates" --include='*.sh' --include='*.md' --include='*.html' --exclude=ui-hub.sh || true)"
+pycall="$(grep -rnE 'python3? ' "$PLUGIN/skills" "$PLUGIN/scripts" "$PLUGIN/templates" --include='*.sh' --include='*.md' --include='*.html' --exclude=ui-hub.sh --exclude=ui-index.sh --exclude=listen.sh || true)"
 check_rc "no skill, script or template calls python" 0 "${#pycall}"
 [[ -n "$pycall" ]] && echo "     $pycall"
 
@@ -36,7 +37,7 @@ while IFS= read -r ref; do
     check_rc "skills reference an existing file: $ref" 0 "$ok"
 done < <(grep -rhoE '\.\./\.\./(scripts|templates)/[A-Za-z0-9_./-]+\.(sh|html)' "$PLUGIN/skills" | sort -u)
 scripts="$(cd "$PLUGIN/scripts" && find . -name '*.sh' | sort | tr '\n' ' ')"
-check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/meta.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-mode.sh ./ui-options.sh " "$scripts"
+check "only the scripts the skills need" "./design-registry.sh ./src/chrome.sh ./src/hub-handler.sh ./src/index-handler.sh ./src/index-lib.sh ./src/listen.sh ./src/meta.sh ./src/repo-root.sh ./swipe.sh ./ui-gate.sh ./ui-hub.sh ./ui-index.sh ./ui-mode.sh ./ui-options.sh " "$scripts"
 r=MISSING; [[ -s "$PLUGIN/scripts/vendor/axe.min.js" ]] && r=VENDORED
 check "axe-core is vendored with the plugin" VENDORED "$r"
 
