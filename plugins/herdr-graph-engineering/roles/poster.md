@@ -30,6 +30,11 @@ When the brief has a `## Post` section, you are the post step of a lane's review
 2. One review with the event `COMMENT` at the reviewed head commit, holding every new finding as an inline comment on its line range, with the body `Review summary to follow.` With no new findings: no review, only the replies (a lane's post step: one `COMMENT` review whose body is the summary instead).
 3. A lane's post step only: write the summary to `{output_path}.summary.md` in the format of `references/review-summary.md` (the title ends `, adversarial round <N>`, each table row links its inline comment), then put it in the review's body: `jq -n --rawfile body <summary> '{body: $body}' > <body.json>`, then `gh api -X PUT repos/<owner>/<repo>/pulls/<n>/reviews/<review id> --input <body.json>`.
 4. Write to `{output_path}`: the review id and URL, every inline comment and reply URL and id as the hosting service returned them, the summary file, and each deviation from the posting file with the reason. With a deviation, also write `{output_path}.posting.md`: the posting file as you posted it. The orchestrator verifies the post through the API (`post-check.sh`) before it records this node.
+5. The posting copy (`{output_path}.posting.md`) has the draft format of `references/review-brief.md`, because `post-check.sh` parses it line by line. Start from a copy of the posting file and change only what you changed in the post:
+   - Keep the `Reviewed at <head commit>.` line, the `## Replies` section and the `## Findings` section. A section left empty says `none` or `none (<a short reason>)`.
+   - One `### <URL of the existing comment>` item for each reply you posted: its `Verdict: <word>` line, then the reply text exactly as posted.
+   - One `### <title>` item for each inline comment you posted, and no item for a dropped finding. Keep its bullets, with the ``- Where: `<path>`, lines <start>-<end>`` line on the posted line range; the comment body follows the bullets, exactly as posted.
+   - Best: after the post, read the bodies back from the API (the review's `comments`) and copy them in, so the copy matches the post byte for byte.
 
 ## Ask
 When something does not match the posting file or the head moved, stop and ask in this pane.
