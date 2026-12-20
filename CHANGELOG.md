@@ -1998,6 +1998,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.5.2 — 2026-12-20
+
+- fix(ui-design): an answered decision page says Answered and links the next round (#1094) (`e4fccbc4`)
+
 ### v0.5.1 — 2026-12-20
 
 - fix(ui-design): options pages use the full window width (#1088) (`cacbe7c3`)
