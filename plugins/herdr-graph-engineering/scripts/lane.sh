@@ -21,6 +21,9 @@
 #               Optional inputs (the pattern's optional list) may be left out; a brief then reads "none"
 #               --input epic=E: the epic of the lane, by id or name (src/epics.sh), any pattern. A closed epic
 #               opens again; an unknown one is a warning, never a stop. Prints a second line EPIC <lane> <id> · <name>
+#               No --input epic while open epics exist (src/epics.sh, epics_fit): the one that clearly fits the
+#               idea, lane name and branch is the lane's, with a line EPIC CHOSEN <lane>: ... and why; none fits:
+#               NO EPIC FIT <lane>: ... and one "epic <id> · <name>" line each. Never a stop. epic=none: no epic
 #               --input model=M: the model of every agent node; --input model.<node>=M: of that node (it wins over
 #               model, and model over the role's model:); one word, a node of the pattern (2 else). kind.sh --model
 #               [--definition FILE|none]   the lane level of the definition of done (src/defn.sh); without it
@@ -1067,6 +1070,15 @@ new)
                 | .base = (if $pr == "merged" then (if (.base // "") == "" then $base else .base end) else "" end))
             | .from = "\(.from) (hotfix: pr \($pr), no review node)"' <<<"$dres")" || die "could not set the hotfix definition"
     fi
+    # no --input epic (epic=none: no epic on purpose) while open epics exist: the one that clearly fits the
+    # idea, lane name and branch is the lane's (src/epics.sh, epics_fit); none fits: the lane starts with no
+    # epic and its last lines name the open epics. Never a stop
+    epic_fit=0
+    if ! jq -e 'has("epic")' <<<"$inputs" >/dev/null; then
+        epics_fit "$idea $lane $branch"
+        if [ -n "$EPIC_FIT_ID" ]; then epic_fit=1 inputs="$(jq -c --arg e "$EPIC_FIT_ID" '.epic = $e' <<<"$inputs")"
+        elif [ -n "$EPICS_OPEN" ]; then epic_fit=2; fi
+    fi
     # the epic of the lane (src/epics.sh): an id or a name. An unknown one never stops the lane: it keeps
     # the id. A name of two epics gives no epic
     epic_in="$(jq -r '(.epic // "") | if . == "none" then "" else . end' <<<"$inputs")"
@@ -1126,6 +1138,13 @@ new)
     if [ -n "$epic_in" ]; then
         epic_lane_changed "$repo" "$lane" "" "$epic_in"
         printf 'EPIC %s %s · %s\n' "$lane" "$epic_in" "$EPIC_NAME"
+    fi
+    if [ "$epic_fit" -eq 1 ]; then
+        printf 'EPIC CHOSEN %s: no --input epic; the idea shares %s with epic %s. Wrong: lane.sh set --lane %s --key epic --value <id|none>\n' \
+            "$lane" "$EPIC_FIT_WHY" "$epic_in" "$lane"
+    elif [ "$epic_fit" -eq 2 ]; then
+        printf 'NO EPIC FIT %s: no --input epic, and no open epic clearly fits; ask the user or leave it in no epic (under AFK: leave it). To set one: lane.sh set --lane %s --key epic --value <id>\n%s\n' \
+            "$lane" "$lane" "$EPICS_OPEN"
     fi ;;
 show)
     need_lane

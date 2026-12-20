@@ -357,7 +357,7 @@ migrate-queued)
             printf 'NOT MIGRATED #%s: no lane name; queue it with lane.sh new --queued, then session.sh del --list queued --id %s\n' "$qid" "$qid"
             left=$((left + 1)); continue
         fi
-        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter")
+        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter" --input epic=none)
         [ -z "$gate" ] || largs+=(--gate "$gate")
         [ -z "$qref" ] || [ ! -f "$qref" ] || largs+=(--brief "$qref")
         if out="$(bash "$HERE/lane.sh" ${largs[@]+"${largs[@]}"} 2>&1)"; then

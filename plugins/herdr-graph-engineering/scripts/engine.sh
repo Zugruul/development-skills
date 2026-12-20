@@ -1679,7 +1679,7 @@ queue_action() {
         done
     } >"$bf" || return 1
     lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
-        --brief "$bf" ${own:+--owner "$own"} ${epic:+--input "epic=$epic"} >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
+        --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
     if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
         bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
             --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \

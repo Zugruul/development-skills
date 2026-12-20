@@ -160,11 +160,11 @@ Every new lane gets its epic without a question, a `hotfix` and a `fast` lane to
 2. The lane comes from another lane (action items, a fix round): it takes the epic of that lane. The engine does this for the action items it queues.
 3. Another lane with the same ticket has an epic: `epic.sh find --ticket <id>`.
 4. The idea clearly fits one **open** epic (`epic.sh show`): it names the same thing as the epic's name or its "done when". Two possible epics are not clear.
-5. Else: no epic. Do not ask.
+5. Else: no epic. Do not ask before the start; on `NO EPIC FIT` (below) you may ask once after it.
 
 - A **small repair** (a hotfix, a typo, a broken check, a small fix of something found on the way) goes under "No epic", unless it clearly belongs to an open epic by rules 1 to 4.
 - A monitor or ingest lane gets no epic unless the user names one.
-- Start the lane with `--input epic=<id>`. An unknown epic never stops a lane: `lane.sh new` warns and starts it. A new lane in a closed epic opens the epic again.
+- Pass `--input epic=<id>` or `--input epic=none` (no epic on purpose) on every `lane.sh new`. Without either, while open epics exist, `lane.sh new` puts the lane in the one epic that clearly fits its idea, name and branch (`EPIC CHOSEN`, with why), or starts it with no epic (`NO EPIC FIT`, with the open epics). On `NO EPIC FIT`, ask the user once or leave it in no epic; under AFK leave it. Never wait for this: the lane works on. An unknown epic never stops a lane: `lane.sh new` warns and starts it. A new lane in a closed epic opens the epic again.
 - The line that tells the user about the start ends with the result: `STARTED cart-cache · epic Faster checkout`, or `STARTED cart-cache · no epic`. The user corrects it in one sentence (`move lane X to epic E`).
 
 ### The list of an epic
