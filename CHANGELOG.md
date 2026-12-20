@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.8 — 2026-12-20
+
+- fix(ui-design): stop the ui-mode servers a lane no longer uses (#1079) (`54665fd4`)
+
 ### v0.149.7 — 2026-12-20
 
 - fix(herdr-graph-engineering): a NEEDS YOU item that points at a pane gets [focus] (#1078) (`fa3b6c47`)
@@ -1946,8 +1950,9 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
-### Unreleased — 2026-12-18
+### v0.4.3 — 2026-12-20
 
+- fix(ui-design): stop the ui-mode servers a lane no longer uses (#1079) (`54665fd4`)
 - fix(ui-design): the options page runs axe one at a time (#1011) (`91926765`)
 
 ### v0.4.2 — 2026-12-16
