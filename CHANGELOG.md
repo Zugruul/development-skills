@@ -65,6 +65,26 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.21 — 2026-12-20
+
+- fix(herdr-graph-engineering): the lanes pass ticks no repository for the state folder's fast notes (#1095) (`c9020770`)
+
+### v0.149.20 — 2026-12-20
+
+- fix(herdr-graph-engineering): close reads build_output from the primary checkout and the default branch (#1093) (`91e271b0`)
+
+### v0.149.19 — 2026-12-20
+
+- fix(herdr-graph-engineering): NEEDS YOU items show the real question, the options and the recommended one (#1092) (`b5283a07`)
+
+### v0.149.18 — 2026-12-20
+
+- fix(herdr-graph-engineering): repositories can name build-output folders for close (#1091) (`2b701432`)
+
+### v0.149.17 — 2026-12-20
+
+- fix(herdr-graph-engineering): the posting copy comes from GitHub (#1090) (`5f6fa682`)
+
 ### v0.149.16 — 2026-12-20
 
 - fix(herdr-graph-engineering): AFK posts a lane's own review round (#1089) (`a488bc75`)
@@ -1981,6 +2001,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.5.2 — 2026-12-20
+
+- fix(ui-design): an answered decision page says Answered and links the next round (#1094) (`e4fccbc4`)
 
 ### v0.5.1 — 2026-12-20
 

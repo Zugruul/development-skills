@@ -7,7 +7,8 @@
 #   GET  /, /index...       the hub page (templates/hub.html)
 #   GET  /api/state         {hubRev, stateDir, hubId, pending[], answered[last 20]}
 #                           (drafts are not pending: they wait in drafts/)
-#   GET  /decision/<id>     the page asked for that card
+#   GET  /decision/<id>     the page asked for that card; once answered, with an
+#                           Answered box first (the answer, the next pending round)
 #   GET  /vendor/axe.min.js the vendored axe-core the options page loads
 #   GET  /shots/<id>/<file>.png  a screenshot ui-gate.sh --shots wrote
 #   POST /api/answer        {id, selection, keep?} — keep=true files partial
@@ -65,6 +66,32 @@ state() {
         done | jq -s 'sort_by(.answered // 0) | .[-20:]'
     } | jq -s --arg rev "$hub_rev" --arg sd "$S" --arg hid "$(cat "$S/hub-id" 2>/dev/null)" \
         '{hubRev: $rev, stateDir: $sd, hubId: $hid, pending: .[0], answered: .[1]}'
+}
+
+# answered_banner <id> -- the "Answered" box of a card the human sent a final answer for
+# (outbox/<id>.json; archive/answers/<id>.json once the agent read it): the answer, and a link to the
+# next pending round of the same design (<design>-r<M> in inbox/, the lowest M above this round's N).
+# Prints nothing for a card with no final answer.
+answered_banner() {
+    local did="$1" f got base n m c cid best="" next=""
+    if [[ -f "$ARCHIVE/answers/$did.json" ]]; then f="$ARCHIVE/answers/$did.json"; got=yes
+    elif [[ -f "$OUTBOX/$did.json" ]]; then f="$OUTBOX/$did.json"; got=no
+    else return 0; fi
+    if [[ "$did" =~ ^(.+)-r([0-9]+)$ ]]; then
+        base="${BASH_REMATCH[1]}"; n="${BASH_REMATCH[2]}"
+        for c in "$INBOX/$base"-r*.json; do
+            [[ -f "$c" ]] || continue
+            cid="${c##*/}"; cid="${cid%.json}"; m="${cid##*-r}"
+            [[ "$cid" == "$base-r$m" && "$m" =~ ^[0-9]+$ ]] || continue
+            if (( 10#$m > 10#$n )) && { [[ -z "$best" ]] || (( 10#$m < 10#$best )); }; then best="$m"; next="$cid"; fi
+        done
+    fi
+    jq -r --arg got "$got" --arg next "$next" '"<div id=\"hub-answered\" role=\"status\" style=\"position: sticky; top: 0; z-index: 2147483647; margin: 0 0 12px; padding: 12px 16px; border: 2px solid #2e7d32; border-radius: 8px; background: #e8f5e9; color: #1b1b1b; font: 15px/1.4 system-ui, sans-serif;\">"
+        + "<p style=\"margin: 0 0 6px;\"><b>Answered.</b> "
+        + (if $got == "yes" then "The agent received your answer." else "Your answer is sent. The agent picks it up from the hub." end) + " This round is closed.</p>"
+        + "<pre style=\"margin: 0; white-space: pre-wrap; font: 13px/1.4 ui-monospace, monospace;\">" + ((.selection // "") | tostring | @html) + "</pre>"
+        + (if $next != "" then "<p style=\"margin: 8px 0 0;\"><a style=\"color: #0b57d0;\" href=\"/decision/" + ($next | @uri) + "\">Next round: " + ($next | @html) + "</a></p>" else "" end)
+        + "</div>"' "$f" 2>/dev/null
 }
 
 # index_beat <id> <state> -- tell the ui-mode index (ui-index.sh) of an answer, so it keeps
@@ -136,7 +163,17 @@ case "$method" in
             else send_json 404 '{"error": "no such screenshot"}'; fi
         elif [[ "$path" == /decision/* ]]; then
             p="${path%%\?*}"; did="${p##*/}"
-            if [[ -n "$did" && -f "$HTML/$did.html" ]]; then send_file 200 "text/html; charset=utf-8" "$HTML/$did.html"
+            if [[ -n "$did" && -f "$HTML/$did.html" ]]; then
+                banner="$(answered_banner "$did")"
+                if [[ -z "$banner" ]]; then send_file 200 "text/html; charset=utf-8" "$HTML/$did.html"
+                else
+                    # an answered card: its page with the Answered box first in <body> (first of all without one)
+                    if grep -q '<body' "$HTML/$did.html"; then
+                        send 200 "text/html; charset=utf-8" "$(B="$banner" awk 'BEGIN { b = ENVIRON["B"] }
+                            !done && match($0, /<body[^>]*>/) { print substr($0, 1, RSTART + RLENGTH - 1) b substr($0, RSTART + RLENGTH); done = 1; next }
+                            { print }' "$HTML/$did.html")"
+                    else send 200 "text/html; charset=utf-8" "$(printf '%s\n' "$banner"; cat "$HTML/$did.html")"; fi
+                fi
             else send_json 404 '{"error": "unknown decision"}'; fi
         else
             send_json 404 '{"error": "not found"}'
