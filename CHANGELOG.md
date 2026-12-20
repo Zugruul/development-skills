@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.17 — 2026-12-20
+
+- fix(herdr-graph-engineering): the posting copy comes from GitHub (#1090) (`5f6fa682`)
+
 ### v0.149.16 — 2026-12-20
 
 - fix(herdr-graph-engineering): AFK posts a lane's own review round (#1089) (`a488bc75`)
