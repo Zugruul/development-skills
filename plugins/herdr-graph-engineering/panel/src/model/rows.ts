@@ -349,7 +349,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       continue;
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
-    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})});
+    // an agent blocked on a prompt: [focus] switches to its pane (the user approves there; the panel types nothing)
+    const pane = r.ref.kind === 'live' ? r.ref.agent : r.ref.kind === 'question' ? l.nodes.find((n) => n.agent && n.live === 'blocked')?.agent : undefined;
+    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {}), ...(pane ? {pane} : {})});
     // a plan approval question: [open plan] and its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
       const qid = r.ref.id;
@@ -412,7 +414,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
         const folded = !opt.flipped.has(key);
         const title = shortTitle(n.title, n.text);
         rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${folded ? '▸' : '▾'} ${title}`, opt.width - 4 - START_ROOM),
-          dismiss: {kind: 'orch', session: n.session, id: n.id}, fold: {key, folded}});
+          dismiss: {kind: 'orch', session: n.session, id: n.id}, fold: {key, folded}, ...(n.pane ? {pane: n.pane} : {})});
         rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
         if (folded) continue;
         const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
@@ -423,7 +425,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
       rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
-        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {})});
+        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.pane ? {pane: n.pane} : {})});
       rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
       const detail = n.session === 'graph' || n.alert ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
