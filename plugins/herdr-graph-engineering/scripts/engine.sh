@@ -2713,6 +2713,10 @@ lane_skip() {
     [ "${SKIP_MAX:-0}" -gt 0 ] && [ "${SKIP_SAME:-0}" -eq 1 ] && [ -n "$SKIP_G" ] || return 1
     skip_settled "$1" || return 1
     skip_key_lane "${n%.yaml}"
+    # a queued lane whose start condition reads outside its own view entry (start_queued: slot, the
+    # count of every live agent; merged:LANE and done:LANE, another lane's file) is never skipped;
+    # user changes only by its own lane file, which the key holds
+    case "$SKIP_L" in "$SKIP_GH.lane."*) case "$VE" in *'"start":{"after":"user"'*) ;; *'"start":{"after":'*) return 1 ;; esac ;; esac
     skip_hit "${n%.yaml}.tick" "$SKIP_L.$(skip_sum "$1")"
 }
 
