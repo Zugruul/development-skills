@@ -5,6 +5,7 @@
 // where they are drawn. Ink-only (panel/module-kinds.txt: cell): a front end that draws no terminal
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
+import {FOCUS_MARK} from '../model/row-model.js';
 import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadPrs, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
 import {laneSignature} from '../model/derive.js';
 import {monitorLine} from '../model/monitor-cells.js';
@@ -26,7 +27,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -246,15 +247,19 @@ function monitorHit(state: PanelState, row: Row, idx: number, line: number, col:
   return isSelectable(row) ? () => onMonitors(state, ctx, (s, c) => rowClick(s, row, idx, line, col, {...ctx, ...c, popup: ctx.popup, layout: {...ctx.layout, listWidth: width}})) : null;
 }
 
-/** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it, the number of a pull request opens it in the browser. */
+/** A click on the epics screen: a row selects it (a second click acts as Enter), its marker folds or opens it, the number of a pull request (its line or the PRs column) opens it in the browser, [configure] opens the settings. */
 function epicsHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
   const idx = epicsLineAt(line, ctx);
   const monitor = ctx.epics?.monitors[idx];
   if (monitor) return monitorHit(state, monitor, idx, line, col, ctx);
   const at = epicsSeg(line, col, ctx);
+  // [configure] in the table's first line: the settings of this screen
+  if (at?.configure) return () => update(state, {type: 'epicsConfig'}, ctx);
   if (at?.item === undefined) return null;
   const index = at.item;
-  return () => update(state, {type: at.fold !== undefined ? 'epicsFold' : at.open ? 'epicsPr' : 'epicsItem', index}, ctx);
+  if (at.fold !== undefined) return () => update(state, {type: 'epicsFold', index}, ctx);
+  const url = at.open;
+  return () => update(state, url ? {type: 'epicsPr', index, url} : {type: 'epicsItem', index}, ctx);
 }
 
 /** A click on the standup screen: a change selects it (a second click opens its lane), a heading or its marker folds or unfolds it, [copy] copies its day, #N opens the PR, the last line's buttons act. */
@@ -297,10 +302,9 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
-  // the [stop] and x marks of an ingest row in its group
+  // the x mark of an ingest row in its group ([stop] is in its detail view)
   if (target.kind === 'lane' && target.lane.section === 'ingestion' && target.lane.ingest) {
     const marks = ingestLine(target.lane, target.folded, listWidth);
-    if (col >= marks.stop && col < marks.stopTo) return update(next, {type: 'stopMonitor'}, ctx);
     if (col === marks.close) return update(next, {type: 'close'}, ctx);
   }
   // the PR number of a PR row is a link: one plain click opens it, also on an unselected row
@@ -325,6 +329,8 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     const len = itemButtons(target, state.pending, state.outcomes).find((b) => b.intent.type === 'start')?.text.length ?? 0;
     const end = listWidth - DISMISS_MARK.length - 1;
     if (col >= end - len && col < end) return startOf(next, target, null, ctx);
+    // [focus], left of [start]: switch to the item's pane
+    if (target.pane && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focusPaneOf(target.pane)];
   }
   if (target.kind === 'lane') {
     const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);

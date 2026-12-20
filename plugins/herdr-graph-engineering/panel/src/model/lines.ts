@@ -46,6 +46,10 @@ export interface Seg {
   readonly screen?: Screen;
   /** A click on this item of the standup screen (its index in standupItems) or of the epics screen (its index in EpicsView.items) selects it, a second one acts as Enter. */
   readonly item?: number;
+  /** A click opens the settings of the epics screen ([configure] in its header line). */
+  readonly configure?: true;
+  /** A click on this row of the epics settings popup toggles it (its index in model/epics-config.ts EPICS_CONFIG_ROWS). */
+  readonly epicsConfig?: number;
   /** A click shows the standup note to paste into Slack ([c copy for Slack]). */
   readonly slack?: true;
   /** A click shows the standup archive (the archive line of the standup screen; lane.sh standup archive). */
@@ -68,6 +72,8 @@ export interface Seg {
   readonly epic?: string;
   /** A click acts on an ingest board: a fold, a task, an owner choice (model/ingest-board.ts). */
   readonly board?: BoardAct;
+  /** A click marks the lane's lifecycle with this event (validated, deployed, problem), after a confirm (model/lifecycle.ts). */
+  readonly mark?: string;
   /** A click on this ‹ or › of the Look popup steps that kind's style (model/look-cells.ts lookLines). */
   readonly lookStep?: {readonly kind: LookKind; readonly delta: -1 | 1};
 }

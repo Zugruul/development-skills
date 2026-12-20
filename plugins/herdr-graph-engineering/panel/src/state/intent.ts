@@ -63,6 +63,8 @@ export type Intent =
   | {readonly type: 'open'; readonly url: string}
   /** Open these files or folders, each in the right program (open-files.sh): an open button of a question's files. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
+  /** Alt+1 to Alt+9 in the answer box: open that file of the question (0 is the first); the box and its text stay. */
+  | {readonly type: 'answerFile'; readonly index: number}
   /** O: the files of the selected NEEDS YOU item: its one button at once, several in a list. */
   | {readonly type: 'itemFiles'}
   /** A narrow pane: the detail takes the whole list area, or gives it back. */
@@ -91,6 +93,7 @@ export type Intent =
   | {readonly type: 'laneTo'; readonly lane: string}
   /** A click on an ingest board of the details: a fold, a task (its epic, initiative and lanes), an owner choice. */
   | {readonly type: 'board'; readonly act: BoardAct}
+  | {readonly type: 'lifecycleMark'; readonly event: string}
   /** A click on the map layout control at the bottom of the graph tab's map (no key). */
   | {readonly type: 'mapLayout'; readonly layout: 'auto' | 'tall' | 'wide'}
   /** v: the report tab shows mermaid drawings or their source (elsewhere it does nothing). */
@@ -131,8 +134,12 @@ export type Intent =
   | {readonly type: 'epicsItem'; readonly index: number}
   /** A click on the marker ▾ ▸ of group `index` of the epics screen: it selects it and folds or opens it. */
   | {readonly type: 'epicsFold'; readonly index: number}
-  /** A click on the number of a pull request line of the epics screen, or on the board task id of a task (⇠ 86c5): it opens in the browser. */
-  | {readonly type: 'epicsPr'; readonly index: number}
+  /** A click on the number of a pull request line of the epics screen, on a number of its PRs column (url), or on the board task id of a task (⇠ 86c5): it opens in the browser. */
+  | {readonly type: 'epicsPr'; readonly index: number; readonly url?: string}
+  /** C or a click on [configure] on the epics screen: its settings popup opens; in the popup, C closes it. */
+  | {readonly type: 'epicsConfig'}
+  /** In the epics settings popup: toggle the row (Space, Enter, a click; row: a clicked row, else the cursor's), only its state shows (o), every state shows (a). */
+  | {readonly type: 'epicsConfigSet'; readonly op: 'toggle' | 'only' | 'all'; readonly row?: number}
   /** c or [c copy for Slack] on the standup screen: the note of what the screen shows (lane.sh standup summary --note). */
   | {readonly type: 'standupNote'; readonly all?: true}
   /** A, or a click on the archive line of the standup screen: the standup archive (lane.sh standup archive) in a popup. */

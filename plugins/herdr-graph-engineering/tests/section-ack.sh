@@ -69,6 +69,15 @@ echo "== ack: what it matches =="
 out="$(kack --lane z --reason stopped)"; rc=$?
 check_rc "no such event: exit 1" 1 "$rc"
 check "and says so" "NOTHING TO ACK" "$out"
+# a busy event state is no missing event: LOCKED and exit 3 (sleep stubbed, so the 10 s wait is quick)
+mkdir -p "$K_TMP/nosleep" "$K_EV.lock"; printf '#!/bin/sh\nexit 0\n' >"$K_TMP/nosleep/sleep"; chmod +x "$K_TMP/nosleep/sleep"
+echo "$$" >"$K_EV.lock/pid"
+out="$(PATH="$K_TMP/nosleep:$PATH" kack --lane z --node investigate --reason blocked)"; rc=$?
+rm -rf "${K_EV:?}.lock"
+check_rc "a state lock timeout: exit 3" 3 "$rc"
+check "and says LOCKED" "LOCKED: the event state of session graph is busy" "$out"
+check_absent "not NOTHING TO ACK" "NOTHING TO ACK" "$out"
+check "the event stays open, not acked" "false" "$(jq -r '[.open[] | select(.lane == "z" and .reason == "blocked")][0].acked // false' "$K_EV")"
 out="$(kack --lane z --node other)"; rc=$?
 check_rc "nor for another node" 1 "$rc"
 out="$(kack --lane z --node investigate --reason blocked)"

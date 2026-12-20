@@ -64,23 +64,34 @@ tick_request() { # dir [lane]
     return 1
 }
 
-# tick_wait DIR SECONDS: a reader that needs the current view waits for the holder (or the stale
-# rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
+# tick_wait DIR SECONDS [LANE]: a reader that needs the current view waits for the holder (or the
+# stale rule) and takes the lock itself; 0 when it holds the lock, 1 after SECONDS.
 # At most one waiter per lane folder: the slot .tick-wait (mkdir, with the waiter's pid) is taken
-# first. A slot whose pid is dead is taken over. A live waiter in it: return 1 at once; the again
-# flag the caller's tick_request wrote is run by the waiter, whose tick_run comes after it.
+# first. A slot whose pid is dead is taken over. A live waiter in it: this reader takes no lock and
+# runs no tick; it waits for a run that started after its request (tick_run's number, .tick-gen) to
+# end with its scope (a full run, or LANE's: .tick-done) and returns 2, so it still sees a fresh view.
+# It takes the slot when the slot frees first. The again flag the caller's tick_request wrote is run
+# by the waiter, whose tick_run comes after it.
 tick_wait() {
-    local d="$1" end=$((SECONDS + $2)) l mark slot rc=1 p
+    local d="$1" end=$((SECONDS + $2)) l mark slot rc=1 p g
     self_pid
     l="$(tick_lock_dir "$d")" mark="$1/.tick-waiter.$SELF_PID" slot="$1/.tick-wait"
-    if ! lock_mkdir "$slot"; then
+    g="$(tick_count "$d/.tick-gen")"
+    while :; do
+        # a run that started after this request (its number past g) and served this scope (a full
+        # run, or LANE's) has ended: the view is fresh
+        ! tick_served "$d/.tick-done" "$g" "${3:-}" || return 2
+        # such a run is on: wait for its end; else take the slot when it is free
+        if ! tick_served "$d/.tick-gen" "$g" "${3:-}" && lock_mkdir "$slot"; then break; fi
         p="$(cat "$slot/pid" 2>/dev/null)"
-        if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then return 1; fi
-        # a slot with no pid yet: its waiter is between mkdir and the write
-        [ -n "$p" ] || [ -z "$(find "$slot" -maxdepth 0 -mmin -1 2>/dev/null)" ] || return 1
-        rm -f "$slot/pid"; lock_rmdir "$slot"
-        lock_mkdir "$slot" || return 1
-    fi
+        # a dead waiter's slot is taken over; a slot with no pid yet: its waiter is between mkdir
+        # and the write
+        if [ -d "$slot" ] && ! { [ -n "$p" ] && kill -0 "$p" 2>/dev/null; } && { [ -n "$p" ] || [ -z "$(find "$slot" -maxdepth 0 -mmin -1 2>/dev/null)" ]; }; then
+            rm -f "$slot/pid"; lock_rmdir "$slot"
+        fi
+        [ "$SECONDS" -lt "$end" ] || return 1
+        sleep 0.2
+    done
     printf '%s\n' "$SELF_PID" >"$slot/pid"
     : >"$mark"
     while [ "$SECONDS" -lt "$end" ]; do
@@ -103,10 +114,35 @@ tick_waiter() { # dir: 0 when a live reader waits for the lock
     return 1
 }
 
-# tick_run DIR [LANE]: a lane-scoped run serves only lane-scoped requests: it keeps the full flag
+# tick_run DIR [LANE]: a lane-scoped run serves only lane-scoped requests: it keeps the full flag.
+# It also counts the run: .tick-gen holds the number of the last run that started (TICK_GEN) and its
+# lane (none: a full run), and tick_ran writes both to .tick-done when the run ends; only the lock
+# holder writes either
 tick_run() {
     [ -n "${2:-}" ] || rm -f "$1/.tick-again-all"
     rm -f "$1/.tick-again"
+    TICK_GEN="$(tick_count "$1/.tick-gen")"
+    TICK_GEN=$((TICK_GEN + 1))
+    printf '%s %s\n' "$TICK_GEN" "${2:-}" >"$1/.tick-gen.$$" && mv -f "$1/.tick-gen.$$" "$1/.tick-gen"
+}
+
+tick_ran() { # dir: the run TICK_GEN has ended, with its lane (none: a full run; lane: tick()'s own)
+    printf '%s %s\n' "${TICK_GEN:-0}" "${lane:-}" >"$1/.tick-done.$$" && mv -f "$1/.tick-done.$$" "$1/.tick-done"
+}
+
+# tick_served FILE G [LANE]: 0 when FILE (.tick-gen or .tick-done: "NUMBER LANE") names a run past
+# G whose scope serves LANE: a full run serves every reader, a lane run only that lane's
+tick_served() {
+    local n="" s=""
+    { read -r n s <"$1"; } 2>/dev/null
+    case "$n" in '' | *[!0-9]*) return 1 ;; esac
+    [ "$n" -gt "$2" ] && { [ -z "$s" ] || [ "$s" = "${3:-}" ]; }
+}
+
+tick_count() { # file: its number (its first word), 0 when it has none
+    local n=""
+    { read -r n _ <"$1"; } 2>/dev/null
+    case "$n" in '' | *[!0-9]*) echo 0 ;; *) echo "$n" ;; esac
 }
 
 tick_pending() { [ -e "$1/.tick-again" ] || [ -e "$1/.tick-again-all" ]; } # dir: 0 when a request waits

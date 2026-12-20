@@ -1,7 +1,7 @@
  control│▌epics│standup  ` switches
  ●1 ●2 ●1 ●2 ●1 ●1 · ask 1h 00m
  ▌ NEEDS YOU  paint-fence · ques… 1 of 1 [‹][›]
- ▌ Reason: Question 3 text
+ ▌ Reason: Question 3 text                   #3
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  MONITORING (2)              [collapse][expand]
@@ -11,32 +11,32 @@
    │ └ last: the soil is dry
  ▸ ◉ watch-ra… 11:50  0    the rain …  [stop] x
 
+                                    [configure]
  A GREEN GARDEN
   ▾ Raised beds                         working
-    ██████░░ 4/5  fill-beds runs
-     ● fill-beds  review-code  reviewing 1h 30m
+    ██████░░ 4/5
+     ● fill-beds               reviewing 1h 30m
 
   ▾ New fence !1 ↔2                   needs you
-    ████░░░░ 2/4  answer paint-fence
-     ! paint-fence  pick       needs you 1h 30m
-     ● post-holes  dig           working 1h 30m
+    ████░░░░ 2/4
+     ! paint-fence             needs you 1h 30m
+     ● post-holes                working 1h 30m
 
  TOOLS THAT LAST
   ▸ Sharp shears                      closeable
-    ████████ 3/3  check "done when"
+    ████████ 3/3
 
  NO INITIATIVE
   ▾ A pond                               queued
-    ░░░░░░░░ 0/1  dig-pond is queued
+    ░░░░░░░░ 0/1
      ○ dig-pond                   queued 1h 30m
 
  PARKED
   ▾ Hedge maze                           parked
     ░░░░░░░░ 0/1
-     ○ draw-maze  paused: reason… paused 1h 30m
+     ○ draw-maze                  paused 1h 30m
 
   ▾ No epic  1 open
-     ● sweep-yard  impl          working 1h 30m
-  ↓ lines 1–33 of 35 · ↑↓ PgUp PgDn
+  ↓ lines 1–33 of 36 · ↑↓ PgUp PgDn
  ──────────────────────────────────────────────
 

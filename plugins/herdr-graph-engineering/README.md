@@ -170,7 +170,7 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 
 ![The lane list with the graph tab of a reviewing lane](docs/images/graph-graph.png)
 
-- **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header (or `N`) hands every open item to its orchestrator in one message.
+- **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header and on the card (or `N`) hands every open item to its orchestrator in one message; the card shows it at the right of its `also:` line with 2 or more items.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
@@ -204,7 +204,10 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Open each finished plan in your browser at once | `/herdr-graph-engineering:auto-open-plans on` |
 | Stop files from opening before a question about them | `/herdr-graph-engineering:auto-open-files off` |
 | Set what must pass before a lane is done | `/herdr-graph-engineering:gate-policy strict` |
+| Attach screenshots and test logs to pull requests | `/herdr-graph-engineering:artifact-proofs on` |
+| Let the owning agent fix a pull request that conflicts after another merge | `/herdr-graph-engineering:auto-resolve-conflicts on` |
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
+| Set your own stages from start to production (tracker statuses, lanes kept open until the last stage) | `/herdr-graph-engineering:lifecycle` ([Lifecycles](references/lifecycle.md)) |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
 | Get the state back after a compaction | `bash scripts/resume.sh` |
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |
@@ -270,6 +273,8 @@ Every setting is off by default unless the table says so.
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
 | `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
+| `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
+| `auto-resolve-conflicts` | When another merge makes a lane's open pull request conflict with its base, the agent that owns it gets one brief to merge the latest base (or rebase, with `--method rebase`), resolve, run the gate and push. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
 
 Scopes, defaults and rules: [Settings](docs/settings.md).

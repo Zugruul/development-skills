@@ -206,6 +206,7 @@ Scripts decide what is ready and record results in one lane file per lane. The o
 | `concurrency` | Guidance for running many lanes at once; no limit by default, a cap only when you ask |
 | `settings` | Turns a setting on or off, or shows it, and holds the table of every setting |
 | `definition-of-lane-done` | Sets what done means for lanes, for the session, a repository or all repositories |
+| `lifecycle` | Your own stages of a task from start to production, per repository: the tracker status each sets, your validated and deployed steps, and lanes kept open after the merge until the last stage |
 | `afk` | While on, the orchestrator decides the safe things itself, records each and shows the list when you return |
 | `auto-merge` | While on (off by default), the orchestrator may merge a lane's pull request after its gate and reviews pass |
 | `auto-done` | While on (off by default), a finished lane's agent is disposed of without asking |

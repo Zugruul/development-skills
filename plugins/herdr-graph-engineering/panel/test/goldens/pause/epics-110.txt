@@ -1,5 +1,6 @@
-EPIC                                STATE           DONE              NEXT STEP
+                                                                                                 [configure]
+EPIC                                STATE           DONE              PRs
 NO INITIATIVE
-›▾ Hedge maze                       quiet           ░░░░░░░░░░ 0/2
-    ○ long-reason                   paused          1h 30m            paused: waits for the quota of the ag…
-    ○ no-reason                     paused          1h 30m            paused: reason not given
+›▾ Hedge maze                       quiet           ░░░░░░░░░░ 0/2    -
+    ○ long-reason                   paused          1h 30m            -
+    ○ no-reason                     paused          1h 30m            -

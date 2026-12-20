@@ -119,6 +119,7 @@
         "status": {"description": "open or closed (the lane file's place); empty when unknown.", "$ref": "#/$defs/text"},
         "recorded_pr": {"description": "The lane's pull request URL; empty when none.", "$ref": "#/$defs/text"},
         "waiting_merge": {"description": "What the merge waits for (merge.sh's last check); empty when nothing.", "$ref": "#/$defs/text"},
+        "model": {"description": "The model override of the lane (lane.sh --input model[.<node>]=M), as lane M · <node> M; empty when none.", "$ref": "#/$defs/text"},
         "next": {"$ref": "#/$defs/text"},
         "stats_window": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/statsWindow"}]},
         "runs_hourly": {"description": "The runs started in each of the last 12 hours, oldest first.", "type": "array", "items": {"type": "integer"}},
@@ -165,7 +166,9 @@
         "costs": {"description": "Present when costs.sh collected the lane.", "$ref": "#/$defs/costs"},
         "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
         "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
+        "waiting_needs": {"description": "The session needs linked to the lane (session.sh add --list needs --lane --repo) while it is not settled: an agent of it works, or a node or gate runs. They are not under NEEDS YOU until it settles. Not in older views: none.", "type": "array", "items": {"type": "object", "required": ["session", "id", "title"], "properties": {"session": {"type": "string"}, "id": {"type": "integer"}, "title": {"type": "string"}}}},
         "ingest_from": {"description": "Present on a lane an ingest lane fed.", "type": "object", "required": ["lane", "id"], "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}},
+        "lifecycle": {"$ref": "#/$defs/lifecycle"},
         "review": {"description": "The newest review summary of an open lane; null or missing when none.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/review"}]}
       }
     },
@@ -524,6 +527,7 @@
         "view_version": {"const": 1},
         "warning": {"description": "One sentence for the user when the list of epics is lost or broken; else empty. The epics are then shown by their ids.", "type": "string"},
         "missing": {"description": "The repositories with lanes and no view-epics.json yet: they are not in the counts.", "$ref": "#/$defs/texts"},
+        "pr_abbrevs": {"description": "The short repository names that the user set (session.sh setting pr-abbrev), by the repository name of its pull request URLs.", "type": "object", "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9]{1,8}$"}},
         "initiatives": {"description": "In the order of the user.", "type": "array", "items": {"$ref": "#/$defs/showInitiative"}},
         "epics": {"description": "In the order of the user: open, then parked, then closed. A merged epic is no entry; its lanes count for its target. An id that no epic has is an entry with known false.", "type": "array", "items": {"$ref": "#/$defs/showEpic"}},
         "none": {"description": "The lanes with no epic.", "$ref": "#/$defs/showGroup"}
@@ -909,7 +913,25 @@
         "error": {"type": "integer"},
         "stages": {"type": "object", "additionalProperties": {"type": "string"}},
         "routed": {"type": "integer"},
-        "updated": {"type": "string"}
+        "updated": {"type": "string"},
+        "check_failed": {"description": "A failed check of its agent (NODE <n> STEP: <check> fail <report>): one item with [why] and [fix]; missing once a later check passes.", "$ref": "#/$defs/monitorCheckFailed"}
+      }
+    },
+    "monitorCheckFailed": {
+      "description": "A failed monitor check as one item (references/monitor.md, \"A failed check\").",
+      "type": "object",
+      "required": ["node", "check", "ref", "summary", "fails", "finding", "tier", "fix"],
+      "properties": {
+        "node": {"type": "string"},
+        "agent": {"type": "string"},
+        "check": {"type": "string"},
+        "ref": {"description": "The report path the step named.", "type": "string"},
+        "at": {"type": "string"},
+        "summary": {"description": "The report's last \"check <n>: <ok|warn|fail>, ...\" line; empty when none.", "type": "string"},
+        "fails": {"description": "Its fail lines in a row at the end of the report.", "type": "integer"},
+        "finding": {"description": "The newest open finding id, or empty.", "type": "string"},
+        "tier": {"enum": ["next", "needs"]},
+        "fix": {"type": "object", "required": ["kind", "text"], "properties": {"kind": {"enum": ["route", "rerun"]}, "text": {"type": "string"}}}
       }
     },
     "ingestFacts": {
@@ -961,6 +983,17 @@
       "description": "The group of an upstream status: a done or closed section folds by default in the panel.",
       "anyOf": [{"type": "null"}, {"enum": ["not-started", "active", "done", "closed"]}]
     },
+    "lifecycle": {"description": "Present on a lane that joined a lifecycle (references/lifecycle.md): its stage, the tracker status it set, the lane effect reached (done: kept open; closed: the end), the next stage and who acts, a problem the user marked, the deploy window.", "type": "object", "required": ["name", "stage", "next"],
+          "properties": {"name": {"type": "string"}, "file": {"type": "string", "description": "The lifecycle file (the panel opens it)."}, "items": {"type": "array", "items": {"type": "string"}, "description": "The tracker tasks the lane works on."},
+            "index": {"type": "integer"}, "count": {"type": "integer"}, "since": {"type": ["string", "null"], "description": "When the lane entered its stage; a stage may last days."},
+            "stages": {"type": "array", "items": {"$ref": "#/$defs/lifecycleStage"}},
+            "stage": {"type": ["string", "null"]}, "status": {"type": ["string", "null"]}, "lane": {"enum": ["done", "closed", null]},
+            "next": {"anyOf": [{"type": "null"}, {"type": "object", "required": ["id", "on", "by"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}}}]},
+            "problem": {"anyOf": [{"type": "null"}, {"type": "object", "properties": {"stage": {"type": "string"}, "at": {"type": "string"}, "by": {"type": "string"}}}]},
+            "deploy_window": {"type": ["string", "null"]}}},
+
+    "lifecycleStage": {"type": "object", "required": ["id", "on", "by", "done"], "properties": {"id": {"type": "string"}, "on": {"type": "string"}, "by": {"enum": ["plugin", "me"]}, "status": {"type": ["string", "null"]}, "manual": {"type": "boolean"}, "lane": {"enum": ["done", "closed", null]}, "done": {"type": "boolean"}, "at": {"type": ["string", "null"]}, "who": {"type": ["string", "null"]}}},
+
     "ingestBoardTask": {
       "description": "One task of an ingest board: sanitized fields only. status: the upstream status name, null when the adapter gives none; state: open or closed; lanes: the names of the lanes that work on it.",
       "type": "object",

@@ -48,7 +48,7 @@ test('wide pane: the detail opens beside the list, which stays', async () => {
   assert.match(lines[0] ?? '', /▌control│epics│standup/, 'the top tabs are the first line');
   assert.match(lines[1] ?? '', /● \d+ needs/, 'the overview strip is under them (m hides it)');
   assert.match(lines[2] ?? '', /▌ NEEDS YOU/, 'the next move card is under the strip (m hides both)');
-  assert.match(lines[8] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the card (its Reason takes 2 lines):\n${lines.join('\n')}`);
+  assert.match(lines[8] ?? '', /NEEDS YOU.*checkout-retry.*Esc: back/, `list and detail share the first row under the card (a Reason of 2 lines beside the id):\n${lines.join('\n')}`);
 });
 
 const hasScript = spawnSync('script', ['--version']).status === 0;

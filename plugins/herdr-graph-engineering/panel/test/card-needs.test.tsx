@@ -12,6 +12,7 @@ import type {Key} from 'ink';
 import {laneKey} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
+import {headerLeft, NEEDS_FOLDED_TEXT} from '../src/model/rows.js';
 import {splitWidth} from '../src/model/layout.js';
 import {titleRowId, type Row} from '../src/model/row-model.js';
 import {currentMove, moveButtons, moves, type Move} from '../src/model/next-move.js';
@@ -92,13 +93,13 @@ test('folded: [›] and Shift+→ step 1 → 2 → 3 → 1, Shift+← from 1 goe
   const viaButton = run(INITIAL, {type: 'card', move: (moves(SNAP, '')[0] as Move).ref, act: 'step', delta: 1});
   assert.deepEqual([cardAt(viaButton), viaButton.cursorId], [2, 'Hneeds'], '[›] the same');
   const lines = cardText(INITIAL);
-  assert.equal(lines.length, 5, 'two or more need you: the also: line, then the rule');
+  assert.equal(lines.length, 5, 'two or more need you: the also: line, then the rule (the id stands beside the Reason)');
   assert.match(lines[3] ?? '', /^▌ also: ● Bump the version/);
-  assert.match(lines[3] ?? '', /then 1 more$/);
-  assert.match(cardText(run(INITIAL, SHIFT_R))[3] ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
+  assert.match(lines[3] ?? '', /\[N address all \(3\)\]$/, '[N address all (3)] in the place of "then 1 more"');
+  assert.match(cardText(run(INITIAL, SHIFT_R)).find((l) => l.startsWith('▌ also:')) ?? '', /^▌ also: checkout-retry/, 'it names the item after the card\'s');
   const two: ViewSnapshot = {...SNAP, needs: [need(2, 'Bump the version')]};
   assert.match(cardText(INITIAL, two)[3] ?? '', /^▌ also: checkout-retry/);
-  assert.doesNotMatch(cardText(INITIAL, two)[3] ?? '', /more/, 'two items: no item after the named one, no "then N more"');
+  assert.doesNotMatch(cardText(INITIAL, two)[3] ?? '', /more/, 'two items: no "then N more"');
 });
 
 const REPORT = '/work/example-app/.git/herdr-graph/reports/retry-limit-20261211T090000.md';
@@ -126,6 +127,29 @@ test('cardStep: no card says so; no move says so', () => {
   assert.equal(act({...INITIAL, strip: false}, SHIFT_R)[0].message, 'Shift+← →: the next move card is hidden (m shows it)');
   const quiet: ViewSnapshot = {...SNAP, needs: [], lanes: [mk('busy', 'working')]};
   assert.equal(act(INITIAL, SHIFT_R, quiet)[0].message, 'nothing to step: nothing needs you');
+});
+
+test('folded with 8 items: the card shows the first and n steps it; with no card drawn the header shows the item, never "on the card above"', () => {
+  const eight: ViewSnapshot = {...SNAP, needs: [1, 2, 3, 4, 5, 6, 7, 8].map((i) => need(i, `Need ${i}`)), lanes: [mk('busy', 'working')]};
+  const n: Intent = {type: 'nextKind', kind: 'needs', delta: 1};
+  const head = (state: PanelState, rows: number): string => {
+    const r = ctxFor(state, eight, rows).rows.find((x) => x.id === 'Hneeds');
+    assert.ok(r?.kind === 'header' && r.needs === 'folded');
+    return headerLeft(r);
+  };
+  // the card drawn (a tall pane and a short one): its first item, and the header points at it
+  for (const rows of [40, 12]) {
+    assert.match(cardText(INITIAL, eight, rows)[0] ?? '', /Need 1/, `${rows} rows: the card holds the first item`);
+    assert.equal(head(INITIAL, rows), `NEEDS YOU (8) ▸ ${NEEDS_FOLDED_TEXT}`);
+  }
+  // no card: m hid it, or the pane is too short; the header names the item n is on
+  for (const [state, rows] of [[{...INITIAL, strip: false}, 40], [INITIAL, 8]] as const) {
+    assert.equal(ctxFor(state, eight, rows).card.rows, 0);
+    assert.equal(head(state, rows), 'NEEDS YOU (8) ▸ ● Need 1 · n next', `${rows} rows, strip ${state.strip}`);
+    const next = update(state, n, ctxFor(state, eight, rows))[0];
+    assert.equal(next.message, 'waiting 2 of 8 · ● Need 2');
+    assert.equal(head(next, rows), 'NEEDS YOU (8) ▸ ● Need 2 · n next', 'n shows the next item');
+  }
 });
 
 test('folded: n steps the card and says waiting k of n · name; nothing waiting: nothing needs you', () => {
@@ -199,9 +223,9 @@ test('heights: 5 rows while two or more need you, else 4; 1 in a short pane', ()
   assert.equal(cardRows(INITIAL, 40, true, true), 5);
   assert.equal(cardRows(INITIAL, 40, true, false), 4);
   assert.equal(cardRows(INITIAL, 21, true, true), 1);
-  assert.equal(ctxFor(INITIAL).card.rows, 5);
+  assert.equal(ctxFor(INITIAL).card.rows, 5, 'the id takes no row');
   const one: ViewSnapshot = {...SNAP, needs: [], lanes: LANES};
-  assert.equal(ctxFor(INITIAL, one).card.rows, 4);
+  assert.equal(ctxFor(INITIAL, one).card.rows, 4, 'the id takes no row');
 });
 
 test('the fold survives a restart (panel-ui.json); other writes keep it', () => {

@@ -85,7 +85,7 @@ check_absent "just stopped: not yet" "a/investigate stopped" "$(ntake)"
 N_CLOCK=1001031; nrec
 check "still stopped after 30 s" "a/investigate stopped" "$(ntake)"
 
-echo "== notify: reminders after 5 and 15 minutes, the second with the manual-intervention mark =="
+echo "== notify: reminders after 5 and 15 minutes; the second is the orchestrator's line, never NEEDS YOU =="
 N_CLOCK=1001200; nrec
 ntake >/dev/null; rc=$?
 check_rc "before 5 minutes nothing" 1 "$rc"
@@ -96,21 +96,22 @@ check "and a notification to the user" "notification show" "$(cat "$N_TMP/calls.
 N_CLOCK=1001600; nrec; ntake >/dev/null; rc=$?
 check_rc "no more until 15 minutes" 1 "$rc"
 nman() { ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "a") | "\(.manual) \(.attention | join(" | "))"'; }
-check_absent "after the first reminder: no mark" "needs manual intervention" "$(nman)"
+check_absent "after the first reminder: no mark" "unhandled after two reminders" "$(nman)"
 N_CLOCK=1001932; nrec
 check "after 15 minutes: the second" "(reminder 2)" "$(ntake)"
-check "right after it the lane is marked" "true" "$(nman)"
+check "right after it the orchestrator's line, with what is unhandled" "‼ orchestrator: investigate stopped unhandled after two reminders; the orchestrator acts" "$(nman)"
+check "an orchestrator event is no manual mark for the user" "false " "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane == "a") | "\(.manual // false) "')"
 N_CLOCK=1002232; nrec
 ntake >/dev/null; rc=$?
 check_rc "no third reminder" 1 "$rc"
-check "with what is unhandled" "needs manual intervention: investigate stopped" "$(nman)"
 nsec() { ns status --json --repo "$N_REPO" | jq -r --arg l "${1:-a}" '.[] | select(.lane == $l) | "\(.section) \(.base_section)"'; }
-check "a manual lane is under NEEDS YOU, its section without it kept" "needs working" "$(nsec)"
-check "it says who acts" "unhandled after two reminders; the orchestrator acts" "$(nman)"
+check "the lane stays in its own section, out of NEEDS YOU" "working working" "$(nsec)"
+check "the NEEDS YOU count leaves it out" "0" "$(ns status --json --repo "$N_REPO" | jq -r '[.[] | select(.lane == "a" and .section == "needs")] | length')"
+check_absent "status --text puts no needs-you line on it" "needs manual intervention" "$(ns status --text --repo "$N_REPO")"
 ns lane node --repo "$N_REPO" --lane a --node investigate --status "done" --result pass --ref report.md >/dev/null
 nrec
 check "recorded: the event closes" "0" "$(nev '[.open[] | select(.node == "investigate")] | length')"
-check_absent "and the mark goes" "needs manual" "$(nman)"
+check_absent "and the line goes" "‼ orchestrator" "$(nman)"
 
 echo "== notify: a paused lane sends no stopped event and no reminder =="
 ns lane new --repo "$N_REPO" --lane first --pattern investigate --idea x --owner graph >/dev/null
@@ -136,6 +137,7 @@ check "the user is reminded" "notification show a needs you" "$(cat "$N_TMP/call
 N_CLOCK=1003901; nrec
 check "and the lane marked at 15 minutes" "true" "$(nman)"
 check "the user acts on their own question" "awaiting-user unhandled after two reminders; you act" "$(nman)"
+check "a user's event puts the lane under NEEDS YOU" "needs " "$(nsec)"
 nsm '.notify = "disabled"'
 ns lane answer --repo "$N_REPO" --lane a --text yes >/dev/null
 ns lane ask --repo "$N_REPO" --lane a --text "again?" >/dev/null
@@ -232,11 +234,11 @@ ns lane node --repo "$N_REPO" --lane g --node tests --status "done" --result pas
 N_CLOCK=1009000; ns notify gate --repo "$N_REPO" --lane g --node tests >/dev/null 2>&1; nrec
 check "the gate's result is an event" "g/tests gate-pass" "$(ntake)"
 ns lane note --repo "$N_REPO" --lane g --text "seen it" >/dev/null; nrec
-check "the lane written again does not close it" "g/tests gate-pass" "$(ns notify list --session graph)"
-ns notify ack --session graph --lane g --node tests --note "seen" >/dev/null 2>&1; nrec
-check_absent "closed once the orchestrator acks it" "g/tests" "$(ns notify list --session graph)"
+check_absent "delivered, and the tick left no DO line for its node: it closes by itself" "g/tests gate-pass" "$(ns notify list --session graph)"
+check "auto-acked, with why" "auto-acked: superseded by the engine tick (no DO line left)" "$(nev '[.sent[] | select(.lane == "g" and .node == "tests") | .ack_note] | join(" ")')"
+check "the DO line of the next node carries what is left" "g/impl do-start" "$(ns notify list --session graph)"
 
-echo "== notify: an engine record waits for the orchestrator's ack (AFK, auto-merge) =="
+echo "== notify: an engine record stays open until it is delivered (AFK, auto-merge) =="
 ns session afk on >/dev/null 2>&1
 ns lane new --repo "$N_REPO" --lane rc --pattern pair --idea x --gate true --owner graph >/dev/null 2>&1
 ns session automerge on --repo "$N_REPO" --lane rc >/dev/null 2>&1
@@ -250,10 +252,8 @@ out="$(AW_MAX=3 HERDR_GRAPH_TICK=0.2 HERDR_GRAPH_BATCH=0 HERDR_GRAPH_WAIT_MAX=3 
 check_rc "the waiter (the Stop hook's) wakes the chat with it" 2 "$rc"
 check "and names it" "rc/review recorded-changes" "$out"
 N_CLOCK=1009300; nrec
-check "delivered, it stays open until acked" "rc/review recorded-changes" "$(ns notify list --session graph)"
-ns notify ack --session graph --lane rc --node review --note "retry runs" >/dev/null 2>&1; N_CLOCK=1009350; nrec
-check_absent "acked: closed" "rc/review " "$(ns notify list --session graph)"
-check "the log says the orchestrator closed it" "closed rc/review recorded-changes (by orchestrator)" "$(ns events log --lane rc --kind closed 2>&1)"
+check_absent "delivered, the retry routed it: the next tick closes it by itself" "rc/review recorded-changes" "$(ns notify list --session graph)"
+check "the log says the engine closed it" "closed rc/review recorded-changes (by engine)" "$(ns events log --lane rc --kind closed 2>&1)"
 # a DO line of a later round has the same key as the earlier round's: the earlier ack (still in
 # .acks) must not close it. Lane "old" has no lane file, so no tick says or drops its DO lines.
 N_DOK="$N_REPO|old|do|no-post review-post"
@@ -274,6 +274,30 @@ N_CLOCK=1009550; nrec
 check_absent "the lane closed: its record closes" "rc/review " "$(ns notify list --session graph)"
 check "by the engine" "closed rc/review recorded-pass (by engine)" "$(ns events log --lane rc --kind closed 2>&1)"
 
+echo "== notify: a gate or engine record closes by itself when the lane state supersedes it =="
+ns lane new --repo "$N_REPO" --lane sp --pattern investigate --idea x --owner graph >/dev/null 2>&1
+ns lane node --repo "$N_REPO" --lane sp --node investigate --status "done" --result fail >/dev/null
+N_CLOCK=1009600; ns notify recorded --repo "$N_REPO" --lane sp --node investigate --reason fail >/dev/null 2>&1; nrec
+check "a record not delivered yet stays open" "sp/investigate recorded-fail [not delivered yet]" "$(ns notify list --session graph)"
+ns lane note --repo "$N_REPO" --lane sp --text "x" >/dev/null
+N_CLOCK=1009610; ns notify recorded --repo "$N_REPO" --lane sp --node investigate --reason fail >/dev/null 2>&1; nrec
+check "a newer result of the node closes the older one" "1" "$(nev '[.open[] | select(.lane == "sp" and .reason == "recorded-fail")] | length')"
+check "auto-acked: superseded by the newer result" "auto-acked: superseded by a newer result of investigate" "$(nev '[.sent[] | select(.lane == "sp") | .ack_note] | join(" | ")')"
+ns lane node --repo "$N_REPO" --lane sp --node investigate --status running --note "run again" >/dev/null
+N_CLOCK=1009620; nrec
+check_absent "the node runs again: closed" "sp/investigate recorded-fail" "$(ns notify list --session graph)"
+check "auto-acked: superseded by the new run" "auto-acked: superseded by investigate running again" "$(nev '[.sent[] | select(.lane == "sp") | .ack_note] | join(" | ")')"
+ns lane new --repo "$N_REPO" --lane sm --pattern investigate --idea x --owner graph >/dev/null 2>&1
+ns lane node --repo "$N_REPO" --lane sm --node investigate --status "done" --result pass >/dev/null
+N_CLOCK=1009700; ns notify recorded --repo "$N_REPO" --lane sm --node investigate --reason pass >/dev/null 2>&1; nrec
+check "a recorded-pass event" "sm/investigate recorded-pass" "$(ns notify list --session graph)"
+yq -i '.state = "merged"' "$(find "$N_REPO/.git/herdr-graph" -name sm.yaml | head -n 1)"
+N_CLOCK=1009710; nrec
+check_absent "the lane merged: closed" "sm/investigate recorded-pass" "$(ns notify list --session graph)"
+check "auto-acked: superseded by the merge" "auto-acked: superseded by lane merged" "$(nev '[.sent[] | select(.lane == "sm") | .ack_note] | join(" | ")')"
+N_CLOCK=1011000; nrec
+check_absent "no record of these lanes escalates" "‼ orchestrator: investigate recorded" "$(ns status --json --repo "$N_REPO" | jq -r '.[] | select(.lane | IN("sp", "sm", "g", "rc")) | .attention | join(" | ")')"
+lane_close_fixture ns "$N_REPO" sp >/dev/null 2>&1; lane_close_fixture ns "$N_REPO" sm >/dev/null 2>&1
 echo "== notify: a session with many decisions still sees a finished agent =="
 # the decide.sh records of a long session pass 128 KiB: the view must still hold every lane, so a
 # finished agent is an event (it was neither recorded nor delivered when jq got them as one argument)
@@ -293,9 +317,9 @@ lane_close_fixture ns "$N_REPO" big >/dev/null 2>&1
 check "gate.sh signals the end of a gate run in its tab" 'notify.sh" gate' "$(sed -n '/^exec)/,/^start)/p' "$PLUGIN/scripts/gate.sh")"
 
 echo "== notify: the full sweep checks cleanup and merges =="
+ns lane new --repo "$N_REPO" --lane s --pattern investigate --idea x --branch feat/s --workspace w-s --owner graph >/dev/null
 git -C "$N_REPO" worktree add -q -b feat/s "$N_TMP/wt-s" main
 git -C "$N_TMP/wt-s" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-ns lane new --repo "$N_REPO" --lane s --pattern investigate --idea x --branch feat/s --workspace w-s --owner graph >/dev/null
 ns lane node --repo "$N_REPO" --lane s --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1010000
 ns notify reconcile --session graph >/dev/null 2>&1
@@ -330,9 +354,9 @@ check "what was handled closes, so no mark sticks" "0" "$(nev '[.open[] | select
 nst "$(nstate)"
 
 echo "== notify: what auto-merge can merge, the engine merges (no merge-ready event) =="
+ns lane new --repo "$N_REPO" --lane mr --pattern solo --idea x --gate true --branch feat/mr --owner graph >/dev/null
 git -C "$N_REPO" worktree add -q -b feat/mr "$N_TMP/wt-mr" main
 git -C "$N_TMP/wt-mr" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-ns lane new --repo "$N_REPO" --lane mr --pattern solo --idea x --gate true --branch feat/mr --owner graph >/dev/null
 ns lane set --repo "$N_REPO" --lane mr --key pr --value https://github.com/o/r/pull/8 >/dev/null
 for n in impl tests; do ns lane node --repo "$N_REPO" --lane mr --node "$n" --status "done" --result pass >/dev/null; done
 jq -cn --arg h "$(git -C "$N_TMP/wt-mr" rev-parse HEAD)" '{"https://github.com/o/r/pull/8": {number: 8, url: "https://github.com/o/r/pull/8", state: "OPEN", isCrossRepository: false, headRefName: "feat/mr", headRefOid: $h, baseRefName: "main", isDraft: false, reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [], createdAt: "2999-01-01T00:00:00Z"}}' >"$N_TMP/gh.json"

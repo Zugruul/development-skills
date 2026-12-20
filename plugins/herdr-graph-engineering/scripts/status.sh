@@ -128,8 +128,15 @@ text)
             | "\n    watching: \($m.targets) · check \(($m.last_check // "none") | sub("^[0-9-]+T"; "") | sub(":[0-9]+Z$"; ""))"
               + " · \($m.findings_open) finding\(if $m.findings_open == 1 then "" else "s" end) · until \($m.until.text)"
               + (if $m.until.left_s != null then " (\($m.until.left_s | left) left)" else "" end)
-              + (if $m.stopped then " · stopped by the user" else "" end) end;
+              + (if $m.stopped then " · stopped by the user" else "" end)
+              # a failed check (view.json monitor.check_failed): the item, as the panel card shows it
+              + (if ($m.check_failed // null) == null then "" else $m.check_failed as $f
+                  | "\n    \(if $f.tier == "needs" then "NEEDS YOU" else "NEXT" end): \($f.check) failed (\($f.fails) in a row)"
+                    + (if $f.summary != "" then ": \($f.summary)" else "" end)
+                    + (if $f.ref != "" then "\n    report: \($f.ref)" else "" end)
+                    + "\n    fix: \($f.fix.text)" end) end;
         def row: "  \(.lane)  \(.pattern)  \(chain)" + monline + goalline
+                 + (if (.model // "") != "" then "\n    model: \(.model)" else "" end)
                  + (if .queue != "" then "\n    \(.queue)" else "" end)
                  + (if (.waiting_merge // "") != "" then "\n    waiting to merge: \(.waiting_merge)" else "" end)
                  + (if (.error // "") != "" then "\n    \(.error)" else "" end)

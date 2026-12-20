@@ -26,7 +26,10 @@
 #   GATE VS MAIN <node>: VS MAIN ... or NO BASELINE ...          (a failed run, baseline.sh compare)
 #   GATE CHECKOUT CHANGED <node>: <git status lines> | restore: git -C DIR checkout -- PATHS
 # GATE STARTED <node> RUN=<id> (--detach); GATE TIMEOUT <node> RUN=<id> (exit 5: still running,
-# wait again); GATE LOST <node> RUN=<id> (exit 4: its process is gone without an EXIT line).
+# wait again); GATE LOST <node> RUN=<id> (exit 4: its process is gone without an EXIT line);
+# GATE BUSY: run <id> still runs in pane <p> (exit 5: a start while an older run of the node still
+# runs is refused, nothing started); STALE RUN: <run> ... (exit 6: --exec writes the heartbeat only
+# while its run is the current one, so a run that ends after a newer one started records nothing).
 # Exit codes: 0 a result (pass or fail), 1 error, 2 usage, 4 lost, 5 still running, 6 no such lane, gate or run.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -79,6 +82,23 @@ hb_set() { # jq program, jq args...: rewrite the heartbeat
     shift
     out="$(jq -c "$@" "$prog" "$hbf")" || return 1
     printf '%s\n' "$out" >"$hbf.tmp" && mv "$hbf.tmp" "$hbf"
+}
+
+# The exec run writes its heartbeat only while it is the current run: a newer run owns the file
+# once its start has set .run. Checked and written under the gate folder's lock. Returns 7, and
+# writes nothing, when another run is current; STALE_BY then names that run.
+STALE_BY=""
+hb_set_mine() { # jq program, jq args...
+    local cur
+    lock_in "$gdir"
+    cur="$(jq -r '.run // ""' "$hbf" 2>/dev/null)"
+    if [ "$cur" != "$run" ]; then
+        unlock
+        STALE_BY="${cur:-none}"
+        return 7
+    fi
+    hb_set "$@" || { unlock; return 1; }
+    unlock
 }
 
 trimmed() { sed -E 's/^[[:space:]]+//'; }
@@ -182,7 +202,12 @@ exec)
     before="$(snap)"
     log="$(run_log "$run")"
     # shellcheck disable=SC2016  # $p and $d are jq variables
-    hb_set '. + {pid: $p, dir: $d, head: $h}' --argjson p "$$" --arg d "$(pwd)" --arg h "$(git rev-parse HEAD 2>/dev/null)" || die "could not write $hbf"
+    hb_set_mine '. + {pid: $p, dir: $d, head: $h}' --argjson p "$$" --arg d "$(pwd)" --arg h "$(git rev-parse HEAD 2>/dev/null)"
+    case $? in
+        0) ;;
+        7) die "STALE RUN: $run is not the current run of $node in lane $lane (run $STALE_BY started)" 6 ;;
+        *) die "could not write $hbf" ;;
+    esac
     interrupted=0
     trap 'interrupted=1' INT TERM
     env PAGER=cat GIT_PAGER=cat MANPAGER=cat GIT_TERMINAL_PROMPT=0 DEBIAN_FRONTEND=noninteractive \
@@ -194,9 +219,14 @@ exec)
     after="$(snap)"
     changed="$(LC_ALL=C comm -13 <(printf '%s\n' "$before") <(printf '%s\n' "$after") | jq -Rcs 'split("\n") | map(select(. != ""))')"
     # shellcheck disable=SC2016  # jq variables
-    hb_set '. + $f + {finished: true, exit: $x, ended: $t, changed: $c, recorded: false}' \
-        --argjson f "$(gate_log_facts "$log")" --argjson x "$code" --argjson t "$(date +%s)" --argjson c "$changed" ||
-        die "could not write $hbf"
+    hb_set_mine '. + $f + {finished: true, exit: $x, ended: $t, changed: $c, recorded: false}' \
+        --argjson f "$(gate_log_facts "$log")" --argjson x "$code" --argjson t "$(date +%s)" --argjson c "$changed"
+    case $? in
+        0) ;;
+        # a newer run owns the heartbeat and the node: record nothing, keep this run's log
+        7) die "STALE RUN: $run ended after run $STALE_BY started; result not recorded (exit $code, log: $log)" 6 ;;
+        *) die "could not write $hbf" ;;
+    esac
     printf 'GATE %s %s EXIT=%s\n' "$node" "$run" "$code"
     record_run || die "could not record the result of $node"
     # nobody may be waiting on this tab: tell the orchestrator it ended
@@ -204,6 +234,13 @@ exec)
     print_result "$(gate_facts "$hbf")" ;;
 start)
     require_tools herdr
+    # one run of a node at a time: a start while an older run's process still runs is refused
+    # (the heartbeat is one per node; a newer run would take it from the run that holds the pane)
+    if f="$(gate_facts "$hbf")" && [ "$(jq -r '.finished' <<<"$f")" != true ] && [ "$(jq -r '.alive' <<<"$f")" = true ]; then
+        printf 'GATE BUSY: run %s still runs in pane %s\n' "$(jq -r '.run' <<<"$f")" "$(jq -r '.pane' <<<"$f")"
+        echo "Nothing started. Wait for it with gate.sh --wait $at, or stop it first, then start again."
+        exit 5
+    fi
     run="$(date +%s)$$"
     bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status running --note "run $run" >/dev/null || exit 1
     mkdir -p "$gdir" || die "could not create $gdir"
@@ -212,9 +249,12 @@ start)
     # keep the newest 20 logs of this node; a goal whose log is gone says so
     # shellcheck disable=SC2012  # the names are the node and a run number
     ls -t "$gdir/$node".[0-9]*.log 2>/dev/null | tail -n +21 | while IFS= read -r old; do rm -f "$old"; done
+    # under the lock that an older exec run takes to check .run before it writes
+    lock_in "$gdir"
     jq -cn --arg l "$lane" --arg n "$node" --arg r "$run" --arg p "$pane" --arg log "$log" --argjson t "$(date +%s)" \
         '{lane: $l, node: $n, run: $r, pane: $p, pid: null, dir: "", log: $log, started: $t, finished: false,
           exit: null, ok: 0, fail: 0, failed: [], last: "", changed: [], recorded: false}' >"$hbf.tmp" && mv "$hbf.tmp" "$hbf"
+    unlock
     hx pane run "$pane" "bash $(printf '%q' "$HERE/gate.sh") --exec --repo $(printf '%q' "$repo") --lane $lane --node $node --run $run" \
         >/dev/null 2>&1 || die "herdr pane run failed for pane $pane"
     if [ "$detach" -eq 1 ]; then

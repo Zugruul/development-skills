@@ -1,7 +1,7 @@
  control│▌epics│standup  ` switches
  ● 1 needs  ● 2 monitoring  ● 1 paused  ● 2 work  ● 1 review  ● 1 queued  ·  oldest ask 1h 00m
  ▌ NEEDS YOU  paint-fence · New fence · question · 1h                                           1 of 1 [‹][›]
- ▌ Reason: Question 3 text
+ ▌ Reason: Question 3 text                                                                                 #3
  ▌ [answer] [start] [focus] [dismiss]
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  MONITORING (2)                            [expand] │ watch-soil  monitoring · monitor  (Esc: back)
@@ -9,35 +9,35 @@
  ▸ ◉ watch-soil    11:50  2    the rain …  [stop] x │
  ▸ ◉ watch-rain    11:50  0    the rain …  [stop] x │ watch-soil · 3 streams · updated 12:00
                                                     │ window all · w changes it
- A GREEN GARDEN                                     │
-  ▾ Raised beds                             working │   API latency (ms)  line · all · raw
-    ██████░░ 4/5  fill-beds runs                    │   ━ p95  ━ p50
-     ● fill-beds  review-code      reviewing 1h 30m │   640.0┤                              ╭╮
-                                                    │   568.8┤                              ││
-  ▾ New fence !1 ↔2                       needs you │   497.5┤                              ││
-    ████░░░░ 2/4  answer paint-fence                │   426.3┤ ╭──╮           ╭──╮          │╰──╮          ╭
-     ! paint-fence  pick           needs you 1h 30m │   355.0┤╭╯  ╰─╮       ╭─╯  ╰─╮       ╭╯   ╰╮        ╭╯
-     ● post-holes  dig               working 1h 30m │   283.8┼╯     ╰╮    ╭─╯      ╰╮    ╭─╯     ╰─╮    ╭─╯
-                                                    │   212.5┤       ╰────╯         ╰────╯         ╰────╯
- TOOLS THAT LAST                                    │   141.3┼──────────╮         ╭──────────╮         ╭────
-  ▸ Sharp shears                          closeable │    70.0┤          ╰─────────╯          ╰─────────╯
-    ████████ 3/3  check "done when"                 │         11:45       11:48       11:52       11:56 11:59
+                                        [configure] │
+ A GREEN GARDEN                                     │   API latency (ms)  line · all · raw
+  ▾ Raised beds                             working │   ━ p95  ━ p50
+    ██████░░ 4/5                                    │   640.0┤                              ╭╮
+     ● fill-beds                   reviewing 1h 30m │   568.8┤                              ││
+                                                    │   497.5┤                              ││
+  ▾ New fence !1 ↔2                       needs you │   426.3┤ ╭──╮           ╭──╮          │╰──╮          ╭
+    ████░░░░ 2/4                                    │   355.0┤╭╯  ╰─╮       ╭─╯  ╰─╮       ╭╯   ╰╮        ╭╯
+     ! paint-fence                 needs you 1h 30m │   283.8┼╯     ╰╮    ╭─╯      ╰╮    ╭─╯     ╰─╮    ╭─╯
+     ● post-holes                    working 1h 30m │   212.5┤       ╰────╯         ╰────╯         ╰────╯
+                                                    │   141.3┼──────────╮         ╭──────────╮         ╭────
+ TOOLS THAT LAST                                    │    70.0┤          ╰─────────╯          ╰─────────╯
+  ▸ Sharp shears                          closeable │         11:45       11:48       11:52       11:56 11:59
+    ████████ 3/3                                    │
+                                                    │   Status codes  bar · as of 12:00
+ NO INITIATIVE                                      │   2xx ███████████████████████████████████████████ 9,120
+  ▾ A pond                                   queued │   3xx ██ 410
+    ░░░░░░░░ 0/1                                    │   4xx ▏ 31
+     ○ dig-pond                       queued 1h 30m │   5xx ▏ 4
                                                     │
- NO INITIATIVE                                      │   Status codes  bar · as of 12:00
-  ▾ A pond                                   queued │   2xx ███████████████████████████████████████████ 9,120
-    ░░░░░░░░ 0/1  dig-pond is queued                │   3xx ██ 410
-     ○ dig-pond                       queued 1h 30m │   4xx ▏ 31
-                                                    │   5xx ▏ 4
- PARKED                                             │
-  ▾ Hedge maze                               parked │   Events  log · 12 lines
-    ░░░░░░░░ 0/1                                    │   11:59:15 info  api request batch 4 served
-     ○ draw-maze  paused: reason not… paused 1h 30m │   11:59:20 warn  api request batch 5 served
-                                                    │   11:59:25 info  api request batch 6 served
-  ▾ No epic  1 open                                 │   11:59:30 info  api request batch 7 served
-     ● sweep-yard  impl              working 1h 30m │   11:59:35 info  api request batch 8 served
-                                                    │   11:59:40 info  api request batch 9 served
-  ▸ Done                           1 epic · 14 days │   11:59:45 warn  api request batch 10 served
-                                                    │   11:59:50 info  api request batch 11 served
+ PARKED                                             │   Events  log · 12 lines
+  ▾ Hedge maze                               parked │   11:59:15 info  api request batch 4 served
+    ░░░░░░░░ 0/1                                    │   11:59:20 warn  api request batch 5 served
+     ○ draw-maze                      paused 1h 30m │   11:59:25 info  api request batch 6 served
+                                                    │   11:59:30 info  api request batch 7 served
+  ▾ No epic  1 open                                 │   11:59:35 info  api request batch 8 served
+     ● sweep-yard                    working 1h 30m │   11:59:40 info  api request batch 9 served
+                                                    │   11:59:45 warn  api request batch 10 served
+  ▸ Done                           1 epic · 14 days │   11:59:50 info  api request batch 11 served
                                                     │   11:59:55 info  api request batch 12 served
                                                     │
                                                     │

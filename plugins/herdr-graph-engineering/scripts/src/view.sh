@@ -156,9 +156,11 @@ view_cache_drop() { rm -f "$1/view-closed.json" "$1/view-closed-slim.json" "$1/v
 # view_cache_stats: "<key>\t<lane file>" for each closed lane file of folder $d; the key is the inode,
 # mtime and size of the file, then "+" the same of its cost file when it has one. One stat for them all
 view_cache_stats() {
-    local f files=()
-    for f in "$d"/closed/*.yaml "$d"/costs/*.json; do [ -f "$f" ] && files+=("$f"); done
-    [ ${#files[@]} -gt 0 ] || return 0
+    local files=()
+    # the globs alone, no test per file (each is a stat, slow on a Windows drive under WSL): a
+    # pattern that matched nothing stays as it is, and stat drops it with no line
+    files=("$d"/closed/*.yaml "$d"/costs/*.json)
+    case "${files[*]}" in "$d/closed/*.yaml $d/costs/*.json") return 0 ;; esac
     # GNU stat, else BSD stat (macOS); the folders reach awk through the environment (awk -v would
     # read their backslashes as escapes)
     { if stat -c %i "$d" >/dev/null 2>&1; then stat -c '%i.%Y.%s %n' ${files[@]+"${files[@]}"}
@@ -471,15 +473,17 @@ view_finish() {
 }
 
 # view_decisions SESSION-FILE: its decide.sh records with a lane, as one JSON array (the panel's
-# audit); from the cache while the file's checksum is the one the cache holds
+# audit), the archived ones (decisions_archive) first; from the cache while the checksum of the
+# file and its archive is the one the cache holds
 view_decisions() {
-    local f="$1" c k key="" out n="${1##*/}"
+    local f="$1" c k key="" out n="${1##*/}" a
+    a="$(decisions_archive "$f")"
     c="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/view-cache/decisions-${n%.yaml}.json"
-    k="$(cksum <"$f" 2>/dev/null | tr ' ' .)" || k=""
+    k="$({ cat "$f" && { cat "$a" 2>/dev/null || :; }; } | cksum | tr ' ' .)" || k=""
     if [ -n "$k" ] && [ -f "$c" ]; then
         { read -r key && [ "$key" = "$k" ] && read -r out && printf '%s\n' "$out"; } <"$c" && return 0
     fi
-    out="$(yq -o=json -I=0 '[.decisions // [] | .[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' "$f" 2>/dev/null)" || return 0
+    out="$(yq -o=json -I=0 '.decisions // []' "$f" 2>/dev/null | jq -c --slurpfile ar <(cat "$a" 2>/dev/null) '[($ar + .)[] | select(.lane != null) | {"id": .id, "at": (.at // ""), "tier": ((.tier // "") | tostring), "class": (.class // ""), "lane": .lane, "repo": (.repo // ""), "node": (.node // ""), "what": (.what // ""), "why": (.why // ""), "source": (.source // "")}]' 2>/dev/null)" || return 0
     printf '%s\n' "$out"
     [ -n "$k" ] && [ -n "$out" ] || return 0
     mkdir -p "${c%/*}" 2>/dev/null && printf '%s\n%s\n' "$k" "$out" >"$c.$$" 2>/dev/null && mv -f "$c.$$" "$c" 2>/dev/null
@@ -528,7 +532,7 @@ view_agents() {
 }
 
 view_build() {
-    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" mons lf ff fo mt m out clock plan vc_plans="" files=()
+    local names="" uia cards kv keeps orchs smap agents have_agents a stall stuck_rounds stuck_age lanes seen r d prs live bg gates g gf pid claims cj rl recs view manual places acts amap fmap imap gxs reviews l n p decs v2 costs="" mstat="" istat="" lcst="" mons mfails lf ff fo mt m out clock plan vc_plans="" files=() built=()
     # one clock for the stats window of every entry and of the closed-lane cache (view_cache_plan)
     clock="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
     VC_ON=0 VC_CODE="$(view_cache_code)" VC_DAY="" VC_HOUR="" VIEW_WIN=""
@@ -576,11 +580,14 @@ view_build() {
                 jq -Rcn --arg d "$d" '[inputs | select(. != "") | split("\t")] | {d: $d, keep: [.[] | select(.[0] == "K") | .[1]],
                     keys: ([.[] | select(.[0] == "S") | {key: .[2], value: .[1]}] | from_entries)}' 2>/dev/null)" && vc_plans="$vc_plans$plan"$'\n'
         fi
+        # the lanes built this run (VC_LANES): only their cost, gate and claim files are read. A glob
+        # over every lane's files reads each lane's folder, slow on a Windows drive under WSL
+        built=()
+        while IFS= read -r n; do [ -z "$n" ] || built+=("$n"); done <<<"${VC_LANES//|/$'\n'}"
         # the cost caches of the lanes built (costs.sh), one jq for the folder
         files=()
-        for g in "$d"/costs/*.json; do
-            [ -f "$g" ] || continue
-            n="${g##*/}"; ! view_cache_built "${n%.json}" || files+=("$g")
+        for n in ${built[@]+"${built[@]}"}; do
+            [ ! -f "$d/costs/$n.json" ] || files+=("$d/costs/$n.json")
         done
         [ ${#files[@]} -eq 0 ] || costs="$costs$(jq -c --arg r "$r" '{root: $r, c: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         prs="{}"
@@ -593,9 +600,11 @@ view_build() {
         # each gate run's heartbeat with its live facts (src/gatefile.sh), by lane and node
         # (one record per gate file, one jq for them all at the end)
         gates="{}" recs=""
-        for g in "$d"/gates/*/*.json; do
-            [ -f "$g" ] || continue
-            n="${g%/*}"; view_cache_built "${n##*/}" || continue
+        files=()
+        for n in ${built[@]+"${built[@]}"}; do
+            for g in "$d/gates/$n"/*.json; do [ ! -f "$g" ] || files+=("$g"); done
+        done
+        for g in ${files[@]+"${files[@]}"}; do
             gf="$(gate_facts "$g")" || continue
             # a log that went quiet: the CPU says whether the run still works (src/gatefile.sh);
             # only a live run can be one (gate_facts writes "alive":true for it)
@@ -610,8 +619,8 @@ view_build() {
         # the old way, one file at a time
         claims="{}"
         files=()
-        for g in "$d"/claims/*/*.json; do
-            n="${g%/*}"; [ -f "$g" ] && view_cache_built "${n##*/}" && files+=("$g")
+        for n in ${built[@]+"${built[@]}"}; do
+            for g in "$d/claims/$n"/*.json; do [ ! -f "$g" ] || files+=("$g"); done
         done
         if [ ${#files[@]} -gt 0 ]; then
             claims="$(jq -cn 'reduce inputs as $c ({s: {}, c: {}}; input_filename as $fn
@@ -635,9 +644,21 @@ view_build() {
         if compgen -G "$d/ingest/*/*/status.json" >/dev/null; then
             istat="$istat$(jq -c --arg r "$r" 'objects | select((.lane // "") != "") | {root: $r, s: .}' "$d"/ingest/*/*/status.json 2>/dev/null)"$'\n'
         fi
+        # each lane's lifecycle (lifecycle.sh, <lane folder>/lifecycle/<lane>.json): its .view, applied below
+        if compgen -G "$d/lifecycle/*.json" >/dev/null; then
+            for lf in "$d"/lifecycle/*.json; do
+                lcst="$lcst$(jq -c --arg r "$r" --arg l "$(path_base "$lf" .json)" 'select(.view != null) | {root: $r, lane: $l, v: .view}' "$lf" 2>/dev/null)"$'\n'
+            done
+        fi
         # each monitor lane's status file (monitor.sh, <lane folder>/<monitor>-status.json), applied below
-        if compgen -G "$d/*-status.json" >/dev/null; then
-            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' "$d"/*-status.json 2>/dev/null)"$'\n'
+        # (only the lanes built: monitor.sh names the file after its monitor, the lane, and a closed
+        # monitor's file can be megabytes)
+        files=()
+        for n in ${built[@]+"${built[@]}"}; do
+            [ ! -f "$d/$n-status.json" ] || files+=("$d/$n-status.json")
+        done
+        if [ ${#files[@]} -gt 0 ]; then
+            mstat="$mstat$(jq -c --arg r "$r" 'objects | select((.monitor // "") != "") | {root: $r, s: .}' ${files[@]+"${files[@]}"} 2>/dev/null)"$'\n'
         fi
         # a second line: the agent names of the running and blocked nodes (names_back)
         out="$(printf '%s\n%s\n' "$lanes" "${rl:-[]}" | jq -rcs 'add | ., ([.[] | select(.closed_file | not) | (.nodes // {})[]
@@ -1081,6 +1102,9 @@ view_build() {
              finish: ($fmap["\($l.root)|\($l.lane)"] // null),
              # the panel audit: the last 200 history lines, in order (history holds the total)
              audit: [($l.history // [])[-200:][] | strings],
+             # the model override (lane.sh --input model[.<node>]=M): "lane M · <node> M"; "" when none
+             model: (($l.inputs // {}) | [(if (.model // "") != "" then "lane \(.model)" else empty end),
+                 (to_entries[] | select((.key | startswith("model.")) and (.value // "") != "") | "\(.key | ltrimstr("model.")) \(.value)")] | join(" · ")),
              ci_ignored: $ci_ignored, stuck_after: $stuck_age, recorded_pr: $pr, waiting_merge: $waits, next: $next,
              stats_window: $win, runs_hourly: $hourly, answer_stats: $astats, entered_today: $entered,
              questions: [($l.questions // [])[] | select(.answer == null) | {id, node: (.node // ""), kind: (.kind // ""), at: (.at // null), asked_at: (.asked_at // null),
@@ -1139,15 +1163,20 @@ view_build() {
     # The steps below read data that grows (session files, review summaries): each goes to jq through
     # a file (--slurpfile), never one argument (128 KiB at most on Linux: jq would not start), and a
     # step that fails keeps the view as it is, so no lane drops out of it (and out of its events).
-    # what was left unhandled after both reminders (notify.sh's events) marks its lane and puts it
-    # under NEEDS YOU (base_section stays), with who acts: an event the orchestrator gets (deliver) is
-    # its own, an awaiting-user one the user's. An acked event is handled: it marks nothing
+    # what was left unhandled after both reminders (notify.sh's events), with who acts: an event the
+    # orchestrator gets (deliver) is its own, an awaiting-user one the user's. The user's marks its
+    # lane and puts it under NEEDS YOU (base_section stays); the orchestrator's only adds an
+    # "‼ orchestrator:" attention line, the lane stays in its own section and out of the NEEDS YOU
+    # count. An acked event is handled: it marks nothing
     manual="$(cat "$(session_dir)"/*.events.json 2>/dev/null |
         jq -cs '[.[] | .open? // {} | .[] | select(.manual and (.acked != true) and ((.reason // "") | startswith("cleanup-") | not))
             | {repo, lane, orch: (.deliver != false), what: "\(if .node != "" then .node + " " else "" end)\(.reason)"}] | unique' 2>/dev/null)" || manual='[]'
     if [ "${manual:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mf <(printf '%s' "$manual") '$mf[0] as $m | map(. as $l | [$m[] | select(.repo == $l.root and .lane == $l.lane)] as $e
-        | if ($e | length) == 0 or $l.section == "closed" then . else .manual = true | .section = "needs"
-            | .attention += ["‼ needs manual intervention: \([$e[].what] | unique | join(", ")) unhandled after two reminders; \(if any($e[]; .orch) then "the orchestrator acts" else "you act" end)"] end)' <<<"$view")"; then view="$v2"; fi
+        | [$e[] | select(.orch | not)] as $u | [$e[] | select(.orch)] as $o
+        | if ($e | length) == 0 or $l.section == "closed" then .
+          else (if ($u | length) == 0 then . else .manual = true | .section = "needs"
+                    | .attention += ["‼ needs manual intervention: \([$u[].what] | unique | join(", ")) unhandled after two reminders; you act"] end)
+               | (if ($o | length) == 0 then . else .attention += ["‼ orchestrator: \([$o[].what] | unique | join(", ")) unhandled after two reminders; the orchestrator acts"] end) end)' <<<"$view")"; then view="$v2"; fi
 
     # each ui-design hub decision an agent of an open lane waits on (src/uiasks.sh): .ui_asks, and the lane
     # under NEEDS YOU while one is open; it clears when the pick is sent back, the card is withdrawn or the lane closes
@@ -1182,6 +1211,10 @@ view_build() {
     # lanes it fed, the open proposal, the last fetch, the error), and on each lane it fed
     # .ingest_from {lane, id} (references/ingest.md, "The view")
     if [ -n "$istat" ] && v2="$(jq -c --slurpfile isf <(printf '%s' "$istat") "$INGEST_STATUS_JQ" <<<"$view")"; then view="$v2"; fi
+    # a lane's lifecycle (references/lifecycle.md): .lifecycle {name, stage, status, lane, next, problem,
+    # deploy_window}; the panel shows the stage and the user's next step
+    if [ -n "$lcst" ] && v2="$(jq -c --slurpfile lc <(printf '%s' "$lcst") 'map(. as $l | ([$lc[] | select(.root == $l.root and .lane == $l.lane) | .v][0]) as $v
+        | if $v == null then . else .lifecycle = $v end)' <<<"$view")"; then view="$v2"; fi
 
     # the action items of a lane's report the user has not resolved yet: the session needs the engine
     # added for it (engine.sh action_items: --lane, --ref a report of the lane). A DONE lane says
@@ -1193,6 +1226,18 @@ view_build() {
         | ([$a[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root) and (.ref | IN($refs[]))) | if .group == true then .p else 1 end] | add // 0) as $k
         | .action_items = $k
         | if $k > 0 and $l.section == "done" then .attention += ["\($k) action item\(if $k == 1 then "" else "s" end) open"] else . end)' <<<"$view")"; then view="$v2"; fi
+
+    # a session need linked to a lane (session.sh add --list needs --lane L --repo R) waits while the
+    # lane is not settled: an agent of it works, or a node or gate runs (a human node, or an agent
+    # blocked on the user, does not count). It is then not under NEEDS YOU: the lane's waiting_needs
+    # names it, and its attention line says "waiting for the lane: <title>"; once the lane settles it
+    # is back under NEEDS YOU, with no new write
+    linked="$(for f in "$(session_dir)"/*.yaml; do
+        [ -f "$f" ] || continue
+        # the session's name comes from yq itself (strenv): no jq a session file
+        NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
+    done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
+    if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
 
     # each lane's repository closed-keep, {value, from} (a missing field: all), and the live orchestrators
     if v2="$(jq -c --argjson k "$keeps" --argjson o "$orchs" 'map(. + {closed_keep: ($k[.root] // {value: "all", from: "default"}), orchestrators: $o})' <<<"$view")"; then view="$v2"; fi
@@ -1236,6 +1281,36 @@ view_build() {
                 .progress = (.progress | sub(" · [0-9]+ open findings?"; ""))
                   + (if $x.findings_open > 0 then " · \($x.findings_open) open finding" + (if $x.findings_open > 1 then "s" else "" end) else "" end)
                 else . end) end)' <<<"$view")"; then view="$v2"; fi
+
+    # a monitor lane whose agent printed a failed check (NODE <n> STEP: <check> fail <report>): .monitor.check_failed,
+    # one item for the panel's card and status.sh --text (references/monitor.md, "A failed check"), in place of
+    # its loose attention line. summary: the report's last "check <n>: <ok|warn|fail>, ..." line; fails: its
+    # fail lines in a row at the end; tier needs only at HERDR_GRAPH_MONITOR_FAIL_NEEDS (3) fails in a row with
+    # no open finding, else next; fix: route the newest open finding to the orchestrator, else re-run the check.
+    # It clears itself: a later passing step ends the drift, and the item with it
+    mfails="$(jq -r '.[] | select(.section != "closed" and .monitor != null) | .root as $r | .lane as $l
+        | ([.nodes[]? | select((.drift.kind // "") == "step-fail")][0] // empty) | [$r, $l, (.drift.stepref // "")] | @tsv' <<<"$view" 2>/dev/null \
+        | while IFS=$'\t' read -r r l ref; do
+            sum="" fails=0
+            if [ -n "$ref" ] && [ -f "$ref" ]; then
+                checks="$(grep -oE 'check [0-9]+: (ok|warn|fail)\b.*' "$ref" 2>/dev/null | sed -E 's/ · report: .*$//' | tail -50)"
+                sum="$(tail -1 <<<"$checks" | cut -c1-400)"
+                fails="$(sed -E 's/^check [0-9]+: ([a-z]+).*/\1/' <<<"$checks" | awk '{a[NR]=$0} END {n=0; for (i=NR; i>0 && a[i]=="fail"; i--) n++; print n}')"
+            fi
+            jq -cn --arg r "$r" --arg l "$l" --arg s "$sum" --argjson f "${fails:-0}" '{root: $r, lane: $l, summary: $s, fails: $f}'
+          done | jq -cs '.' 2>/dev/null)" || mfails='[]'
+    if [ "${mfails:-[]}" != '[]' ] && v2="$(jq -c --slurpfile mx <(printf '%s' "$mfails") --slurpfile mf <(printf '%s' "$mstat") \
+        --argjson needs "${HERDR_GRAPH_MONITOR_FAIL_NEEDS:-3}" 'map(. as $l | ([$mx[0][] | select(.root == $l.root and .lane == $l.lane)][0]) as $x
+        | if $x == null then . else
+            ([$l.nodes[] | select((.drift.kind // "") == "step-fail")][0]) as $n
+            | ([$mf[] | select(.root == $l.root and .s.monitor == $l.lane) | (.s.findings // {}) | to_entries[]
+                | select(.value.state == "open" or .value.state == "acked")] | sort_by(.value.raised // 0) | last | .key // "") as $fid
+            | .attention -= ["\($n.node): step \($n.drift.ref) (\($n.agent))"]
+            | .monitor.check_failed = {node: $n.node, agent: ($n.agent // ""), check: ($n.drift.name // ""), ref: ($n.drift.stepref // ""), at: ($n.drift.at // ""),
+                summary: $x.summary, fails: $x.fails, finding: $fid,
+                tier: (if $x.fails >= $needs and $fid == "" then "needs" else "next" end),
+                fix: (if $fid != "" then {kind: "route", text: "Fix monitor finding \($fid) of lane \($l.lane)"}
+                      else {kind: "rerun", text: "Re-run the check of monitor lane \($l.lane): monitor.sh report-now --monitor \($l.lane) --repo \($l.root)"} end)} end)' <<<"$view")"; then view="$v2"; fi
 
     # each open lane's newest review summary (<report>.summary.json, references/review-brief.md
     # "Summary table") as "review", for the panel's "Last review": every finding and earlier row, and
@@ -1344,6 +1419,17 @@ MONITOR_ROW_JQ='([(.run | split("-")[0] | tonumber? // empty), (if $mt > 0 then 
         until: {text: .until, ends_at: (if $end == null then null else ($end | todate) end),
                 left_s: (if $end == null then null else ([$end - .now, 0] | max) end)}}
         + (if $src != "" then {source: $src} else {} end) + (if $srcw != "" then {source_win: $srcw} else {} end))}'
+
+# the session needs linked to each open lane ($nf[0], view_build) while the lane is not settled: an
+# agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user.
+# .waiting_needs [{session, id, title}] and one attention line per need; an empty list when none
+# shellcheck disable=SC2016
+WAITING_NEEDS_JQ='$nf[0] as $n | map(. as $l
+    | (($l.section // "") != "closed" and any(($l.nodes // [])[]; .live == "working" or (.status == "running" and .human == null and .live != "blocked"))) as $busy
+    | [if $busy then $n[] | select(.lane == $l.lane and (.repo == "" or .repo == $l.root))
+        | {session, id, title: (if .title != "" then .title else (.text | split("\n") | .[0] | .[0:60]) end)} else empty end] as $w
+    | .waiting_needs = $w
+    | .attention = ((.attention // []) + [$w[] | "waiting for the lane: \(.title)"]))'
 
 # the summary of a monitor lane's status file in view.json (view_build): .monitor {ok, fail, error,
 # stages, open_findings, routed, updated}, and the watching line's probe and finding counts. The monitor

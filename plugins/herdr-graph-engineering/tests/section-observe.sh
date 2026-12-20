@@ -54,6 +54,9 @@ printf '  - {id: 59, at: "2026-06-15T13:00:00Z", tier: 1, class: answer, lane: o
 on engine tick --repo "$O_REPO" >/dev/null 2>&1
 check_eq "a changed session file is parsed again" '"new one"' "$(oview obs '.decisions[-1].what')"
 check_eq "with every decision of it" "57" "$(oview obs '.decisions_total')"
+echo '{"id": 1, "at": "2026-06-14T09:00:00Z", "tier": "1", "class": "answer", "lane": "obs", "repo": "", "node": "impl", "what": "archived one", "why": "y", "source": "", "seen": true}' >"$sdir/s1.decisions-archive.jsonl"
+on engine tick --repo "$O_REPO" >/dev/null 2>&1
+check_eq "the archived decisions count too (decide.sh moves the older seen ones there)" "58" "$(oview obs '.decisions_total')"
 # that the tick skip does not watch view-cache is tested by behaviour in section-tickcost.sh
 
 rm -rf "${O_TMP:?}"

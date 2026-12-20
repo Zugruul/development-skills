@@ -147,7 +147,23 @@ check_eq "no --gap-max: the gap is the minimum" "yes" "$(near "$(waits 40 --gap 
 check_eq "a gap of 0 stays 0" "none" "$(waits 40 --gap 0 --gap-max 10)"
 reset
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t sleep 2)
-check_eq "a run records the seconds it took" "yes" "$(read -r _ took <"$C_LAST"; [ "${took:-0}" -ge 1 ] && echo yes || echo "no (${took:-})")"
+check_eq "a run records the seconds it took" "yes" "$(read -r _ took _ <"$C_LAST"; [ "${took:-0}" -ge 1 ] && echo yes || echo "no (${took:-})")"
+check_eq "a last line with the wait (END WORK WAIT) still gives the gap of the work" "yes" "$(near "$(reset; rm -f "$C_SLEPT"; echo "$(date +%s) 8 3" >"$C_LAST"; (export XDG_STATE_HOME="$C_TMP" PATH="$C_FAKE:$PATH"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 5 --gap-max 10 t true); w="$(slept)"; echo "${w% }")" 9)"
+
+echo "== coalesce: NAME.last holds the work and the wait apart, NAME.jsonl the last 50 runs =="
+C_HIST="$C_TMP/herdr-graph/coalesce/t.jsonl"
+reset
+date +%s >"$C_LAST"
+# a gap of 1 s right after a run: the holder waits about 2 s, then the command works 1 s
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t sleep 1)
+check_eq "NAME.last: the work of 1 s and the wait of 1 s or more, apart" "yes" "$(read -r _ work wait <"$C_LAST"; [ "${work:-x}" = 1 ] && [ "${wait:-0}" -ge 1 ] && echo yes || echo "no ($work $wait)")"
+check_eq "NAME.jsonl: one line with work_ms and wait_ms" "true" "$(jq -s 'length == 1 and (.[0].work_ms >= 1000 and .[0].work_ms < 1900) and .[0].wait_ms >= 1000 and (.[0].end | type) == "number"' "$C_HIST")"
+reset
+crun
+check_eq "no --gap: the run is recorded too, with no wait" "true" "$(jq -s 'length == 1 and .[0].wait_ms < 500' "$C_HIST")"
+for _ in $(seq 1 54); do crun; done
+check_eq "the history keeps the last 50 runs" "50" "$(wc -l <"$C_HIST" | tr -d ' ')"
+check_eq "every line is JSON" "50" "$(jq -s 'length' "$C_HIST")"
 # the pass of the event chain: 8 s after a pass of 8 s, and an event of the wait is not lost
 mkdir -p "$C_TMP/ns2/herdr-graph/coalesce"
 echo "$(date +%s) 8" >"$C_TMP/ns2/herdr-graph/coalesce/notify-signal.last"
@@ -156,12 +172,43 @@ rm -f "$C_SLEPT"
 check_eq "notify.sh signal waits as long as its last pass took" "yes" "$(w="$(head -1 "$C_SLEPT" 2>/dev/null)"; [ "${w:-0}" -ge 7 ] && [ "$w" -le 9 ] && echo yes || echo "no (${w:-none})")"
 check_eq "and no event is left waiting" "no" "$([ -e "$C_TMP/ns2/herdr-graph/coalesce/notify-signal.again" ] && echo yes || echo no)"
 
+echo "== coalesce: a wait inside CMD is wait, not work (the lanes pass, monitor finding F29) =="
+# signal.sh's lanes pass runs notify.sh signal, whose own coalesce waits the gap of the event chain
+# (5-10 s), and it sleeps the stop hold (31 s): both were counted as the pass's work
+C_DIR="$C_TMP/herdr-graph/coalesce"
+reset
+date +%s >"$C_DIR/i.last"
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
+    coalesce o bash -c '. "$1"; coalesce --gap 1 i sleep 0.2' _ "$PLUGIN/scripts/src/coalesce.sh")
+check_eq "a nested coalesce's gap wait: the outer run's wait, its work only the real work" "true" \
+    "$(jq -s 'length == 1 and .[0].work_ms < 1000 and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
+check_eq "and the nested run records its own work and wait" "true" \
+    "$(jq -s 'length == 1 and .[0].work_ms < 1000 and .[0].wait_ms >= 1000' "$C_DIR/i.jsonl")"
+check_eq "the holder's note is gone after the run" "" "$(find "$C_DIR" -name '*.nest.*')"
+reset
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
+    hold() { coalesce_sleep 1; sleep 0.2; }
+    coalesce o hold)
+check_eq "coalesce_sleep inside CMD (the stop hold): wait, not work" "true" \
+    "$(jq -s 'length == 1 and .[0].work_ms < 900 and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
+reset
+crun
+check_eq "a run with no wait inside: all of it is work, as before" "true" "$(jq -s 'length == 1 and .[0].wait_ms < 500' "$C_DIR/t.jsonl")"
+(. "$PLUGIN/scripts/src/coalesce.sh"; coalesce_note "$C_DIR/gone.nest.1" 5; COALESCE_NEST="" coalesce_sleep 0)
+check_eq "a note of a holder that is gone is not made again" "no" "$([ -e "$C_DIR/gone.nest.1" ] && echo yes || echo no)"
+# the lanes pass times its steps in the time log (src/optime.sh ot_step)
+# shellcheck disable=SC2034  # OT_STEPS is read by src/optime.sh ot_step
+(export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/common.sh"; ot_step_begin; ot_step none; OT_STEPS=1; ot_step_begin; sleep 0.1; ot_step scan-drift; ot_step scan-view)
+check_eq "ot_step: no line without OT_STEPS (a panel scan), then one step:NAME line per step, the first with its time" "step:scan-drift step:scan-view yes" \
+    "$(jq -rs '[.[].op] + [if .[0].ms >= 90 and .[1].ms < 90 then "yes" else "no" end] | join(" ")' "$C_TMP/herdr-graph/optime.jsonl")"
+rm -f "$C_TMP/herdr-graph/optime.jsonl"
+
 echo "== the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP between its passes =="
 C_SC="$C_TMP/scripts-copy"
 cp -R "$PLUGIN/scripts" "$C_SC"
 # a spy for notify.sh: each call, its time
 # shellcheck disable=SC2016  # the spy expands it when it runs
-printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\necho "${COALESCE_GAP:-none}" >"%s"\n' "$C_RUNS" "$C_TMP/spy.env" >"$C_SC/notify.sh"
+printf '#!/usr/bin/env bash\ndate +%%s.%%N | cut -c1-12 >>"%s"\necho "${COALESCE_GAP:-none}" >"%s"\necho "$1 ${HERDR_GRAPH_PANEL:-none}" >>"%s"\n' "$C_RUNS" "$C_TMP/spy.env" "$C_TMP/spy.panel" >"$C_SC/notify.sh"
 mkdir -p "$C_TMP/herdr-graph/sessions" "$C_TMP/herdr-graph/panes"
 printf 'pane: w1:p1\n' >"$C_TMP/herdr-graph/sessions/graph.yaml"
 echo graph >"$C_TMP/herdr-graph/panes/w1_p1.orch"
@@ -174,6 +221,12 @@ sig w1:p1 2; sig w1:p1 2
 check_eq "the orchestrator's look: two passes" "2" "$(runs)"
 check_eq "the second 2 s or more after the first (HERDR_GRAPH_SIGNAL_GAP=2)" "yes" "$([ "$(gapof)" -ge 19 ] && echo yes || echo no)"
 check_eq "the look's command gets no COALESCE_GAP in its environment" "none" "$(cat "$C_TMP/spy.env" 2>/dev/null)"
+# monitor finding F27: a look that ticked every due repository (drift.sh's event tick, 30-130 s on a
+# busy host, up to 3 scans) made the look's work p95 28-68 s; the look reads view.json as it is
+# (the cached path), while the lanes pass and the engine loop keep ticking
+check_eq "the look's reconcile runs on the cached view (HERDR_GRAPH_PANEL=1: no tick)" "reconcile 1" "$(tail -1 "$C_TMP/spy.panel" 2>/dev/null)"
+rm -f "$C_TMP/spy.panel"; sig w2:p1 0
+check_eq "the lanes pass still ticks (no HERDR_GRAPH_PANEL)" "signal none" "$(tail -1 "$C_TMP/spy.panel" 2>/dev/null)"
 rm -f "$C_RUNS"; rm -rf "${C_TMP:?}/herdr-graph/coalesce"
 # the real gap between the passes for the lower bound, the sleep spy for the upper one (a slow
 # runner stretches the wall time, never the sleep the code asks for: at most the gap + 1 s)

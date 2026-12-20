@@ -245,14 +245,13 @@ human_tiers() { # session, repo root, lane
     afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else [] end'
 }
 
-# post_afk prints what AFK lets a post step of the lane do: post (AFK off or the lane outside its
-# scope), no-post (AFK and auto-merge on, tier 1 in scope: the human-node rule's "do not post") or
-# wait (AFK on otherwise: posting on a pull request is tier 3 and waits for the user).
+# post_afk prints how a post step of the lane posts: post (AFK off or the lane outside its scope)
+# or afk (AFK on for the lane). Either way it posts at once: a post step posts the lane's own review
+# round on the lane's own pull request, a routine step of the lane, never a tier-3 decision. With afk
+# the engine records each start (decide.sh --tier 1 --class start-node). Posting on a pull request
+# the lane does not own (a human node a poster needs: a review lane) keeps the human-node rule.
 post_afk() { # session, repo root, lane
-    local afk
-    afk="$(afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else null end')"
-    [ "$afk" != null ] || { echo post; return 0; }
-    if jq -e 'index(1) != null' >/dev/null <<<"$(human_tiers "$@")"; then echo no-post; else echo wait; fi
+    afk_json "$1" | jq -r --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then "afk" else "post" end'
 }
 
 # posting: a poster node needs this node, directly or through others, so its yes would post (tier
@@ -291,6 +290,12 @@ autoask_active() { # session
 # gate-policy: what must pass locally and on GitHub (src/gatepolicy.sh)
 # shellcheck source-path=SCRIPTDIR source=gatepolicy.sh
 . "${BASH_SOURCE[0]%/*}/gatepolicy.sh"
+# artifact-proofs: proof attached to pull requests (src/artifactproofs.sh)
+# shellcheck source-path=SCRIPTDIR source=artifactproofs.sh
+. "${BASH_SOURCE[0]%/*}/artifactproofs.sh"
+# auto-resolve-conflicts: a conflicting pull request goes back to its implementer (src/autoresolve.sh)
+# shellcheck source-path=SCRIPTDIR source=autoresolve.sh
+. "${BASH_SOURCE[0]%/*}/autoresolve.sh"
 
 # the session monitor (off by default; session scope only): one monitor lane per orchestrator
 # session that watches every open lane and the host health (session-monitor.sh). "on (session)" or

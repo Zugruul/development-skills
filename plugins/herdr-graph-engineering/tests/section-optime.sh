@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the checks match literal shell text
 # section-optime.sh -- sourced by run-tests.sh; do not run standalone.
 # The operation time log (src/optime.sh): one JSON line per timed command in
 # <state>/herdr-graph/optime.jsonl, the source of the plugin-health monitor's percentiles.
@@ -16,12 +17,15 @@ check_eq "ot_end writes one line with the op, whole ms and the lane folder" 'lan
     "$(jq -r '[.op, ((.ms | type) == "number" and .ms >= 0 and (.ts | type) == "number"), .dir] | join("|")' "$OT_LOG" 2>/dev/null)"
 otlib 'ot_add hook:standup 1234'
 check_eq "ot_add OP MS: a line with no lane folder" '{"op":"hook:standup","ms":1234,"dir":null}' "$(tail -n 1 "$OT_LOG" | jq -c '{op, ms, dir}')"
+otlib 'ot_add notify 2500'
+check_eq "each line has its start: the end less the run time, in s with ms" "true" \
+    "$(tail -n 1 "$OT_LOG" | jq -r '(.start | type) == "number" and (.ts - .start) >= 1.4 and (.ts - .start) <= 3.6' 2>&1)"
 otlib 'ot_add "bad op" 1; ot_add ok -1; ot_add ok 1.5; ot_end resume'
-check_eq "a bad op, a bad ms, and ot_end without ot_begin write nothing" "2" "$(wc -l <"$OT_LOG" | tr -d ' ')"
+check_eq "a bad op, a bad ms, and ot_end without ot_begin write nothing" "3" "$(wc -l <"$OT_LOG" | tr -d ' ')"
 otlib 'ot_add q 5 "/a \"b\" \\c"'
 check_eq "a lane folder with quotes and a backslash stays valid JSON" '/a "b" \c' "$(tail -n 1 "$OT_LOG" | jq -r .dir)"
 HERDR_GRAPH_TICKTIME=0 otlib 'ot_begin; ot_end close; ot_add notify 3'
-check_eq "HERDR_GRAPH_TICKTIME=0 times nothing" "3" "$(wc -l <"$OT_LOG" | tr -d ' ')"
+check_eq "HERDR_GRAPH_TICKTIME=0 times nothing" "4" "$(wc -l <"$OT_LOG" | tr -d ' ')"
 rm -f "$OT_LOG"
 XDG_STATE_HOME="$OT_TMP/none" bash -c '. "$1/scripts/src/optime.sh"; ot_add notify 3' _ "$PLUGIN"
 check_eq "no state folder: no file is made" "absent" "$([ -e "$OT_TMP/none" ] && echo made || echo absent)"
@@ -44,5 +48,17 @@ check "brief.sh times its send" "ot_end brief-send" "$(cat "$PLUGIN/scripts/brie
 check "resume.sh times a resume" "ot_end resume" "$(cat "$PLUGIN/scripts/resume.sh")"
 check "notify.sh times a reconcile" "ot_end notify" "$(cat "$PLUGIN/scripts/notify.sh")"
 check "engine.sh times a close" "ot_end close" "$(cat "$PLUGIN/scripts/engine.sh")"
+check "the panel times each refresh of its view" "opTimeRecorder('panel-refresh')" "$(cat "$PLUGIN/panel/src/main.tsx")"
+check "the panel bundle has the refresh line" "panel-refresh" "$(cat "$PLUGIN/panel/dist/panel.mjs")"
+# a client hook of a graph pane (the pane index marks it a lane's): one agent-hook line, from its start
+rm -f "$OT_LOG"
+mkdir -p "$OT_STATE/herdr-graph/panes"; : >"$OT_STATE/herdr-graph/panes/w1_p1.lane"
+echo '{}' | XDG_STATE_HOME="$OT_STATE" XDG_CONFIG_HOME="$OT_TMP/config" HERDR_PANE_ID=w1:p1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_SOCKET_PATH="$OT_TMP/no.sock" \
+    bash "$PLUGIN/scripts/hook.sh" permission >/dev/null 2>&1
+check_eq "hook.sh times each client hook of a graph pane" "agent-hook:permission true" \
+    "$(jq -r '"\(.op) \(.ms >= 0 and .start <= .ts + 1)"' "$OT_LOG" 2>&1)"
+rm -f "$OT_LOG"
+echo '{}' | XDG_STATE_HOME="$OT_STATE" HERDR_PANE_ID=w9:p9 bash "$PLUGIN/scripts/hook.sh" permission >/dev/null 2>&1
+check_eq "a pane that is no graph pane's writes no line" "absent" "$([ -e "$OT_LOG" ] && echo written || echo absent)"
 check "the reference documents the log" "optime.jsonl" "$(cat "$PLUGIN/references/monitor.md")"
 rm -rf "${OT_TMP:?}"

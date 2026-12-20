@@ -144,7 +144,23 @@ check "a new event for the new round" "monitor-finding F1" "$(ms notify list --s
 M_OUT="$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F1 --to user --note "w1 waits on its gate for 2 hours; I recommend a rerun" 2>&1)"
 check "routed to the user: a NEEDS YOU question" "ROUTED F1 to user: question" "$M_OUT"
 check "in the orchestrator's words, with the finding" "I recommend a rerun" "$(ml mon '.questions[] | select(.kind == "finding") | .text')"
-check "with the monitor's proposal" "proposed: retry impl (tier safe, confidence high)" "$(ml mon '.questions[] | select(.kind == "finding") | .text')"
+M_QT="$(ml mon '.questions[] | select(.kind == "finding") | .text')"
+check "with the monitor's proposal, as the recommended first option" "1. fix it (recommended): retry impl" "$M_QT"
+check_eq "the sections in order: what is wrong, why it matters, options, details, pointer" "Finding F1 needs|What is wrong: w1 waits|Why it matters:|What we can do|1. fix it|2. watch it longer|3. dismiss|Details:|- history line 4|- confidence high, tier safe, undo: none; note: w1 waits on its gate for 2 hours; I recommend a rerun|Full evidence: $M_FF (finding F1, round 2)." \
+    "$(grep -E '^(Finding F1 needs|What is wrong|Why it matters|What we can do|[0-9]\. (fix it|watch it longer|dismiss)|Details:|- |Full evidence)' <<<"$M_QT" | sed -E 's/^(Finding F1 needs|Why it matters:|What we can do|1\. fix it|2\. watch it longer|3\. dismiss).*/\1/' | paste -sd'|' -)"
+check_absent "no raw joined record in the question" "| evidence:" "$M_QT"
+check "the options are answer choices too" '["fix it (recommended)","watch it longer","dismiss"]' "$(yq -o=json -I=0 '.questions[] | select(.kind == "finding") | .options' "$M_DIR/mon.yaml")"
+ms monitor finding raise --repo "$M_REPO" --monitor mon --id F17 --symptom "the build waits" --evidence "$(printf 'p95 812 ms; loops 2; tick 9 s; rss 300 MB | %0300d' 0)" --action none --tier user --confidence medium --undo none >/dev/null 2>&1
+ms monitor finding route --repo "$M_REPO" --monitor mon --id F17 --to user --note "your call" >/dev/null 2>&1
+M_QT="$(ml mon '.questions[] | select(.source == "F17") | .text')"
+check "no proposed action: the 2 default options" "1. start a fix lane: a lane finds and fixes the cause
+2. dismiss: close the finding, nothing changes" "$M_QT"
+check_eq "no proposed action: 2 answer choices" '["start a fix lane","dismiss"]' "$(yq -o=json -I=0 '.questions[] | select(.source == "F17") | .options' "$M_DIR/mon.yaml")"
+check_eq "details: at most 2 evidence lines and the confidence line, then the pointer" "3" "$(sed -n '/^Details:/,/^Full evidence/p' <<<"$M_QT" | grep -c '^- ')"
+check "details: the key numbers first" "- p95 812 ms" "$M_QT"
+check_absent "a long evidence is not copied in full" "rss 300 MB" "$M_QT"
+check "it points to the full evidence" "Full evidence: $M_FF (finding F17, round 1)." "$M_QT"
+check "the full evidence stays in the finding record" "rss 300 MB" "$(jq -r '.findings.F17.evidence' "$M_SF")"
 check "its source names the round" "F1-r2" "$(ml mon '.questions[] | select(.kind == "finding") | .source')"
 M_OUT="$(mf_raise F2 user)"
 check_rc "a user-tier finding is never acted on" 6 "$(ms monitor finding route --repo "$M_REPO" --monitor mon --id F2 --to act --note "retry" >/dev/null 2>&1; echo $?)"
@@ -172,7 +188,7 @@ check "the file holds each step" "CLEARED F3" "$(cat "$M_FF")"
 check "the file holds the route" "ROUTED F1 round 2 to user" "$(cat "$M_FF")"
 check "status shows each finding with its route" "user" "$(ms monitor status --repo "$M_REPO" --monitor mon 2>&1 | jq -r '.findings.F1.route')"
 for q in $(ml mon '[(.questions // [])[] | select(.kind == "finding" and .answer == null) | .id] | .[]'); do mw withdraw --lane mon --id "$q" --reason "test end"; done
-for i in F2 F4; do ms monitor finding clear --repo "$M_REPO" --monitor mon --id "$i" --reason "test end" >/dev/null 2>&1; done
+for i in F2 F4 F17; do ms monitor finding clear --repo "$M_REPO" --monitor mon --id "$i" --reason "test end" >/dev/null 2>&1; done
 
 echo "== monitor: the view and the panel read the status file =="
 printf '{"monitor":"mon","probes":{"health":{"state":"ok","stage":"rollout"},"errors":{"state":"fail","stage":"app"}},"findings":{"F7":{"state":"open"}}}\n' >"$M_SF"

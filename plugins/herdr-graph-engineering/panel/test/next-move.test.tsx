@@ -320,7 +320,7 @@ test('heights: the full card at 22 rows or more, one line from 10, none under 10
   assert.equal(cardRows({...INITIAL, screen: 'standup'}, 40, true), 0);
   assert.equal(cardRows(INITIAL, 40, false), 1, 'nothing waits: one line');
   const ctx = ctxFor(INITIAL);
-  assert.equal(ctx.layout.listTop, 1 + 1 + 5, 'the list starts under the tabs, the strip and the card (with its also: line: 4 items need you)');
+  assert.equal(ctx.layout.listTop, 1 + 1 + 5, 'the list starts under the tabs, the strip and the card (with its also: line: 4 items need you; the id stands beside the Reason)');
 });
 
 const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) => l.map((s) => s.text).join(''));
@@ -328,10 +328,10 @@ const text = (lines: ReturnType<typeof cardLines>): string[] => lines.map((l) =>
 test('drawing: NEXT, the lane, the kind, the counter and [‹][›]; then the question, the buttons and a rule', () => {
   const ctx = ctxFor(onLane('term-graphics-plan'));
   const lines = text(ctx.card.lines);
-  assert.equal(lines.length, 5, 'four items need you: the also: line');
+  assert.equal(lines.length, 5, 'four items need you: the also: line; the id stands beside the Reason');
   assert.match(lines[0] as string, /^▌ NEEDS YOU +● Plugins updated · orchestrator/, 'a NEEDS YOU move: its word is NEEDS YOU');
   assert.match(lines[0] as string, /1 of 7 \[‹\]\[›\]$/);
-  assert.match(lines[1] as string, /^▌ Reason: Reload the plugins/);
+  assert.match(lines[1] as string, /^▌ Reason: Reload the plugins.* +#1$/, 'the Reason, and the need\'s number under the pager');
   assert.match(lines[2] as string, /^▌ \[send\] \[dismiss\]/);
   assert.match(lines[3] as string, /^▌ also: next-move-card · plan approval|^▌ also: next-move-card/, 'also: the next NEEDS YOU item');
   assert.match(lines[4] as string, /^╌+$/, 'a thin dashed rule, never the list and detail divider');
@@ -358,7 +358,7 @@ test('narrow: option buttons never drop; keyless buttons drop first', () => {
     for (const cursor of [titleRowId(key('checkout-retry'), {kind: 'question', id: 7}), `L${key('cache-bundle')}`]) {
       const st = {...INITIAL, cursorId: cursor};
       const c = contextFor(st, {snap: SNAP, lanes: new Map(SNAP.lanes.map((l) => [laneKey(l), l])), columns: cols, paneRows: ROWS, listWidth: splitWidth(cols).list, rowsFor: createRowsCache()});
-      const segs = (c.card.lines[2] ?? []).filter((x) => x.intent).map((x) => x.text);
+      const segs = c.card.lines.slice(1).flat().filter((x) => x.intent).map((x) => x.text);
       assert.ok(!segs.some((t) => /^\[[a-zA-Z]\]$/.test(t)), `${cols} columns: ${segs.join(' ')}`);
     }
   }

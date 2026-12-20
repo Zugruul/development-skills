@@ -5,6 +5,7 @@
 // the Ink panel's (state/hit.ts maps it to the same transitions); where a transition needs the drawing
 // of the graph tab's map, it asks ctx.map.
 
+import {markText} from '../model/lifecycle.js';
 import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
@@ -14,24 +15,26 @@ import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, r
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
+import {checkFailed, checkFailedWhy, checkFixKey, checkFixMessage} from '../model/monitor-check.js';
 import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
 import {laneNext} from '../model/lane-next.js';
 import {handTarget, laneNeedsStart, needsTarget, reportFiles, type Button} from '../model/targets.js';
-import type {Heading} from '../model/markdown.js';
+import {PANE_LINK, type Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {fileButtonList} from '../model/file-refs.js';
+import {fileButtonList, fileTarget} from '../model/file-refs.js';
 import {buttonOff, NO_ORCHESTRATOR} from '../model/button-state.js';
 import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, handKey, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
 import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
+import {EPICS_CONFIG, type EpicsConfig} from '../model/epics-config.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
-import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
+import {epicsConfigUpdate, epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {applyEdit} from '../model/editor.js';
 import {shownTab, tabsOf, type DetailTab, type Intent} from './intent.js';
@@ -55,7 +58,7 @@ export type Popup =
   /** Which open request a answers, when a lane has more than one. */
   | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
-  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest'; readonly questions?: number}
+  | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest' | 'lifecycle'; readonly questions?: number; readonly event?: string; readonly text?: string}
   | {readonly kind: 'help'; readonly scroll: number}
   | {readonly kind: 'alerts'; readonly scroll: number}
   /** The report tab's outline: the file's headings; Enter jumps to the one at the cursor. */
@@ -68,9 +71,11 @@ export type Popup =
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
   /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
    * title archive: A, the standup archive as lane.sh standup archive printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert'}
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert' | 'monitor'}
   /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
   | {readonly kind: 'look'; readonly cursor: number}
+  /** C or [configure] on the epics screen: its settings (model/epics-config.ts); cursor: the selected row. */
+  | {readonly kind: 'epicsConfig'; readonly cursor: number}
   /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
   | {readonly kind: 'files'; readonly buttons: readonly Button[]; readonly cursor: number};
 
@@ -148,6 +153,8 @@ export interface PanelState {
   readonly epicsCursor: EpicCursor | null;
   readonly epicsScroll: number;
   readonly epicsFolds: EpicFolds;
+  /** The settings of the epics screen ([configure], C): the states that hide, the columns that are off, the order; kept in panel-ui.json. */
+  readonly epicsConfig: EpicsConfig;
   /** The row of the epics screen whose marker or number had the last click: the next click on it only selects it. In memory only. */
   readonly epicsHeld: string | null;
   /** The details open on the epics or the standup screen (state/in-place.ts); null: none. In memory only. */
@@ -189,6 +196,8 @@ export type Effect =
   | {readonly type: 'stopMonitor'; readonly lane: Lane}
   /** s on an INGESTION row: ingest.sh start, the open proposal or the next buffered item, now. */
   | {readonly type: 'startIngest'; readonly lane: Lane}
+  /** [validated], [deployed], [problem] of a lane's lifecycle, after its confirm: lifecycle.sh mark. */
+  | {readonly type: 'lifecycleMark'; readonly lane: Lane; readonly event: string}
   /** D on a monitor row: panel-action.sh data-toggle (the data pane beside this panel). */
   | {readonly type: 'dataToggle'; readonly lane: Lane}
   /** The [x] of a NEEDS YOU title: remove the orchestrator entry, or withdraw the lane question (never a yes). */
@@ -217,6 +226,7 @@ export type Effect =
   | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
   /** A fold on the epics screen: keep the folds across restarts (source/ui-state.ts). */
   | {readonly type: 'saveEpicsFold'; readonly folds: readonly string[]}
+  | {readonly type: 'saveEpicsConfig'; readonly config: EpicsConfig}
   /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
   | {readonly type: 'saveNeedsFold'; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
@@ -343,6 +353,7 @@ export const INITIAL: PanelState = {
   epicsCursor: null,
   epicsScroll: 0,
   epicsFolds: new Set(),
+  epicsConfig: EPICS_CONFIG,
   epicsHeld: null,
   inPlace: null,
   standupCursor: 0,
@@ -437,6 +448,7 @@ export function effectTarget(e: Effect): string {
     case 'doneLane': return `done:${laneKey(e.lane)}`;
     case 'stopMonitor': return `stop:${laneKey(e.lane)}`;
     case 'startIngest': return `start:ingest:${laneKey(e.lane)}`;
+    case 'lifecycleMark': return `lifecycle:${e.event}:${laneKey(e.lane)}`;
     case 'dataToggle': return 'data-toggle';
     case 'refresh': return 'refresh';
     case 'startItem': return e.item.kind === 'lane-needs' ? needsTarget(laneKey(e.item.lane)) : `start:${itemKey(e.item)}`;
@@ -450,6 +462,7 @@ export function effectTarget(e: Effect): string {
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
     case 'saveEpicsFold': return 'save-epics-fold';
+    case 'saveEpicsConfig': return 'save-epics-config';
     case 'saveNeedsFold': return 'save-needs-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
@@ -498,7 +511,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
   const hands = effect.type === 'epicsSetup' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
@@ -639,7 +652,21 @@ function alertFix(state: PanelState, n: OrchestratorNeed, ctx: Context): [PanelS
   return [{...state, message: ''}, {type: 'alertFix', key, title: n.title ?? shortTitle('', n.text), targets, message: alertFixMessage(n, [...ctx.lanes.values()])}];
 }
 
+/** [fix] of a failed monitor check: its one safe recovery to the first live orchestrator, once per failed check; the panel runs no fix itself. */
+function checkFix(state: PanelState, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
+  const f = lane ? checkFailed(lane) : null;
+  if (!lane || !f) return [{...state, message: 'that item is gone'}, null];
+  const key = checkFixKey(lane, f);
+  if (state.handed.has(key)) return [{...state, message: 'the fix is asked already: nothing sent again'}, null];
+  const targets = closedTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+  if (!targets.length) return [{...state, message: NO_ORCHESTRATOR}, null];
+  return [{...state, message: ''}, {type: 'alertFix', key, title: `${lane.lane} ${f.check}`, targets, message: checkFixMessage(lane, f)}];
+}
+
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
+/** The effect of a [focus]: switch Herdr to that pane (effects.ts, the pane [go to]: herdr agent focus, else the pane's tab); it never types into it. */
+export const focusPaneOf = (pane: string): Effect => ({type: 'openUrl', url: PANE_LINK + pane});
+
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
@@ -835,6 +862,8 @@ function moveStation(state: PanelState, lane: Lane, delta: number, ctx: Context)
 function boardClick(state: PanelState, act: BoardAct, lane: Lane | null): [PanelState, Effect | null] {
   if (!lane) return [state, null];
   const key = laneKey(lane);
+  // [stop] of the board's header: the same confirm as S
+  if (act.kind === 'stop') return [{...state, popup: {kind: 'confirm', key, verb: 'stop-ingest'}}, null];
   const next = {...state, board: boardAct(state.board, key, act), message: ''};
   return [next, act.kind === 'owner' ? {type: 'saveBoardOwner', key, owner: act.owner} : null];
 }
@@ -991,6 +1020,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   // an ingest lane's board, in the details on any screen: [+done], and a lane of a task
   if (intent.type === 'board') return boardClick(state, intent.act, state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane);
   if (intent.type === 'laneTo') return laneTo(state, intent.lane, state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane, ctx);
+  // a lifecycle button of the lane in the details: a confirm first (a mark writes the tracker's status)
+  if (intent.type === 'lifecycleMark') {
+    const at = state.inPlace ? ctx.lanes.get(state.inPlace.key) ?? lane : lane;
+    if (!at?.lifecycle) return [state, null];
+    return [{...state, popup: {kind: 'confirm', key: laneKey(at), verb: 'lifecycle', event: intent.event, text: markText(at, intent.event)}}, null];
+  }
   if (state.screen === 'standup') {
     const st = standupUpdate(state, intent, ctx);
     if (st) return st;
@@ -1015,7 +1050,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
     }
   }
-  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr') return [state, null];
+  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr' || intent.type === 'epicsConfigSet') return [state, null];
+  if (intent.type === 'epicsConfig') return [{...state, message: 'C opens the settings of the epics screen (` shows it)'}, null];
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll' || intent.type === 'standupShareItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -1153,6 +1189,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'openFiles': return [state, {type: 'openFiles', paths: intent.paths}];
+    // Alt+<n> outside the answer popup: no file to open
+    case 'answerFile': return [state, null];
     case 'itemFiles': {
       // no row selected yet: the item of the next move card
       const m = row ? undefined : cardMoveOf(state, ctx, row);
@@ -1208,6 +1246,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return refs[0] ? answerPopup(state, lane, refs[0]) : [state, null];
     }
     case 'goTo': {
+      // a NEEDS YOU item that points at a pane: switch to that pane (the pane [go to] effect); it types nothing
+      if (row?.kind === 'title' && row.pane) return [state, focusPaneOf(row.pane)];
+      if (row?.kind === 'title' && row.dismiss.kind === 'orch') return [{...state, message: 'no pane for this item'}, null];
       if (!lane) return [{...state, message: 'select a lane first'}, null];
       const off = buttonOff({act: 'focus', lane});
       return off ? [{...state, message: off}, null] : [state, {type: 'focusAgent', lane}];
@@ -1349,11 +1390,15 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return lane && m.ref.kind === 'request' ? answerPopup(state, lane, m.ref.ref) : [{...state, message: 'nothing to answer here'}, null];
     case 'start':
       return startOf(state, moveTitleRow(m) ?? undefined, lane, ctx);
-    case 'why':
+    case 'why': {
+      const cf = m.kind === 'monitor-check' && lane ? checkFailed(lane) : null;
+      if (cf && lane) return [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'monitor', text: checkFailedWhy(lane, cf), scroll: 0}}, null];
       return m.kind === 'alert' && m.need ? [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'alert', text: alertWhyText(m.need, [...ctx.lanes.values()]), scroll: 0}}, null]
         : [{...state, message: 'nothing to explain here'}, null];
+    }
     case 'fix': case 'approve': {
       if (m.kind === 'alert' && m.need) return alertFix({...state, cardArmed: null}, m.need, ctx);
+      if (m.kind === 'monitor-check') return checkFix({...state, cardArmed: null}, lane, ctx);
       const next = lane ? laneNext(lane) : null;
       const over = handOver(m);
       if (!lane || !next?.wanted || over?.act !== intent.act) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
@@ -1387,7 +1432,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       const url = intent.url !== undefined ? lane?.prs.find((p) => p.url === intent.url)?.url : movePrUrl(lane);
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
-    case 'files': return openItemFiles(state, moveFiles(m));
+    case 'files': return m.request?.hub ? [state, {type: 'openUrl', url: m.request.hub.url}] : openItemFiles(state, moveFiles(m));
     case 'show':
       if (state.screen === 'epics' && lane) return [openInPlace(focusMove(state, ctx, m), lane, 'graph'), null];
       return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];
@@ -1460,6 +1505,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       default: return [state, null];
     }
   }
+  if (popup.kind === 'epicsConfig') return epicsConfigUpdate(state, popup, intent, ctx);
   if (popup.kind === 'look') {
     // each change is drawn at once and saved at once: there is no apply step
     const save = (look: Look): [PanelState, Effect | null] => [{...state, look}, {type: 'saveLook', look}];
@@ -1508,7 +1554,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
     case 'note':
-      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
+      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' || popup.title === 'monitor' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];
@@ -1522,6 +1568,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       // the lane closed since the question, or a closed and an open lane have this name: never act on the other kind
       if (lane && (lane.section === 'closed') !== (popup.verb === 'clear')) return [{...closed, message: `${lane.lane}: ${lane.section === 'closed' ? 'a closed' : 'an open'} lane has the same name; nothing changed, ask for it in the chat`}, null];
       if (lane && popup.verb === 'stop-ingest') return [closed, {type: 'stopMonitor', lane}];
+      if (popup.verb === 'lifecycle') return lane && popup.event ? [closed, {type: 'lifecycleMark', lane, event: popup.event}] : [closed, null];
       return lane ? [closed, {type: 'closeLane', lane}] : [closed, null];
     }
     case 'setup': {
@@ -1541,6 +1588,13 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
         if (isRequestChanges(intent.label)) return [{...state, popup: {...popup, draft: changesText(intent.label, popup.draft), cursor: undefined}}, null];
         const [next, effect] = choose(state, intent, ctx);
         return effect ? [{...next, popup: {...popup, draft: intent.label, cursor: undefined, sending: true, error: ''}}, effect] : [next, null];
+      }
+      // a file of the question (a click on its line, Alt+<n>): it opens as the card's buttons open it; the popup and its text stay
+      if (intent.type === 'openFiles') return [state, {type: 'openFiles', paths: intent.paths}];
+      if (intent.type === 'answerFile') {
+        const lane = ctx.lanes.get(popup.key);
+        const f = lane ? findRequest(lane, popup.ref)?.files?.[intent.index] : undefined;
+        return f ? [state, {type: 'openFiles', paths: [fileTarget(f)]}] : [{...state, message: `no file ${intent.index + 1} with this question`}, null];
       }
       const edited = editDraft(state, intent);
       if (edited) return [edited, null];
@@ -1737,7 +1791,7 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     case 'standupArchive':
       if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
-    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
+    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': case 'addressAll': return null;
     default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane or folds a heading, Space ← → fold, - + all, o the PR, c the Slack note (a day heading: that day), A the archive, \` or Esc back`}, null];
   }
 }

@@ -263,6 +263,23 @@ P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:
 check "with no pane list, no selection file is deleted" "yes" "$([ -f "$PSEL/w5:p1.json" ] && echo yes || echo no)"
 rm -f "$PD/data-panes" "$PSEL"/*
 
+echo "== panel: restart replaces the data pane too (after a plugin update) =="
+# F24: a data pane kept the old copy through self-updates; restart now replaces it like the graph panel
+dlay 260 0.7692308
+P_TAB=w1:t1 pgd panel-action data-toggle --lane mon --repo "$PREPO" --source w1:p2 >/dev/null
+pst "$(jq -c '.opened = [] | .closed = [] | .resizes = []' "$P_TMP/state.json")"
+out="$(pgd panel-action restart 2>/dev/null)"
+check "restart with a data pane open still replaces the graph panel" "PANEL RESTARTED 1" "$out"
+check "the data pane closes first, then the old graph panel" '["w1:p7","w1:p2"]' "$(jq -c .closed "$P_TMP/state.json")"
+check "the data pane opens again next to the new graph panel, with its repository and lane" "data w9:p9 $PCOMMON mon" "$(sj '[.opened[] | select(.entrypoint == "data")][0] | "\(.entrypoint) \(.target) \(.env.DATA_REPO) \(.env.DATA_LANE)"')"
+check "its widths are set again: work 100, graph 60, data 100" "[100,60,100]" "$(widths)"
+check "its new record names the new graph panel and keeps the ratio from before the first open" "w1:p7 split w9:p9 mon 0.7692308" "$(cut -f2,4,5,7,8 "$PD/data-panes" | tr '\t' ' ')"
+# a record whose pane runs no more (another terminal id): restart leaves it alone, and opens no data pane
+pst "$(jq -c '.opened = [] | .closed = [] | .pane_list |= map(if .pane_id == "w1:p7" then .terminal_id = "term_other" else . end)' "$P_TMP/state.json")"
+pgd panel-action restart >/dev/null 2>&1
+check "a recorded data pane that no longer runs is not closed or reopened" "[] []" "$(jq -c '[.closed[] | select(. == "w1:p7")], [.opened[] | select(.entrypoint == "data")]' "$P_TMP/state.json" | paste -sd' ' -)"
+rm -f "$PD/data-panes" "$PD/panels"
+
 echo "== panel: the data pane after a Herdr restart (restore) =="
 # Herdr restored the data split as a /bin/sh labelled "Data", same pane id, a new terminal id; its
 # ratios came back. plugin pane close fails on it (plugin_pane_not_found); pane close works.

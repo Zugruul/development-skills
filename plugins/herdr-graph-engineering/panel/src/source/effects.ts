@@ -17,7 +17,7 @@ import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
 import {runGroup} from './proc.js';
-import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
+import {epochOk, uiStatePath, writeBoardOwner, writeDismissedAlert, writeEpicsConfig, writeEpicsFolds, writeGraphView, writeLook, writeMapLayout, writeNeedsOpen, writeScreen, writeStandupFolds} from './ui-state.js';
 import {LOOK_KINDS} from '../model/look.js';
 import {weekdayText} from '../model/standup-summary.js';
 
@@ -71,6 +71,7 @@ function mockLine(effect: Effect): string {
           : `mock: lane.sh withdraw --lane ${effect.lane?.lane ?? ''} --id ${effect.target.id} --reason "${DISMISS_REASON}"`;
       case 'stopMonitor': return closableIngest(effect.lane) ? `mock: ingest.sh stop --lane ${effect.lane.lane}` : `mock: monitor.sh stop --monitor ${effect.lane.lane}`;
       case 'startIngest': return `mock: ingest.sh start --lane ${effect.lane.lane}`;
+      case 'lifecycleMark': return `mock: lifecycle.sh mark --lane ${effect.lane.lane} --event ${effect.event}`;
       case 'dataToggle': return `mock: panel-action.sh data-toggle --lane ${effect.lane.lane} --repo ${effect.lane.root}`;
       case 'closeLane':
         if (effect.lane.section !== 'closed' && closableMonitor(effect.lane)) return `mock: monitor.sh close --monitor ${effect.lane.lane} --yes`;
@@ -92,6 +93,7 @@ function mockLine(effect: Effect): string {
       case 'standupNote': return effect.day ? `mock: lane.sh standup copy --day ${effect.day} --repo ${effect.roots.join(' ')}` : `mock: lane.sh standup summary --note --repo ${effect.roots.join(' ')}`;
       case 'saveStandupFold': return `mock: standup folds ${effect.collapsed.length} (not saved in --mock)`;
       case 'saveEpicsFold': return `mock: epics folds ${effect.folds.length} (not saved in --mock)`;
+      case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
       case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
@@ -180,6 +182,10 @@ function notAFile(target: string): string {
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? 'no such file' : err instanceof Error ? err.message : String(err);
   }
 }
+
+/** An HTML file: a local path, or a file URL, that ends in .html, .htm or .xhtml. */
+const isPageFile = (target: string): boolean =>
+  /\.x?html?$/i.test(target) && (/^file:/i.test(target) || !/^[a-z][a-z0-9+.-]*:/i.test(target));
 
 /** A path on the message line: cleaned, one line. */
 const shownPath = (s: string): string => cleanText(s).replace(/\n/g, ' ');
@@ -316,8 +322,17 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (!env['GRAPH_BROWSER'] && env['HERDR_GRAPH_TEST_RUN']) return bad(`could not open ${shown}: no real opener under the tests; set GRAPH_BROWSER`);
           const closed = await guard(target);
           if (closed) return bad(closed);
-          const browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
-          const {code, out} = await open(browser, [target]);
+          let browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
+          let args = [target];
+          // an HTML file goes to the web browser as a file URL (browser-cmd.sh): a bare path opens in the
+          // program of its file type, which can be a code editor
+          if (!env['GRAPH_BROWSER'] && isPageFile(target)) {
+            const got = await script('browser-cmd.sh', [target]);
+            const argv = got.out.replace(/\n$/, '').split('\n');
+            if (got.code !== 0 || !argv[0]) return bad(`could not open ${shown}: ${lastLine(got.out) || 'no browser found'}`);
+            [browser, ...args] = argv as [string, ...string[]];
+          }
+          const {code, out} = await open(browser, args);
           if (code === 'running') return ok(`opened ${shown} (the opener still runs)`);
           if (code === 0) return ok(`opened ${shown}`);
           if (out === 'ENOENT') return bad(`could not open ${shown}: ${browser} not found; set GRAPH_BROWSER`);
@@ -362,6 +377,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {lane, root} = effect.lane;
           const {code, out} = await script('ingest.sh', ['start', '--repo', root, '--lane', lane]);
           return code === 0 ? ok(lastLine(out) || `started the next item of ${lane}`) : bad(`could not start an item of ${lane}: ${firstLine(out) || `exit ${code}`}`);
+        }
+        case 'lifecycleMark': {
+          const {lane, root} = effect.lane;
+          const {code, out} = await script('lifecycle.sh', ['mark', '--repo', root, '--lane', lane, '--event', effect.event]);
+          return code === 0 ? ok(`${lane}: ${firstLine(out) || effect.event}`) : bad(`could not mark ${lane} ${effect.event}: ${firstLine(out) || `exit ${code}`}`);
         }
         case 'dataToggle': {
           // this panel's own pane id: the data pane follows this panel's selection and opens right of it
@@ -580,6 +600,19 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             if (saveFailed) return ok('');
             saveFailed = true;
             return bad(`epics fold (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
+          }
+        }
+        case 'saveEpicsConfig': {
+          // the settings of the epics screen, kept like its folds; the choice stays in memory when it fails
+          if (!epochOk(env)) return bad('epics settings (not saved: plugin too old for the state folder; update the plugin)');
+          try {
+            writeEpicsConfig(uiStatePath(env), effect.config);
+            saveFailed = false;
+            return ok('');
+          } catch (err) {
+            if (saveFailed) return ok('');
+            saveFailed = true;
+            return bad(`epics settings (not kept after a restart: ${err instanceof Error ? err.message : String(err)})`);
           }
         }
         case 'saveNeedsFold': {

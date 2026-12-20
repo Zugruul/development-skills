@@ -6,7 +6,7 @@
 # with no `ident` (written by an older release) keeps the rule of the pid alone.
 # A lock whose process is gone is stale and is taken over. Only the holder of the guard folder
 # <lock>.reap removes a stale lock. A waiter gives up after about 10 s on one holder; each new
-# holder starts the count again.
+# holder starts the count again, within a total of HERDR_GRAPH_LOCK_WAIT s (30) for the whole wait.
 LOCK_DIR="${LOCK_DIR:-}"
 # For diagnosis only: with HERDR_GRAPH_LOCK_TRACE=FILE, each lock event is a line appended to
 # FILE, so the line order is the event order. "acquired" is written after the lock is taken and

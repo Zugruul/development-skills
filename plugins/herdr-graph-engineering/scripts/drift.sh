@@ -41,7 +41,8 @@
 #   --max-age S  an agent read in the same state (status, seq, run) less than S seconds ago is not
 #                read again (default 0: always read; an agent whose state changed is always read)
 # One tick per run: the screens are read first (view.json as it is, each agent's state from the
-# agent list), then the tick runs, then a read or busy verdict that changes the view rewrites
+# agent list), then the tick runs (on the event path only for the repositories whose inputs changed since
+# their view.json: event_tick below), then a read or busy verdict that changes the view rewrites
 # view.json without a lane step (engine.sh view).
 # Without --repo: the repositories status.sh reads (lane_repos in src/common.sh). Never fails its caller: without herdr nothing
 # is read, and the run still ticks once (view.json follows the lane files); while another drift.sh holds a repository's lock its cache stays as it was.
@@ -156,9 +157,16 @@ refresh() { # repo root, lane folder, its running nodes whose agents are idle or
     # the view can change only when a claim is there now or was there at the last read
     old="$(jq -rcn --argjson o "$oldagents" --argjson a "$entries" --arg keep "$keep" --argjson t "$now" \
         '($keep | split("\n") | map(select(. != ""))) as $k | ($o | with_entries(select(.key | IN($k[])))) + $a
-         | (if . == {} and $o == {} then "same" else "changed" end), ({fetched: $t, agents: .} | tojson)')" || old=""
+         | (if . == {} and $o == {} then "same" else "changed" end)
+           + (if map_values(del(.seen_at)) == ($o | map_values(del(.seen_at?))) then "" else " new" end), ({fetched: $t, agents: .} | tojson)')" || old=""
     case "$old" in changed*) LIVE_CHANGED=1 ;; esac
-    [ -z "$old" ] || { printf '%s\n' "${old#*$'\n'}" >"$cache.tmp" && mv "$cache.tmp" "$cache"; }
+    # the same claims read again (only seen_at differs) keep the file's time: live.json newer than
+    # view.json means new claims the view does not show yet (event_tick, resume.sh)
+    [ -z "$old" ] || { printf '%s\n' "${old#*$'\n'}" >"$cache.tmp" &&
+        { case "${old%%$'\n'*}" in *" new") ;; *)
+            # a first file with no claims: the view, built without one, shows the same
+            if [ -f "$cache" ]; then touch -r "$cache" "$cache.tmp"; elif [ -f "$d/view.json" ]; then touch -r "$d/view.json" "$cache.tmp"; fi ;; esac; } &&
+        mv "$cache.tmp" "$cache"; }
     lock_rmdir "$lock"
     return 0
 }
@@ -200,7 +208,9 @@ judge_busy() { # lane folder, its finished nodes whose agents are idle or done (
     new="$(jq -rc --argjson new "$new" --argjson now "$now" --argjson h "$hold" 'with_entries(select($now - .value.at < $h)) + $new
         | ., (if (map_values(del(.at)) | tojson) == ($old | map_values(del(.at?)) | tojson) then "same" else "changed" end)' --argjson old "$old" <<<"$old")" || return 0
     case "$new" in *changed) judged=1 ;; esac
-    printf '%s\n' "${new%$'\n'*}" >"$file.$$" && mv "$file.$$" "$file"
+    # the same verdicts (only their times differ) keep the file's time, as live.json does
+    printf '%s\n' "${new%$'\n'*}" >"$file.$$" && { case "$new" in *changed) ;; *)
+        if [ -f "$file" ]; then touch -r "$file" "$file.$$"; elif [ -f "$1/view.json" ]; then touch -r "$1/view.json" "$file.$$"; fi ;; esac; } && mv "$file.$$" "$file"
 }
 
 # The running nodes of a repository whose agents are idle or done, for refresh: from the view, with
@@ -223,6 +233,68 @@ view_roots() {
     done < <(jq -r '[.[].root] | unique | .[]' <<<"$1")
 }
 
+# The event path ticks only the repositories whose inputs changed since their view.json (a full tick
+# of every repository on each signal and look took 2 s per repository, 280 ms per running lane).
+# A repository's tick is due when: its view.json is missing or older than HERDR_GRAPH_EVENT_TICK_AGE
+# seconds (120: two intervals of the loop); a file of its lane folder (lane files, claims, gates, live.json
+# and busy.json when their claims or verdicts changed, ... not the files the tick itself writes), of
+# the state folder or of the config folder is newer than its view.json; or an agent of its open
+# lanes is not in the state (status, seq) its view shows. The engine loop ticks every repository
+# anyway. HERDR_GRAPH_EVENT_TICK_ALL=1: every repository, as before.
+EVENT_TICK_AGE="${HERDR_GRAPH_EVENT_TICK_AGE:-120}"
+case "$EVENT_TICK_AGE" in '' | *[!0-9]*) EVENT_TICK_AGE=120 ;; esac
+tick_newer() { # lane folder, view.json: the first watched file newer than view.json, if any
+    local d="$1" vf="$2" st cfg
+    st="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph" cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph"
+    {
+        find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' \
+            -o -name 'view-standup*' -o -name 'view-epics*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' \
+            -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json.*" -o -path "$d/busy.json.*" -o -path "$d/busy-miss-*" \
+            -o -path "$d/streams" -o -path "$d/costs" -o -path "$d/calls" -o -path "$d/feeders" -o -path "$d/closed" \) -prune -o -newer "$vf" -print 2>/dev/null | head -1
+        [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json*' -o -name '*.scanned' -o -name '*.rescan' -o -name '*.scan' -o -name 'loop.*' \
+            -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$vf" -print 2>/dev/null | head -1
+        [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$vf" -print 2>/dev/null | head -1
+    } | head -1
+}
+due_roots() { # view, agent list: the roots (one a line) of lane_repos whose tick is due; exit 1: all of them
+    local r d vf now stale vm
+    now="$(date +%s)"
+    # the roots whose agents are not in the state their view shows; and a node whose agent is not
+    # live while an agent with no name is: a resumed agent, whose name the tick gives back (src/view.sh
+    # names_back)
+    stale="$(jq -r --slurpfile al <(printf '%s' "$2") '(reduce ($al[0].result.agents // [])[]? as $a ({};
+            .[$a.name // ""] //= {status: ($a.agent_status // "unknown"), seq: ($a.state_change_seq // null)})) as $m
+        | ($m | has("")) as $unnamed
+        | [.[] | select(.section != "closed") | .root as $r | .nodes[] | select((.agent // "") != "") | $m[.agent] as $a
+           | select(if $a == null then (.live // "") != "" or ($unnamed and (.status == "running" or .status == "blocked")) else (.live // "") != $a.status or .seq != $a.seq end) | $r] | unique[]' <<<"$1" 2>/dev/null)" || return 1
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        d="$(lane_dir "$r" 2>/dev/null)" || continue
+        [ -d "$d" ] || continue
+        vf="$d/view.json" vm="$(mtime_of "$vf" 2>/dev/null)"
+        case "$vm" in "" | *[!0-9]*) vm=0 ;; esac
+        if [ ! -f "$vf" ] || [ $((now - vm)) -ge "$EVENT_TICK_AGE" ] || grep -qxF -- "$r" <<<"$stale" ||
+            [ -n "$(tick_newer "$d" "$vf")" ]; then
+            printf '%s\n' "$r"
+        fi
+    done < <(lane_repos)
+}
+# the event path's one tick: the due repositories only (no --repo given, not the panel), else all
+event_tick() {
+    local due rargs=() r t0="" n=""
+    [ -z "${EPOCHREALTIME:-}" ] || t0="${EPOCHREALTIME/[.,]/}"
+    if [ ${#args[@]} -eq 0 ] && [ "${HERDR_GRAPH_EVENT_TICK_ALL:-0}" != 1 ] && due="$(due_roots "$v" "$AGENT_LIST")"; then
+        while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$due"
+        [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick --wait --no-gh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
+        v="$(bash "$HERE/status.sh" --json --open --no-gh --cached 2>/dev/null)" || v='[]'
+        n=$((${#rargs[@]} / 2))
+    else
+        v="$(view)" n=all
+    fi
+    # the time log: the tick of the event path, and how many repositories it ticked (src/optime.sh)
+    [ -z "$t0" ] || ot_add "event-tick:$n" $(((${EPOCHREALTIME/[.,]/} - t0) / 1000))
+}
+
 # One tick per run, never more: the screens are read first, from view.json as it is (a cached read)
 # with each agent's state from the agent list, so the one tick that follows sees the reads (its lane
 # steps record a RESULT line in the same pass). After it, an agent the cached view did not show
@@ -241,7 +313,8 @@ if herdr_bin; then
         while IFS="	" read -r root d; do
             refresh "$root" "$d" "$(settled_nodes "$v" "$root" "$AGENT_LIST")"
         done < <(view_roots "$v")
-        v="$(view)" ticked=1 LIVE_CHANGED=0
+        event_tick
+        ticked=1 LIVE_CHANGED=0
     fi
     # the view the tick wrote: an agent it shows settled that was not read above is read now
     # (REFRESHED: one read per agent state per run)

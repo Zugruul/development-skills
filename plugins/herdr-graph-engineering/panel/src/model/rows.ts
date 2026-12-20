@@ -2,12 +2,14 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
+import {lifecycleRowText} from './lifecycle.js';
 import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
 import {laneReason, openRequests, refKey, requestLine} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
+import {checkFailed, checkFailedLine} from './monitor-check.js';
 import {monitorHead} from './monitor-cells.js';
 import {errorText, ingestOrder, ingestSummary, scopeText} from './ingest.js';
 import {ingestHead} from './ingest-cells.js';
@@ -79,10 +81,10 @@ export function laneHeadPrs(lane: Lane, width: number, changed: boolean, start: 
 export function headerLeft(row: Extract<Row, {kind: 'header'}>): string {
   const title = `${row.title} (${row.count})`;
   if (row.cols) return (title + row.cols.slice(title.length)).trimEnd();
-  return row.needs === 'folded' ? `${title} ▸ ${NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
+  return row.needs === 'folded' ? `${title} ▸ ${row.item !== undefined ? `${row.item} · n next` : NEEDS_FOLDED_TEXT}` : row.needs === 'open' ? `${title} ▾` : title;
 }
 
-/** The words after the folded NEEDS YOU header's count: its items are on the card; n steps it. */
+/** The words after the folded NEEDS YOU header's count while the card is drawn: its items are on the card; n steps it. */
 export const NEEDS_FOLDED_TEXT = 'on the card above · n next';
 
 /** The part of a header the [N address all] must leave room for: the folded NEEDS YOU header's words are cut first. */
@@ -302,6 +304,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     sourceLines(l.monitor).forEach((s, i) => rows.push({kind: 'last', id: `L${key}${ID_SEP}from${i ? `:${i}` : ''}`, key, text: fit(`${i ? ' ' : '└'} ${s.label}: ${s.path}`, w), first: true, ...(s.open ? {open: s.open} : {})}));
     const recent = l.recent.at(-1);
     if (recent) rows.push({kind: 'last', id: `L${key}${ID_SEP}last`, key, text: fit(`└ last: ${splitRecent(recent).text}`, w), first: true});
+    // a failed check (model/monitor-check.ts): part of the row, folded with it; its item is on the card
+    const cf = checkFailed(l);
+    if (cf) wrap(`└ ${checkFailedLine(cf)}`, w - 2).forEach((p, i) => rows.push({kind: 'attention', id: `L${key}${ID_SEP}check${i ? `:${i}` : ''}`, key, text: p, first: i === 0}));
     for (const r of openRequests(l)) {
       const rid = r.ref.kind === 'question' ? String(r.ref.id) : refKey(r.ref);
       wrap(`? ${requestLine(r)}`, w - 2).forEach((p, i) => rows.push({kind: 'question', id: `L${key}${ID_SEP}q${rid}${i ? `:${i}` : ''}`, key, text: p, first: i === 0, ref: r.ref}));
@@ -320,6 +325,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   // an ingest lane outside its group (NEEDS YOU, DONE), and a lane an ingest lane fed
   if (l.ingest) wrapped('last', `L${key}${ID_SEP}ingest`, ingestSummary(l));
   if (l.ingest_from) wrapped('last', `L${key}${ID_SEP}from`, `⇠ from ${l.ingest_from.lane} · ${l.ingest_from.id}`);
+  // a lane under a lifecycle: its stage, n of N, and how long it has waited for the user (days, often)
+  const life = lifecycleRowText(l, now);
+  if (life) wrapped('last', `L${key}${ID_SEP}lifecycle`, life);
   // a paused lane: why, one line cut to the width; then an agent that still works
   if (l.section === 'paused') rows.push({kind: 'last', id: `L${key}${ID_SEP}paused`, key, text: fit(pauseLine(l), w), first: true});
   const works = worksText(shownLane(l));
@@ -328,6 +336,8 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
   const waiting = waitingText(l);
   if (waiting) rows.push({kind: 'last', id: `L${key}${ID_SEP}waiting`, key, text: fit(waiting, w), first: true});
+  // a session need linked to the lane waits while it works (view.json waiting_needs): it is back under NEEDS YOU once the lane settles
+  for (const n of l.waiting_needs ?? []) wrapped('last', `L${key}${ID_SEP}held${n.session}:${n.id}`, `waiting for the lane: ${n.title}`);
   // every open request (model/requests.ts) on its own rows, with its identity: under NEEDS YOU a
   // title with [start] (and [x] where a command removes it), then its first line; elsewhere the line
   for (const r of openRequests(l)) {
@@ -339,7 +349,9 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
       continue;
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
-    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {})});
+    // an agent blocked on a prompt: [focus] switches to its pane (the user approves there; the panel types nothing)
+    const pane = r.ref.kind === 'live' ? r.ref.agent : r.ref.kind === 'question' ? l.nodes.find((n) => n.agent && n.live === 'blocked')?.agent : undefined;
+    rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {}), ...(pane ? {pane} : {})});
     // a plan approval question: [open plan] and its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
       const qid = r.ref.id;
@@ -402,7 +414,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
         const folded = !opt.flipped.has(key);
         const title = shortTitle(n.title, n.text);
         rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${folded ? '▸' : '▾'} ${title}`, opt.width - 4 - START_ROOM),
-          dismiss: {kind: 'orch', session: n.session, id: n.id}, fold: {key, folded}});
+          dismiss: {kind: 'orch', session: n.session, id: n.id}, fold: {key, folded}, ...(n.pane ? {pane: n.pane} : {})});
         rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
         if (folded) continue;
         const detail = n.session === 'graph' ? n.text : `${n.session}: ${n.text}`;
@@ -413,7 +425,7 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
       // the title line with its [x] at the right end, then what the user must do
       const title = shortTitle(n.title, n.text);
       rows.push({kind: 'title', id: `O${n.session}:${n.id}`, title, text: fit(`● ${title}`, opt.width - 4 - START_ROOM), dismiss: {kind: 'orch', session: n.session, id: n.id, ...(n.alert ? {alert: n.alert} : {})},
-        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {})});
+        ...(n.prompts[0] !== undefined ? {prompt: n.prompts[0]} : {}), ...(n.pane ? {pane: n.pane} : {})});
       rows.push(...fileRows(`O${n.session}:${n.id}~f`, n.files, undefined, opt.width));
       const detail = n.session === 'graph' || n.alert ? n.text : `${n.session}: ${n.text}`;
       if (detail !== title) {
@@ -442,7 +454,10 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
 /** The MONITORING group alone, as the list draws it (the epics screen shows it above its table); no monitor: no rows. */
 export function monitorRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
   const {notes: _notes, repos: _repos, ...rest} = snap;
-  return buildRows({...rest, needs: [], lanes: snap.lanes.filter((l) => l.section === 'monitoring')}, opt);
+  // not the CLOSED header that a monitor's keep limit shows (keep N, [configure]): it is the control screen's,
+  // and its buttons do nothing here; the epics screen has its own [configure]
+  return buildRows({...rest, needs: [], lanes: snap.lanes.filter((l) => l.section === 'monitoring')}, opt)
+    .filter((r) => r.kind !== 'closedbar' && r.id !== 'gap-closed' && !(r.kind === 'header' && r.section === 'closed'));
 }
 
 /** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */

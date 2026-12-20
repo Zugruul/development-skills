@@ -8,6 +8,7 @@ import {cleanText} from './clean.js';
 import {laneNext, nobody} from './lane-next.js';
 import type {Move} from './next-move.js';
 import {reportFiles} from './targets.js';
+import {checkFailed, checkFailedReason} from './monitor-check.js';
 import type {Lane} from './types.js';
 import {platform} from '../platform/index.js';
 
@@ -47,6 +48,17 @@ function sentences(text: string, n: number): string[] {
 
 /** A sentence with its end mark. */
 const ended = (s: string): string => (!s || /[.!?…]$/.test(s) ? s : `${s}.`);
+
+/** The answer options of a question, one by one with their letters, and which one is recommended (its label says
+ * "(Recommended)"; lane.sh ask --option): "Options: A. x; B. y (recommended). Recommended: B." or "No recommendation." */
+export function optionsWords(options: readonly string[] | undefined): string {
+  if (!options?.length) return '';
+  const REC = /\s*\(recommended\)\s*/i;
+  const rec = options.findIndex((o) => REC.test(o));
+  const letter = (i: number): string => String.fromCharCode(65 + i);
+  const list = options.map((o, i) => `${letter(i)}. ${cleanText(o).replace(REC, ' ').trim()}${i === rec ? ' (recommended)' : ''}`).join('; ');
+  return `Options: ${list}. ${rec >= 0 ? `Recommended: ${letter(rec)}.` : 'No recommendation.'}`;
+}
 
 /** Whether a whole text is only a path (it may hold spaces when it is absolute). */
 const onlyPath = (s: string): boolean => /^(\/|[A-Za-z]:[\\/])[^?]*\.\w{1,5}$/.test(s) || s.replace(PATH, '') === '';
@@ -192,13 +204,18 @@ export function reasonOf(m: Move): Reason {
     const id = r.ref.id;
     const refs = refsOf(lane.root, r.text, lane.questions.find((q) => q.id === id)?.ref);
     const none = m.kind === 'approval' ? 'A plan waits for your approval.' : 'A question waits for your answer.';
-    return {text: ownWords(r.text) || ownWords(r.title) || none, refs, label: m.kind === 'approval' ? 'open plan' : 'open file'};
+    const text = ownWords(r.text) || ownWords(r.title) || none;
+    // a question with options: each option, and the recommended one marked (approvals show them as buttons)
+    const opts = m.kind === 'approval' ? '' : optionsWords(r.options);
+    return {text: opts ? `${ended(text)} ${opts}` : text, refs, label: m.kind === 'approval' ? 'open plan' : 'open file'};
   }
   if (r?.ref.kind === 'ui') return {text: `${ownWords(r.title.replace(/^UI decision: /, ''))} waits for your choice. Open the decision hub and pick an option.`, refs: [], label: 'open file'};
   if (r) {
     // the view says "a question, written in <path>" for an ask that is only a path (src/view.sh ask_words)
     const text = r.text.trim().replace(/^a question, written in (?=\S)/, '');
     const step = r.node ? `The ${r.node} step` : 'An agent';
+    // the ask waits on a ui-design hub card (model/requests.ts hubCardOf): the card's title is the question
+    if (r.hub) return {text: `${step} waits for your choice: ${ended(ownWords(r.hub.title))} Open the decision, pick an option and send it.`, refs: text && onlyPath(text) ? refsOf(lane.root, '', text) : reportsOf(lane, r.node), label: 'open report'};
     // the ask is only a reference (a report, a commit): its question is not in the data
     if (text && onlyPath(text)) return {text: `${step} has a question for you. The question is in its report. Read the report, then answer the agent.`, refs: refsOf(lane.root, '', text), label: 'open report'};
     if (!text || /^[0-9a-f]{7,40}$/.test(text)) return {text: `${step} has a question for you, but its text is not recorded. Open the agent to read it.`, refs: reportsOf(lane, r.node), label: 'open report'};
@@ -209,6 +226,9 @@ export function reasonOf(m: Move): Reason {
     const refs = m.kind === 'failed' ? lane.nodes.filter((n) => n.status === 'failed').flatMap((n) => reportsOf(lane, n.node)) : [];
     return {text: m.handed ? `${next.says} ${HAS_IT}` : next.text, refs, label: 'open report'};
   }
+  // a failed monitor check (model/monitor-check.ts) names its check, never the NEEDS YOU lane fallback
+  const cf = m.kind === 'monitor-check' ? checkFailed(lane) : null;
+  if (cf) return {text: checkFailedReason(cf), refs: [], label: 'open report'};
   if (m.kind === 'merged' || m.kind === 'done') return {text: finishedReason(lane), refs: [], label: 'open report'};
   const c = laneCause(lane);
   return {text: [c.says, m.handed ? HAS_IT : c.act].filter(Boolean).join(' '), refs: c.refs, label: lane.question ? 'open file' : 'open report'};

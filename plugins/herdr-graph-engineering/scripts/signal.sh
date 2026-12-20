@@ -13,6 +13,8 @@
 # A steady stream of events runs a pass at most once per HERDR_GRAPH_SIGNAL_GAP seconds (5; 0 turns
 # it off), and after a slow pass it waits longer (SIGNAL_GAP_MAX, src/coalesce.sh): the events of the
 # wait fold into the next pass. All of it runs at low priority. The idle flush keeps its own grace.
+# The orchestrator's own look reads view.json as it is (HERDR_GRAPH_PANEL: no tick): an event tick of
+# every due repository took 30-130 s on a busy host. The lanes pass and the engine loop keep ticking.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = herdr ] || { echo "usage: signal.sh herdr" >&2; exit 2; }
 # the storage epoch fence: a hook acts on nothing in a storage this release does not know
@@ -52,9 +54,9 @@ orch_flush() { # session
 # shellcheck disable=SC2329  # coalesce calls it
 lanes_pass() {
     bash "$HERE/notify.sh" signal
-    # "stopped" counts only after it held: look once more then
+    # "stopped" counts only after it held: look once more then (the hold is wait, not work: coalesce_sleep)
     if [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] && grep -qs '"reason":"stopped"[^}]*"delivered_at":null' "$state"/sessions/*.events.json; then
-        sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
+        coalesce_sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
         bash "$HERE/notify.sh" signal
     fi
 }
@@ -62,7 +64,7 @@ if [ -n "$pane" ] && [ -f "$state/panes/$key.orch" ]; then
     session="$(cat "$state/panes/$key.orch")"
     case "$ev" in
         *'"agent_status":"idle"'* | *'"agent_status":"done"'*) coalesce "flush-$session" orch_flush "$session" ;;
-        *) coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" "look-$session" bash "$HERE/notify.sh" reconcile --session "$session" ;;
+        *) coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" "look-$session" env HERDR_GRAPH_PANEL=1 bash "$HERE/notify.sh" reconcile --session "$session" ;;
     esac
     exit 0
 fi

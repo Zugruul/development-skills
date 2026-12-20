@@ -1,25 +1,26 @@
+                                   [configure]
 A GREEN GARDEN
 ›▸ Raised beds                         working
-   ██████░░ 4/5  fill-beds runs
+   ██████░░ 4/5
 
  ▾ New fence !1 ↔2                   needs you
-   ████░░░░ 2/4  answer paint-fence
-    ! paint-fence  pick       needs you 1h 30m
-    ● post-holes  dig           working 1h 30m
+   ████░░░░ 2/4
+    ! paint-fence             needs you 1h 30m
+    ● post-holes                working 1h 30m
 
 TOOLS THAT LAST
  ▸ Sharp shears                      closeable
-   ████████ 3/3  check "done when"
+   ████████ 3/3
 
 NO INITIATIVE
  ▾ A pond                               queued
-   ░░░░░░░░ 0/1  dig-pond is queued
+   ░░░░░░░░ 0/1
     ○ dig-pond                   queued 1h 30m
 
 PARKED
  ▾ Hedge maze                           parked
    ░░░░░░░░ 0/1
-    ○ draw-maze  paused: reason… paused 1h 30m
+    ○ draw-maze                  paused 1h 30m
 
  ▸ No epic  1 open
 

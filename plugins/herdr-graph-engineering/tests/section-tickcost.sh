@@ -67,6 +67,17 @@ TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check "a session file written: every lane runs again (many jq: $n)" "full" "$([ "$n" -gt $((TC_N * 20)) ] && echo full || echo "skipped: $n jq")"
 
+echo "== tickcost: a change to one lane's view entry runs that lane only =="
+# each lane's key holds its own view entry, not the whole view: a live lane (a gate's progress, a
+# monitor's clock) changed the view on every tick, so no settled lane was ever skipped
+tick >/dev/null
+tick >/dev/null
+sed 's/^idea: .*/idea: y/' "$TC_DIR/l003.yaml" >"$TC_TMP/l003.yaml" && cat "$TC_TMP/l003.yaml" >"$TC_DIR/l003.yaml"
+out4="$(tick)"
+check_eq "the lane whose entry changed runs; the other $((TC_N - 1)) are skipped" "l003:false $((TC_N - 1)) skipped" \
+    "$(tail -1 "$TC_DIR/ticktime.jsonl" | jq -r '[.lanes[] | select(.lane == "l003") | "l003:\(.skip)"][0] + " \([.lanes[] | select(.lane != "l003" and .skip)] | length) skipped"')"
+check_eq "and it prints what a full tick prints" "$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)" "$out4"
+
 echo "== tickcost: the view's own parse cache (view-cache) is no watched file =="
 tick >/dev/null
 mkdir -p "$XDG_STATE_HOME/herdr-graph/view-cache" && echo x >"$XDG_STATE_HOME/herdr-graph/view-cache/decisions-x.json"
@@ -74,6 +85,20 @@ mkdir -p "$XDG_STATE_HOME/herdr-graph/view-cache" && echo x >"$XDG_STATE_HOME/he
 TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check_eq "a view-cache write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
+
+echo "== tickcost: the state folder's notes, written between ticks, are no watched files =="
+# the repository map (lane_repos), the hook's copy note (copy_hook_note) and a waiter's scan marks
+# (await.sh), its heartbeat (.beat, every 2 s) and pid note (.waiter): each changes many times a
+# minute, so no lane was skipped (lanes phase 8 s of 33 s)
+mkdir -p "$XDG_STATE_HOME/herdr-graph/sessions"
+for tcf in repos.map hook.code sessions/x.scanned sessions/x.rescan sessions/x.scan sessions/x.beat sessions/x.waiter; do
+    tick >/dev/null
+    echo "$RANDOM" >"$XDG_STATE_HOME/herdr-graph/$tcf"
+    : >"$TC_TMP/jq.count"
+    TC_SHIM=1 tick >/dev/null
+    n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
+    check_eq "a $tcf write: the next tick is still skipped" "skipped" "$([ "$n" -le $((TC_N * 20)) ] && echo skipped || echo "full: $n jq")"
+done
 
 echo "== tickcost: the engine's own view-repos.json, written every tick, is no watched file =="
 tick >/dev/null

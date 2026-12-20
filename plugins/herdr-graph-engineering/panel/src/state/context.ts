@@ -29,12 +29,12 @@ import {asDetail, inPlaceLane} from './in-place.js';
 import {epicsFocus} from './epics.js';
 import {chosenNode, cursorIndex, isTextPopup, NO_EXTENT, selectedLane, SETUP_TARGET, setupOff, type Extent, type PanelState} from './update.js';
 import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
-import {alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
+import {ADDRESS_ALL_TARGET, alsoOf, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
 import type {ReasonLink} from '../model/reason.js';
 import {epicCursorIndex, epicsScreen, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicTask} from '../model/epics.js';
 import {markedLabel} from '../model/targets.js';
 import {buttonOff} from '../model/button-state.js';
-import {epicsLines, type SetupButton} from '../model/epics-cells.js';
+import {epicsConfigLines, epicsLines, type SetupButton} from '../model/epics-cells.js';
 import type {Line} from '../model/lines.js';
 import type {TabData} from '../model/data-tab.js';
 import {shownTab} from './intent.js';
@@ -135,10 +135,10 @@ function epicsLayout(state: PanelState, inp: Inputs, width: number) {
   const off = setupOff(state, {lanes: inp.lanes, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})});
   const setup: SetupButton = {text: markedLabel('set up epics', [SETUP_TARGET], state.pending, state.outcomes), off: off !== '', note: off};
   const lay = (folds: EpicFolds, cursor: PanelState['epicsCursor'] | 'none', cols: number) => {
-    const view = epicsView(read, lanes, folds, state.filter, inp.snap.now);
+    const view = epicsView(read, lanes, folds, state.filter, inp.snap.now, state.epicsConfig);
     const {rows: monitors, above} = epicsMonitors(inp.snap, lanes, state.flipped, state.filter, cols);
     const items = [...above.map((a) => a.item), ...view.items];
-    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now, setup);
+    const table = epicsLines(view, cols, cursor === 'none' ? -1 : epicCursorIndex(items, cursor) - above.length, inp.snap.now, setup, state.epicsConfig);
     const top = monitors.length ? monitors.length + 1 : 0;
     const lines = [...Array.from({length: top}, (): Line => []), ...table.lines.map((l): Line => l.map((s) => (s.item === undefined ? s : {...s, item: s.item + above.length})))];
     const own = above.map((a) => a.line);
@@ -196,12 +196,12 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const buttons = shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(), handed: state.handed,
     ...(epics ? {keyActs: (key, m, prUrl) => !noData && keyActsOnEpics(key, taskRow, m, prUrl)} : {}),
     armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : [];
-  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, inp.columns - 2, inp.paneRows) : 1);
+  const cardH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, inp.columns - 2, inp.paneRows, moves.length) : 1);
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
-  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), ...(inp.links ? {links: inp.links} : {}),
+  const card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
     buttons}, inp.columns - 2, cardH) : []};
   const su = inp.snap.standup;
   const screenHeight = placed ? Math.max(1, layout.listRows) : listHeight;
@@ -221,7 +221,10 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
     itemLines: screen.itemLines, itemLast: screen.itemLast, total: screen.lines.length, rows: suRows, fullRows: Math.max(1, listHeight - 1), top: top(state.standupScroll, state.standupCursor, screen, screen.lines.length, suRows), roots: su?.roots ?? [], ready: su !== undefined,
     ...(inp.snap.standupError ? {error: inp.snap.standupError} : {})};
   };
-  const base: Context = {rows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
+  // no card drawn (m hides it, a short pane): the folded NEEDS YOU header names the current item, never "on the card above"
+  const needsItem = cardH === 0 && state.screen === 'control' ? (current?.tier === 1 ? current : moves.find((m) => m.tier === 1))?.name : undefined;
+  const shownRows = needsItem === undefined ? rows : rows.map((r): Row => (r.kind === 'header' && r.needs === 'folded' ? {...r, item: needsItem} : r));
+  const base: Context = {rows: shownRows, lanes: inp.lanes, listHeight, moves, rowsWith, card, cardHeight: cardH, detail: NO_EXTENT, popup: NO_EXTENT, layout, map: INK_MAP, panelTab: panelTab(), ...(inp.snap.repos ? {repos: inp.snap.repos} : {})};
   const own = placed ? asDetail(state, placed) : null;
   const lane = placed ?? selectedLane(state, base);
   const tab = shownTab(state.tab, lane);
@@ -282,6 +285,9 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   } else if (p?.kind === 'look') {
     const lines = lookLines(state.look, p.cursor, tw);
     popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.look};
+  } else if (p?.kind === 'epicsConfig') {
+    const {lines} = epicsConfigLines(state.epicsConfig, p.cursor, tw);
+    popup = {total: lines.length, lines, rows: inner - POPUP_FIXED_ROWS.epicsConfig};
   }
   const statusLine = inp.paneRows - 1;
   const focusOff = epics !== null && buttonOff({act: 'focus', lane: focus?.lane ?? null}) !== '';

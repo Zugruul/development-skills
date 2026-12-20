@@ -36,6 +36,8 @@ export interface FileSourceOptions {
   readonly watch: boolean;
   /** How long a newer view-panel.json is waited for before view.json is read (SLIM_WAIT_MS). */
   readonly slimWaitMs?: number;
+  /** After each refresh that read a changed file: its start and end (epoch ms), for the time log (optime.ts). */
+  readonly onRefresh?: (startMs: number, endMs: number) => void;
 }
 
 /** At most this much of a view.json is read (readBounded); a larger file is a file problem. */
@@ -235,12 +237,16 @@ export class FileSource implements ViewSource {
   }
 
   private async check(): Promise<void> {
+    const t0 = Date.now();
     const dirs = [...this.files];
     const looks = await Promise.all(dirs.map(([dir]) => lookLater(dir)));
     const changed = await Promise.all(dirs.map(([dir, st], i) => readLater(this.reload(dir, st, looks[i] as Look))));
     const any = changed.some(Boolean);
     if (!any && !dirs.some(([, st]) => st.retryFull)) return;
-    if (await this.loadWanted() || any) this.emit();
+    if (await this.loadWanted() || any) {
+      this.emit();
+      this.opt.onRefresh?.(t0, Date.now());
+    }
   }
 
   /** A new lane folder, read at once: nothing of it is on the screen yet. */

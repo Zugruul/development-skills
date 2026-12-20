@@ -25,9 +25,9 @@ uag() { jq -cn --arg n "$1" --arg w "$2" --arg k "$3" --arg s "$4" --arg id "$5"
 uagents() { jq -cs '{agents: (add // {})}'; }
 # a solo lane on its own worktree, every node done, its pull request recorded; status stays open
 ulane() { # lane pr-number
+    u lane new --repo "$U_REPO" --lane "$1" --pattern solo --idea "idea of $1" --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     git -C "$U_REPO" worktree add -q -b "feat/$1" "$U_TMP/wt-$1" main
     git -C "$U_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
-    u lane new --repo "$U_REPO" --lane "$1" --pattern solo --idea "idea of $1" --gate true --branch "feat/$1" --workspace "w-$1" --owner graph >/dev/null
     u lane node --repo "$U_REPO" --lane "$1" --node impl --status "done" --result pass --agent "claude-$1" >/dev/null
     u lane node --repo "$U_REPO" --lane "$1" --node tests --status "done" --result pass >/dev/null
     u lane set --repo "$U_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null

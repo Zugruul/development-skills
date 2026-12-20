@@ -230,6 +230,29 @@ check_eq "undo of the merge: both are rows" '["fast-checkout","new-look"]' "$(jq
 check_eq "every lane closed, the epic open: closeable" '["close","closeable"]' "$(jq -c '.epics[] | select(.id == "new-look") | [.work, .work_text]' <<<"$js")"
 check "show E: closeable in the text" "EPIC new-look · New look · closeable · " "$(epic show new-look)"
 
+echo "== epics: show gives the short PR names that the user set (pr-abbrev) =="
+pa() { ep session --session t setting pr-abbrev "$@"; }
+check_eq "none set: an empty object" "{}" "$(epic show --json | jq -c '.pr_abbrevs')"
+check "status: none, made from the name" "PR-ABBREV $EP_A none (the panel makes one from the name shop)" "$(pa status --repo "$EP_A")"
+check "set for one repository" "PR-ABBREV sp for $EP_A" "$(pa sp --repo "$EP_A")"
+check_eq "is kept in the lane folder" "sp" "$(cat "$EP_A/.git/herdr-graph/pr-abbrev")"
+check "status: the value and where it is from" "PR-ABBREV $EP_A sp (repository)" "$(pa status --repo "$EP_A")"
+mkdir -p "$EP_B/.herdr-graph"; printf 'pr-abbrev: ar\n' >"$EP_B/.herdr-graph/settings.yaml"
+git -C "$EP_A" remote add origin https://example.com/acme/tidy-shop.git
+js="$(epic show --json)"
+check_eq "show --json with pr_abbrevs validates" "" "$(valid epicsShow <<<"$js" 2>&1)"
+check_eq "by the repository name of the remote, else of the folder; also from the repository file" '{"ar":"art","sp":"tidy-shop"}' "$(jq -cS '.pr_abbrevs | to_entries | map({(.value): .key}) | add' <<<"$js")"
+for v in "" "a-b" "toolongname" "x y"; do
+    check_rc "pr-abbrev '$v' is refused" 2 "$(pa "$v" --repo "$EP_A" >/dev/null 2>&1; echo $?)"
+done
+check_rc "pr-abbrev without --repo is refused" 2 "$(pa sp >/dev/null 2>&1; echo $?)"
+check "clear" "PR-ABBREV cleared for $EP_A" "$(pa clear --repo "$EP_A")"
+rm -rf "${EP_B:?}/.herdr-graph"; git -C "$EP_A" remote remove origin
+check_eq "cleared: none again" "{}" "$(epic show --json | jq -c '.pr_abbrevs')"
+check "settings: the pr-abbrev row" '`pr-abbrev`' "$(cat "$PLUGIN/skills/settings/SKILL.md")"
+check "contract: pr_abbrevs" '`pr_abbrevs`' "$(cat "$PLUGIN/references/view-contract.md")"
+unset -f pa
+
 echo "== epics: rule 4, another lane with the same ticket =="
 lane "$EP_A" set --lane cart --key ticket --value SHOP-7 >/dev/null
 check "find --ticket: the epic of that lane" "EPIC fast-checkout" "$(epic find --ticket SHOP-7)"
@@ -659,6 +682,32 @@ epic make initiative --name Whisky >/dev/null
 check "an id finds its row, also when another kind has that name" "EPIC whisky · done when y" "$(epic set whisky --done y)"
 check "a name finds the open row, not the closed one of another kind" "INITIATIVE whisky-2 · Scotch" "$(epic rename Whisky --name Scotch)"
 
+echo "== epics: a new lane with no --input epic =="
+EP_KEEP="$EP_STATE" EP_STATE="$EP_TMP/fit/state/herdr-graph/epics" EP_C="$EP_TMP/fit/pay"
+git init -q -b main "$EP_C" && git -C "$EP_C" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+out="$(lane "$EP_C" new --lane quiet --pattern solo --idea "make checkout faster" --gate true)"; rc=$?
+check_rc "no open epic: the lane starts (0)" 0 "$rc"
+check_absent "no open epic: no epic line" "EPIC" "$out"
+epic make epic --name "Fast checkout" --done "A buyer pays in one step" >/dev/null
+epic make epic --name "New look" --done "Each page has the new colours" >/dev/null
+out="$(lane "$EP_C" new --lane pay-step --pattern solo --idea "make checkout faster" --gate true)"; rc=$?
+check_rc "an epic fits: the lane starts (0)" 0 "$rc"
+check "an epic fits: says which and why" "EPIC CHOSEN pay-step: no --input epic; the idea shares checkout, step with epic fast-checkout" "$out"
+check_eq "an epic fits: .inputs.epic" '"fast-checkout"' "$(ljq "$EP_C" pay-step '.inputs.epic')"
+out="$(lane "$EP_C" new --lane readme --pattern solo --idea "fix a typo in the readme" --gate true)"; rc=$?
+check_rc "no epic fits: the lane starts (0)" 0 "$rc"
+check "no epic fits: says so" "NO EPIC FIT readme: no --input epic, and no open epic clearly fits; ask the user or leave it in no epic (under AFK: leave it)" "$out"
+check "no epic fits: names the open epics" "epic fast-checkout · Fast checkout"$'\n'"epic new-look · New look" "$out"
+check_eq "no epic fits: no epic" "null" "$(ljq "$EP_C" readme '.inputs.epic')"
+out="$(lane "$EP_C" new --lane both --pattern solo --idea "checkout with the new look" --gate true)"
+check "two epics fit as well: none is chosen" "NO EPIC FIT both" "$out"
+check_eq "two epics fit as well: no epic" "null" "$(ljq "$EP_C" both '.inputs.epic')"
+out="$(lane "$EP_C" new --lane plain --pattern solo --idea "make checkout faster" --gate true --input epic=none)"; rc=$?
+check_rc "epic=none: the lane starts (0)" 0 "$rc"
+check_absent "epic=none: no epic line" "EPIC" "$out"
+check_eq "epic=none: no epic" "null" "$(ljq "$EP_C" plain '.inputs.epic')"
+EP_STATE="$EP_KEEP"
+
 echo "== epics: the skill, the router and the contract =="
 sk="$(cat "$PLUGIN/skills/epic/SKILL.md" 2>/dev/null)"
 rt="$(cat "$PLUGIN/references/router.md")"
@@ -673,7 +722,7 @@ check "router: small repairs get no epic" "small repair" "$rt"
 check "router: what is next names the closeable epics" 'Closeable: Faster checkout' "$rt"
 check "router: start task X is a new lane of any type" "start task: X" "$rt"
 check "router: the lane type task keeps its name" 'lane type `task`' "$rt"
-check "router: AFK adds no lane to a list" "AFK never adds a lane to an approved list" "$rt"
+check "router: under AFK a list is a tier 2 choice with a second opinion" 'Under AFK a list is a split of work into lanes: decide it as a tier 2 `choice` with a fresh second opinion' "$rt"
 check "contract: the file" '`view-epics.json`' "$vc"
 check "contract: the show object" "epicsShow" "$vc"
 check "README: the Epics section" "## Epics" "$(cat "$PLUGIN/README.md")"

@@ -2,7 +2,7 @@
 // The mode says who takes the keys: the list, a popup without a field (confirm, help), or the Look
 // popup (its rows and styles). A text box (the filter, the answer) reads its own: input/text-keys.ts.
 
-export type KeyMode = 'list' | 'popup' | 'look';
+export type KeyMode = 'list' | 'popup' | 'look' | 'epicsConfig';
 
 import type {Key} from 'ink';
 import type {Intent} from '../state/intent.js';
@@ -13,6 +13,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
   if (MOUSE.test(input)) return null;
   if (key.escape) return {type: 'back'};
   if (mode === 'look') return lookKey(input, key);
+  if (mode === 'epicsConfig') return epicsConfigKey(input, key);
   // Enter confirms in a popup; in the list it acts on the row.
   if (key.return) return mode === 'list' ? {type: 'activate'} : {type: 'submit'};
   if (key.backspace || key.delete) return null;
@@ -106,6 +107,25 @@ function lookKey(input: string, key: Key): Intent | null {
   }
 }
 
+/** The keys of the epics settings popup (model/epics-cells.ts EPICS_CONFIG_HINT). */
+function epicsConfigKey(input: string, key: Key): Intent | null {
+  if (key.upArrow) return {type: 'move', delta: -1};
+  if (key.downArrow) return {type: 'move', delta: 1};
+  if (key.return) return {type: 'epicsConfigSet', op: 'toggle'};
+  if (key.pageUp || key.pageDown || key.tab || key.ctrl || key.meta) return null;
+  switch (input) {
+    case 'j': return {type: 'move', delta: 1};
+    case 'k': return {type: 'move', delta: -1};
+    case 'g': return {type: 'edge', to: 'first'};
+    case 'G': return {type: 'edge', to: 'last'};
+    case ' ': return {type: 'epicsConfigSet', op: 'toggle'};
+    case 'o': return {type: 'epicsConfigSet', op: 'only'};
+    case 'a': return {type: 'epicsConfigSet', op: 'all'};
+    case 'C': return {type: 'epicsConfig'};
+    default: return null;
+  }
+}
+
 /** ESC [ digits and ; ending in ~ or a letter, the ESC optional; at least one digit, so "[" and "[a" stay keys. Mapped keys come with no input. */
 const UNKNOWN_CSI = /\x1b?\[[0-9][0-9;]*[~A-Za-z]/g;
 
@@ -138,7 +158,7 @@ export function keysToIntents(raw: string, key: Key, mode: KeyMode): Intent[] {
 /** The key help, one source for the footer and the help popup. */
 export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['`', 'the top tabs: control (the lanes), epics (the epics with their lanes) or standup (everything done since the start, what still goes); a click on a name too'],
-  ['epics screen', 'above the table the MONITORING group of control, with its keys and clicks (Enter or a second click unfolds a monitor, 1-7 open its details here) · ↑↓ j k PgUp PgDn g G select · Enter folds or opens an epic, opens the details of a task here (Esc closes them), opens a pull request in the browser, shows the "done when" of a closed epic · Space ← → fold, open an epic, or the pull requests of a task (← on a folded task: its epic) · - + fold, open all · f or [f focus] goes to the agent of the selected task or monitor (grey: no live agent there) · a o O s act on the selected task (o on a pull request: that one); on another row, and for s and O, on the item of the card · x moves a DONE task to closed · n b e d the next task of that kind · / filters by name · Esc clears the filter, then goes back to control · with no epic and no initiative: Enter on [set up epics], or a click, opens a text box; its text goes to the orchestrator, which proposes epics · with the details open, the keys of the detail act on them, as on control'],
+  ['epics screen', 'above the table the MONITORING group of control, with its keys and clicks (Enter or a second click unfolds a monitor, 1-7 open its details here) · ↑↓ j k PgUp PgDn g G select · Enter folds or opens an epic, opens the details of a task here (Esc closes them), opens a pull request in the browser, shows the "done when" of a closed epic · Space ← → fold, open an epic, or the pull requests of a task (← on a folded task: its epic) · - + fold, open all · f or [f focus] goes to the agent of the selected task or monitor (grey: no live agent there) · a o O s act on the selected task (o on a pull request: that one); on another row, and for s and O, on the item of the card · x moves a DONE task to closed · n b e d the next task of that kind · the PRs column: the pull requests of each epic and task, oldest first (purple merged, red closed, grey draft, green open); a click on a number opens it · C or [configure] opens the settings: the states that show (Space toggles, o only this state, a all states), the columns, the order, fold or open every epic; kept in panel-ui.json · / filters by name · Esc clears the filter, then goes back to control · with no epic and no initiative: Enter on [set up epics], or a click, opens a text box; its text goes to the orchestrator, which proposes epics · with the details open, the keys of the detail act on them, as on control'],
   ['standup screen', '↑↓ j k PgUp PgDn g G select (a day, a repository or a change) · Enter opens the details of the lane here at its standup tab (Esc closes them), or folds a heading · Space ← → fold, unfold a day or a repository (← on a change: its repository) · - + collapse, expand every day · o its PR · s or [share] shares every update of it (a heading: every change under it) · c the note to paste into Slack (on a day heading, or [copy]: that day only) · A the archive of older updates · Esc back to control'],
   ['↑↓ j k', 'move'],
   ['PgUp PgDn g G', 'page, first, last'],
@@ -159,7 +179,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['o', 'open the pull request'],
   ['O', 'open the files a NEEDS YOU item is about: one at once; several in a list (↑↓, Enter opens, Esc closes); a click on its [open] buttons too'],
   ['r', 'refresh now'],
-  ['N', '[N address all] (on the NEEDS YOU header, folded or open; left of [collapse] when open): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
+  ['N', '[N address all] (on the NEEDS YOU header, folded or open; left of [collapse] when open; and at the right of the next move card\'s also: line, with 2 or more NEEDS YOU items): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; a failed or landable lane: the first button of its card, [fix] (its orchestrator repairs it), [approve merge] or [mark ready] (press twice); an INGESTION row: start its proposal or next item now (ingest.sh start)'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed, an ingest lane too (MONITORING, INGESTION or DONE; its button [x move to closed]), after a yes · a note (NOTES): press twice (the first shows a red [confirm deletion?]) to delete it'],
   ['i', '[dismiss] of the next move card: press twice (the first shows a red [confirm?]). The card of a lane stays away until its problem changes; the lane goes on as before'],

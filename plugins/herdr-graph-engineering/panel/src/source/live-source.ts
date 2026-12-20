@@ -49,6 +49,8 @@ export interface LiveSourceOptions {
   readonly clockMs: number;
   /** The epics: epic.sh and its file; without it the panel has none. */
   readonly epics?: EpicsSourceOptions;
+  /** After each refresh of the lane folders that read a changed file (FileSource onRefresh). */
+  readonly onRefresh?: (startMs: number, endMs: number) => void;
 }
 
 interface SessionState {
@@ -91,7 +93,7 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
     const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});
     const files = toFiles(n['files']);
     needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts, ...(n['group'] === true ? {group: true} : {}),
-      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
+      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('pane', n['pane']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
   }
   return needs;
 }
@@ -136,7 +138,7 @@ export class LiveSource implements ViewSource {
   private closed = false;
 
   constructor(private readonly opt: LiveSourceOptions) {
-    this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch});
+    this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch, ...(opt.onRefresh ? {onRefresh: opt.onRefresh} : {})});
     this.epics = opt.epics ? new EpicsSource(opt.epics, () => this.emit()) : null;
     this.ghStamp = stampNow(opt.ghStatusPath);
     if (this.ghStamp !== 'missing') this.takeGh(readBoundedSync(opt.ghStatusPath, STATUS_MAX));
@@ -350,7 +352,9 @@ export class LiveSource implements ViewSource {
   private build(): ViewSnapshot {
     const lanes = this.files.current();
     const sorted = [...this.sessions.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    const needs = sorted.flatMap(([, st]) => st.needs);
+    // a need linked to a lane that still works waits under that lane (view.json waiting_needs), not under NEEDS YOU
+    const held = new Set(lanes.lanes.flatMap((l) => (l.waiting_needs ?? []).map((w) => `${w.session}:${w.id}`)));
+    const needs = sorted.flatMap(([, st]) => st.needs).filter((n) => !held.has(`${n.session}:${n.id}`));
     const notes = sorted.flatMap(([, st]) => st.notes);
     const problems = [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
       ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)];

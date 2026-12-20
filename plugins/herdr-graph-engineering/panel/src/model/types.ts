@@ -167,6 +167,25 @@ export interface MonitorFacts {
   readonly source?: string;
   /** On WSL, the Windows form of source (wslpath -w); missing elsewhere. */
   readonly source_win?: string;
+  /** A failed check (view.json monitor.check_failed, src/view.sh): one card item with [why] and [fix]; missing while no check failed. */
+  readonly check_failed?: MonitorCheckFailed;
+}
+
+/** A failed monitor check as one item: under NEXT (tier next) or NEEDS YOU (tier needs); fix: the one safe recovery, sent to the orchestrator. */
+export interface MonitorCheckFailed {
+  readonly node: string;
+  readonly agent: string;
+  readonly check: string;
+  /** The report path the step named; '' when none. */
+  readonly ref: string;
+  readonly at: string;
+  /** The report's last "check <n>: <ok|warn|fail>, ..." line; '' when the report has none. */
+  readonly summary: string;
+  readonly fails: number;
+  /** The newest open finding id, or ''. */
+  readonly finding: string;
+  readonly tier: 'next' | 'needs';
+  readonly fix: {readonly kind: 'route' | 'rerun'; readonly text: string};
 }
 
 /** An ingest lane's row facts (view.json ingest, src/view.sh from its status.json, references/ingest.md). */
@@ -570,6 +589,10 @@ export interface Lane {
   readonly ingest?: IngestFacts;
   /** The ingest lane and item a lane was fed from (view.json ingest_from); absent for every other lane. */
   readonly ingest_from?: {readonly lane: string; readonly id: string};
+  /** The session needs linked to the lane that wait while it works (view.json waiting_needs, src/view.sh WAITING_NEEDS_JQ): not under NEEDS YOU until it settles. */
+  readonly waiting_needs?: readonly {readonly session: string; readonly id: number; readonly title: string}[];
+  /** The lane's lifecycle (view.json lifecycle, model/lifecycle.ts); absent when the lane joined none. */
+  readonly lifecycle?: LaneLifecycle;
   /** The line engine.sh why prints, as the engine computed it. */
   readonly why?: string;
   /** The first unmet step on the way to MERGED. kind: "node", a graph node, or "post", a step after the pull request (a node may be named pr); absent from an older engine. */
@@ -708,6 +731,8 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
+  readonly pane?: string;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
   /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */
@@ -802,6 +827,8 @@ export interface Initiative {
 export interface EpicsShow {
   readonly warning: string;
   readonly missing: readonly string[];
+  /** The short names of the repositories that the user set (session.sh setting pr-abbrev), by repository name: model/pr-abbrev.ts. */
+  readonly pr_abbrevs?: Readonly<Record<string, string>>;
   readonly initiatives: readonly Initiative[];
   readonly epics: readonly Epic[];
   readonly none: EpicGroup;
@@ -837,4 +864,34 @@ export interface ViewSnapshot {
   readonly standupError?: string;
   /** The epics; missing when nothing gives them (an older engine, no file of the epics yet). */
   readonly epics?: EpicsRead;
+}
+
+/** One stage of a lane's lifecycle (view.json lifecycle.stages). */
+export interface LifecycleStage {
+  readonly id: string;
+  readonly on: string;
+  readonly by: 'plugin' | 'me';
+  readonly status: string | null;
+  readonly manual: boolean;
+  readonly lane: 'done' | 'closed' | null;
+  readonly done: boolean;
+  /** When the lane entered it, and who moved it (plugin, me, catch-up). */
+  readonly at: string | null;
+  readonly who: string | null;
+}
+
+/** A lane's lifecycle (view.json lifecycle, references/lifecycle.md). */
+export interface LaneLifecycle {
+  readonly name: string;
+  readonly file: string | null;
+  readonly items: readonly string[];
+  readonly stage: string | null;
+  readonly status: string | null;
+  readonly lane: 'done' | 'closed' | null;
+  /** When the lane entered its stage: a stage may take days. */
+  readonly since: string | null;
+  readonly stages: readonly LifecycleStage[];
+  readonly next: {readonly id: string; readonly on: string; readonly by: 'plugin' | 'me'; readonly status: string | null} | null;
+  readonly problem: {readonly stage: string; readonly at: string | null} | null;
+  readonly deploy_window: string | null;
 }

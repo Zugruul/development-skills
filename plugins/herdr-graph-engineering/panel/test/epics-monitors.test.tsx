@@ -53,14 +53,16 @@ test('the rows are the rows of control: heading, order, texts and folds; then on
       const n = c.epics?.monitors.length ?? 0;
       assert.equal(n, flipped.size ? 6 : 4);
       assert.equal(c.epicsDrawn?.[n]?.length, 0);
-      assert.match(lineText(c.epicsDrawn?.[n + 1] ?? []), columns === 48 ? /A GREEN GARDEN/ : /^EPIC +STATE/);
+      assert.match(lineText(c.epicsDrawn?.[n + 1] ?? []), /\[configure\]$/, 'the line of the filter and [configure] first');
+      assert.match(lineText(c.epicsDrawn?.[n + 2] ?? []), columns === 48 ? /A GREEN GARDEN/ : /^EPIC +STATE/);
     }
   }
 });
 
 test('no monitor: the screen of before, with no heading and no empty line', () => {
   assert.deepEqual(ctxOf(ON, NONE).epics?.monitors, []);
-  assert.match(lineText(ctxOf(ON, NONE).epicsDrawn?.[0] ?? []), /^EPIC/);
+  assert.match(lineText(ctxOf(ON, NONE).epicsDrawn?.[0] ?? []), /\[configure\]$/);
+  assert.match(lineText(ctxOf(ON, NONE).epicsDrawn?.[1] ?? []), /^EPIC/);
 });
 
 test('a monitor of an epic is one monitor and one task: the counts of the epic stay, b e d find it once', () => {

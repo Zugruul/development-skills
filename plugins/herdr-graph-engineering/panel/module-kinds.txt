@@ -16,6 +16,7 @@ data model/pause.ts
 data model/closed-message.ts
 data model/closed-target.ts
 data model/alert-why.ts
+data model/monitor-check.ts
 data model/node-file.ts
 data model/fixture.ts
 data model/start-message.ts
@@ -47,8 +48,11 @@ data model/look.ts
 data model/next-move.ts
 data model/reason.ts
 data model/lane-next.ts
+data model/lifecycle.ts
 data model/epics.ts
+data model/epics-config.ts
 data model/epics-message.ts
+data model/pr-abbrev.ts
 data model/keep.ts
 data model/editor.ts
 data model/button-state.ts
@@ -63,6 +67,7 @@ cell model/rows.ts
 cell model/rows-cache.ts
 cell model/lines.ts
 cell model/detail-lines.ts
+cell model/lifecycle-lines.ts
 cell model/popup-lines.ts
 cell model/layout.ts
 cell model/flow-tall.ts

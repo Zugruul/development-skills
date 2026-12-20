@@ -152,7 +152,7 @@ const motion = (x: number, y: number): string => `\x1b[<35;${x};${y}M`;
 
 test('PTY: pointer once on enter, default on leave, default on exit', {skip: !hasScript && 'needs script (util-linux)'}, async () => {
   const rows = buildRows(FIXTURE, {flipped: new Set(), allClosed: false, filter: '', width: 58});
-  const CARD = 6; // the next move card under the strip (30 rows: the full card, with a Reason of 2 lines and its also: line)
+  const CARD = 7; // the next move card under the strip (30 rows: the full card, with a Reason of 3 lines beside its id and its also: line)
   const laneLine = rows.findIndex((r) => r.kind === 'lane') + 2 + CARD; // under the top tabs
   const blank = rows.findIndex((r) => r.kind === 'header' && r.section !== 'needs') + 2 + CARD; // a section header's title (not NEEDS YOU, which folds): no target
   let afterLeave = '';

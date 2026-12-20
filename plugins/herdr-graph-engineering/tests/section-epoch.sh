@@ -46,8 +46,9 @@ done
 # panel: each panel action runs hx.sh or a script below, and those check the epoch at that moment.
 # trial only starts the command of a trial, with DIR/state as its state folder and no Herdr of the user:
 # the epoch of the user's state says nothing about it, and each script in the trial checks the trial's
-# own epoch (both are checked below).
-P_READONLY=" await-env baseline bump-at-merge check-pattern check commit-check data-rules design-system docs-only engine-preflight findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table trial ui-report-check video-preflight wait "
+# own epoch (both are checked below). browser-cmd only prints the command that opens a page; it opens
+# nothing and acts on no lane.
+P_READONLY=" await-env baseline browser-cmd bump-at-merge check-pattern check commit-check data-rules design-system docs-only engine-preflight findings-check guard lane-types make-review-stack measure panel-ink panel-sources preflight ready review-owner review-table trial ui-report-check video-preflight wait "
 for f in "$PLUGIN"/scripts/*.sh; do
     s="$(basename "$f" .sh)"
     case "$P_READONLY" in *" $s "*) continue ;; esac

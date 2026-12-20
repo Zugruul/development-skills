@@ -31,9 +31,7 @@ export const IngestRow = memo(function IngestRow({lane, folded, selected, width}
         <Text color={theme.grey}>{t.slice(line.buf[1], line.fed[0])}</Text>
         <Text color={fedColor}>{t.slice(line.fed[0], line.fed[1])}</Text>
         <Text bold={err} color={err ? theme.red : theme.grey}>{t.slice(line.fetch[0], line.fetch[1])}</Text>
-        <Text>{t.slice(line.fetch[1], line.stop)}</Text>
-        <ButtonText text="[stop]" bold />
-        <Text> </Text>
+        <Text>{t.slice(line.fetch[1], line.close)}</Text>
         <ButtonText text="x" bold />
       </Text>
     </Box>

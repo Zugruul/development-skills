@@ -69,6 +69,19 @@ test('the answer popup shows the chosen question in full, not the lane\'s joined
   assert.match(answerLines(two, {kind: 'question', id: 4}, 60).map(lineText).join('\n'), /Detail: 8080 or 9090\./);
 });
 
+test('the answer popup shows a finding question line by line: sections and numbered options, never one paragraph', () => {
+  const text = 'Finding F1 needs your decision (monitor m, round 1).\n\nWhat is wrong: the build waits.\nWhy it matters: work stalls.\n\nWhat we can do (answer with the number or the option text):\n1. fix it (recommended): rerun the build\n2. dismiss: close the finding, nothing changes';
+  const lane: Lane = {...base, questions: [{...q(5, 'finding F1', text), kind: 'finding'}]};
+  const lines = answerLines(lane, {kind: 'question', id: 5}, 80).map(lineText);
+  const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
+  assert.ok(at(/^Finding F1 needs your decision/) >= 0);
+  assert.ok(at(/^What is wrong: the build waits\.$/) > at(/^Finding F1/));
+  assert.ok(at(/^Why it matters/) > at(/^What is wrong/));
+  assert.ok(at(/^1\. fix it/) > at(/^What we can do/));
+  assert.ok(at(/^2\. dismiss/) === at(/^1\. fix it/) + 1, 'each option on its own line');
+  assert.ok(lines.some((l) => l === ''), 'blank lines between the sections stay');
+});
+
 test('mounted: a on a lane with two questions shows the picker with both titles', async () => {
   const {render} = await import('ink-testing-library');
   const {App} = await import('../src/ui/App.js');

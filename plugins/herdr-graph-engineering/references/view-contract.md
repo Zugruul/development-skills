@@ -47,14 +47,17 @@ A front end also reads files that are not in this contract: the session files (`
 | Field | Present when |
 | --- | --- |
 | `costs` | `costs.sh` collected the lane |
-| `monitor` | the lane is an open monitor lane |
+| `monitor` | the lane is an open monitor lane; `monitor.check_failed` while its agent's last check step failed (`{node, agent, check, ref, at, summary, fails, finding, tier, fix: {kind, text}}`): a front end shows it as one item, under NEXT (tier `next`) or NEEDS YOU (tier `needs`), with [why] and [fix] ([monitor.md](monitor.md), "A failed check") |
 | `ingest` | the lane is an ingest lane with a status file; `ingest.board` holds every task of its last fetch with its upstream `status` and the `lanes` that work on it, and `ingest.board.statuses` the statuses to show, in order. Optional: each task's `assignees` and `group`, and the board's `me`, `done_days`, `workflow` and `sections`; a front end shows the board only in the lane's detail (references/ingest.md, The view) |
 | `ingest_from` | an ingest lane fed the lane |
+| `waiting_needs` | the view was built by a release that knows it (an empty list when none): the session needs linked to the lane (`session.sh add --list needs --lane L --repo R`) while the lane is not settled (an agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user), as `{session, id, title}`; each also adds the attention line `waiting for the lane: <title>`. A front end leaves them out of NEEDS YOU and shows that line under the lane; once the lane settles they are back under NEEDS YOU |
+| `lifecycle` | the lane joined a lifecycle ([lifecycle.md](lifecycle.md)): `{name, file, items, index, count, since, stages: [{id, on, by, status, manual, lane, done, at, who}], stage, status, lane, next: {id, on, by, status, manual}, problem, deploy_window}`; the panel shows the stage and, when `next.by` is `me`, the user's button for `next.on` (and `[problem]`) |
 | `review` | the lane is open and a review summary exists (it can also be null) |
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
+| `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
 | `dismissed_cards` | the user dismissed a card of the lane |
-| `manual` | an event stayed unhandled after two reminders (then always `true`) |
+| `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
 | `gh` | an older engine wrote the entry; `view-repos.json` has it now |
 
@@ -158,6 +161,7 @@ Rules:
 - The entry with the id `""` holds the lanes with no epic, and lists only its open lanes. A monitor or ingest lane with no epic is not counted.
 - The order of `epics` and `initiatives` in `epicsShow` and `epics.json` is the order of the user. Do not sort them by state of the work: the list must not jump.
 - `warning` in `epicsShow` is one sentence when the list is lost or broken: show it once. `missing` names the repositories whose engine did not write the file yet.
+- `pr_abbrevs` in `epicsShow` holds the short names that the user set (`session.sh setting pr-abbrev`, or the key `pr-abbrev` of `.herdr-graph/settings.yaml`), by the repository name of its pull request URLs. A front end puts the short name before each number of the PRs column (`ds#12`), and makes one from the name for a repository without one (panel `model/pr-abbrev.ts`). With one repository on the whole screen a number stays bare (`#12`).
 - `epic` in a lane entry of `view.json`, `view-panel.json` and `view.d/` is the same id; `created` is when the lane was made. `priority` is the lane's priority (`emergency`, `high`, `normal` or `low`), empty when the user set none: a front end puts an `emergency` lane first. All three are absent in an older view.
 
 ## view.d and view.seq

@@ -5,6 +5,8 @@
 
 import {laneKey, prLabel, prTone, type PrTone} from './derive.js';
 import {cleanText} from './clean.js';
+import {EPICS_CONFIG, epicState, type EpicsConfig} from './epics-config.js';
+import {abbrevs} from './pr-abbrev.js';
 import type {Row} from './row-model.js';
 import type {Epic, EpicGroup, EpicLane, EpicOpen, EpicsRead, EpicsShow, EpicWork, Lane, PullRequest, Screen} from './types.js';
 
@@ -54,6 +56,7 @@ export function parseEpics(text: string): EpicsShow {
     initiatives: list(v['initiatives']).map((i) => ({id: str(i['id']), name: line(i['name']) || str(i['id'])})),
     epics: list(v['epics']).filter((e) => str(e['id']) !== '').map(toEpic),
     none: toGroup(isObject(v['none']) ? v['none'] : {}),
+    pr_abbrevs: Object.fromEntries(Object.entries(isObject(v['pr_abbrevs']) ? v['pr_abbrevs'] : {}).map(([k, a]) => [k, line(a).replace(/[^A-Za-z0-9]/g, '').slice(0, 8)]).filter(([k, a]) => k !== '' && a !== '')),
   };
 }
 
@@ -119,6 +122,16 @@ export interface EpicTaskItem extends Fold {
   readonly lane: Lane | null;
   readonly prs: number;
   readonly fold: string;
+  /** Its pull requests for the PRs column, oldest first. */
+  readonly pulls: readonly EpicPull[];
+}
+
+/** A pull request of the PRs column: its number as the lists name it ("#42", "shed#12"), its tone and its link. */
+export interface EpicPull {
+  readonly text: string;
+  readonly number: number;
+  readonly tone: PrTone;
+  readonly url: string;
 }
 
 /** A pull request of an open task's line: label and tone as on the control screen (model/derive.ts prLabel, prTone). */
@@ -142,12 +155,12 @@ export const monitorItemId = (rowId: string): string => `m:${rowId}`;
 
 /** A row of the table. */
 export type EpicTableItem =
-  | ({readonly kind: 'epic'; readonly id: string; readonly epic: Epic; readonly ready: boolean} & Fold)
+  | ({readonly kind: 'epic'; readonly id: string; readonly epic: Epic; readonly ready: boolean; readonly pulls: readonly EpicPull[]} & Fold)
   | EpicTaskItem
   | EpicPrItem
   | ({readonly kind: 'none'; readonly id: string; readonly open: number} & Fold)
   | ({readonly kind: 'done'; readonly id: string; readonly count: number} & Fold)
-  | {readonly kind: 'closed'; readonly id: string; readonly epic: Epic};
+  | {readonly kind: 'closed'; readonly id: string; readonly epic: Epic; readonly pulls: readonly EpicPull[]};
 
 /** [set up epics] above the table, while there is no epic and no initiative. */
 export interface EpicSetupItem {
@@ -181,6 +194,8 @@ export interface EpicsView {
   readonly tasks: readonly EpicTask[];
   /** What shows in place of the list while no group shows. */
   readonly empty: readonly string[];
+  /** The epics that the state filter of the settings hides (model/epics-config.ts). */
+  readonly hidden: number;
 }
 
 const isItem = (e: EpicEntry): e is EpicTableItem => e.kind !== 'head' && e.kind !== 'note';
@@ -224,7 +239,33 @@ export function lanePrs(lane: Lane): NamedPr[] {
   });
 }
 
-/** The pull request lines of a task (lanePrs). */
+/** The short repository name before a number: by the slug of a pull request ("" while the screen has one repository only). */
+export type ShortName = (slug: string) => string;
+const NO_SHORT: ShortName = () => '';
+
+/** The slug of a pull request of a lane: from its URL, else the name of the lane's folder. */
+export const prSlug = (lane: Lane, p: PullRequest): string => slugOf(p.url) || lane.repo;
+
+/** The order of the PRs column: open, then draft, merged and closed; the newest (the highest number) first in each. */
+const TONE_RANK: Readonly<Record<PrTone, number>> = {open: 0, approved: 0, changes: 0, unknown: 0, draft: 1, merged: 2, closed: 3};
+
+/** The pull requests of the PRs column of these lanes: each one once, as "ds#12" (short), open ones first (TONE_RANK). */
+export function lanePulls(lanes: readonly (Lane | null)[], short: ShortName = NO_SHORT): EpicPull[] {
+  const seen = new Set<string>();
+  const out: EpicPull[] = [];
+  for (const l of lanes) {
+    for (const p of l ? l.prs : []) {
+      const text = `${short(prSlug(l as Lane, p))}#${p.number}`;
+      const id = p.url || text;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      out.push({text, number: p.number, tone: prTone(p), url: p.url});
+    }
+  }
+  return out.sort((a, b) => TONE_RANK[a.tone] - TONE_RANK[b.tone] || b.number - a.number);
+}
+
+/** The pull request lines of a task (lanePrs), as the details name them. */
 export function taskPrs(task: EpicTaskItem): EpicPrItem[] {
   return (task.lane ? lanePrs(task.lane) : []).map(({pr, label, tone, url}) => ({kind: 'pr', id: `p:${task.key}:${url || pr.number}`, task, label, tone, url}));
 }
@@ -250,7 +291,7 @@ const isReady = (e: Epic): boolean => e.work === 'close' && e.state === 'open';
 /** The sentence that says when the epic is finished. */
 export const doneWhen = (e: Epic): string => `done when: ${e.done || 'not set'}`;
 
-/** The next step of an epic, from its state: X is its first open task with that state. */
+/** The next step of an epic, from its state: X is its first open task with that state. The epics screen shows its PRs column in the place of this text. */
 export function nextStep(e: Epic): string {
   if (e.state === 'parked') return '';
   if (isReady(e)) return 'check "done when"';
@@ -271,10 +312,18 @@ export function nextStep(e: Epic): string {
  * the initiatives, epics and tasks whose name has it; a task that it finds opens its epic, and the
  * folds stay as they are. read undefined: no file of the epics yet.
  */
-export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<string, Lane>, folds: EpicFolds, filter: string, now: string): EpicsView {
+export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<string, Lane>, folds: EpicFolds, filter: string, now: string, config: EpicsConfig = EPICS_CONFIG): EpicsView {
   const read = given ?? NO_FILE;
   const d = read.data;
-  if (!d) return {notes: [], setup: false, groups: [], items: [], tasks: [], empty: read.error ? [read.error, 'r tries again'] : [READING]};
+  if (!d) return {notes: [], setup: false, groups: [], items: [], tasks: [], empty: read.error ? [read.error, 'r tries again'] : [READING], hidden: 0};
+  let hidden = 0;
+  // the short repository names of every pull request of the screen; with one repository a bare "#12"
+  const screenLanes = [...d.epics.flatMap((e) => e.lanes), ...d.none.lanes].map((l) => lanes.get(refKey(l))).filter((l): l is Lane => l !== undefined);
+  const short = abbrevs(screenLanes.flatMap((l) => l.prs.map((p) => prSlug(l, p))), d.pr_abbrevs);
+  const shortOf: ShortName = short.of.size > 1 ? (s) => short.of.get(s) ?? '' : NO_SHORT;
+  const shows = (e: Epic): boolean => !config.hidden.includes(epicState(e));
+  const sorted = (es: readonly Epic[]): readonly Epic[] => (config.sort === 'name' ? [...es].sort((a, b) => a.name.localeCompare(b.name)) : es);
+  const epicPulls = (e: Epic): EpicPull[] => lanePulls(e.lanes.map((l) => lanes.get(refKey(l)) ?? null), shortOf);
   const f = filter.toLowerCase();
   const hit = (name: string): boolean => f !== '' && name.toLowerCase().includes(f);
   const groups: EpicEntry[][] = [];
@@ -285,7 +334,7 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
     .map((l) => {
       const lane = lanes.get(refKey(l)) ?? null;
       const fold = `t:${l.repo}#${l.lane}`;
-      return {kind: 'task', id: `t:${refKey(l)}`, key: refKey(l), group, name: l.lane, ref: l, lane, prs: lane?.prs.length ?? 0, fold, ...foldOf(fold, true, false)};
+      return {kind: 'task', id: `t:${refKey(l)}`, key: refKey(l), group, name: l.lane, ref: l, lane, prs: lane?.prs.length ?? 0, fold, pulls: lanePulls([lane], shortOf), ...foldOf(fold, true, false)};
     });
   const keep = (items: readonly EpicTaskItem[]): void => { for (const i of items) tasks.push({key: i.key, group: i.group, lane: i.lane, fold: i.fold}); };
   const drawn = (items: readonly EpicTaskItem[]): EpicTableItem[] => items.flatMap((i): EpicTableItem[] => (i.folded ? [i] : [i, ...taskPrs(i)]));
@@ -295,8 +344,9 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
     const named = !f || parent || hit(e.name);
     const found = f !== '' && e.lanes.some((l) => l.place === 'open' && hit(l.lane));
     if (!named && !found) return [];
+    if (!shows(e)) { hidden += 1; return []; }
     const ready = isReady(e);
-    const item: EpicTableItem = {kind: 'epic', id, epic: e, ready, ...foldOf(id, ready, found)};
+    const item: EpicTableItem = {kind: 'epic', id, epic: e, ready, pulls: epicPulls(e), ...foldOf(id, ready, found)};
     const under = taskItems(e, id, named);
     keep(under);
     if (item.folded) return [item];
@@ -304,14 +354,14 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
   };
   const known = new Set(d.initiatives.map((i) => i.id));
   // the live epics of a heading: the open ones, then the closed ones that still have an open task
-  const live = (es: readonly Epic[]): Epic[] => [...es.filter((e) => e.state === 'open'), ...es.filter((e) => e.state === 'closed' && openCount(e) > 0)];
+  const live = (es: readonly Epic[]): Epic[] => [...sorted(es.filter((e) => e.state === 'open')), ...sorted(es.filter((e) => e.state === 'closed' && openCount(e) > 0))];
   const headed = (text: string, es: readonly Epic[], initiative: boolean): void => {
     const under = es.flatMap((e) => epicEntries(e, initiative && hit(text)));
     if (under.length) groups.push([{kind: 'head', text, initiative}, ...under]);
   };
   for (const i of d.initiatives) headed(i.name, live(d.epics.filter((e) => e.initiative === i.id)), true);
   headed('No initiative', live(d.epics.filter((e) => !known.has(e.initiative))), false);
-  headed('Parked', d.epics.filter((e) => e.state === 'parked'), false);
+  headed('Parked', sorted(d.epics.filter((e) => e.state === 'parked')), false);
 
   const alone = taskItems(d.none, NONE_ID, !f);
   if (f ? alone.length : openCount(d.none)) {
@@ -321,20 +371,23 @@ export function epicsScreen(given: EpicsRead | undefined, lanes: ReadonlyMap<str
   }
   const from = Date.parse(now) - DONE_DAYS * 86_400_000;
   const initiativeOf = (e: Epic): string => d.initiatives.find((i) => i.id === e.initiative)?.name ?? '';
-  const done = d.epics.filter((e) => e.state === 'closed' && openCount(e) === 0 && Date.parse(e.closed_at) >= from && (!f || hit(e.name) || hit(initiativeOf(e))));
-  if (done.length) {
+  const done = sorted(d.epics.filter((e) => e.state === 'closed' && openCount(e) === 0 && Date.parse(e.closed_at) >= from && (!f || hit(e.name) || hit(initiativeOf(e)))));
+  if (done.length && config.hidden.includes('done')) hidden += done.length;
+  else if (done.length) {
     const item: EpicTableItem = {kind: 'done', id: DONE_ID, count: done.length, ...foldOf(DONE_ID, true, f !== '')};
-    groups.push(item.folded ? [item] : [item, ...done.map((e): EpicTableItem => ({kind: 'closed', id: `c:${e.id}`, epic: e}))]);
+    groups.push(item.folded ? [item] : [item, ...done.map((e): EpicTableItem => ({kind: 'closed', id: `c:${e.id}`, epic: e, pulls: epicPulls(e)}))]);
   }
 
   const notes = [
     ...(read.error ? [`epics not read: ${read.error} · r tries again`] : []),
     ...(d.warning ? [d.warning] : []),
     ...(d.missing.length ? [`not counted yet: ${d.missing.map((r) => line(r.split('/').filter(Boolean).at(-1) ?? r)).join(', ')}`] : []),
+    ...(short.changed.length && shortOf !== NO_SHORT ? [`PR names made unique: ${short.changed.join(', ')}`] : []),
   ];
   const setup = noEpics(read);
-  const empty = f ? [`No match for "${filter}". Esc clears the filter.`] : setup ? [] : [d.epics.length ? 'Every epic is closed. "show the epics" in the chat lists them.' : 'No epic to show. Make one in the chat.'];
-  return {notes, setup, groups, items: [...(setup ? [{kind: 'setup' as const, id: SETUP_ID}] : []), ...groups.flat().filter(isItem)], tasks, empty: groups.length ? [] : empty};
+  const empty = f ? [`No match for "${filter}". Esc clears the filter.`] : setup ? [] : hidden ? ['The state filter hides every epic. C or [configure] changes it.']
+    : [d.epics.length ? 'Every epic is closed. "show the epics" in the chat lists them.' : 'No epic to show. Make one in the chat.'];
+  return {notes, setup, groups, items: [...(setup ? [{kind: 'setup' as const, id: SETUP_ID}] : []), ...groups.flat().filter(isItem)], tasks, empty: groups.length ? [] : empty, hidden};
 }
 
 // ---- the cursor ----

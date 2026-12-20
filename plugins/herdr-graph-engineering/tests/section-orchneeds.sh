@@ -31,6 +31,15 @@ ng session add --list needs --text x --prompt "-flag" >/dev/null 2>&1
 check_rc "a prompt starting with - is refused (herdr would read a flag)" 2 $?
 ng session add --list notes --text x --prompt y >/dev/null 2>&1
 check_rc "--prompt is only for the needs list" 2 $?
+out="$(ng session add --list needs --title "Approve the prompt" --text "approve the push prompt in pane w9:p3" --pane w9:p3)"
+check "an entry with a pane is added" "ADDED needs 2" "$out"
+check "it keeps the pane the user must act in ([focus] in the panel)" "w9:p3" "$(ng session show --json | jq -r '.needs[1].pane')"
+check "an entry without --pane has no pane" "null" "$(ng session show --json | jq -c '.needs[0].pane')"
+ng session add --list notes --text x --pane w9:p3 >/dev/null 2>&1
+check_rc "--pane is only for the needs list" 2 $?
+ng session add --list needs --text x --pane $'w9\np3' >/dev/null 2>&1
+check_rc "a pane id with a newline is refused" 2 $?
+ng session del --list needs --id 2 >/dev/null
 
 echo "== orchestrator needs: typing a prompt (notify.sh prompt, what the panel runs) =="
 nprompt() { ng notify prompt --session graph --id 1 --index "${1:-0}" 2>&1; }
@@ -52,8 +61,27 @@ nstate idle codex
 nprompt 1 >/dev/null
 check "the second index sends the second prompt" "w1:p1 text go on with the lanes" "$(nsent | grep " text " | tail -1)"
 nstate working
-nprompt >/dev/null
-check "working: nothing is sent yet" "0" "$(nsent | grep -c .)"
+out="$(nprompt)"; rc=$?
+check "working: no key and no text goes into its box" "0" "$(nsent | grep -c .)"
+check "working: the prompt reaches it as a queued message (herdr agent prompt)" "/reload-plugins" "$(jq -r '.agents.graph.last_prompt // ""' "$N_TMP/state.json")"
+check_rc "working: a queued delivery is a success (the panel marks [send] done)" 0 "$rc"
+check "working: it says it was queued" "sent: queued for the busy orchestrator" "$out"
+check "working: nothing waits for an idle orchestrator" "none" "$([ -e "$XDG_STATE_HOME/herdr-graph/sessions/graph.prompt.json" ] && echo waits || echo none)"
+nstate working
+jq -c '.prompt = "blocked"' "$N_TMP/state.json" >"$N_TMP/s.json" && mv "$N_TMP/s.json" "$N_TMP/state.json"
+out="$(nprompt)"; rc=$?
+check_rc "working, and herdr cannot queue it: a failure, never a done [send]" 1 "$rc"
+check "it says why, and to press [send] again" "not sent: orchestrator busy and herdr could not queue the prompt; press [send] to retry" "$out"
+nstate "done" opencode
+out="$(nprompt)"; rc=$?
+check_rc "a prompt typed but not submitted is no done [send]" 1 "$rc"
+# a click from before this change left a waiting mark: the poll delivers it, also while the orchestrator works
+jq -cn '{id: 1, n: 0, text: "/reload-plugins", state: "waiting", since: 4102444800}' >"$XDG_STATE_HOME/herdr-graph/sessions/graph.prompt.json"
+nstate working
+out="$(ng notify prompt --session graph --retry 2>&1)"
+check "a waiting prompt reaches a busy orchestrator as a queued message" "/reload-plugins" "$(jq -r '.agents.graph.last_prompt // ""' "$N_TMP/state.json")"
+check "and its waiting mark ends" "none" "$([ -e "$XDG_STATE_HOME/herdr-graph/sessions/graph.prompt.json" ] && echo waits || echo none)"
+jq -cn '{id: 1, n: 0, text: "/reload-plugins", state: "waiting", since: 4102444800}' >"$XDG_STATE_HOME/herdr-graph/sessions/graph.prompt.json"
 nstate idle
 ng notify prompt --session graph --retry >/dev/null 2>&1
 check "idle again: the waiting prompt is typed" "w1:p1 text /reload-plugins" "$(nsent | grep " text " | tail -1)"

@@ -118,8 +118,8 @@ check "one lane queued to start now" "DID afkinv 2 action items queued as lane a
 check "the start is a recorded decision" "start-queued afkinv-work" "$(ix decide list 2>&1)"
 check "the user item still needs the user, grouped" "1 action item from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
 check_absent "the agent item is not under NEEDS YOU" "scratch check" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv" and (.title | test("action item"))) | .prompts[]')"
-check "under AFK the split suggestion waits under NEEDS YOU" "Split suggestion from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
-check_absent "AFK never splits" "afkinv-item" "$(ls "$I_DIR")"
+check "under AFK the split suggestion is an item for the orchestrator to decide" "Split suggestion from lane afkinv" "$(ix session show --json | jq -r '.needs[] | select(.lane == "afkinv") | .title')"
+check_absent "the engine never splits, also under AFK" "afkinv-item" "$(ls "$I_DIR")"
 check_rc "exactly one follow-up lane" 1 "$(find "$I_DIR" -maxdepth 1 -name 'afkinv-*.yaml' | wc -l | tr -d ' ')"
 ix session afk off >/dev/null
 

@@ -8,6 +8,8 @@
 #             agent's screen; with neither, the item can only name the ref
 #   --file    with a question: a file or folder the user must see to answer it (references/file-refs.md),
 #             repeatable: the panel shows an open button for each. One that does not exist is said and kept
+#   --artifact a link of a pull request artifact the agent uploaded (artifact-proofs), repeatable: recorded
+#             with the node (lane.sh note --node, "artifacts: LINK ..."). A value that is not such a link is said and left out
 #   --closed  a pull request the agent closed or replaced (any repository), repeatable: attached to the lane
 #             (lane.sh pr --add), listed with its CLOSED state, never its own PR
 # Each role's brief ends with this command, run just before its RESULT line; the RESULT line on the
@@ -37,6 +39,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/result.sh
 . "$HERE/src/result.sh"
+# shellcheck source=src/uiasks.sh
+. "$HERE/src/uiasks.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -47,8 +51,8 @@ if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
 fi
 unset HERDR_GRAPH_NEWEST
 
-USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--ask TEXT] [--file 'LABEL | PATH']... [--closed PR-URL]..."
-repo="$(pwd)" lane="" node="" result="" ref="" run="" closed="" ask="" files='[]' noted=""
+USAGE="report.sh --lane L --node N --result pass|changes|fail|question [--ref X] [--run ID] [--repo DIR] [--ask TEXT] [--file 'LABEL | PATH']... [--closed PR-URL]... [--artifact LINK]..."
+repo="$(pwd)" lane="" node="" result="" ref="" run="" closed="" ask="" files='[]' noted="" artifacts=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -65,6 +69,9 @@ while [ $# -gt 0 ]; do
             [ -z "$one" ] || noted="$noted$one"$'\n'
             files="$(jq -c --argjson f "$(file_ref "$2" 2>/dev/null)" --argjson m "$FILES_MAX" '. + [$f] | .[:$m]' <<<"$files")"; shift 2 ;;
         --closed) need_value "$1" $#; closed="$closed $2"; shift 2 ;;
+        --artifact) need_value "$1" $#
+            if printf '%s\n' "$2" | grep -qxE 'https://[^/[:space:]]+/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+/artifacts/[0-9]+'; then artifacts="$artifacts $2"
+            else noted="${noted}NOTE --artifact $2 is not a pull request artifact link: left out"$'\n'; fi; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -91,6 +98,11 @@ words="$(role_words "$role")"
 # the new run, never kept as a late result
 if [ -n "$run" ] && read_json "$file" | jq -e --arg r "$run" --arg n "$node" '(.nodes[$n].closed_runs // []) | index($r) != null' >/dev/null 2>&1; then
     die "NOT CURRENT: run $run of node $node ended before a restart of lane $lane" 6
+fi
+# the artifacts the agent uploaded (artifact-proofs) are recorded with the node, also for a late result
+if [ -n "$artifacts" ] && [ -n "$st" ]; then
+    HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --node "$node" --text "artifacts:$artifacts" >/dev/null 2>&1 ||
+        noted="${noted}NOTE the artifact links of $node were not recorded"$'\n'
 fi
 if [ "$st" != running ]; then
     [ -n "$st" ] || die "NOT RUNNING: node $node of lane $lane is not in the lane" 6
@@ -137,6 +149,9 @@ if ! jq -cn --arg res "$result" --arg ref "$ref" --arg run "$cur" --arg at "$(da
 fi
 printf 'REPORTED %s %s %s\n' "$lane" "$node" "$result"
 [ -z "$noted" ] || printf '%s' "$noted"
+# a node that finished stops the ui-mode servers it recorded (ui-hub.sh serve --lane --node); the hub
+# stays for the lane's next nodes, its close stops it once nothing uses it. A question still needs them
+[ "$result" = question ] || ui_hub_release "$repo" --lane "$lane" --node "$node" --keep-hub
 # the agent's own write: its tick is a request like any other (never HERDR_GRAPH_IN_TICK), and it
 # waits for a tick that runs already (HERDR_GRAPH_TICK_WAIT), so its record is done when it returns
 env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT bash "$HERE/engine.sh" tick --lane "$lane" --repo "$repo" --no-gh --wait 2>/dev/null |

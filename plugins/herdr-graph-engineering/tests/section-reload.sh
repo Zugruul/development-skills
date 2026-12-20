@@ -7,10 +7,12 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 echo "== reload after a self-update =="
 
 R_TMP="$(mktemp -d)"
-rg() { local s="$1"; shift; (cd "$R_TMP" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$R_TMP/config" HERDR_GRAPH_RELOAD_WAIT=2 HERDR_GRAPH_RELOAD_POLL=0.2 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+rg() { local s="$1"; shift; (cd "$R_TMP" && env -u HERDR_PANE_ID -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_PLUGIN_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$R_TMP" HERDR_ENV=1 NO_COLOR=1 XDG_CONFIG_HOME="$R_TMP/config" HERDR_GRAPH_RELOAD_WAIT=2 HERDR_GRAPH_RELOAD_POLL=0.2 HERDR_GRAPH_RELOAD_RECHECK="${R_RECHECK:-1}" bash "$PLUGIN/scripts/$s.sh" "$@"); }
 R_EMPTY=$'────────\n› \n────────'
 R_DRAFT=$'────────\n› my own words\n────────'
 R_DONE=$'❯ /reload-plugins\n  ⎿  Reloaded: 5 plugins\n────────\n› \n────────'
+R_STYLED=$'❯ /reload-plugins\n  ⎿  \e[1mReloaded\e[22m: 5 plugins\n────────\n› \n────────'
+R_WOKE=$'❯ /reload-plugins\n  ⎿  Reloaded: 5 plugins\n❯ graph: plugins reloaded. Resume: ...\n⏺ Resumed.\n────────\n› \n────────'
 rstate() { # status [screen] [kind]
     jq -cn --arg s "$1" --arg scr "${2:-$R_EMPTY}" --arg k "${3:-claude}" \
         '{agents: {graph: {name: "graph", pane_id: "w1:p1", agent: $k, agent_status: $s, screen: $scr}}}' >"$R_TMP/state.json"
@@ -52,6 +54,10 @@ sleep 3
 check "a working orchestrator: no wake" "none" "$(rsent)"
 rstate idle
 rg notify push --session graph >/dev/null 2>&1
+check "the wait ended while it worked: the first later pass checks again first" "none" "$(rsent)"
+sleep 1.2
+rstate idle
+rg notify push --session graph >/dev/null 2>&1
 check "the wait ended while it worked: a later pass wakes it" "the reload was not confirmed" "$(rsent)"
 
 rwant 333
@@ -59,7 +65,7 @@ rstate idle
 rg notify push --session graph >/dev/null 2>&1
 check "a third update: typed" "/reload-plugins" "$(rsent)"
 rstate idle
-check "no Reloaded line within the wait: the wake still goes, and says so" "graph: /reload-plugins was typed after an update; the reload was not confirmed. Resume:" "$(rwoken)"
+check "no Reloaded line within the wait: the wake still goes, and says so" "graph: /reload-plugins was typed after an update; the reload was not confirmed: if the new version is not loaded, ask the user to type /reload-plugins in this chat. Resume:" "$(rwoken)"
 rstate idle
 sleep 3
 rg notify push --session graph >/dev/null 2>&1
@@ -72,5 +78,40 @@ check "a Codex orchestrator: nothing is typed" "none" "$(rsent)"
 sleep 3
 rg notify push --session graph >/dev/null 2>&1
 check "a Codex orchestrator: no wake" "none" "$(rsent)"
+rstate idle "$R_DONE" codex
+rg notify push --session graph >/dev/null 2>&1
+check "a Codex orchestrator with a Reloaded line: no wake" "none" "$(rsent)"
+
+rstate idle "$R_DONE"
+rg notify push --session graph >/dev/null 2>&1
+check "a reload the user typed: one wake" "graph: plugins reloaded. Resume: run the after-a-compaction steps" "$(rsent)"
+rstate idle "$R_DONE"
+rg notify push --session graph >/dev/null 2>&1
+check "two reloads close together: woken once" "none" "$(rsent)"
+sleep 3
+rstate idle "$R_WOKE"
+rg notify push --session graph >/dev/null 2>&1
+check "the wake answered the reload: not woken again" "none" "$(rsent)"
+rstate idle "$R_DONE"
+rg notify push --session graph >/dev/null 2>&1
+check "a later reload the user typed: woken again" "graph: plugins reloaded. Resume:" "$(rsent)"
+
+rwant 555
+sleep 3
+rstate idle
+rg notify push --session graph >/dev/null 2>&1
+check "a fifth update: typed" "/reload-plugins" "$(rsent)"
+rstate idle "$R_STYLED"
+check "a Reloaded line split by styles: confirmed" "graph: plugins reloaded after an update. Resume:" "$(rwoken)"
+
+rwant 666
+rstate idle
+R_RECHECK=3 rg notify push --session graph >/dev/null 2>&1
+check "a sixth update: typed" "/reload-plugins" "$(rsent)"
+rstate idle
+sleep 3.5
+check "the first check missed the reload: no wake yet" "none" "$(rsent)"
+rstate idle "$R_DONE"
+check "the second check sees it: confirmed" "graph: plugins reloaded after an update. Resume:" "$(rwoken)"
 
 rm -rf "${R_TMP:?}"
