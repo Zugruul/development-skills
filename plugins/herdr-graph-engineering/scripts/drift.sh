@@ -239,8 +239,9 @@ view_roots() {
 # seconds (120: two intervals of the loop); a file of its lane folder (lane files, claims, gates, live.json
 # and busy.json when their claims or verdicts changed, ... not the files the tick itself writes), of
 # the state folder or of the config folder is newer than its view.json; or an agent of its open
-# lanes is not in the state (status, seq) its view shows. The engine loop ticks every repository
-# anyway. HERDR_GRAPH_EVENT_TICK_ALL=1: every repository, as before.
+# lanes is not in the state (status, seq) its view shows. The state folder's notes that change many times
+# a minute (repos.map, hook.code, each waiter's .beat and .waiter) do not count, as in src/tickskip.sh: else
+# every pass ticked every repository. The engine loop ticks every repository anyway. HERDR_GRAPH_EVENT_TICK_ALL=1: every repository, as before.
 EVENT_TICK_AGE="${HERDR_GRAPH_EVENT_TICK_AGE:-120}"
 case "$EVENT_TICK_AGE" in '' | *[!0-9]*) EVENT_TICK_AGE=120 ;; esac
 tick_newer() { # lane folder, view.json: the first watched file newer than view.json, if any
@@ -252,7 +253,7 @@ tick_newer() { # lane folder, view.json: the first watched file newer than view.
             -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json.*" -o -path "$d/busy.json.*" -o -path "$d/busy-miss-*" \
             -o -path "$d/streams" -o -path "$d/costs" -o -path "$d/calls" -o -path "$d/feeders" -o -path "$d/closed" \) -prune -o -newer "$vf" -print 2>/dev/null | head -1
         [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json*' -o -name '*.scanned' -o -name '*.rescan' -o -name '*.scan' -o -name 'loop.*' \
-            -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$vf" -print 2>/dev/null | head -1
+            -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -name 'repos.map*' -o -name 'hook.code' -o -name '*.beat' -o -name '*.waiter' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$vf" -print 2>/dev/null | head -1
         [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$vf" -print 2>/dev/null | head -1
     } | head -1
 }
