@@ -22,9 +22,9 @@
 #   hook's copy note (hook.code), each waiter's scan marks (<session>.scanned, .rescan, .scan),
 #   its heartbeat (<session>.beat, touched every 2 s) and its pid note (<session>.waiter)
 #   (0 skips in 40 real lanes);
-# - the view (every built lane's entry: the open lanes and the closed lanes not cached; the
-#   agents), the GitHub facts cache, the HERDR_GRAPH_* settings in the environment and the lane
-#   file's own text are what they were (a key of their checksums);
+# - the lane's own entry of the view (its nodes and their agents: a lane step reads no other entry;
+#   skip_key_lane), the GitHub facts cache, the HERDR_GRAPH_* settings in the environment and the
+#   lane file's own text are what they were (a key of their checksums);
 # - its last full run is at most HERDR_GRAPH_TICK_SKIP_MAX seconds old (300; 0 turns skipping off),
 #   so a rule that waits for time (a stuck timer, a grace) still fires, at most that much later;
 # - that run moved nothing, recorded nothing, was not stopped, did not fail, and did not change its
@@ -97,10 +97,22 @@ skip_key_gh() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
     SKIP_GH="$(printf '%s\n%s' "$SKIP_ENV" "${GH_CACHE:-}" | cksum_dot)"
 }
-# shellcheck disable=SC2034  # SKIP_G is read by engine.sh (lane_skip, lane_tick)
+# shellcheck disable=SC2034  # SKIP_G is read by engine.sh (lane_skip, lane_tick, epics_view_write)
 skip_key_view() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
     SKIP_G="$SKIP_GH.$(printf '%s' "$VIEW" | cksum_dot)"
+}
+# skip_key_lane NAME: SKIP_L is the key of the lane NAME's tick step. A lane step reads only its own
+# entry of the view (view_entry of its lane), so the key holds that entry, not the whole view: a live
+# lane (a running gate's progress, a monitor's clock) changed the view on every tick, so no settled
+# lane was ever skipped (0 skips in about 400 real lane steps). A view the index does not hold keeps
+# the whole view's checksum (SKIP_G).
+# shellcheck disable=SC2034  # SKIP_L is read by engine.sh (lane_skip, lane_tick)
+skip_key_lane() {
+    SKIP_L="$SKIP_G"
+    [ "$SKIP_MAX" -gt 0 ] && [ -n "$SKIP_G" ] && [ "${VIEW_IDX_OK:-0}" -eq 1 ] && [ "${VIEW_IDX_SRC:-}" = "$VIEW" ] || return 0
+    view_entry "$1" null
+    SKIP_L="$SKIP_GH.lane.$(printf '%s' "$VE" | cksum_dot)"
 }
 
 # skip_sum FILE: the checksum of a lane file's text
