@@ -49,7 +49,7 @@ export type Row =
   /** prompt: an orchestrator need's first prompt, which the user sends: the title shows [send], not [start]. */
   /** fold: a grouped orchestrator need (OrchestratorNeed.group): its flip key and whether it is folded; Enter folds or unfolds it. */
   /** open: a ui-design hub decision's page (a ui request, model/requests.ts): the title shows [open], not [start], and [open] or Enter opens it. */
-  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}; readonly open?: string}
+  | {readonly kind: 'title'; readonly id: string; readonly title: string; readonly text: string; readonly dismiss: Dismiss; readonly key?: string; readonly ref?: RequestRef; readonly prompt?: string; readonly fold?: {readonly key: string; readonly folded: boolean}; readonly open?: string; /** The pane of its [focus]: the need's --pane, or the lane agent blocked on a prompt. */ readonly pane?: string}
   /** The answer options of a plan approval question (model/approval.ts), under its NEEDS YOU title: buttons
    * only, line `line` of as many as the options need at the list's width (model/approval-cells.ts needsChoiceLines: [open plan], then the options). */
   | {readonly kind: 'choices'; readonly id: string; readonly key: string; readonly qid: number; readonly line: number}
@@ -114,6 +114,8 @@ export const START_MARK = '[start]';
 export const SEND_MARK = '[send]';
 /** "[open]" in place of [start] on a ui-design hub decision: it opens the lane's hub page. */
 export const OPEN_MARK = '[open]';
+/** A NEEDS YOU item's [focus] (key f): switch Herdr to the pane the user must act in; it types nothing. */
+export const FOCUS_MARK = '[focus]';
 /** "[waiting]" in place of [send] while its prompt waits for the busy orchestrator; a press cancels it. */
 export const WAITING_MARK = '[waiting]';
 
