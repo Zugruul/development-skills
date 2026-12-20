@@ -157,7 +157,7 @@ onode rt3 impl "done" >/dev/null
 check "recording the target drops a pending retry_from, and keeps after in the added entry" "null tests" "$(olf .nodes.impl.retry_from rt3) $(gq rt3 impl '.[-1].after')"
 onew rt4 pair
 yq -i '.graph.tests.retry.max = 3' "$O_DIR/rt4.yaml"  # the lane sets a limit; no pattern does (G.7)
-for i in 1 2 3; do onode rt4 impl "done" >/dev/null; ofail rt4 tests >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
+for _ in 1 2 3; do onode rt4 impl "done" >/dev/null; ofail rt4 tests >/dev/null; ol retry --lane rt4 --node tests >/dev/null; done
 onode rt4 impl "done" >/dev/null; ofail rt4 tests >/dev/null
 before="$(yq -o=json '.goals' "$O_DIR/rt4.yaml")"
 ol retry --lane rt4 --node tests >/dev/null 2>&1; rc=$?

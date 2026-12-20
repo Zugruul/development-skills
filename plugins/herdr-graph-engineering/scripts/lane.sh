@@ -1323,7 +1323,7 @@ node)
     # an implementer's pass at a new head: each gate and review whose pass does not hold on it (the
     # rule of merge.sh, src/owndiff.sh stale_passes) goes back to waiting, and so does the post step of
     # such a review, so the lane is never landable on a check of an older head
-    if [ "$status" = done ] && [ "$result" != fail ] && [ -n "$node_head" ] &&
+    if [ "$status" = "done" ] && [ "$result" != fail ] && [ -n "$node_head" ] &&
         yq -e ".graph[\"$node\"] | .access == \"write\" or ((.agent // \"\") | test(\"implementer\"))" "$file" >/dev/null 2>&1; then
         lj="$(read_json "$file")"
         while IFS=$'\t' read -r sn skind; do

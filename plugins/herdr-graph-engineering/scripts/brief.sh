@@ -114,6 +114,7 @@ followup_record() {
 # now waits for that lane: it leaves NEEDS YOU while the lane works (src/view.sh WAITING_NEEDS_JQ).
 # One NOTE line per such need, so the orchestrator knows the item is held
 held_note() {
+    # shellcheck source=/dev/null  # common.sh is loaded only in this subshell; its globals stay there
     ( . "$HERE/src/common.sh" >/dev/null 2>&1 || exit 0
       for sf in "$(session_dir)"/*.yaml; do
           [ -f "$sf" ] || continue

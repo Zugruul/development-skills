@@ -37,7 +37,7 @@ onode stop impl waiting >/dev/null
 check "a stopped goal shows as stopped" "last impl go on stopped" "$(line stop)"
 
 onew lim pair
-for i in 1 2 3; do onode lim impl "done" >/dev/null; ofail lim tests >/dev/null; ol retry --lane lim --node tests >/dev/null; done
+for _ in 1 2 3; do onode lim impl "done" >/dev/null; ofail lim tests >/dev/null; ol retry --lane lim --node tests >/dev/null; done
 onode lim impl "done" >/dev/null; ofail lim tests >/dev/null; ol retry --lane lim --node tests >/dev/null 2>&1
 check "at the retry limit the failed goal shows" "last tests Gate passes: npm test fail" "$(line lim)"
 # a gate of "true" passes at once in a tick (engine.sh, #716), and status.sh ticks too: these lanes
