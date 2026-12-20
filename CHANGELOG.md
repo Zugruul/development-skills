@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.20 — 2026-12-20
+
+- fix(herdr-graph-engineering): close reads build_output from the primary checkout and the default branch (#1093) (`91e271b0`)
+
 ### v0.149.19 — 2026-12-20
 
 - fix(herdr-graph-engineering): NEEDS YOU items show the real question, the options and the recommended one (#1092) (`b5283a07`)
