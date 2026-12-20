@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.14 — 2026-12-20
+
+- fix(herdr-graph-engineering): shellcheck passes on main again (#1086) (`02f832dc`)
+
 ### v0.149.13 — 2026-12-20
 
 - fix(herdr-graph-engineering): a queued lane whose start condition reads other state is never skipped by the tick (#1085) (`0a451db5`)
