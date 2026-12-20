@@ -56,7 +56,8 @@ out="$(qs lane transition --repo "$Q_REPO" --lane q1 --to working --reason test 
 check_rc "only the engine moves a queued lane" 6 "$rc"
 
 echo "== queued: test_queued_starts_after_merge =="
-# lane a1 merged, as the engine records it
+# lane a1 merged, as the engine records it, just after a tick that waited (a fresh tick skip entry of q1)
+qs engine tick --repo "$Q_REPO" >/dev/null 2>&1
 yq -i '.state = "merged" | .facts.pr = {"number": 7, "url": "https://github.com/o/r/pull/7", "state": "MERGED"}' "$Q_DIR/a1.yaml"
 qst '{}'
 out="$(qs engine tick --repo "$Q_REPO" 2>&1)"
@@ -136,7 +137,8 @@ out="$(HERDR_GRAPH_CAP=1 qs engine tick --repo "$Q_REPO" 2>&1)"
 check "a slot lane waits while the agent cap is reached" "WAIT q5 queued: starts when an agent slot is free (cap 1, 1 running)" "$out"
 check "it stays queued" "queued" "$(ql q5 .state)"
 qst '{}'
-HERDR_GRAPH_CAP=1 qs engine tick --repo "$Q_REPO" >/dev/null 2>&1
+out="$(HERDR_GRAPH_CAP=1 qs engine tick --repo "$Q_REPO" 2>&1)"
+check_absent "the tick does not print the last tick's wait again (no skip of a slot lane)" "WAIT q5 queued" "$out"
 check "a free slot starts it" "working" "$(ql q5 .state)"
 qbranch feat/q6
 qs lane new --repo "$Q_REPO" --lane q6 --pattern solo --idea x --gate true --branch feat/q6 --queued --after done:a1 --path "$Q_TMP/wt-q6" >/dev/null 2>&1
