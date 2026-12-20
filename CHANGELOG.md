@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.18 — 2026-12-20
+
+- fix(herdr-graph-engineering): repositories can name build-output folders for close (#1091) (`2b701432`)
+
 ### v0.149.17 — 2026-12-20
 
 - fix(herdr-graph-engineering): the posting copy comes from GitHub (#1090) (`5f6fa682`)
