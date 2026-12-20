@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.4 — 2026-12-19
+
+- fix(herdr-graph-engineering): a new lane with no epic joins the open epic that fits (#1075) (`35695eed`)
+
 ### v0.149.3 — 2026-12-19
 
 - fix(herdr-graph-engineering): gitlimit and e2e-pr pass on main (#1073) (`1f13bb68`)
