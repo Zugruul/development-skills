@@ -77,9 +77,10 @@ check_eq "a view-cache write: the next tick is still skipped" "skipped" "$([ "$n
 
 echo "== tickcost: the state folder's notes, written between ticks, are no watched files =="
 # the repository map (lane_repos), the hook's copy note (copy_hook_note) and a waiter's scan marks
-# (await.sh): each changes many times a minute, so no lane was skipped (lanes phase 8 s of 33 s)
+# (await.sh), its heartbeat (.beat, every 2 s) and pid note (.waiter): each changes many times a
+# minute, so no lane was skipped (lanes phase 8 s of 33 s)
 mkdir -p "$XDG_STATE_HOME/herdr-graph/sessions"
-for tcf in repos.map hook.code sessions/x.scanned sessions/x.rescan sessions/x.scan; do
+for tcf in repos.map hook.code sessions/x.scanned sessions/x.rescan sessions/x.scan sessions/x.beat sessions/x.waiter; do
     tick >/dev/null
     echo "$RANDOM" >"$XDG_STATE_HOME/herdr-graph/$tcf"
     : >"$TC_TMP/jq.count"
