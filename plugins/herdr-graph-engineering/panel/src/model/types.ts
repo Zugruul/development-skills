@@ -731,6 +731,8 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
+  readonly pane?: string;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
   /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */

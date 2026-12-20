@@ -3,6 +3,7 @@ import {memo} from 'react';
 import {fit} from '../model/derive.js';
 import {closedButtonParts, DISMISS_MARK, moreText, NO_CLOSED_MARKS, noteButton, noteText, SEND_MARK, START_MARK, type ClosedMarks, type Row} from '../model/rows.js';
 import {CHOICES_LEFT, type PlacedButton} from '../model/approval-cells.js';
+import {FOCUS_MARK} from '../model/row-model.js';
 import {LaneHead} from './LaneHead.js';
 import {IngestRow} from './IngestRow.js';
 import {MonitorRow} from './MonitorRow.js';
@@ -94,7 +95,9 @@ function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: 
   // an orchestrator title starts the line (its mark turns into the cursor); a question sits under its lane
   const prefix = orch ? '' : `${selected ? '›' : ' '} │ `;
   const button = row.dismiss.kind === 'none' ? ' '.repeat(DISMISS_MARK.length) : dismissButton(mark);
-  const buttons = start.length + 1 + button.length;
+  // [focus] left of [start]: the item points at a pane the user must act in
+  const focus = row.pane ? FOCUS_MARK : '';
+  const buttons = (focus ? focus.length + 1 : 0) + start.length + 1 + button.length;
   const room = Math.max(1, width - prefix.length - buttons - 1);
   const title = orch && selected ? `›${row.text.slice(1)}` : row.text;
   // a failed action keeps the item, with its error on the row; the title is cut first
@@ -108,6 +111,7 @@ function TitleRow({row, selected, width, mark, start, startOff}: {readonly row: 
       <Text bold color={orch ? theme.fg : theme.red}>{head}</Text>
       <Text color={theme.amber}>{text.slice(head.length)}</Text>
       <Text>{' '.repeat(pad)}</Text>
+      {focus && <><ButtonText text={focus} /><Text> </Text></>}
       <StartButton text={start} off={startOff} />
       <Text> </Text>
       <ButtonText text={button} />

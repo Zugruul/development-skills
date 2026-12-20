@@ -5,6 +5,7 @@
 // where they are drawn. Ink-only (panel/module-kinds.txt: cell): a front end that draws no terminal
 // cells sends the Intent of an element and runs state/update.ts update itself.
 
+import {FOCUS_MARK} from '../model/row-model.js';
 import {DISMISS_MARK, CARET_COLS, SEND_COLS, addressAllButton, closedButtonParts, groupButtons, moreText, noteButton, prLinkCols, laneHeadPrs, isSelectable, type ClosedButton, type Row} from '../model/rows.js';
 import {laneSignature} from '../model/derive.js';
 import {monitorLine} from '../model/monitor-cells.js';
@@ -26,7 +27,7 @@ import {cardTargetAt, type CardLine} from '../model/next-move-cells.js';
 import {moveKey} from '../model/next-move.js';
 import type {Lane, StandupSummary} from '../model/types.js';
 import {
-  chosenNode, closedButton, closedMarksOf, dismissOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
+  chosenNode, closedButton, closedMarksOf, dismissOf, focusPaneOf, foldGroup, listScroll, needsFold, moveTo, noteDelete, selectedLane, startOf, update as transition, updatePopup,
   type Context as DataContext, type Effect, type MapDrawing, type PanelState, type PointerShape} from './update.js';
 
 export {chosenNode, cursorIndex, effectTarget, INITIAL, listScroll, NO_EXTENT, scrolled, selectedLane, settle} from './update.js';
@@ -328,6 +329,8 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
     const len = itemButtons(target, state.pending, state.outcomes).find((b) => b.intent.type === 'start')?.text.length ?? 0;
     const end = listWidth - DISMISS_MARK.length - 1;
     if (col >= end - len && col < end) return startOf(next, target, null, ctx);
+    // [focus], left of [start]: switch to the item's pane
+    if (target.pane && col >= end - len - 1 - FOCUS_MARK.length && col < end - len - 1) return [next, focusPaneOf(target.pane)];
   }
   if (target.kind === 'lane') {
     const s = laneHeadStart(target.lane, listWidth, state.pending, state.outcomes);

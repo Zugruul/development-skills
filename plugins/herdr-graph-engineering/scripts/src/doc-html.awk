@@ -2,7 +2,8 @@
 # investigation; plan-view.sh render-file). One fixed layout, loaded after md-html.awk: a header, a
 # pill navigation, then Part 1 in plain words (the summary card: the text before the first ## and the
 # TL;DR, Summary or Outcome section; then the "What you must still do" card) and Part 2 technical (one
-# card per other ## section, in the document's order). Light and dark, 920 px wide, no script.
+# card per other ## section, in the document's order). Only what the document has: no placeholder for a
+# missing card. Steps and numbered action items are a timeline. Light and dark, 920 px wide, no script.
 # Variables: doc (1) kind (Report, Guide, ...) date al ad sl sd (accent and soft accent) note src_name.
 
 function card(id, head, body,   s) { return "<section class=\"card\" id=\"" id "\" aria-labelledby=\"" id "-h\"><h2 id=\"" id "-h\">" inl(head) "</h2>\n" body "</section>\n" }
@@ -26,12 +27,14 @@ END {
         else if (!todok && h ~ /(must still do|what you (must|need to|should) do|what the user must|for you to do|your (steps|actions)|next steps for you)/) todok = k
     }
     sum = (strip(pre) != "" ? md(pre, "Summary") : "") (sumk ? md(body[sumk], head[sumk]) : "")
-    if (sum == "") sum = "<p class=\"missing\">This document gives no summary.</p>\n"
-    nav = pill("summary", "Summary"); p1 = card("summary", "Summary", sum)
-    if (todok) { nav = nav pill("todo", head[todok]); p1 = p1 card("todo", head[todok], md(body[todok], head[todok])) }
-    else if (kind == "Report") { nav = nav pill("todo", "What you must still do"); p1 = p1 card("todo", "What you must still do", "<p class=\"missing\">This report lists nothing.</p>\n") }
+    nav = ""; p1 = ""
+    if (sum != "") { nav = pill("summary", "Summary"); p1 = card("summary", "Summary", sum) }
+    if (todok && strip(body[todok]) != "") { nav = nav pill("todo", head[todok]); p1 = p1 card("todo", head[todok], md(body[todok], head[todok])) }
     p2 = ""
-    for (k = 1; k <= ns; k++) if (k != sumk && k != todok) { nav = nav pill("s-" k, head[k]); p2 = p2 card("s-" k, head[k], md(body[k], head[k])) }
+    for (k = 1; k <= ns; k++) if (k != sumk && k != todok && strip(body[k]) != "") {
+        h = tolower(head[k]); TIMELINE = (h ~ /^(steps|timeline)/) ? 1 : (h ~ /^(action items|next steps|rollout|phases)/) ? 2 : 0
+        nav = nav pill("s-" k, head[k]); p2 = p2 card("s-" k, head[k], md(body[k], head[k])); TIMELINE = 0
+    }
 
     print "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
     print "<meta name=\"generator\" content=\"herdr-graph doc-view\"><meta name=\"color-scheme\" content=\"light dark\">"
@@ -52,8 +55,7 @@ END {
     print "pre{background:var(--surface);border:1px solid var(--line);border-radius:.5rem;padding:.75rem;overflow:auto}pre code{background:none;padding:0}"
     print "details.code{margin:.75rem 0}details.code summary{cursor:pointer;color:var(--accent);font-weight:600}"
     print ".scroll{overflow-x:auto;margin:.75rem 0}table{border-collapse:collapse;min-width:100%}th,td{border:1px solid var(--line);padding:.4rem .6rem;text-align:left;vertical-align:top}thead th{background:var(--surface)}"
-    print ".role{display:inline-block;padding:0 .45rem;border-radius:.3rem;background:var(--rolebg);color:var(--role);font-size:.8rem;font-weight:700;letter-spacing:.03em}"
-    print ".missing,.note{color:var(--muted);font-style:italic}figure{margin:1rem 0}figcaption{color:var(--muted);font-size:.85rem}svg{max-width:100%;height:auto}"
+    print VISUALS ".missing,.note{color:var(--muted);font-style:italic}figure{margin:1rem 0}figcaption{color:var(--muted);font-size:.85rem}svg{max-width:100%;height:auto}"
     print ".node{fill:var(--surface);stroke:var(--accent);stroke-width:1.5}.edge{stroke:var(--muted);stroke-width:1.5;fill:none}.arrow{fill:var(--muted)}"
     print "svg .label,svg .value{fill:var(--fg);font:13px system-ui,sans-serif;text-anchor:middle}.chart .label{text-anchor:end}.chart .value{text-anchor:start}.bar{fill:var(--accent)}"
     print "footer{margin-top:2rem;color:var(--muted);font-size:.85rem;border-top:1px solid var(--line);padding-top:.75rem}"
@@ -61,8 +63,8 @@ END {
     print "</style></head><body><main>"
     print "<header class=\"top\"><p class=\"kicker\">" esc(kind) " &middot; " esc(src_name) " &middot; " esc(date) "</p><h1>" inl(title) "</h1></header>"
     print "<nav class=\"pills\" aria-label=\"Contents\">" nav "</nav>"
-    print "<div class=\"part-label\" id=\"part1\">1 &middot; In plain words</div>\n" p1
-    if (p2 != "") print "<div class=\"part-label\" id=\"part2\">2 &middot; Technical detail</div>\n" p2
+    if (p1 != "") print "<div class=\"part-label\" id=\"part1\">1 &middot; In plain words</div>\n" p1
+    if (p2 != "") print "<div class=\"part-label\" id=\"part2\">" (p1 != "" ? "2 &middot; Technical detail" : "Details") "</div>\n" p2
     print "<footer>Generated from " esc(src_name) ". The Markdown is the source; this page is rebuilt from it." (note != "" ? " " esc(note) : "") "</footer>"
     print "</main></body></html>"
 }
