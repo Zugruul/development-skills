@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.7 — 2026-12-20
+
+- fix(herdr-graph-engineering): a NEEDS YOU item that points at a pane gets [focus] (#1078) (`fa3b6c47`)
+
 ### v0.149.6 — 2026-12-20
 
 - fix(herdr-graph-engineering): plan and document views show only the sections they have, with visuals (#1077) (`92e0a67d`)
