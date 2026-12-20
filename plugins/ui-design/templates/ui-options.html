@@ -70,7 +70,7 @@
           --bg:#fdfdfe; --fg:#1b1e28; --card:#ffffff; --surface:#eef0f4; --muted:#5a5f6e; --link:#3947b8; }
   :root[data-theme="dark"] { color-scheme: dark;
           --bg:#14161d; --fg:#e8eaf2; --card:#1d2029; --surface:#232733; --muted:#9aa0b0; --link:#a5b4ff; }
-  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 1.5rem 1.4rem 3rem;
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 1.5rem .75rem 3rem;
          background: var(--bg); color: var(--fg); }
   .toggles { position: fixed; top: .75rem; right: .75rem; z-index: 100; display: flex; gap: .5rem; }
   .seg { display: inline-flex; gap: .15rem; background: var(--card); border: 1px solid var(--border);
@@ -86,6 +86,11 @@
   /* N21 screenshot mode (?shot=1): only the active option, no page chrome */
   html.shot .toggles, html.shot header, html.shot .hint, html.shot .tabbar, html.shot #a11y-report, html.shot .option > .head, html.shot .aspects { display: none !important; }
   html.shot body { padding: 0; max-width: none; }
+  /* the page uses the full window width; long prose keeps a reading column, and a
+     mock with a fixed data-canvas (a phone, a round screen) keeps its size, centred */
+  header, .hint, #summary { max-width: 80ch; }
+  .preview[data-canvas*="x"], .preview:has(> [data-canvas*="x"]) { display: flex; flex-direction: column; align-items: center; }
+  @media (max-width: 480px) { body { padding-left: .5rem; padding-right: .5rem; } }
   .shots-block .shots { display: flex; flex-wrap: wrap; gap: 1rem; margin: .4rem 0 1rem; }
   .shots-block figure { margin: 0; }
   .shots-block figure img { width: 260px; height: auto; border: 1px solid var(--border); border-radius: 6px; margin-right: .3rem; }
