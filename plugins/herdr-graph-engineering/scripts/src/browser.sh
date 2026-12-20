@@ -12,6 +12,7 @@
 #   wsl      the program of the Windows https URL association (reg.exe), with the file URL of the
 #            Windows path (wslpath -w); else wslview, else explorer.exe
 #   windows  the same association (cygpath), else explorer.exe
+# shellcheck source-path=SCRIPTDIR source=files.sh
 [ "$(type -t file_system)" = function ] || . "${BASH_SOURCE[0]%/*}/files.sh"
 
 # browser_url PATH: the file URL of an absolute path, a Windows one (C:\x, \\host\share\x) included

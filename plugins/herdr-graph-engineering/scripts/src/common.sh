@@ -103,7 +103,7 @@ open_guard() {
 # file goes as a file URL, so it never opens in the editor of its file type.
 # 0 started, 1 no opener, 4 refused by the guard; OPEN_WHY says why nothing opened.
 open_in_browser() {
-    local -a cmd
+    local -a open_cmd
     local out l
     open_guard "$1" || return 4
     OPEN_WHY="no browser opener"
@@ -117,8 +117,8 @@ open_in_browser() {
     fi
     [ "$(type -t browser_command)" = function ] || . "${BASH_SOURCE[0]%/*}/browser.sh"
     out="$(browser_command "$1" 2>&1)" || { OPEN_WHY="${out##*$'\n'}"; return 1; }
-    while IFS= read -r l; do cmd+=("$l"); done <<<"$out"
-    (nohup ${cmd[@]+"${cmd[@]}"} </dev/null >/dev/null 2>&1 &)
+    while IFS= read -r l; do open_cmd+=("$l"); done <<<"$out"
+    (nohup ${open_cmd[@]+"${open_cmd[@]}"} </dev/null >/dev/null 2>&1 &)
     return 0
 }
 

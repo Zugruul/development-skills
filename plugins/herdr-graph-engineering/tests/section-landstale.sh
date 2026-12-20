@@ -46,7 +46,7 @@ check "both passed on the old head" "$old $old" "$(sl rec .nodes.tests.head) $(s
 smove rec
 spr rec 5
 new="$(git -C "$S_TMP/wt-rec" rev-parse HEAD)"
-sd lane node --repo "$S_REPO" --lane rec --node impl --status done --result pass --head "$new" >/dev/null 2>&1
+sd lane node --repo "$S_REPO" --lane rec --node impl --status "done" --result pass --head "$new" >/dev/null 2>&1
 h="$(sl rec '.history | join("\n")')"
 check "tests went back to waiting" "tests waiting - rerun: its pass is on an older commit" "$h"
 check "review went back to waiting" "review waiting - rerun: its pass is on an older commit" "$h"
@@ -59,7 +59,7 @@ lane_close_fixture sd "$S_REPO" rec >/dev/null 2>&1
 echo "== landstale: impl records a head whose own diff is the same: the passes hold =="
 slane same 6
 git -C "$S_TMP/wt-same" commit -q --allow-empty -m "chore: empty" && git -C "$S_TMP/wt-same" push -q origin feat/same 2>/dev/null
-sd lane node --repo "$S_REPO" --lane same --node impl --status done --result pass --head "$(git -C "$S_TMP/wt-same" rev-parse HEAD)" >/dev/null 2>&1
+sd lane node --repo "$S_REPO" --lane same --node impl --status "done" --result pass --head "$(git -C "$S_TMP/wt-same" rev-parse HEAD)" >/dev/null 2>&1
 check "tests and review stay done" "done done" "$(sl same .nodes.tests.status) $(sl same .nodes.review.status)"
 lane_close_fixture sd "$S_REPO" same >/dev/null 2>&1
 

@@ -92,9 +92,9 @@ export HERDR_GRAPH_DECISIONS_KEEP=3
 for w in r1 r2 r3; do dec --tier 1 --class retry --what "$w" >/dev/null; done
 a decide seen >/dev/null
 out="$(dec --tier 1 --class retry --what "u1")"
-out2="$(dec --tier 1 --class retry --what "u2")"
-out3="$(dec --tier 1 --class retry --what "u3")"
-out4="$(dec --tier 1 --class retry --what "u4")"
+dec --tier 1 --class retry --what "u2" >/dev/null
+dec --tier 1 --class retry --what "u3" >/dev/null
+dec --tier 1 --class retry --what "u4" >/dev/null
 check "the new id is printed" "DECIDED $(jq '(max // 0) + 4' <<<"$A_ALL") retry" "$out"
 check "the newest 3 and every unseen one stay in the session file" "u1 u2 u3 u4" "$(yq -r '[.decisions[].what] | join(" ")' "$A_SF")"
 check "the older seen ones are in the archive, one line each" "r1 r2 r3" "$(jq -rs '[.[-3:][].what] | join(" ")' "$A_AR")"

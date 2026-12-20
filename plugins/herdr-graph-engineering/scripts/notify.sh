@@ -165,6 +165,7 @@ push) [ -n "$session" ] || usage "$USAGE"; push "$session"; reload_push "$sessio
 signal)
     export HERDR_GRAPH_EVENT=1
     # the lanes pass times its steps (step:NAME in the time log, src/optime.sh ot_step)
+    # shellcheck disable=SC2034  # read by src/optime.sh ot_step
     OT_STEPS=1
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once

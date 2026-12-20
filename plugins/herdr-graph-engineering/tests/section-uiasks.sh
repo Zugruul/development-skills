@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the checks match literal shell text
 # section-uiasks.sh -- sourced by run-tests.sh; do not run standalone.
 # The ui-design hub decisions a lane waits on (src/uiasks.sh, the "ui_asks" of view.json): each lane
 # gets its own item with its own hub's port, read from the hub's port file; it clears when the card
@@ -113,6 +114,7 @@ check_rc "dismiss-card needs --card" 2 "$(XDG_STATE_HOME="$UA_TMP/state" bash "$
 # ui_hub_release: a node's end or a lane's close runs release on the script the hub noted, with the
 # hub's state folder; no noted script (an older hub) runs nothing. A stub stands in for ui-hub.sh.
 printf '#!/usr/bin/env bash\necho "STOP server 1 state=$UI_HUB_STATE args=$*"\necho "KEEP hub 2"\n' >"$UA_TMP/stub-hub.sh"
+# shellcheck disable=SC1091  # sourced at run time
 uar() { ( . "$PLUGIN/scripts/src/uiasks.sh"; ui_hub_release "$@" ); }
 check_eq "no noted script: nothing runs" "" "$(uar "$UA_TMP/alpha" --lane lane-alpha)"
 printf '%s\n' "$UA_TMP/stub-hub.sh" >"$UA_TMP/alpha/.claude/ui-hub/script"

@@ -66,21 +66,21 @@ tick_gate_busy() {
 
 tick_gate() { # engine.sh's arguments
     local lane="" wait=0 r d dirs="" busy=1 t="${TMPDIR:-/tmp}"
-    local repos=()
+    local gate_repos=()
     [ "${1:-}" = tick ] || return 1
     shift
     while [ $# -gt 0 ]; do
         case "$1" in
             --lane | --task) [ $# -ge 2 ] || return 1; lane="$2"; shift 2 ;;
-            --repo) [ $# -ge 2 ] || return 1; repos+=("$2"); shift 2 ;;
+            --repo) [ $# -ge 2 ] || return 1; gate_repos+=("$2"); shift 2 ;;
             --wait) wait=1; shift ;;
             --no-gh) shift ;;
             *) return 1 ;;
         esac
     done
     [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ] || return 1
-    [ ${#repos[@]} -gt 0 ] || return 1
-    for r in ${repos[@]+"${repos[@]}"}; do
+    [ ${#gate_repos[@]} -gt 0 ] || return 1
+    for r in ${gate_repos[@]+"${gate_repos[@]}"}; do
         r="$(cd "$r" 2>/dev/null && pwd)" || return 1
         # a test run or a trial acts only on a repository in its own folders (trial_repos, src/common.sh)
         if [ -n "${HERDR_GRAPH_TEST_RUN:-}${HERDR_STUB_DIR:-}" ]; then

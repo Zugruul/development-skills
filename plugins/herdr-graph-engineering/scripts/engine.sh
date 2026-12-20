@@ -4286,7 +4286,7 @@ land() {
         exec </dev/null >/dev/null 2>&1
         # the copies of the caller's output that bash keeps for the tick's redirections (fd 10 and
         # up): kept open, a caller that reads the tick's output would wait for the whole merge
-        for n in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $n>&-"; done
+        for fd in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $fd>&-"; done
         self_pid
         lock_pid_write "$g" "$SELF_PID"
         land_job "$r" "$d" >"$d/.land-out.$SELF_PID" 2>/dev/null
