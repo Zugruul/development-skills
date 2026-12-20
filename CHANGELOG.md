@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.6 — 2026-12-20
+
+- fix(herdr-graph-engineering): plan and document views show only the sections they have, with visuals (#1077) (`92e0a67d`)
+
 ### v0.149.5 — 2026-12-19
 
 - fix(herdr-graph-engineering): a waiter's heartbeat no longer stops every tick skip (#1076) (`3094d030`)

@@ -108,6 +108,34 @@ check "a pill navigation names each card" '<nav class="pills"' "$(cat "$R")"
 check "a long paste block is collapsible" '<details class="code"><summary>toml, 15 lines</summary>' "$(cat "$R")"
 check "a short code block stays open" '<pre><code class="language-bash">sudo apt-get remove cache-daemon' "$(cat "$R")"
 
+echo "== doc view: only the sections the document has, with visuals =="
+cat >"$DV_TMP/nv-impl-report.md" <<'MD'
+# A question for you
+## Evidence
+| Run | Time |
+| --- | --- |
+| before | 9 s |
+| after | 2 s |
+
+![The flow](flow.png)
+## Next steps
+1. Merge the change.
+2. Watch the build.
+## Action items
+- [ ] [USER] Approve the quota.
+MD
+dv render-file --file "$DV_TMP/nv-impl-report.md" >/dev/null
+h="$(cat "$DV_TMP/nv-impl-report.html")"
+check_absent "no summary placeholder" "gives no summary" "$h"
+check_absent "no to-do placeholder" "lists nothing" "$h"
+check_absent "no empty summary card" 'id="summary"' "$h"
+check "the sections in the document's order" "Evidence Next steps Action items" "$(grep -oE '<h2 id="s-[0-9]+-h">[^<]*' <<<"$h" | sed 's/.*>//' | paste -sd ' ' -)"
+check "a table of numbers is also a bar chart" '<desc id="g1-d">before: 9 s; after: 2 s</desc>' "$h"
+check "an image by relative path is embedded" '<img class="img" src="flow.png" alt="The flow">' "$h"
+check "numbered next steps are a step timeline" '<ol class="timeline"><li>Merge the change.</li>' "$h"
+check "action items are a checklist with an owner chip" '<ul class="checklist"><li class="open"><span class="box" role="img" aria-label="Open"></span> <span class="role">USER</span> Approve the quota.</li></ul>' "$h"
+check "the checklist has its style" ".checklist{" "$h"
+
 echo "== doc view: a plan still gets the plan template; --kind chooses; the shared blocks serve both =="
 cat >"$DV_TMP/x-plan-r1.md" <<'MD'
 # Plan

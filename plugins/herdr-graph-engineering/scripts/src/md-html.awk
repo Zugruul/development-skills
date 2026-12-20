@@ -1,10 +1,21 @@
 # md-html.awk -- the Markdown blocks of every HTML view of a lane document, loaded before the template:
 # plan-html.awk (a plan) or doc-html.awk (a report, guide or investigation), with plan-view.sh render.
 # Blocks: headings, paragraphs, tables (header row, own scroll), ordered and unordered lists (wrapped
-# and nested items), block quotes, rules, fenced code; Mermaid flowcharts and ```chart blocks become
-# inline SVG at build time. Inline: `code`, **bold**, *italic*, [links](url), [ROLE] tags.
-# Variable: doc (1 in a document view: ### is h3, code blocks name their language, long ones fold).
+# and nested items, "- [ ]" checklists), block quotes, rules, fenced code; Mermaid flowcharts, ```chart
+# blocks and a two-column table of numbers become inline SVG at build time. Inline: `code`, **bold**,
+# *italic*, [links](url), ![images](relative path or data:image URI), [ROLE] tags.
+# Variables: doc (1 in a document view: code blocks name their language, long ones fold); h3 (1: ###
+# is h3, also set by doc). TIMELINE (1: the next list is a timeline; 2: only if it is numbered).
 
+BEGIN { # the CSS of the visual blocks, printed by each template (it defines --accent, --role, --rolebg)
+    VISUALS = ".checklist{list-style:none;padding-left:.2rem}li.open,li.done{position:relative;padding-left:1.8rem;list-style:none}"
+    VISUALS = VISUALS ".box{position:absolute;left:0;top:.3rem;width:1.15rem;height:1.15rem;border:2px solid var(--accent);border-radius:.3rem;text-align:center;font-size:.8rem;line-height:.85rem;font-weight:700;color:var(--bg)}"
+    VISUALS = VISUALS ".checklist li.done .box{background:var(--accent)}img.img{max-width:100%;height:auto;border:1px solid var(--line);border-radius:.4rem}"
+    VISUALS = VISUALS ".timeline{list-style:none;padding:0;margin:.5rem 0;counter-reset:s}.timeline li{position:relative;padding:0 0 .9rem 2.6rem;counter-increment:s}"
+    VISUALS = VISUALS ".timeline li::before{content:counter(s);position:absolute;left:0;top:0;width:1.8rem;height:1.8rem;border-radius:50%;border:2px solid var(--accent);color:var(--fg);text-align:center;line-height:1.6rem;font-weight:600;background:var(--bg)}"
+    VISUALS = VISUALS ".timeline li::after{content:\"\";position:absolute;left:.85rem;top:1.9rem;bottom:.1rem;width:2px;background:var(--line)}.timeline li:last-child::after{display:none}"
+    VISUALS = VISUALS ".role{display:inline-block;padding:0 .45rem;border-radius:.3rem;background:var(--rolebg);color:var(--role);font-size:.8rem;font-weight:700;letter-spacing:.03em}"
+}
 function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); gsub(/>/, "\\&gt;", s); gsub(/"/, "\\&quot;", s); return s }
 function strip(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
 function bold(s,   out) { # **bold**, then *italic*
@@ -20,10 +31,13 @@ function roles(s,   out) { # [USER], [agent]: a coloured tag for who does a step
     return out s
 }
 function safeurl(u) { return u ~ /^(https?:|mailto:|file:|#|\.|\/)/ || u !~ /:/ }
+function safeimg(u) { return u ~ /^data:image\/(png|jpeg|gif|webp|svg\+xml)[;,]/ || u !~ /:/ } # offline: no http image
+function img(t, u) { return safeimg(u) ? "<img class=\"img\" src=\"" u "\" alt=\"" t "\">" : safeurl(u) ? "<a href=\"" u "\">" (t != "" ? t : "image") "</a>" : t }
 function text(s,   out, rs, rl, t, u) { # escaped text without code: [links](url), then bold and role tags
     out = ""
     while (match(s, /\[[^]]*\]\([^) \t]*\)/)) {
         rs = RSTART; rl = RLENGTH; t = substr(s, rs + 1); t = substr(t, 1, index(t, "](") - 1); u = substr(s, rs + length(t) + 3, rl - length(t) - 4)
+        if (rs > 1 && substr(s, rs - 1, 1) == "!") { out = out roles(bold(substr(s, 1, rs - 2))) img(t, u); s = substr(s, rs + rl); continue }
         out = out roles(bold(substr(s, 1, rs - 1))) (safeurl(u) ? "<a href=\"" u "\">" bold(t) "</a>" : bold(t)); s = substr(s, rs + rl)
     }
     return out roles(bold(s))
@@ -148,7 +162,18 @@ function table(rows, nr,   H, C, nh, i, j, s) {
     for (i = 3; i <= nr; i++) { cells(rows[i], C); s = s "<tr>"
         for (j = 1; j <= nh; j++) s = s (j == 1 ? "<th scope=\"row\">" inl(C[j]) "</th>" : "<td>" inl(C[j]) "</td>")
         s = s "</tr>\n" }
-    return s "</tbody></table></div>\n"
+    return s "</tbody></table></div>\n" numchart(rows, nr)
+}
+function numchart(rows, nr,   H, C, i, src, v) { # a table of two columns, label and number, 2-20 rows -> a bar chart
+    if (cells(rows[1], H) != 2 || nr < 4 || nr > 22) return ""
+    src = "title: " H[2]
+    for (i = 3; i <= nr; i++) {
+        if (cells(rows[i], C) != 2) return ""
+        v = C[2]; gsub(/[*`]/, "", v); gsub(/,/, "", v)
+        if (v !~ /^-?[0-9]+(\.[0-9]+)?[ \t]*[A-Za-z%]*$/) return ""
+        gsub(/[*`:]/, "", C[1]); src = src "\n" C[1] ": " v
+    }
+    return chart(src, H[2])
 }
 
 # --- Markdown blocks -----------------------------------------------------------------------------
@@ -174,7 +199,7 @@ function md(body, ctx,   L, n, i, j, s, kind, src, para, rows, nr, item, m, mk, 
             s = s table(rows, nr); i--; continue
         }
         if (L[i] ~ /^ *#+ /) {
-            s = s flush(para); para = ""; item = strip(L[i]); match(item, /^#+/); lv = (doc && RLENGTH <= 3) ? 3 : 4
+            s = s flush(para); para = ""; item = strip(L[i]); match(item, /^#+/); lv = ((doc || h3) && RLENGTH <= 3) ? 3 : 4
             sub(/^#+ +/, "", item); sub(/[ \t]+#+$/, "", item); s = s "<h" lv ">" inl(item) "</h" lv ">\n"; continue
         }
         if (isrule(L[i])) { s = s flush(para) "<hr>\n"; para = ""; continue }
@@ -190,7 +215,7 @@ function md(body, ctx,   L, n, i, j, s, kind, src, para, rows, nr, item, m, mk, 
 }
 # list L n ctx: the list that starts at line LIST_I0 of L (set by md()), to its end;
 # LIST_END is its last line. An item holds its wrapped lines, its indented blocks and nested lists.
-function list(L, n, ctx,   i, j, m, ord, tag, cur, ci, k, items, IT, s, r, start, endl) {
+function list(L, n, ctx,   i, j, m, ord, tag, cur, ci, k, items, IT, CK, nck, s, r, start, endl, tl) {
     i = LIST_I0; m = ind(L[i]); ord = (L[i] ~ /^ *[0-9]/); items = 0; cur = ""
     for (; i <= n; i++) {
         if (strip(L[i]) == "") {
@@ -203,7 +228,8 @@ function list(L, n, ctx,   i, j, m, ord, tag, cur, ci, k, items, IT, s, r, start
         if (isitem(L[i]) && ind(L[i]) <= m) {
             if (ind(L[i]) < m || (L[i] ~ /^ *[0-9]/) != ord) break
             if (items) IT[items] = cur
-            items++; match(L[i], /^ *([-*+]|[0-9]+[.)])[ \t]+/); ci = RLENGTH; cur = substr(L[i], ci + 1); sub(/^\[[ xX]\] /, "", cur)
+            items++; match(L[i], /^ *([-*+]|[0-9]+[.)])[ \t]+/); ci = RLENGTH; cur = substr(L[i], ci + 1); CK[items] = ""
+            if (cur ~ /^\[[ xX]\]([ \t]|$)/) { CK[items] = (substr(cur, 2, 1) == " " ? "open" : "done"); nck++; cur = substr(cur, 4); sub(/^[ \t]+/, "", cur) }
             if (items == 1 && ord) { match(L[i], /[0-9]+/); start = substr(L[i], RSTART, RLENGTH) + 0 }
             continue
         }
@@ -212,12 +238,15 @@ function list(L, n, ctx,   i, j, m, ord, tag, cur, ci, k, items, IT, s, r, start
         break
     }
     IT[items] = cur; endl = i - 1
-    tag = (ord || TIMELINE) ? "ol" : "ul"
-    if (tag == "ol" && TIMELINE) { s = "<ol class=\"timeline\">"; TIMELINE = 0 } else s = "<" tag (ord && start != 1 ? " start=\"" start "\"" : "") ">"
+    tl = (nck == 0 && (TIMELINE == 1 || (TIMELINE == 2 && ord))); TIMELINE = 0
+    tag = (ord || tl) ? "ol" : "ul"
+    if (tl) s = "<ol class=\"timeline\">"; else s = "<" tag (nck == items ? " class=\"checklist\"" : "") (ord && start != 1 ? " start=\"" start "\"" : "") ">"
     for (k = 1; k <= items; k++) {
         r = md(IT[k], ctx)
         if (substr(r, 1, 3) == "<p>") { r = substr(r, 4); sub(/<\/p>\n/, "", r) }
-        gsub(/\n+$/, "", r); s = s "<li>" r "</li>"
+        gsub(/\n+$/, "", r)
+        if (CK[k] != "") s = s "<li class=\"" CK[k] "\"><span class=\"box\" role=\"img\" aria-label=\"" (CK[k] == "done" ? "Done" : "Open") "\">" (CK[k] == "done" ? "&#10003;" : "") "</span> " r "</li>"
+        else s = s "<li>" r "</li>"
     }
     LIST_END = endl; return s "</" tag ">\n"
 }
