@@ -110,4 +110,21 @@ check_eq "the view gives the dismissed card back on its lane only" '["failed #96
 check_eq "the lane itself does not change" "$(jq -c . <<<"$UA_VIEW")" "$(uac | jq -c 'map(del(.dismissed_cards))')"
 check_rc "dismiss-card needs --card" 2 "$(XDG_STATE_HOME="$UA_TMP/state" bash "$PLUGIN/scripts/ui-asks.sh" dismiss-card --repo "$UA_TMP/beta" --lane lane-beta >/dev/null 2>&1; echo $?)"
 
+# ui_hub_release: a node's end or a lane's close runs release on the script the hub noted, with the
+# hub's state folder; no noted script (an older hub) runs nothing. A stub stands in for ui-hub.sh.
+printf '#!/usr/bin/env bash\necho "STOP server 1 state=$UI_HUB_STATE args=$*"\necho "KEEP hub 2"\n' >"$UA_TMP/stub-hub.sh"
+uar() { ( . "$PLUGIN/scripts/src/uiasks.sh"; ui_hub_release "$@" ); }
+check_eq "no noted script: nothing runs" "" "$(uar "$UA_TMP/alpha" --lane lane-alpha)"
+printf '%s\n' "$UA_TMP/stub-hub.sh" >"$UA_TMP/alpha/.claude/ui-hub/script"
+out="$(uar "$UA_TMP/alpha" --lane lane-alpha --node impl --keep-hub)"
+check "release runs on the repository's hub" "state=$UA_TMP/alpha/.claude/ui-hub" "$out"
+check "with the lane and node" "args=release --lane lane-alpha --node impl --keep-hub" "$out"
+check_eq "and prints only its STOP, GONE and FAILED lines" 1 "$(grep -c . <<<"$out")"
+grep -q 'ui_hub_release "$repo" --lane "$lane" --node "$node" --keep-hub' "$PLUGIN/scripts/report.sh"
+check_rc "report.sh releases a finished node's servers" 0 $?
+grep -q 'ui_hub_release "$r" --lane "$n"' "$PLUGIN/scripts/engine.sh"
+check_rc "engine.sh close releases the lane's servers" 0 $?
+grep -q 'ui_hub_release "$repo" --lane "$lane" >/dev/null' "$PLUGIN/scripts/close-done.sh"
+check_rc "close-done.sh releases a done lane's servers" 0 $?
+
 rm -rf "${UA_TMP:?}"

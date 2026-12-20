@@ -90,6 +90,11 @@ answer() {
     printf '%s' "$meta" >"$OUTBOX/$did.json"
     [[ -f "$req_file" ]] && mv "$req_file" "$ARCHIVE/asked/$did.json"
     send_json 200 '{"ok": true}'
+    # the final answer: the preview servers recorded for this design stop (ui-hub.sh
+    # serve --design); the hub stays, it is answering this request
+    if ls "$S/servers"/*.json >/dev/null 2>&1; then
+        UI_HUB_STATE="$S" bash "$PLUGIN/scripts/ui-hub.sh" release --design "$did" --keep-hub </dev/null >/dev/null 2>&1
+    fi
 }
 
 IFS= read -r line || exit 0

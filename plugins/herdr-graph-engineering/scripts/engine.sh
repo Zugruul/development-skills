@@ -5163,6 +5163,12 @@ close_lane() {
             *) die "NOT CLOSED: PR facts unknown: $(jq -r '.facts.pr.error // "no read"' <<<"$lj")" 6 ;;
         esac
     fi
+    # the ui-mode servers the lane recorded (ui-hub.sh serve) stop before its checkout goes, by lane and
+    # by its worktrees; the hub too once nothing uses it (src/uiasks.sh ui_hub_release). Best effort
+    ui_hub_release "$r" --lane "$n" >/dev/null
+    while IFS= read -r path; do
+        [ -z "$path" ] || ui_hub_release "$r" --worktree "$path" >/dev/null
+    done < <(jq -r '(.owned // [])[] | select(.kind == "worktree") | .path // ""' <<<"$lj")
     release_owned "$r" "$n" "$f"
     if [ -n "$fails" ]; then
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
