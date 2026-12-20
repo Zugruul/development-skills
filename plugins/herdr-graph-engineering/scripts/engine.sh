@@ -3393,7 +3393,7 @@ review_brief() {
     jq -r --arg r "$1" --arg h "${3:-}" --arg k "${4:-}" --argjson max "$(review_max)" "$STATE_JQ$AGENTS_JQ"'. as $l | select(pr_open and (isplan($r) | not))
         | ([.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0] // null) as $p | select($p != null)
         | (.nodes[$p].posts // []) as $old
-        | round_of($r) as $n
+        | review_round($r) as $n
         | ((($old | last // {}).head // "") as $ph | if $ph != "" then $ph else (.nodes[$r].head // "") end) as $prev
         | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \($n)).\n"
           + "Round: \($n) of \($max)\n"
@@ -3427,8 +3427,9 @@ retry_brief() {
     rp="$(jq -c --arg n "$node" 'select(.nodes[$n].retry_from != null) | .nodes[$n].retry_post // empty' <<<"$lj")"
     [ -n "$rp" ] || return 0
     local round
-    # the round that sent this node back: one per retry of it
-    round="$(jq -r --arg n "$node" '.nodes[$n].retries // 1' <<<"$lj")"
+    # the review round that sent this node back (src/state.sh changes_rounds: its own line is written
+    # by now), not the retries of this node, which gate failures raise too
+    round="$(jq -r --arg n "$node" "$STATE_JQ"'.nodes[$n].retry_from.node as $f | if ($f // "") == "" then 1 else ([changes_rounds($f), 1] | max) end' <<<"$lj")"
     if [ "$(jq -r '.review // ""' <<<"$rp")" = "" ]; then
         printf '\n## Review round %s: not posted\nPosting file: %s\n%s it lists with the smallest change, or decline it with evidence in your report (`Declined: <evidence: file:line, the brief, a repository rule or a test output>.`). %s Nothing was posted to the pull request, so there is no thread to reply in.\n' \
             "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")" "$CONVERGE_FIX" "$CONVERGE_REST"
@@ -3456,11 +3457,11 @@ retry_brief() {
 post_brief() {
     jq -r --arg p "$1" --argjson max "$(review_max)" "$STATE_JQ$AGENTS_JQ"'. as $l | post_of($p) as $r | select($r != null)
         | (.nodes[$p].posts // []) as $old
-        | round_of($r) as $n
+        | review_round($r) as $n
         | (($old | last // {}).head // "") as $prev
         | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \($n)\nMax rounds: \($max)\nReview node: \($r)\n"
           + "\(agents($r; ""))\n"
-          + "Scope: " + (if $n <= 1 or $prev == "" then "full diff (round \($n))" else "incremental since \($prev[0:7]) (round \($n))" end) + "\n"
+          + "Scope: " + (if $n <= 1 then "full diff (round \($n))" else "incremental since \(if $prev != "" then $prev[0:7] else "the previous reviewed head (unknown: read it from the earlier round'"'"'s posting file)" end) (round \($n))" end) + "\n"
           + (if ($old | length) == 0 then "Earlier rounds: none\n"
              else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)"
                     + (if (.head // "") != "" or (.summary // "") != "" then " (head \((.head // "unknown")[0:7]), summary \(.summary // "not recorded"))" else "" end)
