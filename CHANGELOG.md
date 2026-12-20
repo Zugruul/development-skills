@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.16 — 2026-12-20
+
+- fix(herdr-graph-engineering): AFK posts a lane's own review round (#1089) (`a488bc75`)
+
 ### v0.149.15 — 2026-12-20
 
 - fix(herdr-graph-engineering): address all works on the epics screen (#1087) (`dd3b5a08`)
@@ -1977,6 +1981,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 - feat(monitors-extended): new plugin with generic monitor presets health, panel-truth and perf (#815) (`acb2f4c5`)
 
 ## ui-design
+
+### v0.5.1 — 2026-12-20
+
+- fix(ui-design): options pages use the full window width (#1088) (`cacbe7c3`)
 
 ### v0.5.0 — 2026-12-20
 
