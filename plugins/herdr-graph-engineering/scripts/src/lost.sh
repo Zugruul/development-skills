@@ -66,7 +66,21 @@ build_output_paths() { # checkout: sets OWN, the accepted paths one per line, an
         [ -n "$why" ] || git -C "$wt" check-ignore -q -- "$p" 2>/dev/null || why="not ignored by git"
         if [ -n "$why" ]; then REFUSED="$REFUSED${REFUSED:+, }$p ($why)"; else OWN="$OWN$p
 "; fi
-    done < <(repo_setting_list build_output "$wt")
+    done < <(build_output_sources "$wt" | awk '!seen[$0]++')
+}
+
+# The build_output items of three sources: the checkout itself, the repository's primary checkout
+# (a worktree made from a branch without the file still sees it) and the default branch
+# (origin/HEAD, else origin/main). Each path is still checked in the checkout by build_output_paths.
+build_output_sources() { # checkout -> items, one per line
+    local wt="$1" common main ref
+    repo_setting_list build_output "$wt"
+    common="$(git -C "$wt" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
+    main="${common%/.git}"
+    [ "$main" = "$common" ] || [ ! -d "$main" ] || repo_setting_list build_output "$main"
+    ref="$(git -C "$wt" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)" || ref="origin/main"
+    GIT_NO_LAZY_FETCH=1 git -C "$wt" show "$ref:.herdr-graph/settings.yaml" 2>/dev/null |
+        yq -r '.build_output // [] | select(tag == "!!seq") // [.] | .[]' - 2>/dev/null
 }
 
 # Sets LOST and SAFE, each a comma list of a checkout's ignored files and folders, and REFUSED
@@ -88,4 +102,10 @@ ignored_split() { # checkout
         fi
         if [ "$safe" -eq 1 ]; then SAFE="$SAFE${SAFE:+, }$entry"; else LOST="$LOST${LOST:+, }$entry"; fi
     done < <(git -C "$1" ls-files --others --ignored --exclude-standard --directory 2>/dev/null)
+}
+
+# The items of the build_output line that would let the close remove a kept checkout: the accepted
+# paths (OWN) and the lost entries (LOST), without a trailing /, as "a, b" (after ignored_split).
+build_output_line() {
+    { printf '%s' "$OWN"; tr ',' '\n' <<<"$LOST"; } | sed 's/^ *//; s:/*$::' | awk 'NF && !seen[$0]++' | paste -sd, - | sed 's/,/, /g'
 }
