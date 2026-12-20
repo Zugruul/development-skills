@@ -121,6 +121,6 @@ done <<EOF
 $decisions
 EOF
 # a lane that is done or closed: every ui-mode server it recorded stops, and the hub once nothing uses it
-if [ "$dry" -eq 0 ] && { [ "$closed" -eq 1 ] || [ "$(jq -r '.state // ""' <<<"$lj")" = done ]; }; then
+if [ "$dry" -eq 0 ] && { [ "$closed" -eq 1 ] || [ "$(jq -r '.state // ""' <<<"$lj")" = "done" ]; }; then
     ui_hub_release "$repo" --lane "$lane" >/dev/null
 fi

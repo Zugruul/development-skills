@@ -42,7 +42,7 @@ check "one NOTE: the unlinked need is not named" "1" "$(grep -c '^NOTE:' <<<"$W_
 
 echo "== needs wait: the settled lane gives the need back, with no new write =="
 w_agents "done"
-wx lane node --repo "$W_REPO" --lane fix --node investigate --status done --result pass --agent claude-fix >/dev/null
+wx lane node --repo "$W_REPO" --lane fix --node investigate --status "done" --result pass --agent claude-fix >/dev/null
 W_V="$(w_view)"
 check "no node runs and no agent works: nothing waits" "[]" "$(jq -c '.waiting_needs' <<<"$W_V")"
 check_absent "status.sh --text: the waiting line is gone" "waiting for the lane:" "$(wx status --text --repo "$W_REPO" --no-gh)"

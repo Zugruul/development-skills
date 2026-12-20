@@ -197,6 +197,7 @@ check_eq "a run with no wait inside: all of it is work, as before" "true" "$(jq 
 (. "$PLUGIN/scripts/src/coalesce.sh"; coalesce_note "$C_DIR/gone.nest.1" 5; COALESCE_NEST="" coalesce_sleep 0)
 check_eq "a note of a holder that is gone is not made again" "no" "$([ -e "$C_DIR/gone.nest.1" ] && echo yes || echo no)"
 # the lanes pass times its steps in the time log (src/optime.sh ot_step)
+# shellcheck disable=SC2034  # OT_STEPS is read by src/optime.sh ot_step
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/common.sh"; ot_step_begin; ot_step none; OT_STEPS=1; ot_step_begin; sleep 0.1; ot_step scan-drift; ot_step scan-view)
 check_eq "ot_step: no line without OT_STEPS (a panel scan), then one step:NAME line per step, the first with its time" "step:scan-drift step:scan-view yes" \
     "$(jq -rs '[.[].op] + [if .[0].ms >= 90 and .[1].ms < 90 then "yes" else "no" end] | join(" ")' "$C_TMP/herdr-graph/optime.jsonl")"
