@@ -2712,7 +2712,8 @@ lane_skip() {
     local n="${1##*/}"
     [ "${SKIP_MAX:-0}" -gt 0 ] && [ "${SKIP_SAME:-0}" -eq 1 ] && [ -n "$SKIP_G" ] || return 1
     skip_settled "$1" || return 1
-    skip_hit "${n%.yaml}.tick" "$SKIP_G.$(skip_sum "$1")"
+    skip_key_lane "${n%.yaml}"
+    skip_hit "${n%.yaml}.tick" "$SKIP_L.$(skip_sum "$1")"
 }
 
 # own_pr_step REPO FILE: own_pr, skipped while the lane file, the GitHub facts cache and every watched
@@ -2796,6 +2797,8 @@ lane_tick() {
     [ ! -e "$o.late" ] || rm -f "$o.late"
     pre="$(skip_sum "$f")"
     skip_text "$f"; text="$SKIP_TEXT"
+    # the key of the lane's own view entry, before the step (src/tickskip.sh)
+    skip_key_lane "$n"
     # the step's own MOVED and RECORDED come back through its output: a subshell keeps none of them
     # shellcheck disable=SC2030
     ( MOVED=0 RECORDED=""
@@ -2847,7 +2850,7 @@ lane_tick() {
     if [ ! -f "$o.late" ] && [ "$still" -eq 1 ] && [ -z "${rec//[ $'\n']/}" ] &&
         { skip_text "$f"; [ "$SKIP_TEXT" = "$text" ]; }; then
         printf '%s' "$lines" >"$o.lines"
-        skip_store "$n.tick" "$SKIP_G.$pre" "$o.lines"
+        skip_store "$n.tick" "$SKIP_L.$pre" "$o.lines"
     else
         skip_drop "$n.tick"
     fi
@@ -5160,6 +5163,12 @@ close_lane() {
             *) die "NOT CLOSED: PR facts unknown: $(jq -r '.facts.pr.error // "no read"' <<<"$lj")" 6 ;;
         esac
     fi
+    # the ui-mode servers the lane recorded (ui-hub.sh serve) stop before its checkout goes, by lane and
+    # by its worktrees; the hub too once nothing uses it (src/uiasks.sh ui_hub_release). Best effort
+    ui_hub_release "$r" --lane "$n" >/dev/null
+    while IFS= read -r path; do
+        [ -z "$path" ] || ui_hub_release "$r" --worktree "$path" >/dev/null
+    done < <(jq -r '(.owned // [])[] | select(.kind == "worktree") | .path // ""' <<<"$lj")
     release_owned "$r" "$n" "$f"
     if [ -n "$fails" ]; then
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null

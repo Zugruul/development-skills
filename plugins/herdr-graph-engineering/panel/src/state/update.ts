@@ -21,7 +21,7 @@ import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
 import {laneNext} from '../model/lane-next.js';
 import {handTarget, laneNeedsStart, needsTarget, reportFiles, type Button} from '../model/targets.js';
-import type {Heading} from '../model/markdown.js';
+import {PANE_LINK, type Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
@@ -678,6 +678,9 @@ function checkFix(state: PanelState, lane: Lane | null, ctx: Context): [PanelSta
 }
 
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
+/** The effect of a [focus]: switch Herdr to that pane (effects.ts, the pane [go to]: herdr agent focus, else the pane's tab); it never types into it. */
+export const focusPaneOf = (pane: string): Effect => ({type: 'openUrl', url: PANE_LINK + pane});
+
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
@@ -1258,6 +1261,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return refs[0] ? answerPopup(state, lane, refs[0]) : [state, null];
     }
     case 'goTo': {
+      // a NEEDS YOU item that points at a pane: switch to that pane (the pane [go to] effect); it types nothing
+      if (row?.kind === 'title' && row.pane) return [state, focusPaneOf(row.pane)];
+      if (row?.kind === 'title' && row.dismiss.kind === 'orch') return [{...state, message: 'no pane for this item'}, null];
       if (!lane) return [{...state, message: 'select a lane first'}, null];
       const off = buttonOff({act: 'focus', lane});
       return off ? [{...state, message: off}, null] : [state, {type: 'focusAgent', lane}];

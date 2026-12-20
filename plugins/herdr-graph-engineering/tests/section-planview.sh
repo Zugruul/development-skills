@@ -56,7 +56,7 @@ check "the source is byte for byte unchanged" "$sum" "$(cksum <"$D/lp-plan-r2.md
 check "the earlier revision is kept" "1" "$([ -f "$D/lp-plan-r1.md" ] && echo 1)"
 check "newest names the newest file" "$D/lp-plan-r2.md" "$(pv plan-view newest --lane lp --dir "$D")"
 
-echo "== plan view: the default template (two parts, diagrams, charts, not given, coherence) =="
+echo "== plan view: the default template (own sections in order, diagrams, charts, coherence) =="
 cat >"$D/tp-plan-r3.md" <<'MD'
 # Plan: faster checkout
 ## TL;DR
@@ -94,24 +94,24 @@ h="$(pv plan-view render --lane tp --dir "$D" >/dev/null; cat "$D/tp-plan-r3.htm
 check "the header has the title" "<h1>Plan: faster checkout</h1>" "$h"
 check "the lane and the revision" "lane tp &middot; revision 3" "$h"
 check "and a one-line TL;DR" "<strong>TL;DR</strong> Cache the bundle, so that a checkout takes less than 2 s.</p>" "$h"
-check "part 1 in plain words" '<h2 id="part1-h">' "$h"
-check "part 2 technical" '<h2 id="part2-h">' "$h"
-check "part 1 before part 2" "1" "$(awk '/id="part1-h"/ { a = NR } /id="part2-h"/ { b = NR } END { print (a && a < b) }' <<<"$h")"
+check "each section has its own heading" '<h2 id="s-2-h">Goal</h2>' "$h"
+check "in the plan's own order" "Goal What changes for you Decisions Steps Risks Architecture Breakdown Tests" "$(grep -oE '<h2 id="s-[0-9]+-h">[^<]*' <<<"$h" | sed 's/.*>//' | paste -sd ' ' - | sed 's/  */ /g')"
+check "the TL;DR is the box, not a section too" "0" "$(grep -c '<h2 id="s-1-h">' <<<"$h")"
 check "the recommended option first" '<li class="rec"><span class="tag">Recommended</span> <b>b</b> in memory</li><li><b>a</b> on disk</li>' "$h"
 check "the steps are a timeline" '<ol class="timeline"><li>Add the cache.</li>' "$h"
 check "a Mermaid flowchart is an SVG" "<desc id=\"g1-d\">Client to Cache; Cache to Bundle</desc>" "$h"
 check "a table is a table" '<th scope="col">Depends on</th>' "$h"
 check "its Depends on column is a dependency diagram" "<title id=\"g3-t\">Dependencies between the steps</title><desc id=\"g3-d\">cache to measure</desc>" "$h"
 check "numbers are a bar chart" "<desc id=\"g2-d\">cache: 3 h; measure: 1 h</desc>" "$h"
-check "a missing section is a visible note" '<h3 id="data">Data model</h3>
-<p class="missing">Not given in this plan.</p>' "$h"
-check "a later revision without its changes says so" '<h2 id="changes">Changes since revision 2</h2>' "$h"
+check_absent "a missing section is left out" "Data model" "$h"
+check_absent "and no placeholder stands in for it" 'class="missing"' "$h"
+check_absent "a later revision without its changes adds no empty callout" 'id="changes"' "$h"
 check "coherence: a decision the Decisions section lacks" "decision <strong>S9</strong>" "$h"
 check "coherence: a dependency no row names" "<strong>build</strong> as a dependency of measure" "$h"
 check_absent "nothing loads from the network" "http" "$(grep -oE '(src|href)="[^"]*"' <<<"$h")"
 check "the theme follows the lane, the layout stays" "1" "$(pv plan-view render --lane tq --dir "$D" >/dev/null 2>&1; cp "$D/tp-plan-r3.md" "$D/tq-plan-r1.md"; pv plan-view render --lane tq --dir "$D" >/dev/null
     a="$(grep -o -- '--accent:#[0-9a-f]*' "$D/tp-plan-r3.html" | head -1)"; b="$(grep -o -- '--accent:#[0-9a-f]*' "$D/tq-plan-r1.html" | head -1)"
-    [ "$a" != "$b" ] && [ "$(grep -c '<h3' "$D/tp-plan-r3.html")" = "$(grep -c '<h3' "$D/tq-plan-r1.html")" ] && echo 1)"
+    [ "$a" != "$b" ] && [ "$(grep -c '<h2' "$D/tp-plan-r3.html")" = "$(grep -c '<h2' "$D/tq-plan-r1.html")" ] && echo 1)"
 
 # the repository's own a11y check: lang, title, one h1, no skipped heading level, every SVG an image
 # with a title, table headers with scope, and WCAG AA text contrast in the light and the dark scheme
@@ -137,6 +137,58 @@ a11y() { # html file -> "ok" or the failures
     printf '%s\n' "${fails:-ok}"
 }
 check "the plan view passes the a11y check in both schemes" "ok" "$(a11y "$D/tp-plan-r3.html")"
+
+echo "== plan view: only the sections the plan has, with visuals (answer, evidence, unknowns, action items) =="
+printf 'iVBORw0KGgo=' >"$D/shot.png"
+cat >"$D/an-plan-r1.md" <<'MD'
+# Plan: the shelf screen
+## Answer
+The work fits one change. It adds a shelf screen.
+
+1. **Decide the look first.** Two options each.
+2. **Build the model.** Pure functions, tests first.
+## Evidence
+| Screen | Load time |
+| --- | --- |
+| list | 120 ms |
+| shelf | 1,450 ms |
+| detail | 80 ms |
+
+![Current shelf](shot.png) and ![inline](data:image/png;base64,iVBORw0KGgo=) but not ![remote](https://example.com/x.png).
+## Unknowns
+- The page size on small phones.
+## Action items
+- [ ] [user] Pick the look.
+- [x] [agent] Write the model tests.
+MD
+h="$(pv plan-view render --lane an --dir "$D" >/dev/null; cat "$D/an-plan-r1.html")"
+check_absent "no Not given placeholder" "Not given" "$h"
+check_absent "no None given placeholder" "None given" "$h"
+check_absent "no Nothing to decide placeholder" "Nothing to decide" "$h"
+check_absent "no fixed heading the plan does not have" "Open questions" "$h"
+check "the plan's own sections, in its order" "Answer Evidence Unknowns Action items" "$(grep -oE '<h2 id="s-[0-9]+-h">[^<]*' <<<"$h" | sed 's/.*>//' | paste -sd ' ' -)"
+check "each section's content is present, in order" "1" "$(awk '/adds a shelf screen/ { a = NR } /Load time/ { b = NR } /small phones/ { c = NR } /Pick the look/ { d = NR } END { print (a && a <= b && b <= c && c <= d) }' <<<"$h")"
+check "no TL;DR section: the first paragraph is the box" '<strong>TL;DR</strong> The work fits one change. It adds a shelf screen.</p>' "$h"
+check "numbered items under an unknown heading stay a plain list" '<ol><li><strong>Decide the look first.</strong>' "$h"
+check "a table is a styled table" '<th scope="col">Load time</th>' "$h"
+check "a table of numbers is also a bar chart" '<desc id="g1-d">list: 120 ms; shelf: 1450 ms; detail: 80 ms</desc>' "$h"
+check "an action item list is a checklist" '<ul class="checklist"><li class="open"><span class="box" role="img" aria-label="Open"></span> <span class="role">user</span> Pick the look.</li><li class="done"><span class="box" role="img" aria-label="Done">&#10003;</span> <span class="role">agent</span> Write the model tests.</li></ul>' "$h"
+check "an image by relative path is embedded" '<img class="img" src="shot.png" alt="Current shelf">' "$h"
+check "an image as a data URI is embedded" '<img class="img" src="data:image/png;base64,iVBORw0KGgo=" alt="inline">' "$h"
+check "a remote image is only a link: the page loads nothing" '<a href="https://example.com/x.png">remote</a>' "$h"
+check "this plan passes the a11y check too" "ok" "$(a11y "$D/an-plan-r1.html")"
+cat >"$D/st-plan-r1.md" <<'MD'
+# Plan
+## Next steps
+1. Ship it.
+2. Watch it.
+## Action items
+1. Tell the team.
+MD
+h="$(pv plan-view render --lane st --dir "$D" >/dev/null; cat "$D/st-plan-r1.html")"
+check "numbered next steps are a step timeline" '<ol class="timeline"><li>Ship it.</li><li>Watch it.</li></ol>' "$h"
+check "numbered action items too" '<ol class="timeline"><li>Tell the team.</li></ol>' "$h"
+check_absent "no text before a section: no TL;DR box" 'class="tldr"' "$h"
 check "so does a plan with no sections" "ok" "$(a11y "$D/lp-plan-r2.html")"
 pal="$(sed -n 's/^PLAN_ACCENTS="\(.*\)"$/\1/p' "$PLUGIN/scripts/plan-view.sh")"
 bad=""

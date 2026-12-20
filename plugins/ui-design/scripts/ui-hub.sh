@@ -27,6 +27,20 @@
 #       block until that card has an answer: ANSWERED ID (exit 0), WAITING ID after
 #       SECONDS (exit 5; default 600, 0 = no limit), or HUB GONE when the hub
 #       stops while it waits (exit 4). It consumes nothing.
+#   ui-hub.sh serve --pid PID --port N [--design ID] [--lane L] [--node N]
+#       record a preview server you started for ui-mode, with its owner (the card id
+#       it serves, the lane and node that started it; the worktree is added), in
+#       servers/<pid>.json, so it is stopped when no longer needed
+#   ui-hub.sh servers [--json]        the hub and each recorded server: pid, port,
+#       running|gone, in-use|unused, owner. A server is unused when its process is
+#       gone or its design has its final answer; the hub, when no card is pending or
+#       drafted and no recorded server in use is left
+#   ui-hub.sh release [--design ID] [--lane L] [--node N] [--worktree W] [--unused]
+#       [--keep-hub] [--dry-run]
+#       stop the recorded servers that match every owner given (or, with --unused,
+#       the unused ones) and drop their records; then stop the hub when nothing uses
+#       it (not with --keep-hub). --dry-run prints WOULD STOP lines and stops nothing.
+#       The hub's answer handler runs release --design ID --keep-hub on a final answer.
 #
 # State dir: $UI_HUB_STATE, else <PRIMARY repo root>/.claude/ui-hub (gitignore it).
 # Port: --port, else $UI_HUB_PORT, else 4747. Binds 127.0.0.1 only.
@@ -48,7 +62,7 @@ source "$HERE/src/repo-root.sh"
 # same hub the main checkout and every other worktree see.
 S="$(ui_design_hub_state)"
 INBOX="$S/inbox"; OUTBOX="$S/outbox"; ARCHIVE="$S/archive"; HTML="$S/html"; DRAFTS="$S/drafts"; GATE="$S/gate"
-PIDFILE="$S/pid"; PORTFILE="$S/port"; HUBID="$S/hub-id"
+PIDFILE="$S/pid"; PORTFILE="$S/port"; HUBID="$S/hub-id"; SERVERS="$S/servers"
 DEFAULT_PORT="${UI_HUB_PORT:-4747}"
 SOCAT="${UI_HUB_SOCAT:-socat}"
 NODE="${UI_HUB_NODE:-node}"
@@ -84,10 +98,10 @@ Server(('127.0.0.1', int(os.environ['UI_HUB_LISTEN_PORT'])), Handler).serve_fore
 PY
 
 usage() {
-    sed -n '9,28p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '9,43p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
-ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
+ensure_dirs() { mkdir -p "$INBOX" "$OUTBOX" "$HTML" "$DRAFTS" "$GATE" "$SERVERS" "$ARCHIVE/asked" "$ARCHIVE/answers"; }
 
 # pid_alive — prints the server pid when its pid file names a live process.
 pid_alive() {
@@ -149,6 +163,55 @@ json_cards() { # <dir> -- the cards in that dir with their age, oldest first
     for f in "$1"/*.json; do [[ -f "$f" ]] && cat "$f" && echo; done \
         | jq -sc --argjson now "$now" 'sort_by(.created // .answered // 0)
             | map({id, title, blocking: (.blocking // false), ageSeconds: ($now - (.created // .answered // $now))})'
+}
+
+# note_script — this script's path in the state dir, so another tool (the graph
+# engine at a lane's close) can run release on this hub.
+note_script() { printf '%s\n' "$HERE/$(basename "${BASH_SOURCE[0]}")" >"$S/script"; }
+
+# stop_pid <pid> — SIGTERM, then wait up to 3 s for the process to end.
+stop_pid() {
+    local _
+    kill -TERM "$1" 2>/dev/null
+    for _ in $(seq 1 20); do
+        kill -0 "$1" 2>/dev/null || return 0
+        sleep 0.15
+    done
+    return 1
+}
+
+# server_state <record file> — running|gone, and in-use|unused (gone, or its
+# design has a final answer and no card of it is pending or drafted).
+server_state() {
+    local pid d run=gone use=in-use
+    pid="$(jq -r '.pid // ""' "$1" 2>/dev/null)"
+    [[ "$pid" =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null && run=running
+    d="$(jq -r '.design // ""' "$1" 2>/dev/null)"
+    if [[ "$run" == gone ]]; then use=unused
+    elif [[ -n "$d" && ! -f "$INBOX/$d.json" && ! -f "$DRAFTS/$d.json" \
+        && ( -f "$OUTBOX/$d.json" || -f "$ARCHIVE/answers/$d.json" ) ]]; then use=unused
+    fi
+    echo "$run $use"
+}
+
+owner_text() { # <record file>
+    jq -r '[("design=" + (.design // "")), ("lane=" + (.lane // "")), ("node=" + (.node // "")),
+        ("worktree=" + (.worktree // ""))] | map(select(test("=$") | not)) | join(" ")' "$1"
+}
+
+# hub_users [<pid>...] — why the hub is still needed, leaving out the servers
+# named: "pending=N drafts=N servers=N"; prints nothing when nothing uses it.
+hub_users() {
+    local f p pending=0 drafts=0 servers=0 skip
+    for f in "$INBOX"/*.json; do [[ -f "$f" ]] && pending=$((pending + 1)); done
+    for f in "$DRAFTS"/*.json; do [[ -f "$f" ]] && drafts=$((drafts + 1)); done
+    for f in "$SERVERS"/*.json; do
+        [[ -f "$f" ]] || continue
+        skip=0
+        for p in "$@"; do [[ "${f##*/}" == "$p.json" ]] && skip=1; done
+        [[ $skip -eq 0 && "$(server_state "$f")" == "running in-use" ]] && servers=$((servers + 1))
+    done
+    [[ $((pending + drafts + servers)) -gt 0 ]] && echo "pending=$pending drafts=$drafts servers=$servers"
 }
 
 cmd="${1:-status}"
@@ -224,6 +287,7 @@ case "$cmd" in
         done
         echo "$port" >"$PORTFILE"
         echo "$child" >"$PIDFILE"
+        note_script
         echo "RUNNING http://127.0.0.1:$port"
         ;;
     status)
@@ -397,6 +461,104 @@ case "$cmd" in
             sleep "${UI_HUB_WAIT_TICK:-2}"
         done
         echo "ANSWERED $want" ;;
+    serve)
+        spid=""; sport=""; design=""; lane=""; node=""
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --pid) spid="${2:-}"; shift ;;
+                --port) sport="${2:-}"; shift ;;
+                --design) design="${2:-}"; shift ;;
+                --lane) lane="${2:-}"; shift ;;
+                --node) node="${2:-}"; shift ;;
+            esac
+            shift
+        done
+        if [[ ! "$spid" =~ ^[0-9]+$ || ! "$sport" =~ ^[0-9]+$ ]]; then
+            echo "usage: ui-hub.sh serve --pid PID --port N [--design ID] [--lane L] [--node N]" >&2
+            exit 1
+        fi
+        if [[ "$spid" == "$(pid_alive)" ]]; then echo "not recorded: $spid is the hub itself; release stops the hub when nothing uses it" >&2; exit 1; fi
+        if ! kill -0 "$spid" 2>/dev/null; then echo "not recorded: no process $spid" >&2; exit 1; fi
+        wt="$(git rev-parse --show-toplevel 2>/dev/null)" && wt="$(_ui_design_canon "$wt")" || wt=""
+        jq -n --indent 1 --argjson pid "$spid" --argjson port "$sport" --arg d "$design" --arg l "$lane" \
+            --arg n "$node" --arg wt "$wt" --argjson c "$(date +%s)" \
+            '{pid: $pid, port: $port, started: $c} + ({design: $d, lane: $l, node: $n, worktree: $wt}
+                | with_entries(select(.value != "")))' >"$SERVERS/$spid.json"
+        note_script
+        echo "RECORDED server $spid port $sport $(owner_text "$SERVERS/$spid.json")" ;;
+    servers)
+        if has_flag --json "$@"; then
+            for f in "$SERVERS"/*.json; do
+                [[ -f "$f" ]] || continue
+                read -r run use <<<"$(server_state "$f")"
+                jq -c --arg r "$run" --arg u "$use" '. + {state: $r, use: $u}' "$f"
+            done | jq -s --argjson hub "$(pid_alive || echo null)" --arg users "$(hub_users)" \
+                '{hub: {pid: $hub, inUse: ($users != "")}, servers: .}'
+            exit 0
+        fi
+        if hpid="$(pid_alive)"; then
+            users="$(hub_users)"
+            if [[ -n "$users" ]]; then users="in-use $users"; else users=unused; fi
+            echo "HUB $hpid port $(tr -d '[:space:]' <"$PORTFILE") running $users"
+        else
+            echo "HUB - stopped"
+        fi
+        for f in "$SERVERS"/*.json; do
+            [[ -f "$f" ]] || continue
+            echo "SERVER $(jq -r '"\(.pid) port \(.port)"' "$f") $(server_state "$f") $(owner_text "$f")"
+        done ;;
+    release)
+        design=""; lane=""; node=""; wt=""; unused=0; keep=0; dry=0
+        while [[ $# -gt 0 ]]; do
+            case "$1" in
+                --design) design="${2:-}"; shift ;;
+                --lane) lane="${2:-}"; shift ;;
+                --node) node="${2:-}"; shift ;;
+                --worktree) wt="${2:-}"; shift ;;
+                --unused) unused=1 ;;
+                --keep-hub) keep=1 ;;
+                --dry-run) dry=1 ;;
+            esac
+            shift
+        done
+        if [[ -z "$design$lane$node$wt" && $unused -eq 0 ]]; then
+            echo "usage: ui-hub.sh release [--design ID] [--lane L] [--node N] [--worktree W] [--unused] [--keep-hub] [--dry-run] (an owner or --unused)" >&2
+            exit 1
+        fi
+        [[ -n "$wt" ]] && wt="$(_ui_design_canon "$wt")"
+        gone=(); rc=0; matched=0
+        for f in "$SERVERS"/*.json; do
+            [[ -f "$f" ]] || continue
+            rec="$(cat "$f")"
+            read -r run use <<<"$(server_state "$f")"
+            if [[ $unused -eq 1 ]]; then [[ "$use" == unused ]] || continue
+            else
+                jq -e --arg d "$design" --arg l "$lane" --arg n "$node" --arg w "$wt" '
+                    ($d == "" or .design == $d) and ($l == "" or .lane == $l)
+                    and ($n == "" or .node == $n) and ($w == "" or .worktree == $w)' >/dev/null <<<"$rec" || continue
+            fi
+            spid="$(jq -r .pid <<<"$rec")"; what="server $spid port $(jq -r .port <<<"$rec") ($(owner_text "$f"))"
+            matched=1
+            # gone: the servers that no longer keep the hub (a failed stop still does)
+            if [[ "$run" == gone ]]; then
+                gone+=("$spid")
+                if [[ $dry -eq 1 ]]; then echo "WOULD DROP $what: its process is gone"
+                else rm -f "$f"; echo "GONE $what: its process was gone, record dropped"; fi
+            elif [[ $dry -eq 1 ]]; then gone+=("$spid"); echo "WOULD STOP $what"
+            elif stop_pid "$spid"; then gone+=("$spid"); rm -f "$f"; echo "STOP $what"
+            else echo "FAILED to stop $what: still running after SIGTERM"; rc=1
+            fi
+        done
+        [[ $matched -eq 1 ]] || echo "no recorded server matches"
+        if [[ $keep -eq 0 ]] && hpid="$(pid_alive)"; then
+            users="$(hub_users ${gone[@]+"${gone[@]}"})"
+            if [[ -n "$users" ]]; then echo "KEEP hub $hpid: still in use ($users)"
+            elif [[ $dry -eq 1 ]]; then echo "WOULD STOP hub $hpid: nothing uses it"
+            elif stop_pid "$hpid"; then rm -f "$PIDFILE"; echo "STOP hub $hpid: nothing uses it"
+            else echo "FAILED to stop hub $hpid: still running after SIGTERM"; rc=1
+            fi
+        fi
+        exit "$rc" ;;
     *)
         usage
         exit 1 ;;

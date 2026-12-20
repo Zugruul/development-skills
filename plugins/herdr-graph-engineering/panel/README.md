@@ -109,7 +109,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | t (report tab) | outline popup of the file's headings: ↑ ↓ choose, Enter jumps (`[Enter jump] [Esc cancel]`) |
 | Enter, a click on the path (report tab) | open the whole file with the system opener; ↑ ↓ j k PgUp PgDn g G scroll the file |
 | a | answer popup (type, Enter sends; the keys of the text: see "Text boxes"); on each lane whose agent asks something, also a paused or a landable one |
-| f | focus the lane agent; with no live agent, the footer says so |
+| f | focus the lane agent; with no live agent, the footer says so; on a NEEDS YOU item with a pane (`[focus]`, left of `[start]`), switch to that pane; a gone pane says so |
 | o | open the pull request |
 | O | open the files a NEEDS YOU item is about: one button at once; several in a list (↑↓, Enter or a click opens, Esc closes) |
 | r | ask the engine loop for new GitHub facts (`ghfacts.sh request`, within 5 s) |
