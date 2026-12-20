@@ -80,3 +80,16 @@ ui_asks_collect() {
 # (base_section stays); input the view, $uf[0] the collected decisions.
 UI_ASKS_JQ='$uf[0] as $u | map(. as $l | ([$u[] | select(.root == $l.root and .lane == $l.lane) | del(.root, .lane)] | sort_by(.created)) as $a
     | if ($a | length) == 0 or $l.section == "closed" then . else .ui_asks = $a | .section = "needs" end)'
+
+# ui_hub_release <repository root> <release args...> -- stops the ui-mode servers that a lane or a node
+# recorded on the repository's hub (ui-hub.sh serve: servers/<pid>.json), and the hub itself once nothing
+# uses it (ui-hub.sh release; not with --keep-hub). It runs the ui-hub.sh the hub noted in its "script"
+# file. Best effort: no hub folder, no noted script (a hub older than this) or a failed stop changes
+# nothing here. Prints the STOP, GONE and FAILED lines.
+ui_hub_release() {
+    local hub="$1/.claude/ui-hub" script
+    shift
+    script="$(cat "$hub/script" 2>/dev/null)"
+    [ -f "$script" ] || return 0
+    UI_HUB_STATE="$hub" bash "$script" release "$@" </dev/null 2>/dev/null | grep -E '^(STOP|GONE|FAILED) ' || :
+}

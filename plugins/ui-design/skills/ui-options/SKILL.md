@@ -68,6 +68,12 @@ How to run it depends on your client:
 - **Claude Code**: right after `$HUB publish`, run it via Bash with `run_in_background: true` (a one-shot wait, not a recurring poll, so it is not a `persistent: true` Monitor). When it exits, a task notification reaches you even mid-turn, whatever else you are doing.
 - **Codex and OpenCode: no finished background command starts a new turn**, so do not count on one. While you have other work, run `$HUB answers --consume --id <design-id>-r<N>` after each step of it. When only the answer is left, wait in the foreground with a limit under your shell's command timeout (`$HUB wait --id <design-id>-r<N> --timeout 100`) and call it again while it prints `WAITING` (exit 5). `HUB GONE` (exit 4) means the hub stopped: `$HUB start`, then wait again. If you must end your turn, tell the human to send any message after they click Send (or to paste the page's Copy text), and collect the answer first.
 
+**Record every other server you start, and stop what you no longer use.** The hub is the only server this skill needs. When you start one more local server for ui-mode (a preview of the real app, a static file server), record it at once with its owner: `$HUB serve --pid <pid> --port <port> --design <design-id>-r<N> [--lane L --node N]` (a graph engineering lane passes its lane and node; the worktree is added). Who stops what, and when:
+- **A final `Use:` answer**: the hub's answer handler stops the servers recorded with that card id. The hub stays.
+- **A node that finishes** (`report.sh`, `close-done.sh`): the servers recorded with that lane and node stop. The hub stays for the lane's next nodes.
+- **A lane that closes** (`engine.sh close`, or `close-done.sh` on a done lane): the servers recorded with that lane or its worktree stop. The hub stops too when no card is pending or drafted and no other recorded server is in use.
+- **By hand**: `$HUB servers` lists the hub and each server with its owner, `running|gone` and `in-use|unused`. `$HUB release --unused --dry-run` shows what would stop; `$HUB release --unused` stops it. `$HUB release --lane L` (or `--design`, `--node`, `--worktree`) stops one owner's servers.
+
 Every re-`ask` in step 4 gets its own watcher for the new round id; never leave a round unwatched. In a client whose sandbox stops a local server (Codex `workspace-write` turns the network off), ask the human to approve running `$HUB start` outside it.
 
 ## 3. Keep working, don't block
