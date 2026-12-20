@@ -63,5 +63,6 @@ ui_design_listen() {
             echo "SERVER python3 (socat is not installed)"
             nohup "${UI_HUB_PYTHON:-python3}" -c "$UI_DESIGN_PYTHON_SERVER" >>"$log" 2>&1 </dev/null & ;;
     esac
+    # shellcheck disable=SC2034  # read by the caller (ui-hub.sh, ui-index.sh)
     UI_DESIGN_LISTEN_PID=$!
 }

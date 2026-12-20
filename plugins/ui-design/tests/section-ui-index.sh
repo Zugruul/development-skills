@@ -23,6 +23,7 @@ export UI_HUB_PROBE="$FIX/stub-probe/probe"
 export STUB_SOCAT_DIR="$_ixtmp/socat"; mkdir -p "$STUB_SOCAT_DIR"
 export PATH="$FIX/stub-socat:$PATH"
 _ix_pids=()
+# shellcheck disable=SC2217  # stdin closed so the stand-in holds no pipe of the test
 ix_proc() { IX_PID="$(sleep 300 >/dev/null 2>&1 </dev/null & echo "$!")"; _ix_pids+=("$IX_PID"); }
 ix_alive() { if kill -0 "$1" 2>/dev/null; then echo ALIVE; else echo GONE; fi; }
 ireq() { # METHOD PATH [BODY] -- one raw request through the index handler
