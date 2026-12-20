@@ -1432,7 +1432,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       const url = intent.url !== undefined ? lane?.prs.find((p) => p.url === intent.url)?.url : movePrUrl(lane);
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
-    case 'files': return openItemFiles(state, moveFiles(m));
+    case 'files': return m.request?.hub ? [state, {type: 'openUrl', url: m.request.hub.url}] : openItemFiles(state, moveFiles(m));
     case 'show':
       if (state.screen === 'epics' && lane) return [openInPlace(focusMove(state, ctx, m), lane, 'graph'), null];
       return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];

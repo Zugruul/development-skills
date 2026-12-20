@@ -5,7 +5,7 @@
 
 import {laneKey, shortTitle, waitsForUser} from './derive.js';
 import type {FileRef} from './file-refs.js';
-import type {Lane, LiveAsk} from './types.js';
+import type {Lane, LiveAsk, UiAsk} from './types.js';
 
 /** A request's identity: a recorded question by id, a live ask by its node, agent and generation, a ui-design
  * hub decision by its card id and ask time (with its hub page), or the old line. */
@@ -27,6 +27,8 @@ export interface OpenRequest {
   /** The files it is about and its answer options: the open buttons (model/file-refs.ts). */
   readonly files?: readonly FileRef[];
   readonly options?: readonly string[];
+  /** The ui-design hub card a live ask waits on (hubCardOf): its title is the question, its decision page opens first. */
+  readonly hub?: {readonly title: string; readonly url: string};
 }
 
 /** A short stable hash (FNV-1a, 32 bits, base 36). */
@@ -64,6 +66,21 @@ export function liveLine(node: string, agent: string, text: string): string {
   return `${node}${agent ? ` (${agent})` : ''} asks: ${text}`;
 }
 
+/** The page of one hub decision: the hub address and /decision/<id> (ui-design hub-handler.sh). */
+export function decisionUrl(u: UiAsk): string {
+  return /\/decision\//.test(u.url) ? u.url : `${u.url.replace(/\/+$/, '')}/decision/${encodeURIComponent(u.id)}`;
+}
+
+/** The hub card a live ask waits on: the card its text names (/decision/<id>), else, for an ask that is only
+ * a path (a report), the lane's newest card; undefined without one. */
+export function hubCardOf(lane: Lane, a: LiveAsk): UiAsk | undefined {
+  const cards = lane.ui_asks ?? [];
+  const named = cards.find((u) => a.text.includes(`/decision/${u.id}`) || a.text.includes(`/decision/${encodeURIComponent(u.id)}`));
+  if (named) return named;
+  const text = a.text.trim().replace(/^a question, written in (?=\S)/, '');
+  return /^(?:\/|[A-Za-z]:[\\/])\S*$/.test(text) ? cards.at(-1) : undefined;
+}
+
 /** Every open request of the lane, in this order: recorded questions, live asks, ui-design hub decisions, the old line. */
 export function openRequests(lane: Lane): OpenRequest[] {
   const out: OpenRequest[] = [];
@@ -75,14 +92,19 @@ export function openRequests(lane: Lane): OpenRequest[] {
       ...(q.files?.length ? {files: q.files} : {}), ...(q.options ? {options: q.options} : {})});
   }
   for (const a of lane.asks ?? []) {
-    const line = liveLine(a.node, a.agent, a.text);
-    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null, ...(a.files?.length ? {files: a.files} : {})});
+    // an ask that waits on a hub card: the card's title is its question, not the report's path
+    const card = hubCardOf(lane, a);
+    const hub = card ? {title: card.title || card.id, url: decisionUrl(card)} : undefined;
+    const line = liveLine(a.node, a.agent, hub ? hub.title : a.text);
+    out.push({ref: {kind: 'live', node: a.node, agent: a.agent, gen: askGen(a)}, node: a.node, agent: a.agent, title: shortTitle(undefined, line), text: a.text, since: null,
+      ...(a.files?.length ? {files: a.files} : {}), ...(hub ? {hub} : {})});
   }
-  // a ui-design hub decision an agent waits on: the user picks on the lane's hub page ([open])
+  // a ui-design hub decision an agent waits on: the user picks on its decision page ([open])
   for (const u of lane.ui_asks ?? []) {
     const name = u.title || u.id;
-    out.push({ref: {kind: 'ui', id: u.id, created: u.created, url: u.url}, node: '', agent: '', title: `UI decision: ${name}`,
-      text: `${name} waits on the decision hub: ${u.url}`, since: u.created ? new Date(u.created * 1000).toISOString() : null});
+    const url = decisionUrl(u);
+    out.push({ref: {kind: 'ui', id: u.id, created: u.created, url}, node: '', agent: '', title: `UI decision: ${name}`,
+      text: `${name} waits on the decision hub: ${url}`, since: u.created ? new Date(u.created * 1000).toISOString() : null});
   }
   // an older view (no asks list) carries an agent's live ask only in its one question line, marked
   // question_live, and only when no recorded question fills the line; a line that is not live is the

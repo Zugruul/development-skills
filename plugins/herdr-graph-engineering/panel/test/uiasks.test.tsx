@@ -76,8 +76,8 @@ test('each lane gets its own NEEDS YOU item, named by its card, with [open] to i
   const ctx = ctxFor(SNAP, INITIAL);
   const ui = titles(ctx.rows).filter((r) => r.ref?.kind === 'ui');
   assert.deepEqual(ui.map((r) => [r.key, r.title, r.open]), [
-    [laneKey(alpha), 'UI decision: Where do env vars go?', 'http://127.0.0.1:4747'],
-    [laneKey(beta), 'UI decision: Header layout', 'http://127.0.0.1:4748'],
+    [laneKey(alpha), 'UI decision: Where do env vars go?', 'http://127.0.0.1:4747/decision/envvars-placement'],
+    [laneKey(beta), 'UI decision: Header layout', 'http://127.0.0.1:4748/decision/header-layout'],
   ]);
   for (const r of ui) assert.deepEqual(itemButtons(r, new Map(), new Map()).map((b) => b.text), ['[open]', '[x]']);
   const cards = moves(SNAP, '').filter((m) => m.kind === 'ui');
@@ -89,8 +89,8 @@ test('[open], Enter and the card all open that lane\'s hub URL; [x] dismisses th
   const row = titles(ctx.rows).find((r) => r.key === laneKey(beta) && r.ref?.kind === 'ui');
   assert.ok(row);
   const at = {...INITIAL, cursorId: row.id};
-  assert.deepEqual(update(at, {type: 'start'}, ctx)[1], {type: 'openUrl', url: 'http://127.0.0.1:4748'});
-  assert.deepEqual(update(at, {type: 'activate'}, ctx)[1], {type: 'openUrl', url: 'http://127.0.0.1:4748'});
+  assert.deepEqual(update(at, {type: 'start'}, ctx)[1], {type: 'openUrl', url: 'http://127.0.0.1:4748/decision/header-layout'});
+  assert.deepEqual(update(at, {type: 'activate'}, ctx)[1], {type: 'openUrl', url: 'http://127.0.0.1:4748/decision/header-layout'});
   const [, x] = update(at, {type: 'close'}, ctx);
   assert.equal(x?.type, 'dismiss');
   assert.deepEqual(x?.type === 'dismiss' ? x.target : null, {kind: 'ui', key: laneKey(beta), id: 'header-layout', created: 1796000100});
