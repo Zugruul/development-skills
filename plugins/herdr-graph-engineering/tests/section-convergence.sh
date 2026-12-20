@@ -114,6 +114,33 @@ check "the round was not posted" "## Review round 1: not posted" "$(cat "$bf" 2>
 check "it fixes every blocking finding" "Fix every blocking finding (critical or major)" "$(cat "$bf" 2>/dev/null)"
 check_absent "no blind compliance" "Fix each finding it lists." "$(cat "$bf" 2>/dev/null)"
 
+echo "== convergence: gate retries and re-runs are no review rounds: the first review is round 1 =="
+cv lane new --repo "$CV_REPO" --lane gr --pattern pair --idea x --gate true --branch feat/cv >/dev/null
+cv lane set --repo "$CV_REPO" --lane gr --key pr --value "$CV_PR" >/dev/null
+cvn --lane gr --node impl --status "done" --result pass
+cvn --lane gr --node tests --status "done" --result pass
+# the tests gate sent impl back 7 times, and the review re-ran 5 times after a moved head, with no post
+yq -i '.nodes.impl.retries = 7 | .nodes.review.runs = 5' "$CV_DIR/gr.yaml"
+cvown gr
+cvtick
+bf="$(cvbrief gr review)"
+check "the reviewer starts" "gr-review" "$bf"
+check "its first review is round 1" "Round: 1 of 3" "$(cat "$bf" 2>/dev/null)"
+check "the post step label agrees" "(round 1)." "$(cat "$bf" 2>/dev/null)"
+check "it reviews the whole change" "Scope: round 1, the whole change" "$(cat "$bf" 2>/dev/null)"
+check_absent "no incremental scope" "incremental" "$(cat "$bf" 2>/dev/null)"
+check_absent "no final round rule" "Final round" "$(cat "$bf" 2>/dev/null)"
+cvn --lane gr --node review --status "done" --result changes --ref "$CV_TMP/posting.md"
+cvtick
+bf="$(cvbrief gr review-post)"
+check "the poster gets round 1" "Round: 1" "$(cat "$bf" 2>/dev/null)"
+check "and the full diff scope" "Scope: full diff (round 1)" "$(cat "$bf" 2>/dev/null)"
+cv lane posted --repo "$CV_REPO" --lane gr --node review-post --review "$CV_PR#pullrequestreview-98" --url "$CV_PR#discussion_r12" --head "$CV_HEAD" --path "$CV_TMP/summary.md" >/dev/null
+cvn --lane gr --node review-post --status "done" --result pass --ref "$CV_PR#pullrequestreview-98"
+cvtick
+bf="$(cvbrief gr impl)"
+check "the retried implementer gets review round 1" "## Review round 1: posted" "$(cat "$bf" 2>/dev/null)"
+
 echo "== convergence: the documents say it =="
 check "reviewer.md: the blocking bar" "Only a blocking finding (critical or major) justifies \`changes\`" "$(cat "$PLUGIN/roles/reviewer.md")"
 check "reviewer.md: concede" "Verdict: conceded" "$(cat "$PLUGIN/roles/reviewer.md")"
