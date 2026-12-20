@@ -242,6 +242,20 @@ rpvar 's/^Reviewed at .*//'
 check "a posting file without its reviewed head is refused" 'POST BAD: the posting file has no "Reviewed at <commit>" line' "$(rpcheck3 --reply 7)"
 rpvar "s/^Reviewed at $RP_HEAD/Reviewed at 1234567/"
 check "a posting file of another head is refused" "POST BAD: the posting file was reviewed at 1234567, not the reviewed head $RP_HEAD" "$(rpcheck3 --reply 7)"
+# the poster's copy in the documented format (roles/poster.md, Output 5): it dropped the first
+# finding and numbered the rest; only that finding and the reply were posted. The review is an
+# approval, so nothing is recorded: it is the only refusal.
+check "poster.md: the posting copy keeps the draft format" "The posting copy (\`{output_path}.posting.md\`) has the draft format" "$(cat "$PLUGIN/roles/poster.md")"
+check "poster.md: no item for a dropped finding" "no item for a dropped finding" "$(cat "$PLUGIN/roles/poster.md")"
+rpapi APPROVED "$RP_HEAD" "$summary" '[.[] | select(.id != 11)]'
+rpvar '/^### Unquoted path breaks the copy$/,/^### No test for the empty list$/{/^### No test/!d;}
+s/^### No test for the empty list$/### 1. No test for the empty list/'
+out="$(rpcheck3 --reply 7)"
+check "a copy without the dropped finding: the file has it" "### 1. No test for the empty list" "$(cat "$RP_TMP/posting3.md")"
+check_absent "a copy without the dropped finding: it is gone" "Unquoted path" "$(cat "$RP_TMP/posting3.md")"
+check "a copy without the dropped finding: the check runs on" "POST BAD: review 99 is APPROVED, not COMMENTED" "$out"
+check_rc "a copy without the dropped finding passes every other check" 0 "$(grep '^POST BAD' <<<"$out" | grep -vc 'is APPROVED')"
+check "the reviewer's draft does not match that post" 'POST BAD: finding "Unquoted path breaks the copy" (a.sh:3-4) is not posted' "$(rpcheck --reply 7)"
 grep -v 'Prompt for AI Agents' "$RP_TMP/summary.md" >"$RP_TMP/summary3.md"
 rpapi COMMENTED "$RP_HEAD" "$(cat "$RP_TMP/summary3.md")"
 check "a summary without its fix prompt is refused" 'POST BAD: the summary has no "Prompt for AI Agents" block' "$(rp post-check --repo "$RP_REPO" --lane pc --node review-post --review 99 --summary "$RP_TMP/summary3.md" --posting "$RP_TMP/posting2.md" --reply 7)"
