@@ -67,6 +67,17 @@ TC_SHIM=1 tick >/dev/null
 n="$(wc -l <"$TC_TMP/jq.count" | tr -d ' ')"
 check "a session file written: every lane runs again (many jq: $n)" "full" "$([ "$n" -gt $((TC_N * 20)) ] && echo full || echo "skipped: $n jq")"
 
+echo "== tickcost: a change to one lane's view entry runs that lane only =="
+# each lane's key holds its own view entry, not the whole view: a live lane (a gate's progress, a
+# monitor's clock) changed the view on every tick, so no settled lane was ever skipped
+tick >/dev/null
+tick >/dev/null
+sed 's/^idea: .*/idea: y/' "$TC_DIR/l003.yaml" >"$TC_TMP/l003.yaml" && cat "$TC_TMP/l003.yaml" >"$TC_DIR/l003.yaml"
+out4="$(tick)"
+check_eq "the lane whose entry changed runs; the other $((TC_N - 1)) are skipped" "l003:false $((TC_N - 1)) skipped" \
+    "$(tail -1 "$TC_DIR/ticktime.jsonl" | jq -r '[.lanes[] | select(.lane == "l003") | "l003:\(.skip)"][0] + " \([.lanes[] | select(.lane != "l003" and .skip)] | length) skipped"')"
+check_eq "and it prints what a full tick prints" "$(HERDR_GRAPH_TICK_SKIP_MAX=0 tick)" "$out4"
+
 echo "== tickcost: the view's own parse cache (view-cache) is no watched file =="
 tick >/dev/null
 mkdir -p "$XDG_STATE_HOME/herdr-graph/view-cache" && echo x >"$XDG_STATE_HOME/herdr-graph/view-cache/decisions-x.json"
