@@ -14,6 +14,11 @@ PLUGIN="$(cd "$HERE/.." && pwd)"
 # shellcheck disable=SC2034  # FIX is used by the section-*.sh files
 FIX="$HERE/fixtures"
 fails=0
+# The ui-mode index stays off for every section but section-ui-index.sh, which turns
+# it on with its own state and transport: no test reaches the index on port 4747.
+export UI_INDEX_OFF=1
+UI_INDEX_STATE="$(mktemp -d)/index"; export UI_INDEX_STATE
+export UI_INDEX_PORT=4747 UI_INDEX_AUTOSTART=0 UI_INDEX_KEEPALIVE=0 UI_INDEX_SEND=false
 
 # shellcheck source=plugins/ui-design/tests/_lib.sh
 source "$HERE/_lib.sh"
