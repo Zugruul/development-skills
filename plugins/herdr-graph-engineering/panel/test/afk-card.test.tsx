@@ -17,7 +17,7 @@ import {keyToIntent, KEY_HELP} from '../src/input/keys.js';
 import {parseRepos} from '../src/source/parse-view.js';
 import {contextFor} from '../src/state/context.js';
 import {INITIAL, update, type PanelState} from '../src/state/hit.js';
-import {effectTarget, settle, type Effect} from '../src/state/update.js';
+import {AFK_OFF_TARGET, effectTarget, HANDED_MS, openHanded, settle, type Effect} from '../src/state/update.js';
 
 const orch = (name: string, afk: boolean, extra: Partial<Orchestrator> = {}): Orchestrator => ({name, session: name, status: 'idle', pane: `w1:${name}`, tab: '', afk, ...extra});
 const repos = (...o: Orchestrator[]): RepoFacts => ({orchestrators: o, keeps: []});
@@ -115,6 +115,17 @@ test('[turn off]: a click asks the AFK orchestrator to run afk off; the panel wr
   assert.equal(again, null);
   const done = settle(busy, e, {ok: true, message: 'asked graph to turn AFK off'});
   assert.equal(done.pending.has('afk-off'), false);
+  // after it is sent, the card stays until the view says AFK is off: a second press sends nothing, the button stays grey
+  assert.equal(done.handed.has(AFK_OFF_TARGET), true);
+  const [told, twice] = update(done, {type: 'afkOff'}, ctxFor(ON, 100, 40, done));
+  assert.equal(twice, null);
+  assert.match(told.message, /turning AFK off is asked already: nothing sent again/);
+  const btn = ctxFor(ON, 100, 40, done).card.lines[1]?.find((s) => s.text === '[turn off]');
+  assert.equal(btn?.tone, 'off', 'the [turn off] button is grey');
+  const at = done.handed.get(AFK_OFF_TARGET) ?? 0;
+  assert.equal(openHanded(done.handed, [], at + 1000, false, [], true).has(AFK_OFF_TARGET), true, 'kept while AFK is on');
+  assert.equal(openHanded(done.handed, [], at + 1000, false, [], false).has(AFK_OFF_TARGET), false, 'gone once the view says AFK is off');
+  assert.equal(openHanded(done.handed, [], at + HANDED_MS, false, [], true).has(AFK_OFF_TARGET), false, 'gone after HANDED_MS');
 });
 
 test('u is [turn off]; with AFK off it says so and sends nothing', () => {
