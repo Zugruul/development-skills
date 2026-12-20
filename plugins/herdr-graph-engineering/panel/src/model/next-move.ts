@@ -522,8 +522,9 @@ function labelledButtons(m: Move, inp: ButtonInputs): CardButton[] {
       return [...options, ...html, ...files, answer(), start(), dismiss()];
     }
     case 'question': return [answer(true), ...files, start(), focus(), dismiss()];
-    case 'live': return [answer(true), ...files, focus(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
-    // a ui-design hub decision: [open] (its hub page; s, as [start] elsewhere) and [dismiss], nothing else
+    // an ask that waits on a hub card: [O open decision] opens its decision page; its report stays the Reason's link
+    case 'live': return [answer(true), ...(m.request?.hub ? [keyed('O', 'open decision', 'files', [])] : files), focus(), start(), ...(title?.dismiss.kind === 'live' ? [dismiss()] : [])];
+    // a ui-design hub decision: [open] (its decision page; s, as [start] elsewhere) and [dismiss], nothing else
     case 'ui': return [keyed('s', 'open', 'start', [], true), dismiss()];
     case 'need-prompt': {
       // a queued prompt reads [waiting], as in the list: a press cancels it
