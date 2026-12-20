@@ -380,12 +380,14 @@ export const AFK_OFF_TARGET = 'afk-off';
 /**
  * The hand-overs still open: their lane's card is about the same problem (the request of [set up epics]: there is still no epic), and HANDED_MS did not pass.
  * alerts: the [fix] keys of the panel alerts shown now (alertFixKey): one stays as long as its alert, however long.
+ * afkOn: AFK is on in the view, so a sent [turn off] stays (AFK_OFF_TARGET) until the view says AFK is off.
  */
-export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false, alerts: readonly string[] = []): PanelState['handed'] {
+export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false, alerts: readonly string[] = [], afkOn = false): PanelState['handed'] {
   if (!handed.size) return handed;
   const live = new Set(alerts);
   const open = new Set(lanes.flatMap((l) => [handTarget(l), ...(laneNeedsStart(l) ? [needsTarget(laneKey(l))] : [])]));
   if (empty) open.add(SETUP_TARGET);
+  if (afkOn) open.add(AFK_OFF_TARGET);
   const kept = new Map([...handed].filter(([k, at]) => live.has(k) || (open.has(k) && now - at < HANDED_MS)));
   return kept.size === handed.size ? handed : kept;
 }
@@ -518,7 +520,7 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
   const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
-  const hands = effect.type === 'epicsSetup' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
+  const hands = effect.type === 'epicsSetup' || effect.type === 'afkOff' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
   const drafts = sent === null ? state.drafts : keepDraft(state.drafts, sent, '');
@@ -652,6 +654,7 @@ export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>,
 /** [turn off] of the AFK card: one request to an orchestrator with AFK on; the panel never writes the session file. */
 export function afkOffOf(state: PanelState, ctx: Pick<Context, 'lanes' | 'panelTab' | 'repos' | 'now'>): [PanelState, Effect | null] {
   if (state.pending.has(AFK_OFF_TARGET)) return [{...state, message: 'the AFK off request still runs'}, null];
+  if (state.handed.has(AFK_OFF_TARGET)) return [{...state, message: 'turning AFK off is asked already: nothing sent again'}, null];
   const targets = afkTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
   if (!targets.length) return [{...state, message: 'AFK is off: nothing to turn off'}, null];
   return [{...state, message: ''}, {type: 'afkOff', targets, message: afkOffMessage(ctx.now ?? new Date().toISOString())}];

@@ -67,7 +67,7 @@ const isRule = (line: CardLine | undefined): boolean => line?.length === 1 && /^
 
 /**
  * The next move card's lines (drawn `layout.mainWidth` wide) with the AFK card, every line `width` wide where the
- * AFK card stands beside it. off: [turn off] is grey (its request still runs).
+ * AFK card stands beside it. off: [turn off] is grey (its request runs, or it was sent and the view still says AFK is on).
  */
 export function withAfkCard(lines: readonly CardLine[], layout: AfkLayout, width: number, off = false): readonly CardLine[] {
   switch (layout.place) {

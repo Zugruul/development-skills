@@ -211,7 +211,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   let card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
     buttons}, afk.mainWidth, baseH) : []};
-  if (afk.place !== 'none') card = {...card, lines: withAfkCard(card.lines, afk, cardW, state.pending.has(AFK_OFF_TARGET))};
+  if (afk.place !== 'none') card = {...card, lines: withAfkCard(card.lines, afk, cardW, state.pending.has(AFK_OFF_TARGET) || state.handed.has(AFK_OFF_TARGET))};
   const su = inp.snap.standup;
   const screenHeight = placed ? Math.max(1, layout.listRows) : listHeight;
   const suRows = Math.max(1, screenHeight - 1);

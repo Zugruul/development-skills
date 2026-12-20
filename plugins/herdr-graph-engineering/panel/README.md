@@ -241,7 +241,7 @@ While AFK is on (`view-repos.json` `orchestrators[].afk`: the session of a live 
 - **Nothing waits**: the line `✓ nothing needs you ...` takes a second row, so the AFK card shows in the same place.
 - **The one-line card** (10 to 21 rows): `▌ AFK ON [turn off]` at the right end of that line.
 - **Narrow**: when the next move card would keep less than 50 columns, the AFK card drops under it, on one line `▌ AFK ON [turn off]`, above the rule. No text is cut.
-- **`[turn off]`** (a click, or `u`): the panel sends `AFK off request v1` to the first live orchestrator with AFK on (the one in the panel's tab first), as the other panel actions do. The orchestrator does what `/herdr-graph-engineering:afk off` does: `session.sh afk off`, the `decide.sh` digest, `decide.sh seen` (the settings skill, afk, "When the user is back"). The panel never writes the session file. The button is grey while the request runs. The card goes once the engine's next view says AFK is off.
+- **`[turn off]`** (a click, or `u`): the panel sends `AFK off request v1` to the first live orchestrator with AFK on (the one in the panel's tab first), as the other panel actions do. The orchestrator does what `/herdr-graph-engineering:afk off` does: `session.sh afk off`, the `decide.sh` digest, `decide.sh seen` (the settings skill, afk, "When the user is back"). The panel never writes the session file. The button is grey from the press until the view says AFK is off, or until 30 minutes pass (`HANDED_MS`): a press in that time sends nothing again. The card goes once the engine's next view says AFK is off.
 
 The GUI front end (`gui/mods/`) does not exist yet: the next move card, the keys `b` `e` `d` and the jump file are CLI-only until it is added.
 
