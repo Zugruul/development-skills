@@ -51,7 +51,7 @@ Every code review round of a lane posts on the lane's own open pull request, wit
 
 Never approve, request changes, merge or mark ready, in any round.
 
-**AFK and auto-merge.** Their rules stay as the `settings` skill states them; a post step is posting. While AFK and auto-merge are on for the lane, `ready.sh` prints `AFK <post step>: decide now, do not wait: do not post`. The tick does not start the poster (`DO <lane> no-post <post step>`). Record `decide.sh add --tier 1 --class no-post --lane L --node <post step> ...`, skip the node (`lane.sh node --lane L --node <post step> --status skipped --by setting --text no-post`, which `merge.sh` counts; never `--result fail`), then go on with the round: the retry gives the implementer the posting file. While AFK is on without auto-merge, posting stays tier 3: `ready.sh` prints `AFK <post step>: posting waits for the user (tier 3)`, and the tick records the question (`--source afk-waits`) and prints `DO <lane> ask <post step>`: put it to the user. On a yes, `engine.sh start --lane L --node <post step>`; on a no, skip the node.
+**AFK.** A post step posts the lane's own review round on the lane's own draft pull request: a routine step of the lane, not a tier-3 decision (the `settings` skill, `afk`, "Post steps"). While AFK is on, with or without auto-merge, the tick starts it as with AFK off, with no question, and records it (`decide.sh` tier 1, `start-node`); then the round goes on. An open question to post a round, from an older rule, is withdrawn at the next tick. A review lane of another person's pull request keeps its `approve` node and the AFK rules of step 3.
 
 ## Custom graphs (`plan` lanes)
 

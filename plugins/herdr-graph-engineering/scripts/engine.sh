@@ -3984,20 +3984,15 @@ start_ready() {
         [ -z "$gponly" ] || continue
         case "$type" in
         agent)
-            # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
-            if grep -qx "$node" <<<"$afk"; then
-                if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
-                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post: merge.sh counts it), go on with the round\n' "$n" "$node" "$n" "$node"
-                else ask_user "$r" "$n" "$node" "$lj" "" afk-waits; fi
-            # the user answered the question to post, then AFK ended: their word decides, never the tick
-            elif [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" "" afk-waits; then :
+            # the user answered an older question to post: their word decides, never the tick
+            if [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" "" afk-waits; then :
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
             # the old "does not own" refusals are no longer final: start_node disposes of that agent and starts a fresh one
             elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // "" | select(test("does not own") | not)' <<<"$lj")" ]; then
                 printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$rest" "$(jq -r --arg n "$node" '.nodes[$n].start_error' <<<"$lj")"
             else
-                start_node "$r" "$n" "$node" && MOVED=1
+                start_node "$r" "$n" "$node" && MOVED=1 && afk_post_decided "$r" "$n" "$node" "$lj"
             fi ;;
         gate)
             # the gates setting is off for the lane (src/afk.sh gates_state): skipped by the setting,
@@ -4097,10 +4092,31 @@ ask_user() {
     printf 'DO %s ask %s: %s\n' "$n" "$node" "${text%%$'\n'*}"
 }
 
+# afk_post_decided REPO LANE NODE LANE-JSON: a post step the tick started while AFK is on for the lane
+# (src/afk.sh post_afk) is recorded as a tier-1 decision (start-node), so the user sees it on return.
+# It posts the lane's own review round on the lane's own pull request: a routine step, never tier 3.
+# Any other node, or AFK off: nothing to record.
+afk_post_decided() {
+    local r="$1" n="$2" node="$3" lj="$4" sess rev
+    rev="$(jq -r --arg n "$node" "$STATE_JQ$HUMAN_JQ"'select(post_step(.graph; $n)) | post_of($n) as $r | "round \(round_of($r)) of \($r)"' <<<"$lj" 2>/dev/null)"
+    [ -n "$rev" ] || return 0
+    sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
+    [ "$(post_afk "$sess" "$r" "$n")" = afk ] || return 0
+    # once per round: a start the tick reports again (already started) records nothing more
+    ! bash "$HERE/decide.sh" list --session "$sess" --json 2>/dev/null | jq -e --arg l "$n" --arg n "$node" --arg w "posted $rev to the lane's own pull request" \
+        'any(.[]; .lane == $l and .node == $n and .class == "start-node" and .what == $w)' >/dev/null 2>&1 || return 0
+    bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-node --lane "$n" --repo "$r" --node "$node" \
+        --what "posted $rev to the lane's own pull request" \
+        --why "a lane's own review round on its own draft pull request is a routine step of the lane, the same as with AFK off" \
+        --reversible yes --undo "delete the posted review and its comments on the pull request" >/dev/null 2>&1 || true
+    return 0
+}
+
 # ask_waiting REPO LANE LANE-JSON: the DO line of each question the engine recorded (.engine, its first
 # line) that nobody put to the user yet (lane.sh asked): every tick, so its event stays. What AFK
-# decides now (src/afk.sh) is its line instead, as for a node with no question. AFK off again: a post
-# step needs no word of the user, so its question that nobody saw is withdrawn and the tick starts it.
+# decides now (src/afk.sh) is its line instead, as for a node with no question. A post step needs no
+# word of the user (src/afk.sh post_afk): its open question from an older AFK rule is withdrawn and the
+# tick starts it. AFK off withdraws only a question nobody saw; AFK on withdraws it also when asked.
 ask_waiting() {
     local r="$1" n="$2" lj="$3" sess tiers pafk q_id node how text
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
@@ -4108,14 +4124,14 @@ ask_waiting() {
     while IFS=$'\x1f' read -r q_id node how text; do
         case "$how" in
         second-opinion) printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node" ;;
-        no-post) printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post)\n' "$n" "$node" "$n" "$node" ;;
         post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "AFK is off: the engine posts the round" >/dev/null 2>&1 ;;
+        afk-post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "a lane's own review round needs no word of the user: the engine posts it" >/dev/null 2>&1 ;;
         ask) printf 'DO %s ask %s: %s\n' "$n" "$node" "$text" ;;
         esac
     done < <(jq -r --argjson tiers "$tiers" --arg pafk "$pafk" "$STATE_JQ$HUMAN_JQ"'. as $l | (.questions // [])[]
         | select(.answer == null and (.engine // "") != "") | .node as $n
         | (if $l.graph[$n].human != null and .source != "afk-waits" and afk_decides($l.graph; $n; $tiers) then "second-opinion"
-           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "no-post" then "no-post"
+           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "afk" then "afk-post"
            elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "post" and .asked_at == null then "post"
            elif .asked_at == null then "ask" else empty end) as $how
         | [(.id | tostring), $n, $how, .engine] | join("\u001f")' <<<"$lj" 2>/dev/null)
