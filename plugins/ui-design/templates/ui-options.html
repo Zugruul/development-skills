@@ -1096,7 +1096,10 @@ async function deliver(text, forceCopy = false, keep = false) {
       const r = await fetch('/api/answer', { method: 'POST', headers: {'Content-Type': 'application/json'},
                                              body: JSON.stringify({ id: HUB_ID, selection: text, keep }) });
       if (r.ok) { statusEl().textContent = keep ? 'Sent to the agent — this card stays open for your final pick.'
-                                                : 'Sent to the agent — keep this tab open, it picks it up automatically.'; return; }
+                                                : 'Sent to the agent — keep this tab open, it picks it up automatically.';
+                  // a final answer: reload, so the hub shows this round as Answered (and the next round's link)
+                  if (!keep) setTimeout(() => location.reload(), 800);
+                  return; }
     } catch {}
   }
   let copied = false;
