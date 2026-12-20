@@ -87,6 +87,7 @@ Ideas arrive at any time. **One idea is one lane** (several ideas: several lanes
    An `atomic` lane adds `--input quick="<approved command>" --input base=<ref> --input remote=<push remote>`.
    A browser check adds `--input url=<url> --not-production "<the user's words>"` (section "Browser check" of running.md).
    A review passes `--input pr=<url>`; a [ticket](../../README.md#tickets) `--input ticket=<id>`, an epic `--input epic=<id>`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
+   Every `lane.sh new` passes `--input epic=<id>` or `--input epic=none` (no epic on purpose; router.md, "The epic of a new lane"). Without either, it picks the open epic that clearly fits (`EPIC CHOSEN`) or prints `NO EPIC FIT`: then ask the user or leave it in no epic (under AFK leave it); the lane never waits for this.
 
 ## 3. The loop: `engine.sh tick`, then its lines
 

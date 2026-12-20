@@ -323,7 +323,7 @@ do_new() {
     jq -n --arg l "$lname" --arg src "$source" --arg pr "$preset" --arg i "$instance" --arg sc "$scope" --arg q "$query" --arg c "$command" --arg g "$gate" --argjson s "$s" \
         '{lane: $l, source: $src, preset: $pr, instance: $i, scope: $sc, query: $q, command: $c, gate: $g, settings: $s}' | yq -P '.' >"$ldir/lane.yaml.tmp" &&
         mv -f "$ldir/lane.yaml.tmp" "$ldir/lane.yaml"
-    if ! out="$(lsh new --lane "$lname" --pattern ingest \
+    if ! out="$(lsh new --lane "$lname" --pattern ingest --input epic=none \
         --idea "Ingest $source/$instance${scope:+: $scope}" --input "source=$source" --input "instance=$instance" ${scope:+--input "scope=$scope"} 2>&1)"; then
         rm -rf "${ldir:?}"
         die "NOT CREATED: $(grep -v '^NOT REGISTERED' <<<"$out" | head -1)" 6
@@ -831,7 +831,7 @@ start_item() {
     # a sanitized item: <source> <id>: <sanitized title>
     idea="$(jq -r --arg src "$ISRC" "$CLEAN_JQ"' if .sanitized then "\($src) \(.aid // .id | line): \(.title | line | .[0:120])"
         else "\(.title | line | .[0:120]) (\(.id | line))" end' <<<"$it")"
-    if ! out="$(lsh new --lane "$fed" --pattern "$(setting lane-pattern)" --idea "$idea" --queued --after slot \
+    if ! out="$(lsh new --lane "$fed" --pattern "$(setting lane-pattern)" --idea "$idea" --queued --after slot --input epic=none \
         --branch "ingest/$fed" --brief "$brief" ${g:+--gate "$g"} 2>&1)"; then
         START_ERR="$(grep -v '^NOT REGISTERED' <<<"$out" | head -1)"
         ev start-error "$(jq -cn --arg id "$id" --arg t "$START_ERR" '{id: $id, text: $t}')"
