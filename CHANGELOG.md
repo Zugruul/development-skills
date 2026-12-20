@@ -1954,6 +1954,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
+### v0.5.0 — 2026-12-20
+
+- feat(ui-design): one ui-mode index on :4747 that lists and opens every active card (#1080) (`c5a60a1e`)
+
 ### v0.4.3 — 2026-12-20
 
 - fix(ui-design): stop the ui-mode servers a lane no longer uses (#1079) (`54665fd4`)
