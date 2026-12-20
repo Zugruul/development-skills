@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the checks match literal shell text
 # section-optime.sh -- sourced by run-tests.sh; do not run standalone.
 # The operation time log (src/optime.sh): one JSON line per timed command in
 # <state>/herdr-graph/optime.jsonl, the source of the plugin-health monitor's percentiles.

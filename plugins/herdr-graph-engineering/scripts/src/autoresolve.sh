@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the backticks are Markdown text in the brief
 # src/autoresolve.sh -- sourced by src/afk.sh; not run by itself.
 # auto-resolve-conflicts (docs/settings.md, Auto-resolve conflicts): off by default. While it is on
 # for a lane whose open pull request conflicts with its base, the engine sends the lane's implementer

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the checks match literal shell text
 # section-autoresolve.sh -- sourced by run-tests.sh; do not run standalone.
 # auto-resolve-conflicts (src/autoresolve.sh, engine.sh autoresolve_step): off by default; on, off,
 # status and clear per scope (session, repository, lane type, lane); the method defaults to merge.

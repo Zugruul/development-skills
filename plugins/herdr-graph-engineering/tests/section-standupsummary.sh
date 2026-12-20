@@ -261,6 +261,7 @@ check_rc "the rewritten file's stamp changed" 1 "$([ "$(ssc | grep '/x2.yaml$')"
 printf 'x4\n' >"$SSC/closed/cleared/x4.yaml"
 check "a new cleared lane file is listed" "/closed/cleared/x4.yaml" "$(ssc "$SSC.stamps")"
 rm -f "$SSC.stamps"
+# shellcheck disable=SC1091  # sourced at run time
 check_eq "within the period (no STANDUP_SUMMARY_ALL) no cache is written" "absent" \
     "$( ( . "$PLUGIN/scripts/src/standup.sh"; standup_summary_ids "$SSC" "$SSC.stamps" >/dev/null ); [ -f "$SSC.stamps" ] && echo present || echo absent)"
 

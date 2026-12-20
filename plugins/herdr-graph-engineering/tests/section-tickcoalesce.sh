@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the checks match literal shell text
 # section-tickcoalesce.sh -- sourced by run-tests.sh; do not run standalone.
 # Queued engine ticks coalesce (src/tickgate.sh, src/ticklock.sh): a tick request that finds a
 # running or starting tick leaves its flag and exits at once (COALESCED), before the engine loads;
@@ -19,7 +20,7 @@ git init -q -b main "$C_REPO" && git -C "$C_REPO" -c user.name=t -c user.email=t
 C_STATE="$C_TMP/state"
 cx() { local s="$1"; shift; (cd "$C_TMP" && env -u HERDR_GRAPH_IN_TICK -u HERDR_GRAPH_EVENT XDG_STATE_HOME="$C_STATE" PATH="$C_TMP/slow:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$C_TMP" GH_STUB_DIR="$C_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_PUSH_GRACE=0 HERDR_GRAPH_TICK_WAIT=60 HERDR_GRAPH_TICK_SKIP_MAX=0 bash "$C_SCR/$s.sh" "$@"); }
 # a signal tick, as notify.sh and tick_hand start it
-csig() { (cd "$C_TMP" && env -u HERDR_GRAPH_IN_TICK HERDR_GRAPH_EVENT=1 XDG_STATE_HOME="$C_STATE" PATH="$C_TMP/slow:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$C_TMP" GH_STUB_DIR="$C_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_TICK_SKIP_MAX=0 bash "$C_SCR/engine.sh" tick --repo "$C_REPO" --no-gh "$@"); }
+csig() { (cd "$C_TMP" && env -u HERDR_GRAPH_IN_TICK HERDR_GRAPH_EVENT=1 XDG_STATE_HOME="$C_STATE" PATH="$C_TMP/slow:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$C_TMP" GH_STUB_DIR="$C_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_TICK_SKIP_MAX=0 bash "$C_SCR/engine.sh" tick --repo "$C_REPO" --no-gh); }
 jq -cn '{agents: {o: {name: "graph", pane_id: "w1:p1", agent: "claude", agent_status: "working", state_change_seq: 1},
     a: {name: "claude-a", pane_id: "w2:p1", agent: "claude", agent_status: "working", state_change_seq: 1}}}' >"$C_TMP/state.json"
 cx session set --key pane --value w1:p1 >/dev/null 2>&1
@@ -94,7 +95,7 @@ i=0; while [ "$i" -lt 100 ] && [ ! -d "$C_DIR/.tick-wait" ]; do sleep 0.1; i=$((
 g2="$(cat "$C_DIR/.tick-gen")"
 yq -i '.question = "the reader change"' "$C_DIR/a.yaml"
 rm -f "$C_DIR/.tick-again"
-(cx engine tick --repo "$C_REPO" --no-gh --wait >"$C_TMP/w2" 2>&1; echo done >"$C_TMP/w2.end") &
+(cx engine tick --repo "$C_REPO" --no-gh --wait >"$C_TMP/w2" 2>&1; echo "done" >"$C_TMP/w2.end") &
 # the second reader has asked (its flag), then the holder ends
 i=0; while [ "$i" -lt 300 ] && [ ! -e "$C_DIR/.tick-again" ]; do sleep 0.1; i=$((i + 1)); done
 # time for it to reach its wait (tick_wait reads the run number there)

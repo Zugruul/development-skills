@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # the backticks are Markdown text in the brief
 # src/artifactproofs.sh -- sourced by src/afk.sh; not run by itself.
 # artifact-proofs (docs/settings.md, Artifact proofs): off by default. While it is on for a lane, the
 # brief of an agent that makes proof (an implementer, a browser check, a review) gets one
