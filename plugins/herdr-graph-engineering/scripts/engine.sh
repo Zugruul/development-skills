@@ -4665,6 +4665,7 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     st="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" status --porcelain 2>&1)" || { echo "cannot read the checkout's status: $(head -1 <<<"$st")"; return; }
     [ -z "$st" ] || { echo "the checkout has uncommitted changes"; return; }
     ignored_split "$wt"
+    [ -z "$REFUSED" ] || { echo "build_output paths refused: $REFUSED"; return; }
     [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
     # pushed: on the branch's remote ref (fetched now, for at most HERDR_GRAPH_CLOSE_FETCH_LIMIT s), or
     # in the recorded PR head (a remote branch deleted after the merge); a squash merge leaves the

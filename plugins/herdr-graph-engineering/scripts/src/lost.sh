@@ -4,7 +4,7 @@
 # This splits them: build output that is safe to lose (target/, node_modules/, build/, and generated
 # test output: dist-test/ (the Ink panel's compiled tests), coverage/, .nyc_output/, test-results/,
 # playwright-report/; plus the names or globs, one per line, in ~/.config/herdr-graph/safe-to-lose; a trailing / means a
-# folder at any depth) and everything else.
+# folder at any depth; plus the paths of the repository file key build_output) and everything else.
 # The variables are read by the scripts that source this file.
 # shellcheck disable=SC2034
 
@@ -38,14 +38,54 @@ safe_entry() { # entry, patterns
     return 1
 }
 
-# Sets LOST and SAFE, each a comma list of a checkout's ignored files and folders.
+# The repository's own build output: the key build_output of its .herdr-graph/settings.yaml
+# (repo_setting_list, src/common.sh), paths relative to the checkout's top. A listed path that
+# exists counts only when it has no "..", is not absolute, has no symlink on its way inside the
+# checkout and git ignores it; else REFUSED names it and why, and its files stay lost.
+build_output_paths() { # checkout: sets OWN, the accepted paths one per line, and REFUSED
+    local wt="$1" p q rest part why
+    OWN="" REFUSED=""
+    declare -F repo_setting_list >/dev/null || return 0
+    while IFS= read -r p; do
+        while [ "${p%/}" != "$p" ]; do p="${p%/}"; done
+        while [ "${p#./}" != "$p" ]; do p="${p#./}"; done
+        [ -n "$p" ] || continue
+        why=""
+        case "$p" in /*) why="an absolute path" ;; esac
+        [ -n "$why" ] || case "/$p/" in */../* | */./* | *//*) why="not a plain path inside the checkout" ;; esac
+        if [ -z "$why" ]; then
+            [ -e "$wt/$p" ] || [ -L "$wt/$p" ] || continue
+            q="" rest="$p"
+            while [ -n "$rest" ]; do
+                part="${rest%%/*}"
+                if [ "$part" = "$rest" ]; then rest=""; else rest="${rest#*/}"; fi
+                q="${q:+$q/}$part"
+                [ ! -L "$wt/$q" ] || { why="a symlink on its path ($q)"; break; }
+            done
+        fi
+        [ -n "$why" ] || git -C "$wt" check-ignore -q -- "$p" 2>/dev/null || why="not ignored by git"
+        if [ -n "$why" ]; then REFUSED="$REFUSED${REFUSED:+, }$p ($why)"; else OWN="$OWN$p
+"; fi
+    done < <(repo_setting_list build_output "$wt")
+}
+
+# Sets LOST and SAFE, each a comma list of a checkout's ignored files and folders, and REFUSED
+# (build_output_paths).
 ignored_split() { # checkout
-    local entry patterns
-    LOST="" SAFE=""
+    local entry e patterns p safe
+    LOST="" SAFE="" REFUSED="" OWN=""
     [ -n "$1" ] || return 0
     patterns="$(safe_patterns)"
+    build_output_paths "$1"
     while IFS= read -r entry; do
         [ -n "$entry" ] || continue
-        if safe_entry "$entry" "$patterns"; then SAFE="$SAFE${SAFE:+, }$entry"; else LOST="$LOST${LOST:+, }$entry"; fi
+        safe=0 e="${entry%/}"
+        if safe_entry "$entry" "$patterns"; then safe=1; else
+            while IFS= read -r p; do
+                [ -n "$p" ] || continue
+                case "$e" in "$p" | "$p"/*) safe=1; break ;; esac
+            done <<<"$OWN"
+        fi
+        if [ "$safe" -eq 1 ]; then SAFE="$SAFE${SAFE:+, }$entry"; else LOST="$LOST${LOST:+, }$entry"; fi
     done < <(git -C "$1" ls-files --others --ignored --exclude-standard --directory 2>/dev/null)
 }
