@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.15 — 2026-12-20
+
+- fix(herdr-graph-engineering): address all works on the epics screen (#1087) (`dd3b5a08`)
+
 ### v0.149.14 — 2026-12-20
 
 - fix(herdr-graph-engineering): shellcheck passes on main again (#1086) (`02f832dc`)
