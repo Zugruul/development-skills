@@ -217,6 +217,14 @@ touch -t 200001020000 "$P_TMP/ref.stamp"
 HERDR_GRAPH_DRIFT_AGE=0 pg notify reconcile --session graph >/dev/null 2>&1
 check_eq "the same claims read again: live.json keeps its time" "old" "$([ "$P_LD1/live.json" -nt "$P_TMP/ref.stamp" ] && echo new || echo old)"
 check_eq "and no repository ticks" "event-tick:0" "$(pet)"
+# the state folder's fast notes (the repository map, the hook's copy note, a waiter's beat and pid note)
+# change many times a minute: they make no repository due, as in the loop's skip check (src/tickskip.sh)
+sleep 1
+P_ST="$XDG_STATE_HOME/herdr-graph"
+touch "$P_ST/repos.map" "$P_ST/hook.code" "$P_ST/sessions/graph.beat" "$P_ST/sessions/graph.waiter"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a changed repository map, hook note, beat or waiter note: no repository ticks" "event-tick:0" "$(pet)"
+rm -f "$P_ST/hook.code" "$P_ST/sessions/graph.beat" "$P_ST/sessions/graph.waiter"
 # a new claim (a node's agent printed another result) is newer than the view: its repository ticks
 jq '.agents.a.screen = "NODE investigate RESULT: fail abc1234"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
 HERDR_GRAPH_DRIFT_AGE=0 pg notify reconcile --session graph >/dev/null 2>&1
