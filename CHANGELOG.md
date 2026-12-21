@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.149.22 — 2026-12-20
+
+- fix(herdr-graph-engineering): the lanes pass waits for no engine tick, and drift.sh reports a gone agent at once (#1096) (`82cb09c3`)
+
 ### v0.149.21 — 2026-12-20
 
 - fix(herdr-graph-engineering): the lanes pass ticks no repository for the state folder's fast notes (#1095) (`c9020770`)
