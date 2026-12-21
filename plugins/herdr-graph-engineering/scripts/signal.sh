@@ -14,7 +14,8 @@
 # it off), and after a slow pass it waits longer (SIGNAL_GAP_MAX, src/coalesce.sh): the events of the
 # wait fold into the next pass. All of it runs at low priority. The idle flush keeps its own grace.
 # The orchestrator's own look reads view.json as it is (HERDR_GRAPH_PANEL: no tick): an event tick of
-# every due repository took 30-130 s on a busy host. The lanes pass and the engine loop keep ticking.
+# every due repository took 30-130 s on a busy host. The lanes pass (notify.sh signal) starts a
+# background job that ticks, and the engine loop keeps ticking.
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = herdr ] || { echo "usage: signal.sh herdr" >&2; exit 2; }
 # the storage epoch fence: a hook acts on nothing in a storage this release does not know
@@ -53,11 +54,11 @@ orch_flush() { # session
 }
 # shellcheck disable=SC2329  # coalesce calls it
 lanes_pass() {
-    bash "$HERE/notify.sh" signal
+    bash "$HERE/notify.sh" signal --read
     # "stopped" counts only after it held: look once more then (the hold is wait, not work: coalesce_sleep)
-    if [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] && grep -qs '"reason":"stopped"[^}]*"delivered_at":null' "$state"/sessions/*.events.json; then
+    if [ -z "${HERDR_GRAPH_NO_SIGNAL:-}" ] && grep -qs "$STOPPED_RE" "$state"/sessions/*.events.json; then
         coalesce_sleep $((${HERDR_GRAPH_STOP_HOLD:-30} + 1))
-        bash "$HERE/notify.sh" signal
+        bash "$HERE/notify.sh" signal --read
     fi
 }
 if [ -n "$pane" ] && [ -f "$state/panes/$key.orch" ]; then
@@ -68,5 +69,8 @@ if [ -n "$pane" ] && [ -f "$state/panes/$key.orch" ]; then
     esac
     exit 0
 fi
+# ask for the background job (drift.sh: the screens and the tick; notify.sh signal starts it) here, not in
+# the pass: an event that folds into a running pass asks for it too. The job's own look asks for none.
+[ -n "${HERDR_GRAPH_AFTER_DRIFT:-}" ] || { mkdir -p "$state/coalesce" && : >"$state/coalesce/signal-drift.want"; }
 coalesce lanes lanes_pass
 exit 0

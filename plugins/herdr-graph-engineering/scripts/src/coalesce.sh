@@ -37,6 +37,9 @@
 # shellcheck disable=SC2034  # read by notify.sh and signal.sh
 SIGNAL_GAP_MAX=10
 COALESCE_KEEP=50
+# STOPPED_RE: a "stopped" event not delivered yet, in a session's events file (it counts after a hold)
+# shellcheck disable=SC2034  # read by notify.sh and signal.sh
+STOPPED_RE='"reason":"stopped"[^}]*"delivered_at":null'
 
 # coalesce_ms: CO_MS, the time now in ms (bash 5 EPOCHREALTIME; bash 3.2: SECONDS, whole seconds)
 coalesce_ms() {

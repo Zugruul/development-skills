@@ -15,6 +15,8 @@ SWEEP="${HERDR_GRAPH_SWEEP:-300}" PUSH_GAP="${HERDR_GRAPH_PUSH_GAP:-60}"
 DRIFT_AGE="${HERDR_GRAPH_DRIFT_AGE:-5}"
 case "$DRIFT_AGE" in '' | *[!0-9]*) DRIFT_AGE=5 ;; esac
 
+SCAN_NO_DRIFT=""
+
 events_file() { printf '%s/%s.events.json\n' "$(session_dir)" "$1"; }
 
 sessions() { # every session that has a pane: one yq for every session file (one line each)
@@ -350,7 +352,8 @@ scan() { # session, full
     # background path runs none at all, HERDR_GRAPH_PANEL: the loop keeps view.json current)
     # drift.sh reads the screens, runs the one tick and rewrites view.json after each file of its own
     # it writes (live.json, busy.json): view.json is current, so the events read it as it is
-    bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
+    # notify.sh signal runs drift.sh in its background job (SCAN_NO_DRIFT): that look waits for no tick
+    [ -n "$SCAN_NO_DRIFT" ] || bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
     ot_step scan-drift
     view="$(owned_view "$name" cached)"
     ot_step scan-view
