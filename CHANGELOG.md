@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.150.0 — 2026-12-21
+
+- feat(herdr-graph-engineering): the panel shows an AFK card with [turn off] beside the next move card (#1052) (`8b90582d`)
+
 ### v0.149.23 — 2026-12-21
 
 - fix(herdr-graph-engineering): the notify tests and the panel type check pass on main again (#1098) (`077dd892`)
