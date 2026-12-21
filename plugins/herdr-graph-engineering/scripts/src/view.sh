@@ -543,16 +543,20 @@ view_build() {
     ! herdr_bin || view_agents
     # the live orchestrators (the rule of panel-action.sh: an agent named graph or graph-N), by name,
     # each with the session whose file names it as its orchestrator (else its own name): the panel
-    # sends a CLOSED request to one of them
+    # sends a CLOSED request to one of them. afk: that session's AFK is on (the rule of src/afk.sh afk_json):
+    # the panel's AFK card shows while one is
     orchs="[]"
     if [ "$have_agents" -eq 1 ]; then
         smap="$(for f in "$(session_dir)"/*.yaml; do
                 [ -f "$f" ] || continue
-                read_json "$f" 2>/dev/null | jq -c --arg s "$(path_base "$f" .yaml)" 'objects | select((.orchestrator // "") != "") | {(.orchestrator): $s}' 2>/dev/null
-            done | jq -cs 'add // {}' 2>/dev/null)" || smap="{}"
-        [ -n "$smap" ] || smap="{}"
+                read_json "$f" 2>/dev/null | jq -c --arg s "$(path_base "$f" .yaml)" --arg now "$(now)" 'objects
+                    | (.afk // {}) as $a | {names: (if (.orchestrator // "") != "" then {(.orchestrator): $s} else {} end),
+                      afk: {($s): ($a.state == "on" and (($a.until // "") == "" or $now < $a.until))}}' 2>/dev/null
+            done | jq -cs '{names: (map(.names) | add // {}), afk: (map(.afk) | add // {})}' 2>/dev/null)" || smap=""
+        [ -n "$smap" ] || smap='{"names":{},"afk":{}}'
         orchs="$(printf '%s' "$a" | jq -c --argjson m "$smap" '[.result.agents[]? | select((.name // "") | test("^graph(-[0-9]+)?$"))
-            | {name, session: ($m[.name] // .name), status: (.agent_status // "unknown"), pane: (.pane_id // ""), tab: (.tab_id // "")}] | sort_by(.name)' 2>/dev/null)" || orchs="[]"
+            | ($m.names[.name] // .name) as $s
+            | {name, session: $s, status: (.agent_status // "unknown"), pane: (.pane_id // ""), tab: (.tab_id // ""), afk: ($m.afk[$s] // false)}] | sort_by(.name)' 2>/dev/null)" || orchs="[]"
         [ -n "$orchs" ] || orchs="[]"
     fi
 

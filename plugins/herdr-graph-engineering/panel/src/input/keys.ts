@@ -50,6 +50,7 @@ export function keyToIntent(input: string, key: Key, mode: KeyMode): Intent | nu
     case 'z': return {type: 'zoom'};
     case 's': return {type: 'start'};
     case 'N': return {type: 'addressAll'};
+    case 'u': return {type: 'afkOff'};
     case 'S': return {type: 'stopMonitor'};
     case 'D': return {type: 'dataPane'};
     case 't': return {type: 'timeView'};
@@ -181,6 +182,7 @@ export const KEY_HELP: readonly (readonly [string, string])[] = [
   ['r', 'refresh now'],
   ['N', '[N address all] (on the NEEDS YOU header, folded or open; left of [collapse] when open; and at the right of the next move card\'s also: line, with 2 or more NEEDS YOU items): every open NEEDS YOU item to its orchestrator, one message per orchestrator with a Start NEEDS YOU item block per item; entries with a prompt stay for you'],
   ['s', '[start]: hand the NEEDS YOU item to its orchestrator, which checks it and asks you; [send]: type its prompt and submit it; a failed or landable lane: the first button of its card, [fix] (its orchestrator repairs it), [approve merge] or [mark ready] (press twice); an INGESTION row: start its proposal or next item now (ingest.sh start)'],
+  ['u', '[turn off] of the AFK card (right of the next move card while AFK is on): the orchestrator turns AFK off, as /herdr-graph-engineering:afk off, and shows what it decided; a click on it too'],
   ['x', 'dismiss a NEEDS YOU title · move a DONE lane to closed / clear a CLOSED lane · move a monitor to closed, an ingest lane too (MONITORING, INGESTION or DONE; its button [x move to closed]), after a yes · a note (NOTES): press twice (the first shows a red [confirm deletion?]) to delete it'],
   ['i', '[dismiss] of the next move card: press twice (the first shows a red [confirm?]). The card of a lane stays away until its problem changes; the lane goes on as before'],
   ['D', 'a monitor row: open or close its data pane (the monitors\' data streams, beside this panel)'],

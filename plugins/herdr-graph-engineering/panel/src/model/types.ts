@@ -494,6 +494,8 @@ export interface Orchestrator {
   readonly status: string;
   readonly pane: string;
   readonly tab: string;
+  /** Its session's AFK is on (src/afk.sh afk_json): the AFK card shows (model/afk.ts). Missing in an older view: off. */
+  readonly afk?: boolean;
 }
 
 /** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */

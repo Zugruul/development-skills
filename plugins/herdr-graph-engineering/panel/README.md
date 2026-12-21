@@ -125,6 +125,7 @@ Render log: `HERDR_GRAPH_PANEL_RENDER_LOG=<file> node dist/panel.mjs` appends on
 | M | the stats popup (every lane, today); M, Esc or Enter closes it. One lane's numbers: tab 5 |
 | V | the Look popup: a drawing style per chart kind (line, bars, spark, heatmap, diagrams, motion); see "Look: a drawing style per chart kind". 0 in it = today's look; V or Esc closes it |
 | i | `[dismiss]` of the next move card: press twice |
+| u | `[turn off]` of the AFK card, while AFK is on: the orchestrator turns AFK off (see "AFK card") |
 | x | NEEDS YOU title row: dismiss it at once · a note: press twice (the first shows a red `[confirm deletion?]`) to delete it · move a DONE lane to CLOSED, clear a CLOSED lane (asks first; Enter or y confirms) · a monitor lane (MONITORING or DONE, also under NEEDS YOU): moves it to CLOSED (its detail button `[x move to closed]`); asks first, naming the open questions the close withdraws (the findings file stays), then runs `monitor.sh close --yes` itself |
 | S | a MONITORING lane: stop → done (`monitor.sh stop`; its detail button reads `[S stop → done]`): its agent writes its final report, then the lane is DONE; open questions stay under NEEDS YOU. A click on the `[stop]` of its row does the same |
 | / | filter by name, repository, branch or pattern |
@@ -232,6 +233,15 @@ The control screen shows one move under the overview strip, behind an accent bar
 - **Heights**: 22 rows or more, the full card (3 rows and the Reason, one more with the `also:` line). The Reason wraps to the card's width, to at most 2 lines at 22 rows and one more for each 6 rows, up to 6; a longer one is cut with `…`, never its link, a button, the counter or the `also:` line; 10 to 21 rows, one line (`▶ needs you:` or `▶ next:`, the lane, the Reason cut, one button and `[›]`; for a question, a live ask or a plan approval the button is `[answer]`, whose popup shows every option, and `[dismiss]` only for a panel alert, its one button); under 10 rows, none. Nothing waiting: one line, `✓ nothing needs you · N lanes go on: <names>` (or `· nothing runs`; under a filter `✓ nothing needs you in filter "<text>"`).
 - **Narrow**: a button drops whole and is never shortened. Option buttons never drop; buttons without a key letter (`[dismiss]` too, but never an armed `[confirm?]`) drop first, then the PR buttons after the first go into `[+N more]`, then the buttons that are not bold, from the right, then the bold one: the button that resolves the card, and an armed `[confirm?]`, stay longest. The `[open]`, `[open files]` or `[open folder]` button of a question's files stands right after the bold button or the options (after `[open HTML]`), so it stays longest: `[answer] [open] [start] [focus] [dismiss]` loses `[dismiss]`, `[focus]`, `[start]`, `[open]`, then `[answer]`. An armed `[confirm?]` stays; when the options leave no room for it, it moves to the first place.
 - `m` hides and shows the strip and the card together. The epics screen has both; the standup screen has no card.
+
+### AFK card
+
+While AFK is on (`view-repos.json` `orchestrators[].afk`: the session of a live orchestrator has AFK on, `session.sh afk status`), a small card stands at the right end of the next move card's rows (`model/afk-card-cells.ts`), in its style: the bar `▌` and a bold first line, purple. Line 1 is `AFK ON`, line 2 `[turn off]`. The next move card is narrower by the AFK card's 13 columns. While AFK is off, the card is gone and the next move card has its full width.
+
+- **Nothing waits**: the line `✓ nothing needs you ...` takes a second row, so the AFK card shows in the same place.
+- **The one-line card** (10 to 21 rows): `▌ AFK ON [turn off]` at the right end of that line.
+- **Narrow**: when the next move card would keep less than 50 columns, the AFK card drops under it, on one line `▌ AFK ON [turn off]`, above the rule. No text is cut.
+- **`[turn off]`** (a click, or `u`): the panel sends `AFK off request v1` to the first live orchestrator with AFK on (the one in the panel's tab first), as the other panel actions do. The orchestrator does what `/herdr-graph-engineering:afk off` does: `session.sh afk off`, the `decide.sh` digest, `decide.sh seen` (the settings skill, afk, "When the user is back"). The panel never writes the session file. The button is grey from the press until the view says AFK is off, or until 30 minutes pass (`HANDED_MS`): a press in that time sends nothing again. The card goes once the engine's next view says AFK is off.
 
 The GUI front end (`gui/mods/`) does not exist yet: the next move card, the keys `b` `e` `d` and the jump file are CLI-only until it is added.
 
