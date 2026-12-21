@@ -262,12 +262,14 @@ due_roots() { # view, agent list: the roots (one a line) of lane_repos whose tic
     now="$(date +%s)"
     # the roots whose agents are not in the state their view shows; and a node whose agent is not
     # live while an agent with no name is: a resumed agent, whose name the tick gives back (src/view.sh
-    # names_back)
+    # names_back); and a running node whose agent is not in the list while its view does not say gone: a
+    # view built from an empty list says nothing about its agents (src/view.sh), so it does not show it
     stale="$(jq -r --slurpfile al <(printf '%s' "$2") '(reduce ($al[0].result.agents // [])[]? as $a ({};
             .[$a.name // ""] //= {status: ($a.agent_status // "unknown"), seq: ($a.state_change_seq // null)})) as $m
         | ($m | has("")) as $unnamed
         | [.[] | select(.section != "closed") | .root as $r | .nodes[] | select((.agent // "") != "") | $m[.agent] as $a
-           | select(if $a == null then (.live // "") != "" or ($unnamed and (.status == "running" or .status == "blocked")) else (.live // "") != $a.status or .seq != $a.seq end) | $r] | unique[]' <<<"$1" 2>/dev/null)" || return 1
+           | select(if $a == null then (.live // "") != "" or ($unnamed and (.status == "running" or .status == "blocked"))
+                 or ($m != {} and .status == "running" and .drift == null and .gate == null and (.claim.kind // "") != "result") else (.live // "") != $a.status or .seq != $a.seq end) | $r] | unique[]' <<<"$1" 2>/dev/null)" || return 1
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
