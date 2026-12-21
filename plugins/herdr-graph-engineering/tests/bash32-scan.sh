@@ -7,6 +7,8 @@
 #      near unexpected token newline") and the variables the cut-off text sets stay unbound.
 #      Written "case $x in (a) ...", the same text works on every bash.
 #   2. a here-document inside one whose body holds a parenthesis or a quote is cut the same way.
+#   3. a comment inside one with an open quote (an apostrophe: "it's") or an open parenthesis: bash 3.2
+#      reads the comment as text, so the quote or the parenthesis stays open to the end of the file.
 #
 #   bash32-scan.sh FILE ...
 #       Prints "FILE:LINE: <what>" for each finding; exits 1 when there is one, 0 when none.
@@ -19,6 +21,12 @@ function push(t) { st[++sp] = t; cnt[sp] = 0 }
 function pop() { if (sp > 1) sp-- }
 function insub(   k) { for (k = sp; k >= 1; k--) if (st[k] == "S") return 1; return 0 }
 function flag(what) { print FILENAME ":" FNR ": " what; bad = 1 }
+# opened TEXT: TEXT holds an odd number of one quote character, or parentheses that do not pair
+function opened(t,   k) {
+    if (gsub(/\047/, "", t) % 2 || gsub(/"/, "", t) % 2 || gsub(/`/, "", t) % 2) return 1
+    while (gsub(/\([^()]*\)/, "", t)) k++
+    return t ~ /[()]/
+}
 function wordch(ch) { return ch ~ /[A-Za-z0-9_]/ }
 function cmdpos(j,   p) { if (j == 1) return 1; p = substr(line, j - 1, 1); return p ~ /[ \t;&|({]/ }
 FNR == 1 { sp = 0; push("T"); hd = 0; nh = 0 }
@@ -73,7 +81,10 @@ FNR == 1 { sp = 0; push("T"); hd = 0; nh = 0 }
         if (c == "\047") { push("Q"); i++; continue }
         if (c == "\"") { push("D"); i++; continue }
         if (c == "`") { push("BQ"); i++; continue }
-        if (c == "#" && cmdpos(i)) break
+        if (c == "#" && cmdpos(i)) {
+            if (insub() && opened(substr(line, i))) flag("comment with an open quote or parenthesis inside a command substitution")
+            break
+        }
         if (c == "$" && substr(line, i + 1, 1) ~ /[#?$!@*0-9-]/) { i += 2; continue }
         if (top == "K") {   # where a case pattern starts
             if (c == "(") { st[sp] = "KP"; i++; continue }
