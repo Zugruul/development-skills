@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.151.2 — 2026-12-21
+
+- fix(herdr-graph-engineering): change the model of a running agent in place (#1100) (`c4c92cf3`)
+
 ### v0.151.1 — 2026-12-21
 
 - fix(herdr-graph-engineering): the AFK block stands in the pager's column (#1099) (`f081c11f`)
