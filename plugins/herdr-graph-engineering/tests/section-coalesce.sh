@@ -17,6 +17,9 @@ C_RUNS="$C_TMP/runs"
 crun() { (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce t bash -c 'echo run >>"$1"' _ "$C_RUNS"); }
 runs() { if [ -f "$C_RUNS" ]; then wc -l <"$C_RUNS" | tr -d ' '; else echo 0; fi; }
 reset() { rm -rf "${C_TMP:?}/herdr-graph" "$C_RUNS"; mkdir -p "$C_TMP/herdr-graph/coalesce"; }
+# bash 3.2 has no EPOCHREALTIME: coalesce_ms then counts whole seconds, so a time it measures can read up
+# to 1 s too long. C_RES (ms) is added to each upper limit of a measured time
+C_RES=0; [ -n "${EPOCHREALTIME:-}" ] || C_RES=1000
 dead_pid() { local p; sh -c 'exit 0' & p=$!; wait "$p"; echo "$p"; }
 
 echo "== coalesce: free lock: the caller runs CMD once and releases =="
@@ -156,11 +159,11 @@ reset
 date +%s >"$C_LAST"
 # a gap of 1 s right after a run: the holder waits about 2 s, then the command works 1 s
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"; coalesce --gap 1 t sleep 1)
-check_eq "NAME.last: the work of 1 s and the wait of 1 s or more, apart" "yes" "$(read -r _ work wait <"$C_LAST"; [ "${work:-x}" = 1 ] && [ "${wait:-0}" -ge 1 ] && echo yes || echo "no ($work $wait)")"
-check_eq "NAME.jsonl: one line with work_ms and wait_ms" "true" "$(jq -s 'length == 1 and (.[0].work_ms >= 1000 and .[0].work_ms < 1900) and .[0].wait_ms >= 1000 and (.[0].end | type) == "number"' "$C_HIST")"
+check_eq "NAME.last: the work of 1 s and the wait of 1 s or more, apart" "yes" "$(read -r _ work wait <"$C_LAST"; [ "${work:-0}" -ge 1 ] && [ "$work" -le $((1 + C_RES / 1000)) ] && [ "${wait:-0}" -ge 1 ] && echo yes || echo "no ($work $wait)")"
+check_eq "NAME.jsonl: one line with work_ms and wait_ms" "true" "$(jq -s --argjson r "$C_RES" 'length == 1 and (.[0].work_ms >= 1000 and .[0].work_ms < 1900 + $r) and .[0].wait_ms >= 1000 and (.[0].end | type) == "number"' "$C_HIST")"
 reset
 crun
-check_eq "no --gap: the run is recorded too, with no wait" "true" "$(jq -s 'length == 1 and .[0].wait_ms < 500' "$C_HIST")"
+check_eq "no --gap: the run is recorded too, with no wait" "true" "$(jq -s --argjson r "$C_RES" 'length == 1 and .[0].wait_ms < 500 + $r' "$C_HIST")"
 for _ in $(seq 1 54); do crun; done
 check_eq "the history keeps the last 50 runs" "50" "$(wc -l <"$C_HIST" | tr -d ' ')"
 check_eq "every line is JSON" "50" "$(jq -s 'length' "$C_HIST")"
@@ -181,26 +184,31 @@ date +%s >"$C_DIR/i.last"
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
     coalesce o bash -c '. "$1"; coalesce --gap 1 i sleep 0.2' _ "$PLUGIN/scripts/src/coalesce.sh")
 check_eq "a nested coalesce's gap wait: the outer run's wait, its work only the real work" "true" \
-    "$(jq -s 'length == 1 and .[0].work_ms < 1000 and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
+    "$(jq -s --argjson r "$C_RES" 'length == 1 and .[0].work_ms < 1000 + $r and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
 check_eq "and the nested run records its own work and wait" "true" \
-    "$(jq -s 'length == 1 and .[0].work_ms < 1000 and .[0].wait_ms >= 1000' "$C_DIR/i.jsonl")"
+    "$(jq -s --argjson r "$C_RES" 'length == 1 and .[0].work_ms < 1000 + $r and .[0].wait_ms >= 1000' "$C_DIR/i.jsonl")"
 check_eq "the holder's note is gone after the run" "" "$(find "$C_DIR" -name '*.nest.*')"
 reset
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/coalesce.sh"
     hold() { coalesce_sleep 1; sleep 0.2; }
     coalesce o hold)
 check_eq "coalesce_sleep inside CMD (the stop hold): wait, not work" "true" \
-    "$(jq -s 'length == 1 and .[0].work_ms < 900 and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
+    "$(jq -s --argjson r "$C_RES" 'length == 1 and .[0].work_ms < 900 + $r and .[0].wait_ms >= 1000' "$C_DIR/o.jsonl")"
 reset
 crun
-check_eq "a run with no wait inside: all of it is work, as before" "true" "$(jq -s 'length == 1 and .[0].wait_ms < 500' "$C_DIR/t.jsonl")"
+check_eq "a run with no wait inside: all of it is work, as before" "true" "$(jq -s --argjson r "$C_RES" 'length == 1 and .[0].wait_ms < 500 + $r' "$C_DIR/t.jsonl")"
 (. "$PLUGIN/scripts/src/coalesce.sh"; coalesce_note "$C_DIR/gone.nest.1" 5; COALESCE_NEST="" coalesce_sleep 0)
 check_eq "a note of a holder that is gone is not made again" "no" "$([ -e "$C_DIR/gone.nest.1" ] && echo yes || echo no)"
 # the lanes pass times its steps in the time log (src/optime.sh ot_step)
 # shellcheck disable=SC2034  # OT_STEPS is read by src/optime.sh ot_step
 (export XDG_STATE_HOME="$C_TMP"; . "$PLUGIN/scripts/src/common.sh"; ot_step_begin; ot_step none; OT_STEPS=1; ot_step_begin; sleep 0.1; ot_step scan-drift; ot_step scan-view)
-check_eq "ot_step: no line without OT_STEPS (a panel scan), then one step:NAME line per step, the first with its time" "step:scan-drift step:scan-view yes" \
-    "$(jq -rs '[.[].op] + [if .[0].ms >= 90 and .[1].ms < 90 then "yes" else "no" end] | join(" ")' "$C_TMP/herdr-graph/optime.jsonl")"
+if [ -n "${EPOCHREALTIME:-}" ]; then
+    check_eq "ot_step: no line without OT_STEPS (a panel scan), then one step:NAME line per step, the first with its time" "step:scan-drift step:scan-view yes" \
+        "$(jq -rs '[.[].op] + [if .[0].ms >= 90 and .[1].ms < 90 then "yes" else "no" end] | join(" ")' "$C_TMP/herdr-graph/optime.jsonl")"
+else
+    # bash 3.2 has no EPOCHREALTIME: the time log times nothing there (src/optime.sh)
+    check_eq "ot_step: bash with no EPOCHREALTIME writes no line" "none" "$([ -e "$C_TMP/herdr-graph/optime.jsonl" ] && cat "$C_TMP/herdr-graph/optime.jsonl" || echo none)"
+fi
 rm -f "$C_TMP/herdr-graph/optime.jsonl"
 
 echo "== the Herdr event chain waits HERDR_GRAPH_SIGNAL_GAP between its passes =="

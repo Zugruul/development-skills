@@ -1234,7 +1234,7 @@ view_build() {
     # is back under NEEDS YOU, with no new write
     linked="$(for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
-        # the session's name comes from yq itself (strenv): no jq a session file
+        # the session name comes from yq itself (strenv): no jq a session file
         NEED_SESSION="$(path_base "$f" .yaml)" yq -o=json -I=0 '[.needs // [] | .[] | select((.lane // "") != "") | {"id": .id, "lane": .lane, "repo": (.repo // ""), "title": (.title // ""), "text": (.text // ""), "session": strenv(NEED_SESSION)}]' "$f" 2>/dev/null
     done | jq -cs 'add // []' 2>/dev/null)" || linked='[]'
     if v2="$(jq -c --slurpfile nf <(printf '%s' "${linked:-[]}") "$WAITING_NEEDS_JQ" <<<"$view")"; then view="$v2"; fi
@@ -1256,7 +1256,7 @@ view_build() {
         while IFS=$'\t' read -r r l lf; do
             [ -f "$lf" ] || continue
             ff="$(dirname "$lf")/reports/$l-findings.md" fo=0 mt=0
-            # its streams (src/stream.sh stream_list: the one rule of every stream count), for the row's "▤ N streams"
+            # its streams (src/stream.sh stream_list: the one rule of every stream count), for the "▤ N streams" of the row
             sn=0
             ! declare -F stream_list >/dev/null || sn="$(stream_list "$(dirname "$lf")/streams/lanes/$l" | wc -l | tr -d ' ')"
             fo="$(findings_open_count "$ff" "$(read_json "$lf" 2>/dev/null)")"
@@ -1268,7 +1268,7 @@ view_build() {
                    stopped: ((.stop // null) != null), fo: $fo, sn: $sn, now: $now, src: (.inputs.source // ""), pf: (.pattern_from // "")}' 2>/dev/null
         done | while IFS= read -r m; do
             out="$(jq -r '.out' <<<"$m")" mt=0
-            # the file it is based on (monitor_source) and, on WSL, its Windows form, for the panel's "from:" line
+            # the file it is based on (monitor_source) and, on WSL, its Windows form, for the "from:" line of the panel
             IFS=$'\037' read -r mr ml msrc mpf < <(jq -r '[.r, .l, .src, .pf] | join("\u001f")' <<<"$m")
             src="$(monitor_source "$mr" "$ml" "$msrc" "$mpf")" srcw=""
             [ -z "$src" ] || srcw="$(win_path "$src")"
