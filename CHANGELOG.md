@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.151.0 — 2026-12-21
+
+- feat(herdr-graph-engineering): review rounds converge across models (#1074) (`ce69901d`)
+
 ### v0.150.0 — 2026-12-21
 
 - feat(herdr-graph-engineering): the panel shows an AFK card with [turn off] beside the next move card (#1052) (`8b90582d`)
