@@ -152,7 +152,9 @@
 #   lane.sh set --lane L --key owner|workspace|branch|gate|gate_pane|pr|priority|cleanup|forwarded|quick|follow_up|after|targets|until|ticket|epic|model[.<node>]|stop --value V [--gate-unchecked]
 #                                                 model, model.<node>: the model override (as --input model[.<node>]=M),
 #                                                 also on a queued lane; --value "" clears it. The next start of the
-#                                                 node uses it; a running agent keeps its model. Prints MODEL <lane> <key> <M>
+#                                                 node uses it. Prints MODEL <lane> <key> <M>. A running agent the
+#                                                 lane owns gets it now (model-switch.sh), one MODEL <lane> <node> <M>
+#                                                 (running agent switched | not switched: why | not confirmed: why)
 #                                                 ticket: the lane's ticket (.inputs.ticket, as --input ticket=ID; the
 #                                                 standup reads it first), attached after the lane started, changed, or
 #                                                 cleared with --value ""; one line, at most 200 characters (2 else)
@@ -459,8 +461,25 @@ branch_check() {
     free="$b-$i"
     printf '%s\t%s\t%s\t%s\n' "$where" "$n" "${bref:-HEAD}" "$free"
 }
+# switch_running ".NODE" or "" (the lane's model), MODEL: the live agents of those nodes get the model now
+# (model-switch.sh), only agents the lane owns. A node with its own model.<node> keeps it over the lane's
+switch_running() {
+    local node agent pane owned out
+    while IFS=$'\037' read -r node agent owned pane; do
+        if [ "$owned" = 1 ]; then out="$(bash "$HERE/model-switch.sh" --agent "$agent" --pane "$pane" --model "$2" 2>&1)"
+        elif bash "$HERE/model-switch.sh" --agent "$agent" --pane - --model "$2" 2>/dev/null | grep -q .; then
+            out="running agent not switched: the lane does not own agent $agent"
+        else out=""; fi
+        [ -z "$out" ] || { printf 'MODEL %s %s %s (%s)\n' "$lane" "$node" "$2" "${out%%$'\n'*}"
+            case "$out" in *$'\n'*) printf '%s\n' "${out#*$'\n'}" ;; esac; }
+    done < <(read_json "$file" | jq -r --arg only "${1#.}" '. as $l | [(.nodes // {}) | to_entries[]
+        | select((.value.agent // "") != "" and (if $only != "" then .key == $only else ($l.inputs["model.\(.key)"] // "") == "" end))
+        | . as $n | ([($l.owned // [])[] | select(.kind == "agent" and .status == "owned" and .name == $n.value.agent)] | last) as $o
+        | {node: .key, agent: .value.agent, owned: (if $o then "1" else "0" end), pane: ($o.pane // "")}]
+        | unique_by(.agent)[] | [.node, .agent, .owned, .pane] | join("\u001f")')
+}
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
-model_valid() { [ -n "$1" ] && case "$1" in *[!][A-Za-z0-9._:/@+-]*) false ;; *) true ;; esac; }
+model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0 live_ask=0
@@ -1861,7 +1880,7 @@ set)
     fi
     # model, model.<node>: the model override (.inputs.model, .inputs["model.<node>"], as --input model[.<node>]=M),
     # also on a queued lane; "" clears it. The next start of the node uses it (engine.sh start_node,
-    # kind.sh --model); a running agent keeps its model
+    # kind.sh --model). A running agent the lane owns is switched too (switch_running)
     if [ "$key" = model ] || [[ "$key" == model.* ]]; then
         [ "$value_set" = 1 ] || die "--key $key needs --value M; --value \"\" clears it" 2
         if [ "$key" != model ]; then
@@ -1876,6 +1895,7 @@ set)
         model_valid "$value" || die "BAD MODEL: $value must be one word of letters, digits and . _ : / @ + - [ ]" 2
         update '.inputs[$k] = $v' "$key = $value" --arg k "$key" --arg v "$value"
         printf 'MODEL %s %s %s\n' "$lane" "$key" "$value"
+        switch_running "${key#model}" "$value"
         exit 0
     fi
     # ticket: the lane's ticket, attached after the lane started (made later), changed or cleared ("").

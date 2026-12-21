@@ -103,7 +103,7 @@ front="$(awk 'NR==1 && /^---$/ {f=1; next} f && /^---$/ {exit} f' "$rfile" | yq 
 # --model M: the lane or node model (lane.sh --input model[.<node>]=M) wins over the role's model:
 # one word, the same for every kind (claude --model, codex and opencode -m, agy --model)
 if [ -n "$model_over" ]; then
-    case "$model_over" in *[!][A-Za-z0-9._:/@+-]*) die "--model must be one word of letters, digits and . _ : / @ + - [ ] (got: $model_over)" 2 ;; esac
+    case "$model_over" in *[!]A-Za-z0-9._:/@+[-]*) die "--model must be one word of letters, digits and . _ : / @ + - [ ] (got: $model_over)" 2 ;; esac
     front="$(jq -c --arg m "$model_over" '.model = $m' <<<"$front")"
 fi
 [ -n "$access" ] || access="$(printf '%s' "$front" | jq -r '.access // "write"')"

@@ -123,6 +123,8 @@ The engine moves every lane; you do what its lines name. After every event, answ
 
 Node kinds, gates, results, events and the tab rules: [Running nodes and events](../../references/running.md). Done, close, dispose and adopt: [Done, closing and adopting](../../references/closing.md). When the user asks to force-close a lane in any state: the `force-close-lane` skill (closing.md, "Force close"). Atomic lanes: [The atomic lane](../../references/atomic.md). The feedback loop: [The feedback loop](../../references/feedback.md).
 
+**A model ask** ("use sonnet for this lane", "switch that agent to opus"), also inside a steer or an answer: `lane.sh set --lane L --key model.<node> --value M`, check its `(running agent switched)` line, then send the new instructions with `brief.sh send --steer` in the same turn. Never stop or restart the agent for it, and never change a model the user did not ask for. Detail: `../../references/running.md`, "Change a lane's model".
+
 ## Monitor findings
 
 A monitor lane is named `monitor-<slug>`. A monitor lane never writes to NEEDS YOU: each finding wakes you as an event `monitor-finding <id>`, and **you alone decide whether it reaches the user**. Read it (`monitor.sh status`), check its evidence, then route it once with `monitor.sh finding route --monitor M --id F --to act|user|dismiss --note "..."`. After you act, tell the monitor with `monitor.sh finding ack --monitor M --id F --did "..."`. Under AFK a user-tier finding goes to NEEDS YOU, never to a dialog. Which route when, the probes and the read-only guard: [Monitor lanes](../../references/monitor.md).
