@@ -11,6 +11,12 @@ C_TMP="$(mktemp -d)"
 # a copy of the scripts: its path tells this section's processes from any other
 mkdir -p "$C_TMP/p" && for x in "$PLUGIN"/*; do [ "${x##*/}" = tests ] || cp -R "$x" "$C_TMP/p/"; done
 C_SCR="$C_TMP/p/scripts"
+# engine.sh is a wrapper here: a tick past its gate (HERDR_GRAPH_TICK_LIMITED: the child that loads the
+# engine) runs as engine-run.sh, so ps tells it from a request that only starts, looks and folds. On a
+# small host all 10 requests are in that first step at once, and none of them is a tick that runs
+mv "$C_SCR/engine.sh" "$C_SCR/engine-gate.sh"
+cp "$C_SCR/engine-gate.sh" "$C_SCR/engine-run.sh"
+printf '#!/usr/bin/env bash\nr=gate; [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ] || r=run\nexec bash "%s/engine-$r.sh" "$@"\n' "$C_SCR" >"$C_SCR/engine.sh"
 # a slow herdr: every call takes 0.3 s (slow/delay), so a tick takes seconds
 mkdir -p "$C_TMP/slow"
 printf '#!/usr/bin/env bash\nsleep "$(cat "%s" 2>/dev/null || echo 0.3)"\nexec "%s" "$@"\n' "$C_TMP/slow/delay" "$FIX/stub-herdr/herdr" >"$C_TMP/slow/herdr"
@@ -28,17 +34,18 @@ cx session set --key orchestrator --value graph >/dev/null 2>&1
 cx lane new --repo "$C_REPO" --lane a --pattern investigate --idea x --owner graph >/dev/null 2>&1
 cx lane node --repo "$C_REPO" --lane a --node investigate --status running --agent claude-a >/dev/null 2>&1
 C_DIR="$C_REPO/.git/herdr-graph"
-# every top-level tick of this section alive now; a subshell or time-limit child of a tick carries
-# the same command line as its parent, so it is not counted
+# calive [NAME]: every tick of this section alive now, as engine-NAME.sh (run: past the gate; gate, the
+# default: every request); a subshell of a tick carries the same command line as its parent, so it is
+# not counted
 calive() {
-    ps -ax -o pid=,ppid=,command= 2>/dev/null | awk -v want="bash $C_SCR/engine.sh tick" '
+    ps -ax -o pid=,ppid=,command= 2>/dev/null | awk -v want="bash $C_SCR/engine-${1:-gate}.sh tick" '
         { pid = $1; ppid = $2; $1 = ""; $2 = ""; sub(/^  /, ""); cmd[pid] = $0; par[pid] = ppid }
         END { n = 0; for (p in cmd) if (index(cmd[p], want) == 1 && index(cmd[par[p]], want) != 1) n++; print n }'
 }
 cwait_idle() { local i=0; while [ "$i" -lt 600 ] && [ "$(calive)" != 0 ]; do sleep 0.2; i=$((i + 1)); done; }
 cwait_lock() { local i=0; while [ "$i" -lt 300 ] && [ ! -s "$C_DIR/.tick/pid" ]; do sleep 0.1; i=$((i + 1)); done; }
-# the peak of calive while a command runs, sampled every 0.05 s into the file $1
-csample() { local f="$1" n p=0; : >"$f.on"; while [ -e "$f.on" ]; do n="$(calive)"; [ "$n" -le "$p" ] || { p="$n"; echo "$p" >"$f"; }; sleep 0.05; done; }
+# the peak of calive run while a command runs, sampled every 0.05 s into the file $1
+csample() { local f="$1" n p=0; : >"$f.on"; while [ -e "$f.on" ]; do n="$(calive run)"; [ "$n" -le "$p" ] || { p="$n"; echo "$p" >"$f"; }; sleep 0.05; done; }
 # a first tick builds the view, so the later ones are plain rounds
 cx engine tick --repo "$C_REPO" --no-gh >/dev/null 2>&1
 

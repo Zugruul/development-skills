@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### Unreleased — 2026-12-20
+
+- perf(herdr-graph-engineering): the owned and reviewposts tests run well under the section limit (#1097) (`e6a6d982`)
+
 ### v0.149.22 — 2026-12-20
 
 - fix(herdr-graph-engineering): the lanes pass waits for no engine tick, and drift.sh reports a gone agent at once (#1096) (`82cb09c3`)
