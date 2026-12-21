@@ -68,7 +68,7 @@ check "auto-merge in the file is ignored and said" "ignored repository setting a
 check "afk too" "ignored repository setting afk" "$out"
 check "auto-merge stays off" "AUTOMERGE off" "$(qc session setting auto-merge status --repo "$Q_REPO" --lane x 2>/dev/null)"
 check "the committed default lets the lane merge" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
-check "the allowed keys are one list (browser-forbid and monitor_allow: restrictions, plan-format and pr-abbrev: how a plan and a PR show; they start nothing)" "REPO_SETTING_KEYS=\"ignore-ci gate gate-policy browser-forbid monitor_allow plan-format pr-abbrev\"" "$(cat "$PLUGIN/scripts/src/common.sh")"
+check "the allowed keys are one list (browser-forbid and monitor_allow: restrictions, plan-format and pr-abbrev: how a plan and a PR show; they start nothing)" "REPO_SETTING_KEYS=\"ignore-ci gate gate-policy browser-forbid monitor_allow plan-format pr-abbrev build_output\"" "$(cat "$PLUGIN/scripts/src/common.sh")"
 
 echo "== ci: the setting command and the old toggles are one store (G.2) =="
 qc session setting auto-close on --repo "$Q_REPO" --lane c >/dev/null

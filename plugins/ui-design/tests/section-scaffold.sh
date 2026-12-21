@@ -12,6 +12,14 @@ _sctmp="$(mktemp -d)"
 r="$_sctmp/repo"; git_repo "$r"; mkdir -p "$r/sub/dir"
 tplv="$(sed -n 's/^const UI_OPTIONS_TEMPLATE_VERSION = \([0-9]*\);.*/\1/p' "$PLUGIN/templates/ui-options.html")"
 check "template: declares a numeric version (4: axe runs one at a time)" "4" "$tplv"
+# the options page uses the full window width: no max-width or auto side margin
+# on body, a small gutter, and a fixed data-canvas mock centred at its size
+_body="$(grep -E '^  body \{' "$PLUGIN/templates/ui-options.html")"
+check "template: body has no side margin" "margin: 0;" "$_body"
+check_absent "template: body has no max-width" "max-width" "$_body"
+check_absent "template: body has no auto side margin" "auto" "$_body"
+check "template: body keeps a small side gutter" "padding: 1.5rem .75rem 3rem;" "$_body"
+check "template: a fixed-canvas mock is centred" '.preview:has(> [data-canvas*="x"]) { display: flex; flex-direction: column; align-items: center; }' "$(cat "$PLUGIN/templates/ui-options.html")"
 uo() { (cd "$1" && shift && env -u CLAUDE_CODE_SESSION_ID -u CODEX_THREAD_ID bash "$UO" "$@" 2>&1); }
 meta() { awk 'BEGIN { RS = "\001" } { if (match($0, /id="design-meta">[^<]*</)) print substr($0, RSTART + 17, RLENGTH - 18) }' "$1"; }
 

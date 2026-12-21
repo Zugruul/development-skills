@@ -4,7 +4,7 @@
 # that needs a reviewer node is that review's post step. It runs after each round of a code review
 # whose lane has an open pull request, before the retry; a plan review and a lane without a pull
 # request do not post; post-check.sh verifies the post through the API (stub gh) and records its
-# URLs on the node; AFK and auto-merge keep their rules.
+# URLs on the node; under AFK a lane's own round posts at once, with no question (recorded).
 # the jq programs passed to rpapi name jq variables ($h, $new, $pr): single quotes on purpose
 # shellcheck disable=SC2016
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
@@ -172,10 +172,11 @@ rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 11 then .line = 5 else . en
 check "a finding on another range is refused" 'POST BAD: finding "Unquoted path breaks the copy" is at a.sh:3-5, not a.sh:3-4' "$(rpcheck --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 12 then .body = "reworded" else . end)'
 check "a finding with another body is refused" 'POST BAD: the body of inline comment 12 (t.sh:9) is not the one of finding "No test for the empty list"' "$(rpcheck --reply 7)"
-rpapi COMMENTED "$RP_HEAD" "$summary"
-out="$(rpcheck)"
-check "a reply of the posting file not reported is refused" "POST BAD: the reply to $RP_PR#discussion_r3 is not posted" "$out"
-check "and the unreported reply is named" "POST BAD: reply 7 by me was posted but is not reported (--reply)" "$out"
+rpapi COMMENTED "$RP_HEAD" "$summary" '[.[] | select(.id != 7)]'
+check "a reply of the posting file not posted is refused" "POST BAD: the reply to $RP_PR#discussion_r3 is not posted" "$(rpcheck)"
+# a --reply list that leaves out a reply of this post: that reply is named
+rpapi COMMENTED "$RP_HEAD" "$summary" '. + [{id: 14, user: {login: "me"}, path: "a.sh", line: 4, body: $r1, in_reply_to_id: 3, created_at: $new, pull_request_review_id: 101, html_url: ($pr + "#discussion_r14")}]'
+check "and the unreported reply is named" "POST BAD: reply 7 by me was posted but is not reported (--reply)" "$(rpcheck --reply 14)"
 rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 7 then .in_reply_to_id = 11 else . end)'
 check "a reply in another thread is refused" "POST BAD: reply 7 is in the thread of comment 11, not of $RP_PR#discussion_r3" "$(rpcheck --reply 7)"
 rpapi COMMENTED "$RP_HEAD" "$summary" 'map(if .id == 7 then .body = "other" else . end)'
@@ -444,24 +445,45 @@ out="$(rpready rv)"
 check "the approve node comes first, its question asked" "open question: Post the review of" "$out"
 check_absent "its poster is no post step" "READY post " "$out"
 
-echo "== reviewposts: AFK and auto-merge keep their rules =="
+echo "== reviewposts: AFK posts a lane's own review round at once, with no question =="
 rp session afk on >/dev/null
 rp session automerge on >/dev/null
 rplane ap pair "$RP_PR"
 rpround ap changes
+rpown ap
 out="$(rpready ap)"
-check "AFK and auto-merge: the post step is not posted" "AFK review-post: decide now, do not wait: do not post" "$out"
-check "with its class" "--class no-post" "$out"
+check "AFK and auto-merge: the post step is ready" "READY review-post agent poster" "$out"
+check_absent "no AFK line holds or declines it" "AFK review-post" "$out"
 out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
-check "the tick does not start it" "DO ap no-post review-post" "$out"
-check_absent "nor does it start the poster" "start review-post poster" "$out"
-check "decide.sh takes no-post for a post step" "DECIDED" "$(rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane ap --node review-post --what w --why y --reversible yes --undo u)"
+check "the tick starts the poster, as with AFK off" "STARTED ap review-post" "$out"
+check_absent "it does not decline the post" "no-post review-post" "$out"
+check_absent "nor ask" "ask review-post" "$out"
+check "no question waits (NEEDS YOU)" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
+check "the post is recorded as a tier-1 start-node decision" "1 start-node review-post yes posted round 1 of review" "$(rp decide list --json | jq -r '[.[] | select(.lane == "ap")][-1] | "\(.tier) \(.class) \(.node) \(.reversible) \(.what)"')"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "once per round" "1" "$(rp decide list --json | jq '[.[] | select(.lane == "ap" and .class == "start-node")] | length')"
+rp session automerge off >/dev/null
+rplane aa pair "$RP_PR"
+rpround aa changes
+rpown aa
+check_absent "AFK alone: the post does not wait for the user" "posting waits for the user" "$(rpready aa)"
+out="$(rp engine tick --repo "$RP_REPO" --no-gh)"
+check "AFK alone: the tick starts the poster" "STARTED aa review-post" "$out"
+check "AFK alone: no question waits" "0" "$(rpl aa '[(.questions // [])[] | select(.answer == null)] | length')"
+check "AFK alone: the post is recorded" "1 start-node review-post" "$(rp decide list --json | jq -r '[.[] | select(.lane == "aa")][-1] | "\(.tier) \(.class) \(.node)"')"
+# a question to post from the older AFK rule: withdrawn at the next tick, then the poster starts
+rplane aw pair "$RP_PR"
+rpround aw pass
+rpown aw
+rp lane ask --repo "$RP_REPO" --lane aw --node review-post --kind human --by engine --source afk-waits --text "Post the round of review to $RP_PR?" >/dev/null
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "AFK on: the old question is withdrawn" "0" "$(rpl aw '[(.questions // [])[] | select(.answer == null)] | length')"
+check "with the reason" "a lane's own review round needs no word of the user" "$(rpl aw '.questions[0].withdrawn_reason')"
+rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
+check "and the poster starts" "running" "$(rpl aw '.nodes["review-post"].status')"
+rp session automerge on >/dev/null
 # Addition 9: a declined post is a skip merge.sh counts, and the browser check with no url input is
 # skipped with its reason: neither holds the merge
-check "the tick says how to record the declined post" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$out"
-check "ready.sh says it too" "lane.sh node --lane ap --node review-post --status skipped --by setting --text no-post" "$(rpready ap)"
-check "the settings skill records a declined post step as that skip" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/skills/settings/SKILL.md")"
-check "reviews.md too" "--status skipped --by setting --text no-post" "$(cat "$PLUGIN/references/reviews.md")"
 rplane am pair "$RP_PR"
 rpround am pass
 rp decide add --repo "$RP_REPO" --tier 1 --class no-post --lane am --node review-post --what w --why y --reversible yes --undo u >/dev/null
@@ -488,13 +510,12 @@ rpn --lane pv --node plan --status "done" --result pass --ref "$RP_TMP/posting.m
 rpn --lane pv --node review --status "done" --result pass --ref "$RP_TMP/posting.md"
 check "a plan approval before a post step is no posting node" "AFK approve: decide now, do not wait: second opinion" "$(rpready pv)"
 rp session automerge off >/dev/null
-out="$(rpready ap)"
-check "AFK alone: posting waits for the user" "AFK review-post: posting waits for the user (tier 3)" "$out"
-check "the tick asks, and does not start it" "DO ap ask review-post" "$(rp engine tick --repo "$RP_REPO" --no-gh)"
-check "and the question to post is in the lane (NEEDS YOU)" "human afk-waits blocked Post the round of review to $RP_PR?" "$(rpl ap '([.questions[] | select(.node == "review-post" and .answer == null)][0] | .kind + " " + .source) + " " + .nodes["review-post"].status + " " + ([.questions[] | select(.node == "review-post" and .answer == null)][0].text)')"
+rplane ao pair "$RP_PR"
+rpround ao pass
+rp lane ask --repo "$RP_REPO" --lane ao --node review-post --kind human --by engine --source afk-waits --text "Post the round of review to $RP_PR?" >/dev/null
 rp session afk off >/dev/null
 rp engine tick --repo "$RP_REPO" --no-gh >/dev/null
-check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ap '[(.questions // [])[] | select(.answer == null)] | length')"
+check "AFK off: the question nobody saw is withdrawn, so the engine posts as before" "0" "$(rpl ao '[(.questions // [])[] | select(.answer == null)] | length')"
 
 
 echo "== reviewposts: the threads of a pull request are read once, for every reviewer (F5b) =="
@@ -679,6 +700,54 @@ check "reviewer.md: the posting file" "review-brief.md" "$(cat "$PLUGIN/roles/re
 check "pr-reviewer.md: the threads file, not gh" "the threads file" "$(cat "$PLUGIN/roles/pr-reviewer.md")"
 check "reviews.md: pr-threads.sh" "pr-threads.sh" "$(cat "$PLUGIN/references/reviews.md")"
 check "pair.yaml: the comment" "Review rounds of a lane" "$(cat "$PLUGIN/patterns/pair.yaml")"
+
+echo "== reviewposts: post-copy.sh writes the posting copy from GitHub, and post-check.sh passes it at once =="
+rplane cy pair "$RP_PR"
+rpround cy changes
+rpn --lane cy --node review-post --status running --agent claude-cy-review-post
+printf '{"%s": {"url": "%s", "state": "OPEN", "isDraft": true, "headRefOid": "%s"}}' "$RP_PR" "$RP_PR" "$RP_HEAD" >"$RP_TMP/gh.json"
+# a round of 5 inline comments and 2 replies by the poster; a bot's comment, the poster's reply of an
+# earlier round and an outdated comment of the same review's thread are no part of this post
+jq -n --arg pr "$RP_PR" --arg h "$RP_HEAD" --arg old "$OLD" --arg new "$NEW" --arg b1 "$B1" '
+    def me: {login: "me"};
+    def c($i; $p; $a; $b; $body): {id: $i, user: me, path: $p, start_line: $a, line: $b, body: $body, created_at: $new,
+        pull_request_review_id: 99, html_url: ($pr + "#discussion_r\($i)")};
+    [{id: 3, user: {login: "bot"}, path: "a.sh", line: 4, body: "quote it", created_at: $old, pull_request_review_id: 1, html_url: ($pr + "#discussion_r3")},
+     {id: 4, user: {login: "bot"}, path: "b.sh", line: 2, body: "and here", created_at: $old, pull_request_review_id: 1, html_url: ($pr + "#discussion_r4")},
+     {id: 5, user: me, path: "a.sh", line: 4, body: "an earlier round", in_reply_to_id: 3, created_at: $old, pull_request_review_id: 2, html_url: ($pr + "#discussion_r5")},
+     c(21; "a.sh"; 3; 4; $b1), c(22; "t.sh"; null; 9; "**🟡 Minor: one line.** Add a test."),
+     c(23; "b.sh"; 1; 8; "**🟠 Major: three paragraphs.**\n\nFirst.\n\nFix: quote it."),
+     c(24; "c.sh"; 10; 12; "Plain prose with `code` and a trailing space. "), c(25; "d/e.sh"; 2; 2; "**🔴 Critical: same line.** Stop."),
+     {id: 31, user: me, path: "a.sh", line: 4, body: "The fix holds: a.sh:4 quotes the path now.", in_reply_to_id: 3, created_at: $new, pull_request_review_id: 100, html_url: ($pr + "#discussion_r31")},
+     {id: 32, user: me, path: "b.sh", line: 2, body: "Verdict: wrong\nb.sh:2 never runs with an empty list.", in_reply_to_id: 4, created_at: $new, pull_request_review_id: 101, html_url: ($pr + "#discussion_r32")}] as $c
+    | [{id: 1, user: {login: "bot"}, state: "COMMENTED", commit_id: "abc", submitted_at: $old},
+       {id: 99, user: me, state: "COMMENTED", commit_id: $h, submitted_at: $new},
+       {id: 100, user: me, state: "COMMENTED", commit_id: $h, submitted_at: $new},
+       {id: 101, user: me, state: "COMMENTED", commit_id: $h, submitted_at: $new}] as $r
+    | {api: {"repos/o/r/pulls/5/reviews/99": {id: 99, state: "COMMENTED", commit_id: $h, body: "", user: me, html_url: ($pr + "#pullrequestreview-99")},
+             "repos/o/r/pulls/5/comments": {pages: [$c[0:4], $c[4:]]}}, reviews: {pages: [$r[0:2], $r[2:]]}}' >"$RP_TMP/cy.json"
+jq --arg s "$(cat "$RP_TMP/summary.md")" '.api | .["repos/o/r/pulls/5/reviews/99"].body = $s' "$RP_TMP/cy.json" >"$RP_TMP/gh-api.json"
+jq '.reviews' "$RP_TMP/cy.json" >"$RP_TMP/reviews-5.json"
+: >"$RP_TMP/gh.log"
+out="$(rp post-copy --repo "$RP_REPO" --lane cy --node review-post --review 99 --out "$RP_TMP/cy.posting.md")"; rc=$?
+check_rc "post-copy.sh writes the copy" 0 "$rc"
+check "and says what it holds" "COPY OK $RP_TMP/cy.posting.md (5 inline, 2 replies)" "$out"
+check "with each reply of this post" "REPLY 31 $RP_PR#discussion_r31|REPLY 32 $RP_PR#discussion_r32|" "$(grep '^REPLY ' <<<"$out" | tr '\n' '|')"
+check "the copy names the reviewed head" "Reviewed at $RP_HEAD." "$(cat "$RP_TMP/cy.posting.md")"
+check "each reply under the comment it answers" "### $RP_PR#discussion_r4|Verdict: wrong|" "$(tr '\n' '|' <"$RP_TMP/cy.posting.md")"
+check "a thread item holds the posted body alone, no reference line" "|### $RP_PR#discussion_r3|The fix holds: a.sh:4 quotes the path now.||### " "$(tr '\n' '|' <"$RP_TMP/cy.posting.md")"
+check_absent "the reply ids stay out of the copy" "discussion_r31" "$(cat "$RP_TMP/cy.posting.md")"
+check "each inline comment with its line range" "- Where: \`b.sh\`, lines 1-8" "$(cat "$RP_TMP/cy.posting.md")"
+check "a one-line comment" "- Where: \`t.sh\`, line 9" "$(cat "$RP_TMP/cy.posting.md")"
+check_absent "no reply of an earlier round" "an earlier round" "$(cat "$RP_TMP/cy.posting.md")"
+check "post-copy.sh posts nothing" "0" "$(grep -cE -- '-X (POST|PUT|PATCH|DELETE)|--method' "$RP_TMP/gh.log")"
+out="$(rp post-check --repo "$RP_REPO" --lane cy --node review-post --review 99 --summary "$RP_TMP/summary.md" --posting "$RP_TMP/cy.posting.md")"
+check "post-check.sh passes the copy at once, without a --reply list" "POST OK cy review-post $RP_PR#pullrequestreview-99 (5 inline, 2 replies)" "$out"
+check "and records each comment and reply" "7" "$(rpl cy '.nodes["review-post"].posted.urls | length')"
+jq '.["repos/o/r/pulls/5/comments"] = []' "$RP_TMP/gh-api.json" >"$RP_TMP/gh-api.tmp" && mv "$RP_TMP/gh-api.tmp" "$RP_TMP/gh-api.json"
+rp post-copy --repo "$RP_REPO" --lane cy --node review-post --review 99 --out "$RP_TMP/cy.empty.md" >/dev/null
+check "a round with nothing posted says none in each section" "## Replies|none||## Findings|none|" "$(tr '\n' '|' <"$RP_TMP/cy.empty.md")"
+check "poster.md: the poster runs post-copy.sh last" "post-copy.sh --repo {repo} --lane {lane} --node {node}" "$(cat "$PLUGIN/roles/poster.md")"
 
 export XDG_STATE_HOME="$RP_STATE_OLD"
 rm -rf "${RP_TMP:?}"

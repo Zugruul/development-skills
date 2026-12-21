@@ -731,7 +731,7 @@ lane_repos() {
 # Text that looks like a credential is never written to a session or lane file.
 # The committed repository settings file (<checkout>/.herdr-graph/settings.yaml) may hold only keys
 # that start no action on the user's behalf. Every other key is ignored, and said.
-REPO_SETTING_KEYS="ignore-ci gate gate-policy browser-forbid monitor_allow plan-format pr-abbrev"
+REPO_SETTING_KEYS="ignore-ci gate gate-policy browser-forbid monitor_allow plan-format pr-abbrev build_output"
 repo_setting() { # name repo -> the value from the committed file, or nothing
     local top f k
     top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
@@ -742,6 +742,14 @@ repo_setting() { # name repo -> the value from the committed file, or nothing
     done
     case " $REPO_SETTING_KEYS " in *" $1 "*) ;; *) return 0 ;; esac
     K="$1" yq -r '.[strenv(K)] // "" | tostring' "$f" 2>/dev/null | sed 's/^true$/on/; s/^false$/off/'
+}
+repo_setting_list() { # name repo -> the list from the committed file, one item per line (one string: one item)
+    local top f
+    case " $REPO_SETTING_KEYS " in *" $1 "*) ;; *) return 0 ;; esac
+    top="$(git -C "$2" rev-parse --show-toplevel 2>/dev/null)" || return 0
+    f="$top/.herdr-graph/settings.yaml"
+    [ -f "$f" ] || return 0
+    K="$1" yq -r '.[strenv(K)] // [] | select(tag == "!!seq") // [.] | .[]' "$f" 2>/dev/null
 }
 
 # pr-abbrev: the short name of a repository before a pull request number in the PRs column of the epics

@@ -98,6 +98,10 @@ STATE_JQ='
     def changes_rounds($r): (.graph[$r].retry.to // "") as $t
         | if $t == "" then 0 else [(.history // [])[] | strings | select(contains(" \($r) asked for changes, retry \($t) "))] | length end;
     def review_round($r): changes_rounds($r) + 1;
+    # each run of a review as its own round: its runs, at least one more than the retries of its retry
+    # target. Only for the once-per-round AFK record of a post (engine.sh afk_post_decided), where a
+    # re-run after a moved head is a new post; the briefs and the round limit use review_round.
+    def round_of($r): [(.nodes[$r].runs // 0), ((.nodes[.graph[$r].retry.to // "-"].retries // 0) + 1)] | max;
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     # a node marked after_merge waits for the merge: before it, it is no current node and no pass
     def later($n): (.graph[$n].after_merge // false) == true and ((.state // "") | IN("merged", "done", "closed") | not);
