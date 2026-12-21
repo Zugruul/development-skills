@@ -28,9 +28,9 @@ import {keepLast} from '../model/keep.js';
 import {asDetail, inPlaceLane} from './in-place.js';
 import {epicsFocus} from './epics.js';
 import {chosenNode, cursorIndex, isTextPopup, NO_EXTENT, selectedLane, SETUP_TARGET, AFK_OFF_TARGET, setupOff, type Extent, type PanelState} from './update.js';
-import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
-import {ADDRESS_ALL_TARGET, alsoOf, CARD_FULL_ROWS, cardLines, cardRows, reasonRows, type CardLine} from '../model/next-move-cells.js';
-import {afkLayout, afkSideWidth, withAfkCard} from '../model/afk-card-cells.js';
+import {currentMove, currentMoveAt, handKey, keyActsOnEpics, KIND_TEST, moveButtons, moveId, moveKey, moves as movesOf, workingLanes, type Move, type NextKind} from '../model/next-move.js';
+import {ADDRESS_ALL_TARGET, alsoOf, CARD_FULL_ROWS, cardLines, cardRows, reasonRows, sideExtraRows, type CardLine} from '../model/next-move-cells.js';
+import {afkInColumn, afkLayout, afkSide, afkSideRows, withAfkCard} from '../model/afk-card-cells.js';
 import {afkTargets} from '../model/afk.js';
 import type {ReasonLink} from '../model/reason.js';
 import {epicCursorIndex, epicsScreen, monitorItemId, openFirst, type EpicFolds, type EpicMonitorItem, type EpicTask} from '../model/epics.js';
@@ -195,23 +195,27 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const current = moves[index];
   const key = current ? handKey(current) : null;
   const shownMove: Move | undefined = current && key && state.handed.has(key) ? {...current, handed: true} : current;
-  const buttons = shownMove ? moveButtons(shownMove, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(), handed: state.handed,
+  const buttonsOf = (move: Move): ReturnType<typeof moveButtons> => moveButtons(move, {row: cursorRow, pending: state.pending, outcomes: state.outcomes, real: inp.real ?? new Map<string, string>(), handed: state.handed,
     ...(epics ? {keyActs: (key, m, prUrl) => !noData && keyActsOnEpics(key, taskRow, m, prUrl)} : {}),
-    armed: state.cardArmed?.move === moveKey(shownMove.ref) ? state.cardArmed.act : undefined}) : [];
-  // the AFK card (model/afk-card-cells.ts): right of the next move card while AFK is on, which is narrower by its width
+    armed: state.cardArmed?.move === moveKey(move.ref) ? state.cardArmed.act : undefined});
+  const buttons = shownMove ? buttonsOf(shownMove) : [];
+  // the AFK card (model/afk-card-cells.ts): in the right column of the next move card while AFK is on
   const repos = inp.snap.repos;
   const afkOn = afkTargets([...inp.lanes.values()], panelTab(), repos).length > 0;
   const cardW = inp.columns - 2;
-  const baseH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, afkSideWidth(afkOn, cardW), inp.paneRows, moves.length) : 1);
-  const afk = afkLayout(afkOn, cardW, baseH, moves.length === 0 && inp.paneRows >= CARD_FULL_ROWS);
+  const baseH = cardRows(state, inp.paneRows, moves.length > 0, moves.filter((m) => m.tier === 1).length >= 2, shownMove ? reasonRows(shownMove, inp.links, buttons, cardW, inp.paneRows, moves.length) : 1);
+  const inColumn = baseH > 0 && inp.paneRows >= CARD_FULL_ROWS && afkInColumn(afkOn, cardW);
+  const extra = inColumn ? Math.max(0, ...moves.map((m, i) => (i === index && shownMove ? sideExtraRows(shownMove, inp.links, buttons, cardW, inp.paneRows, moves.length) : sideExtraRows(m, inp.links, buttonsOf(m), cardW, inp.paneRows, moves.length)))) : 0;
+  const afk = afkLayout(afkOn, cardW, baseH, inColumn ? afkSideRows(baseH, moves.length, moves.some((m) => moveId(m) !== null), extra) : 0);
+  const afkOffGrey = state.pending.has(AFK_OFF_TARGET) || state.handed.has(AFK_OFF_TARGET);
   const cardH = afk.rows;
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
   const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   let card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
-    buttons}, afk.mainWidth, baseH) : []};
-  if (afk.place !== 'none') card = {...card, lines: withAfkCard(card.lines, afk, cardW, state.pending.has(AFK_OFF_TARGET) || state.handed.has(AFK_OFF_TARGET))};
+    buttons, ...(afk.place === 'side' ? {side: afkSide(afkOffGrey)} : {})}, afk.mainWidth, afk.place === 'side' ? afk.rows : baseH) : []};
+  if (afk.place !== 'none') card = {...card, lines: withAfkCard(card.lines, afk, cardW, afkOffGrey)};
   const su = inp.snap.standup;
   const screenHeight = placed ? Math.max(1, layout.listRows) : listHeight;
   const suRows = Math.max(1, screenHeight - 1);

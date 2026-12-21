@@ -236,11 +236,20 @@ The control screen shows one move under the overview strip, behind an accent bar
 
 ### AFK card
 
-While AFK is on (`view-repos.json` `orchestrators[].afk`: the session of a live orchestrator has AFK on, `session.sh afk status`), a small card stands at the right end of the next move card's rows (`model/afk-card-cells.ts`), in its style: the bar `▌` and a bold first line, purple. Line 1 is `AFK ON`, line 2 `[turn off]`. The next move card is narrower by the AFK card's 13 columns. While AFK is off, the card is gone and the next move card has its full width.
+While AFK is on (`view-repos.json` `orchestrators[].afk`: the session of a live orchestrator has AFK on, `session.sh afk status`), `AFK ON` (bold, purple) and `[turn off]` stand in the right column of the next move card (`model/afk-card-cells.ts`), one under the other: the counter with `[‹][›]`, the item's number, `AFK ON`, `[turn off]`, all right-aligned to the last column. An item without a number has them one line higher. The next move card keeps its full width. While AFK is off, the two lines are gone and the card is as described above.
 
-- **Nothing waits**: the line `✓ nothing needs you ...` takes a second row, so the AFK card shows in the same place.
+```
+▌ NEEDS YOU  ● Bump the version · orchestrator        1 of 4 [‹][›]
+▌ Reason: Bump the version now.                                #694
+▌ [start] [dismiss]                                          AFK ON
+▌ also: ● Plugins updated         [N address all (4)]    [turn off]
+```
+
+- **Left of the column**: the Reason, the buttons and the `also:` line stay left of it, with 1 column of gap. The Reason takes more lines when it needs them to show what it shows with AFK off; option buttons that are too wide wrap to another row.
+- **Height**: the card takes the rows that the column needs. It counts every item for this, so paging changes the height only where it does with AFK off; rows that are left stay empty above the rule.
+- **Nothing waits**: the line `✓ nothing needs you ...` takes a second row: `AFK ON` and `[turn off]` stand at the right end of the two rows.
 - **The one-line card** (10 to 21 rows): `▌ AFK ON [turn off]` at the right end of that line.
-- **Narrow**: when the next move card would keep less than 50 columns, the AFK card drops under it, on one line `▌ AFK ON [turn off]`, above the rule. No text is cut.
+- **Narrow**: when the next move card is under 63 columns wide (a pane under 65), the AFK card drops under it, on one line `▌ AFK ON [turn off]`, above the rule. No text is cut.
 - **`[turn off]`** (a click, or `u`): the panel sends `AFK off request v1` to the first live orchestrator with AFK on (the one in the panel's tab first), as the other panel actions do. The orchestrator does what `/herdr-graph-engineering:afk off` does: `session.sh afk off`, the `decide.sh` digest, `decide.sh seen` (the settings skill, afk, "When the user is back"). The panel never writes the session file. The button is grey from the press until the view says AFK is off, or until 30 minutes pass (`HANDED_MS`): a press in that time sends nothing again. The card goes once the engine's next view says AFK is off.
 
 The GUI front end (`gui/mods/`) does not exist yet: the next move card, the keys `b` `e` `d` and the jump file are CLI-only until it is added.
