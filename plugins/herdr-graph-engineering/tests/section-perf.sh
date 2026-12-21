@@ -235,5 +235,41 @@ touch -t 200001010000 "$P_LD2/view.json"
 pg notify reconcile --session graph >/dev/null 2>&1
 check_eq "an old view: its repository ticks" "event-tick:1" "$(pet)"
 
+echo "== perf: the lanes pass waits for no engine tick (monitor finding F33) =="
+# drift.sh's event tick took 20-92 s of the pass on a busy host. A copy of the scripts whose engine
+# tick takes 8 s more stands for it: the pass (signal.sh herdr) stays under 5 s of work, and the
+# background job (signal-drift) brings the event of a new claim
+P_SC="$P_TMP/scripts-slow" P_CO="$P_ST/coalesce"
+cp -R "$PLUGIN/scripts" "$P_SC"
+mv "$P_SC/engine.sh" "$P_SC/engine-real.sh"
+# shellcheck disable=SC2016  # the wrapper expands it when it runs
+printf '#!/usr/bin/env bash\n[ "${1:-}" != tick ] || { echo tick >>"%s/slow.log"; sleep 8; }\nexec bash "%s/engine-real.sh" "$@"\n' "$P_TMP" "$P_SC" >"$P_SC/engine.sh"
+psig() { (cd "$P_REPO" && env -u HERDR_PANE_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 \
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_SIGNAL_GAP=0 HERDR_GRAPH_DRIFT_AGE=0 HERDR_PLUGIN_EVENT_JSON="" bash "$P_SC/signal.sh" herdr >/dev/null 2>&1); }
+# the job's runs so far; and wait (at most 90 s) until N are done and no pass or job holds a lock
+pjobs() { if [ -f "$P_CO/signal-drift.jsonl" ]; then wc -l <"$P_CO/signal-drift.jsonl" | tr -d ' '; else echo 0; fi; }
+pwait() {
+    local i=0
+    while [ "$i" -lt 450 ]; do
+        if [ "$(pjobs)" -ge "$1" ] && [ ! -d "$P_CO/signal-drift.run" ] && [ ! -d "$P_CO/notify-signal.run" ]; then return 0; fi
+        sleep 0.2; i=$((i + 1))
+    done
+}
+rm -rf "${P_CO:?}"; : >"$P_TMP/slow.log"
+jq '.agents.a.agent_status = "idle" | .agents.a.state_change_seq = 9 | .agents.a.screen = "NODE investigate RESULT: pass def5678"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+psig
+check_eq "a slow engine tick: the lanes pass stays under 5 s of work" "yes" \
+    "$(w="$(jq -rs 'map(.work_ms) | max' "$P_CO/lanes.jsonl" 2>/dev/null)"; [ "${w:-99999}" -lt 5000 ] && echo yes || echo "no ($w ms)")"
+pwait 1
+check_eq "the slow tick ran in the background job" "yes" "$([ -s "$P_TMP/slow.log" ] && [ "$(jq -rs 'map(.work_ms) | max' "$P_CO/signal-drift.jsonl" 2>/dev/null)" -ge 8000 ] && echo yes || echo no)"
+check "and the job's look brings the event of the new claim" "a investigate finished-pass" "$(pev)"
+check_eq "the job's own look starts no other job" "1 no" "$(sleep 1; echo "$(pjobs) $([ -d "$P_CO/signal-drift.run" ] || [ -e "$P_CO/signal-drift.want" ] && echo yes || echo no)")"
+# an event that folds into a running look of the job still gets its job
+: >"$P_CO/signal-drift.want"
+(cd "$P_REPO" && env -u HERDR_PANE_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 \
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_SIGNAL_GAP=0 bash "$P_SC/notify.sh" signal --read >/dev/null 2>&1)
+pwait 2
+check_eq "a signal that waits when a --read look starts gets its job" "2" "$(pjobs)"
+
 export XDG_STATE_HOME="$P_STATE_OLD"
 rm -rf "${P_TMP:?}"

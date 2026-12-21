@@ -17,7 +17,12 @@
 #                                      Every pass that pushes also runs the reload of a self-update:
 #                                      /reload-plugins once per update into an idle Claude Code
 #                                      orchestrator, then one wake prompt (src/events.sh reload_push)
-#   notify.sh signal [--delay S]       reconcile and push for every session (the lane hooks)
+#   notify.sh signal [--delay S]       reconcile and push for every session (the lane hooks). It reads
+#                                      view.json as it is and ends in seconds; the agents' screens and
+#                                      the tick of the changed repositories (drift.sh) run in a
+#                                      background job, which then runs --read
+#   notify.sh signal --read            the same look, with no background job
+#   notify.sh signal --drift           that background job (coalesced as signal-drift)
 #   notify.sh tick                     the graph panel's turn: reconcile, a full sweep when one is
 #                                      due, push
 #   notify.sh sweep                    a full reconcile and push for every session (Herdr startup)
@@ -131,7 +136,7 @@ epoch_guard
 USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding [options] (see the header of notify.sh)"
 cmd="${1:-}"
 case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding) shift ;; *) usage "$USAGE" ;; esac
-session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0
+session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -147,6 +152,7 @@ while [ $# -gt 0 ]; do
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
         --round) need_value "$1" $#; round="$2"; shift 2 ;;
         --close) close=1; shift ;;
+        --read | --drift) part="${1#--}"; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -169,7 +175,38 @@ signal)
     OT_STEPS=1
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once
-    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; ot_step_begin; push "$s"; ot_step push; reload_push "$s"; ot_step reload-push; done; }
+    # drift.sh ran in this pass and took nearly all of its time (20-92 s on a busy host: it waits for
+    # the engine tick of each changed repository). It runs in a job of its own (drift_pass): the pass
+    # reads the view as it is, and the job's own look (--read) brings the events of what it changed.
+    # The note signal-drift.want, not a variable, asks for the job: a signal that folds into a --read
+    # pass still gets its job, and a --read look asks for none, so the two never start each other.
+    want="$LOOP_STATE_DIR/coalesce/signal-drift.want"
+    drift_pass() {
+        bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
+        bash "$HERE/notify.sh" signal --read
+        # a "stopped" event counts only after it held: a lanes pass of its own (it sleeps the hold, so
+        # the next job must not wait for it) looks again
+        [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || ! grep -qs "$STOPPED_RE" "$(session_dir)"/*.events.json ||
+            (env -u COALESCE_NEST HERDR_GRAPH_AFTER_DRIFT=1 HERDR_PLUGIN_EVENT_JSON="" nohup bash "$HERE/signal.sh" herdr >/dev/null 2>&1 </dev/null &)
+    }
+    if [ "$part" = drift ]; then
+        coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" signal-drift drift_pass
+        exit 0
+    fi
+    [ "$part" = read ] || { mkdir -p "${want%/*}" && : >"$want"; }
+    # shellcheck disable=SC2034  # read by src/events.sh scan
+    SCAN_NO_DRIFT=1
+    signal_pass() {
+        local all
+        sleep "$delay"
+        all="$(sessions)"
+        if [ -e "$want" ]; then
+            rm -f "$want"
+            # not in this pass's note of waits (COALESCE_NEST): the job is no part of the pass
+            [ -z "$all" ] || (env -u COALESCE_NEST nohup bash "$HERE/notify.sh" signal --drift >/dev/null 2>&1 </dev/null &)
+        fi
+        for s in $all; do reconcile "$s" 0; ot_step_begin; push "$s"; ot_step push; reload_push "$s"; ot_step reload-push; done
+    }
     # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5) or more,
     # not back to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
     coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" notify-signal signal_pass ;;
