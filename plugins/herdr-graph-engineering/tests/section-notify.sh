@@ -401,8 +401,9 @@ out="$(aw --session graph 2>"$N_TMP/aw.err")"; rc=$?
 check_rc "an event ends it with exit 2, which wakes the chat" 2 "$rc"
 check "the message goes to stderr" "graph: w/investigate blocked" "$(cat "$N_TMP/aw.err")"
 check "the waiter runs no full sweep: the engine's timer reads pull requests (engine.sh loop)" "0" "$(nev '.swept_at // 0')"
-AW_MAX=30 aw --session graph >"$N_TMP/aw1.out" 2>&1 & first=$!
-for _ in $(seq 50); do [ -s "${N_EV%.events.json}.waiter" ] && break; sleep 0.1; done
+# the waits here are for the event itself, with a long limit: a busy host starts a process in seconds
+AW_MAX=120 aw --session graph >"$N_TMP/aw1.out" 2>&1 & first=$!
+for _ in $(seq 600); do [ -s "${N_EV%.events.json}.waiter" ] && [ -f "${N_EV%.events.json}.beat" ] && break; sleep 0.1; done
 check "a running waiter keeps a heartbeat" "yes" "$([ -f "${N_EV%.events.json}.beat" ] && echo yes)"
 AW_MAX=1 aw --session graph >/dev/null 2>&1
 wait "$first"; rc=$?
@@ -429,10 +430,11 @@ ns notify take --session graph >/dev/null 2>&1
 # OpenCode killed with its pane: no exit handler of the adapter runs, so the waiter must notice
 nsm '.agents.o.agent = "opencode" | .agents.w.agent_status = "working"'
 rm -f "${N_EV%.events.json}.waiter"
-(cd "$N_TMP" && printf '{}' | PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$N_TMP" GH_STUB_DIR="$N_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_TICK=0.2 HERDR_GRAPH_WAIT_MAX=40 \
-    bash -c 'bash "$0" --hook --client opencode >/dev/null 2>&1 <&0 & sleep 3' "$PLUGIN/scripts/await.sh")
+(cd "$N_TMP" && printf '{}' | PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" HERDR_STUB_DIR="$N_TMP" GH_STUB_DIR="$N_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p1 HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_TICK=0.2 HERDR_GRAPH_WAIT_MAX=300 \
+    bash -c 'bash "$0" --hook --client opencode >/dev/null 2>&1 <&0 & for _ in $(seq 600); do [ -s "$1" ] && break; sleep 0.1; done; sleep 1' "$PLUGIN/scripts/await.sh" "${N_EV%.events.json}.waiter")
 orphan="$(cat "${N_EV%.events.json}.waiter" 2>/dev/null)"
-for _ in $(seq 50); do kill -0 "${orphan:-0}" 2>/dev/null || break; [ -n "$orphan" ] || break; sleep 0.2; done
+# its own limit is 300 s: gone within 120 s means it noticed
+for _ in $(seq 600); do kill -0 "${orphan:-0}" 2>/dev/null || break; [ -n "$orphan" ] || break; sleep 0.2; done
 check "the OpenCode waiter had started" "yes" "$([ -n "$orphan" ] && echo yes || echo "no waiter file, or it was gone already")"
 check "and ends once the process that started it is gone" "gone" "$([ -n "$orphan" ] && kill -0 "$orphan" 2>/dev/null && echo alive || echo gone)"
 [ -z "$orphan" ] || kill "$orphan" 2>/dev/null
@@ -446,10 +448,11 @@ ns lane node --repo "$N_REPO" --lane w --node investigate --status running --not
 ns notify take --session graph >/dev/null 2>&1
 sleep 2 & holder=$!
 mkdir -p "${N_EV%.events.json}.scan" && printf '%s\n' "$holder" >"${N_EV%.events.json}.scan/pid"
-start=$(date +%s); out="$(AW_MAX=40 aw --session graph 2>&1)"; rc=$?
+start=$(date +%s); out="$(AW_MAX=50 aw --session graph 2>&1)"; rc=$?
+# a waiter that looks again only after a minute ends at its limit of 50 s, with exit 0
 check_rc "the waiter still ends with the event" 2 "$rc"
-# well before 60 s, and below AW_MAX: room for a loaded CI runner (it took 24 s there)
-check "well before the once-a-minute look" "yes" "$([ $(($(date +%s) - start)) -lt 35 ] && echo yes || echo "after $(($(date +%s) - start)) s")"
+# room for a busy host, where the start of the waiter alone takes many seconds (24 s on CI, 44 s seen)
+check "well before the once-a-minute look" "yes" "$([ $(($(date +%s) - start)) -lt 60 ] && echo yes || echo "after $(($(date +%s) - start)) s")"
 wait "$holder" 2>/dev/null
 
 echo "== notify: a question that waits for nobody is no awaiting-user event and never manual =="
