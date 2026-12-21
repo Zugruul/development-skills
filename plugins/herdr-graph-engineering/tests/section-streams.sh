@@ -340,6 +340,13 @@ yq -i '.state = "done"' "$ST_DIR/cap.yaml"
 stlib stream_retention "$ST_DIR"
 check_eq "a DONE lane keeps its streams" "yes" "$([ -d "$LC/s/logs" ] && echo yes || echo no)"
 yq -i '.state = "monitoring"' "$ST_DIR/cap.yaml"
+# the limit of a timed check scales with the host's load per CPU (a loaded host is no slow pass)
+st_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)"
+st_gh=1; [ "${GITHUB_ACTIONS:-}" != true ] || st_gh=2
+echo "0.00 0.00 0.00 1/100 1" >"$ST_TMP/loadavg"
+check_eq "an idle host keeps the base limit" "$((1000 * st_gh))" "$(HERDR_GRAPH_TEST_LOADAVG="$ST_TMP/loadavg" st_fast_ms 1000)"
+echo "$((4 * st_cpus)).00 0.00 0.00 1/100 1" >"$ST_TMP/loadavg"
+check_eq "a load of 4 per CPU gives 8 times the limit" "$((8000 * st_gh))" "$(HERDR_GRAPH_TEST_LOADAVG="$ST_TMP/loadavg" st_fast_ms 1000)"
 # 32 streams in under 1 s
 st_reset
 for i in $(seq 1 32); do st_fill "$LC" "p$i" 0; printf '{"t":"log","msg":"a"}\n' >"$LC/s/p$i/active.jsonl"; printf '{"t":"log","msg":"b"}\n' >"$LC/s/p$i/old.jsonl"; done

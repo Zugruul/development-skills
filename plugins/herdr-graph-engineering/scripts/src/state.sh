@@ -91,8 +91,16 @@ STATE_JQ='
         | if $to == "" then null else ($l | downstream($to)) as $down | [held_reviews[] | select(. as $r | $down | index($r))][0] end;
     # the post step of a review, or null
     def post_step_of($r): . as $l | [.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0];
-    # the round of a review, for its labels: its runs (lane.sh node counts each start), at least one
-    # more than the retries of its retry target
+    # the review round of $r, as engine.sh retry_changes counts it: 1 + the changes verdicts it sent
+    # back to its retry target (the history lines "<r> asked for changes, retry <to> ..." of lane.sh
+    # retry). A gate failure that retried the same target and a re-run after a moved head add none.
+    # A post step reads it before the own line of its round: post_holds keeps the retry until the post.
+    def changes_rounds($r): (.graph[$r].retry.to // "") as $t
+        | if $t == "" then 0 else [(.history // [])[] | strings | select(contains(" \($r) asked for changes, retry \($t) "))] | length end;
+    def review_round($r): changes_rounds($r) + 1;
+    # each run of a review as its own round: its runs, at least one more than the retries of its retry
+    # target. Only for the once-per-round AFK record of a post (engine.sh afk_post_decided), where a
+    # re-run after a moved head is a new post; the briefs and the round limit use review_round.
     def round_of($r): [(.nodes[$r].runs // 0), ((.nodes[.graph[$r].retry.to // "-"].retries // 0) + 1)] | max;
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     # a node marked after_merge waits for the merge: before it, it is no current node and no pass
