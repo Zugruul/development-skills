@@ -111,7 +111,7 @@ x_p4() { # REPO PRESET...
     jq -cn '(now | floor) as $t | range(20) | {scope: ("lane", "full"), ts: $t, total_ms: 60000}' >"$top/.git/herdr-graph/ticktime.jsonl"
     for p in "$@"; do
         case "$p" in
-            plugin-health) args=(--set cpus=1000) ;;
+            plugin-health) args=(--set cpus=1000 --set tick_p50_max_s=1000 --set op_max_s=1000) ;;
             plugin-perf) args=(--set cpus=1000 --set "disk_paths=$X_TMP/a b") ;;
             monitor-system-metrics) args=(--set cpus=1000 --set mem_pct=101) ;;
             *) args=() ;;
