@@ -187,18 +187,21 @@ found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -
 check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
 # bash 3.2 matches the parentheses of $( ... ) before it parses the inside: a case pattern without
 # a leading ( closes it early (a syntax error at run time that bash -n never sees); so does a
-# parenthesis or quote in a here-document inside one. tests/bash32-scan.sh finds both.
+# parenthesis or quote in a here-document inside one, and an open quote (an apostrophe) in a comment
+# inside one. tests/bash32-scan.sh finds all three.
 scan32() { bash "$HERE/bash32-scan.sh" "$@" 2>&1; }
 LINT32="$(mktemp -d)"
 # shellcheck disable=SC2016
 for s in 'x="$(case "$a" in b) echo 1 ;; esac)"' 'x=$(for n in a; do case $n in *[!a-z]*) continue ;; esac; done)' \
-    'cat <(case a in a) echo x ;; esac)' $'x="$(cat <<E\nit (is)\nE\n)"' 'x="$(echo "$(case a in a) :;; esac)")"'; do
+    'cat <(case a in a) echo x ;; esac)' $'x="$(cat <<E\nit (is)\nE\n)"' 'x="$(echo "$(case a in a) :;; esac)")"' \
+    $'x="$(\n# the lane\'s name\necho a)"' $'cat <(\necho a # a) b\n)'; do
     printf '%s\n' "$s" >"$LINT32/bad.sh"
     check_rc "the bash 3.2 scan refuses: $s" 1 "$(scan32 "$LINT32/bad.sh" >/dev/null; echo $?)"
 done
 # shellcheck disable=SC2016
 for s in 'x="$(case "$a" in (b) echo 1 ;; (*) echo 2 ;; esac)"' 'case $a in b) x="$(echo ")")" ;; esac' \
     $'x=$(cat <<E\nplain\nE\n)' $'cat <<E\nit (is) fine\nE' 'x="$(echo "${a//)/}" $((1 + (2))) "#)" )" # it is a case a) b' \
+    $'x="$(\n# a (b) "c"\necho a)" # it\'s a comment outside' \
     'x="$(jq -r '"'"'.a | if . then "x)" else "y" end'"'"' <<<"$j")"'; do
     printf '%s\n' "$s" >"$LINT32/good.sh"
     check_rc "the bash 3.2 scan allows: $s" 0 "$(scan32 "$LINT32/good.sh" >/dev/null; echo $?)"

@@ -204,6 +204,21 @@ nsm '.agents.o.pane_id = "w1:p1"'
 
 echo "== notify: herdr events: the plugin hook =="
 ev() { HERDR_PLUGIN_EVENT_JSON="$1" ns signal herdr >/dev/null 2>&1; }
+# a lane pane's event: the pass reads view.json as it is, and its background job (signal-drift) ticks and
+# then delivers what the tick changed. evj waits (at most 90 s) until that job has ended, so the check
+# reads its result and the job does not run into the next check, which has a later clock
+N_CO="$XDG_STATE_HOME/herdr-graph/coalesce"
+njobs() { if [ -f "$N_CO/signal-drift.jsonl" ]; then wc -l <"$N_CO/signal-drift.jsonl" | tr -d ' '; else echo 0; fi; }
+evj() {
+    local n i=0
+    n="$(njobs)"
+    HERDR_GRAPH_SIGNAL_GAP=0 ev "$1"
+    while [ "$i" -lt 450 ]; do
+        if [ "$(njobs)" -gt "$n" ] && [ ! -d "$N_CO/signal-drift.run" ] && [ ! -d "$N_CO/notify-signal.run" ]; then return 0; fi
+        sleep 0.2; i=$((i + 1))
+    done
+    echo "FAIL evj: the background job of the event did not end in 90 s"; fails=$((fails + 1))
+}
 : >"$N_TMP/calls.log"
 ev '{"event":"pane_agent_status_changed","data":{"pane_id":"w77:p1","agent_status":"idle","agent":"claude"}}'
 check "a pane that is no lane's and not the orchestrator's: nothing runs" "[]" "[$(cat "$N_TMP/calls.log")]"
@@ -217,13 +232,13 @@ check "the orchestrator turning idle flushes the queue" "agent prompt graph grap
 N_CLOCK=1008100
 nsm '.agents.o.agent_status = "idle" | .agents.f.agent_status = "working"'; nrec; N_CLOCK=1008200; nsm '.agents.f.agent_status = "blocked"'
 : >"$N_TMP/calls.log"
-ev '{"event":"pane_agent_status_changed","data":{"pane_id":"w8:p1","agent_status":"blocked","agent":"claude"}}'
+evj '{"event":"pane_agent_status_changed","data":{"pane_id":"w8:p1","agent_status":"blocked","agent":"claude"}}'
 check "a lane pane's event reconciles and delivers" "f/investigate blocked" "$(cat "$N_TMP/calls.log")"
 ns lane node --repo "$N_REPO" --lane f --node investigate --status "done" --result pass --ref report.md >/dev/null
 N_CLOCK=1008300
 nsm 'del(.agents.e)'
 : >"$N_TMP/calls.log"
-ev '{"event":"workspace_closed","data":{"type":"workspace_closed","workspace_id":"w6"}}'
+evj '{"event":"workspace_closed","data":{"type":"workspace_closed","workspace_id":"w6"}}'
 check "a closed workspace has no pane: everything is reconciled" "e/investigate gone" "$(ns notify list --session graph)"
 check_absent "a closed pane never closes a lane" "closed" "$(ns lane list --repo "$N_REPO" --all | grep '^e')"
 
@@ -459,4 +474,4 @@ check_absent "and no manual line" "needs manual" "$(ns status --json --repo "$N_
 stop_loops
 rm -rf "$N_TMP"
 export XDG_STATE_HOME="$N_STATE_OLD"; unset N_CLOCK
-unset -f ns nst nsm nev nrec ntake nagent nstate nlane nman nsec push ev aw
+unset -f ns nst nsm nev nrec ntake nagent nstate nlane nman nsec push ev evj njobs aw

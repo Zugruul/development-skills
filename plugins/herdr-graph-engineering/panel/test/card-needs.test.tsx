@@ -146,7 +146,7 @@ test('folded with 8 items: the card shows the first and n steps it; with no card
   for (const [state, rows] of [[{...INITIAL, strip: false}, 40], [INITIAL, 8]] as const) {
     assert.equal(ctxFor(state, eight, rows).card.rows, 0);
     assert.equal(head(state, rows), 'NEEDS YOU (8) ▸ ● Need 1 · n next', `${rows} rows, strip ${state.strip}`);
-    const next = update(state, n, ctxFor(state, eight, rows))[0];
+    const next: PanelState = update(state, n, ctxFor(state, eight, rows))[0];
     assert.equal(next.message, 'waiting 2 of 8 · ● Need 2');
     assert.equal(head(next, rows), 'NEEDS YOU (8) ▸ ● Need 2 · n next', 'n shows the next item');
   }

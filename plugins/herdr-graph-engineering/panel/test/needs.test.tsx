@@ -5,7 +5,10 @@ import {test} from 'node:test';
 import {render} from 'ink-testing-library';
 import {laneKey, shortTitle} from '../src/model/derive.js';
 import {FIXTURE} from '../src/model/fixture.js';
+import {PANE_LINK} from '../src/model/markdown.js';
+import {DISMISS_MARK, FOCUS_MARK} from '../src/model/row-model.js';
 import {buildRows, isSelectable, laneHeadPrs, type Row} from '../src/model/rows.js';
+import {itemButtons} from '../src/model/targets.js';
 import {laneHeadStart} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';
 import {mouseIntents} from '../src/input/mouse.js';
@@ -78,8 +81,9 @@ for (const columns of [40, 70, 130]) {
     // the list under the next move card (its dashed rule): the card shows the first title too
     const lines = all.slice(all.findIndex((l) => /^ ╌+$/.test(l)) + 1);
     const {list} = splitWidth(columns);
-    // [start] sits left of [x]: at 40 columns the titles are cut, never a button
-    for (const title of columns < 70 ? ['Reload the', 'Retry or fail'] : ['Reload the plugins', 'Retry or fail on 409?']) {
+    // [start] sits left of [x], and [focus] left of [start] when the item's agent is blocked: at 40
+    // columns the titles are cut, never a button
+    for (const title of columns < 70 ? ['Reload the', 'Retry or fa'] : ['Reload the plugins', 'Retry or fail on 409?']) {
       const line = lines.find((l) => l.includes(title));
       assert.ok(line, `a line shows "${title}"`);
       assert.equal(line.indexOf('[x]'), 1 + list - 3, `"${line}": [x] ends at column ${1 + list}`);
@@ -289,6 +293,14 @@ test('in the detail, [x] of a NEEDS YOU item withdraws it and [start] starts it,
   }
 });
 
+/** The columns of a title row's [focus] (left of [start] and [x]) and the pane it switches to. */
+function focusCols(row: Row | undefined, width: number, state: PanelStateOpen): {from: number; to: number; url: string} | null {
+  if (row?.kind !== 'title' || !row.pane) return null;
+  const start = itemButtons(row, state.pending, state.outcomes).find((b) => b.intent.type === 'start')?.text.length ?? 0;
+  const to = width - DISMISS_MARK.length - 1 - start - 1;
+  return {from: to - FOCUS_MARK.length, to, url: PANE_LINK + row.pane};
+}
+
 test('no click on a list row opens a link or a path (only a PR number opens its pull request, also on a lane head), in the list and the detail', () => {
   for (const columns of [80, 130]) {
     for (const mode of ['list', 'detail'] as const) {
@@ -299,10 +311,13 @@ test('no click on a list row opens a link or a path (only a PR number opens its 
           if (row?.kind === 'pr') continue;
           const w = ctx.layout.listWidth;
           const heads = row?.kind === 'lane' ? laneHeadPrs(row.lane, w, false, laneHeadStart(row.lane, w, state.pending, state.outcomes)?.text).prs : [];
+          const focus = focusCols(row, w, state);
           for (let col = 0; col < w; col++) {
             const e = update(state, {type: 'click', line, col}, ctx)[1];
             const own = heads.find((p) => col >= p.from && col < p.to);
             if (own) { assert.deepEqual(e, {type: 'openUrl', url: own.url}); continue; }
+            // [focus] of an item that points at a pane switches Herdr to that pane: it opens no link and no path
+            if (focus && col >= focus.from && col < focus.to) { assert.deepEqual(e, {type: 'openUrl', url: focus.url}); continue; }
             assert.notEqual(e?.type, 'openUrl', `${columns} ${mode} line ${line} (${ctx.rows[line]?.kind}) col ${col}: ${JSON.stringify(e)}`);
           }
         }
