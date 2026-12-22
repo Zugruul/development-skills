@@ -26,7 +26,7 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | is an improvement lane the feedback loop offered and the user accepted (never an ordinary idea) | `improve` |
 | the same, and the user asks for a review or a second opinion, or the change touches security, authentication, data deletion or migration, money, or a public interface | `pair` |
 | a fast fix: asks for `fast` by name, or says fast, or wants the pull request as soon as possible, with the gate still run | `fast` |
-| a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix` (`--input merge=off` when the user wants no merge: the lane ends at the open pull request; details in `hotfix.md`) |
+| a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix` (`--input merge=off` when the user wants no merge: the lane ends at the open pull request, and `merge.sh run --words` merges it when the user says so later; details in `hotfix.md`) |
 | is a user-facing change and the user wants to see a plan or a UI preview before implementation | `preview` |
 | asks to explore and document UI options for a screen or feature with the user's picks, and no code (a design report: the user picks on the ui-design hub; only approved options go in the report) | `design-report`, optional `--input design_system=<name, path or link>`, `screens`, `refs`, `swipe=on` (asked with the lane type question, below) |
 | asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |

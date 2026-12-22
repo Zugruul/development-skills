@@ -1007,6 +1007,8 @@ view_build() {
           | (if $l.closed_file or $st == "closed" then "closed"
              # a done monitor lane with an open user request shows under NEEDS YOU (src/state.sh shown)
              elif $st == "done" and (($l.pattern // "") | IN("monitor", "ingest")) and ($asked or ($asks | length) > 0) then "needs"
+             # a done lane whose open pull request waits for the user'"'"'s merge does not look finished
+             elif $st == "done" and ($l | merge_asked) then "needs"
              elif $st == "done" or $st == "merged" then $st
              elif $asked or ($asks | length) > 0 or any($nodes[]; .status == "blocked") then "needs"
              elif ($l.paused // null) != null then "paused" else $st end) as $sec

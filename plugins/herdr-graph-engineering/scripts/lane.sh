@@ -71,6 +71,8 @@
 #                                                 go between approve and verify (verify needs the last ones, a verify fail
 #                                                 retries the first); prints GRAPH <lane> <n> steps; refused (6) with its
 #                                                 problems, or once a step started
+#   lane.sh merge-word --lane L --base B --text WORDS [--value conflict]   only merge.sh run --words: the
+#                                                 user's word to merge an open pull request, a done lane opens again
 #   lane.sh checked --lane L --node N --result pass|fail [--text WHAT]   the check of a step node (references/steps.md)
 #                                                 for its run: pass lets the nodes that need it start; fail fails it (its retry runs)
 #   lane.sh reject --lane L --node N --ref R --text WHY      a claimed result that did not hold: never reported again
@@ -1319,6 +1321,8 @@ node)
         | (if ($s | IN("running", "waiting")) and (($old.status // "") | IN("done", "failed", "skipped")) then .round = ((.round // 0) + 1) else . end)
         # the retry_post lane.sh retry kept is read once, by the brief of this start (engine.sh start_node)
         | (if $s == "running" then del(.nodes[$n].retry_post) else . end)
+        # a done lane whose own pull request is open opens again for this run (src/state.sh reopen_run)
+        | (if $s == "running" and .state == "done" and (.graph[$n].after_merge // false) != true then .run_after_done = {node: $n, at: $now} else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
@@ -1519,13 +1523,14 @@ retry)
                    and .nodes[$ps].posted.run == (.nodes[$ps].run // "") then .nodes[$ps].posted + {step: $ps} else {step: $ps} end) end)
         | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
         | .nodes[$to].retries += 1
+        | (if .state == "done" then .run_after_done = {node: $to, at: $now} else . end)
         | .round = ((.round // 0) + 1)' \
         "$node $([ "$got" = changes ] && echo "asked for changes" || echo failed), retry $to $((done_retries + 1))${max:+/$max}" --arg to "$to" --arg n "$node" --argjson sums "$(goal_sums "$file")"
     printf 'RETRY %s %s %s%s\n' "$lane" "$to" "$((done_retries + 1))" "${max:+/$max}" ;;
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle) ;; *) die "--kind must be agent, human, close, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | merge | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle) ;; *) die "--kind must be agent, human, close, merge, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, cleanup or merged-early" 2 ;; esac
     # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
     # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
     if [ "$kind" = finding ] || [ "$kind" = lifecycle ]; then
@@ -1746,6 +1751,16 @@ answer)
         [ "$by" != afk ] || die "TIER 3: a data request waits for the user; no AFK answer" 6
         [ "${HERDR_GRAPH_DATA_DECIDE:-}" = 1 ] ||
             die "DATA REQUEST: question $id is a data request; decide it with the user's words: data-rules.sh allow|deny --lane $lane --id <request id> --words \"<their words>\"" 6
+    fi
+    # the merge question of a done lane (engine.sh): only the user answers it, and a plain "merge it" or yes
+    # merges (merge.sh run --words, which answers the question itself). Any other answer keeps the lane
+    if [ "$qkind" = merge ]; then
+        [ "$by" != afk ] || die "NOT ANSWERED: the merge of lane $lane waits for the user; no AFK answer" 6
+        if jq -Rse 'ascii_downcase | gsub("[\\s,.!]+"; " ") | gsub("^ | $"; "")
+            | test("^(yes|y|ok|okay|sure|((yes|ok|okay|sure|please) )*merge( it| this| the pr| the pull request)?( now| please)*)$")' >/dev/null <<<"$text"; then
+            exec bash "$HERE/merge.sh" run --repo "$repo" --lane "$lane" --words "$text"
+        fi
+        printf 'KEPT %s: not a plain "merge it", so nothing merges; to merge later: merge.sh run --lane %s --words "<the user'"'"'s words>"\n' "$lane" "$lane"
     fi
     settle_question "$text" "answer${by:+ by $by}: $text" "$(jq -cn --arg b "${by:-user}" '{answered_by: $b}')" ;;
 tab-answer)
@@ -2223,6 +2238,33 @@ reapply)
         | .done_extra = [(.done_extra // [])[] | if .from == "definition" then .dropped = true else . end]
         | del(.facts.bots)
         | ($r) as $r | '"$DEFN_FILL_JQ" "definition reapplied: $old -> $(jq -r .from <<<"$value")" --argjson r "$value" ;;
+merge-word)
+    # merge.sh run --words, after its guards: the user's word to merge the lane's open pull request. One
+    # update: the words, the definition ends at the merge (into the base the pull request has; a definition
+    # that ended there already keeps its base), the after_merge nodes that merge=off skipped wait again,
+    # the merge question is answered, and a done lane opens again in the state its nodes give
+    need_lane
+    [ -n "${HERDR_GRAPH_MERGE_WORD:-}" ] || die "NOT RECORDED: only merge.sh run --words records the user's word to merge" 6
+    [ -n "$text" ] && [ -n "$base" ] || usage "lane.sh merge-word --lane L --base BRANCH --text WORDS"
+    ! looks_secret "$text" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    update "$QJQ$STATE_JQ"'
+        (if (.definition.pr // "merged") != "merged" then
+            .definition += {pr: "merged", base: $b} | .definition_from = "\(.definition_from // "pattern"), then the merge on the word of the user"
+            | reduce (.graph | to_entries[] | select(.value.after_merge == true) | .key) as $k (.;
+                if .nodes[$k].status == "skipped" and (.nodes[$k].by // "") == "" then .nodes[$k].status = "waiting" else . end)
+         else . end)
+        | .merge_word = {text: $t, at: $now, base: $b}
+        | migrate
+        | (.questions[] | select(.answer == null and .kind == "merge")) |= (.answer = $t | .answered_by = "user" | .answered_at = $now)
+        | (.questions[] | select(.answer == null and .kind == "close")) |= (.answer = "(withdrawn: the user merges)" | .withdrawn = true | .answered_at = $now)
+        | sync
+        | if .state != "done" then . else
+            del(.user_done, .run_after_done, .restored) | .state = "working"
+            | .state = (node_state | if . == "done" or (. == "landable" and $c == "1") then (if $c == "1" then "working" else "landable" end) else . end)
+            | .state_since = $now | .state_reason = "open again: the user said to merge its pull request"
+            | .history += ["\($now) state done -> \(.state): \(.state_reason)"] end' "merge on the word of the user, into $base: $text" \
+        --arg b "$base" --arg t "$text" --arg c "$([ "$value" != conflict ] || echo 1)"
+    printf 'OPEN %s %s\n' "$lane" "$(yq -r '.state' "$file")" ;;
 claim)
     # the one claim both starters honour (engine.sh start, from the tick or the chat): a waiting
     # node becomes starting, in one locked update; any other status is refused
@@ -2466,7 +2508,12 @@ transition)
         [ "$now_after" = "$ifafter" ] || { unlock; die "CHANGED: lane $lane's start condition is $now_after now, not $ifafter" 6; }
     fi
     # a move to monitoring (a migration, a restore) clears an old stop of the user
-    update_locked '.state = $to | .state_since = $now | .state_reason = $r
+    # a done lane that opens again: its close and merge questions and the old done are over
+    update_locked "$QJQ"'(if .state == "done" and $to != "closed" then
+            del(.user_done, .run_after_done) | migrate
+            | (.questions[] | select(.answer == null and (.kind == "close" or .kind == "merge"))) |= (.answer = "(withdrawn: the lane is open again)" | .withdrawn = true | .answered_at = $now)
+            | sync else . end)
+        | .state = $to | .state_since = $now | .state_reason = $r
         | del(.restored, .status) | (if $to == "monitoring" then del(.stop) else . end)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
     unlock
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
