@@ -19,4 +19,4 @@ The argument is `$ARGUMENTS`: `show`, `set` or `clear`. The levels, the format a
 3. Only when needed, a second dialog: "Merged into?" (the default branch first, or another) and "Anything else?" (No first, or a custom text, then before or after the merge).
 4. Show the final YAML. On yes, write it to a file and run `bash "../../scripts/done.sh" set --level session|repo|team|user --file <file> --repo <dir>`. For the team level ask once more, then add `--confirm`; the user commits the file. To clear a level: `done.sh clear --level <level>`.
 
-Only this skill and the lane-type question write a definition: never from AFK or from other words. A running lane keeps its definition until the user runs `done.sh reapply --lane L`.
+Only this skill and the lane-type question write a definition: never from AFK or from other words. A running lane keeps its definition until the user runs `done.sh reapply --lane L`. A DONE lane is not reapplied: to merge its open pull request on the user's word, `merge.sh run --lane L --words "<their words>"`.

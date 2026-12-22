@@ -141,7 +141,7 @@ finish_owner() {
         . as $l
         | [(.state // ""), (if .paused == null then "" else "paused" end), (.pattern // ""),
            ([(.graph // {}) | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not))] | length | tostring),
-           (if (.facts.pr.url // "") != "" then "pr" else "-" end),
+           (if (.facts.pr.url // "") == "" then "-" elif own_pr_open then "open" else "pr" end),
            ((try (after_merge_lines | length) catch 0) | tostring),
            (if (try settled catch false) then "settled" else "-" end),
            (if ((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == "" then "report" else "-" end),
@@ -162,12 +162,14 @@ finish_owner() {
         # a node marked after_merge runs first (the engine starts it; its fail asks the user)
         [ "$pend" = 0 ] || { echo "engine after-merge work"; return 0; }
         v="$(closeonmerge_state "$sess" "$r" "$n")"
-        if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" = pr ]; then why="close-on-merge ${v#on }"
+        if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" != - ]; then why="close-on-merge ${v#on }"
         else v="$(toggle_state autodone "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-done ${v#on }"; fi
         [ -n "$why" ] || { echo "user auto-done off"; return 0; } ;;
     done)
         case "$pattern" in investigate | monitor | ingest) echo "user $pattern lane"; return 0 ;; esac
         [ "$report" = - ] || { echo "user report lane"; return 0; }
+        # an open pull request: the lane never closes by itself, the user merges it or keeps it
+        [ "$pr" != open ] || { echo "user its pull request is open"; return 0; }
         v="$(closeonmerge_state "$sess" "$r" "$n")"
         if [ "${v%% *}" = on ] && [ "$settled" = settled ] && [ "$planned" = 0 ]; then why="close-on-merge ${v#on }"
         else v="$(toggle_state autoclose "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-close ${v#on }"; fi

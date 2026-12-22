@@ -41,7 +41,7 @@ Scripts (all `bash "../../scripts/<name>"`):
 | `plan-view.sh question / open md\|html / answer / render` | the approval question and the plan's two views |
 | `plan-view.sh open-file --file F.md` | render a report or guide and open it in the browser (`brief-format.md`, "Document views") |
 | `dispose.sh --lane L --repo R [--yes]` | dispose of a finished lane's agents: only on the user's yes (`--yes`), while auto-done is on, or under close-on-merge (the engine's own call) |
-| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's explicit word with `--bypass-checks` (running.md, "Merge on the user's word") |
+| `merge.sh sweep --repo R`, `check / run --lane L --repo R` | the only way you ever merge: while auto-merge is on, or on the user's word `run --words` (also DONE) or `--bypass-checks` (running.md, "Merge on the user's word") |
 | `kind.sh --role R [--not KIND] [--without KIND] [--lane L] --list / --kind K / --remember K` | a role's installed kinds that `preferred-agents` allows (recommended first), the chosen one's arguments, the standing choice |
 | `gate.sh --lane L --node N --pane P --repo R --detach` | start a gate command in a visible tab; the tab records its own result, with no pager and no terminal on stdin |
 | `status.sh --text` | the picture of every lane, for reports; from the live agents too: an agent finished, blocked or gone gives an attention line (asking or blocked: NEEDS YOU) before you record anything |

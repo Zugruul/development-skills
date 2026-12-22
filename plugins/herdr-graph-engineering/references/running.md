@@ -194,6 +194,8 @@ The `browser` node of `pair`, `preview` and `atomic` (role `browser-validator`) 
 
 ## Merge on the user's word
 
+**The user says to merge a lane, and nothing about skipping a check** ("yes, merge it"): `merge.sh run --lane L --repo R --words "<the user's words>"`. It makes every check. It also works for a DONE lane whose definition ended at its open pull request (`hotfix.md`, "Input merge=off"). The rest of this section is for a merge that skips checks.
+
 When the user explicitly says to merge a lane now ("merge now", "merge it anyway"), while a gate or review is stale or missing, CI fails or auto-merge is off, never run `gh pr merge` yourself. Run:
 
 ```bash
