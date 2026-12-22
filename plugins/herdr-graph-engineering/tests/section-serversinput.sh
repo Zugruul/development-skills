@@ -36,6 +36,39 @@ sv "$SV_TMP/plain" list --json >"$SV_TMP/all.json"
 sv "$SV_TMP/plain" apply <"$SV_TMP/all.json" >/dev/null
 check_eq "apply: what list --json prints changes nothing" "$before" "$(svj .)"
 
+echo "== servers: apply, the worktree =="
+sv_reset
+mkdir -p "$SV_TMP/plain/wt"
+sv "$SV_TMP/plain" apply <<<'{"servers":[{"type":"local","id":"rel","worktree":"wt"}]}' >/dev/null
+check_eq "a relative worktree is stored as an absolute path" "\"$SV_TMP/plain/wt\"" "$(svj '.servers[0].worktree')"
+sv "$SV_TMP" check >/dev/null
+check_eq "a check from another folder keeps the server" "1" "$(svj '.servers | length')"
+before="$(svj .)"
+out="$(sv "$SV_TMP/plain" apply <<<'{"servers":[{"type":"x","id":"new"},{"type":"local","id":"lost","worktree":"/not/here"}]}')"; rc=$?
+check_rc "a worktree that is no folder refuses all" 2 "$rc"
+check "it names the server" "local - lost" "$out"
+check_eq "nothing is stored" "$before" "$(svj .)"
+
+echo "== servers: a large input =="
+sv_reset
+jq -cn '{servers: [range(100) | {type: "t", id: "s\(.)", items: [range(10) as $i | {text: "\($i) \("x" * 190)"}]}]}' >"$SV_TMP/large.json"
+check_eq "the input is larger than one argument can be" "true" "$([ "$(wc -c <"$SV_TMP/large.json")" -gt 200000 ] && echo true)"
+sv "$SV_TMP/plain" apply <"$SV_TMP/large.json" >/dev/null
+check_rc "apply takes it" 0 $?
+check_eq "each server is there" "100" "$(svj '.servers | length')"
+sv_reset
+# 400000 characters, 1200000 bytes: more than the panel reads
+jq -cn '{servers: [range(200) | {type: "t", id: "s\(.)", items: [range(10) as $i | {text: "\($i) \("商" * 197)"}]}]}' >"$SV_TMP/wide.json"
+sv "$SV_TMP/plain" apply <"$SV_TMP/wide.json" >/dev/null
+check_rc "apply: the limit of the input counts bytes" 2 $?
+check_eq "... and nothing is stored" "false" "$([ -e "$SV_STATE/servers.json" ] && echo true || echo false)"
+jq -c '.servers |= .[:120]' "$SV_TMP/wide.json" | sv "$SV_TMP/plain" apply >/dev/null
+check_rc "a part of it fits" 0 $?
+before="$(cksum <"$SV_STATE/servers.json")"
+jq -c '.servers |= .[120:]' "$SV_TMP/wide.json" | sv "$SV_TMP/plain" apply >/dev/null
+check_rc "the limit of the file counts bytes" 6 $?
+check_eq "... and the file is as it was" "$before" "$(cksum <"$SV_STATE/servers.json")"
+
 echo "== servers: what is refused =="
 sv_reset
 sv "$SV_TMP/plain" add --type ephemeral --id s --link https://a.example.test >/dev/null
@@ -67,7 +100,7 @@ sv_no "an encoded key" link add "${E[@]}" --label l --url "https://a.example.tes
 sv_no "a key in an encoded address" link add "${E[@]}" --label l --url "https://a.example.test/?to=https%3A%2F%2Fb.example.test%2F%3Fjwt%3D$S"
 sv_no "user and password" link add "${E[@]}" --label l --url "https://me:$S@a.example.test"
 sv_no "a user" link add "${E[@]}" --label l --url "https://$S@a.example.test"
-for u in 'ftp://a.example.test' 'javascript:alert(1)' 'file:///etc/passwd' 'https://' 'https://a b' 'https://a.example.test/"x' 'https://a.example.test\@b.example.test'; do
+for u in $'https://a.example.test\n' $'https://a.example.test/x\ny' $'\nhttps://a.example.test' 'ftp://a.example.test' 'javascript:alert(1)' 'file:///etc/passwd' 'https://' 'https://a b' 'https://a.example.test/"x' 'https://a.example.test\@b.example.test'; do
     sv_no "the address $u" link add "${E[@]}" --label l --url "$u"
 done
 sv_no "a URL over 2000 characters" link add "${E[@]}" --label l --url "https://a.example.test/$(printf '%02001d' 0)"

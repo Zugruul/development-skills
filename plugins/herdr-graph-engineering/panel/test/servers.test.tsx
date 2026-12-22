@@ -12,7 +12,7 @@ import {FIXTURE} from '../src/model/fixture.js';
 import {createRowsCache} from '../src/model/rows-cache.js';
 import {monitorRows, type Row} from '../src/model/rows.js';
 import {isSelectable} from '../src/model/row-model.js';
-import {itemMark, parseResults, parseServers, serverCount, serverState, webUrl} from '../src/model/servers.js';
+import {itemMark, parseResults, parseServers, serverCount, serverName, serverRowId, serverState, webUrl} from '../src/model/servers.js';
 import {splitWidth} from '../src/model/layout.js';
 import type {Lane, Server, ServerResult, ViewSnapshot} from '../src/model/types.js';
 import {keyToIntent} from '../src/input/keys.js';
@@ -93,7 +93,8 @@ test('servers.json: a good entry is read, a bad part is left out, text is cleane
     {type: 'local', id: 'a\u001b[31m', project: 'p', repo: '/r', links: [{label: 'app', url: 'http://127.0.0.1:1', check: true}, {label: 'bad', url: 'javascript:alert(1)'}, {label: 'user', url: 'http://u:p@h/'}, 5],
       items: [{id: 1, text: 'x', tick: {version: 'v', at: AT}}, {id: 'no'}, {id: 2, text: 'y', cannot: 'z'}]}, {type: '', id: 'x'}, 'no']}));
   assert.equal(list.length, 1);
-  assert.equal(list[0]?.id, 'a[31m');
+  assert.equal(list[0]?.id, 'a\u001b[31m', 'the stored id: it names the server in a command');
+  assert.equal(serverName(list[0] as Server), 'local - a[31m', 'the drawn name has no control character');
   assert.deepEqual(list[0]?.links.map((l) => l.label), ['app'], 'only http and https links, none with a user');
   assert.deepEqual(list[0]?.items.map((i) => [i.id, i.cannot]), [[1, null], [2, 'z']]);
   assert.equal(list[0]?.version, '');
@@ -325,6 +326,47 @@ test('a tick runs servers.sh with the version on the screen and the exact server
   said();
   assert.equal((await e.run({type: 'serverDelete', server: FIX})).ok, true);
   assert.equal(said(), '[del][--type][local][--id][fix-login][--repo][/r/shop]');
+});
+
+test('wide, decomposed and emoji texts: a command gets them as stored, the screen shows them cleaned', async () => {
+  const accent = 'cafe\u0301';
+  const wide = parseServers(JSON.stringify({v: 1, servers: [
+    {type: 'ephemeral', id: '検索', project: '商店', version: 'v🚀1', links: [], items: [{id: 1, text: 'x', tick: {version: 'v🚀1', at: AT}}, {id: 2, text: 'y', tick: {version: 'v🎉1', at: AT}}]},
+    {type: 'ephemeral', id: '検査', project: '商店', version: '', links: [], items: []},
+    {type: '環境', id: accent, project: accent, version: accent, links: [], items: [{id: 1, text: 'x', tick: null}]}]}));
+  const [a, b, c] = wide as [Server, Server, Server];
+  assert.notEqual(serverRowId(a), serverRowId(b), 'two ids are two rows');
+  assert.deepEqual(a.items.map((i) => itemMark(a, i)), ['done', 'before'], 'two versions that look the same are two versions');
+  stub(join(scripts, 'servers.sh'), `printf '[%s]' "$@" >>"${calls}"\n[ ! -f "${root}/late" ] || { echo "NOT TICKED: ephemeral - 検索 has a new version now" >&2; exit 6; }`);
+  const e = real();
+  await e.run({type: 'serverTick', server: a, item: 2, text: 'y', on: true});
+  assert.equal(said(), '[item][tick][--type][ephemeral][--id][検索][--project][商店][--item][2][--version][v🚀1]');
+  await e.run({type: 'serverTick', server: c, item: 1, text: 'x', on: true});
+  assert.equal(said(), `[item][tick][--type][環境][--id][${accent}][--project][${accent}][--item][1][--version][${accent}]`);
+  assert.equal((await e.run({type: 'serverDelete', server: a})).message, 'deleted server "ephemeral - □□"');
+  assert.equal(said(), '[del][--type][ephemeral][--id][検索][--project][商店]');
+  writeFileSync(join(root, 'late'), '');
+  const late = await e.run({type: 'serverTick', server: a, item: 2, text: 'y', on: true});
+  const kept = await e.run({type: 'serverDelete', server: a});
+  rmSync(join(root, 'late'));
+  said();
+  assert.equal(late.message, 'NOT TICKED: ephemeral - □□ has a new version now');
+  assert.match(kept.message, /could not delete server "ephemeral - □□" \(exit 6\): NOT TICKED: ephemeral - □□ has/);
+  const snap = snapOf(wide);
+  const out = frame(snap, 60, 30, {cursorId: idOf(snap, '検索'), mode: 'detail'});
+  assert.match(out, /ephemeral - □□ /);
+  assert.match(out, /□□ · no lane · version v□1/);
+  assert.doesNotMatch(out, /[検索商店🚀]/u);
+  assert.match(frame(snap, 60, 30, {cursorId: idOf(snap, accent), mode: 'detail'}), /□□ - café .*\n.*café · no lane · version café/);
+  const p = panel(snap, 60);
+  p.pick('検索');
+  p.key('x');
+  assert.match(p.state.message, /delete server "ephemeral - □□"/);
+  const store = createStore({...INITIAL, cursorId: serverRowId(a), mode: 'detail'}, () => { throw new Error('not used'); }, mockEffects);
+  store.reconcile(snapOf([b]));
+  assert.equal(store.getState().message, 'ephemeral - □□ left the list');
+  const mock = await mockEffects.run({type: 'serverTick', server: a, item: 2, text: 'y', on: true});
+  assert.match(mock.message, /--id □□ --project □□ --item 2 --version v□1/);
 });
 
 test('r asks for a refresh and starts the check of the servers, only when there are servers', async () => {

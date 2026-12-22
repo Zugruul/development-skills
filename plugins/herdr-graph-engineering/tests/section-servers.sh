@@ -109,6 +109,29 @@ check_eq "ephemeral: one id in two projects is two servers" "2" "$(svj '[.server
 sv "$SV_TMP/plain" item add --type ephemeral --id pr-1234 --project blog --text x >/dev/null
 check_eq "--project names one of them" '[["blog",1],["shop",0]]' "$(svj '[.servers[] | select(.id == "pr-1234") | [.project, (.items | length)]] | sort')"
 
+echo "== servers: a repository that is not there (any more) still names its server =="
+sv_reset
+git init -q -b main "$SV_TMP/a/moved" && git -C "$SV_TMP/a/moved" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+sv "$SV_TMP/a/moved" add --type local --id web --lane feat --link http://127.0.0.1:3000 >/dev/null
+sv "$SV_TMP/plain" apply <<<'{"servers":[{"type":"local","id":"far","repo":"/not/here/shop","lane":"feat"}]}' >/dev/null
+mv "$SV_TMP/a/moved" "$SV_TMP/a/elsewhere"
+for s in "web $SV_TMP/a/moved" "far /not/here/shop"; do
+    G=(--type local --id "${s%% *}" --repo "${s#* }")
+    sv "$SV_TMP/plain" item add "${G[@]}" --text one >/dev/null
+    check_rc "${s%% *}: item add --repo" 0 $?
+    sv "$SV_TMP/plain" item tick "${G[@]}" --item 1 --version "" >/dev/null
+    check_rc "${s%% *}: item tick --repo" 0 $?
+    sv "$SV_TMP/plain" link add "${G[@]}" --label logs --url http://127.0.0.1:3001 >/dev/null
+    check_rc "${s%% *}: link add --repo" 0 $?
+done
+sv "$SV_TMP/plain" del --type local --id web --repo "$SV_TMP/a/moved" >/dev/null
+check_rc "del --repo" 0 $?
+sv "$SV_TMP/plain" lane-renamed --repo /not/here/shop --lane feat --to new >/dev/null
+sv "$SV_TMP/plain" lane-closed --repo /not/here/shop --lane new >/dev/null
+check_eq "lane-renamed and lane-closed find it too" "0" "$(svj '.servers | length')"
+sv "$SV_TMP/plain" add --type local --id far --repo /not/here/shop >/dev/null
+check_rc "add: a repository that is not there is refused" 2 $?
+
 echo "== servers: an entry with no project or repository gets it later (both orders) =="
 sv_reset
 sv "$SV_TMP/plain" add --type ephemeral --id pr-1 --link https://a.example.test >/dev/null
@@ -156,10 +179,13 @@ check "a server with no id does not" "id" "$(sv_valid serversFile bad.json)"
 
 echo "== servers: the texts for the agents =="
 for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-options-designer; do
-    check "role $r: registers its servers, with the repository" "servers.sh add --type local --id <short name> --repo {repo}" "$(cat "$PLUGIN/roles/$r.md")"
+    id="{lane}"; [ "$r" != ui-options-designer ] || id="{lane}-<screen>"
+    check "role $r: registers its servers, with the repository and an id of its lane" "servers.sh add --type local --id $id --repo {repo}" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
 done
 check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the servers skill: a local id is unique in its repository" "A local id is unique in its repository" "$(cat "$PLUGIN/skills/servers/SKILL.md")"
 check_eq "the servers skill: no angle bracket in its description" "" "$(sed -n 's/^description://p' "$PLUGIN/skills/servers/SKILL.md" | grep '[<>]')"
 
 rm -rf "${SV_TMP:?}"

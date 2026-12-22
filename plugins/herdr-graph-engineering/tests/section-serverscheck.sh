@@ -102,6 +102,30 @@ sc check >/dev/null
 check_eq "it is checked by the same command" "first up
 late up" "$(sc_states)"
 
+echo "== servers check: more addresses than one argument can hold =="
+rm -f "${SC_STATE:?}/servers.json" "${SC_STATE:?}/servers-state.json" "${SC_STATE:?}/servers-allow" "$SC_LOG"
+jq -cn '{servers: [range(80) | {type: "t", id: "s\(.)", links: [{label: "app", url: "https://no.example.test/\(.)/\("x" * 1900)"}]}]}' >"$SC_TMP/large.json"
+sc apply <"$SC_TMP/large.json" >/dev/null
+sc check >/dev/null
+check_eq "each address has a result" "80" "$(jq '.results | length' "$SC_STATE/servers-state.json" 2>/dev/null)"
+sc check --now >/dev/null
+check_eq "also when there are as many old results" "80" "$(jq '.results | length' "$SC_STATE/servers-state.json" 2>/dev/null)"
+check_eq "list reads them all" "80" "$(sc list --json | jq '[.servers[] | select(.why | contains("not permitted"))] | length')"
+check_eq "nothing was asked" "false" "$([ -e "$SC_LOG" ] && echo true || echo false)"
+
+echo "== servers check: no curl =="
+rm -f "${SC_STATE:?}/servers.json" "${SC_STATE:?}/servers-state.json"
+echo c200.example.test >"$SC_STATE/servers-allow"
+# the PATH of this section with every program but curl
+mkdir -p "$SC_TMP/nocurl"
+while IFS= read -r d; do
+    for f in "$d"/*; do [ ! -x "$f" ] || [ "${f##*/}" = curl ] || [ -e "$SC_TMP/nocurl/${f##*/}" ] || printf '%s\0' "$f"; done
+done < <(printf '%s\n' "$PATH" | tr ':' '\n') | xargs -0 sh -c 'd="$1"; shift; ln -sf "$@" "$d/"' _ "$SC_TMP/nocurl"
+sc add --type ephemeral --id one --link http://c200.example.test/ >/dev/null
+(cd "$SC_TMP/plain" && env XDG_STATE_HOME="$SC_TMP/state" PATH="$SC_TMP/nocurl" bash "$SC_SCRIPT" check >/dev/null 2>&1)
+check_eq "the state names the missing program" "unknown: curl is not installed" "$(sc_state one)"
+check "the README names it" "\`curl\`" "$(sed -n '/^## What you need/,/^## Clients/p' "$PLUGIN/README.md")"
+
 echo "== servers check: with no engine loop, the commands start it =="
 rm -f "${SC_STATE:?}/servers.json" "${SC_STATE:?}/servers-state.json" "${SC_STATE:?}/servers-allow"
 SC_CHECK="wait"
