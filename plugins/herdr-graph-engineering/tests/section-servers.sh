@@ -159,7 +159,7 @@ for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-o
     check "role $r: registers its servers, with the repository" "servers.sh add --type local --id <short name> --repo {repo}" "$(cat "$PLUGIN/roles/$r.md")"
     check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
 done
-check "the orchestrate skill names servers.sh" 'scripts/servers.sh" add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check "the orchestrate skill names servers.sh" 'servers.sh add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check_eq "the servers skill: no angle bracket in its description" "" "$(sed -n 's/^description://p' "$PLUGIN/skills/servers/SKILL.md" | grep '[<>]')"
 
 rm -rf "${SV_TMP:?}"
