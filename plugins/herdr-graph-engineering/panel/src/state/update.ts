@@ -30,7 +30,9 @@ import {fileButtonList, fileTarget} from '../model/file-refs.js';
 import {buttonOff, NO_ORCHESTRATOR} from '../model/button-state.js';
 import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, handKey, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
+import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, Server, StandupSummary} from '../model/types.js';
+import {serverRowId} from '../model/servers.js';
+import {serverUpdate} from './servers.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
 import {EPICS_CONFIG, type EpicsConfig} from '../model/epics-config.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
@@ -144,8 +146,10 @@ export interface PanelState {
   readonly armed: {readonly button: ClosedButton; readonly seq: number} | null;
   /** The last arm number given. */
   readonly armSeq: number;
-  /** The id of the note row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
+  /** The id of the note or server row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
   readonly noteArmed: string | null;
+  /** The cursor in the detail of a server: a place in model/servers.ts serverStops. In memory only. */
+  readonly serverAt: number;
   /** The panel's own standup marker writes, shown until view.json agrees (model/standup.ts StandupShared). In memory only. */
   readonly standupShared: StandupShared;
   /** The top tab: the control screen (the list and the detail), the epics screen or the standup screen; kept in panel-ui.json. */
@@ -182,8 +186,14 @@ export interface PanelState {
 
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
-  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
-  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
+  /** web: a server's link: http and https only, in the web browser (browser-cmd.sh). missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
+  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string; readonly web?: true}
+  /** Space or a box in the detail of a server: servers.sh item tick or untick, with the version on the screen (server.version). */
+  | {readonly type: 'serverTick'; readonly server: Server; readonly item: number; readonly text: string; readonly on: boolean}
+  /** [confirm deletion?] of a server: servers.sh del. */
+  | {readonly type: 'serverDelete'; readonly server: Server}
+  /** y or [copy] of a server's link: to the clipboard; what: its label. */
+  | {readonly type: 'copyText'; readonly text: string; readonly what: string}
   /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
@@ -289,6 +299,8 @@ export interface Context {
   readonly nodeFiles?: readonly NodeFile[];
   /** The standup screen: its summary's items in order, the first line of each, the lines and the rows it shows. */
   readonly standup?: StandupContext;
+  /** The detail of the selected server: the first and the last line of each stop of its cursor (model/servers.ts serverStops). */
+  readonly serverLines?: {readonly first: readonly number[]; readonly last: readonly number[]};
   /** The epics screen while it is open: its rows and the lines they take. */
   readonly epics?: EpicsContext;
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
@@ -351,6 +363,7 @@ export const INITIAL: PanelState = {
   armed: null,
   armSeq: 0,
   noteArmed: null,
+  serverAt: 0,
   standupShared: new Map(),
   screen: 'control',
   epicsCursor: null,
@@ -475,6 +488,9 @@ export function effectTarget(e: Effect): string {
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'alertFix': return e.key;
+    case 'serverTick': return `${serverRowId(e.server)}${ID_SEP}tick${e.item}`;
+    case 'serverDelete': return `${serverRowId(e.server)}${ID_SEP}del`;
+    case 'copyText': return 'copy';
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
     case 'standupExclude': return `${standupTargetPrefix(e.lane)}x${e.id}`;
@@ -584,7 +600,8 @@ export function moveTo(state: PanelState, ctx: Context, index: number): PanelSta
   // a new lane's map starts with its station cursor on the first station
   const station = row.id === state.cursorId ? state.station : 0;
   const fileCursor = row.id === state.cursorId ? state.fileCursor : 0;
-  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', station};
+  const serverAt = row.id === state.cursorId ? state.serverAt : 0;
+  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', station, serverAt};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -1017,7 +1034,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.noteArmed) {
     const on = ctx.rows[cursorIndex(state, ctx.rows)];
     const keeps = intent.type === 'wheel'
-      || (intent.type === 'close' && on?.id === state.noteArmed);
+      || ((intent.type === 'close' || (intent.type === 'server' && intent.act === 'delete')) && on?.id === state.noteArmed);
     if (!keeps) {
       const off = {...state, noteArmed: null, message: ''};
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
@@ -1052,6 +1069,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (ep) return ep;
     if (intent.type === 'nextKind') return [nextNeeds(state, ctx, undefined, intent.delta), null];
   }
+  // a server under the cursor: its own keys (state/servers.ts); every other key goes on
+  if (row?.kind === 'server') {
+    const sv = serverUpdate(state, intent, row, ctx);
+    if (sv) return sv;
+  }
+  if (intent.type === 'server') return [state, null];
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   // w on a panel alert's title, or on the folded NEEDS YOU header that holds it: its [why]
   if (intent.type === 'why' && state.mode === 'list' && (isFoldedNeeds(row) || row?.kind === 'title')) {

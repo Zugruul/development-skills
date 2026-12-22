@@ -19,6 +19,8 @@ import {stationLine, wideFits} from '../model/flow-cells.js';
 import {itemButtons} from '../model/targets.js';
 import {choiceRowButtons, laneHeadStart, popupClick, popupLinkAt, targetAt, type LinesExtent, type Target} from '../model/targets-cells.js';
 import type {Line, Seg} from '../model/lines.js';
+import {serverConfirmCols, type ServerDrawn} from '../model/servers-cells.js';
+import {serverDelete} from './servers.js';
 import {asDetail} from './in-place.js';
 import {onMonitors} from './epics.js';
 import type {TabData} from '../model/data-tab.js';
@@ -46,12 +48,19 @@ export interface Context extends DataContext {
   readonly standupSummary?: StandupSummary;
   /** The lines of the epics screen as drawn, while it is open. */
   readonly epicsDrawn?: readonly Line[];
+  /** The detail of the selected server as drawn, beside the list or on the whole pane (state/context.ts). */
+  readonly server?: ServerPart;
   /** The lane whose details are open on the epics or the standup screen (state/in-place.ts). */
   readonly placed?: Lane;
   /** The data tab: the streams of the monitor as read (source/lane-streams.ts). */
   readonly streams?: TabData | null | undefined;
   /** The next move card as drawn (state/context.ts): a click on its buttons acts on its move. */
   readonly card?: {readonly top: number; readonly rows: number; readonly lines: readonly CardLine[]};
+}
+
+/** The detail of a server as drawn, and the rows of its lines (its last row is its bar). */
+export interface ServerPart extends ServerDrawn {
+  readonly rows: number;
 }
 
 /** The graph tab's map as the Ink panel draws it (model/flow-cells.ts): the lines above it, then its rows. */
@@ -84,7 +93,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return update(off, intent, c);
     }
   }
-  // a note asking [confirm deletion?]: a click on that button deletes it; the mouse moving keeps it;
+  // a note or a server asking [confirm deletion?]: a click on that button deletes it; the mouse moving keeps it;
   // any other click cancels it, and then acts
   if (state.noteArmed) {
     const keeps = intent.type === 'hover' || noteButtonAt(state, intent.line, intent.col, c) === state.noteArmed;
@@ -214,8 +223,24 @@ function detailTarget(given: PanelState, line: number, col: number, ctx: Context
   return targetAt({...state, tab: shownTab(state.tab, lane), boxNode: chosenNode(state, lane)}, {layout: ctx.layout, lane, report: ctx.report ?? null, ...(ctx.events !== undefined ? {events: ctx.events} : {}), ...(ctx.real ? {real: ctx.real} : {}), ...(ctx.now ? {now: ctx.now} : {}), ...(ctx.peers ? {peers: ctx.peers} : {}), ...(ctx.nodeFiles ? {nodeFiles: ctx.nodeFiles} : {}), ...(ctx.streams !== undefined ? {streams: ctx.streams} : {})}, line, col);
 }
 
+/** The piece of the server's detail at a pane line and column, or null. */
+function serverSeg(state: PanelState, line: number, col: number, ctx: Context): Seg | null {
+  const d = ctx.layout.detail;
+  const s = ctx.server;
+  if (!d || !s || line < d.top || line >= d.top + d.height || col < d.left || col >= d.left + d.width) return null;
+  if (line === d.top + d.height - 1) return segAt(s.bar, col - d.left);
+  const win = windowFor(s.lines.length, s.rows);
+  const r = line - d.top;
+  const top = state.mode === 'detail' ? Math.max(0, Math.min(state.detailScroll, win.max)) : 0;
+  return r < win.rows ? segAt(s.lines[top + r], col - d.left) : null;
+}
+
 /** A click in the detail (or the wide preview): only its targets act (model/targets-cells.ts). */
 function detailHit(state: PanelState, line: number, col: number, ctx: Context): Hit | null {
+  if (ctx.server) {
+    const act = serverSeg(state, line, col, ctx)?.server;
+    return act ? () => update(state, {type: 'server', ...act}, ctx) : null;
+  }
   const target = detailTarget(state, line, col, ctx);
   if (!target) return null;
   if (target.intent.type === 'tabTo' && (ctx.placed || state.mode === 'detail') && target.intent.tab === state.tab) return null;
@@ -321,6 +346,7 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   }
   // the selected note's [delete] asks [confirm deletion?]; a click on that deletes the note
   if (target.kind === 'note' && state.cursorId === target.id && noteButtonAt(state, line, col, ctx) === target.id) return noteDelete(state, target);
+  if (target.kind === 'server' && noteButtonAt(state, line, col, ctx) === target.id) return serverDelete(state, target);
   // the [send] of a grouped need's line types it at once
   if (target.kind === 'prompt' && target.send && col >= SEND_COLS.from && col < SEND_COLS.to) return update(next, {type: 'activate'}, ctx);
   // the [x] of a NEEDS YOU title dismisses that entry at once, in the list and beside or above the detail; [start], left of it, starts it
@@ -340,14 +366,19 @@ function rowClick(state: PanelState, target: Row, idx: number, line: number, col
   return next.cursorId === state.cursorId ? update(next, {type: 'activate'}, ctx) : [next, null];
 }
 
-/** The id of the selected note whose button ([delete], or armed [confirm deletion?]) is at a list click, or null. */
+/** The id of the selected note or server whose button ([delete], or armed [confirm deletion?]) is at a list click, or null. */
 function noteButtonAt(state: PanelState, line: number, col: number, ctx: Context): string | null {
   if (state.popup) return null;
   const {listTop, listRows, listWidth, detail: d} = ctx.layout;
-  if (d && line >= d.top && col >= d.left) return null;
+  if (d && line >= d.top && col >= d.left) return ctx.server && serverSeg(state, line, col, ctx)?.server?.act === 'delete' ? state.cursorId : null;
   const r = line - listTop;
   if (r < 0 || r >= listRows || col >= listWidth) return null;
   const target = ctx.rows[listScroll(state, ctx) + r];
+  // a server's row has its button only while it asks
+  if (target?.kind === 'server') {
+    const cols = serverConfirmCols(listWidth);
+    return target.id === state.cursorId && state.noteArmed === target.id && col >= cols.from && col < cols.to ? target.id : null;
+  }
   if (target?.kind !== 'note' || target.id !== state.cursorId) return null;
   const b = noteButton(state.noteArmed === target.id, listWidth);
   return col >= b.from && col < b.to ? target.id : null;
@@ -373,6 +404,7 @@ function linkAt(state: PanelState, line: number, col: number, ctx: Context): str
   // the number of a pull request on the epics screen
   if (state.screen === 'epics' && !(ctx.placed && onDetail)) return epicsSeg(line, col, ctx)?.open ?? null;
   if (!onDetail) return null;
+  if (ctx.server) return serverSeg(state, line, col, ctx)?.open ?? null;
   const target = detailTarget(state, line, col, ctx);
   return target?.intent.type === 'open' ? target.intent.url : null;
 }

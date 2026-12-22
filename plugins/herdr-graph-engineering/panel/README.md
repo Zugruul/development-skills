@@ -8,6 +8,7 @@ It shows your real lanes (`src/source/live-source.ts`):
 | --- | --- | --- |
 | Lanes | `view.json` of each lane folder; `scripts/panel-sources.sh` finds the folders (`lane_repos`) | the folders at the start and when the repository registry (`$XDG_STATE_HOME/herdr-graph/repos`) changes; each `view.json` when it changes (watch, and a `stat` every second) |
 | Orchestrator needs | `needs` of each session file (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`), through `yq -o=json` | once per changed session file |
+| Servers and their state | `servers.json`, `servers-state.json` in `$XDG_STATE_HOME/herdr-graph` (`scripts/servers.sh` writes them); a file that cannot be read keeps the last good list | when a file changes |
 | GitHub stale line | the facts fetcher's `$XDG_STATE_HOME/herdr-graph/gh/status.json`, as `ghfacts.sh stale-line` words it; an alert line in the footer and one NEEDS YOU item (see "Alerts under NEEDS YOU") | when the file changes |
 | Dismissed alerts | `panel-ui.json`, key `dismissed_alerts` | when the file changes |
 | Standup summary | `view-standup.json` of each lane folder (the engine's `standup_view_write`, `scripts/src/standup.sh` `su_summary`; `references/view-contract.md`) | when it changes, on its own stamp beside `view.json`; a missing file is no error |

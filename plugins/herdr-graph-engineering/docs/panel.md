@@ -35,6 +35,7 @@ The panel is the Ink panel (`panel/`, TypeScript). It needs Node.js 20 or later 
 
 - The orchestrator's own entry shows at the top of NEEDS YOU. It holds what only you can do for the orchestrator: a slash command such as `/reload-plugins` or `/compact`, a restart, or a decision about the session. The orchestrator records it with `session.sh add --list needs --title ... --text ... [--prompt ...]`.
 - Each NEEDS YOU entry has a title line of a few words. An entry written without `--title` shows the first 5 words of its text.
+- SERVERS, before NOTES, lists the servers that you can test, with their links, state and test list ([Servers](../README.md#servers)). With no server, it shows one line that says how to add one. Only `scripts/servers.sh` writes them; the panel runs it for a tick and a removal.
 - The details of a lane open on the screen where you are. On the epics and the standup screen, Enter or a second click opens them beside the list, or below it in a narrow pane. Esc closes them.
 - The epics screen shows the monitors above the table of the epics, as the control screen does: the same rows, keys and clicks. With no monitor, nothing shows there.
 - With no epic and no initiative, the epics screen says what they are and shows `[set up epics]`. Press Enter on it, or click it, and type what you want to reach. The orchestrator proposes initiatives and epics, and asks you once before it makes them.

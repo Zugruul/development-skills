@@ -73,6 +73,19 @@ The folder `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/epics` holds the epics
 - A lost or broken `epics.yaml` stops no lane and no tick. `epic.sh show` gives one warning and shows the epics by their ids. `epic.sh restore --at <time>` builds the file again from the history.
 - To remove the epics, delete this folder. The lane field then has no effect.
 
+## The servers
+
+The servers of the panel's SERVERS section are in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph`. `servers.sh` is the only writer.
+
+| File | Holds |
+| --- | --- |
+| `servers.json` | The servers with their links, their test list and its ticks |
+| `servers-state.json` | The last check result of each address |
+| `servers-allow` | The hosts that you permit for the check, one on each line |
+
+- The lock folders are `servers/` and `servers-check/`. A check never waits for a tick, and never writes over one.
+- To remove every server, delete `servers.json`.
+
 ## Surviving a compaction
 
 The orchestrator is one long chat. When the client compacts it, the client summarises the conversation and details are lost. Thus nothing that the orchestrator needs may live only in the chat:

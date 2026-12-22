@@ -15,6 +15,7 @@ You give many ideas to one chat. Each idea becomes a **lane**: its own Herdr wor
 - `bash` 3.2 or later (the macOS default; WSL or Git Bash on Windows), `jq`, `yq` ([mikefarah/yq](https://github.com/mikefarah/yq) v4) and `git`.
 - `gh`, logged in, for pull requests.
 - Node.js 20 or later, for the side panel only.
+- `curl`, only for the state of [servers](#servers) that are not local.
 
 On WSL, keep your repositories on the Linux file system (for example `~/src`), not under `/mnt/c` or another Windows drive. The lane files, the locks and the temporary files live in the `.git` folder of the repository. On a Windows drive (`/mnt/*`, the 9p file system) each file operation is slower: a `cat` of a lane file takes about 2.5 times as long as on ext4. The engine also depends on `mkdir` and `rename` for its locks, and these were not tested on 9p.
 
@@ -172,6 +173,7 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header and on the card (or `N`) hands every open item to its orchestrator in one message; the card shows it at the right of its `also:` line with 2 or more items.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
+- **SERVERS**: the servers that you can test, with their state and test list ([Servers](#servers)).
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
 - **Standup of older lanes**: a lane made before the timeline has no entries. `bash scripts/lane.sh standup backfill --lane <lane>` (or `--all`) rebuilds only its automatic entries from what its lane file already records (history, questions, PR facts) and the facts cache: `started` (when the lane left the queue or was made; never for a lane still queued), `in_review` (PR marked ready, or the lane entered review), `done` (PR merged) and `blocker` (a node blocked, a pause until another lane merges, a red CI check), each at its event's own time, by the engine and marked `backfilled`. Every engine entry, live or backfilled, is one short line (at most about 100 characters, never cut in the middle: a longer text ends at its last ";" or " - " within that length, else it stays whole): `started` is the PR title, else the first sentence of the idea; a CI blocker says `CI failing on N checks`, with the PR as its link; brief pointers and local paths are dropped. No reason is invented. It never writes `main`, `review`, `scope` or In progress (they need an agent's own words) and never moves the shared marker: a lane with one is skipped. A second run adds nothing.
@@ -181,6 +183,27 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 - **Standup archive**: older standups never grow the views. At the first tick of each day the engine runs `lane.sh standup archive --run`: the updates older than the 14 days or already shared, and the summary days before the window, move out of the lane files into `standup-archive.jsonl` beside them, never deleted. A lane keeps the newest update of each type while it runs, so its status and now line stay right. A second run changes nothing; you can also run it by hand. The standup screen, `standup summary`, `standup copy` and `standup show` show only the current part. Read the archive with `bash scripts/lane.sh standup archive [--since <YYYY-MM-DD>] [--json]`, or `A` on the standup screen (its last line says what the archive holds). The GUI front end does not have it yet.
 
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
+
+## Servers
+
+The section **SERVERS** of the panel lists the servers where you can test a change: a server on this computer, an ephemeral environment of a pull request, or a shared one. A lane agent registers the servers that it starts. You, a chat (`/herdr-graph-engineering:servers`) or a deploy job can add one at any time:
+
+```bash
+bash scripts/servers.sh add --type ephemeral --id pr-1234 --project shop --version a1b2c3 --link app=https://pr-1234.example.test --link logs=https://logs.example.test/pr-1234
+bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Search finds a product by name"
+bash scripts/servers.sh item add --type ephemeral --id pr-1234 --text "Payment" --cannot "no test card here"
+bash scripts/servers.sh list
+```
+
+- **The list** shows each server as `type - id` with its state (`●` up, `×` down, `?` unknown, `–` ended) and its test list as `2/5`.
+- **The detail** shows its project, lane and version, its links and what to test. In a wide pane it is beside the list. In a narrow pane, Enter shows it on the whole pane, and Esc goes back.
+- **Keys in the detail**: `↑` `↓` select a link or a check, Space ticks a check, `o` opens a link, `y` copies it. A click on `[open]`, `[copy]` or a box does the same. `x` twice removes the server.
+- **A tick is for one version.** After a new version, an old tick shows "tested on the version before", and it is not counted.
+- **The state** comes from the first link, or from the link with `--check`. A `local` server is checked by its port, each other one by HTTP. The engine loop checks once a minute, and `r` in the panel checks now.
+- **Another host is asked only after you permit it**: `servers.sh allow pr-1234.example.test`. Until then the state is `unknown`.
+- **The end**: `--until +8h` (or a UTC time) shows the server as ended after that time, and removes it 24 hours later. A `local` server leaves the list when its lane closes, or when its worktree is gone.
+- **Copy** uses `clip.exe`, `pbcopy`, `wl-copy` or `xclip`. With none of them, the panel asks the terminal (OSC 52) and shows the link, because the terminal gives no answer.
+- **No secret is stored.** A text or URL that looks like one is refused. A secret in the path of a URL cannot be found: do not register such a link.
 
 ## How a lane ends
 
@@ -228,6 +251,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Attach, change or clear a lane's ticket after it started (the standup groups by it) | `bash scripts/lane.sh set --lane <lane> --key ticket --value <id>` (`--value ""` clears it; one line, at most 200 characters); at creation, `lane.sh new --input ticket=<id>`; what a ticket is: [Tickets](#tickets) |
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
+| Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|link\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |

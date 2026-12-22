@@ -12,7 +12,8 @@ import {focusTarget} from '../model/targets.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {shellWord, type StartItem} from '../model/start-message.js';
-import type {Lane} from '../model/types.js';
+import {serverName, webUrl} from '../model/servers.js';
+import type {Lane, Server} from '../model/types.js';
 import type {RequestRef} from '../model/requests.js';
 import type {Effect} from '../state/update.js';
 import {openGuard} from './open-guard.js';
@@ -97,6 +98,9 @@ function mockLine(effect: Effect): string {
       case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
       case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
+      case 'serverTick': return cleanText(`mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`);
+      case 'serverDelete': return cleanText(`mock: servers.sh del ${serverArgs(effect.server).join(' ')}`);
+      case 'copyText': return `mock: copy ${effect.text}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
       case 'standupShare': return effect.lanes.map((l) => `mock: lane.sh standup share --all --repo ${shellWord(l.root)} --lane ${shellWord(l.lane)}${l.section === 'closed' ? ' --closed' : ''}`).join('; ');
@@ -147,6 +151,9 @@ export interface RealEffectsOptions {
   readonly retryForMs?: number;
   /** How long an opener may run before it counts as started and is left detached (10 s). */
   readonly openerWindowMs?: number;
+  /** The clipboard programs, in order (tests: stubs), and where OSC 52 goes (the terminal). */
+  readonly clipboards?: readonly string[];
+  readonly terminal?: (text: string) => void;
   /** The clock of the open limit, in ms (open-guard.ts). */
   readonly now?: () => number;
 }
@@ -196,6 +203,30 @@ const lastLine = (s: string): string => s.trim().split('\n').at(-1)?.trim() ?? '
 const tail = (s: string): string => (lastLine(s) ? `: ${lastLine(s)}` : '');
 /** The epoch fence's own line (hx.sh exit 9: PLUGIN TOO OLD), else nothing: a Herdr failure keeps its plain line. */
 const fenced = (code: number, out: string): string => (code === 9 ? tail(out) : '');
+
+/** The options that name exactly this server: a local one by its repository, each other one by its project. */
+const serverArgs = (s: Server): string[] => ['--type', s.type, '--id', s.id, ...(s.type === 'local' ? ['--repo', s.repo] : ['--project', s.project])];
+
+/** Windows (also from WSL), macOS, Wayland, X11. */
+const CLIPBOARDS = ['clip.exe', 'pbcopy', 'wl-copy', 'xclip'] as const;
+const CLIPBOARD_MS = 3000;
+
+/** Gives the text to the first program that takes it (standard input, no shell). Its output is not read: wl-copy and xclip stay to serve the clipboard. */
+async function toClipboard(text: string, programs: readonly string[], env: NodeJS.ProcessEnv): Promise<boolean> {
+  for (const program of programs) {
+    const done = await new Promise<boolean>((resolve) => {
+      const child = spawn(program, program === 'xclip' ? ['-selection', 'clipboard'] : [], {env, stdio: ['pipe', 'ignore', 'ignore']});
+      const timer = setTimeout(() => { child.kill(); resolve(false); }, CLIPBOARD_MS);
+      const end = (good: boolean): void => { clearTimeout(timer); resolve(good); };
+      child.on('error', () => end(false));
+      child.on('exit', (code) => end(code === 0));
+      child.stdin.on('error', () => undefined); // a program that ends before it reads
+      child.stdin.end(text);
+    });
+    if (done) return true;
+  }
+  return false;
+}
 
 export function realEffects(opt: RealEffectsOptions): Effects {
   const env = opt.env ?? process.env;
@@ -313,9 +344,12 @@ export function realEffects(opt: RealEffectsOptions): Effects {
             const {code, out} = await herdr(['tab', 'focus', tab]);
             return code === 0 ? ok(`focused ${pane}`) : bad(`could not go to ${pane} (exit ${code})${fenced(code, out)}`);
           }
+          // a server's link: checked again here, and as an opener may get it
+          const web = effect.web ? webUrl(effect.url) : null;
+          if (effect.web && web === null) return bad(`could not open ${shownPath(effect.url)}: not a web link`);
           // a file goes to the opener only when it is a regular file (never a folder, a FIFO or a device)
           // a ~/ path is in the home folder; the footer line shows the target cleaned, the opener gets it as written
-          const target = expandHome(effect.url, env['HOME']);
+          const target = web ?? expandHome(effect.url, env['HOME']);
           const shown = cleanText(effect.url).replace(/\n/g, ' ');
           const refused = notAFile(target);
           if (refused) return bad(`could not open ${shown}: ${refused}`);
@@ -325,9 +359,9 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           if (closed) return bad(closed);
           let browser = env['GRAPH_BROWSER'] || (process.platform === 'darwin' ? 'open' : 'xdg-open');
           let args = [target];
-          // an HTML file goes to the web browser as a file URL (browser-cmd.sh): a bare path opens in the
+          // a server's link, and an HTML file as a file URL, go to the web browser (browser-cmd.sh): a bare path opens in the
           // program of its file type, which can be a code editor
-          if (!env['GRAPH_BROWSER'] && isPageFile(target)) {
+          if (!env['GRAPH_BROWSER'] && (web !== null || isPageFile(target))) {
             const got = await script('browser-cmd.sh', [target]);
             const argv = got.out.replace(/\n$/, '').split('\n');
             if (got.code !== 0 || !argv[0]) return bad(`could not open ${shown}: ${lastLine(got.out) || 'no browser found'}`);
@@ -494,6 +528,23 @@ export function realEffects(opt: RealEffectsOptions): Effects {
           const {code, out} = await script('lane.sh', args);
           const what = write.action === 'mark' ? `shared up to entry ${write.id}` : 'no entry shared';
           return code === 0 ? ok(`${lane}: ${what}`) : bad(`could not update the standup of ${lane} (exit ${code})${tail(out)}`);
+        }
+        case 'serverTick': {
+          // servers.sh is the only writer; it refuses a tick for a version that is not on the screen any more
+          const {code, out} = await script('servers.sh', ['item', effect.on ? 'tick' : 'untick', ...serverArgs(effect.server), '--item', String(effect.item), '--version', effect.server.version]);
+          return code === 0 ? ok(`${effect.on ? 'ticked' : 'unticked'} "${effect.text}"`) : bad(lastLine(cleanText(out)) || `could not tick "${effect.text}" (exit ${code})`);
+        }
+        case 'serverDelete': {
+          const {code, out} = await script('servers.sh', ['del', ...serverArgs(effect.server)]);
+          return code === 0 ? ok(`deleted server "${serverName(effect.server)}"`) : bad(`could not delete server "${serverName(effect.server)}" (exit ${code})${tail(cleanText(out))}`);
+        }
+        case 'copyText': {
+          const text = webUrl(effect.text);
+          if (text === null) return bad('not copied: not a web link');
+          if (await toClipboard(text, opt.clipboards ?? CLIPBOARDS, env)) return ok(`copied ${effect.what}: ${text}`);
+          // OSC 52 asks the terminal; it gives no answer, so the link shows too
+          (opt.terminal ?? ((s: string) => { process.stdout.write(s); }))(`\x1b]52;c;${Buffer.from(text, 'utf8').toString('base64')}\x07`);
+          return ok(`no clipboard program; sent to the terminal, which can ignore it. The link: ${text}`);
         }
         case 'deleteNote': {
           // the user's own note (the note skill): it leaves NOTES at once
@@ -671,6 +722,8 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'refresh': {
           // the panel never calls gh and never ticks: it only asks the engine loop, which honours
           // the request within 5 s (ghfacts.sh request, as the Herdr "Graph: refresh" action)
+          // the servers are checked in the background: a host that gives no answer never holds the refresh
+          if (existsSync(join(opt.sessionDir, '..', 'servers.json'))) void script('servers.sh', ['check', '--now']);
           const {code, out} = await script('ghfacts.sh', ['request']);
           return code === 0 ? ok(REFRESH_REQUESTED) : bad(`could not request a refresh (exit ${code})${tail(out)}`);
         }

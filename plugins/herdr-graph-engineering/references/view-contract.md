@@ -134,6 +134,25 @@ The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileF
 
 The lane's other pull requests, in any repository, are listed too (`prs` of the lane entry, from `facts.mentioned`): every pull request URL in the lane file outside `facts`. The lane file's `attached_prs` keeps the ones the lane made or works on: `lane.sh pr --lane L --add <URL>` (`--remove` drops it), each PR URL of a recorded node result (`lane.sh node --ref`, kept when a retry records another ref) and of a late follow-up result (`report.sh`). A recorded `pr` of another repository (a review lane's target) is read the same way. Each shows with its facts (state, draft, checks) from the same batched query as the repository's own pull requests: the attach's own tick lists it (UNKNOWN until read), its write leaves a refresh request, and a forced refresh (`engine.sh facts --refresh`) inside the 15 s gap still fetches a URL the last query did not hold. A merged or closed one stays listed with its state; none is an own pull request, so none makes the lane merged or done. The standup copy links them beside the own ones, never as a started or done entry. Write a pull request that the orchestrator learns of with `lane.sh pr --add`, never only in a note: a `repo #N` without the URL is not read.
 
+## servers.json and servers-state.json
+
+The servers that the user can test: the SERVERS section of the panel. Both files are in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/`, one pair for the computer, not one for each repository. `scripts/servers.sh` is the only writer. A missing file means no server, or no check result.
+
+| File | Holds | Schema |
+| --- | --- | --- |
+| `servers.json` | The servers with their links, their test list and its ticks | `serversFile` |
+| `servers-state.json` | The last check result of each address | `serversState` |
+
+A front end calls `servers.sh` for each change: `item tick`, `item untick` and `del`. It gives the version on the screen with a tick (`--version`), and exit code 6 means that the server has a new version. It names a server of type `local` with `--repo`, and each other one with `--project`, also when the value is empty.
+
+The rules of what a front end shows:
+
+- **The state** comes from one link: the one with `check: true`, else the first. Its result is the one with the same `url`, and with `how` equal to `port` for the type `local`, else `http`.
+- **ended**: `until` is not empty and is in the past. This comes before each other state.
+- **unknown**: no link; no result; a result older than 5 minutes. A result with `denied: true` has no age: the host waits for `servers.sh allow`, which only the user decides.
+- **The count** has the items without `cannot`. An item is done when `tick.version` equals the `version` of the server. Another tick means "tested on the version before".
+- A front end checks again that a link is an http or https URL before it opens it.
+
 ## view-epics.json and the epics
 
 An epic is one result that two or more lanes make; an initiative is the reason for several epics ([Epics](../README.md#epics)). Four kinds of data, each with its schema:

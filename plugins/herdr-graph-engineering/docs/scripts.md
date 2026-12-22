@@ -10,6 +10,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 lane.sh new|show|list|node|step|reject|retry|ask|asked|answer|withdraw|offer|dismiss|note|done-extra|set|close|clear|restore   the only writer of lane files
 epic.sh make|set|rename|merge|order|park|open|close|undo|restore|show|find|count|week   the only writer of epics and initiatives (README.md, "Epics"); lane.sh and engine.sh also take --task for --lane
 herdr-lists.sh config|write|startup|event                the epics in Herdr's own lists (herdr-lists.md): config prints the text for the user's Herdr configuration; the others write the lists
+servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow   the only writer of the servers you can test (README.md, "Servers"); check finds their state and removes the ended ones
 session.sh set|add|del|show|find|stamp|afk|automerge|autoupdate  the only writer of the orchestrator's session file (decide.sh writes its decisions)
 start.sh [--scratch DIR]                                the orchestrator's first command: its session file, then preflight.sh
 preflight.sh [--session S]                              the tools the installed plugins need (socat for ui-design): install without a prompt, else one NEEDS YOU item
