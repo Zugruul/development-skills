@@ -118,6 +118,7 @@ rm -f "${SC_STATE:?}/servers.json" "${SC_STATE:?}/servers-state.json"
 echo c200.example.test >"$SC_STATE/servers-allow"
 # the PATH of this section with every program but curl
 mkdir -p "$SC_TMP/nocurl"
+# shellcheck disable=SC2016  # $1 and $@ are of the inner sh
 while IFS= read -r d; do
     for f in "$d"/*; do [ ! -x "$f" ] || [ "${f##*/}" = curl ] || [ -e "$SC_TMP/nocurl/${f##*/}" ] || printf '%s\0' "$f"; done
 done < <(printf '%s\n' "$PATH" | tr ':' '\n') | xargs -0 sh -c 'd="$1"; shift; ln -sf "$@" "$d/"' _ "$SC_TMP/nocurl"

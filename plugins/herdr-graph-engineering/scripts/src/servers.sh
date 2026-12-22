@@ -22,8 +22,10 @@ SERVERS_JQ='
     # the names of the keys in the query or the fragment that carry a credential
     def secret_keys: (sub("^[^?#]*"; "")) as $q | [$q, ($q | decoded), ($q | decoded | decoded)] | map(split("[?&;#]"; null)[] | select(contains("=")) | sub("=.*"; ""; "s"))
         | map(select(test("^(code|key|sig|signature|auth|jwt|token|secret|password|session)$|[_-](key|sig|signature|jwt|token|secret|password)$|^x-(amz|goog)-"; "i"))) | unique;
+    # the control characters first: ^ and $ also match at a line break in the text
     def url_ok($what):
-        if test("^https?://"; "i") | not then refuse(2; "\($what): only an http or https URL")
+        if test("[[:cntrl:]]") then refuse(2; "\($what): a URL has no line break or other control character")
+        elif test("^https?://"; "i") | not then refuse(2; "\($what): only an http or https URL")
         elif length > 2000 then refuse(2; "\($what): a URL has at most 2000 characters")
         elif test("^https?://[^/?#]*@"; "i") then refuse(2; "SECRET: \($what): a URL with a user or password in it is never stored")
         elif test("^https?://([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\])(:[0-9]{1,5})?([/?#][-A-Za-z0-9._~:/?#\\[\\]@!$&\u0027()*+,;=%]*)?$"; "i") | not then refuse(2; "\($what): not a URL (write other characters as %xx)")

@@ -118,11 +118,15 @@ here() {
     [ "$w" != "$r" ] || w=""
     CWD="$(jq -cn --arg r "$r" --arg w "$w" '{repo: $r, worktree: $w}')"
 }
+# known_repo PATH: a server is stored with this repository, so it names that server, also when the folder is gone
+known_repo() { jq -e --arg r "$1" 'any(.servers[]; .repo == $r)' "$FILE" >/dev/null 2>&1; }
 if [ -n "$repo" ]; then
-    r="$(folder --repo "$repo")" || exit 2
-    r="$(repo_of "$r")"
-    [ -n "$r" ] || die "--repo: that folder is in no git repository" 2
-    put repo "$r"
+    if [ "$cmd" = add ] || ! known_repo "$repo"; then
+        repo="$(folder --repo "$repo")" || exit 2
+        repo="$(repo_of "$repo")"
+        [ -n "$repo" ] || die "--repo: that folder is in no git repository" 2
+    fi
+    put repo "$repo"
 fi
 
 # read_doc: DOC, the servers; a file that cannot be read stops the command, and is never written over
@@ -143,12 +147,16 @@ write_file() {
     { mkdir -p "$D" && tmp="$(mktemp "$1.XXXXXX")"; } || die "could not write $1"
     if ! { printf '%s\n' "$2" >"$tmp" && mv "$tmp" "$1"; }; then rm -f "$tmp"; die "could not write $1"; fi
 }
-# run_jq INPUT PROGRAM [ARGS]: OUT, or the refusal of the program (its code and text)
+# bytes TEXT: its size; ${#TEXT} counts characters
+bytes() { printf '%s' "$1" | wc -c; }
+# run_jq INPUT PROGRAM [--input NAME JSON]... [ARGS]: OUT, or the refusal of the program (its code and text).
+# --input: $NAME from standard input, for a value that can be larger than one argument (128 KiB on Linux)
 OUT=""
 run_jq() {
-    local in="$1" prog="$2" code
+    local in="$1" prog="$2" code inputs=""
     shift 2
-    OUT="$(jq -c --argjson now "$CLOCK" "$@" "$SERVERS_JQ"' try ('"$prog"') catch (if type == "object" then {refused: .} else error end)' <<<"$in")" || die "servers.sh: the change could not be made"
+    while [ "${1:-}" = --input ]; do in="$in"$'\n'"$3" inputs="${inputs}input as \$$2 | "; shift 3; done
+    OUT="$(jq -c --argjson now "$CLOCK" "$@" "$SERVERS_JQ $inputs"' try ('"$prog"') catch (if type == "object" then {refused: .} else error end)' <<<"$in")" || die "servers.sh: the change could not be made"
     code="$(jq -r 'objects | .refused // empty | .code' <<<"$OUT")"
     [ -z "$code" ] || die "$(jq -r '.refused.text' <<<"$OUT")" "$code"
 }
@@ -171,16 +179,16 @@ no_secret() {
 # save NEW-DOC: writes it when it is another one (the caller holds the lock)
 save() {
     [ "$1" != "$DOC" ] || return 0
-    [ "${#1}" -le "$MAX" ] || die "NOT CHANGED: the servers would take more than 1 MiB; remove some first (servers.sh del)" 6
+    [ "$(bytes "$1"$'\n')" -le "$MAX" ] || die "NOT CHANGED: the servers would take more than 1 MiB; remove some first (servers.sh del)" 6
     write_file "$FILE" "$1"
 }
-# change PROGRAM [ARGS]: PROGRAM makes {doc, said} of the document, with $c the server named and $cwd
+# change PROGRAM [--input NAME JSON]... [ARGS]: PROGRAM makes {doc, said} of the document, with $c the server named and $cwd
 change() {
     local prog="$1"
     shift
     lock_in "$D/servers"
     read_doc
-    run_jq "$DOC" "$prog" --argjson c "$CHANGE" --argjson cwd "$CWD" "$@"
+    run_jq "$DOC" "$prog" --input c "$CHANGE" --input cwd "$CWD" "$@"
     save "$(jq -c .doc <<<"$OUT")"
     unlock
     jq -r '.said | if type == "array" then .[] else . end' <<<"$OUT"
@@ -209,9 +217,9 @@ sweep() {
     while IFS= read -r w; do
         [ -d "$w" ] || gone="$(jq -c --arg w "$w" '. + [$w]' <<<"$gone")"
     done < <(jq -r '[.servers[] | select(.type == "local" and .worktree != "") | .worktree] | unique[]' <<<"$DOC")
-    run_jq "$DOC" "$prog any(.servers[]; goes)" --argjson gone "$gone"
+    run_jq "$DOC" "$prog any(.servers[]; goes)" --input gone "$gone"
     [ "$OUT" = true ] || return 0
-    change "$prog"' {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}' --argjson gone "$gone"
+    change "$prog"' {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}' --input gone "$gone"
 }
 # ask HOW URL HOST PORT: one address, at most 2 s; prints its result as JSON
 ask() {
@@ -226,6 +234,10 @@ ask() {
         jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" --argjson rc "$rc" "$SERVERS_JQ"' {rc: $rc} | {how: $how, url: $url, at: ($now | todateiso8601)} + port_means'
         return
     fi
+    if ! command -v curl >/dev/null 2>&1; then
+        jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" '{how: $how, url: $url, at: ($now | todateiso8601), state: "unknown", why: "curl is not installed"}'
+        return
+    fi
     # -q first: no .curlrc. The code alone counts, so an answer that never ends is an answer too
     { out="$(curl -q -g -s -v -o /dev/null --max-time 2 --max-redirs 0 --proto '=http,https' -w '\n%{http_code} %{redirect_url}' "$url" 2>&3)"; rc=$?; } 3>"$TMP/err.$ASK_N"
     ! grep -qi 'connection refused' "$TMP/err.$ASK_N" || refused=1
@@ -236,8 +248,7 @@ ask() {
 # due ALL: OUT, the addresses that are due (ALL 1: each one)
 due() {
     read_doc
-    run_jq "$DOC" 'addresses($results; $hosts) | {all: ., due: map(select(.due or $all == 1))}' --argjson results "$(results)" --argjson all "$1" \
-        --argjson hosts "$(hosts)"
+    run_jq "$DOC" 'addresses($results; $hosts) | {all: ., due: map(select(.due or $all == 1))}' --input results "$(results)" --input hosts "$(hosts)" --argjson all "$1"
 }
 # look: asks each due address, at most 4 at a time, and writes the results of the addresses still in use
 look() {
@@ -255,9 +266,10 @@ look() {
     done < <(jq -r '.due[] | [.how, .url, .host, .port, (.denied | tostring)] | @tsv' <<<"$OUT")
     wait
     [ "$n" -gt 0 ] || return 0
-    new="$(cat "$TMP"/r.* 2>/dev/null | jq -cs --argjson old "$(results)" --argjson all "$(jq -c .all <<<"$OUT")" '. as $new
+    # the old results, the addresses in use, then each new result
+    new="$({ results; jq -c .all <<<"$OUT"; cat "$TMP"/r.* 2>/dev/null; } | jq -cs '.[0] as $old | .[1] as $all | .[2:] as $new
         | ($old | map(select(. as $o | any($new[]; .how == $o.how and .url == $o.url) | not))) + $new
-        | {v: 1, results: map(select(. as $r | any($all[]; .how == $r.how and .url == $r.url)))}')" || return 0
+        | {v: 1, results: map(select(. as $r | any($all[]; .how == $r.how and .url == $r.url)))}')" || die "the check results could not be read"
     write_file "$STATE_FILE" "$new"
 }
 check_all() {
@@ -295,7 +307,7 @@ add)
     start_check ;;
 apply)
     in="$(head -c $((MAX + 1)))"
-    [ "${#in}" -le "$MAX" ] || die "the input is larger than 1 MiB" 2
+    [ "$(bytes "$in")" -le "$MAX" ] || die "the input is larger than 1 MiB" 2
     in="$(jq -cse 'if length == 1 then .[0] else error end | if type == "array" then . else .servers end | select(type == "array")' <<<"$in" 2>/dev/null)" ||
         die 'the input must be JSON: {"servers": [{"type": "...", "id": "..."}]}' 2
     no_secret "$in" "$(jq -c '.[]' <<<"$in")"
@@ -306,10 +318,15 @@ apply)
         [ -n "$r" ] && [ -d "$r" ] && p="$(repo_of "$r")" && [ -n "$p" ] && [ "$p" != "$r" ] || continue
         list="$(jq -c --arg r "$r" --arg p "$p" 'map(if .repo == $r then .repo = $p else . end)' <<<"$list")"
     done < <(jq -r '[.[].repo // empty] | unique[]' <<<"$list")
+    # its worktree is a folder, stored as --worktree stores it
+    while IFS= read -r w; do
+        p="$(folder "$(jq -r --arg w "$w" "$SERVERS_JQ"' [.[] | select(.worktree == $w)][0] | name' --argjson now "$CLOCK" <<<"$list"): worktree" "$w")" || exit 2
+        list="$(jq -c --arg w "$w" --arg p "$p" 'map(if .worktree == $w then .worktree = $p else . end)' <<<"$list")"
+    done < <(jq -r '[.[].worktree // empty | select(. != "")] | unique[]' <<<"$list")
     if jq -e 'any(.[] | objects; has("next_item") or any(.items[]?; has("tick") or has("id")))' <<<"$in" >/dev/null 2>&1; then
         echo "IGNORED ticks and item ids in the input: only a person ticks, with the panel or servers.sh item tick"
     fi
-    change 'reduce $list[] as $e ({doc: ., said: []}; .said as $s | (.doc | register($e; $cwd)) | .said = $s + [.said])' --argjson list "$list"
+    change 'reduce $list[] as $e ({doc: ., said: []}; .said as $s | (.doc | register($e; $cwd)) | .said = $s + [.said])' --input list "$list"
     start_check ;;
 link-add)
     no_secret "$(jq -c --arg l "$label" --arg u "$url" '. + {links: [{label: $l, url: $u}]}' <<<"$CHANGE")"
@@ -359,7 +376,7 @@ del)
     change 'find($c; $cwd) as $at | {doc: del(.servers[$at]), said: "DELETED \($c | name)"}' ;;
 list)
     read_doc
-    run_jq "$DOC" '.servers |= map(. + state_of($results) + count) | {v, servers}' --argjson results "$(results)"
+    run_jq "$DOC" '.servers |= map(. + state_of($results) + count) | {v, servers}' --input results "$(results)"
     if [ "$as_json" -eq 1 ]; then jq . <<<"$OUT"; exit 0; fi
     jq -r "$SERVERS_JQ"' if .servers == [] then "SERVERS 0 (add one: servers.sh add --type T --id I --link URL)" else "SERVERS \(.servers | length)", (.servers[]
         | .version as $v
