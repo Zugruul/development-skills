@@ -19,6 +19,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/result.sh"
 # shellcheck source=src/events.sh
 . "$HERE/src/events.sh" # box_empty, orchestrator_screen (an agent's screen with its styles)
+# shellcheck source=src/epoch.sh
+. "$HERE/src/epoch.sh"
+# the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
+epoch_guard
 
 USAGE="model-switch.sh --agent A --pane P --model M"
 agent="" want_pane="" model=""
