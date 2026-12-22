@@ -7,7 +7,8 @@
 #           moves only between monitoring, done and closed: never planning to merged, never merged.
 #   paused: a stored user order (engine.sh pause|resume), not a state.
 #   needs:  derived, never stored: true while a question of the user's is open.
-#   shown:  closed > done > merged > needs > paused > state; a monitor lane: closed > needs > done >
+#   shown:  closed > done > merged > needs > paused > state (a done lane whose open pull request waits for
+#           the user's merge, merge_asked: needs); a monitor lane: closed > needs > done >
 #           paused > monitoring (an open user request shows under NEEDS YOU, also when it is done).
 # shellcheck disable=SC2016,SC2034
 
@@ -156,6 +157,14 @@ STATE_JQ='
     def reopen_done: (.state // "") == "done" and ((.definition.pr // "merged") == "merged")
         and (.user_done // "") == "" and (.restored // null) == null
         and (report_lane | not) and (monitor_lane | not) and (open_prs | length) > 0;
+    # a node of a done lane ran again (.run_after_done, lane.sh node and retry) while its own pull request
+    # is open: the lane is open again, its state follows its nodes. A merged or closed one stays final
+    def own_pr_open: (.facts.pr.state // "") == "OPEN" and (.facts.pr.error // null) == null;
+    def reopen_run: . as $l | (.state // "") == "done" and (.run_after_done // null) != null and own_pr_open
+        and (monitor_lane | not) and any(.graph | keys_unsorted[]; ($l.graph[.].after_merge // false) != true
+            and (($l.nodes[.].status // "waiting") | IN("done", "skipped") | not));
+    # the open question of a done lane whose own pull request is open: merge it, or keep it
+    def merge_asked: any((.questions // [])[]; .kind == "merge" and .answer == null);
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
@@ -189,7 +198,7 @@ STATE_JQ='
                 or (($l | reworked) and ($a | IN("planning", "working", "reviewing", "landable", "merged"))
                     and ($b | IN("planning", "working", "reviewing", "landable")))
                 # done while a pull request of the lane is still open (reopen_done): back to its state
-                or ($a == "done" and ($l | reopen_done) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
+                or ($a == "done" and ($l | reopen_done or reopen_run) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
@@ -226,6 +235,7 @@ STATE_JQ='
         | if monitor_lane then
               (if $s == "closed" then $s elif needs then "needs" elif $s == "done" then $s
                elif (.paused // null) != null then "paused" else $s end)
+          elif $s == "done" and merge_asked then "needs"
           elif $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then
               (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
@@ -272,6 +282,7 @@ WHY_JQ='
     def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
     def next_step_of($section; $am; $waits; $queue; $ci_ignored): . as $l
         | if $section == "closed" or $section == "done" then null
+          elif .state == "done" and merge_asked then {station: "merge", waits_for: "your merge: merge it, or keep it open"}
           elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: "the engine releases its agents"}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n

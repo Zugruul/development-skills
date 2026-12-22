@@ -50,6 +50,8 @@ check_eq "a close that stopped: the user" "user auto-close (session), but close 
     "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"notes":[{"text":"the close you said yes to (question 3) stopped: dirty worktree"}]}')" "${OFF[@]}")"
 check_eq "an open close question: the user" "user auto-close (session), but close stopped" \
     "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"questions":[{"id":3,"kind":"close","answer":null}]}')" "${OFF[@]}")"
+check_eq "its own pull request is open: the user, also with auto-close on" "user its pull request is open" \
+    "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"facts":{"pr":{"number":7,"url":"https://github.com/o/r/pull/7","state":"OPEN"}}}')" "${OFF[@]}")"
 check_eq "a report lane without a pull request never closes by itself" "user report lane" \
     "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"done":["report"],"pr":"","facts":{}}')" "${OFF[@]}")"
 check_eq "a monitor lane neither" "user monitor lane" "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" '{"pattern":"monitor"}')" "${OFF[@]}")"

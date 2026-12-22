@@ -732,8 +732,9 @@ target() {
                elif $s == "closed" then (if (.restored // null) != null then "monitoring" else "" end)
                elif $s | IN("planning", "working", "reviewing", "landable", "merged") then "monitoring"
                else "" end)
-          # done while a pull request of the lane is still open: back to the state its nodes give
-          elif $s == "done" then (if reopen_done then (node_state | if . == "done" then "landable" else . end) else "" end)
+          # done while a pull request of the lane is still open, or a node runs again before the own one
+          # merged or closed: back to the state its nodes give
+          elif $s == "done" then (if reopen_done or reopen_run then (node_state | if . == "done" then "landable" else . end) else "" end)
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
@@ -757,6 +758,7 @@ reason_for() {
         elif monitor_lane and $to == "done" and (.stop // null) != null then "stopped by the user; its final report is recorded"
         elif monitor_lane and $to == "done" then "every target met its until; its final report is recorded"
         elif reopen_done then "not done: PR \(open_prs | join(", ")) still open"
+        elif reopen_run then "open again: \(.run_after_done.node) runs again while PR #\(.facts.pr.number) is open"
         elif $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif rework_open and ($to | IN("planning", "working", "reviewing")) then
@@ -1151,6 +1153,31 @@ act() { # repo file
                 printf 'WAIT %s %s\n' "$n" "$(lifecycle_wait "$lcof")"
             fi
             return 0
+        fi
+        # its own pull request is open: nothing is closed or released. One question, merge it or keep it
+        # (the lane shows under NEEDS YOU until the answer); the answer merges (lane.sh answer), never the engine
+        opn="$(jq -r "$STATE_JQ"' select(monitor_lane | not) | select(own_pr_open) | .facts.pr.number' <<<"$lj")"
+        if [ -n "$opn" ]; then
+            if jq -e '(.state_since // "") as $since | any((.questions // [])[]; .kind == "merge" and (.withdrawn // false) != true
+                and .answer != null and (.answered_at // "") >= $since)' >/dev/null <<<"$lj"; then
+                printf 'WAIT %s the user keeps PR #%s open; next: the user merges or closes it\n' "$n" "$opn"
+                return 0
+            fi
+            if ! jq -e "$STATE_JQ"' merge_asked' >/dev/null <<<"$lj"; then
+                for out in $(jq -r '(.questions // [])[] | select(.kind == "close" and .answer == null) | .id' <<<"$lj"); do
+                    lane_sh withdraw --repo "$r" --lane "$n" --id "$out" --reason "PR #$opn is open: the merge comes first" >/dev/null 2>&1 || true
+                done
+                lane_sh ask --repo "$r" --lane "$n" --kind merge --title "Merge PR #$opn?" --option "Merge it" --option "Keep it open" \
+                    --text "Lane $n is done, but its PR #$opn is open. Merge it, or keep it open?"$'\n'"- Merge it: the lane opens again, and every merge check runs first"$'\n'"- Keep it open: the lane, its agents and its worktree stay as they are" >/dev/null
+            fi
+            printf 'WAIT %s PR #%s is open and waits for your merge; next: the user answers, merge it or keep it\n' "$n" "$opn"
+            return 0
+        fi
+        # merged or closed on GitHub meanwhile: the merge question is over (unknown facts change nothing)
+        if jq -e "$STATE_JQ"' merge_asked and (.facts.pr.error // null) == null and ((.facts.pr.state // "") | IN("MERGED", "CLOSED"))' >/dev/null <<<"$lj"; then
+            for out in $(jq -r '(.questions // [])[] | select(.kind == "merge" and .answer == null) | .id' <<<"$lj"); do
+                lane_sh withdraw --repo "$r" --lane "$n" --id "$out" --reason "the pull request is no longer open" >/dev/null 2>&1 || true
+            done
         fi
         local why=""
         # who closes it: finish_owner, the rule the view's finish field shows (settings only): close-on-merge
@@ -4415,7 +4442,7 @@ land_job() {
                 printf 'DID %s bump: %s, pushed\n' "$ln" "$(grep -m1 '^BUMP' <<<"$out")"
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
-            printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+            printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(yq -e -r '.facts.pr.baseRefName | select(. != "")' "$d/$ln.yaml" 2>/dev/null || git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
         # a gate or review that passed on an older head whose own diff changed: the tick reruns it
         # itself (land_take: the node back to waiting, recorded), then starts what is ready
         WAIT\ *) printf '%s\n' "$line" ;;
