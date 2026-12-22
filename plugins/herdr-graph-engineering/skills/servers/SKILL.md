@@ -26,6 +26,7 @@ A server is a place where the user can test a change: a type (`local`, `ephemera
 | Remove a server | `del --type <type> --id <id>` |
 
 - The same `add` again changes nothing. A new version keeps the links, the checks and the ticks: an old tick then shows "tested on the version before".
+- A local id is unique in its repository: another `add` with the same id changes that server. For a server of a lane, use the lane's name as the id, and `<lane>-<name>` for a second one.
 - `TWO SERVERS` means that the type and id name more than one: ask the user which, then add `--project` or `--repo`.
 - Show the script's lines as they are. Add nothing else.
 
