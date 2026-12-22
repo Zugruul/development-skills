@@ -149,7 +149,7 @@ This chat will be compacted. Write down **when it happens** what Herdr, git and 
 | A standing answer or approval that has no file of its own (new worktrees except a new repository or an unseen gate, an agent limit, how the user wants reports) | `bash "../../scripts/session.sh" add --list standing --text "<the answer, in the user's words>"` |
 | A standing kind for a role, or a standing answer to a startup dialog (folder trust, monorepo imports, opencode "Allow always") | A standing kind choice stays with `kind.sh --remember` (`<scratch>/graph-kinds`), dialog answers in `<scratch>/graph-dialogs` (sections 3, 4); `resume.sh` prints both |
 | Work that waits (at the agent limit, after another lane merges, until the user says so), with its prepared brief | A queued lane, after the user approved it as any new lane: `lane.sh new ... --queued --after <condition> --brief <brief file>`; the engine starts it when the condition holds (`running.md`, "Queued lanes") |
-| A server the user can test | `servers.sh add` (`servers` skill) |
+| A server to test | `servers.sh add` |
 | A lane renamed | `lane.sh rename --lane <old> --to <new>; session.sh add --list renames --lane <new> --text "<old> renamed to <new>"` |
 | AFK, auto-merge and auto-update | only their skills (`session.sh afk`, `automerge`, `autoupdate`); what you decided: `decide.sh` |
 | A user decision about the session; a scratch file or pull request of no lane | `session.sh add --list notes --text ...` / `session.sh add --list files --ref <path or url> --text ...` |
