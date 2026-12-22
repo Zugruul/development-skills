@@ -1,0 +1,399 @@
+// SERVERS (servers.sh, servers.json): the list and the detail pane of option B. The states none, one, eight,
+// long name, down, ended and all ticked, in a narrow and a wide pane; tick, a refused late tick, copy, open,
+// delete, cut texts, and a change of the files while the panel runs.
+import assert from 'node:assert/strict';
+import {chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, test} from 'node:test';
+import {render} from 'ink-testing-library';
+import {laneKey} from '../src/model/derive.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {createRowsCache} from '../src/model/rows-cache.js';
+import {monitorRows, type Row} from '../src/model/rows.js';
+import {isSelectable} from '../src/model/row-model.js';
+import {itemMark, parseResults, parseServers, serverCount, serverState, webUrl} from '../src/model/servers.js';
+import {splitWidth} from '../src/model/layout.js';
+import type {Lane, Server, ServerResult, ViewSnapshot} from '../src/model/types.js';
+import {keyToIntent} from '../src/input/keys.js';
+import {contextFor, type FullContext} from '../src/state/context.js';
+import {effectTarget, INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+import type {Intent} from '../src/state/intent.js';
+import {createStore} from '../src/state/store.js';
+import {mockEffects, realEffects, type Outcome} from '../src/source/effects.js';
+import {LiveSource} from '../src/source/live-source.js';
+import {MockSource} from '../src/source/view-source.js';
+import {App} from '../src/ui/App.js';
+import {livePane} from './live-pane.js';
+import type {Key} from 'ink';
+
+const root = mkdtempSync(join(tmpdir(), 'panel-servers-'));
+after(() => rmSync(root, {recursive: true, force: true}));
+const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\]8;;[^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;]*m/g, '');
+
+const NOW = '2026-12-22T10:00:00Z';
+const AT = '2026-12-22T09:59:00Z';
+const item = (id: number, text: string, more: Partial<Server['items'][number]> = {}): Server['items'][number] => ({id, text, cannot: null, tick: null, ...more});
+const tick = (version: string): {readonly tick: {readonly version: string; readonly at: string}} => ({tick: {version, at: AT}});
+const srv = (type: string, id: string, more: Partial<Server> = {}): Server => ({type, id, project: 'shop', repo: '/r/shop', worktree: '', lane: '', version: 'v1', until: '',
+  links: [{label: 'app', url: `http://127.0.0.1:3000/${id}`, check: false}], items: [], ...more});
+const SEARCH = srv('local', 'feat-search', {lane: 'feat-search', version: 'a1b2c3',
+  links: [{label: 'app', url: 'http://127.0.0.1:3000', check: true}, {label: 'pull request', url: 'https://git.example.test/shop/pull/12', check: false}],
+  items: [item(1, 'Search finds a product', tick('a1b2c3')), item(2, 'Filter by price', tick('old')), item(3, 'Sort by newest'), item(4, 'Payment', {cannot: 'no test card'})]});
+const res = (s: Server, state: ServerResult['state'], why = '', at = AT): ServerResult => ({how: s.type === 'local' ? 'port' : 'http', url: s.links[0]?.url ?? '', state, why, at, denied: false});
+const FIX = srv('local', 'fix-login');
+const LONG = srv('local', 'feat-invoice-export-for-the-yearly-tax-report-of-every-customer');
+const ALL = srv('local', 'chore-deps', {items: [item(1, 'a', tick('v1')), item(2, 'b', tick('v1'))]});
+const DEMO = srv('ephemeral', 'demo-7', {links: []});
+const OLD = srv('ephemeral', 'pr-9', {until: '2026-12-22T09:00:00Z'});
+const PR = srv('ephemeral', 'pr-1234');
+const EU = srv('staging', 'eu-1');
+const EIGHT = [SEARCH, PR, FIX, LONG, ALL, DEMO, OLD, EU];
+const RESULTS = [res(SEARCH, 'up'), res(PR, 'up'), res(FIX, 'down', 'the port refuses the connection'), res(LONG, 'up'), res(ALL, 'up'), res(OLD, 'up'), res(EU, 'unknown', 'HTTP 404')];
+const snapOf = (servers: readonly Server[], results: readonly ServerResult[] = RESULTS): ViewSnapshot => ({...FIXTURE, lanes: [], needs: [], now: NOW, servers: {servers, results}});
+
+/** The panel without a terminal: its state, its context, the last effect. */
+function panel(snap: ViewSnapshot, columns: number, rows = 40) {
+  const rowsFor = createRowsCache();
+  let state: PanelState = {...INITIAL, strip: false};
+  let effect: Effect | null = null;
+  const ctx = (): FullContext => contextFor(state, {snap, lanes: new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), columns, paneRows: rows, listWidth: splitWidth(columns).list, rowsFor});
+  const send = (i: Intent): Effect | null => { [state, effect] = update(state, i, ctx()); return effect; };
+  const p = {
+    get state() { return state; },
+    ctx, send,
+    key: (input: string, key: Partial<Key> = {}): Effect | null => { const i = keyToIntent(input, key as Key, 'list'); return i ? send(i) : null; },
+    pick(id: string): void { const at = ctx().rows.findIndex((r) => r.kind === 'server' && r.server.id === id); assert.ok(at >= 0, `no row ${id}`); while (ctx().rows[p.at()]?.id !== ctx().rows[at]?.id) { const was = state.cursorId; send({type: 'move', delta: 1}); if (state.cursorId === was) throw new Error('the cursor stopped'); } },
+    at: (): number => ctx().rows.findIndex((r) => r.id === state.cursorId),
+    /** The screen cell of a text in the drawn detail. */
+    cell(text: string, nth = 0): {line: number; col: number} {
+      const c = ctx();
+      const d = c.layout.detail;
+      const all = [...(c.server?.lines ?? []), c.server?.bar ?? []].map((l) => l.map((s) => s.text).join(''));
+      const hits = all.flatMap((l, i) => { const col = l.indexOf(text); return col < 0 ? [] : [{i, col}]; });
+      const h = hits[nth];
+      assert.ok(d && h, `no ${text} in the detail:\n${all.join('\n')}`);
+      return {line: h.i === all.length - 1 ? d.top + d.height - 1 : d.top + h.i, col: d.left + h.col + 1};
+    },
+    click(text: string, nth = 0): Effect | null { return send({type: 'click', ...p.cell(text, nth)}); },
+  };
+  return p;
+}
+const frame = (snap: ViewSnapshot, columns: number, rows = 30, initial: Partial<PanelState> = {}): string => {
+  const app = render(<App source={new MockSource(snap, 0)} effects={mockEffects} size={{columns, rows}} initial={{strip: false, ...initial}} mouse={false} />);
+  const out = strip(app.lastFrame());
+  app.unmount();
+  for (const l of out.split('\n')) assert.ok(l.length <= columns, `a line is wider than ${columns}: ${l}`);
+  return out;
+};
+const idOf = (snap: ViewSnapshot, id: string): string => panel(snap, 60).ctx().rows.find((r) => r.kind === 'server' && r.server.id === id)?.id ?? '';
+
+test('servers.json: a good entry is read, a bad part is left out, text is cleaned, and another version is refused', () => {
+  const list = parseServers(JSON.stringify({v: 1, servers: [
+    {type: 'local', id: 'a\u001b[31m', project: 'p', repo: '/r', links: [{label: 'app', url: 'http://127.0.0.1:1', check: true}, {label: 'bad', url: 'javascript:alert(1)'}, {label: 'user', url: 'http://u:p@h/'}, 5],
+      items: [{id: 1, text: 'x', tick: {version: 'v', at: AT}}, {id: 'no'}, {id: 2, text: 'y', cannot: 'z'}]}, {type: '', id: 'x'}, 'no']}));
+  assert.equal(list.length, 1);
+  assert.equal(list[0]?.id, 'a[31m');
+  assert.deepEqual(list[0]?.links.map((l) => l.label), ['app'], 'only http and https links, none with a user');
+  assert.deepEqual(list[0]?.items.map((i) => [i.id, i.cannot]), [[1, null], [2, 'z']]);
+  assert.equal(list[0]?.version, '');
+  assert.throws(() => parseServers('{"v":2,"servers":[]}'));
+  assert.throws(() => parseServers('{"v":1'));
+  assert.deepEqual(parseResults(JSON.stringify({v: 1, results: [{how: 'port', url: 'u', state: 'up', why: '', at: AT}, {how: 'port', url: 'u', state: 'odd', at: AT}]})).map((r) => r.state), ['up']);
+});
+
+test('the state: the link with the check, else the first; ended first; an old result and no result are unknown', () => {
+  const at = Date.parse(NOW);
+  const st = (s: Server, r: readonly ServerResult[]) => serverState(s, r, at);
+  assert.equal(st(SEARCH, RESULTS).state, 'up');
+  const second = srv('ephemeral', 'x', {links: [{label: 'a', url: 'http://a.test', check: false}, {label: 'b', url: 'http://b.test', check: true}]});
+  assert.equal(st(second, [{how: 'http', url: 'http://a.test', state: 'up', why: '', at: AT, denied: false}, {how: 'http', url: 'http://b.test', state: 'down', why: 'HTTP 500', at: AT, denied: false}]).state, 'down');
+  assert.equal(st(OLD, RESULTS).state, 'ended');
+  assert.deepEqual([st(DEMO, RESULTS).state, st(DEMO, RESULTS).why], ['unknown', 'no link']);
+  assert.equal(st(PR, []).why, 'not checked yet');
+  assert.equal(st(PR, [{...res(PR, 'up'), how: 'port'}]).why, 'not checked yet', 'a port result is not an http result');
+  assert.deepEqual(st(PR, [res(PR, 'up', '', '2026-12-22T09:50:00Z')]), {state: 'unknown', why: 'last check 10 min ago'});
+  assert.equal(st(PR, [{...res(PR, 'unknown', 'not permitted: servers.sh allow x', '2026-12-22T01:00:00Z'), denied: true}]).why, 'not permitted: servers.sh allow x');
+});
+
+test('the count: a tick counts for the current version only; an item that cannot be tested is not counted', () => {
+  assert.deepEqual(serverCount(SEARCH), {done: 1, total: 3});
+  assert.deepEqual(SEARCH.items.map((i) => itemMark(SEARCH, i)), ['done', 'before', 'open', 'cannot']);
+});
+
+test('webUrl: http and https only, and no character that a shell of the opener reads', () => {
+  assert.equal(webUrl('http://127.0.0.1:3000/a?b=1&c=2#d'), 'http://127.0.0.1:3000/a?b=1&c=2#d');
+  assert.equal(webUrl("https://h.test/$(x)'y"), 'https://h.test/%24%28x%29%27y');
+  for (const bad of ['file:///etc/passwd', 'javascript:1', 'http://u@h/', 'http://h/a b', 'http://h/"x', 'http://h/\u001b', '-x', '']) assert.equal(webUrl(bad), null, bad);
+});
+
+test('eight servers: the header counts the states, each row has its mark, name and count, a long name is cut', () => {
+  const out = frame(snapOf(EIGHT), 60);
+  assert.match(out, /SERVERS \(8\) +4 up · 1 down · 2 unknown · 1 ended/);
+  assert.match(out, /● local - feat-search +1\/3/);
+  assert.match(out, /× local - fix-login/);
+  assert.match(out, /\? ephemeral - demo-7/);
+  assert.match(out, /● local - chore-deps +2\/2 ✓/);
+  assert.match(out, /local - feat-invoice-export\S*…/);
+  assert.match(out, /– ephemeral - pr-9 +ended/);
+});
+
+test('one server; no server: one line says how to add one; no servers part in the snapshot: no section', () => {
+  assert.match(frame(snapOf([FIX]), 60), /SERVERS \(1\) +1 down/);
+  const none = frame(snapOf([]), 60);
+  assert.match(none, /SERVERS \(0\)/);
+  assert.match(none, /add one: servers\.sh add --type T --id I/);
+  const {servers: _s, ...rest} = snapOf([]);
+  assert.doesNotMatch(frame(rest, 60), /SERVERS/);
+  assert.equal(monitorRows(snapOf(EIGHT), {flipped: new Set(), allClosed: false, filter: '', width: 60}).some((r: Row) => r.kind === 'server' || r.kind === 'servershead'), false, 'not on the epics screen');
+});
+
+test('the section comes after the lanes and before NOTES; the filter finds a server by name, project and lane', () => {
+  const snap: ViewSnapshot = {...FIXTURE, now: NOW, servers: {servers: EIGHT, results: RESULTS}, notes: [{session: 'g', name: 'n', entries: []}]};
+  const kinds = panel(snap, 60).ctx().rows.flatMap((r) => (r.kind === 'header' ? [r.title] : r.kind === 'servershead' ? ['SERVERS'] : r.kind === 'noteshead' ? ['NOTES'] : []));
+  assert.deepEqual(kinds.slice(-2), ['SERVERS', 'NOTES']);
+  const found = (filter: string): string[] => createRowsCache()({snap, flipped: new Set(), allClosed: false, filter, width: 60}).flatMap((r) => (r.kind === 'server' ? [r.server.id] : []));
+  assert.deepEqual(found('FIX-login'), ['fix-login']);
+  assert.deepEqual(found('zzz'), []);
+  assert.ok(panel(snap, 60).ctx().rows.filter((r) => r.kind === 'server').every(isSelectable));
+});
+
+test('a wide pane shows the selected server beside the list, with its links and its items', () => {
+  const snap = snapOf(EIGHT);
+  const out = frame(snap, 120, 30, {cursorId: idOf(snap, 'feat-search')});
+  assert.match(out, /› ● local - feat-search .*│ local - feat-search +● up 1\/3/);
+  assert.match(out, /shop · lane feat-search · version a1b2c3/);
+  assert.match(out, /LINKS/);
+  assert.match(out, /app +http:\/\/127\.0\.0\.1:3000 +\[open\] \[copy\]/);
+  assert.match(out, /TO TEST +1 of 3 done/);
+  assert.match(out, /\[x\] Search finds a product/);
+  assert.match(out, /\[~\] Filter by price +tested on the version before/);
+  assert.match(out, /\[ \] Sort by newest/);
+  assert.match(out, /– {2}Payment +cannot be tested here: no test card/);
+  assert.match(out, /Tab to the detail · Space tick · o open · y copy/);
+});
+
+test('a narrow pane: Enter shows the server on the whole pane, Esc goes back to the list', () => {
+  const snap = snapOf(EIGHT);
+  const at = {cursorId: idOf(snap, 'fix-login')};
+  assert.match(frame(snap, 60, 30, at), /Enter shows the detail/);
+  const out = frame(snap, 60, 30, {...at, mode: 'detail'});
+  assert.match(out, /local - fix-login +× down/);
+  assert.match(out, /the port refuses the connection/);
+  assert.doesNotMatch(out, /SERVERS \(8\)/, 'no list above it');
+  assert.match(out, /Esc back · Space tick · o open · y copy/);
+  const p = panel(snap, 60);
+  p.pick('fix-login');
+  p.key('', {return: true});
+  assert.equal(p.state.mode, 'detail');
+  p.key('', {escape: true});
+  assert.equal(p.state.mode, 'list');
+  assert.equal(p.ctx().rows[p.at()]?.kind, 'server', 'the cursor stays');
+});
+
+test('no item and no link: the detail says so; a long item wraps, a long link is cut before its buttons', () => {
+  const bare = srv('ephemeral', 'bare', {links: [], items: []});
+  const long = srv('ephemeral', 'long', {links: [{label: 'app', url: `https://h.test/${'x'.repeat(200)}`, check: false}], items: [item(1, `${'word '.repeat(30)}end`)]});
+  const snap = snapOf([bare, long]);
+  const one = frame(snap, 60, 30, {cursorId: idOf(snap, 'bare'), mode: 'detail'});
+  assert.match(one, /no link/);
+  assert.match(one, /nothing to test yet/);
+  const two = frame(snap, 60, 30, {cursorId: idOf(snap, 'long'), mode: 'detail'});
+  assert.match(two, /https:\/\/h\.test\/x+… +\[open\] \[copy\]/);
+  assert.match(two, /word end/);
+});
+
+test('in the detail: Space ticks and unticks, with the version on the screen; the arrows step the links and the items', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  p.pick('feat-search');
+  assert.equal(p.key(' '), null, 'in the list Space ticks nothing');
+  p.key('', {return: true});
+  assert.equal(p.key(' '), null, 'on a link Space ticks nothing');
+  assert.match(p.state.message, /select an item/);
+  p.key('j'); p.key('j');
+  assert.deepEqual(p.key(' '), {type: 'serverTick', server: SEARCH, item: 1, text: 'Search finds a product', on: false});
+  p.key('j');
+  const again = p.key(' ');
+  assert.ok(again?.type === 'serverTick' && again.on && again.item === 2, 'a tick of the version before is ticked again');
+  p.key('j'); p.key('j');
+  assert.equal(p.key(' '), null);
+  assert.match(p.state.message, /cannot be tested here: no test card/);
+  p.key('j');
+  assert.equal(p.state.serverAt, 5, 'the cursor stops at the last item');
+});
+
+test('o opens and y copies the link at the cursor; on an item, the link that gives the state', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  p.pick('feat-search');
+  assert.equal(p.key('y'), null, 'in the list y copies nothing');
+  assert.equal(p.key('o'), null, 'in the list o opens no server link');
+  p.key('', {return: true});
+  p.key('j');
+  assert.deepEqual(p.key('o'), {type: 'openUrl', url: 'https://git.example.test/shop/pull/12', web: true});
+  assert.deepEqual(p.key('y'), {type: 'copyText', text: 'https://git.example.test/shop/pull/12', what: 'pull request'});
+  p.key('G');
+  assert.deepEqual(p.key('o'), {type: 'openUrl', url: 'http://127.0.0.1:3000', web: true});
+  const none = panel(snapOf([DEMO]), 60);
+  none.pick('demo-7');
+  none.key('', {return: true});
+  assert.equal(none.key('o'), null);
+  assert.match(none.state.message, /no link/);
+});
+
+test('clicks: [open], [copy] and a box act, also in the wide preview; the pointer shows there', () => {
+  const p = panel(snapOf(EIGHT), 120);
+  p.pick('feat-search');
+  assert.deepEqual(p.click('[open]', 1), {type: 'openUrl', url: 'https://git.example.test/shop/pull/12', web: true});
+  assert.deepEqual(p.click('[copy]'), {type: 'copyText', text: 'http://127.0.0.1:3000', what: 'app'});
+  const t = p.click('[ ]');
+  assert.ok(t?.type === 'serverTick' && t.item === 3 && t.on);
+  assert.equal(p.click('Filter by price'), null, 'a click on the text selects the item');
+  assert.equal(p.state.serverAt, 3);
+  const box = p.cell('[ ]');
+  assert.equal(interactiveAt(p.state, box.line, box.col, p.ctx()), true);
+  const title = p.cell('LINKS');
+  assert.equal(interactiveAt(p.state, title.line, title.col, p.ctx()), false);
+});
+
+test('delete takes two steps, by x or by its button; any other key cancels it', () => {
+  const p = panel(snapOf(EIGHT), 60);
+  p.pick('fix-login');
+  assert.equal(p.key('x'), null);
+  assert.match(p.state.message, /delete server "local - fix-login"\?/);
+  p.key('j');
+  assert.equal(p.state.noteArmed, null);
+  p.key('k');
+  p.key('x');
+  assert.deepEqual(p.key('x'), {type: 'serverDelete', server: FIX});
+  p.key('', {return: true});
+  assert.equal(p.click('[delete]'), null);
+  assert.deepEqual(p.click('[confirm deletion?]'), {type: 'serverDelete', server: FIX});
+});
+
+test('a wheel and a short pane: the item at the cursor stays on the screen', () => {
+  const many = srv('ephemeral', 'many', {items: Array.from({length: 40}, (_, i) => item(i + 1, `item number ${i + 1}`))});
+  const p = panel(snapOf([many]), 60, 20);
+  p.pick('many');
+  p.key('', {return: true});
+  p.key('G');
+  assert.equal(p.state.serverAt, 40);
+  const {state} = p;
+  assert.match(frame(snapOf([many]), 60, 20, {cursorId: state.cursorId, mode: 'detail', detailScroll: state.detailScroll, serverAt: state.serverAt}), /item number 40/);
+  p.key('g');
+  assert.equal(p.state.detailScroll, 0);
+  p.send({type: 'wheel', lines: 1});
+  assert.ok(p.state.detailScroll > 0);
+});
+
+test('a server that leaves the list while its detail is open: the list shows again, with the reason', () => {
+  const snap = snapOf([FIX, PR]);
+  const store = createStore({...INITIAL, cursorId: idOf(snap, 'fix-login'), mode: 'detail'}, () => { throw new Error('not used'); }, mockEffects);
+  store.reconcile(snap);
+  assert.equal(store.getState().mode, 'detail');
+  store.reconcile(snapOf([PR]));
+  assert.equal(store.getState().mode, 'list');
+  assert.match(store.getState().message, /left the list/);
+});
+
+// ---- the real effects, with stubs -------------------------------------------------------------
+
+const bin = join(root, 'bin');
+const scripts = join(root, 'scripts');
+const state = join(root, 'state', 'herdr-graph');
+const calls = join(root, 'calls');
+for (const d of [bin, scripts, join(state, 'sessions')]) mkdirSync(d, {recursive: true});
+const stub = (path: string, body: string): void => { writeFileSync(path, `#!/bin/sh\n${body}\n`); chmodSync(path, 0o755); };
+const pane = livePane(scripts);
+const said = (): string => { const t = existsSync(calls) ? readFileSync(calls, 'utf8') : ''; rmSync(calls, {force: true}); return t; };
+const real = (env: NodeJS.ProcessEnv = {}, write: (s: string) => void = () => { throw new Error('OSC 52 not expected'); }) =>
+  realEffects({scriptsDir: scripts, sessionDir: join(state, 'sessions'), env: {PATH: `${bin}:/usr/bin:/bin`, HOME: root, HERDR_GRAPH_TEST_RUN: '1', ...pane, ...env}, clipboards: ['clip-stub', 'clip-two'], terminal: write});
+
+test('a tick runs servers.sh with the version on the screen and the exact server; a late tick says why', async () => {
+  stub(join(scripts, 'servers.sh'), `printf '[%s]' "$@" >>"${calls}"\n[ ! -f "${root}/late" ] || { echo "NOT TICKED: local - feat-search has a new version now (b2); look at it again" >&2; exit 6; }\necho TICKED`);
+  const e = real();
+  const run = (server: Server, on: boolean): Promise<Outcome> => e.run({type: 'serverTick', server, item: 3, text: 'Sort by newest', on});
+  assert.deepEqual(await run(SEARCH, true), {ok: true, message: 'ticked "Sort by newest"'});
+  assert.equal(said(), '[item][tick][--type][local][--id][feat-search][--repo][/r/shop][--item][3][--version][a1b2c3]');
+  await run({...PR, project: ''}, false);
+  assert.equal(said(), '[item][untick][--type][ephemeral][--id][pr-1234][--project][][--item][3][--version][v1]');
+  writeFileSync(join(root, 'late'), '');
+  const late = await run(SEARCH, true);
+  rmSync(join(root, 'late'));
+  assert.equal(late.ok, false);
+  assert.match(late.message, /has a new version now \(b2\)/);
+  said();
+  assert.equal((await e.run({type: 'serverDelete', server: FIX})).ok, true);
+  assert.equal(said(), '[del][--type][local][--id][fix-login][--repo][/r/shop]');
+});
+
+test('r asks for a refresh and starts the check of the servers, only when there are servers', async () => {
+  stub(join(scripts, 'ghfacts.sh'), 'echo REQUESTED');
+  const e = real();
+  rmSync(join(state, 'servers.json'), {force: true});
+  await e.run({type: 'refresh'});
+  await new Promise((r) => { setTimeout(r, 100); });
+  assert.equal(said(), '');
+  writeFileSync(join(state, 'servers.json'), '{"v":1,"servers":[]}');
+  assert.equal((await e.run({type: 'refresh'})).ok, true);
+  for (let i = 0; i < 100 && !existsSync(calls); i++) await new Promise((r) => { setTimeout(r, 20); });
+  assert.equal(said(), '[check][--now]');
+});
+
+test('copy: the first clipboard program that works gets the link; with none, the terminal gets it and the link shows', async () => {
+  const text = 'http://127.0.0.1:3000/?a=1&b=2';
+  const copy = {type: 'copyText', text, what: 'app'} as const;
+  stub(join(bin, 'clip-stub'), 'exit 1');
+  stub(join(bin, 'clip-two'), `cat >"${root}/clipboard"`);
+  const good = await real().run(copy);
+  assert.deepEqual([good.ok, good.message], [true, `copied app: ${text}`]);
+  assert.equal(readFileSync(join(root, 'clipboard'), 'utf8'), text, 'the exact link, with no line end');
+  rmSync(join(bin, 'clip-two'));
+  let osc = '';
+  const none = await real({}, (s) => { osc += s; }).run(copy);
+  assert.equal(osc, `\x1b]52;c;${Buffer.from(text).toString('base64')}\x07`);
+  assert.equal(none.ok, true);
+  assert.ok(none.message.includes(text) && /no clipboard program/.test(none.message), none.message);
+});
+
+test('open: a server link goes to the web browser of browser-cmd.sh; a link that is no web link is refused', async () => {
+  stub(join(bin, 'web'), `printf 'web %s' "$1" >>"${calls}"`);
+  stub(join(scripts, 'browser-cmd.sh'), `printf '%s\\n' "${join(bin, 'web')}" "$1"`);
+  // GRAPH_BROWSER unset is refused under the tests: HERDR_GRAPH_TEST_RUN empty, the opener is a stub anyway
+  const e = real({HERDR_GRAPH_TEST_RUN: ''});
+  assert.equal((await e.run({type: 'openUrl', url: "http://127.0.0.1:3000/$(x)", web: true})).ok, true);
+  assert.equal(said(), 'web http://127.0.0.1:3000/%24%28x%29');
+  const bad = await e.run({type: 'openUrl', url: 'file:///etc/hosts', web: true});
+  assert.equal(bad.ok, false);
+  assert.equal(said(), '');
+});
+
+test('two effects on two items have two targets; one item has one', () => {
+  const t = (server: Server, n: number, on = true): string => effectTarget({type: 'serverTick', server, item: n, text: '', on});
+  assert.notEqual(t(SEARCH, 1), t(SEARCH, 2));
+  assert.equal(t(SEARCH, 1), t(SEARCH, 1, false));
+  assert.notEqual(t(SEARCH, 1), t({...SEARCH, repo: '/r/blog'}, 1));
+});
+
+test('the files: a change shows, a file that cannot be read keeps the last list and says so, a removed file empties it', async () => {
+  const dir = join(root, 'live');
+  mkdirSync(join(dir, 'sessions'), {recursive: true});
+  const file = join(dir, 'servers.json');
+  const put = (path: string, text: string): void => { writeFileSync(`${path}.tmp`, text); renameSync(`${path}.tmp`, path); };
+  put(file, JSON.stringify({v: 1, servers: [PR]}));
+  const live = new LiveSource({laneDirs: [], sessionDir: join(dir, 'sessions'), ghStatusPath: join(dir, 'gh', 'status.json'), sessionToJson: async () => '{}', pollMs: 30, debounceMs: 5, watch: false, clockMs: 60_000,
+    serversPath: file, serversStatePath: join(dir, 'servers-state.json')});
+  const ids = (): string => (live.current().servers?.servers ?? []).map((s) => s.id).join(' ');
+  const until = async (ok: () => boolean, what: string): Promise<void> => { for (let i = 0; i < 200; i++) { if (ok()) return; await new Promise((r) => { setTimeout(r, 20); }); } assert.fail(what); };
+  try {
+    assert.equal(ids(), 'pr-1234', 'the first snapshot has them');
+    put(file, JSON.stringify({v: 1, servers: [PR, FIX]}));
+    await until(() => ids() === 'pr-1234 fix-login', 'the new server shows');
+    put(join(dir, 'servers-state.json'), JSON.stringify({v: 1, results: [res(PR, 'up')]}));
+    await until(() => live.current().servers?.results.length === 1, 'the state shows');
+    put(file, '{"v":1,"serv');
+    await until(() => (live.current().problems ?? []).some((p) => p.includes('servers.json')), 'the problem shows');
+    assert.equal(ids(), 'pr-1234 fix-login', 'the last good list stays');
+    rmSync(file);
+    await until(() => ids() === '' && !(live.current().problems ?? []).some((p) => p.includes('servers.json')), 'the list is empty');
+  } finally { live.close(); }
+});
