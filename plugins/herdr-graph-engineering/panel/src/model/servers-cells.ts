@@ -4,7 +4,7 @@
 import {fit} from './derive.js';
 import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
 import type {Row} from './row-model.js';
-import {itemMark, serverName, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
+import {itemMark, serverName, serverProject, serverVersion, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
 import type {Server} from './types.js';
 
 export type ServerRow = Extract<Row, {kind: 'server'}>;
@@ -82,7 +82,7 @@ export function serverDetail(o: ServerDrawOptions): ServerDrawn {
   const count = countText(o);
   const right: Line = [seg(word, STATE_COLOR[state.state]), ...(count ? [seg(` ${count}`, 'grey')] : [])];
   lines.push(ends([seg(fit(serverName(s), Math.max(1, w - width(right) - 1)), 'fg', true)], right, w));
-  lines.push(...fitSegs([seg([s.project, s.lane ? `lane ${s.lane}` : 'no lane', s.version ? `version ${s.version}` : 'no version'].filter(Boolean).join(' · '), 'grey')], w));
+  lines.push(...fitSegs([seg([serverProject(s), s.lane ? `lane ${s.lane}` : 'no lane', s.version ? `version ${serverVersion(s)}` : 'no version'].filter(Boolean).join(' · '), 'grey')], w));
   if (state.state !== 'up') lines.push(...fitSegs([seg(state.why, STATE_COLOR[state.state]), ...(state.state === 'unknown' && s.links.length ? [seg(' · r checks again', 'dim')] : [])], w));
   lines.push([], [seg('LINKS', 'cyan', true)]);
   if (!s.links.length) lines.push([seg('  no link', 'dim')]);

@@ -9,8 +9,9 @@ import type {Server, ServerItem, ServerLink, ServerResult} from './types.js';
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.filter(isObject) : []);
+const stored = (v: unknown): string => (typeof v === 'string' ? v : '');
 /** A text of the file as one line that is safe to draw. */
-const line = (v: unknown): string => (typeof v === 'string' ? cleanText(v).replace(/\n/g, ' ') : '');
+const line = (v: unknown): string => cleanText(stored(v)).replace(/\n/g, ' ');
 
 /** An http or https URL with no user in it and only characters of a URL. */
 const WEB_URL = /^https?:\/\/([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?([/?#][-A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%]*)?$/i;
@@ -28,11 +29,11 @@ function document(text: string, key: string): Record<string, unknown>[] {
   return list(data[key]);
 }
 
-/** The servers of servers.json; throws when the file is not one. An entry, link or item that cannot be used is left out. */
+/** The servers of servers.json; throws when the file is not one. An entry, link or item that cannot be used is left out. The texts that name a server in a command stay as stored (types.ts Server). */
 export function parseServers(text: string): Server[] {
   return document(text, 'servers').flatMap((s): Server[] => {
-    const type = line(s['type']);
-    const id = line(s['id']);
+    const type = stored(s['type']);
+    const id = stored(s['id']);
     if (!type || !id) return [];
     const links = list(s['links']).flatMap((l): ServerLink[] =>
       (typeof l['url'] === 'string' && webUrl(l['url']) !== null ? [{label: line(l['label']) || 'app', url: l['url'], check: l['check'] === true}] : []));
@@ -40,10 +41,10 @@ export function parseServers(text: string): Server[] {
       if (typeof i['id'] !== 'number') return [];
       const tick = i['tick'];
       return [{id: i['id'], text: line(i['text']), cannot: typeof i['cannot'] === 'string' ? line(i['cannot']) : null,
-        tick: isObject(tick) ? {version: line(tick['version']), at: line(tick['at'])} : null}];
+        tick: isObject(tick) ? {version: stored(tick['version']), at: line(tick['at'])} : null}];
     });
-    return [{type, id, project: line(s['project']), repo: typeof s['repo'] === 'string' ? s['repo'] : '', worktree: typeof s['worktree'] === 'string' ? s['worktree'] : '',
-      lane: line(s['lane']), version: line(s['version']), until: line(s['until']), links, items}];
+    return [{type, id, project: stored(s['project']), repo: stored(s['repo']), worktree: stored(s['worktree']),
+      lane: line(s['lane']), version: stored(s['version']), until: line(s['until']), links, items}];
   });
 }
 
@@ -95,7 +96,10 @@ export function serverCount(s: Server): {readonly done: number; readonly total: 
   return {done: marks.filter((m) => m === 'done').length, total: marks.length};
 }
 
-export const serverName = (s: Server): string => `${s.type} - ${s.id}`;
+/** The name, the project and the version as they are drawn, or put in a message. */
+export const serverName = (s: Pick<Server, 'type' | 'id'>): string => line(`${s.type} - ${s.id}`);
+export const serverProject = (s: Server): string => line(s.project);
+export const serverVersion = (s: Server): string => line(s.version);
 
 const ROW_LEAD = 'V';
 /** The id of a server's row, and its identity: a local server by its repository, each other one by its project. */
@@ -109,5 +113,5 @@ export const serverStops = (s: Server): ServerStop[] => [...s.links.map((link) =
 /** Whether the filter finds a server: by its name, its project or its lane. */
 export function serverMatches(s: Server, filter: string): boolean {
   const f = filter.toLowerCase();
-  return [serverName(s), s.project, s.lane].some((t) => t.toLowerCase().includes(f));
+  return [serverName(s), serverProject(s), s.lane].some((t) => t.toLowerCase().includes(f));
 }

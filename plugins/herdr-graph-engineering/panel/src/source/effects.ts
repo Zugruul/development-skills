@@ -98,8 +98,8 @@ function mockLine(effect: Effect): string {
       case 'saveEpicsConfig': return `mock: epics settings, ${effect.config.hidden.length} states hidden (not saved in --mock)`;
       case 'saveNeedsFold': return `mock: NEEDS YOU ${effect.open ? 'open' : 'folded'} (not saved in --mock)`;
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
-      case 'serverTick': return `mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`;
-      case 'serverDelete': return `mock: servers.sh del ${serverArgs(effect.server).join(' ')}`;
+      case 'serverTick': return cleanText(`mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`);
+      case 'serverDelete': return cleanText(`mock: servers.sh del ${serverArgs(effect.server).join(' ')}`);
       case 'copyText': return `mock: copy ${effect.text}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
@@ -532,11 +532,11 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'serverTick': {
           // servers.sh is the only writer; it refuses a tick for a version that is not on the screen any more
           const {code, out} = await script('servers.sh', ['item', effect.on ? 'tick' : 'untick', ...serverArgs(effect.server), '--item', String(effect.item), '--version', effect.server.version]);
-          return code === 0 ? ok(`${effect.on ? 'ticked' : 'unticked'} "${effect.text}"`) : bad(lastLine(out) || `could not tick "${effect.text}" (exit ${code})`);
+          return code === 0 ? ok(`${effect.on ? 'ticked' : 'unticked'} "${effect.text}"`) : bad(lastLine(cleanText(out)) || `could not tick "${effect.text}" (exit ${code})`);
         }
         case 'serverDelete': {
           const {code, out} = await script('servers.sh', ['del', ...serverArgs(effect.server)]);
-          return code === 0 ? ok(`deleted server "${serverName(effect.server)}"`) : bad(`could not delete server "${serverName(effect.server)}" (exit ${code})${tail(out)}`);
+          return code === 0 ? ok(`deleted server "${serverName(effect.server)}"`) : bad(`could not delete server "${serverName(effect.server)}" (exit ${code})${tail(cleanText(out))}`);
         }
         case 'copyText': {
           const text = webUrl(effect.text);

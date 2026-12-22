@@ -782,7 +782,7 @@ export interface ServerItem {
   readonly tick: {readonly version: string; readonly at: string} | null;
 }
 
-/** A server of servers.json (scripts/servers.sh, the only writer). A local one is known by type, id and repo, each other one by type, id and project. */
+/** A server of servers.json (scripts/servers.sh, the only writer). A local one is known by type, id and repo, each other one by type, id and project. type, id, project, repo, worktree and version are as stored, not safe to draw: a command names the server with them (model/servers.ts serverName, serverProject and serverVersion draw them). */
 export interface Server {
   readonly type: string;
   readonly id: string;
