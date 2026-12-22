@@ -1,0 +1,41 @@
+---
+name: servers
+description: Adds, updates, lists and removes the servers that the user can test - local servers and ephemeral environments, each with its links, its state and a test checklist - in the SERVERS section of the graph panel. Use for '/herdr-graph-engineering:servers', 'add this server to the panel', 'list my test servers', 'add a link to pr-1234', 'add a check to pr-1234', 'remove that server', 'allow this host for the check'. Requires jq and git.
+allowed-tools: Bash
+---
+
+# Servers
+
+**Clients.** If this skill folder is a symlink (an install by the repository's `./install-skills.sh`), take `../../` from the folder it links to (`cd -P <this skill folder> && pwd` prints it). Only Claude Code fills in the argument placeholder: in a client that leaves that placeholder as it is, take the argument from the user's message. OpenCode lists this skill as `servers`.
+
+Paths are relative to this `SKILL.md`; the script is `../../scripts/servers.sh`, the only writer of the servers. The argument is `$ARGUMENTS`: what the user wants to add, change or see. With no argument, run `list`.
+
+A server is a place where the user can test a change: a type (`local`, `ephemeral`, or another word such as `staging`) and an id, with links, a version, and a list of what a person must test there.
+
+## The commands
+
+| The user wants | Run `bash "../../scripts/servers.sh"` with |
+| --- | --- |
+| Add a server, or change its version, lane, project or end | `add --type <type> --id <id> [--project <p>] [--lane <l>] [--version <v>] [--until <time, or +8h>] [--link [<label>=]<url>]...` |
+| Add or change one link; remove one | `link add --type <type> --id <id> --label <label> --url <url> [--check]`; `link del ... --label <label>` |
+| Add a check to the test list | `item add --type <type> --id <id> --text "<what to test>"` (`--cannot "<why>"` when it cannot be tested there) |
+| Change or remove a check | `item set ... --item <n> [--text ...] [--cannot ... or --can]`; `item del ... --item <n>` |
+| Tick a check, only when the user says that they tested it | `item tick ... --item <n>`; `item untick ... --item <n>` |
+| Add many servers at once | `apply`, with `{"servers": [...]}` on standard input |
+| See them, or find their state now | `list`; `check --now`, then `list` |
+| Remove a server | `del --type <type> --id <id>` |
+
+- The same `add` again changes nothing. A new version keeps the links, the checks and the ticks: an old tick then shows "tested on the version before".
+- `TWO SERVERS` means that the type and id name more than one: ask the user which, then add `--project` or `--repo`.
+- Show the script's lines as they are. Add nothing else.
+
+## What only the user decides
+
+- **`allow <host>`** lets the state check ask a host that is not this computer. Run it only when the user asks for that host in their own words. A server with a host that is not permitted shows `unknown`, and `list` names the command: tell the user, and do not run it.
+- **Secrets.** A text or a URL that looks like a token, key or password is refused (`SECRET`): say so, and store nothing. The script cannot find a secret in the path of a URL (a webhook address, for example): do not register such a link.
+
+## In the graph panel
+
+The panel shows the servers under **SERVERS**, before NOTES: `●` up, `×` down, `?` unknown, `–` ended, and the test list as `2/5`. Enter opens the detail of a server. There, Space ticks a check, `o` opens a link and `y` copies it. Pressing `x` twice removes the server.
+
+Without the panel (no Node.js 20), `list` prints the same: the state, the links and the checks.
