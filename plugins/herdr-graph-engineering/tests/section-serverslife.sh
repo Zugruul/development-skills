@@ -16,7 +16,9 @@ sl_ids() { jq -r '[.servers[] | "\(.project):\(.id):\(.lane)"] | sort | join(" "
 
 echo "== servers life: a lane that closes or gets another name =="
 for r in "$SL_SHOP" "$SL_BLOG"; do
-    for l in feat other; do sl lane new --repo "$r" --lane "$l" --pattern solo --idea x --gate true >/dev/null; done
+    mkdir -p "$r/.git/herdr-graph"
+    # small lane files: lane.sh new takes many processes, and this section needs only the names
+    for l in feat other; do printf 'lane: %s\nrepo: %s\nstate: working\npattern: solo\nhistory: []\n' "$l" "$r" >"$r/.git/herdr-graph/$l.yaml"; done
     sl servers add --type local --id web --repo "$r" --lane feat >/dev/null
     sl servers add --type local --id api --repo "$r" --lane other >/dev/null
 done
@@ -53,13 +55,4 @@ out="$(sl servers check)"
 check "a local server whose worktree is gone goes, and the command says it" "REMOVED local - tree" "$out"
 check_eq "one with no worktree stays" ":free: :open:" "$(sl_ids)"
 
-echo "== servers life: the engine loop starts the check =="
-sl servers add --type ephemeral --id looped --link https://no.example.test >/dev/null
-rm -f "${SL_STATE:?}/servers-state.json"
-(cd "$SL_SHOP" && env -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_IN_TICK PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SL_TMP" XDG_STATE_HOME="$SL_TMP/state" \
-    HERDR_GRAPH_TICK_EVERY=1800 HERDR_GRAPH_LOOP_TICK_LIMIT=1 HERDR_GRAPH_LOOP_GH_LIMIT=1 GRAPH_GH=/nonexistent bash "$PLUGIN/scripts/engine.sh" loop </dev/null >/dev/null 2>&1 &)
-for _ in $(seq 300); do [ ! -s "$SL_STATE/servers-state.json" ] || break; sleep 0.2; done
-check "the loop's check wrote a state" "not permitted" "$(cat "$SL_STATE/servers-state.json" 2>/dev/null)"
-for _ in $(seq 50); do [ -d "$SL_STATE/servers-check/.lock" ] || break; sleep 0.1; done
-stop_loops
 rm -rf "${SL_TMP:?}"

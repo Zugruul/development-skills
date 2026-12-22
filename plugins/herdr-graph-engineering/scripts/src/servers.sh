@@ -126,8 +126,35 @@ SERVERS_JQ='
           elif $l == null then {state: "unknown", why: "no link", at: ""}
           else ([$results[] | select(.url == $l.url and .how == ($s | how))][0]) as $r
               | if $r == null then {state: "unknown", why: "not checked yet", at: ""}
+                elif $r.denied == true then {state: "unknown", why: $r.why, at: $r.at}
                 elif ($now - ($r.at | fromdateiso8601)) > 300 then {state: "unknown", why: "last check \((($now - ($r.at | fromdateiso8601)) / 60) | floor) min ago", at: $r.at}
                 else {state: $r.state, why: $r.why, at: $r.at} end end;
+    def loopback: test("^(localhost|127(\\.[0-9]{1,3}){3}|\\[::1\\])$");
+    def ended_for($seconds): .until != "" and ((.until | fromdateiso8601) + $seconds) <= $now;
+    # the addresses that give a state, each once: {how, url, host, port, denied, due}. $hosts: the permitted ones
+    def addresses($results; $hosts): [.servers[] | select(ended_for(0) | not) | {how: how, url: (gate_link | .url // empty)}] | unique | map(
+        . as $a | (.url | url_host) as $h
+        | ([$results[] | select(.url == $a.url and .how == $a.how)][0]) as $r
+        | .host = $h
+        | .port = (.url | (capture("^https?://(\\[[^\\]]*\\]|[^/:?#]+):(?<p>[0-9]+)"; "i").p) // (if test("^https:"; "i") then "443" else "80" end))
+        | .denied = (($h | loopback | not) and ($hosts | index($h)) == null)
+        | .due = ($r == null or ($r.denied == true) != .denied or (.denied | not) and (($now - ($r.at | fromdateiso8601)) | . >= 60 or . < 0)));
+    # what one answer means: {state, why}. A port: rc 0 open, 1 refused, 2 no such name, else no answer.
+    # curl: its exit code, the HTTP code (000: none), the redirect address, refused (0 or 1)
+    def port_means: if .rc == 0 then {state: "up", why: "the port is open"} elif .rc == 1 then {state: "down", why: "the port refuses the connection"}
+        elif .rc == 2 then {state: "unknown", why: "no such name"} else {state: "unknown", why: "no answer in 2 s"} end;
+    def http_means: .code as $c | (.to | url_host) as $to
+        | if $c >= 200 and $c < 300 then {state: "up", why: "HTTP \($c)"}
+          elif $c >= 300 and $c < 400 and $to != "" and $to == (.url | url_host) then {state: "up", why: "HTTP \($c)"}
+          elif $c >= 300 and $c < 400 and $to != "" then {state: "unknown", why: "a redirect to \($to | clean(80))"}
+          elif $c >= 500 then {state: "down", why: "HTTP \($c)"}
+          elif $c == 401 or $c == 403 or $c == 407 then {state: "unknown", why: "HTTP \($c): behind a sign-in"}
+          elif $c > 0 then {state: "unknown", why: "HTTP \($c)"}
+          elif .refused == 1 then {state: "down", why: "the host refuses the connection"}
+          elif .rc == 6 then {state: "unknown", why: "no such name"}
+          elif .rc == 28 then {state: "unknown", why: "no answer in 2 s"}
+          elif .rc == 35 or .rc == 51 or .rc == 60 then {state: "unknown", why: "the TLS connection failed"}
+          else {state: "unknown", why: "no connection"} end;
     def count: . as $s | [.items[] | select(.cannot == null)] | {done: (map(select(.tick != null and .tick.version == $s.version)) | length), total: length};
 '
 # normal_name is used by texts above it in the program: the name of a change, before any check

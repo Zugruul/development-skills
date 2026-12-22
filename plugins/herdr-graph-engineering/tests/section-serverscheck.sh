@@ -102,8 +102,11 @@ check_eq "it is checked by the same command" "first up
 late up" "$(sc_states)"
 
 echo "== servers check: with no engine loop, the commands start it =="
-rm -f "${SC_STATE:?}/servers.json" "${SC_STATE:?}/servers-state.json"
-SC_CHECK=wait
+rm -f "${SC_STATE:?}/servers.json" "${SC_STATE:?}/servers-state.json" "${SC_STATE:?}/servers-allow"
+SC_CHECK="wait"
+sc add --type ephemeral --id zero --link http://c200.example.test/0 >/dev/null
+check "add on a computer with no permitted host yet: a state" "servers.sh allow c200.example.test" "$(sc_state zero)"
+sc allow c200.example.test >/dev/null
 sc add --type ephemeral --id one --link http://c200.example.test/1 >/dev/null
 sc link add --type ephemeral --id one --label health --url http://c500.example.test/ --check >/dev/null
 check "add, then link add: a state (its host is not permitted yet)" "not permitted" "$(sc_state one)"
