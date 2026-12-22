@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.152.1 — 2026-12-22
+
+- fix(herdr-graph-engineering): model-switch.sh calls the storage epoch guard (#1103) (`83bb0c6d`)
+
 ### v0.152.0 — 2026-12-22
 
 - feat(herdr-graph-engineering): SERVERS in the graph panel: the servers to test, their links, state and test list (#1101) (`65ba5a10`)
