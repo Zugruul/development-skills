@@ -1,0 +1,15 @@
+[package]
+name = "herdr-graph-cli"
+description = "The herdr-graph binary: the Rust engine of herdr-graph-engineering"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "herdr-graph"
+path = "src/main.rs"
+
+[lints]
+workspace = true
