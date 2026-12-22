@@ -58,5 +58,13 @@ check_eq "opencode: no keys" '[]' "$(typed)"
 printf '{}' >"$W_TMP/state.json"
 check_eq "no running agent: today's output" "MODEL s1 model.impl haiku" "$(setm haiku)"
 
+echo "== model switch: a storage of a later release =="
+agent_is claude idle "$(box)" "$done_screen"
+out="$(mkdir -p "$W_TMP/late/herdr-graph" && echo 2 >"$W_TMP/late/herdr-graph/epoch" && XDG_STATE_HOME="$W_TMP/late" ws model-switch --agent a1 --pane w1:p2 --model haiku)"; rc=$?
+check_rc "a later storage epoch stops it" 9 "$rc"
+check "it says why" "PLUGIN TOO OLD" "$out"
+check_eq "a later storage epoch: no keys" '[]' "$(typed)"
+check_eq "a later storage epoch: nothing written in the state folder" "epoch" "$(ls -A "$W_TMP/late/herdr-graph")"
+
 stop_loops
 rm -rf "${W_TMP:?}"
