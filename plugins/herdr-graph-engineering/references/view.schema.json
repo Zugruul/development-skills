@@ -119,6 +119,7 @@
         "status": {"description": "open or closed (the lane file's place); empty when unknown.", "$ref": "#/$defs/text"},
         "recorded_pr": {"description": "The lane's pull request URL; empty when none.", "$ref": "#/$defs/text"},
         "waiting_merge": {"description": "What the merge waits for (merge.sh's last check); empty when nothing.", "$ref": "#/$defs/text"},
+        "model": {"description": "The model override of the lane (lane.sh --input model[.<node>]=M), as lane M · <node> M; empty when none.", "$ref": "#/$defs/text"},
         "next": {"$ref": "#/$defs/text"},
         "stats_window": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/statsWindow"}]},
         "runs_hourly": {"description": "The runs started in each of the last 12 hours, oldest first.", "type": "array", "items": {"type": "integer"}},
@@ -165,6 +166,7 @@
         "costs": {"description": "Present when costs.sh collected the lane.", "$ref": "#/$defs/costs"},
         "monitor": {"description": "Present on an open monitor lane.", "$ref": "#/$defs/monitorFacts"},
         "ingest": {"description": "Present on an ingest lane with a status file.", "$ref": "#/$defs/ingestFacts"},
+        "waiting_needs": {"description": "The session needs linked to the lane (session.sh add --list needs --lane --repo) while it is not settled: an agent of it works, or a node or gate runs. They are not under NEEDS YOU until it settles. Not in older views: none.", "type": "array", "items": {"type": "object", "required": ["session", "id", "title"], "properties": {"session": {"type": "string"}, "id": {"type": "integer"}, "title": {"type": "string"}}}},
         "ingest_from": {"description": "Present on a lane an ingest lane fed.", "type": "object", "required": ["lane", "id"], "properties": {"lane": {"type": "string"}, "id": {"type": "string"}}},
         "lifecycle": {"$ref": "#/$defs/lifecycle"},
         "review": {"description": "The newest review summary of an open lane; null or missing when none.", "anyOf": [{"type": "null"}, {"$ref": "#/$defs/review"}]}
@@ -525,6 +527,7 @@
         "view_version": {"const": 1},
         "warning": {"description": "One sentence for the user when the list of epics is lost or broken; else empty. The epics are then shown by their ids.", "type": "string"},
         "missing": {"description": "The repositories with lanes and no view-epics.json yet: they are not in the counts.", "$ref": "#/$defs/texts"},
+        "pr_abbrevs": {"description": "The short repository names that the user set (session.sh setting pr-abbrev), by the repository name of its pull request URLs.", "type": "object", "additionalProperties": {"type": "string", "pattern": "^[A-Za-z0-9]{1,8}$"}},
         "initiatives": {"description": "In the order of the user.", "type": "array", "items": {"$ref": "#/$defs/showInitiative"}},
         "epics": {"description": "In the order of the user: open, then parked, then closed. A merged epic is no entry; its lanes count for its target. An id that no epic has is an entry with known false.", "type": "array", "items": {"$ref": "#/$defs/showEpic"}},
         "none": {"description": "The lanes with no epic.", "$ref": "#/$defs/showGroup"}
@@ -592,6 +595,75 @@
       }
     },
     "epicState": {"description": "What the user decided. An initiative is open or closed.", "enum": ["open", "parked", "closed"]},
+    "serversFile": {
+      "description": "<state>/herdr-graph/servers.json: the servers that the user can test (SERVERS). Writer: servers.sh, the only one.",
+      "type": "object",
+      "required": ["v", "servers"],
+      "properties": {
+        "v": {"const": 1},
+        "servers": {"type": "array", "items": {"$ref": "#/$defs/server"}}
+      }
+    },
+    "server": {
+      "description": "One server. A local one is known by type, id and repo; each other one by type, id and project.",
+      "type": "object",
+      "required": ["type", "id", "project", "repo", "worktree", "lane", "version", "until", "next_item", "links", "items"],
+      "properties": {
+        "type": {"description": "local (its port is checked), ephemeral, or another word such as staging (checked by HTTP).", "type": "string"},
+        "id": {"type": "string"},
+        "project": {"type": "string"},
+        "repo": {"description": "The primary checkout of its repository, or empty.", "type": "string"},
+        "worktree": {"type": "string"},
+        "lane": {"type": "string"},
+        "version": {"type": "string"},
+        "until": {"description": "Its end time (RFC 3339, UTC), or empty.", "type": "string"},
+        "next_item": {"description": "The id of the next item: an id is never used again.", "type": "integer"},
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "url"],
+            "properties": {"label": {"type": "string"}, "url": {"type": "string"}, "check": {"description": "This link gives the state; at most one link has it.", "const": true}}
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "text"],
+            "properties": {
+              "id": {"type": "integer"},
+              "text": {"type": "string"},
+              "cannot": {"description": "Why it cannot be tested on this server; such an item is not counted.", "type": "string"},
+              "tick": {"type": "object", "required": ["version", "at"], "properties": {"version": {"type": "string"}, "at": {"type": "string"}}}
+            }
+          }
+        }
+      }
+    },
+    "serversState": {
+      "description": "<state>/herdr-graph/servers-state.json: the last check result of each address. Writer: servers.sh check.",
+      "type": "object",
+      "required": ["v", "results"],
+      "properties": {
+        "v": {"const": 1},
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["how", "url", "state", "why", "at"],
+            "properties": {
+              "how": {"enum": ["port", "http"]},
+              "url": {"type": "string"},
+              "state": {"enum": ["up", "down", "unknown"]},
+              "why": {"type": "string"},
+              "at": {"type": "string"},
+              "denied": {"description": "The host waits for servers.sh allow.", "type": "boolean"}
+            }
+          }
+        }
+      }
+    },
     "epicsFile": {
       "description": "<state>/herdr-graph/epics/epics.yaml and its mirror epics.json: the initiatives and the epics, in the order of the user. Writer: epic.sh (lane.sh only opens a closed epic that gets an open lane). No count and no state of the work is in it.",
       "type": "object",
@@ -848,7 +920,8 @@
       "description": "A live orchestrator (an agent named graph or graph-N), with the session that names it, its pane and tab.",
       "type": "object",
       "required": ["name", "session", "status", "pane", "tab"],
-      "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"}}
+      "properties": {"name": {"type": "string"}, "session": {"type": "string"}, "status": {"type": "string"}, "pane": {"type": "string"}, "tab": {"type": "string"},
+        "afk": {"description": "Its session's AFK is on and its until time has not passed (src/afk.sh afk_json): the panel's AFK card shows. Not in older views: off.", "type": "boolean"}}
     },
     "decision": {
       "description": "One decide.sh record: tier 1 or 2 is an AFK decision; the other classes are the engine's own records.",
@@ -910,7 +983,25 @@
         "error": {"type": "integer"},
         "stages": {"type": "object", "additionalProperties": {"type": "string"}},
         "routed": {"type": "integer"},
-        "updated": {"type": "string"}
+        "updated": {"type": "string"},
+        "check_failed": {"description": "A failed check of its agent (NODE <n> STEP: <check> fail <report>): one item with [why] and [fix]; missing once a later check passes.", "$ref": "#/$defs/monitorCheckFailed"}
+      }
+    },
+    "monitorCheckFailed": {
+      "description": "A failed monitor check as one item (references/monitor.md, \"A failed check\").",
+      "type": "object",
+      "required": ["node", "check", "ref", "summary", "fails", "finding", "tier", "fix"],
+      "properties": {
+        "node": {"type": "string"},
+        "agent": {"type": "string"},
+        "check": {"type": "string"},
+        "ref": {"description": "The report path the step named.", "type": "string"},
+        "at": {"type": "string"},
+        "summary": {"description": "The report's last \"check <n>: <ok|warn|fail>, ...\" line; empty when none.", "type": "string"},
+        "fails": {"description": "Its fail lines in a row at the end of the report.", "type": "integer"},
+        "finding": {"description": "The newest open finding id, or empty.", "type": "string"},
+        "tier": {"enum": ["next", "needs"]},
+        "fix": {"type": "object", "required": ["kind", "text"], "properties": {"kind": {"enum": ["route", "rerun"]}, "text": {"type": "string"}}}
       }
     },
     "ingestFacts": {

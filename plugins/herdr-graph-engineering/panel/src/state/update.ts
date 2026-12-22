@@ -15,24 +15,29 @@ import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, r
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
 import {alertFixKey, alertFixMessage, alertWhyText} from '../model/alert-why.js';
+import {checkFailed, checkFailedWhy, checkFixKey, checkFixMessage} from '../model/monitor-check.js';
 import type {PanelLayout} from '../model/geometry.js';
 import type {MapLayout} from '../source/ui-state.js';
 import {flowFor, selectedNode, stationAt, type GraphView} from '../model/flow.js';
 import {laneNext} from '../model/lane-next.js';
 import {handTarget, laneNeedsStart, needsTarget, reportFiles, type Button} from '../model/targets.js';
-import type {Heading} from '../model/markdown.js';
+import {PANE_LINK, type Heading} from '../model/markdown.js';
 import type {ReportDoc} from '../model/report-doc.js';
 import {approvalBanners, approvalOf, isRequestChanges, planHtml} from '../model/approval.js';
 import {addressAllMessage, itemKey, startMessage, type StartItem} from '../model/start-message.js';
 import {addressedHow, addressedKey, type Addressed} from '../model/addressed.js';
-import {fileButtonList} from '../model/file-refs.js';
+import {fileButtonList, fileTarget} from '../model/file-refs.js';
 import {buttonOff, NO_ORCHESTRATOR} from '../model/button-state.js';
 import {cardDismiss, cardOff, currentMove, filesTarget, handOver, keyActsOnMove, KIND_NONE, KIND_WORD, kindLine, handKey, moveFiles, moveKey, moveLaneKey, movePrUrl, moveRowId, moveTitleRow, nextOfKind, unfolded, type CardAct, type Move} from '../model/next-move.js';
 import {clampScroll as clampWindow, keepStop, windowFor} from '../model/scroll.js';
-import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, StandupSummary} from '../model/types.js';
+import type {Lane, OrchestratorNeed, RepoFacts, Screen, Section, Server, StandupSummary} from '../model/types.js';
+import {serverRowId} from '../model/servers.js';
+import {serverUpdate} from './servers.js';
 import {nextScreen, type EpicCursor, type EpicFolds} from '../model/epics.js';
+import {EPICS_CONFIG, type EpicsConfig} from '../model/epics-config.js';
 import {epicsSetupMessage} from '../model/epics-message.js';
-import {epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
+import {afkOffMessage, afkTargets} from '../model/afk.js';
+import {epicsConfigUpdate, epicsHandOver, epicsMove, epicsUpdate, focusEpic, leaveEpicsDetail, type EpicsContext} from './epics.js';
 import {asDetail, closeInPlace, detailTakes, followInPlace, inPlaceLane, openInPlace, type InPlace} from './in-place.js';
 import {applyEdit} from '../model/editor.js';
 import {shownTab, tabsOf, type DetailTab, type Intent} from './intent.js';
@@ -69,9 +74,11 @@ export type Popup =
   | {readonly kind: 'rounds'; readonly key: string; readonly station: number; readonly scroll: number}
   /** c on the standup screen: the note to paste into Slack, as lane.sh standup summary --note printed it;
    * title archive: A, the standup archive as lane.sh standup archive printed it. */
-  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert'}
+  | {readonly kind: 'note'; readonly text: string; readonly scroll: number; readonly title?: 'archive' | 'alert' | 'monitor'}
   /** V: the Look, a drawing style per chart kind (model/look.ts); cursor: the selected kind's row. */
   | {readonly kind: 'look'; readonly cursor: number}
+  /** C or [configure] on the epics screen: its settings (model/epics-config.ts); cursor: the selected row. */
+  | {readonly kind: 'epicsConfig'; readonly cursor: number}
   /** O: the open buttons of one item's files (model/file-refs.ts), a line each; Enter opens the one at the cursor. */
   | {readonly kind: 'files'; readonly buttons: readonly Button[]; readonly cursor: number};
 
@@ -139,8 +146,10 @@ export interface PanelState {
   readonly armed: {readonly button: ClosedButton; readonly seq: number} | null;
   /** The last arm number given. */
   readonly armSeq: number;
-  /** The id of the note row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
+  /** The id of the note or server row whose [delete] was clicked: it shows [confirm deletion?] until any other action. In memory only. */
   readonly noteArmed: string | null;
+  /** The cursor in the detail of a server: a place in model/servers.ts serverStops. In memory only. */
+  readonly serverAt: number;
   /** The panel's own standup marker writes, shown until view.json agrees (model/standup.ts StandupShared). In memory only. */
   readonly standupShared: StandupShared;
   /** The top tab: the control screen (the list and the detail), the epics screen or the standup screen; kept in panel-ui.json. */
@@ -149,6 +158,8 @@ export interface PanelState {
   readonly epicsCursor: EpicCursor | null;
   readonly epicsScroll: number;
   readonly epicsFolds: EpicFolds;
+  /** The settings of the epics screen ([configure], C): the states that hide, the columns that are off, the order; kept in panel-ui.json. */
+  readonly epicsConfig: EpicsConfig;
   /** The row of the epics screen whose marker or number had the last click: the next click on it only selects it. In memory only. */
   readonly epicsHeld: string | null;
   /** The details open on the epics or the standup screen (state/in-place.ts); null: none. In memory only. */
@@ -175,8 +186,14 @@ export interface PanelState {
 
 export type Effect =
   | {readonly type: 'focusAgent'; readonly lane: Lane}
-  /** missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
-  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string}
+  /** web: a server's link: http and https only, in the web browser (browser-cmd.sh). missing: the line when the file `url` does not exist (a plan view): no opener runs then. */
+  | {readonly type: 'openUrl'; readonly url: string; readonly missing?: string; readonly web?: true}
+  /** Space or a box in the detail of a server: servers.sh item tick or untick, with the version on the screen (server.version). */
+  | {readonly type: 'serverTick'; readonly server: Server; readonly item: number; readonly text: string; readonly on: boolean}
+  /** [confirm deletion?] of a server: servers.sh del. */
+  | {readonly type: 'serverDelete'; readonly server: Server}
+  /** y or [copy] of a server's link: to the clipboard; what: its label. */
+  | {readonly type: 'copyText'; readonly text: string; readonly what: string}
   /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
@@ -201,6 +218,8 @@ export type Effect =
   | {readonly type: 'startItem'; readonly item: StartItem; readonly owner: string; readonly message: string}
   /** The request of [set up epics] (model/epics-message.ts), to the first live orchestrator of targets as closedRequest; text: the user's words. */
   | {readonly type: 'epicsSetup'; readonly targets: readonly string[]; readonly message: string; readonly text: string}
+  /** [turn off] of the AFK card (model/afk.ts): to the first live orchestrator of targets (AFK on); it runs afk off. */
+  | {readonly type: 'afkOff'; readonly targets: readonly string[]; readonly message: string}
   /** [N address all] on the NEEDS YOU header: one message per orchestrator, every open item it owns (addressAllMessage). */
   | {readonly type: 'addressAll'; readonly sends: readonly {readonly owner: string; readonly count: number; readonly message: string}[]}
   /** t: keep the graph tab's view across restarts (source/ui-state.ts, an atomic write). */
@@ -220,6 +239,7 @@ export type Effect =
   | {readonly type: 'saveStandupFold'; readonly collapsed: readonly string[]}
   /** A fold on the epics screen: keep the folds across restarts (source/ui-state.ts). */
   | {readonly type: 'saveEpicsFold'; readonly folds: readonly string[]}
+  | {readonly type: 'saveEpicsConfig'; readonly config: EpicsConfig}
   /** Space, Enter, ← →, - + or a click on the NEEDS YOU header: keep the section's fold across restarts (source/ui-state.ts). */
   | {readonly type: 'saveNeedsFold'; readonly open: boolean}
   /** A on the standup screen: lane.sh standup archive of each repository; the popup shows it. */
@@ -279,6 +299,8 @@ export interface Context {
   readonly nodeFiles?: readonly NodeFile[];
   /** The standup screen: its summary's items in order, the first line of each, the lines and the rows it shows. */
   readonly standup?: StandupContext;
+  /** The detail of the selected server: the first and the last line of each stop of its cursor (model/servers.ts serverStops). */
+  readonly serverLines?: {readonly first: readonly number[]; readonly last: readonly number[]};
   /** The epics screen while it is open: its rows and the lines they take. */
   readonly epics?: EpicsContext;
   /** The drawing of the graph tab's map; absent: a front end that draws no terminal map (the station
@@ -341,11 +363,13 @@ export const INITIAL: PanelState = {
   armed: null,
   armSeq: 0,
   noteArmed: null,
+  serverAt: 0,
   standupShared: new Map(),
   screen: 'control',
   epicsCursor: null,
   epicsScroll: 0,
   epicsFolds: new Set(),
+  epicsConfig: EPICS_CONFIG,
   epicsHeld: null,
   inPlace: null,
   standupCursor: 0,
@@ -363,16 +387,20 @@ export const HANDED_MS = 30 * 60_000;
 
 /** The key of [set up epics]: its effect, its draft and its sent mark. */
 export const SETUP_TARGET = 'epics-setup';
+/** The target of the AFK card's [turn off] (effectTarget): one request at a time. */
+export const AFK_OFF_TARGET = 'afk-off';
 
 /**
  * The hand-overs still open: their lane's card is about the same problem (the request of [set up epics]: there is still no epic), and HANDED_MS did not pass.
  * alerts: the [fix] keys of the panel alerts shown now (alertFixKey): one stays as long as its alert, however long.
+ * afkOn: AFK is on in the view, so a sent [turn off] stays (AFK_OFF_TARGET) until the view says AFK is off.
  */
-export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false, alerts: readonly string[] = []): PanelState['handed'] {
+export function openHanded(handed: PanelState['handed'], lanes: readonly Lane[], now: number, empty = false, alerts: readonly string[] = [], afkOn = false): PanelState['handed'] {
   if (!handed.size) return handed;
   const live = new Set(alerts);
   const open = new Set(lanes.flatMap((l) => [handTarget(l), ...(laneNeedsStart(l) ? [needsTarget(laneKey(l))] : [])]));
   if (empty) open.add(SETUP_TARGET);
+  if (afkOn) open.add(AFK_OFF_TARGET);
   const kept = new Map([...handed].filter(([k, at]) => live.has(k) || (open.has(k) && now - at < HANDED_MS)));
   return kept.size === handed.size ? handed : kept;
 }
@@ -446,6 +474,7 @@ export function effectTarget(e: Effect): string {
     case 'startItem': return e.item.kind === 'lane-needs' ? needsTarget(laneKey(e.item.lane)) : `start:${itemKey(e.item)}`;
     case 'addressAll': return 'address-all';
     case 'epicsSetup': return SETUP_TARGET;
+    case 'afkOff': return AFK_OFF_TARGET;
     case 'saveView': return 'save-view';
     case 'saveLayout': return 'save-layout';
     case 'saveScreen': return 'save-screen';
@@ -454,10 +483,14 @@ export function effectTarget(e: Effect): string {
     case 'standupNote': return 'standup-note';
     case 'saveStandupFold': return 'save-standup-fold';
     case 'saveEpicsFold': return 'save-epics-fold';
+    case 'saveEpicsConfig': return 'save-epics-config';
     case 'saveNeedsFold': return 'save-needs-fold';
     case 'standupArchive': return 'standup-archive';
     case 'closedRequest': return `closed:${e.button}`;
     case 'alertFix': return e.key;
+    case 'serverTick': return `${serverRowId(e.server)}${ID_SEP}tick${e.item}`;
+    case 'serverDelete': return `${serverRowId(e.server)}${ID_SEP}del`;
+    case 'copyText': return 'copy';
     case 'deleteNote': return `note:${e.session}:${e.name}`;
     case 'standupMark': return `${standupTargetPrefix(e.lane)}${e.entry}`;
     case 'standupExclude': return `${standupTargetPrefix(e.lane)}x${e.id}`;
@@ -502,8 +535,8 @@ export function settle(state: PanelState, effect: Effect, outcome: {readonly ok:
   if (effect.type === 'standupNote' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0};
   if (effect.type === 'standupArchive' && outcome.ok && outcome.text) popup = {kind: 'note', text: outcome.text, scroll: 0, title: 'archive'};
   // a kept fold says nothing: the footer keeps what the fold said
-  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
-  const hands = effect.type === 'epicsSetup' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
+  const message = (effect.type === 'saveStandupFold' || effect.type === 'saveEpicsFold' || effect.type === 'saveEpicsConfig' || effect.type === 'saveNeedsFold') && outcome.ok && !outcome.message ? state.message : outcome.message;
+  const hands = effect.type === 'epicsSetup' || effect.type === 'afkOff' || effect.type === 'alertFix' || (effect.type === 'startItem' && (effect.item.kind === 'lane-next' || effect.item.kind === 'lane-needs'));
   const handed = hands && outcome.ok ? new Map(state.handed).set(key, now) : state.handed;
   const sent = !outcome.ok ? null : effect.type === 'sendAnswer' ? draftKey(laneKey(effect.lane), effect.ref) : effect.type === 'epicsSetup' ? SETUP_TARGET : null;
   const drafts = sent === null ? state.drafts : keepDraft(state.drafts, sent, '');
@@ -567,7 +600,8 @@ export function moveTo(state: PanelState, ctx: Context, index: number): PanelSta
   // a new lane's map starts with its station cursor on the first station
   const station = row.id === state.cursorId ? state.station : 0;
   const fileCursor = row.id === state.cursorId ? state.fileCursor : 0;
-  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', station};
+  const serverAt = row.id === state.cursorId ? state.serverAt : 0;
+  return {...state, cursorId: row.id, scroll, detailScroll, fileCursor, message: '', station, serverAt};
 }
 
 function step(state: PanelState, ctx: Context, delta: number): PanelState {
@@ -634,6 +668,15 @@ export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>,
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
 }
 
+/** [turn off] of the AFK card: one request to an orchestrator with AFK on; the panel never writes the session file. */
+export function afkOffOf(state: PanelState, ctx: Pick<Context, 'lanes' | 'panelTab' | 'repos' | 'now'>): [PanelState, Effect | null] {
+  if (state.pending.has(AFK_OFF_TARGET)) return [{...state, message: 'the AFK off request still runs'}, null];
+  if (state.handed.has(AFK_OFF_TARGET)) return [{...state, message: 'turning AFK off is asked already: nothing sent again'}, null];
+  const targets = afkTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+  if (!targets.length) return [{...state, message: 'AFK is off: nothing to turn off'}, null];
+  return [{...state, message: ''}, {type: 'afkOff', targets, message: afkOffMessage(ctx.now ?? new Date().toISOString())}];
+}
+
 /** [fix] of a panel alert: its facts to the first live orchestrator, once per occurrence; the panel runs no fix itself. */
 function alertFix(state: PanelState, n: OrchestratorNeed, ctx: Context): [PanelState, Effect | null] {
   const key = alertFixKey(n);
@@ -643,7 +686,21 @@ function alertFix(state: PanelState, n: OrchestratorNeed, ctx: Context): [PanelS
   return [{...state, message: ''}, {type: 'alertFix', key, title: n.title ?? shortTitle('', n.text), targets, message: alertFixMessage(n, [...ctx.lanes.values()])}];
 }
 
+/** [fix] of a failed monitor check: its one safe recovery to the first live orchestrator, once per failed check; the panel runs no fix itself. */
+function checkFix(state: PanelState, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
+  const f = lane ? checkFailed(lane) : null;
+  if (!lane || !f) return [{...state, message: 'that item is gone'}, null];
+  const key = checkFixKey(lane, f);
+  if (state.handed.has(key)) return [{...state, message: 'the fix is asked already: nothing sent again'}, null];
+  const targets = closedTargets([...ctx.lanes.values()], ctx.panelTab ?? '', ctx.repos);
+  if (!targets.length) return [{...state, message: NO_ORCHESTRATOR}, null];
+  return [{...state, message: ''}, {type: 'alertFix', key, title: `${lane.lane} ${f.check}`, targets, message: checkFixMessage(lane, f)}];
+}
+
 /** [start] on a row: the title's item, or a NEEDS YOU lane with no recorded question; else a hint. */
+/** The effect of a [focus]: switch Herdr to that pane (effects.ts, the pane [go to]: herdr agent focus, else the pane's tab); it never types into it. */
+export const focusPaneOf = (pane: string): Effect => ({type: 'openUrl', url: PANE_LINK + pane});
+
 export function startOf(state: PanelState, row: Row | undefined, lane: Lane | null, ctx: Context): [PanelState, Effect | null] {
   const now = ctx.now ?? new Date().toISOString();
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
@@ -977,7 +1034,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
   if (state.noteArmed) {
     const on = ctx.rows[cursorIndex(state, ctx.rows)];
     const keeps = intent.type === 'wheel'
-      || (intent.type === 'close' && on?.id === state.noteArmed);
+      || ((intent.type === 'close' || (intent.type === 'server' && intent.act === 'delete')) && on?.id === state.noteArmed);
     if (!keeps) {
       const off = {...state, noteArmed: null, message: ''};
       return intent.type === 'back' ? [off, null] : update(off, intent, ctx);
@@ -1012,6 +1069,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     if (ep) return ep;
     if (intent.type === 'nextKind') return [nextNeeds(state, ctx, undefined, intent.delta), null];
   }
+  // a server under the cursor: its own keys (state/servers.ts); every other key goes on
+  if (row?.kind === 'server') {
+    const sv = serverUpdate(state, intent, row, ctx);
+    if (sv) return sv;
+  }
+  if (intent.type === 'server') return [state, null];
   if (intent.type === 'card') return cardAct(state, intent, ctx);
   // w on a panel alert's title, or on the folded NEEDS YOU header that holds it: its [why]
   if (intent.type === 'why' && state.mode === 'list' && (isFoldedNeeds(row) || row?.kind === 'title')) {
@@ -1027,7 +1090,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return cardAct(state, {type: 'card', move: m.ref, act}, ctx);
     }
   }
-  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr') return [state, null];
+  if (intent.type === 'epicsItem' || intent.type === 'epicsFold' || intent.type === 'epicsPr' || intent.type === 'epicsConfigSet') return [state, null];
+  if (intent.type === 'epicsConfig') return [{...state, message: 'C opens the settings of the epics screen (` shows it)'}, null];
   if (intent.type === 'standupNote' || intent.type === 'standupItem' || intent.type === 'standupFold' || intent.type === 'standupCopyDay' || intent.type === 'standupFoldAll' || intent.type === 'standupShareItem') return [{...state, message: `c copies the standup note on the standup screen (\` shows it)`}, null];
   if (intent.type === 'standupArchive') return [{...state, message: `A opens the standup archive on the standup screen (\` shows it)`}, null];
 
@@ -1165,6 +1229,8 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     case 'open': return [state, {type: 'openUrl', url: intent.url}];
     case 'openPlan': return [state, {type: 'openUrl', url: intent.path, missing: intent.view === 'html' ? 'no HTML yet: plan-view.sh render' : 'no plan file'}];
     case 'openFiles': return [state, {type: 'openFiles', paths: intent.paths}];
+    // Alt+<n> outside the answer popup: no file to open
+    case 'answerFile': return [state, null];
     case 'itemFiles': {
       // no row selected yet: the item of the next move card
       const m = row ? undefined : cardMoveOf(state, ctx, row);
@@ -1195,6 +1261,7 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'standupShare': return shareLanes(state, intent.keys.flatMap((k) => { const l = ctx.lanes.get(k); return l ? [l] : []; }), '');
     case 'addressAll': return addressAllOf(state, ctx);
+    case 'afkOff': return afkOffOf(state, ctx);
     case 'start':
       // s on an ingest lane's own row in INGESTION: start its open proposal or next buffered item
       if (row?.kind === 'lane' && lane && lane.section === 'ingestion' && lane.ingest) return [state, {type: 'startIngest', lane}];
@@ -1220,6 +1287,9 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
       return refs[0] ? answerPopup(state, lane, refs[0]) : [state, null];
     }
     case 'goTo': {
+      // a NEEDS YOU item that points at a pane: switch to that pane (the pane [go to] effect); it types nothing
+      if (row?.kind === 'title' && row.pane) return [state, focusPaneOf(row.pane)];
+      if (row?.kind === 'title' && row.dismiss.kind === 'orch') return [{...state, message: 'no pane for this item'}, null];
       if (!lane) return [{...state, message: 'select a lane first'}, null];
       const off = buttonOff({act: 'focus', lane});
       return off ? [{...state, message: off}, null] : [state, {type: 'focusAgent', lane}];
@@ -1361,11 +1431,15 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return lane && m.ref.kind === 'request' ? answerPopup(state, lane, m.ref.ref) : [{...state, message: 'nothing to answer here'}, null];
     case 'start':
       return startOf(state, moveTitleRow(m) ?? undefined, lane, ctx);
-    case 'why':
+    case 'why': {
+      const cf = m.kind === 'monitor-check' && lane ? checkFailed(lane) : null;
+      if (cf && lane) return [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'monitor', text: checkFailedWhy(lane, cf), scroll: 0}}, null];
       return m.kind === 'alert' && m.need ? [{...state, cardArmed: null, message: '', popup: {kind: 'note', title: 'alert', text: alertWhyText(m.need, [...ctx.lanes.values()]), scroll: 0}}, null]
         : [{...state, message: 'nothing to explain here'}, null];
+    }
     case 'fix': case 'approve': {
       if (m.kind === 'alert' && m.need) return alertFix({...state, cardArmed: null}, m.need, ctx);
+      if (m.kind === 'monitor-check') return checkFix({...state, cardArmed: null}, lane, ctx);
       const next = lane ? laneNext(lane) : null;
       const over = handOver(m);
       if (!lane || !next?.wanted || over?.act !== intent.act) return [{...state, cardArmed: null, message: 'that item is gone'}, null];
@@ -1399,7 +1473,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       const url = intent.url !== undefined ? lane?.prs.find((p) => p.url === intent.url)?.url : movePrUrl(lane);
       return url ? [state, {type: 'openUrl', url}] : [{...state, message: 'no pull request here'}, null];
     }
-    case 'files': return openItemFiles(state, moveFiles(m));
+    case 'files': return m.request?.hub ? [state, {type: 'openUrl', url: m.request.hub.url}] : openItemFiles(state, moveFiles(m));
     case 'show':
       if (state.screen === 'epics' && lane) return [openInPlace(focusMove(state, ctx, m), lane, 'graph'), null];
       return [{...focusMove(state, ctx, m), mode: 'detail', tab: 'graph', detailScroll: 0}, null];
@@ -1472,6 +1546,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
       default: return [state, null];
     }
   }
+  if (popup.kind === 'epicsConfig') return epicsConfigUpdate(state, popup, intent, ctx);
   if (popup.kind === 'look') {
     // each change is drawn at once and saved at once: there is no apply step
     const save = (look: Look): [PanelState, Effect | null] => [{...state, look}, {type: 'saveLook', look}];
@@ -1520,7 +1595,7 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
     case 'why':
       return [intent.type === 'why' || intent.type === 'submit' ? closed : state, null];
     case 'note':
-      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
+      return [intent.type === (popup.title === 'archive' ? 'standupArchive' : popup.title === 'alert' || popup.title === 'monitor' ? 'why' : 'standupNote') || intent.type === 'submit' ? closed : state, null];
     case 'rounds': {
       if (intent.type === 'rounds') return [closed, null];
       if (intent.type !== 'submit' && intent.type !== 'activate') return [state, null];
@@ -1554,6 +1629,13 @@ export function updatePopup(state: PanelState, popup: Popup, intent: Intent, ctx
         if (isRequestChanges(intent.label)) return [{...state, popup: {...popup, draft: changesText(intent.label, popup.draft), cursor: undefined}}, null];
         const [next, effect] = choose(state, intent, ctx);
         return effect ? [{...next, popup: {...popup, draft: intent.label, cursor: undefined, sending: true, error: ''}}, effect] : [next, null];
+      }
+      // a file of the question (a click on its line, Alt+<n>): it opens as the card's buttons open it; the popup and its text stay
+      if (intent.type === 'openFiles') return [state, {type: 'openFiles', paths: intent.paths}];
+      if (intent.type === 'answerFile') {
+        const lane = ctx.lanes.get(popup.key);
+        const f = lane ? findRequest(lane, popup.ref)?.files?.[intent.index] : undefined;
+        return f ? [state, {type: 'openFiles', paths: [fileTarget(f)]}] : [{...state, message: `no file ${intent.index + 1} with this question`}, null];
       }
       const edited = editDraft(state, intent);
       if (edited) return [edited, null];
@@ -1750,7 +1832,7 @@ export function standupUpdate(state: PanelState, intent: Intent, ctx: Context): 
     case 'standupArchive':
       if (!s?.ready || !s.roots.length) return [{...state, message: s?.error ? standupFailedText(s.error) : NEEDS_NEWER_ENGINE}, null];
       return [{...state, message: 'reading the standup archive …'}, {type: 'standupArchive', roots: s.roots}];
-    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': return null;
+    case 'help': case 'alerts': case 'stats': case 'refresh': case 'open': case 'disarm': case 'strip': case 'addressAll': return null;
     default: return [{...state, message: `standup: ↑↓ select, Enter opens the lane or folds a heading, Space ← → fold, - + all, o the PR, c the Slack note (a day heading: that day), A the archive, \` or Esc back`}, null];
   }
 }

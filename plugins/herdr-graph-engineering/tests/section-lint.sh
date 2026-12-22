@@ -6,7 +6,7 @@
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 echo "== lint: frontmatter / scripts / patterns / roles / standalone =="
 
-for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close auto-open-plans auto-open-files force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note data-rules standup regenerate-standup epic lifecycle; do
+for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-done auto-close auto-open-plans auto-open-files force-close-lane auto-update auto-compact ignore-ci-gates settings definition-of-lane-done gate-policy session-monitor preferred-agents ingest note servers data-rules standup regenerate-standup epic lifecycle artifact-proofs auto-resolve-conflicts; do
     f="$PLUGIN/skills/$skill/SKILL.md"
     head="$(sed -n '2,/^---$/p' "$f" 2>/dev/null)"
     check "$skill: frontmatter name matches its directory" "name: $skill" "$head"
@@ -15,7 +15,7 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
-check_rc "every skill directory is covered above" 26 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
+check_rc "every skill directory is covered above" 29 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
 ig="$(cat "$PLUGIN/skills/ingest/SKILL.md" 2>/dev/null)"
 check "ingest: starts a lane through ingest.sh new" 'bash "../../scripts/ingest.sh" new' "$ig"
 check "ingest: renders a preset of monitors-extended when it is installed" "preset.sh ingest-render" "$ig"
@@ -137,7 +137,7 @@ check "orchestrate: the summary is the review body" "whose **body is the summary
 check "orchestrate: a finding found twice is posted once" "**a finding two reviewers found is posted once**" "$orch"
 check "orchestrate: the body is put in with a PUT" "gh api -X PUT repos/<owner>/<repo>/pulls/<n>/reviews/<review id>" "$orch"
 check "orchestrate: the posted review is verified" "its state is still \`COMMENTED\`" "$orch"
-check "summary: the count line" "**<N> findings:**" "$rs"
+check "summary: the count line, blocking split from non-blocking" "**<N> findings (<B> blocking, <M> non-blocking):**" "$rs"
 check "summary: the numbered findings table" "| # | Severity | Finding | Where |" "$rs"
 check "summary: worth a look" "Worth a look (not confirmed, not posted inline)" "$rs"
 check "summary: checked and found correct" "Checked and found correct" "$rs"
@@ -187,18 +187,21 @@ found="$(find "$PLUGIN/scripts" -type f -name '*.sh' -print0 | while IFS= read -
 check_eq "no unguarded array expansion in the scripts (bash 3.2 with set -u)" "" "$found"
 # bash 3.2 matches the parentheses of $( ... ) before it parses the inside: a case pattern without
 # a leading ( closes it early (a syntax error at run time that bash -n never sees); so does a
-# parenthesis or quote in a here-document inside one. tests/bash32-scan.sh finds both.
+# parenthesis or quote in a here-document inside one, and an open quote (an apostrophe) in a comment
+# inside one. tests/bash32-scan.sh finds all three.
 scan32() { bash "$HERE/bash32-scan.sh" "$@" 2>&1; }
 LINT32="$(mktemp -d)"
 # shellcheck disable=SC2016
 for s in 'x="$(case "$a" in b) echo 1 ;; esac)"' 'x=$(for n in a; do case $n in *[!a-z]*) continue ;; esac; done)' \
-    'cat <(case a in a) echo x ;; esac)' $'x="$(cat <<E\nit (is)\nE\n)"' 'x="$(echo "$(case a in a) :;; esac)")"'; do
+    'cat <(case a in a) echo x ;; esac)' $'x="$(cat <<E\nit (is)\nE\n)"' 'x="$(echo "$(case a in a) :;; esac)")"' \
+    $'x="$(\n# the lane\'s name\necho a)"' $'cat <(\necho a # a) b\n)'; do
     printf '%s\n' "$s" >"$LINT32/bad.sh"
     check_rc "the bash 3.2 scan refuses: $s" 1 "$(scan32 "$LINT32/bad.sh" >/dev/null; echo $?)"
 done
 # shellcheck disable=SC2016
 for s in 'x="$(case "$a" in (b) echo 1 ;; (*) echo 2 ;; esac)"' 'case $a in b) x="$(echo ")")" ;; esac' \
     $'x=$(cat <<E\nplain\nE\n)' $'cat <<E\nit (is) fine\nE' 'x="$(echo "${a//)/}" $((1 + (2))) "#)" )" # it is a case a) b' \
+    $'x="$(\n# a (b) "c"\necho a)" # it\'s a comment outside' \
     'x="$(jq -r '"'"'.a | if . then "x)" else "y" end'"'"' <<<"$j")"'; do
     printf '%s\n' "$s" >"$LINT32/good.sh"
     check_rc "the bash 3.2 scan allows: $s" 0 "$(scan32 "$LINT32/good.sh" >/dev/null; echo $?)"

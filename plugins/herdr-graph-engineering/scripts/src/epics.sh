@@ -289,3 +289,35 @@ epics_view_write() {
     printf '%s\n' "$key" >"$k" 2>/dev/null
     return 0
 }
+
+# epics_fit TEXT: for a new lane that names no epic. EPICS_OPEN: the open epics, one "epic <id> · <name>"
+# line each. EPIC_FIT_ID, EPIC_FIT_NAME and EPIC_FIT_WHY: the one that fits TEXT (the idea, lane name and
+# branch) best, when it is clear: each word of 4 or more letters shared with its name counts 2, with its
+# "done when" 1; it needs 2 or more and no tie. Reads only the epics file and never fails: a lane is never
+# stopped or slowed by its epic
+EPICS_OPEN="" EPIC_FIT_ID="" EPIC_FIT_NAME="" EPIC_FIT_WHY=""
+epics_fit() {
+    local out
+    EPICS_OPEN="" EPIC_FIT_ID="" EPIC_FIT_NAME="" EPIC_FIT_WHY=""
+    epics_load
+    [ "$EPICS_STATE" = ok ] || return 0
+    out="$(jq -r --arg text "$1" '
+        def words: ascii_downcase | [scan("[a-z0-9]+") | select(length >= 4)]
+            | map(select(IN("with", "from", "that", "this", "when", "into", "each", "have", "none", "lane", "epic", "work", "task") | not)) | unique;
+        ($text | words) as $t
+        | [.epics[] | select(.state == "open" and (.into // "") == "")
+            | (.name | words) as $nw | ((.done // "") | words) as $dw
+            | ($nw - ($nw - $t)) as $n | ($dw - ($dw - $t) - $n) as $k
+            | {id, name, why: ($n + $k), score: (2 * ($n | length) + ($k | length))}] as $c
+        | ($c | length) > 0 | select(.) | ($c | map(.score) | max) as $b | [$c[] | select(.score == $b)] as $top
+        | (if $b >= 2 and ($top | length) == 1 then "FIT\t\($top[0].id)\t\($top[0].name)\t\($top[0].why | join(", "))" else "NONE" end),
+          ($c[] | "epic \(.id) · \(.name)")' <<<"$EPICS_JSON" 2>/dev/null)" || return 0
+    [ -n "$out" ] || return 0
+    EPICS_OPEN="$(sed 1d <<<"$out")"
+    case "$out" in FIT$'\t'*)
+        out="${out%%$'\n'*}" out="${out#FIT$'\t'}"
+        EPIC_FIT_ID="${out%%$'\t'*}" out="${out#*$'\t'}"
+        EPIC_FIT_NAME="${out%%$'\t'*}" EPIC_FIT_WHY="${out#*$'\t'}" ;;
+    esac
+    return 0
+}

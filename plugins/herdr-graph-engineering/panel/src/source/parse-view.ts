@@ -5,7 +5,7 @@
 import {toLifecycle} from '../model/lifecycle.js';
 import {SECTION_ORDER} from '../model/derive.js';
 import {toFiles} from '../model/file-refs.js';
-import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
+import type {AnswerStats, BoardSection, BoardTask, IngestBoard, LiveAsk, CostLoop, CostMissing, CostRun, CostSum, Decision, LaneCosts, Tokens, Entered, Flow, FlowCheck, FlowPost, GateView, GhFacts, IngestFacts, Lane, Loop, MonitorCheckFailed, MonitorFacts, Orchestrator, Pause, PostEvent, Question, RepoFacts, ReviewSummary, Run, Section, Standup, StandupEntry, StartWhen, StateSpan, StatsWindow} from '../model/types.js';
 
 type Raw = Record<string, unknown>;
 
@@ -27,7 +27,7 @@ export interface Parsed {
 /** An orchestrator entry of view.json or view-repos.json, or null when it has no name. */
 function parseOrchestrator(o: Record<string, unknown>): Orchestrator | null {
   if (typeof o['name'] !== 'string' || o['name'] === '') return null;
-  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab'])};
+  return {name: o['name'], session: str(o['session'], o['name']), status: str(o['status']), pane: str(o['pane']), tab: str(o['tab']), ...(o['afk'] === true ? {afk: true} : {})};
 }
 
 /** view-repos.json text → the repository facts; null when it is not an object (an older engine has no file). */
@@ -156,6 +156,20 @@ function toMonitor(raw: unknown): MonitorFacts | undefined {
     ...((s) => (s !== null && s > 0 ? {streams: s} : {}))(n(raw['streams'])),
     ...(str(raw['source']) ? {source: str(raw['source'])} : {}),
     ...(str(raw['source_win']) ? {source_win: str(raw['source_win'])} : {}),
+    ...((f) => (f ? {check_failed: f} : {}))(toCheckFailed(raw['check_failed'])),
+  };
+}
+
+/** A failed monitor check (src/view.sh monitor.check_failed), or undefined when the view has none. */
+function toCheckFailed(raw: unknown): MonitorCheckFailed | undefined {
+  if (!isObject(raw)) return undefined;
+  const fix = isObject(raw['fix']) ? raw['fix'] : {};
+  const fails = raw['fails'];
+  return {
+    node: str(raw['node']), agent: str(raw['agent']), check: str(raw['check']), ref: str(raw['ref']), at: str(raw['at']),
+    summary: str(raw['summary']), fails: typeof fails === 'number' && Number.isFinite(fails) ? Math.floor(fails) : 0, finding: str(raw['finding']),
+    tier: raw['tier'] === 'needs' ? 'needs' : 'next',
+    fix: {kind: fix['kind'] === 'route' ? 'route' : 'rerun', text: str(fix['text'])},
   };
 }
 
@@ -472,6 +486,8 @@ function toLane(raw: unknown): Lane | null {
     ...((m) => (m ? {monitor: m} : {}))(toMonitor(raw['monitor'])),
     ...((g) => (g ? {ingest: g} : {}))(toIngest(raw['ingest'])),
     ...(isObject(raw['ingest_from']) ? {ingest_from: {lane: str(raw['ingest_from']['lane']), id: str(raw['ingest_from']['id'])}} : {}),
+    ...(Array.isArray(raw['waiting_needs']) ? {waiting_needs: raw['waiting_needs'].filter(isObject).filter((w) => typeof w['id'] === 'number')
+      .map((w) => ({session: str(w['session']), id: w['id'] as number, title: str(w['title'])}))} : {}),
     ...((lc) => (lc ? {lifecycle: lc} : {}))(toLifecycle(raw['lifecycle'])),
     gh: toGhFacts(raw['gh']),
     review: toReview(raw['review']),

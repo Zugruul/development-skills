@@ -170,5 +170,106 @@ check "one reconcile lists the agents at most 13 times (17 with its two more tic
 check "and it still records the finished agent's event" "a investigate finished-pass" \
     "$(jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json" 2>/dev/null)"
 
+echo "== perf: an event ticks only the repositories whose inputs changed since their view =="
+# a signal or a look ran a full tick of every repository (2 s each, 280 ms a running lane): now only
+# a repository with a changed lane folder or agent state, or an old view.json, is ticked
+P_REPO2="$P_TMP/repo2"
+git init -q -b main "$P_REPO2" && git -C "$P_REPO2" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+pg lane new --repo "$P_REPO2" --lane d --pattern investigate --idea x --owner graph >/dev/null
+pg lane node --repo "$P_REPO2" --lane d --node investigate --status running --agent claude-d --goal "look into x" >/dev/null
+jq '.agents.d = {name: "claude-d", pane_id: "w4:p1", agent: "claude", agent_status: "working", state_change_seq: 3, screen: ""}' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+P_EV="$XDG_STATE_HOME/herdr-graph/sessions/graph.events.json"
+pev() { jq -r '.open[] | "\(.lane) \(.node) \(.reason)"' "$P_EV" 2>/dev/null | sort; }
+# the repositories the last event tick ran (event-tick:N in the time log, src/optime.sh)
+pet() { jq -r 'select(.op | startswith("event-tick:")) | .op' "$XDG_STATE_HOME/herdr-graph/optime.jsonl" 2>/dev/null | tail -1; }
+ptn() { grep -c . "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/ticktime.jsonl" 2>/dev/null | tr -d ' '; }
+P_LD2="$(git -C "$P_REPO2" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+pg notify reconcile --session graph >/dev/null 2>&1
+pg notify reconcile --session graph >/dev/null 2>&1
+want="$(pev)"
+check_eq "nothing changed: the event ticks no repository" "event-tick:0" "$(pet)"
+check_eq "and the events are the same (a finished agent, a gone one)" "$(printf "a investigate finished-pass\nc investigate gone")" "$want"
+check_eq "golden: a full tick of every repository (the old path) gives the same events" "$want" \
+    "$(HERDR_GRAPH_EVENT_TICK_ALL=1 pg notify reconcile --session graph >/dev/null 2>&1; pev)"
+check_eq "that run ticked every repository" "event-tick:all" "$(pet)"
+pg notify reconcile --session graph >/dev/null 2>&1
+n1="$(ptn "$P_REPO")" n2="$(ptn "$P_REPO2")"
+sleep 1; touch "$P_LD2/d.yaml"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a changed lane file: only its repository ticks" "event-tick:1" "$(pet)"
+check_eq "the second repository ticked once" "$((n2 + 1))" "$(ptn "$P_REPO2")"
+check_eq "the first not at all" "$n1" "$(ptn "$P_REPO")"
+# an agent that finished: its state (status, seq) is not the one its view shows
+jq '.agents.b.agent_status = "idle" | .agents.b.state_change_seq = 4 | .agents.b.screen = "NODE investigate RESULT: pass abc1234"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+n1="$(ptn "$P_REPO")" n2="$(ptn "$P_REPO2")"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a changed agent state: only its repository ticks" "event-tick:1" "$(pet)"
+check_eq "the first repository ticked once" "$((n1 + 1))" "$(ptn "$P_REPO")"
+check_eq "the second not at all" "$n2" "$(ptn "$P_REPO2")"
+want="$(printf "a investigate finished-pass\nb investigate finished-pass\nc investigate gone")"
+check_eq "and its event is there" "$want" "$(pev)"
+check_eq "golden: the old path gives the same events" "$want" \
+    "$(HERDR_GRAPH_EVENT_TICK_ALL=1 pg notify reconcile --session graph >/dev/null 2>&1; pev)"
+# the same claims read again keep live.json's time: it is newer than view.json only for new claims
+P_LD1="$(git -C "$P_REPO" rev-parse --path-format=absolute --git-common-dir)/herdr-graph"
+touch -t 200001010000 "$P_LD1/live.json"
+touch -t 200001020000 "$P_TMP/ref.stamp"
+HERDR_GRAPH_DRIFT_AGE=0 pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "the same claims read again: live.json keeps its time" "old" "$([ "$P_LD1/live.json" -nt "$P_TMP/ref.stamp" ] && echo new || echo old)"
+check_eq "and no repository ticks" "event-tick:0" "$(pet)"
+# the state folder's fast notes (the repository map, the hook's copy note, a waiter's beat and pid note)
+# change many times a minute: they make no repository due, as in the loop's skip check (src/tickskip.sh)
+sleep 1
+P_ST="$XDG_STATE_HOME/herdr-graph"
+touch "$P_ST/repos.map" "$P_ST/hook.code" "$P_ST/sessions/graph.beat" "$P_ST/sessions/graph.waiter"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a changed repository map, hook note, beat or waiter note: no repository ticks" "event-tick:0" "$(pet)"
+rm -f "$P_ST/hook.code" "$P_ST/sessions/graph.beat" "$P_ST/sessions/graph.waiter"
+# a new claim (a node's agent printed another result) is newer than the view: its repository ticks
+jq '.agents.a.screen = "NODE investigate RESULT: fail abc1234"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+HERDR_GRAPH_DRIFT_AGE=0 pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "a new claim: its repository ticks" "event-tick:1" "$(pet)"
+check "and its event follows the new claim" "a investigate finished-fail" "$(pev)"
+# a view.json older than the event tick age is ticked again
+touch -t 200001010000 "$P_LD2/view.json"
+pg notify reconcile --session graph >/dev/null 2>&1
+check_eq "an old view: its repository ticks" "event-tick:1" "$(pet)"
+
+echo "== perf: the lanes pass waits for no engine tick (monitor finding F33) =="
+# drift.sh's event tick took 20-92 s of the pass on a busy host. A copy of the scripts whose engine
+# tick takes 8 s more stands for it: the pass (signal.sh herdr) stays under 5 s of work, and the
+# background job (signal-drift) brings the event of a new claim
+P_SC="$P_TMP/scripts-slow" P_CO="$P_ST/coalesce"
+cp -R "$PLUGIN/scripts" "$P_SC"
+mv "$P_SC/engine.sh" "$P_SC/engine-real.sh"
+# shellcheck disable=SC2016  # the wrapper expands it when it runs
+printf '#!/usr/bin/env bash\n[ "${1:-}" != tick ] || { echo tick >>"%s/slow.log"; sleep 8; }\nexec bash "%s/engine-real.sh" "$@"\n' "$P_TMP" "$P_SC" >"$P_SC/engine.sh"
+psig() { (cd "$P_REPO" && env -u HERDR_PANE_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 \
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_SIGNAL_GAP=0 HERDR_GRAPH_DRIFT_AGE=0 HERDR_PLUGIN_EVENT_JSON="" bash "$P_SC/signal.sh" herdr >/dev/null 2>&1); }
+# the job's runs so far; and wait (at most 90 s) until N are done and no pass or job holds a lock
+pjobs() { if [ -f "$P_CO/signal-drift.jsonl" ]; then wc -l <"$P_CO/signal-drift.jsonl" | tr -d ' '; else echo 0; fi; }
+pwait() {
+    local i=0
+    while [ "$i" -lt 450 ]; do
+        if [ "$(pjobs)" -ge "$1" ] && [ ! -d "$P_CO/signal-drift.run" ] && [ ! -d "$P_CO/notify-signal.run" ]; then return 0; fi
+        sleep 0.2; i=$((i + 1))
+    done
+}
+rm -rf "${P_CO:?}"; : >"$P_TMP/slow.log"
+jq '.agents.a.agent_status = "idle" | .agents.a.state_change_seq = 9 | .agents.a.screen = "NODE investigate RESULT: pass def5678"' "$P_TMP/state.json" >"$P_TMP/s.json" && mv "$P_TMP/s.json" "$P_TMP/state.json"
+psig
+check_eq "a slow engine tick: the lanes pass stays under 5 s of work" "yes" \
+    "$(w="$(jq -rs 'map(.work_ms) | max' "$P_CO/lanes.jsonl" 2>/dev/null)"; [ "${w:-99999}" -lt 5000 ] && echo yes || echo "no ($w ms)")"
+pwait 1
+check_eq "the slow tick ran in the background job" "yes" "$([ -s "$P_TMP/slow.log" ] && [ "$(jq -rs 'map(.work_ms) | max' "$P_CO/signal-drift.jsonl" 2>/dev/null)" -ge 8000 ] && echo yes || echo no)"
+check "and the job's look brings the event of the new claim" "a investigate finished-pass" "$(pev)"
+check_eq "the job's own look starts no other job" "1 no" "$(sleep 1; echo "$(pjobs) $([ -d "$P_CO/signal-drift.run" ] || [ -e "$P_CO/signal-drift.want" ] && echo yes || echo no)")"
+# an event that folds into a running look of the job still gets its job
+: >"$P_CO/signal-drift.want"
+(cd "$P_REPO" && env -u HERDR_PANE_ID PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$P_TMP" HERDR_ENV=1 HERDR_GRAPH_USE_LOCAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 \
+    HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_SIGNAL_GAP=0 bash "$P_SC/notify.sh" signal --read >/dev/null 2>&1)
+pwait 2
+check_eq "a signal that waits when a --read look starts gets its job" "2" "$(pjobs)"
+
 export XDG_STATE_HOME="$P_STATE_OLD"
 rm -rf "${P_TMP:?}"

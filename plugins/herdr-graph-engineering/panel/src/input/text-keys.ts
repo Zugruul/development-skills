@@ -12,7 +12,7 @@
 import type {EditOp} from '../model/editor.js';
 import type {Intent} from '../state/intent.js';
 
-export type TextIntent = Extract<Intent, {type: 'text' | 'edit' | 'submit' | 'back' | 'move' | 'page'}>;
+export type TextIntent = Extract<Intent, {type: 'text' | 'edit' | 'submit' | 'back' | 'move' | 'page' | 'answerFile'}>;
 
 /** Bracketed paste: the terminal marks a paste, so no line of it is an Enter. */
 export const PASTE_ON = '\x1b[?2004h';
@@ -28,6 +28,8 @@ const ALT: Readonly<Record<string, EditOp>> = {b: 'wordLeft', d: 'wordDelete', f
 
 const text = (t: string): TextIntent => ({type: 'text', text: t});
 const op = (o: EditOp): TextIntent => ({type: 'edit', op: o, count: 1});
+/** Alt+1 to Alt+9: a file of the answer box's question. */
+const fileKey = (key: string): TextIntent | null => (/^[1-9]$/.test(key) ? {type: 'answerFile', index: Number(key) - 1} : null);
 
 /** The modifier bits that mean "by word": Alt (2), Ctrl (4), Meta (32); Shift and the locks do not. */
 const byWord = (mod: number): boolean => ((mod - 1) & (2 | 4 | 32)) !== 0;
@@ -41,6 +43,7 @@ function coded(code: number, mod: number): TextIntent | null {
   if (code < 32 || (code >= 57344 && code <= 63743)) return null;
   const ch = String.fromCodePoint(code);
   const known = ((mod - 1) & 4 ? CTRL : ALT)[ch.toLowerCase()];
+  if (((mod - 1) & (4 | 32)) === 0 && (mod - 1) & 2 && fileKey(ch)) return fileKey(ch);
   if (word) return known ? op(known) : null;
   return text((mod - 1) & 1 ? ch.toUpperCase() : ch);
 }
@@ -164,7 +167,7 @@ export function createTextKeys(emit: (intent: TextIntent) => void, later: Later 
         s = s.slice(1 + key.length);
         if (key === '\x1b') push({type: 'back'});
         else if (key === '\r' || key === '\n') push(text('\n'));
-        else { const o = ALT[key.toLowerCase()]; push(o ? op(o) : null); }
+        else { const o = ALT[key.toLowerCase()]; push(o ? op(o) : fileKey(key)); }
         continue;
       }
       const esc = s.indexOf('\x1b');

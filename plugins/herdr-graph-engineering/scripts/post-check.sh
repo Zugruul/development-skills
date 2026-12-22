@@ -7,12 +7,13 @@
 # or the poster's corrected copy when it reported deviations). The checks of references/reviews.md,
 # step 5 and 6, for the lane's own pull request (lane.sh: .pr, else the facts):
 #   - the posting file is whole before anything is compared: its ## Findings and ## Replies sections
-#     (each empty or "none" outside its ### items), every finding with a Where line (file and lines)
+#     (each empty, "none" or "none (<reason>)" outside its ### items), every finding with a Where line (file and lines)
 #     and a comment body, every reply with a #discussion_r<id> URL and its text (the lines after its
 #     "Verdict: <word>" line; a one-line "Verdict: <text>" alone, more than a verdict word: that
 #     text), and a "Reviewed at
 #     <commit>" line equal to the reviewed head; the summary holds its "Prompt for AI Agents" block, unless
-#     it is a round of no findings ("**0 findings.**" alone, references/review-summary.md);
+#     it is a round of no findings ("**0 findings.**" alone, references/review-summary.md) or of
+#     non-blocking findings only ("(0 blocking, <M> non-blocking)" in its count line);
 #   - the pull request is still at the reviewed head (headRefOid): a moved head means a new round;
 #   - review ID is COMMENTED (never APPROVED or CHANGES_REQUESTED), at the head the review node ran on,
 #     and its body equals the summary file (references/review-summary.md);
@@ -25,7 +26,8 @@
 #     line range, with its comment body; none missing, none extra;
 #   - the --reply comments are exactly the posting file's replies: each in the thread of the comment
 #     its "### <URL>" names, with its text; none missing, none extra, and no reply by the post's
-#     author since the post step started left unreported.
+#     author since the post step started left unreported. Without --reply, the replies are those
+#     replies by the post's author since the post step started (the ones post-copy.sh writes).
 # Lists are read on every page (gh api --paginate). All hold: lane.sh posted --review <its html_url>
 # --url <each inline comment, then each reply> --head <its commit> --path <the summary file>, then
 # POST OK <lane> <node> <url> (<n> inline, <n> replies). Else one POST BAD: <what> line each, nothing
@@ -118,16 +120,23 @@ ph="$(jq -r '.headRefOid // ""' <<<"$pv")"
 if [ -z "$ph" ]; then fail "the pull request head is unknown"
 elif [ "$ph" != "${head:-$commit}" ]; then fail "the pull request head is at $ph, not the reviewed head ${head:-$commit}: a new review round must run"; fi
 # the summary holds the fix prompt the retry gives the implementer (references/review-summary.md);
-# a round of no findings has none: its count line is "**0 findings.**" alone
-grep -qE '^\*\*0 findings\.\*\*[[:space:]]*$' "$summary" || grep -q 'Prompt for AI Agents' "$summary" || fail 'the summary has no "Prompt for AI Agents" block'
+# a round of no findings has none: its count line is "**0 findings.**" alone; for a round of
+# non-blocking findings only (the count line "**<N> findings (0 blocking, <M> non-blocking):**")
+# it is optional: such a round sends nothing back
+grep -qE '^\*\*0 findings\.\*\*[[:space:]]*$' "$summary" ||
+    grep -qE '^\*\*[0-9]+ findings? \(0 blocking, [0-9]+ non-blocking\):\*\*' "$summary" ||
+    grep -q 'Prompt for AI Agents' "$summary" || fail 'the summary has no "Prompt for AI Agents" block'
 
 cm="$(list "$api/$num/comments")" || die "gh: could not read the review comments: $(head -1 <<<"$cm")" 1
 rep="$(printf '%s\n' ${replies[@]+"${replies[@]}"} | jq -Rsc 'split("\n") | map(select(. != "") | tonumber)')"
+# no --reply list: the replies by the post's author since the post step started (its run), as post-copy.sh
+# writes them in the posting copy
+auto=false; [ ${#replies[@]} -gt 0 ] || auto=true
 
 # One jq pass: the posting file (raw) against the comments and reviews. Prints BAD, NOTE and URL lines.
 # the comments and reviews through files: a long review history can be larger than one argument
 # may be (128 KiB on Linux)
-out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "$all") --argjson rep "$rep" --argjson id "$review" \
+out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "$all") --argjson rep "$rep" --argjson auto "$auto" --argjson id "$review" \
     --arg me "$author" --argjson since "$since" --arg head "${head:-$commit}" --arg pr "$pr" '
     def trim: sub("^\\s+"; "") | sub("\\s+$"; "");
     def epoch: (. // "") | (sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601?) // 0;
@@ -135,17 +144,18 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
     def section($n): ("\n" + .) | [splits("\n## ")] | .[1:] | map(select((split("\n")[0] | trim) == $n))[0] // "" | split("\n")[1:] | join("\n");
     def items: ("\n" + .) | [splits("\n### ")] | .[1:] | map({head: (split("\n")[0] | trim), lines: split("\n")[1:]});
     def has_section($n): ("\n" + .) | [splits("\n## ")] | .[1:] | any(.[]; (split("\n")[0] | trim) == $n);
-    # the text of a section before its first item: nothing, or "none"
-    def stray: ("\n" + .) | [splits("\n### ")][0] | trim | ascii_downcase | . != "" and . != "none";
+    # the text of a section before its first item: nothing, "none", or "none (<a short reason>)"
+    def stray: ("\n" + .) | [splits("\n### ")][0] | trim | ascii_downcase | . != "" and (test("^none(\\s*\\(.*\\))?\\.?$"; "s") | not);
     # a regex capture kept as null when it fails, so the item stays and is refused
     def cap($re): [capture($re)?][0] // null;
     def rng($p; $a; $b): "\($p):\($a)" + (if $a != $b then "-\($b)" else "" end);
     def crng: rng(.path; (.start_line // .line); .line);
     $c[0] as $c | $rv[0] as $rv |
+    (if $auto then [$c[] | select((.user.login // "") == $me and .in_reply_to_id != null and (.created_at | epoch) >= $since) | .id] else $rep end) as $rep |
     . as $text
     | ($text | section("Findings") | items | map(
         (.lines | length) as $len
-        | (.lines | to_entries | map(select(.value | (test("^\\s*$") or test("^- ")) | not)) | .[0].key // $len) as $k
+        | (.lines | to_entries | map(select(.value | (test("^\\s*$") or test("^- ") or test("^\\s+\\S")) | not)) | .[0].key // $len) as $k
         | (.lines[:$k] | map(select(test("^- Where: "))) | .[0] // "") as $w
         | ($w | cap("`(?<path>[^`]+)`, lines? (?<a>[0-9]+)(-(?<b>[0-9]+))?")) as $m
         | (.lines[:$k] | map(select(test("^- Pull request that should change: "))) | .[0] // "" | sub("^- Pull request that should change: "; "") | trim) as $fpr
@@ -159,7 +169,8 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
         | (.lines | map(select(test("^Verdict:")) | sub("^Verdict:\\s*"; "")) | join("\n") | trim) as $verdict
         | {url: .head, target: ((.head | cap("discussion_r(?<i>[0-9]+)") | .i? // "0") | tonumber),
            body: (if $rest != "" then $rest
-                  elif ($verdict | ascii_downcase | sub("[.!]$"; "") | IN("wrong", "already fixed", "changed by another pull request", "contradiction resolved")) then ""
+                  elif ($verdict | ascii_downcase | sub("[.!]$"; "") | IN("wrong", "already fixed", "changed by another pull request", "contradiction resolved",
+                      "fixed", "partly fixed", "not fixed", "conceded", "disputed")) then ""
                   else $verdict end),
            also: [(.lines | join("\n") | trim)]})) as $wantr
     # the shape first: both sections there, no text outside an item, every item whole, the head named
@@ -223,13 +234,14 @@ out="$(jq -Rrs --slurpfile c <(printf '%s' "$cm") --slurpfile rv <(printf '%s' "
           | "NOTE\treview \(.id) by \(.user.login // "unknown") at the reviewed head is \(.state) (not this post)"),
       ($inline[] | "URL\t\(.html_url // "")"),
       ($got[] | select(.c != null) | "URL\t\(.c.html_url // "")"),
-      "INLINE\t\($inline | length)")
+      "INLINE\t\($inline | length)", "REPLIES\t\($rep | length)")
     ' "$posting")" || die "could not check $posting against the API answers" 1
 while IFS=$'\t' read -r k v; do [ "$k" != BAD ] || fail "$v"; done <<<"$out"
 notes="$(sed -n 's/^NOTE\t/NOTE: /p' <<<"$out")"
 links=()
 while IFS=$'\t' read -r k v; do [ "$k" != URL ] || [ -z "$v" ] || links+=(--url "$v"); done <<<"$out"
 inline="$(sed -n 's/^INLINE\t//p' <<<"$out")"
+nrep="$(sed -n 's/^REPLIES\t//p' <<<"$out")"
 [ -z "$notes" ] || printf '%s\n' "$notes"
 if [ -n "$bad" ]; then
     printf 'POST BAD: %s\n' "${bad%$'\n'}" | sed '2,$s/^/POST BAD: /'
@@ -237,4 +249,4 @@ if [ -n "$bad" ]; then
 fi
 out="$(bash "$HERE/lane.sh" posted --repo "$repo" --lane "$lane" --node "$node" --review "$url" ${links[@]+"${links[@]}"} --head "$commit" --path "$summary" 2>&1)" ||
     die "lane.sh posted: $out" 1
-printf 'POST OK %s %s %s (%s inline, %s replies)\n' "$lane" "$node" "$url" "${inline:-0}" "${#replies[@]}"
+printf 'POST OK %s %s %s (%s inline, %s replies)\n' "$lane" "$node" "$url" "${inline:-0}" "${nrep:-0}"

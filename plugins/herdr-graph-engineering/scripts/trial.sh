@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # trial.sh -- runs a program for a trial (a measurement, a capture, a check by hand) that can open
-# nothing on the user's screen. For the graph panel, and for any program that can open a browser.
+# nothing on the user's screen and does not change the clipboard. For the graph panel, and for any program that can open a browser.
 # Usage: trial.sh DIR COMMAND [ARG...]
 #   DIR       a folder of the trial (T="$(mktemp -d)"); DIR/opened gets one line for each call of an opener
 #   COMMAND   for example: node panel/dist/panel.mjs --view-dir DIR/view --width 120 --height 40
@@ -19,6 +19,12 @@ shift
 for o in xdg-open wslview open explorer.exe cmd.exe rundll32.exe notepad.exe sensible-browser x-www-browser; do
     # shellcheck disable=SC2016  # the stub's own variables
     printf '#!/bin/sh\nprintf "%%s\\n" "${0##*/} $*" >>"${0%%/bin/*}/opened"\n' >"$t/bin/$o"
+    chmod +x "$t/bin/$o"
+done
+# the clipboard programs (a copy in the panel): the text goes to DIR/clipboard, never to the user's clipboard
+for o in clip.exe pbcopy wl-copy xclip; do
+    # shellcheck disable=SC2016  # the stub's own variables
+    printf '#!/bin/sh\ncat >"${0%%/bin/*}/clipboard"\n' >"$t/bin/$o"
     chmod +x "$t/bin/$o"
 done
 s="$t/bin/xdg-open"

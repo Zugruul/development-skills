@@ -107,9 +107,11 @@ x_p4() { # REPO PRESET...
         printf '400\t1\tS\t02:00\t5.0\t1.0\t163016\tnode /opt/p/herdr-graph-engineering/panel/dist/panel.mjs\n'
     } >"$X_TMP/ps.tsv"
     mkdir -p "$top/.git/herdr-graph" && printf '[{"lane": "a", "state": "monitoring", "status": "open", "attention": []}]' >"$top/.git/herdr-graph/view.json"
+    # the ticks of a busy host: a minute each. Their time is the host's load, not the health this checks
+    jq -cn '(now | floor) as $t | range(20) | {scope: ("lane", "full"), ts: $t, total_ms: 60000}' >"$top/.git/herdr-graph/ticktime.jsonl"
     for p in "$@"; do
         case "$p" in
-            plugin-health) args=(--set cpus=1000) ;;
+            plugin-health) args=(--set cpus=1000 --set tick_p50_max_s=1000 --set op_max_s=1000) ;;
             plugin-perf) args=(--set cpus=1000 --set "disk_paths=$X_TMP/a b") ;;
             monitor-system-metrics) args=(--set cpus=1000 --set mem_pct=101) ;;
             *) args=() ;;

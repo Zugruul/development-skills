@@ -7,7 +7,8 @@
 #           moves only between monitoring, done and closed: never planning to merged, never merged.
 #   paused: a stored user order (engine.sh pause|resume), not a state.
 #   needs:  derived, never stored: true while a question of the user's is open.
-#   shown:  closed > done > merged > needs > paused > state; a monitor lane: closed > needs > done >
+#   shown:  closed > done > merged > needs > paused > state (a done lane whose open pull request waits for
+#           the user's merge, merge_asked: needs); a monitor lane: closed > needs > done >
 #           paused > monitoring (an open user request shows under NEEDS YOU, also when it is done).
 # shellcheck disable=SC2016,SC2034
 
@@ -36,8 +37,12 @@ LANE_STATES="queued planning working reviewing landable merged done closed monit
 #   report_evidence  a report lane passed with its report file, or posted its reviews (or the user said no)
 #   report_done      a report lane whose check is met: the engine moves it to done
 #   shown            the state a reader shows
+#   gates_off($n)    node $n is a gate the engine skipped by the gates setting ("gates off"): it counts
+#                    as passed (done, result pass) for the nodes that need it, as merge.sh counts it
 STATE_JQ='
     def deps($n): .graph[$n].needs // [];
+    def gates_off($n): (.graph[$n].gate // null) != null and .nodes[$n].status == "skipped"
+        and (.nodes[$n].by // "") == "setting" and (.nodes[$n].words // "gates off") == "gates off";
     def isplan($n): . as $l | ($n | test("^(re)?plan($|-)")) or ($l.graph[$n].agent | IN("planner", "task-surveyor"))
         or (($l.graph[$n].agent == "reviewer" or $l.graph[$n].human != null)
             and ($l | deps($n) | length) > 0 and all($l | deps($n)[]; . as $d | $l | isplan($d)));
@@ -87,8 +92,16 @@ STATE_JQ='
         | if $to == "" then null else ($l | downstream($to)) as $down | [held_reviews[] | select(. as $r | $down | index($r))][0] end;
     # the post step of a review, or null
     def post_step_of($r): . as $l | [.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0];
-    # the round of a review, for its labels: its runs (lane.sh node counts each start), at least one
-    # more than the retries of its retry target
+    # the review round of $r, as engine.sh retry_changes counts it: 1 + the changes verdicts it sent
+    # back to its retry target (the history lines "<r> asked for changes, retry <to> ..." of lane.sh
+    # retry). A gate failure that retried the same target and a re-run after a moved head add none.
+    # A post step reads it before the own line of its round: post_holds keeps the retry until the post.
+    def changes_rounds($r): (.graph[$r].retry.to // "") as $t
+        | if $t == "" then 0 else [(.history // [])[] | strings | select(contains(" \($r) asked for changes, retry \($t) "))] | length end;
+    def review_round($r): changes_rounds($r) + 1;
+    # each run of a review as its own round: its runs, at least one more than the retries of its retry
+    # target. Only for the once-per-round AFK record of a post (engine.sh afk_post_decided), where a
+    # re-run after a moved head is a new post; the briefs and the round limit use review_round.
     def round_of($r): [(.nodes[$r].runs // 0), ((.nodes[.graph[$r].retry.to // "-"].retries // 0) + 1)] | max;
     def over($n): (.nodes[$n].status // "waiting") | IN("done", "skipped");
     # a node marked after_merge waits for the merge: before it, it is no current node and no pass
@@ -144,6 +157,14 @@ STATE_JQ='
     def reopen_done: (.state // "") == "done" and ((.definition.pr // "merged") == "merged")
         and (.user_done // "") == "" and (.restored // null) == null
         and (report_lane | not) and (monitor_lane | not) and (open_prs | length) > 0;
+    # a node of a done lane ran again (.run_after_done, lane.sh node and retry) while its own pull request
+    # is open: the lane is open again, its state follows its nodes. A merged or closed one stays final
+    def own_pr_open: (.facts.pr.state // "") == "OPEN" and (.facts.pr.error // null) == null;
+    def reopen_run: . as $l | (.state // "") == "done" and (.run_after_done // null) != null and own_pr_open
+        and (monitor_lane | not) and any(.graph | keys_unsorted[]; ($l.graph[.].after_merge // false) != true
+            and (($l.nodes[.].status // "waiting") | IN("done", "skipped") | not));
+    # the open question of a done lane whose own pull request is open: merge it, or keep it
+    def merge_asked: any((.questions // [])[]; .kind == "merge" and .answer == null);
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
     # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
@@ -177,7 +198,7 @@ STATE_JQ='
                 or (($l | reworked) and ($a | IN("planning", "working", "reviewing", "landable", "merged"))
                     and ($b | IN("planning", "working", "reviewing", "landable")))
                 # done while a pull request of the lane is still open (reopen_done): back to its state
-                or ($a == "done" and ($l | reopen_done) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
+                or ($a == "done" and ($l | reopen_done or reopen_run) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
@@ -214,6 +235,7 @@ STATE_JQ='
         | if monitor_lane then
               (if $s == "closed" then $s elif needs then "needs" elif $s == "done" then $s
                elif (.paused // null) != null then "paused" else $s end)
+          elif $s == "done" and merge_asked then "needs"
           elif $s == "closed" or $s == "done" or $s == "merged" then $s
           elif (.paused // null) != null then
               (if any((.questions // [])[]; .kind == "hold-release" and .answer == null) then "needs" else "paused" end)
@@ -260,6 +282,7 @@ WHY_JQ='
     def check_passed: (.conclusion // "" | IN("SUCCESS", "NEUTRAL", "SKIPPED")) or (.state // "") == "SUCCESS";
     def next_step_of($section; $am; $waits; $queue; $ci_ignored): . as $l
         | if $section == "closed" or $section == "done" then null
+          elif .state == "done" and merge_asked then {station: "merge", waits_for: "your merge: merge it, or keep it open"}
           elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: "the engine releases its agents"}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n

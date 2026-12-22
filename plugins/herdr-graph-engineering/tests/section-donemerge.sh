@@ -2,7 +2,7 @@
 # section-donemerge.sh -- sourced by run-tests.sh; do not run standalone.
 # A lane whose definition ends before the merge (pr: draft or pr: ready) reaches DONE with its PR
 # open. When that PR merges later, the engine settles the lane exactly once (E.1, E.2): it stays
-# DONE, the open questions are withdrawn (the close question stays), and the merge is recorded.
+# DONE, the open questions are withdrawn (the merge question too: the close question is asked now), and the merge is recorded.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
 DM_TMP="$(mktemp -d)"
@@ -30,7 +30,7 @@ for kind in draft ready; do
     if [ "$kind" = draft ]; then dmgh "$l" "$num" OPEN true; else dmgh "$l" "$num" OPEN false; fi
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     check "pr: $kind, complete: done with its PR open" "done" "$(dml "$l" .state)"
-    check "auto-close off: the close question is asked" "close" "$(dml "$l" '[.questions[] | select(.answer == null) | .kind] | join(" ")')"
+    check "its PR is open: the merge question is asked, no close question" "merge" "$(dml "$l" '[.questions[] | select(.answer == null) | .kind] | join(" ")')"
     dm lane ask --repo "$DM_REPO" --lane "$l" --kind human --text "which name?" >/dev/null
     dmgh "$l" "$num" MERGED false
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
@@ -38,7 +38,7 @@ for kind in draft ready; do
     check "pr: $kind: the lane is settled" "1" "$(settles "$l")"
     check "pr: $kind: it stays done" "done" "$(dml "$l" .state)"
     check "pr: $kind: the open question is withdrawn" "(withdrawn: the PR merged)" "$(dml "$l" '[.questions[] | select(.kind == "human") | .answer] | join(" ")')"
-    check "pr: $kind: the close question stays open" "close" "$(dml "$l" '[.questions[] | select(.answer == null) | .kind] | join(" ")')"
+    check "pr: $kind: the merge question gives way to the close question" "close" "$(dml "$l" '[.questions[] | select(.answer == null) | .kind] | join(" ")')"
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     dm engine tick --repo "$DM_REPO" >/dev/null 2>&1
     check "pr: $kind: more ticks settle it no more" "1" "$(settles "$l")"

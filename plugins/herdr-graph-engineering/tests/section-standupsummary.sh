@@ -232,6 +232,39 @@ id1="$(ssids | grep '/a.yaml$')"
 printf 'b\n' >"$SSI/a.new" && mv "$SSI/a.new" "$SSI/a.yaml"
 check_rc "a rewrite of the same size in the same second gives a new stamp" 1 "$([ "$(ssids | grep '/a.yaml$')" = "$id1" ] && echo 0 || echo 1)"
 
+echo "== view-standup.stamps: a tick with no cleared lane change stats no cleared file =="
+# since "start" the key holds every cleared lane file: hundreds of stats each tick on a slow drive.
+# The cleared lines come from the cache while the cleared folder keeps its stamp
+SSC="$SS_TMP/stampcache"
+mkdir -p "$SSC/closed/cleared"
+printf 'o\n' >"$SSC/o.yaml"; printf 'c\n' >"$SSC/closed/c.yaml"
+for n in 1 2 3; do printf 'x%s\n' "$n" >"$SSC/closed/cleared/x$n.yaml"; done
+# ssc [CACHE]: the ids since the start; the paths standup_stamps was asked to stat go to $SSC.paths
+# shellcheck source=/dev/null
+ssc() { ( . "$PLUGIN/scripts/src/standup.sh"
+    eval "orig_$(declare -f standup_stamps)"
+    # shellcheck disable=SC2329  # replaces the sourced function, called by standup_summary_ids
+    standup_stamps() { tee -a "$SSC.paths" | orig_standup_stamps; }
+    STANDUP_SUMMARY_ALL=1 standup_summary_ids "$SSC" ${1:+"$1"} 2>&1 ); }
+plain="$(ssc)"
+first="$(ssc "$SSC.stamps")"
+check_eq "the first run with the cache gives the same lines" "$plain" "$first"
+: >"$SSC.paths"
+second="$(ssc "$SSC.stamps")"
+check_eq "the next run gives the same lines" "$plain" "$second"
+check_eq "and stats no cleared lane file, only their folder" "0|1" \
+    "$(tr '\0' '\n' <"$SSC.paths" | grep -c '/cleared/x')|$(tr '\0' '\n' <"$SSC.paths" | grep -c '/cleared$')"
+# a cleared lane file written as lane.sh writes it (a new file moved over the old one)
+printf 'y2\n' >"$SSC/closed/cleared/x2.new" && mv "$SSC/closed/cleared/x2.new" "$SSC/closed/cleared/x2.yaml"
+check_eq "a cleared lane file rewritten: its new stamp, the same lines as without the cache" "$(ssc)" "$(ssc "$SSC.stamps")"
+check_rc "the rewritten file's stamp changed" 1 "$([ "$(ssc | grep '/x2.yaml$')" = "$(printf '%s\n' "$plain" | grep '/x2.yaml$')" ] && echo 0 || echo 1)"
+printf 'x4\n' >"$SSC/closed/cleared/x4.yaml"
+check "a new cleared lane file is listed" "/closed/cleared/x4.yaml" "$(ssc "$SSC.stamps")"
+rm -f "$SSC.stamps"
+# shellcheck disable=SC1091  # sourced at run time
+check_eq "within the period (no STANDUP_SUMMARY_ALL) no cache is written" "absent" \
+    "$( ( . "$PLUGIN/scripts/src/standup.sh"; standup_summary_ids "$SSC" "$SSC.stamps" >/dev/null ); [ -f "$SSC.stamps" ] && echo present || echo absent)"
+
 echo "== view-standup.json: a failed build says why, never \"needs a newer engine\" =="
 # a jq program the jq on PATH cannot compile (the jq 1.7.1 case): one stderr line with the jq error,
 # the reason in view-standup.error for the panel, the last good summary kept; a good build removes it

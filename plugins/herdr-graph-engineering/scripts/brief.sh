@@ -110,9 +110,26 @@ followup_record() {
     mkdir -p "$fd" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --arg q "$seq" --arg s "$sum" --argjson t "$(date +%s)" \
         '{agent: $a, at: $t, file: $f, seq: $q, sum: $s}' >"$fd/$agent.json" 2>/dev/null
 }
+# a session need linked to the lane of this agent (session.sh add --list needs --lane L --repo R)
+# now waits for that lane: it leaves NEEDS YOU while the lane works (src/view.sh WAITING_NEEDS_JQ).
+# One NOTE line per such need, so the orchestrator knows the item is held
+held_note() {
+    # shellcheck source=/dev/null  # common.sh is loaded only in this subshell; its globals stay there
+    ( . "$HERE/src/common.sh" >/dev/null 2>&1 || exit 0
+      for sf in "$(session_dir)"/*.yaml; do
+          [ -f "$sf" ] || continue
+          read_json "$sf" 2>/dev/null | jq -r '(.needs // [])[] | select((.lane // "") != "" and (.repo // "") != "")
+              | [(.id | tostring), .lane, .repo, (if (.title // "") != "" then .title else (.text // "" | split("\n") | .[0]) end)] | join("\u001f")' 2>/dev/null
+      done | while IFS=$'\037' read -r nid nlane nrepo ntitle; do
+          lf="$(lane_file "$nrepo" "$nlane" 2>/dev/null)" && [ -f "$lf" ] || continue
+          read_json "$lf" 2>/dev/null | jq -e --arg a "$agent" 'any((.nodes // {})[]; .agent == $a)' >/dev/null 2>&1 || continue
+          printf 'NOTE: needs #%s "%s" now waits for this lane\n' "$nid" "$ntitle"
+      done ) 2>/dev/null || true
+}
 sent() { # how, what Herdr showed
     followup_record
     printf 'SENT %s bytes of %s to %s (%s, 1 submit); %s\n' "$bytes" "$file" "$agent" "$1" "$2"
+    held_note
     # the agent took this later text, so it took an earlier queued steer too (Addition 13)
     rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers/${agent:?}.json" 2>/dev/null
     exit 0
@@ -124,6 +141,7 @@ queued_or_sent() { # how
     if grep -qiE 'queued' <<<"$SCREEN_TEXT"; then
         followup_record
         printf 'QUEUED %s bytes of %s to %s (%s, 1 submit); its client shows it queued: the agent reads it after its current call. Do not send it again.\n' "$bytes" "$file" "$agent" "$1"
+        held_note
         # the engine watches it: unread for HERDR_GRAPH_STEER_UNREAD seconds is a DO line (engine.sh agent_watch)
         sdir="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/steers"
         mkdir -p "$sdir" 2>/dev/null && jq -cn --arg a "$agent" --arg f "$file" --argjson t "$(date +%s)" '{agent: $a, at: $t, file: $f}' >"$sdir/$agent.json" 2>/dev/null

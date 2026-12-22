@@ -70,7 +70,8 @@ test('a task with pull requests has a marker and is closed; one with none has no
     assert.match(fence, /^ {2}▸ ! paint-fence/);
     assert.match(yard, /^ {4}● sweep-yard/);
     assert.equal(fence.indexOf('paint-fence'), yard.indexOf('sweep-yard'));
-    assert.ok(!lines.some((l) => l.includes('#712')));
+    assert.ok(!lines.some((l) => l.includes('● #712')), 'no line of a pull request while folded');
+    assert.match(fence, /#712 #715/, 'the PRs column names them');
   }
 });
 
@@ -140,12 +141,12 @@ test('- and + leave the pull requests as they are; the cursor of a pull request 
 test('Enter, o and a click on the number open the pull request; a move, a hover and a click beside it open nothing', () => {
   const state = on(prId(PRS[0] as Pr), UNFOLDED);
   for (const type of ['activate', 'openPr'] as const) assert.deepEqual(act(state, {type})[1], OPEN_URL);
-  const [picked, effect] = click(UNFOLDED, '#712');
+  const [picked, effect] = click(UNFOLDED, '● #712', '#712');
   assert.deepEqual([effect, at(picked), picked.inPlace, picked.screen], [OPEN_URL, prId(PRS[0] as Pr), null, 'epics']);
-  const [beside, none] = click(UNFOLDED, '#712', 'draft');
+  const [beside, none] = click(UNFOLDED, '● #712', 'draft');
   assert.deepEqual([none, at(beside)], [null, prId(PRS[0] as Pr)]);
   assert.equal(act(on(FENCE, UNFOLDED), {type: 'move', delta: 1})[1], null);
-  const p = place(UNFOLDED, '#712');
+  const p = place(UNFOLDED, '● #712', '#712');
   const [over, nothing] = act(UNFOLDED, {type: 'hover', ...p});
   assert.deepEqual([over.hoverLink, over.pointer, nothing], [PRS[0]?.url, 'pointer', null]);
 });
@@ -165,10 +166,10 @@ test('a click on the marker or on a number is never the first click of a second 
   const [first] = click(marker, '! paint-fence', 'paint-fence');
   assert.deepEqual([first.inPlace, at(first)], [null, FENCE], 'it only selects');
   assert.equal(click(first, '! paint-fence', 'paint-fence')[0].inPlace?.key, `${ROOT}#paint-fence`, 'the second click opens');
-  const [number] = click(UNFOLDED, '#712');
-  const [beside, none] = click(number, '#712', 'draft');
+  const [number] = click(UNFOLDED, '● #712', '#712');
+  const [beside, none] = click(number, '● #712', 'draft');
   assert.equal(none, null);
-  assert.deepEqual(click(beside, '#712', 'draft')[1], OPEN_URL);
+  assert.deepEqual(click(beside, '● #712', 'draft')[1], OPEN_URL);
   // also the marker of an epic
   const [epicShut] = click(ON, '▾ New fence', '▾');
   assert.deepEqual([...click(epicShut, '▸ New fence', 'New')[0].epicsFolds], ['-e:fence']);
@@ -261,7 +262,7 @@ test('another top tab closes the details and control is as it was', () => {
 test('the pointer is a hand on the marker, the number and the tabs of the details', () => {
   const open = act(on(FENCE, UNFOLDED), {type: 'activate'})[0];
   const ctx = ctxOf(open);
-  for (const p of [place(open, '▾ ! paint-fence', '▾'), place(open, '#712'), {line: (ctx.layout.detail?.top ?? 0) + 1, col: (ctx.layout.detail?.left ?? 0) + 14}]) assert.equal(interactiveAt(open, p.line, p.col, ctx), true);
+  for (const p of [place(open, '▾ ! paint-fence', '▾'), place(open, '● #712', '#712'), {line: (ctx.layout.detail?.top ?? 0) + 1, col: (ctx.layout.detail?.left ?? 0) + 14}]) assert.equal(interactiveAt(open, p.line, p.col, ctx), true);
 });
 
 // ---- the empty line between two epics ----

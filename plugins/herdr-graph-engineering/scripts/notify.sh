@@ -17,7 +17,12 @@
 #                                      Every pass that pushes also runs the reload of a self-update:
 #                                      /reload-plugins once per update into an idle Claude Code
 #                                      orchestrator, then one wake prompt (src/events.sh reload_push)
-#   notify.sh signal [--delay S]       reconcile and push for every session (the lane hooks)
+#   notify.sh signal [--delay S]       reconcile and push for every session (the lane hooks). It reads
+#                                      view.json as it is and ends in seconds; the agents' screens and
+#                                      the tick of the changed repositories (drift.sh) run in a
+#                                      background job, which then runs --read
+#   notify.sh signal --read            the same look, with no background job
+#   notify.sh signal --drift           that background job (coalesced as signal-drift)
 #   notify.sh tick                     the graph panel's turn: reconcile, a full sweep when one is
 #                                      due, push
 #   notify.sh sweep                    a full reconcile and push for every session (Herdr startup)
@@ -26,10 +31,10 @@
 #                                      the panel's click: clear the orchestrator's input box and type
 #                                      prompt I (from 0) of its needs entry N, then one Enter (none
 #                                      when the box could not be seen to clear)
-#                                      (src/events.sh click_prompt; exit 1: nothing typed, and why;
-#                                      while the orchestrator works the click waits, and a click
-#                                      on the waiting prompt cancels it)
-#                                      A click waits 60 s at most, and never under AFK. A push
+#                                      (src/events.sh click_prompt; exit 1: not submitted, and why;
+#                                      while the orchestrator works the prompt goes to it as a
+#                                      queued message, herdr agent prompt)
+#                                      A push
 #                                      first removes a typed prompt left unsent for 60 s (or
 #                                      under AFK), only while the box holds exactly that text
 #   notify.sh prompt --session S --retry  the panel's poll: type the waiting prompt once the
@@ -41,13 +46,14 @@
 #                                      mark the lane's matching open events handled (--node -: the
 #                                      lane's own): no reminder and no second message until the
 #                                      facts change (a new RESULT line or question, a new gate run,
-#                                      a status change). Exit 1: nothing open matches
+#                                      a status change). Exit 1: nothing open matches; exit 3:
+#                                      the event state stays locked (LOCKED), retry
 #   notify.sh answered --repo R --lane L --node N  (lane.sh answer) the node's question is acknowledged
 #   notify.sh gate --repo R --lane L --node N     a gate that ran in its tab recorded itself: an event
-#                                      until acknowledged or the lane closes
+#                                      until acknowledged, superseded or the lane closes
 #   notify.sh recorded --repo R --lane L --node N  (engine.sh tick) the engine recorded a finished
 #                                      RESULT itself (reason recorded-<result>): an event until it is
-#                                      acknowledged or the lane closes
+#                                      acknowledged, superseded or the lane closes
 #   notify.sh feedback --repo R --lane L [--note DUE]  (engine.sh tick) auto-done is refused because
 #                                      feedback is due: one feedback-due event for the lane
 #   notify.sh monitor-finding --repo R --lane L --id F --round N [--close] [--note T]
@@ -67,7 +73,8 @@
 #   cleanup-leftover  git left a record folder behind: show the user the whole line; never delete
 #                     it unasked
 #   pr-conflicts      the lane's own open pull request conflicts with its base: merge origin/<base>
-#                     into the lane branch and push (the lane stays out of landable until then)
+#                     into the lane branch and push (the lane stays out of landable until then); with
+#                     auto-resolve-conflicts on, the engine sent its implementer the brief and acks it
 #   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"
@@ -83,8 +90,12 @@
 # notifications}. One event per key (repo, lane, node, reason, run, record count, ref). A key is
 # sent once; one that clears and comes back within a minute is not sent again. "stopped" must hold
 # 30 s. Delivered events stay open until the lane's facts change. A reminder follows after 5 and
-# 15 minutes (also as a Herdr notification); with the second one the lane is marked "needs manual
-# intervention" in the graph panel. A lane's question waiting for the user reminds the user only. A message carries
+# 15 minutes (also as a Herdr notification); with the second one an event that waits for the user
+# marks the lane "needs manual intervention" under NEEDS YOU, and one of the orchestrator adds an
+# "‼ orchestrator:" line to the lane (src/view.sh). A gate or engine record (gate-*, recorded-*)
+# never escalates: it closes by itself (auto-acked: superseded by <what>) when the lane merges or
+# is done, its node runs again or records a newer result, or once delivered with no DO line left
+# for its node. A lane's question waiting for the user reminds the user only. A message carries
 # lane and node names and a reason code, never any text of an agent: a pushed message looks like
 # typing, so agent text in it could pass as the user's words.
 # Times (seconds): HERDR_GRAPH_STOP_HOLD 30, HERDR_GRAPH_REARM 60, HERDR_GRAPH_REMIND_1 300,
@@ -125,7 +136,7 @@ epoch_guard
 USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding [options] (see the header of notify.sh)"
 cmd="${1:-}"
 case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding) shift ;; *) usage "$USAGE" ;; esac
-session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0
+session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -141,6 +152,7 @@ while [ $# -gt 0 ]; do
         --note) need_value "$1" $#; note="$2"; shift 2 ;;
         --round) need_value "$1" $#; round="$2"; shift 2 ;;
         --close) close=1; shift ;;
+        --read | --drift) part="${1#--}"; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
@@ -158,9 +170,43 @@ pending) [ -n "$session" ] || usage "$USAGE"; pending "$session" ;;
 push) [ -n "$session" ] || usage "$USAGE"; push "$session"; reload_push "$session" ;;
 signal)
     export HERDR_GRAPH_EVENT=1
+    # the lanes pass times its steps (step:NAME in the time log, src/optime.sh ot_step)
+    # shellcheck disable=SC2034  # read by src/optime.sh ot_step
+    OT_STEPS=1
     # the delay inside the coalesced pass: a burst of signals leaves one waiting process, the others
     # fold into its pending run and end at once
-    signal_pass() { sleep "$delay"; for s in $(sessions); do reconcile "$s" 0; push "$s"; reload_push "$s"; done; }
+    # drift.sh ran in this pass and took nearly all of its time (20-92 s on a busy host: it waits for
+    # the engine tick of each changed repository). It runs in a job of its own (drift_pass): the pass
+    # reads the view as it is, and the job's own look (--read) brings the events of what it changed.
+    # The note signal-drift.want, not a variable, asks for the job: a signal that folds into a --read
+    # pass still gets its job, and a --read look asks for none, so the two never start each other.
+    want="$LOOP_STATE_DIR/coalesce/signal-drift.want"
+    drift_pass() {
+        bash "$HERE/drift.sh" --quiet --max-age "$DRIFT_AGE" >/dev/null 2>&1
+        bash "$HERE/notify.sh" signal --read
+        # a "stopped" event counts only after it held: a lanes pass of its own (it sleeps the hold, so
+        # the next job must not wait for it) looks again
+        [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || ! grep -qs "$STOPPED_RE" "$(session_dir)"/*.events.json ||
+            (env -u COALESCE_NEST HERDR_GRAPH_AFTER_DRIFT=1 HERDR_PLUGIN_EVENT_JSON="" nohup bash "$HERE/signal.sh" herdr >/dev/null 2>&1 </dev/null &)
+    }
+    if [ "$part" = drift ]; then
+        coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" signal-drift drift_pass
+        exit 0
+    fi
+    [ "$part" = read ] || { mkdir -p "${want%/*}" && : >"$want"; }
+    # shellcheck disable=SC2034  # read by src/events.sh scan
+    SCAN_NO_DRIFT=1
+    signal_pass() {
+        local all
+        sleep "$delay"
+        all="$(sessions)"
+        if [ -e "$want" ]; then
+            rm -f "$want"
+            # not in this pass's note of waits (COALESCE_NEST): the job is no part of the pass
+            [ -z "$all" ] || (env -u COALESCE_NEST nohup bash "$HERE/notify.sh" signal --drift >/dev/null 2>&1 </dev/null &)
+        fi
+        for s in $all; do reconcile "$s" 0; ot_step_begin; push "$s"; ot_step push; reload_push "$s"; ot_step reload-push; done
+    }
     # a steady stream of agent events runs one pass per HERDR_GRAPH_SIGNAL_GAP seconds (5) or more,
     # not back to back: the events of the wait fold into the next pass (src/coalesce.sh --gap)
     coalesce --gap "${HERDR_GRAPH_SIGNAL_GAP:-5}" --gap-max "$SIGNAL_GAP_MAX" notify-signal signal_pass ;;
@@ -192,8 +238,10 @@ prompt)
 ack)
     if [ -z "$session" ] || [ -z "$lane" ]; then usage "notify.sh ack --session S --lane L [--node N] [--reason R] [--note T]"; fi
     ! looks_secret "$note" || die "SECRET: that looks like a token, key or password; it is never stored" 2
-    acked="$(ack_events "$session" "$lane" "$node" "$reason" "$note")" ||
+    acked="$(ack_events "$session" "$lane" "$node" "$reason" "$note")" || {
+        [ $? -ne 2 ] || die "LOCKED: the event state of session $session is busy; nothing was acknowledged, retry" 3
         die "NOTHING TO ACK: no open event matches lane $lane${node:+ node $node}${reason:+ reason $reason} (notify.sh list --session $session)" 1
+    }
     printf '%s\n' "$acked"
     # an acked follow-up round is handled: its record goes, so the engine says it no more (engine.sh followup_results)
     if grep -q ' do-followup-result$' <<<"$acked"; then

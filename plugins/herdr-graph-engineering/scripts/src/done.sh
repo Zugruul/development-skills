@@ -9,6 +9,7 @@
 #   complete   a definition that ends before the merge (pr: draft or pr: ready): landable, the
 #              pull request a draft (draft) or marked ready (ready), every custom criterion met,
 #              and no open question of the user's (the retry-clock advice is not one)
+#              (merge.sh run --words, the user's word, changes such a definition to pr: merged)
 #   settled    the lane's own pull request verified MERGED (engine.sh E.1). Nothing else: a merge
 #              into another base or an unmet after-merge criterion is a follow-up note
 #   after_merge_lines   the work planned after the merge (engine.sh close-on-merge waits for it)

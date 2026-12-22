@@ -150,3 +150,15 @@ export function fileButtonList(files: readonly FileRef[] | undefined, options: r
   const b = fileButtons(files, options ?? []);
   return [...b.options.flatMap((o) => (o.button ? [o.button] : [])), ...b.others];
 }
+
+/** The most files of the answer popup a key opens (Alt+1 to Alt+9). */
+export const ANSWER_FILE_KEYS = 9;
+
+/** What a click on one file of the answer popup opens: the path itself, or the folder of a file that never opens (the card's rule). */
+export const fileTarget = (f: FileRef): string => target(f);
+
+/** A path in at most `width` columns: a long one keeps its end (the file name) after …; the click still opens the full path. */
+export function shortPath(path: string, width: number): string {
+  if (path.length <= width) return path;
+  return width <= 1 ? '…' : `…${path.slice(path.length - (width - 1))}`;
+}

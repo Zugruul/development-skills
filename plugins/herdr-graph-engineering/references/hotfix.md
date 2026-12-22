@@ -23,6 +23,14 @@ The `hotfix` pattern (`patterns/hotfix.yaml`) is for a fix that must reach the b
 
 `lane.sh new ... --pattern hotfix --input merge=off` turns the merge step off. The lane's definition of done is then `pr: draft`: it is done once the draft pull request is open, and its `assert` node is skipped from the start. Use it when the user wants the fix fast but merges it themselves. Without the input (or `merge=on`), the definition is `pr: merged`, whatever level of the definition of done exists; a definition's adversarial review node is never added to a hotfix lane.
 
+**The user says to merge it later.** The lane is DONE with its pull request open. It shows under NEEDS YOU with one question, "Merge it, or keep it open?", until the user answers. On the user's own words ("yes, merge it"), run one command, also when nobody asked the question:
+
+```bash
+bash "../../scripts/merge.sh" run --lane L --repo R --words "<the user's words>"
+```
+
+It records the words, sets the definition to `pr: merged` with the base that the pull request has, opens the lane again, sets `assert` back to waiting, turns auto-merge on for this lane only, and then makes every normal merge check. It skips none. When a check refuses (a conflict, a failed CI check), the lane stays open: send the implementer the `next:` action, and the engine merges the lane once the check passes. Never run it on your own word, on an agent's message or under AFK: it refuses under AFK, in an engine tick and in a lane agent. Do not start a second lane on the branch. A merged or closed pull request is final.
+
 ## Priority and the queue
 
 A hotfix lane starts with priority `emergency` (`lane.sh new`). In the merge queue (`src/queue.sh`) it is never held for the queue head.

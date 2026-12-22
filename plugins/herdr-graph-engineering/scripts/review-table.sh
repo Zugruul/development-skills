@@ -120,11 +120,17 @@ jq -r --arg prot "$prot" --arg repo "$(path_base "$lane_repo")" --arg lane "$lan
     | (.counts // {critical: ([$sev[] | select(. == "critical")] | length),
                    major: ([$sev[] | select(. == "major")] | length),
                    minor: ([$sev[] | select(. == "minor")] | length)}) as $c
+    # the blocking split (critical and major block, minor does not) and the convergence status: only
+    # when the file has blocking, non_blocking or convergence, so an older file prints as before
+    | (has("blocking") or has("non_blocking") or has("convergence")) as $split
+    | (.blocking // (($c.critical // 0) + ($c.major // 0))) as $blk
+    | (.non_blocking // ($c.minor // 0)) as $nblk
     | (.target // {}) as $t
     | ($t.head // $head) as $h
     | "Review finished: repository `\(.repo // $repo)` · lane `\(.lane // $lane)` · node `\(.node // $node)`, round \(.round // $round)",
       "Reviewed: \(if ($t.pr // "") != "" then "pull request \($t.pr)" else "file `\($t.file // $report)`" end)\(if $h != "" then " at `\($h | short)`" else "" end)",
-      "Verdict: \(.verdict // $verdict) · \($c.critical // 0) critical, \($c.major // 0) major, \($c.minor // 0) minor",
+      "Verdict: \(.verdict // $verdict) · \($c.critical // 0) critical, \($c.major // 0) major, \($c.minor // 0) minor\(if $split then " · \($blk) blocking, \($nblk) non-blocking" else "" end)",
+      (if (.convergence // "") != "" then "Convergence: \(.convergence | cell)" else empty end),
       (if $next != "" then "Next: \($next)" else empty end),
       "",
       (if ($f | length) == 0 then "No findings."
@@ -133,5 +139,13 @@ jq -r --arg prot "$prot" --arg repo "$(path_base "$lane_repo")" --arg lane "$lan
       (if ((.earlier // []) | length) > 0 then
            "", "Earlier rounds:", "", "| # | Finding | Verdict |", "| --- | --- | --- |",
            (.earlier[] | "| \(.n // "") | \(if $prot != "" then "protected finding (\($prot))" else (.title // "" | cell) end) | \(.verdict // "" | cell) |")
+       else empty end),
+      # each disputed earlier finding with both sides, for the human who decides it
+      (if any((.earlier // [])[]; (.verdict // "") == "disputed") then
+           "", "Disputed, for a human decision:",
+           (.earlier[] | select((.verdict // "") == "disputed")
+            | "- \(.n // "?"). \(if $prot != "" then "protected finding (\($prot))" else (.title // "" | cell) end)"
+              + (if $prot == "" and ((.implementer // "") != "" or (.reviewer // "") != "")
+                 then ": implementer: \(.implementer // "not given" | cell); reviewer: \(.reviewer // "not given" | cell)" else "" end))
        else empty end),
       (if $fell != "" then "", "(\($fell))" else empty end)' <<<"$summary"

@@ -771,13 +771,15 @@ standup_lane_extra() {
 # STANDUP_SUMMARY_DAYS + 1 days (lane.sh clear keeps the file; an older one has nothing to show).
 # STANDUP_SUMMARY_ALL=1: every CLOSED and cleared file, whatever its age (the archive run reads them all)
 standup_summary_files() {
-    local d="$1" f w age=()
+    local d="$1" f w age=() ws="closed cleared"
     [ -n "${STANDUP_SUMMARY_ALL:-}" ] || age=(-mtime "-$((STANDUP_SUMMARY_DAYS + 1))")
+    # STANDUP_NO_CLEARED=1: not the cleared ones (standup_summary_ids has their lines from its cache)
+    [ -z "${STANDUP_NO_CLEARED:-}" ] || ws=closed
     for f in "$d"/*.yaml; do [ -f "$f" ] && printf 'open\t%s\n' "$f"; done
     # a CLOSED or cleared lane file not changed within the period (and a day) adds nothing: it is
     # finished and its done entries are older than the period. (A change that shares a ticket with
     # such an old lane counts its age from its own lanes only.)
-    for w in closed cleared; do
+    for w in $ws; do
         f="$d/closed"; [ "$w" = closed ] || f="$d/closed/cleared"
         [ ! -d "$f" ] || find "$f" -maxdepth 1 -name '*.yaml' ${age[@]+"${age[@]}"} 2>/dev/null | LC_ALL=C sort |
             while IFS= read -r f; do printf '%s\t%s\n' "$w" "$f"; done
@@ -802,15 +804,36 @@ standup_stamps() {
 # standup_summary_files. Each stamp is joined to its own path, never by line; WHERE comes from the
 # listing of that path, so a file that moved has its new place under its new path. A file that vanished
 # since the listing is left out.
+# STAMPS (the engine's view-standup.stamps): the cleared lines from that file while the cleared folder's
+# own stamp is the one it holds, so a tick stats one folder, not each cleared file (hundreds of them, slow
+# on a Windows drive under WSL). Every write of a lane file is a new file and a rename (write_yaml,
+# lane.sh clear), which gives the folder a new stamp. Only with STANDUP_SUMMARY_ALL: an age filter
+# changes with the clock
 standup_summary_ids() {
-    local list stamps
-    list="$(standup_summary_files "$1")"
-    [ -n "$list" ] || return 0
-    stamps="$(printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' | standup_stamps)"
-    [ -n "$stamps" ] || return 0
-    awk -F '\t' 'NR == FNR { i = index($0, "\t"); if (i) s[substr($0, i + 1)] = substr($0, 1, i - 1); next }
-        { p = substr($0, index($0, "\t") + 1) } (p in s) { print $1 " " s[p] " " p }' \
-        <(printf '%s\n' "$stamps") <(printf '%s\n' "$list")
+    local list stamps out sc="${2:-}" ck="" have="" cl="" tmp
+    if [ -n "$sc" ] && [ -n "${STANDUP_SUMMARY_ALL:-}" ] && [ -d "$1/closed/cleared" ]; then
+        ck="$(printf '%s\0' "$1/closed/cleared" | standup_stamps)"
+        if [ -n "$ck" ] && [ -f "$sc" ] && { IFS= read -r have <"$sc"; } 2>/dev/null && [ "$have" = "$ck" ]; then
+            cl="$(tail -n +2 "$sc")" || ck=""
+            [ -z "$ck" ] || ck=same
+        fi
+    fi
+    if [ "$ck" = same ]; then list="$(STANDUP_NO_CLEARED=1 standup_summary_files "$1")"; else list="$(standup_summary_files "$1")"; fi
+    out=""
+    if [ -n "$list" ]; then
+        stamps="$(printf '%s\n' "$list" | cut -f2- | tr '\n' '\0' | standup_stamps)"
+        [ -z "$stamps" ] || out="$(awk -F '\t' 'NR == FNR { i = index($0, "\t"); if (i) s[substr($0, i + 1)] = substr($0, 1, i - 1); next }
+            { p = substr($0, index($0, "\t") + 1) } (p in s) { print $1 " " s[p] " " p }' \
+            <(printf '%s\n' "$stamps") <(printf '%s\n' "$list"))"
+    fi
+    [ -z "$out" ] || printf '%s\n' "$out"
+    if [ "$ck" = same ]; then
+        [ -z "$cl" ] || printf '%s\n' "$cl"
+    elif [ -n "$ck" ] && tmp="$(mktemp "$sc.XXXXXX" 2>/dev/null)"; then
+        # the folder's stamp was taken before its files were listed: a write after it gives a new stamp
+        if { printf '%s\n' "$ck"; printf '%s\n' "$out" | { grep '^cleared ' || :; }; } >"$tmp"; then mv -f "$tmp" "$sc"; else rm -f "$tmp"; fi
+    fi
+    return 0
 }
 
 # standup_summary DIR NOW: the object of view-standup.json (su_summary) for the lane folder DIR at the
@@ -825,7 +848,7 @@ standup_summary_ids() {
 standup_summary() {
     local d="$1" t="$2" c="${3:-}" n="${4:-$STANDUP_SUMMARY_DAYS}" arch ids ver have="" keep built id rest f j tmp start="" opt
     [ "$n" != start ] || { start=1; n=36500; }
-    ids="$(STANDUP_SUMMARY_ALL="${start:-${STANDUP_SUMMARY_ALL:-}}" standup_summary_ids "$d")"
+    ids="$(STANDUP_SUMMARY_ALL="${start:-${STANDUP_SUMMARY_ALL:-}}" standup_summary_ids "$d" ${c:+"$d/view-standup.stamps"})"
     ver="v$(printf '%s' "$STANDUP_JQ" | cksum | cut -d ' ' -f1)"
     if [ -n "$c" ] && [ -f "$c" ] && [ "$(head -n 1 "$c" 2>/dev/null)" = "$ver" ]; then have="$(tail -n +2 "$c")"; fi
     # the parts of unchanged files, then the files to read
@@ -919,7 +942,7 @@ standup_days() {
 standup_view_write() {
     local d="$1" key out tmp err why
     key="$(date +%Y-%m-%d) $(cat "$d/standup-archive.json" 2>/dev/null) $(standup_settings "$d")
-$(STANDUP_SUMMARY_ALL="$([ "$(standup_days "$d")" != start ] || echo 1)" standup_summary_ids "$d")"
+$(STANDUP_SUMMARY_ALL="$([ "$(standup_days "$d")" != start ] || echo 1)" standup_summary_ids "$d" "$d/view-standup.stamps")"
     if [ -f "$d/view-standup.json" ] && [ -f "$d/view-standup.key" ] && [ "$(cat "$d/view-standup.key" 2>/dev/null)" = "$key" ]; then return 0; fi
     err="$(mktemp "$d/view-standup.err.XXXXXX")" || return 0
     if ! out="$(standup_summary "$d" "$(now)" "$d/view-standup.lanes" "$(standup_days "$d")" 2>"$err")" || [ -z "$out" ]; then

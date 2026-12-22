@@ -161,3 +161,37 @@ version_above() {
     done
     return 1
 }
+
+# stale_passes REPO LANE-JSON HEAD BASE: "<node>\t<kind>" (kind gate, review or implementer) for
+# each pass that does not hold on HEAD (pass_holds): a done gate or review after the lane's last
+# implementer node, and in a hotfix lane that last implementer node itself. Its commit is its
+# recorded head, else its start_head. One rule for merge.sh (its refusal), lane.sh (an implementer's
+# new head sends them back to waiting) and engine.sh (no landable while one is stale).
+# A review that does not need the last implementer node reviewed something else (a plan): its pass
+# does not hang on the head. A skipped implementer node changed nothing.
+stale_passes() {
+    local n kind passed
+    while IFS=$'\t' read -r n kind passed; do
+        [ -n "$n" ] || continue
+        ! pass_holds "$1" "${passed#-}" "$3" "$4" || continue
+        printf '%s\t%s\n' "$n" "$kind"
+    done <<<"$(jq -r '. as $l
+    | def before($n): ($l.graph[$n].needs // [])[] | ., before(.);
+      [$l.graph | to_entries[] | select((.value.access == "write" or ((.value.agent // "") | test("implementer")))
+          and $l.nodes[.key].status != "skipped") | .key] as $impls
+    | ($impls - [$impls[] | before(.)]) as $last
+    | .nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
+    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))
+          and (($last | length) == 0 or any(before($n); IN($last[])))
+          # a hotfix lane has no gate: its last implementer node is the one record of the head it checked
+          or ($l.pattern == "hotfix" and IN($n; $last[]))))
+    | [$n, (if ($g.gate // "") != "" then "gate" elif (($g.agent // "") | test("review")) then "review" else "implementer" end), ($s.head // $s.start_head // "-")] | @tsv' <<<"$2")"
+}
+
+# lane_base REPO LANE-JSON: the base a lane's own diff is compared with: its pull request's base
+# (else main), origin/<base> when the clone has it. No fetch.
+lane_base() {
+    local b
+    b="$(jq -r 'if (.facts.pr.baseRefName // "") != "" then .facts.pr.baseRefName else "main" end' <<<"$2")"
+    if git -C "$1" rev-parse --verify -q "refs/remotes/origin/$b" >/dev/null; then printf 'origin/%s' "$b"; else printf '%s' "$b"; fi
+}

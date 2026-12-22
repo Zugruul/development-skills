@@ -21,7 +21,7 @@ qgh() { # lane checks-json: the lane's open PR at its branch head with these che
 LINT='[{"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "FAILURE", "name": "lint", "detailsUrl": "https://github.com/o/r/actions/runs/7/job/43"}]'
 git -C "$Q_REPO" worktree add -q -b feat/c "$Q_TMP/wt-c" main
 git -C "$Q_TMP/wt-c" commit -q --allow-empty -m "docs: c"
-qc lane new --repo "$Q_REPO" --lane c --pattern solo --idea x --gate true --branch feat/c >/dev/null
+qc lane new --repo "$Q_REPO" --lane c --pattern solo --idea x --gate true --branch feat/c --reuse-branch >/dev/null
 qc lane set --repo "$Q_REPO" --lane c --key pr --value https://github.com/o/r/pull/9 >/dev/null
 for n in impl tests review; do qc lane node --repo "$Q_REPO" --lane c --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 qc session automerge on --repo "$Q_REPO" --lane c >/dev/null
@@ -68,7 +68,7 @@ check "auto-merge in the file is ignored and said" "ignored repository setting a
 check "afk too" "ignored repository setting afk" "$out"
 check "auto-merge stays off" "AUTOMERGE off" "$(qc session setting auto-merge status --repo "$Q_REPO" --lane x 2>/dev/null)"
 check "the committed default lets the lane merge" "MERGE READY c" "$(qc merge check --repo "$Q_REPO" --lane c 2>&1)"
-check "the allowed keys are one list (browser-forbid and monitor_allow: restrictions, they start nothing)" "REPO_SETTING_KEYS=\"ignore-ci gate gate-policy browser-forbid monitor_allow\"" "$(cat "$PLUGIN/scripts/src/common.sh")"
+check "the allowed keys are one list (browser-forbid and monitor_allow: restrictions, plan-format and pr-abbrev: how a plan and a PR show; they start nothing)" "REPO_SETTING_KEYS=\"ignore-ci gate gate-policy browser-forbid monitor_allow plan-format pr-abbrev build_output\"" "$(cat "$PLUGIN/scripts/src/common.sh")"
 
 echo "== ci: the setting command and the old toggles are one store (G.2) =="
 qc session setting auto-close on --repo "$Q_REPO" --lane c >/dev/null
@@ -132,7 +132,7 @@ qmerges() { grep -c '^pr merge' "$Q_TMP/gh.log"; }
 qlane() { # lane: a landable lane with auto-merge on and an open pull request
     git -C "$Q_REPO" worktree add -q -b "feat/$1" "$Q_TMP/wt-$1" main
     git -C "$Q_TMP/wt-$1" commit -q --allow-empty -m "docs: $1"
-    qc lane new --repo "$Q_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" >/dev/null 2>&1
+    qc lane new --repo "$Q_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --reuse-branch >/dev/null 2>&1
     qc lane set --repo "$Q_REPO" --lane "$1" --key pr --value https://github.com/o/r/pull/9 >/dev/null
     for n in impl tests review; do qc lane node --repo "$Q_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null 2>&1; done
     qc session automerge on --repo "$Q_REPO" --lane "$1" >/dev/null

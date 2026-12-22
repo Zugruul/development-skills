@@ -33,7 +33,7 @@ defn_path() { # level repo -> the file of that level
 
 # The problems of a definition (JSON list) as lines; nothing when it is valid.
 DEFN_CHECK_JQ='
-    if type != "array" then ["the definition is a list of conditions"] else
+    if type != "array" then ["the definition is a list of conditions, one per line, such as: - pr: merged"] else
     . as $d
     | [ ([.[] | select(type == "object" and has("pr"))] | length) as $n
         | if $n != 1 then (if $n == 0 then "exactly one pr entry is needed" else "two pr entries" end) else empty end,

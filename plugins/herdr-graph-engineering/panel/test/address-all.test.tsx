@@ -114,3 +114,27 @@ test('screen: the NEEDS YOU header shows [address all] left of [collapse], and N
   assert.equal(sent[0]?.type, 'addressAll');
   app.unmount();
 });
+
+test('screens: key N sends the same message on the epics and the standup screen as on the control screen', () => {
+  const [, control] = update(INITIAL, {type: 'addressAll'}, ctxFor(INITIAL));
+  assert.equal(control?.type, 'addressAll');
+  for (const screen of ['epics', 'standup'] as const) {
+    const st: PanelState = {...INITIAL, screen};
+    const [next, e] = update(st, {type: 'addressAll'}, ctxFor(st));
+    assert.deepEqual(e, control, screen);
+    assert.doesNotMatch(next.message, /acts on the control screen/, screen);
+  }
+});
+
+test('screen: on the epics screen, N sends the address-all message', async () => {
+  const sent: Effect[] = [];
+  const app = render(<App initial={{needsOpen: true, screen: 'epics'}} source={new MockSource(SNAP)} effects={{run: async (x) => { sent.push(x); return OK; }}} size={{columns: 80, rows: 30}} mouse={false} />);
+  await new Promise((r) => setTimeout(r, 5));
+  app.stdin.write('N');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.doesNotMatch(strip(app.lastFrame()), /acts on the control screen/);
+  const e = sent.find((x): x is AddressAll => x.type === 'addressAll');
+  assert.ok(e, 'an addressAll effect is sent');
+  assert.ok(e.sends.every((s) => s.message.startsWith('Address all NEEDS YOU items v1\n')));
+  app.unmount();
+});

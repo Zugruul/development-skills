@@ -8,13 +8,14 @@ import {laneKey, wrap} from './derive.js';
 import {factsStatus} from './facts.js';
 import {clockText} from './stats.js';
 import {windowFor} from './scroll.js';
+import {epicsConfigScroll} from './epics-cells.js';
 import {lookScroll} from './look-cells.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import {caretAtCell, EDITOR_MAX_ROWS, editorRows, editorWidth, type EditorView} from './editor-cells.js';
 import {detailBodyRows, POPUP_FIXED_ROWS, popupTextWidth, popupWidth, type PanelLayout} from './layout.js';
 import {tabsOf, type DetailTab, type Intent} from '../state/intent.js';
 import {isTextPopup, type Extent, type Popup} from '../state/update.js';
-import type {Line} from './lines.js';
+import type {Line, Seg} from './lines.js';
 import {START_MARK, type Row} from './row-model.js';
 import {detailLines, graphHead, pauseLines, reportView} from './detail-lines.js';
 import type {GraphView} from './flow.js';
@@ -377,11 +378,18 @@ export function popupBox(state: {readonly popup: Popup | null}, ctx: {readonly p
     case 'answer': case 'setup': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 2 + draftRows + choiceRows.length; break;
     case 'pick': content = 1 + p.refs.length + 1; break;
     case 'outline': case 'files': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows) + 1; break;
-    case 'look': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
+    case 'look': case 'epicsConfig': content = 1 + linesRows(ctx.popup.total, ctx.popup.rows); break;
   }
   const buttonLine = top + content;
   return {top, left, width: popupWidth(columns), height: content + 2, textLeft: left + 2, buttonLine, buttons: popupButtons(p),
     choiceLine: choiceRows.length ? buttonLine - draftRows - choiceRows.length : -1, choices, choiceRows, draft};
+}
+
+/** The line of each row of the epics settings popup in its lines: the first line that carries its index. */
+export function configRowLines(lines: readonly Line[]): number[] {
+  const out: number[] = [];
+  lines.forEach((l, n) => { for (const s of l) if (s.epicsConfig !== undefined && out[s.epicsConfig] === undefined) out[s.epicsConfig] = n; });
+  return out;
 }
 
 /** The files popup's first line on screen: the window that keeps the cursor's line in view. */
@@ -396,6 +404,11 @@ export function fileScroll(total: number, rows: number, cursor: number): number 
  * LinesView scrolls them.
  */
 export function popupLinkAt(state: {readonly popup: Popup | null}, ctx: {readonly popup: LinesExtent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): string | null {
+  return popupSegAt(state, ctx, columns, line, col)?.open ?? null;
+}
+
+/** The segment of a popup's scrollable lines at a pane line and column, or null (popupLinkAt). */
+function popupSegAt(state: {readonly popup: Popup | null}, ctx: {readonly popup: LinesExtent; readonly lanes?: ReadonlyMap<string, Lane>; readonly real?: ReadonlyMap<string, string>}, columns: number, line: number, col: number): Seg | null {
   const p = state.popup;
   const lines = ctx.popup.lines;
   const box = popupBox(state, ctx, columns);
@@ -406,7 +419,7 @@ export function popupLinkAt(state: {readonly popup: Popup | null}, ctx: {readonl
   if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
   let x = box.textLeft;
   for (const s of lines[first + at] ?? []) {
-    if (col >= x && col < x + s.text.length) return s.open ?? null;
+    if (col >= x && col < x + s.text.length) return s;
     x += s.text.length;
   }
   return null;
@@ -417,7 +430,18 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
   const box = popupBox(state, ctx, columns);
   if (!box) return null;
   const inside = line >= box.top && line < box.top + box.height && col >= box.left && col < box.left + box.width;
-  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' || state.popup?.kind === 'look' ? 'close' : null;
+  if (!inside) return state.popup?.kind === 'help' || state.popup?.kind === 'alerts' || state.popup?.kind === 'stats' || state.popup?.kind === 'why' || state.popup?.kind === 'rounds' || state.popup?.kind === 'note' || state.popup?.kind === 'look' || state.popup?.kind === 'epicsConfig' ? 'close' : null;
+  if (state.popup?.kind === 'epicsConfig') {
+    // a row toggles (model/epics-cells.ts epicsConfigLines); the window follows the cursor (epicsConfigScroll)
+    const lines = ctx.popup.lines ?? [];
+    const rowLines = configRowLines(lines);
+    const win = windowFor(lines.length, ctx.popup.rows);
+    const first = epicsConfigScroll(rowLines, lines.length, ctx.popup.rows, state.popup.cursor);
+    const at = line - (box.top + 2);
+    if (at < 0 || at >= Math.min(win.rows, lines.length - first)) return null;
+    const row = (lines[first + at] ?? []).find((s) => s.epicsConfig !== undefined)?.epicsConfig;
+    return row === undefined ? null : {type: 'epicsConfigSet', op: 'toggle', row};
+  }
   if (state.popup?.kind === 'look') {
     // a row's ‹ or › steps that kind (model/look-cells.ts lookLines); the lines start under the border and the title,
     // in the window that follows the cursor (lookScroll); the scroll hint and the rows below the window are not rows
@@ -445,8 +469,10 @@ export function popupClick(state: {readonly popup: Popup | null}, ctx: {readonly
     const b = choiceRow.find((x) => col >= box.textLeft + x.from && col < box.textLeft + x.to);
     return b ? b.intent : null;
   }
-  const link = popupLinkAt(state, ctx, columns, line, col);
-  if (link) return {type: 'open', url: link};
+  const hit = popupSegAt(state, ctx, columns, line, col);
+  // a file of the answer popup opens as the card's buttons do; the popup and its text stay
+  if (hit?.files) return {type: 'openFiles', paths: hit.files};
+  if (hit?.open) return {type: 'open', url: hit.open};
   // a click in the text: the cursor goes there (after the › mark and its space)
   if (box.draft && line < box.buttonLine && line >= box.buttonLine - box.draft.rows.length) return {type: 'caret', at: caretAtCell(box.draft, line - box.buttonLine + box.draft.rows.length, col - box.textLeft - 2)};
   if (line !== box.buttonLine) return null;

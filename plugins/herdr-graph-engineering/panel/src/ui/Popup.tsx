@@ -20,6 +20,8 @@ import type {RenderedHeading} from '../model/markdown-cells.js';
 import {theme} from './theme.js';
 import {LOOK_SCROLL_KEYS, lookLines, lookScroll} from '../model/look-cells.js';
 import type {Look} from '../model/look.js';
+import {epicsConfigLines, epicsConfigScroll} from '../model/epics-cells.js';
+import type {EpicsConfig} from '../model/epics-config.js';
 
 interface Props {
   readonly popup: PopupState;
@@ -39,6 +41,8 @@ interface Props {
   readonly hoverLink?: string | null;
   /** The Look, for the Look popup. */
   readonly look?: Look;
+  /** The settings of the epics screen, for its popup. */
+  readonly epicsConfig?: EpicsConfig;
   /** The text typed in the answer box since this was drawn. */
   readonly typing?: ScreenState;
 }
@@ -64,7 +68,7 @@ function Buttons({popup, note = ''}: {readonly popup: PopupState; readonly note?
 }
 
 /** A box drawn over the list: answer, confirm, help or problems. Long content scrolls. */
-export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null, look, typing}: Props) {
+export function Popup({popup, lane, columns, listHeight, alertsAll, message, snap, headings = [], real, hoverLink = null, look, epicsConfig, typing}: Props) {
   const tw = popupTextWidth(columns);
   const inner = popupInnerRows(listHeight);
   // a plan approval question's own options, on as many lines as they need above the draft
@@ -90,9 +94,9 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
       )}
       {popup.kind === 'note' && (
         <>
-          <Text bold>{popup.title === 'archive' ? 'Standup archive: older and shared updates' : popup.title === 'alert' ? 'Why this panel alert happened' : 'Standup note: select it and copy it into Slack'}</Text>
+          <Text bold>{popup.title === 'archive' ? 'Standup archive: older and shared updates' : popup.title === 'alert' ? 'Why this panel alert happened' : popup.title === 'monitor' ? 'Why this monitor check failed' : 'Standup note: select it and copy it into Slack'}</Text>
           <LinesView lines={notePopupLines(popup.text, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.note} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
-          <Text color={theme.dim}>{popup.title === 'archive' ? 'Esc or A closes' : popup.title === 'alert' ? 'Esc or w closes' : 'Esc or c closes'}</Text>
+          <Text color={theme.dim}>{popup.title === 'archive' ? 'Esc or A closes' : popup.title === 'alert' || popup.title === 'monitor' ? 'Esc or w closes' : 'Esc or c closes'}</Text>
         </>
       )}
       {popup.kind === 'outline' && (
@@ -114,6 +118,16 @@ export function Popup({popup, lane, columns, listHeight, alertsAll, message, sna
           <Text bold>Stats: each number with its source and coverage</Text>
           <LinesView lines={statsLines(snap, tw)} scroll={popup.scroll} rows={inner - POPUP_FIXED_ROWS.stats} keys={SCROLL_KEYS} hoverOpen={hoverLink} />
           <Text color={theme.dim}>Esc or M closes</Text>
+        </>
+      )}
+      {popup.kind === 'epicsConfig' && epicsConfig && (
+        <>
+          <Text bold>Epics screen: what shows</Text>
+          {(() => {
+            const {lines, rowLines} = epicsConfigLines(epicsConfig, popup.cursor, tw);
+            const rows = inner - POPUP_FIXED_ROWS.epicsConfig;
+            return <LinesView lines={lines} scroll={epicsConfigScroll(rowLines, lines.length, rows, popup.cursor)} rows={rows} keys="↑↓ row" />;
+          })()}
         </>
       )}
       {popup.kind === 'look' && look && (

@@ -17,10 +17,10 @@ G_DIR="$G_REPO/.git/herdr-graph"
 ge() { local s="$1"; shift; (cd "$G_REPO" && unset HERDR_PANE_ID HERDR_GRAPH_IN_TICK && export XDG_CONFIG_HOME="$G_TMP/config" PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$G_TMP" GH_STUB_DIR="$G_TMP" NO_COLOR=1 && gh_run "$s" "$@"); }
 gl() { if [ -f "$G_DIR/$1.yaml" ]; then yq -r "$2" "$G_DIR/$1.yaml"; else yq -r "$2" "$G_DIR/closed/$1.yaml"; fi; }
 glane() { # lane number: a solo lane with a real gate, its change pushed, its PR open
+    ge lane new --repo "$G_REPO" --lane "$1" --pattern solo --idea "x $1" --gate "git --version" --branch "feat/$1" >/dev/null 2>&1
     git -C "$G_REPO" worktree add -q -b "feat/$1" "$G_TMP/wt-$1" main
     echo "$1" >"$G_TMP/wt-$1/$1.txt" && git -C "$G_TMP/wt-$1" add -A && git -C "$G_TMP/wt-$1" commit -qm "feat: $1"
     git -C "$G_TMP/wt-$1" push -q origin "feat/$1" 2>/dev/null
-    ge lane new --repo "$G_REPO" --lane "$1" --pattern solo --idea "x $1" --gate "git --version" --branch "feat/$1" >/dev/null 2>&1
     ge lane set --repo "$G_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
     jq -cn --arg b "feat/$1" --argjson n "$2" --arg h "$(git -C "$G_TMP/wt-$1" rev-parse HEAD)" \
         '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: false, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [], createdAt: "2999-01-01T00:00:00Z"}}' >"$G_TMP/gh.json"
@@ -57,6 +57,22 @@ check "merge.sh merges" "MERGED goff https://github.com/o/r/pull/51" "$out"
 check "and says (gates off)" "(gates off)" "$out"
 check "the merge went through gh" "pr merge https://github.com/o/r/pull/51 --squash" "$(cat "$G_TMP/gh.log")"
 check "the decide.sh record says (gates off)" "gates off" "$(ge decide list 2>&1 | grep 'merged https://github.com/o/r/pull/51')"
+
+echo "== gates off: a gate skipped by the setting satisfies the needs of the review after it =="
+ge lane new --repo "$G_REPO" --lane grev --pattern pair --idea "x grev" --gate "git --version" --branch feat/grev >/dev/null 2>&1
+(cd "$G_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" node --repo "$G_REPO" --lane grev --node impl --status "done" --result pass >/dev/null 2>&1)
+out="$(ge engine tick --repo "$G_REPO" --lane grev 2>&1)"
+check "the tick skips the gate (gates off)" "DID grev gate tests skipped (gates off)" "$out"
+out="$(ge ready --repo "$G_REPO" --lane grev 2>&1)"
+check "the review is ready" "READY review agent reviewer" "$out"
+check_absent "the review is not skipped" "SKIP review" "$out"
+out="$(ge engine start --repo "$G_REPO" --lane grev --node review 2>&1)"
+check_absent "engine.sh start does not refuse the review" "NOT STARTED" "$out"
+ge lane new --repo "$G_REPO" --lane gusr --pattern pair --idea "x gusr" --gate true --branch feat/gusr >/dev/null 2>&1
+ge lane node --repo "$G_REPO" --lane gusr --node impl --status "done" --result pass >/dev/null 2>&1
+ge lane node --repo "$G_REPO" --lane gusr --node tests --status skipped --by user --text "not now" >/dev/null 2>&1
+check "another skip keeps the rule: engine.sh start refuses" "NOT STARTED: gusr review needs tests (skipped)" "$(ge engine start --repo "$G_REPO" --lane gusr --node review 2>&1)"
+check "another skip keeps the rule: the review is skipped" "SKIP review" "$(ge ready --repo "$G_REPO" --lane gusr 2>&1)"
 
 echo "== gates off: every other merge check stays =="
 glane gdirty 52

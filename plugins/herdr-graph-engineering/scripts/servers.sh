@@ -1,0 +1,412 @@
+#!/usr/bin/env bash
+# shellcheck source-path=SCRIPTDIR
+# servers.sh -- the only writer of the servers that the graph panel shows under SERVERS (README.md, "Servers").
+#
+# A server is a program or an environment that a person can open: a local server of a worktree, an ephemeral
+# environment, any other type. It has links, a version, a state and a checklist of what to test there.
+# Files, in ${XDG_STATE_HOME:-~/.local/state}/herdr-graph: servers.json (the entries and the ticks),
+# servers-state.json (the check results), servers-allow (the hosts that the user permits, one a line).
+#
+# Usage:
+#   servers.sh add --type T --id I [--repo DIR] [--worktree DIR] [--project P] [--lane L] [--version V]
+#                  [--until TIME] [--link [LABEL=]URL]... [--check LABEL]
+#       adds the server, or changes only the given fields of a known one. The same command again changes
+#       nothing. A link with no label is "app". TIME: 2026-01-31T18:00:00Z, +90m, +8h or +2d
+#   servers.sh link add --type T --id I [--label L] --url URL [--check]    --check: this link gives the state
+#   servers.sh link del --type T --id I --label L
+#   servers.sh item add --type T --id I --text TEXT [--cannot REASON]      what a person tests there; REASON:
+#                                                                          why it cannot be tested there
+#   servers.sh item set --type T --id I --item N [--text TEXT] [--cannot REASON | --can]
+#   servers.sh item del|tick|untick --type T --id I --item N [--version V] V: refused when the server has another
+#   servers.sh del --type T --id I
+#   servers.sh list [--json]
+#   servers.sh apply < FILE      many servers: {"servers": [{type, id, project, repo, worktree, lane, version,
+#                                until, links: [{label, url, check}], items: [{text, cannot}]}]}. All or none.
+#                                Ticks and item ids in it are ignored
+# A local server is known by its type, id and repository; each other one by its type, id and project. The
+# repository is --repo, else that of the current folder. --repo and --project also choose between two servers.
+#   servers.sh check [--now]     finds the state of each server, and removes the ended ones. It asks an address
+#                                at most once in 60 s; --now: each one now. add, link add, apply, allow, the
+#                                engine loop and the panel's r key start it in the background
+#   servers.sh allow HOST | --list | --del HOST     only on the user's word: a host that check may ask. This
+#                                computer (localhost, 127.x.x.x, [::1]) needs none
+#   servers.sh lane-closed --repo R --lane L        (lane.sh) removes the local servers of that lane
+#   servers.sh lane-renamed --repo R --lane L --to NEW
+# The state is that of one link: the one with the check, else the first. A local server: up when its port is
+# open, down when it is refused. Others, one HTTP GET: up for 2xx and a redirect to the same host, down for 5xx
+# and a refused connection. All else is unknown. A result older than 5 min counts as unknown.
+# A server leaves the list with del, a day after its --until, and a local one also when its lane closes or its
+# worktree folder is gone. A server that is down stays.
+# Only an http or https URL is stored, and no text that looks like a credential.
+# Exit codes: 0 ok, 1 error, 2 usage or refused input, 6 refused (no such server, two servers, a late tick).
+# jq programs are single-quoted on purpose: $names in them are jq variables.
+# shellcheck disable=SC2016
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=src/common.sh
+. "$HERE/src/common.sh"
+# shellcheck source=src/servers.sh
+. "$HERE/src/servers.sh"
+# shellcheck source=src/proc.sh
+[ "$(type -t run_limit)" = function ] || . "$HERE/src/proc.sh"
+epoch_guard
+require_tools jq git
+umask 077
+
+USAGE="servers.sh add|link add|link del|item add|item set|item del|item tick|item untick|del|list|apply|check|allow [options] (see the header of servers.sh)"
+cmd="${1:-}"
+[ -n "$cmd" ] || usage "$USAGE"
+shift
+case "$cmd" in link | item) [ $# -gt 0 ] || usage "$USAGE"; cmd="$cmd-$1"; shift ;; esac
+case "$cmd" in add | link-add | link-del | item-add | item-set | item-del | item-tick | item-untick | del | list | apply | check | allow | lane-closed | lane-renamed) ;; *) usage "$USAGE" ;; esac
+
+D="$(servers_dir)"
+FILE="$D/servers.json" STATE_FILE="$D/servers-state.json" ALLOW_FILE="$D/servers-allow"
+MAX=1048576 # the panel reads at most 1 MiB of a file
+CLOCK="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
+trap 'unlock' EXIT
+
+# CHANGE: the options as one JSON object; "given" fields only
+CHANGE='{}' as_json=0 label="" url="" text="" cannot="" can=0 item="" check=0 now_=0 to="" version="" host="" del="" list=0 repo=""
+label_set=0 text_set=0 cannot_set=0 version_set=0
+put() { CHANGE="$(jq -c --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$CHANGE")"; }
+folder() { [ -d "$2" ] || die "$1: no such folder" 2; (cd "$2" && pwd -P); }
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --type | --id | --project | --lane | --until) need_value "$1" $#; put "${1#--}" "$2"; shift 2 ;;
+        --version) need_value "$1" $#; put version "$2"; version="$2" version_set=1; shift 2 ;;
+        --repo) need_value "$1" $#; repo="$2"; [ -n "$2" ] || put repo ""; shift 2 ;;
+        --worktree) need_value "$1" $#; w=""; [ -z "$2" ] || w="$(folder --worktree "$2")" || exit 2; put worktree "$w"; shift 2 ;;
+        --link) need_value "$1" $#
+            [ "$cmd" = add ] || usage "$USAGE"
+            CHANGE="$(jq -c --arg v "$2" '.links += [$v | if test("^[A-Za-z][A-Za-z0-9+.-]*://") or (contains("=") | not) then {label: "app", url: .} else {label: sub("=.*"; ""; "s"), url: sub("^[^=]*="; "")} end]' <<<"$CHANGE")"
+            shift 2 ;;
+        --check)
+            check=1
+            if [ "$cmd" = add ]; then need_value "$1" $#; put check_label "$2"; shift; fi
+            shift ;;
+        --label) need_value "$1" $#; label="$2" label_set=1; shift 2 ;;
+        --url) need_value "$1" $#; url="$2"; shift 2 ;;
+        --text) need_value "$1" $#; text="$2" text_set=1; shift 2 ;;
+        --cannot) need_value "$1" $#; cannot="$2" cannot_set=1; shift 2 ;;
+        --can) can=1; shift ;;
+        --now) now_=1; shift ;;
+        --to) need_value "$1" $#; to="$2"; shift 2 ;;
+        --item) need_value "$1" $#; item="$2"; shift 2 ;;
+        --json) as_json=1; shift ;;
+        --list) list=1; shift ;;
+        --del) need_value "$1" $#; del="$2"; shift 2 ;;
+        -*) usage "$USAGE" ;;
+        *) [ "$cmd" = allow ] && [ -z "$host" ] || usage "$USAGE"; host="$1"; shift ;;
+    esac
+done
+
+# repo_of DIR: the primary checkout of a folder's repository, with links resolved; nothing outside a repository
+repo_of() {
+    local e
+    e="$(repo_entry "$1" 2>/dev/null)" || return 0
+    e="${e#*$'\t'}"
+    [ -z "$e" ] || (cd "$e" 2>/dev/null && pwd -P)
+}
+# CWD: the repository and the linked worktree of the current folder ("" in the primary checkout)
+CWD='{"repo":"","worktree":""}'
+here() {
+    local r w
+    r="$(repo_of "$PWD")"
+    [ -n "$r" ] || return 0
+    w="$(git rev-parse --show-toplevel 2>/dev/null)" && w="$(cd "$w" 2>/dev/null && pwd -P)"
+    [ "$w" != "$r" ] || w=""
+    CWD="$(jq -cn --arg r "$r" --arg w "$w" '{repo: $r, worktree: $w}')"
+}
+# known_repo PATH: a server is stored with this repository, so it names that server, also when the folder is gone
+known_repo() { jq -e --arg r "$1" 'any(.servers[]; .repo == $r)' "$FILE" >/dev/null 2>&1; }
+if [ -n "$repo" ]; then
+    if [ "$cmd" = add ] || ! known_repo "$repo"; then
+        repo="$(folder --repo "$repo")" || exit 2
+        repo="$(repo_of "$repo")"
+        [ -n "$repo" ] || die "--repo: that folder is in no git repository" 2
+    fi
+    put repo "$repo"
+fi
+
+# read_doc: DOC, the servers; a file that cannot be read stops the command, and is never written over
+DOC=""
+read_doc() {
+    DOC='{"v":1,"servers":[]}'
+    [ -e "$FILE" ] || return 0
+    DOC="$(jq -ce 'select(type == "object" and .v == 1 and (.servers | type) == "array")' "$FILE" 2>/dev/null)" ||
+        die "NOT CHANGED: $FILE cannot be read; repair it or move it away"
+}
+# results: the check results, or none
+results() { local r; r="$(jq -ce '.results | arrays' "$STATE_FILE" 2>/dev/null)" || r='[]'; printf '%s\n' "$r"; }
+# hosts: the permitted hosts, or none (jq prints a value and fails when the file is missing)
+hosts() { if [ -r "$ALLOW_FILE" ]; then jq -Rsc 'split("\n") | map(select(. != ""))' "$ALLOW_FILE"; else echo '[]'; fi; }
+# write_file FILE TEXT: a new file beside it, then a rename, so a reader never sees half of it
+write_file() {
+    local tmp
+    { mkdir -p "$D" && tmp="$(mktemp "$1.XXXXXX")"; } || die "could not write $1"
+    if ! { printf '%s\n' "$2" >"$tmp" && mv "$tmp" "$1"; }; then rm -f "$tmp"; die "could not write $1"; fi
+}
+# bytes TEXT: its size; ${#TEXT} counts characters
+bytes() { printf '%s' "$1" | wc -c; }
+# run_jq INPUT PROGRAM [--input NAME JSON]... [ARGS]: OUT, or the refusal of the program (its code and text).
+# --input: $NAME from standard input, for a value that can be larger than one argument (128 KiB on Linux)
+OUT=""
+run_jq() {
+    local in="$1" prog="$2" code inputs=""
+    shift 2
+    while [ "${1:-}" = --input ]; do in="$in"$'\n'"$3" inputs="${inputs}input as \$$2 | "; shift 3; done
+    OUT="$(jq -c --argjson now "$CLOCK" "$@" "$SERVERS_JQ $inputs"' try ('"$prog"') catch (if type == "object" then {refused: .} else error end)' <<<"$in")" || die "servers.sh: the change could not be made"
+    code="$(jq -r 'objects | .refused // empty | .code' <<<"$OUT")"
+    [ -z "$code" ] || die "$(jq -r '.refused.text' <<<"$OUT")" "$code"
+}
+# no_secret CHANGE...: refuses a change with a text that looks like a credential. It names the server, the
+# field and the word, never the value
+no_secret() {
+    local lines l server field word
+    lines="$(printf '%s\n' "$@" | jq -r "$SERVERS_JQ"' objects | texts')"
+    looks_secret "$lines" || return 0
+    while IFS= read -r l; do
+        IFS=$'\t' read -r server field l <<<"$l"
+        looks_secret "$l" || continue
+        case "$field" in type | id) server="the server" ;; esac
+        word="$(printf '%s' "$l" | grep -oiE '(password|passwd|secret|token|api[_-]?key)[[:space:]]*[=:]' | head -1 | sed 's/[[:space:]]*[=:]$//')"
+        [ -n "$word" ] || die "SECRET: $server: the $field looks like a token or a key; it is never stored" 2
+        die "SECRET: $server: the $field has \"$word\" with : or = after it, as a credential has; it is not stored. When it is no credential, write it without : or = after that word" 2
+    done <<<"$lines"
+    die "SECRET: a text looks like a credential; it is never stored" 2
+}
+# save NEW-DOC: writes it when it is another one (the caller holds the lock)
+save() {
+    [ "$1" != "$DOC" ] || return 0
+    [ "$(bytes "$1"$'\n')" -le "$MAX" ] || die "NOT CHANGED: the servers would take more than 1 MiB; remove some first (servers.sh del)" 6
+    write_file "$FILE" "$1"
+}
+# change PROGRAM [--input NAME JSON]... [ARGS]: PROGRAM makes {doc, said} of the document, with $c the server named and $cwd
+change() {
+    local prog="$1"
+    shift
+    lock_in "$D/servers"
+    read_doc
+    run_jq "$DOC" "$prog" --input c "$CHANGE" --input cwd "$CWD" "$@"
+    save "$(jq -c .doc <<<"$OUT")"
+    unlock
+    jq -r '.said | if type == "array" then .[] else . end' <<<"$OUT"
+}
+# named: --type and --id as stored (cut and cleaned)
+named() {
+    run_jq "$CHANGE" '. as $in | normal | {type, id} + ($in | {repo, project} | with_entries(select(.value != null)) | if .project then .project |= clean(80) else . end)'
+    CHANGE="$OUT"
+}
+need_item() { case "$item" in '' | *[!0-9]*) die "--item needs the number of the item (servers.sh list)" 2 ;; esac; }
+# at PROGRAM: PROGRAM on the server that the command names
+at() { printf '%s' 'find($c; $cwd) as $at | . as $doc | (.servers[$at] | '"$1"') as $new | {doc: ($doc | .servers[$at] = $new)} + '"$2"; }
+
+# start_check: the state check, in the background, so no command waits for a host.
+# HERDR_GRAPH_SERVERS_CHECK (tests): off, or wait for it
+start_check() {
+    case "${HERDR_GRAPH_SERVERS_CHECK:-}" in
+        off) ;;
+        wait) bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 ;;
+        *) (bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &) ;;
+    esac
+}
+# sweep: removes the servers that ended a day ago and the local ones whose worktree folder is gone
+sweep() {
+    local gone="[]" w prog='def goes: ended_for(86400) or (.type == "local" and .worktree != "" and (.worktree as $w | $gone | index($w)) != null);'
+    while IFS= read -r w; do
+        [ -d "$w" ] || gone="$(jq -c --arg w "$w" '. + [$w]' <<<"$gone")"
+    done < <(jq -r '[.servers[] | select(.type == "local" and .worktree != "") | .worktree] | unique[]' <<<"$DOC")
+    run_jq "$DOC" "$prog any(.servers[]; goes)" --input gone "$gone"
+    [ "$OUT" = true ] || return 0
+    change "$prog"' {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}' --input gone "$gone"
+}
+# ask HOW URL HOST PORT: one address, at most 2 s; prints its result as JSON
+ask() {
+    local how="$1" url="$2" h="$3" port="$4" rc out err code to refused=0
+    export LC_ALL=C
+    if [ "$how" = port ]; then
+        h="${h#[}"
+        err="$(run_limit 2 bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "${h%]}" "$port" 2>&1)"; rc=$?
+        if [ "$rc" -ne 0 ]; then
+            case "$err" in *[Rr]efused*) rc=1 ;; *"not known"* | *"o address associated"* | *"esolution"* | *"nvalid host"*) rc=2 ;; *) rc=3 ;; esac
+        fi
+        jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" --argjson rc "$rc" "$SERVERS_JQ"' {rc: $rc} | {how: $how, url: $url, at: ($now | todateiso8601)} + port_means'
+        return
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+        jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" '{how: $how, url: $url, at: ($now | todateiso8601), state: "unknown", why: "curl is not installed"}'
+        return
+    fi
+    # -q first: no .curlrc. The code alone counts, so an answer that never ends is an answer too
+    { out="$(curl -q -g -s -v -o /dev/null --max-time 2 --max-redirs 0 --proto '=http,https' -w '\n%{http_code} %{redirect_url}' "$url" 2>&3)"; rc=$?; } 3>"$TMP/err.$ASK_N"
+    ! grep -qi 'connection refused' "$TMP/err.$ASK_N" || refused=1
+    out="$(tail -1 <<<"$out")" code="${out%% *}" to="${out#* }"
+    case "$code" in [0-9][0-9][0-9]) ;; *) code=000 ;; esac
+    jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" --argjson rc "$rc" --argjson code "$((10#$code))" --arg to "$to" --argjson refused "$refused" "$SERVERS_JQ"' {rc: $rc, code: $code, to: $to, refused: $refused, url: $url} | {how: $how, url: $url, at: ($now | todateiso8601)} + http_means'
+}
+# due ALL: OUT, the addresses that are due (ALL 1: each one)
+due() {
+    read_doc
+    run_jq "$DOC" 'addresses($results; $hosts) | {all: ., due: map(select(.due or $all == 1))}' --input results "$(results)" --input hosts "$(hosts)" --argjson all "$1"
+}
+# look: asks each due address, at most 4 at a time, and writes the results of the addresses still in use
+look() {
+    local n i=0 how url h port denied new
+    n="$(jq '.due | length' <<<"$OUT")"
+    rm -f "${TMP:?}"/r.*
+    while IFS=$'\t' read -r how url h port denied; do
+        i=$((i + 1)) ASK_N=$i
+        if [ "$denied" = true ]; then
+            jq -cn --argjson now "$CLOCK" --arg how "$how" --arg url "$url" --arg h "$h" '{how: $how, url: $url, state: "unknown", why: "\($h) is not permitted: servers.sh allow \($h)", at: ($now | todateiso8601), denied: true}' >"$TMP/r.$i"
+            continue
+        fi
+        ask "$how" "$url" "$h" "$port" >"$TMP/r.$i" 2>/dev/null </dev/null &
+        [ $((i % 4)) -ne 0 ] || wait
+    done < <(jq -r '.due[] | [.how, .url, .host, .port, (.denied | tostring)] | @tsv' <<<"$OUT")
+    wait
+    [ "$n" -gt 0 ] || return 0
+    # the old results, the addresses in use, then each new result
+    new="$({ results; jq -c .all <<<"$OUT"; cat "$TMP"/r.* 2>/dev/null; } | jq -cs '.[0] as $old | .[1] as $all | .[2:] as $new
+        | ($old | map(select(. as $o | any($new[]; .how == $o.how and .url == $o.url) | not))) + $new
+        | {v: 1, results: map(select(. as $r | any($all[]; .how == $r.how and .url == $r.url)))}')" || die "the check results could not be read"
+    write_file "$STATE_FILE" "$new"
+}
+check_all() {
+    local lock="$D/servers-check/.lock" round=0 all="$1"
+    [ -e "$FILE" ] || return 0
+    read_doc
+    sweep
+    TMP="$(mktemp -d)" || die "no temporary folder"
+    trap 'rm -rf "${TMP:?}"; unlock' EXIT
+    mkdir -p "$D/servers-check"
+    # after the lock is given back it looks again: an address that came while another command found the lock
+    # held is not missed. Each round has its own time; ten rounds are the limit
+    due "$all"
+    while [ "$round" -lt 10 ] && [ "$(jq '.due | length' <<<"$OUT")" -gt 0 ]; do
+        if ! lock_mkdir "$lock"; then
+            lock_reap "$lock" && lock_mkdir "$lock" || return 0
+        fi
+        lock_pid_write "$lock"
+        LOCK_DIR="$lock"
+        due "$all"
+        look
+        unlock
+        all=0 round=$((round + 1)) CLOCK="${HERDR_GRAPH_CLOCK:-$(date +%s)}"
+        due 0
+    done
+}
+TMP="" ASK_N=0
+
+case "$cmd" in
+add)
+    no_secret "$CHANGE"
+    run_jq "$CHANGE" normal; CHANGE="$OUT"
+    here
+    change 'register($c; $cwd)'
+    start_check ;;
+apply)
+    in="$(head -c $((MAX + 1)))"
+    [ "$(bytes "$in")" -le "$MAX" ] || die "the input is larger than 1 MiB" 2
+    in="$(jq -cse 'if length == 1 then .[0] else error end | if type == "array" then . else .servers end | select(type == "array")' <<<"$in" 2>/dev/null)" ||
+        die 'the input must be JSON: {"servers": [{"type": "...", "id": "..."}]}' 2
+    no_secret "$in" "$(jq -c '.[]' <<<"$in")"
+    run_jq "$in" 'map(del(.check_label)? // . | normal)'; list="$OUT"
+    here
+    # a folder of an entry is named by its primary checkout, as --repo is, when it is here
+    while IFS= read -r r; do
+        [ -n "$r" ] && [ -d "$r" ] && p="$(repo_of "$r")" && [ -n "$p" ] && [ "$p" != "$r" ] || continue
+        list="$(jq -c --arg r "$r" --arg p "$p" 'map(if .repo == $r then .repo = $p else . end)' <<<"$list")"
+    done < <(jq -r '[.[].repo // empty] | unique[]' <<<"$list")
+    # its worktree is a folder, stored as --worktree stores it
+    while IFS= read -r w; do
+        p="$(folder "$(jq -r --arg w "$w" "$SERVERS_JQ"' [.[] | select(.worktree == $w)][0] | name' --argjson now "$CLOCK" <<<"$list"): worktree" "$w")" || exit 2
+        list="$(jq -c --arg w "$w" --arg p "$p" 'map(if .worktree == $w then .worktree = $p else . end)' <<<"$list")"
+    done < <(jq -r '[.[].worktree // empty | select(. != "")] | unique[]' <<<"$list")
+    if jq -e 'any(.[] | objects; has("next_item") or any(.items[]?; has("tick") or has("id")))' <<<"$in" >/dev/null 2>&1; then
+        echo "IGNORED ticks and item ids in the input: only a person ticks, with the panel or servers.sh item tick"
+    fi
+    change 'reduce $list[] as $e ({doc: ., said: []}; .said as $s | (.doc | register($e; $cwd)) | .said = $s + [.said])' --input list "$list"
+    start_check ;;
+link-add)
+    no_secret "$(jq -c --arg l "$label" --arg u "$url" '. + {links: [{label: $l, url: $u}]}' <<<"$CHANGE")"
+    run_jq "$CHANGE" '. + {links: [{label: $l, url: $u, check: $k}]} | normal | .links[0]' --arg l "$label" --arg u "$url" --argjson k "$([ "$check" -eq 1 ] && echo true || echo false)"
+    link="$OUT"
+    named; here
+    change "$(at 'merge_link($l)' '{said: "LINK \($l.label) of \($c | name)"}')" --argjson l "$link"
+    start_check ;;
+link-del)
+    [ "$label_set" -eq 1 ] || die "--label names the link" 2
+    named; here
+    change "$(at '($l | clean(40)) as $l | if any(.links[]; .label == $l) then .links |= map(select(.label != $l)) else refuse(6; "NO LINK: \(name) has no link \($l)") end' '{said: "LINK DELETED from \($c | name)"}')" --arg l "$label" ;;
+item-add)
+    if [ "$cannot_set" -eq 1 ]; then new="$(jq -cn --arg t "$text" --arg r "$cannot" '{text: $t, cannot: $r}')"; else new="$(jq -cn --arg t "$text" '{text: $t}')"; fi
+    no_secret "$(jq -c --argjson i "$new" '. + {items: [$i]}' <<<"$CHANGE")"
+    run_jq "$CHANGE" '. + {items: [$i]} | normal | .items[0]' --argjson i "$new"; new="$OUT"
+    named; here
+    change "$(at 'merge_item($t)' '{said: "ITEM \($new.items[] | select(.text == $t.text) | .id) of \($c | name)"}')" --argjson t "$new" ;;
+item-set)
+    need_item
+    [ "$text_set$cannot_set$can" != 000 ] || die "item set needs --text, --cannot or --can" 2
+    [ "$cannot_set$can" != 11 ] || die "--cannot and --can do not go together" 2
+    # a text that is not given gets a stand-in for the checks
+    new="$(jq -cn --arg t "$text" --arg r "$cannot" --argjson ts "$text_set" --argjson rs "$cannot_set" '{text: (if $ts == 1 then $t else "-" end)} + (if $rs == 1 then {cannot: $r} else {} end)')"
+    no_secret "$(jq -c --argjson i "$new" '. + {items: [$i]}' <<<"$CHANGE")"
+    run_jq "$CHANGE" '. + {items: [$i]} | normal | .items[0]' --argjson i "$new"; new="$OUT"
+    named; here
+    change "$(at 'item_at($n) as $i
+        | (if $ts == 1 and .items[$i].text != $t.text then
+              if any(.items[]; .text == $t.text) then refuse(6; "NOT CHANGED: \(name) has an item with that text") else .items[$i].text = $t.text | del(.items[$i].tick) end
+           else . end)
+        | if $can == 1 then del(.items[$i].cannot) else .items[$i] |= with_reason($t) end' '{said: "ITEM \($n) of \($c | name)"}')" --argjson n "$item" --argjson t "$new" --argjson ts "$text_set" --argjson can "$can" ;;
+item-del)
+    need_item; named; here
+    change "$(at 'item_at($n) as $i | del(.items[$i])' '{said: "ITEM \($n) DELETED from \($c | name)"}')" --argjson n "$item" ;;
+item-tick | item-untick)
+    need_item; named; here
+    change "$(at 'item_at($n) as $i
+        | if $vs == 1 and ($v | clean(80)) != .version then refuse(6; "NOT TICKED: \(name) has a new version now (\(if .version == "" then "none" else .version end)); look at it again") else . end
+        | if $on == 0 then del(.items[$i].tick)
+          elif .items[$i].cannot != null then refuse(6; "NOT TICKED: it cannot be tested here: \(.items[$i].cannot)")
+          elif .items[$i].tick.version? == .version then .
+          else .items[$i].tick = {version: .version, at: ($now | todateiso8601)} end' '{said: "\(if $on == 1 then "TICKED" else "UNTICKED" end) \($n) of \($c | name)"}')" \
+        --argjson n "$item" --argjson vs "$version_set" --arg v "$version" --argjson on "$([ "$cmd" = item-tick ] && echo 1 || echo 0)" ;;
+del)
+    named; here
+    change 'find($c; $cwd) as $at | {doc: del(.servers[$at]), said: "DELETED \($c | name)"}' ;;
+list)
+    read_doc
+    run_jq "$DOC" '.servers |= map(. + state_of($results) + count) | {v, servers}' --input results "$(results)"
+    if [ "$as_json" -eq 1 ]; then jq . <<<"$OUT"; exit 0; fi
+    jq -r "$SERVERS_JQ"' if .servers == [] then "SERVERS 0 (add one: servers.sh add --type T --id I --link URL)" else "SERVERS \(.servers | length)", (.servers[]
+        | .version as $v
+        | "\(name)  \(.state)  \(.done)/\(.total)  \([(.project | select(. != "")), (if .lane == "" then "no lane" else "lane \(.lane)" end), (.version | select(. != "") | "version \(.)")] | join(" · "))\(if .state == "up" then "" else "  (\(.why))" end)",
+          (.links[] | "  \(.label)  \(.url)"),
+          (.items[] | if .cannot != null then "  [-] \(.id) \(.text) (cannot be tested here: \(.cannot))"
+              elif .tick == null then "  [ ] \(.id) \(.text)"
+              elif .tick.version == $v then "  [x] \(.id) \(.text)"
+              else "  [~] \(.id) \(.text) (tested on the version before)" end)) end' --argjson now "$CLOCK" <<<"$OUT" ;;
+allow)
+    if [ "$list" -eq 1 ]; then [ ! -f "$ALLOW_FILE" ] || cat "$ALLOW_FILE"; exit 0; fi
+    h="$(printf '%s' "${del:-$host}" | tr '[:upper:]' '[:lower:]')"
+    [[ "$h" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ || "$h" =~ ^\[[0-9a-f:.]+\]$ ]] || die "allow needs one host name, such as pr-1234.example.test: no scheme, port, path or wildcard" 2
+    lock_in "$D/servers"
+    old="$(cat "$ALLOW_FILE" 2>/dev/null)"
+    new="$({ [ -z "$old" ] || printf '%s\n' "$old"; [ -n "$del" ] || printf '%s\n' "$h"; } | { if [ -n "$del" ]; then grep -vxF -- "$h"; else cat; fi; } | sort -u)"
+    write_file "$ALLOW_FILE" "$new"
+    unlock
+    if [ -n "$del" ]; then printf 'NOT ALLOWED %s\n' "$h"; else printf 'ALLOWED %s\n' "$h"; fi
+    start_check ;;
+check) check_all "$now_" ;;
+lane-closed | lane-renamed)
+    lane="$(jq -r '.lane // ""' <<<"$CHANGE")"
+    [ -n "$repo" ] && [ -n "$lane" ] || usage "$USAGE"
+    [ -e "$FILE" ] || exit 0
+    if [ "$cmd" = lane-closed ]; then
+        change 'def goes: .type == "local" and .repo == $c.repo and .lane == $c.lane;
+            {said: [.servers[] | select(goes) | "REMOVED \(name)"], doc: (.servers |= map(select(goes | not)))}'
+    else
+        [ -n "$to" ] || usage "$USAGE"
+        change '{said: [], doc: (.servers |= map(if .repo == $c.repo and .lane == $c.lane then .lane = $to else . end))}' --arg to "$to"
+    fi ;;
+esac

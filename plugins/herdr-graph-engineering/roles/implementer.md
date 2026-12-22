@@ -13,6 +13,9 @@ Run `pwd`, read `git log --oneline -10` and the repository's own instructions (`
 ## Boundaries
 - Work only in this checkout and on this branch. Do not merge or rebase onto anything unless a follow-up asks you to.
 - **Another checkout.** When the work needs a checkout of another repository, or a second checkout of this one, make none yourself: ask (`NEED DECISION:`) with the options of `{scripts}/../references/worktree-options.md`, "Same lane, new Git worktree" among them. On that option, make it, record it with `lane.sh own --kind worktree --extra` and name it in your report, as that file says.
+- **Servers.** Register each server that you start or deploy and the user can test: the graph panel lists it with its links, its state and its test list. `bash {scripts}/servers.sh add --type local --id {lane} --repo {repo} --worktree "$(git rev-parse --show-toplevel)" --lane {lane} --version "$(git rev-parse --short HEAD)" --link app=<url>` (a deployed one: `--type ephemeral`, with `--until <end time>` when it has one), then `servers.sh item add --type <type> --id <id> --repo {repo} --text "<what to test>"` for each check (`--cannot "<why>"` when it cannot be tested there). A local id is unique in its repository, so it starts with the lane's name: use `{lane}-<name>` for a second server of the lane.
+- Send the same `servers.sh add` again after a new version: the links, the checks and the ticks stay, and the user sees which ticks are of the version before.
+- Never run `servers.sh allow` on your own: only the user permits a host for the state check. Never register a link that holds a secret, also not in its path. Ticks are the user's: tick nothing for them.
 - You push this branch and open or update its draft pull request, only as the `## Pull request` section of your brief says. Without that section, do not push and do not open or edit a pull request.
 - Do not bump versions in your branch, even where the repository asks for a bump: the orchestrator sets them once, at merge time.
 - Change only what the brief asks for. If the brief is ambiguous, ask.
@@ -45,6 +48,12 @@ The repository, its tests and its documentation. The full gate (the brief's gate
 Commits on this branch. When something needs explaining (a decision, a limit, what is left), write it as Markdown to `{output_path}`.
 
 **On a retry, fix the class.** When a review or a gate sends this node back, each finding is one instance of a class (an unhandled input, a missing state, a stale caller). Fix every instance of the class, not only the one named: search the plan or the change for the others first. In your output, list what you swept: each class, where you searched, and what you changed or found clean.
+
+**On a review retry, converge.** Reviewers of another model family bring other style priors; the lane's brief, the repository's rules and its tests are the contract you both answer to.
+1. Fix every blocking finding (critical or major) first, with the smallest change.
+2. A non-blocking finding (minor) is optional. Fix it only when it is cheap and fits the repository's conventions; else name it as deferred in its thread reply and in your output.
+3. When a finding is factually wrong, outside the brief, or a style alternative while your code meets the brief, the repository's rules and the tests, do not rewrite working code. Reply in its thread: `Declined: <evidence: file:line, the brief, a repository rule or a test output>.`
+4. Never flip back and forth on one design point across rounds. When a reviewer raises a declined point again without a concrete failure mode, keep the code, reply with a pointer to your earlier decline, and name the point as disputed (a deadlock for a human) in your output.
 
 ## Before you finish
 Write this checklist to `{output_path}`, always. Give one line for each numbered ask in the brief, and for each ask added later. A brief without numbers: number its asks yourself.

@@ -23,6 +23,10 @@
 # took and the seconds the holder waited for the gap before it, with the lock held. NAME.jsonl keeps the
 # last COALESCE_KEEP (50) runs, one line each, {"end": epoch s, "work_ms": N, "wait_ms": N}, so the
 # plugin-health monitor gives real percentiles of the work and of the wait apart.
+# A wait inside CMD is wait, not work: a nested coalesce (in CMD or a process it starts) adds its own gap
+# wait, and coalesce_sleep its sleep, to the holder's note (COALESCE_NEST, one number of ms a line); the
+# holder takes the sum off the work and adds it to the wait. So a pass that waits for the gap of the
+# event chain (notify.sh signal) or for the stop hold (signal.sh) shows its real work.
 # shellcheck source-path=SCRIPTDIR source=testguard.sh
 . "${BASH_SOURCE[0]%/*}/testguard.sh"
 # shellcheck source=lockid.sh
@@ -33,6 +37,9 @@
 # shellcheck disable=SC2034  # read by notify.sh and signal.sh
 SIGNAL_GAP_MAX=10
 COALESCE_KEEP=50
+# STOPPED_RE: a "stopped" event not delivered yet, in a session's events file (it counts after a hold)
+# shellcheck disable=SC2034  # read by notify.sh and signal.sh
+STOPPED_RE='"reason":"stopped"[^}]*"delivered_at":null'
 
 # coalesce_ms: CO_MS, the time now in ms (bash 5 EPOCHREALTIME; bash 3.2: SECONDS, whole seconds)
 coalesce_ms() {
@@ -57,7 +64,7 @@ coalesce_log() {
 }
 
 coalesce() { # [--gap S [--gap-max M]] name cmd...
-    local dir name lock flag pid me max gap=0 gmax=0 last="" p w0 w1 CO_MS
+    local dir name lock flag pid me max gap=0 gmax=0 last="" p w0 w1 CO_MS up="${COALESCE_NEST:-}" nest nw
     if [ "$1" = --gap ]; then gap="$2"; shift 2; fi
     if [ "$1" = --gap-max ]; then gmax="$2"; shift 2; fi
     name="$1"
@@ -82,13 +89,19 @@ coalesce() { # [--gap S [--gap-max M]] name cmd...
             coalesce_ms; w0=$CO_MS
             coalesce_wait "$last" "$gap" "$gmax"
             coalesce_ms; w1=$CO_MS
+            coalesce_note "$up" "$((w1 - w0))"
             # taken over during the run or the wait (past the maximum age): that holder runs on
             p=""; { read -r p <"$lock/pid"; } 2>/dev/null
             [ "$p" = "$me" ] || return 0
             rm -f "$flag"
-            "$@"
+            nest="$dir/${name//[^A-Za-z0-9_.-]/_}.nest.$me"
+            : >"$nest" 2>/dev/null
+            COALESCE_NEST="$nest" "$@"
             coalesce_ms
-            coalesce_log "$last" "$((CO_MS - w1))" "$((w1 - w0))"
+            nw="$(coalesce_nested "$nest" "$((CO_MS - w1))")"
+            rm -f "$nest"
+            coalesce_note "$up" "$nw"
+            coalesce_log "$last" "$((CO_MS - w1 - nw))" "$((w1 - w0 + nw))"
         done
         # taken over while CMD ran (past the maximum age): that holder runs the pending flag
         [ "$(cat "$lock/pid" 2>/dev/null)" = "$me" ] || return 0
@@ -115,4 +128,34 @@ coalesce_wait() {
     now="$(date +%s)"
     if [ "$t" -gt "$now" ]; then w="$gap"; else w=$((t + gap + 1 - now)); fi
     [ "$w" -le 0 ] || sleep "$w"
+}
+
+# coalesce_nested NOTE WORK-MS: the sum of the waits in NOTE (ms), at most WORK-MS. Builtins only.
+coalesce_nested() {
+    local n s=0
+    while IFS= read -r n; do
+        case "$n" in '' | *[!0-9]*) continue ;; esac
+        s=$((s + n))
+    done <"$1" 2>/dev/null
+    [ "$s" -le "$2" ] || s="$2"
+    [ "$s" -ge 0 ] || s=0
+    printf '%s\n' "$s"
+}
+
+# coalesce_sleep S: sleep S seconds, inside a coalesced CMD a wait (COALESCE_NEST), not work
+coalesce_sleep() {
+    local CO_MS a
+    coalesce_ms; a=$CO_MS
+    sleep "$1"
+    coalesce_ms
+    coalesce_note "${COALESCE_NEST:-}" "$((CO_MS - a))"
+    return 0
+}
+
+# coalesce_note NOTE MS: add a wait to a holder's note; none without one, or when the holder is gone
+# (a process CMD left running in the background must not make the note again)
+coalesce_note() {
+    [ -n "$1" ] && [ -f "$1" ] || return 0
+    printf '%s\n' "$2" >>"$1" 2>/dev/null
+    return 0
 }

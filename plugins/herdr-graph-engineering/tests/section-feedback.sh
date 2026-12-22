@@ -284,6 +284,33 @@ check "resume shows the loop off" "FEEDBACK LOOP: off" "$(f resume --session gra
 f session set --key feedback --value on >/dev/null
 check "resume shows the loop on with its counts" "FEEDBACK LOOP: on" "$(f resume --session graph 2>&1)"
 
+echo "== feedback: older notes move to the archive, and every read still finds them =="
+F_AR="$F_STATE/herdr-graph/sessions/feedback/graph.notes-archive.jsonl"
+F_BEFORE="$(f feedback show --json | jq -c '[.notes[].id]')"
+export HERDR_GRAPH_NOTES_KEEP=2
+f feedback add --lane quarry-sync --text "the start of the gate was slow" >/dev/null
+held="$(f feedback add --lane held-lane --text "the review had no goal" | awk '{print $3}')"
+f feedback lesson --from-note "$held" --text "A reviewer should always get the goal of the change." >/dev/null
+out="$(f feedback add --text "note a")"
+f feedback add --text "note b" >/dev/null
+f feedback add --text "note c" >/dev/null
+check "the new id is printed" "ADDED note $((held + 2))" "$out"
+check "the file keeps the notes an open lesson names and the newest 2" "$held $((held + 3)) $((held + 4))" "$(yq -r '[.notes[].id] | map(tostring) | join(" ")' "$F_FB")"
+check "the others are in the archive, one line each" "quarry-sync" "$(jq -rs 'map(.lane // "") | join(" ")' "$F_AR")"
+check_absent "an open lesson's note is not archived" "held-lane" "$(cat "$F_AR")"
+ids="$(f feedback show --json | jq -c '[.notes[].id]')"
+check "show holds every note" "$(jq -c --argjson h "$held" '. + [$h - 1, $h, $h + 2, $h + 3, $h + 4] | sort' <<<"$F_BEFORE")" "$(jq -c sort <<<"$ids")"
+check "ids stay unique across the archive" "true" "$(jq 'length == (unique | length)' <<<"$ids")"
+check "show prints an archived note" "the start of the gate was slow" "$(f feedback show)"
+out="$(f feedback due --lane quarry-sync 2>&1)"; rc=$?
+check_rc "an archived orchestrator note still counts for due" 1 "$rc"
+out="$(printf 'The quarry-sync step was slow.\n' | f feedback sanitize 2>&1)"; rc=$?
+check_rc "the lane of an archived note is still a denied word" 3 "$rc"
+out="$(f feedback lesson --from-note "$((held - 1))" --text "A gate should start fast." 2>&1)"; rc=$?
+check_rc "a lesson can cite an archived note" 0 "$rc"
+check "with the archived note's lane" '["quarry-sync"]' "$(yq -o=json -I=0 '.lessons[-1].lanes' "$F_FB")"
+unset HERDR_GRAPH_NOTES_KEEP
+
 echo "== feedback: the skill and the docs =="
 fl="$(cat "$PLUGIN/skills/settings/SKILL.md" 2>/dev/null)"
 check "feedback-loop: frontmatter names it" "name: feedback-loop" "$(cat "$PLUGIN/skills/feedback-loop/SKILL.md")"

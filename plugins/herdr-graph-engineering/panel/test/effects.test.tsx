@@ -395,3 +395,10 @@ test('epics setup request: one message to the first live orchestrator', async ()
   assert.deepEqual(await fx.run({type: 'epicsSetup', targets: ['graph', 'graph-2'], message: 'Epics setup request v1', text: ''}), ok('asked graph to set up epics'));
   assert.deepEqual(recorded().filter((l) => l.startsWith('herdr agent prompt ')), ['herdr agent prompt graph Epics setup request v1']);
 });
+
+test('AFK off request: one message to the first live orchestrator with AFK on; no session file written by the panel', async () => {
+  reset();
+  assert.deepEqual(await fx.run({type: 'afkOff', targets: ['graph-2', 'graph'], message: 'AFK off request v1'}), ok('asked graph-2 to turn AFK off'));
+  assert.deepEqual(recorded().filter((l) => l.startsWith('herdr agent prompt ')), ['herdr agent prompt graph-2 AFK off request v1']);
+  assert.deepEqual(recorded().filter((l) => l.includes('session.sh')), [], 'the orchestrator runs afk off, never the panel');
+});

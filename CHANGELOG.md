@@ -65,6 +65,266 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.152.1 — 2026-12-22
+
+- fix(herdr-graph-engineering): model-switch.sh calls the storage epoch guard (#1103) (`83bb0c6d`)
+
+### v0.152.0 — 2026-12-22
+
+- feat(herdr-graph-engineering): SERVERS in the graph panel: the servers to test, their links, state and test list (#1101) (`65ba5a10`)
+
+### v0.151.3 — 2026-12-22
+
+- fix(herdr-graph-engineering): merge a done lane's open pull request on the user's word (#1102) (`2052bba8`)
+
+### v0.151.2 — 2026-12-21
+
+- fix(herdr-graph-engineering): change the model of a running agent in place (#1100) (`c4c92cf3`)
+
+### v0.151.1 — 2026-12-21
+
+- fix(herdr-graph-engineering): the AFK block stands in the pager's column (#1099) (`f081c11f`)
+
+### v0.151.0 — 2026-12-21
+
+- feat(herdr-graph-engineering): review rounds converge across models (#1074) (`ce69901d`)
+
+### v0.150.0 — 2026-12-21
+
+- feat(herdr-graph-engineering): the panel shows an AFK card with [turn off] beside the next move card (#1052) (`8b90582d`)
+
+### v0.149.23 — 2026-12-21
+
+- fix(herdr-graph-engineering): the notify tests and the panel type check pass on main again (#1098) (`077dd892`)
+- perf(herdr-graph-engineering): the owned and reviewposts tests run well under the section limit (#1097) (`e6a6d982`)
+
+### v0.149.22 — 2026-12-20
+
+- fix(herdr-graph-engineering): the lanes pass waits for no engine tick, and drift.sh reports a gone agent at once (#1096) (`82cb09c3`)
+
+### v0.149.21 — 2026-12-20
+
+- fix(herdr-graph-engineering): the lanes pass ticks no repository for the state folder's fast notes (#1095) (`c9020770`)
+
+### v0.149.20 — 2026-12-20
+
+- fix(herdr-graph-engineering): close reads build_output from the primary checkout and the default branch (#1093) (`91e271b0`)
+
+### v0.149.19 — 2026-12-20
+
+- fix(herdr-graph-engineering): NEEDS YOU items show the real question, the options and the recommended one (#1092) (`b5283a07`)
+
+### v0.149.18 — 2026-12-20
+
+- fix(herdr-graph-engineering): repositories can name build-output folders for close (#1091) (`2b701432`)
+
+### v0.149.17 — 2026-12-20
+
+- fix(herdr-graph-engineering): the posting copy comes from GitHub (#1090) (`5f6fa682`)
+
+### v0.149.16 — 2026-12-20
+
+- fix(herdr-graph-engineering): AFK posts a lane's own review round (#1089) (`a488bc75`)
+
+### v0.149.15 — 2026-12-20
+
+- fix(herdr-graph-engineering): address all works on the epics screen (#1087) (`dd3b5a08`)
+
+### v0.149.14 — 2026-12-20
+
+- fix(herdr-graph-engineering): shellcheck passes on main again (#1086) (`02f832dc`)
+
+### v0.149.13 — 2026-12-20
+
+- fix(herdr-graph-engineering): a queued lane whose start condition reads other state is never skipped by the tick (#1085) (`0a451db5`)
+
+### v0.149.12 — 2026-12-20
+
+- fix(herdr-graph-engineering): the standup key of a tick stats no cleared lane file when none changed (#1084) (`2e7e63dc`)
+
+### v0.149.11 — 2026-12-20
+
+- fix(herdr-graph-engineering): the poster brief states the posting copy format post-check.sh parses (#1083) (`a00d169e`)
+
+### v0.149.10 — 2026-12-20
+
+- fix(herdr-graph-engineering): bring the orchestrate skill back under its 25000-byte limit (#1082) (`8908f84e`)
+
+### v0.149.9 — 2026-12-20
+
+- fix(herdr-graph-engineering): a settled lane's tick skip no longer breaks on another lane's change (#1081) (`bea8064f`)
+
+### v0.149.8 — 2026-12-20
+
+- fix(ui-design): stop the ui-mode servers a lane no longer uses (#1079) (`54665fd4`)
+
+### v0.149.7 — 2026-12-20
+
+- fix(herdr-graph-engineering): a NEEDS YOU item that points at a pane gets [focus] (#1078) (`fa3b6c47`)
+
+### v0.149.6 — 2026-12-20
+
+- fix(herdr-graph-engineering): plan and document views show only the sections they have, with visuals (#1077) (`92e0a67d`)
+
+### v0.149.5 — 2026-12-19
+
+- fix(herdr-graph-engineering): a waiter's heartbeat no longer stops every tick skip (#1076) (`3094d030`)
+
+### v0.149.4 — 2026-12-19
+
+- fix(herdr-graph-engineering): a new lane with no epic joins the open epic that fits (#1075) (`35695eed`)
+
+### v0.149.3 — 2026-12-19
+
+- fix(herdr-graph-engineering): gitlimit and e2e-pr pass on main (#1073) (`1f13bb68`)
+- perf(herdr-graph-engineering): the goals tests run well under the section limit (#1072) (`2c2f4c21`)
+- fix(herdr-graph-engineering): standup group tests pass again (#1071) (`a72e6542`)
+- fix(herdr-graph-engineering): test lanes take the branch their worktree made (#1070) (`f84137b0`)
+
+### v0.149.2 — 2026-12-19
+
+- fix(herdr-graph-engineering): a stale gate run never records over a newer run (#1069) (`25d0628f`)
+
+### v0.149.1 — 2026-12-19
+
+- fix(herdr-graph-engineering): the full suite passes on main (#1068) (`68bbe646`)
+
+### v0.149.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): auto-resolve-conflicts setting (#1067) (`080584a8`)
+
+### v0.148.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): address all NEEDS YOU items from the card (#1065) (`99063775`)
+
+### v0.147.5 — 2026-12-19
+
+- fix(herdr-graph-engineering): NEEDS YOU card body beside the item id (#1066) (`52001a45`)
+
+### v0.147.4 — 2026-12-19
+
+- fix(herdr-graph-engineering): PRs per lane row with short repository names (#1064) (`58b93351`)
+
+### v0.147.3 — 2026-12-19
+
+- fix(herdr-graph-engineering): a new lane never reuses an old branch (#1063) (`b2c7e2db`)
+
+### v0.147.2 — 2026-12-19
+
+- fix(herdr-graph-engineering): lint passes on main (#1062) (`943ef663`)
+
+### v0.147.1 — 2026-12-19
+
+- fix(herdr-graph-engineering): coalesce queued engine ticks (#1061) (`16d92c1e`)
+
+### v0.147.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): opt-in artifact-proofs setting (#1059) (`b8c04d77`)
+
+### v0.146.0 — 2026-12-19
+
+- feat(herdr-graph-engineering): model override per lane and node (#1060) (`31f669d5`)
+
+### v0.145.28 — 2026-12-19
+
+- fix(herdr-graph-engineering): PRs column and working [configure] on the epics screen (#1058) (`04e2d70a`)
+
+### v0.145.27 — 2026-12-19
+
+- fix(herdr-graph-engineering): a report or guide gets a readable HTML view, summary and to-do first (#1056) (`38ff07d1`)
+
+### v0.145.26 — 2026-12-19
+
+- fix(herdr-graph-engineering): show item number in the NEEDS YOU card (#1057) (`b86e57a9`)
+
+### v0.145.25 — 2026-12-19
+
+- fix(herdr-graph-engineering): a tick skips unchanged lanes again; the state folder's notes are no watched files (#1055) (`abf0cf1f`)
+
+### v0.145.24 — 2026-12-19
+
+- fix(herdr-graph-engineering): [send] on a NEEDS YOU prompt reaches a busy orchestrator as a queued message (#1054) (`bab8650a`)
+
+### v0.145.23 — 2026-12-19
+
+- fix(herdr-graph-engineering): a lane is never landable on a gate or review pass of an older head (#1053) (`e333b6e1`)
+
+### v0.145.22 — 2026-12-19
+
+- fix(herdr-graph-engineering): a gate skipped by the gates setting satisfies the needs of the nodes after it (#1051) (`9fb2c275`)
+
+### v0.145.21 — 2026-12-19
+
+- fix(herdr-graph-engineering): a failed monitor check card has [dismiss] and names its check (#1049) (`f3788485`)
+
+### v0.145.20 — 2026-12-19
+
+- fix(herdr-graph-engineering): an AFK second opinion may be the same agent kind, and AFK waits only when strictly needed (#1050) (`72e81b50`)
+
+### v0.145.19 — 2026-12-19
+
+- fix(herdr-graph-engineering): post-check.sh accepts none with a reason and nested Verified by lists (#1048) (`05892f5d`)
+
+### v0.145.18 — 2026-12-19
+
+- fix(herdr-graph-engineering): the orchestrator's look reads the cached view and runs no tick (#1047) (`6f6c357e`)
+
+### v0.145.17 — 2026-12-19
+
+- fix(herdr-graph-engineering): a session need linked to a lane waits under it while the lane works (#1043) (`95c6abba`)
+
+### v0.145.16 — 2026-12-19
+
+- fix(herdr-graph-engineering): handled events close by themselves and orchestrator reminders stay out of NEEDS YOU (#1046) (`1a548ed7`)
+
+### v0.145.15 — 2026-12-19
+
+- fix(herdr-graph-engineering): a failed monitor check is a NEXT or NEEDS YOU item with [why] and [fix] (#1045) (`5f386e57`)
+
+### v0.145.14 — 2026-12-19
+
+- fix(herdr-graph-engineering): the plan's HTML view is one two-part document with offline diagrams and charts (#1044) (`54abaf74`)
+
+### v0.145.13 — 2026-12-19
+
+- fix(herdr-graph-engineering): an HTML plan opens in the web browser, not the code editor (#1042) (`0381b5fc`)
+
+### v0.145.12 — 2026-12-19
+
+- fix(herdr-graph-engineering): the files of a question in the answer popup open with a click or Alt+<n> (#1041) (`0ddd2aff`)
+
+### v0.145.11 — 2026-12-19
+
+- fix(herdr-graph-engineering): the folded NEEDS YOU header names the current item when no card is drawn (#1040) (`fa6899a6`)
+
+### v0.145.10 — 2026-12-19
+
+- fix(herdr-graph-engineering): decide.sh and feedback.sh move older items to an archive, so a write stays small (#1039) (`484a5390`)
+
+### v0.145.9 — 2026-12-19
+
+- fix(herdr-graph-engineering): a lock wait has a total deadline, and notify.sh ack says LOCKED on a busy event state (#1038) (`456f55da`)
+
+### v0.145.8 — 2026-12-18
+
+- fix(herdr-graph-engineering): the lanes pass counts its gap wait and stop hold as wait, not work, and times its steps (#1037) (`f79af2da`)
+
+### v0.145.7 — 2026-12-18
+
+- fix(herdr-graph-engineering): a signal and the graph look tick only the repositories whose inputs changed (#1036) (`b971dba4`)
+
+### v0.145.6 — 2026-12-18
+
+- fix(herdr-graph-engineering): a plugin reload wakes the orchestrator, also one the user types, and a missed first check is checked again (#1035) (`6eea509d`)
+
+### v0.145.5 — 2026-12-18
+
+- fix(herdr-graph-engineering): a monitor finding reaches the user as a short, plain question with options (#1034) (`c570fade`)
+
+### v0.145.4 — 2026-12-18
+
+- fix(herdr-graph-engineering): a full tick does less fixed work, and the time log covers the client hooks and the panel refresh (#1033) (`2ea0ea08`)
+
 ### v0.145.3 — 2026-12-18
 
 - fix(herdr-graph-engineering): a closed data pane exits 129, not a crash, and restart replaces the data pane too (#1031) (`86350073`)
@@ -1662,6 +1922,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## monitors-extended
 
+### Unreleased — 2026-12-18
+
+- fix(herdr-graph-engineering): a full tick does less fixed work, and the time log covers the client hooks and the panel refresh (#1033) (`2ea0ea08`)
+
 ### v0.16.0 — 2026-12-18
 
 - feat(monitors-extended): command time percentiles in the plugin-health monitor and the data pane (#1024) (`34e69c84`)
@@ -1775,8 +2039,21 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## ui-design
 
-### Unreleased — 2026-12-18
+### v0.5.2 — 2026-12-20
 
+- fix(ui-design): an answered decision page says Answered and links the next round (#1094) (`e4fccbc4`)
+
+### v0.5.1 — 2026-12-20
+
+- fix(ui-design): options pages use the full window width (#1088) (`cacbe7c3`)
+
+### v0.5.0 — 2026-12-20
+
+- feat(ui-design): one ui-mode index on :4747 that lists and opens every active card (#1080) (`c5a60a1e`)
+
+### v0.4.3 — 2026-12-20
+
+- fix(ui-design): stop the ui-mode servers a lane no longer uses (#1079) (`54665fd4`)
 - fix(ui-design): the options page runs axe one at a time (#1011) (`91926765`)
 
 ### v0.4.2 — 2026-12-16

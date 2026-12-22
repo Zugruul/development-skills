@@ -41,7 +41,9 @@ import {useTextKeys} from './useTextKeys.js';
 import type {Intent} from '../state/intent.js';
 import {createContextCache, messageRowsOf, stripRows, type Inputs} from '../state/context.js';
 import {createStore} from '../state/store.js';
-import {update} from '../state/hit.js';
+import {update, type ServerPart} from '../state/hit.js';
+import {ServerView} from './ServerView.js';
+import {SERVER_LIST_HINT} from '../model/servers-cells.js';
 import {chosenNode, closedMarksOf, cursorIndex, dismissTarget, INITIAL, isTextPopup, listScroll, type Context, type Effect, type PanelState} from '../state/update.js';
 import type {RowMark} from './RowView.js';
 import {DetailView} from './DetailView.js';
@@ -80,7 +82,7 @@ const NO_STREAMS = (): undefined => undefined;
 
 /** A text box takes the keys: the filter, the answer, the request of [set up epics]. */
 const inText = (s: PanelState): boolean => s.filterEditing || isTextPopup(s.popup);
-const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup ? 'popup' : 'list');
+const keyMode = (s: PanelState): KeyMode => (s.popup?.kind === 'look' ? 'look' : s.popup?.kind === 'epicsConfig' ? 'epicsConfig' : s.popup ? 'popup' : 'list');
 
 const running = (l: Lane): boolean => !isPaused(l) && l.nodes.some((n) => n.status === 'running' || n.status === 'starting');
 
@@ -344,12 +346,12 @@ export function App({source, effects, size: fixedSize, initial, mouse = true, sh
       {stripRows(state, rowsDrawn) > 0 && <Strip snap={view.snap} width={size.columns - 2} />}
       {ctx.card.rows > 0 && <NextMove lines={ctx.card.lines} />}
       {own && !ctx.placed ? own
-        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} epics={view.snap.epics?.data ?? null} />}
-      <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink)} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
+        : <ListArea own={own} state={ctx.detailState} lanes={view.lanes} real={real} rows={rows} cursor={cursor} scroll={listScroll(state, ctx)} lane={lane} now={snap.now} layout={layout} listHeight={listHeight} peers={view.snap.lanes} report={report} events={eventLog} files={ctx.nodeFiles} streams={laneData} epics={view.snap.epics?.data ?? null} server={ctx.server ?? null} />}
+      <Footer width={size.columns - 2} messageRows={messageRowsOf(state, size.columns - 2)} message={state.message || linkHint(state.hoverLink) || (!layout.detail && rows[cursor]?.kind === 'server' && state.screen === 'control' ? SERVER_LIST_HINT : '')} filter={state.filter} filterEditing={state.filterEditing} filterCursor={state.filterCursor}
         writtenAt={snap.writtenAt} facts={facts} needs={needCount} off={ctx.chipsOff} focus={ctx.focusChip} alerts={alerts} more={alertsAll.length > alerts.length}
         layoutMs={showTimings ? layoutMs : null} />
       {state.popup && <Popup popup={state.popup} lane={popupLane} columns={size.columns} listHeight={listHeight}
-        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} typing={typing} />}
+        alertsAll={alertsAll} message={state.message} snap={view.snap} headings={ctx.headings} real={real} hoverLink={state.hoverLink} look={state.look} epicsConfig={state.epicsConfig} typing={typing} />}
     </Box>
   );
 }
@@ -428,6 +430,8 @@ interface ListAreaProps {
   readonly streams?: TabData | null | undefined;
   /** The epics as read: the epic and initiative names of an ingest board's task. */
   readonly epics?: EpicsShow | null;
+  /** The detail of the selected server, in the place of a lane's detail. */
+  readonly server?: ServerPart | null;
 }
 
 /**
@@ -435,7 +439,7 @@ interface ListAreaProps {
  * preview) on the right. A narrow pane in the detail: the list on top, a
  * divider, the detail below, so the lanes stay in view.
  */
-function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files, streams, epics = null}: ListAreaProps) {
+function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, layout, listHeight, peers, report, events, files, streams, epics = null, server = null}: ListAreaProps) {
   const d = layout.detail;
   const open = state.mode === 'detail';
   const marks = useMemo(() => rowMarks(rows, state.pending, state.outcomes), [rows, state.pending, state.outcomes]);
@@ -445,7 +449,8 @@ function ListArea({own, state, lanes, real, rows, cursor, scroll, lane, now, lay
   const drawKey = lookKey();
   const startsOff = useMemo(() => startsOffOf(rows, lanes, state.handed), [rows, lanes, state.handed]);
   const list = layout.listRows > 0 && (own ?? <ListView rows={rows} scroll={scroll} height={layout.listRows} cursor={cursor} width={layout.listWidth} marks={marks} seen={state.seen} starts={starts} startsOff={startsOff} choices={choices} hoverId={state.hoverId} closed={closedMarks} noteArmed={state.noteArmed} drawKey={drawKey} />);
-  const detail = d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
+  const detail = d && server ? <ServerView drawn={server} width={d.width} height={d.height} scroll={open ? state.detailScroll : 0} rows={server.rows} hoverLink={state.hoverLink} />
+    : d && <DetailView lane={lane} tab={state.tab} now={now} width={d.width} height={d.height} preview={!open} scroll={open ? state.detailScroll : 0} fileCursor={state.fileCursor} report={report}
     graphView={state.graphView} mapLayout={state.mapLayout} graphNode={chosenNode(state, lane)} station={state.station} mermaidSource={state.mermaidSource} peers={peers}
     narrow={d.left === 0} pending={state.pending} outcomes={state.outcomes} real={real}
     obsTab={state.obsTab} auditFilter={state.auditFilter} events={events} streams={streams} dataWindowMs={state.dataWindowMs} hoverLink={state.hoverLink} drawKey={drawKey} board={state.board} epics={epics} {...(files ? {files} : {})} />;

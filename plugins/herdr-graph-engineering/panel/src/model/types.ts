@@ -167,6 +167,25 @@ export interface MonitorFacts {
   readonly source?: string;
   /** On WSL, the Windows form of source (wslpath -w); missing elsewhere. */
   readonly source_win?: string;
+  /** A failed check (view.json monitor.check_failed, src/view.sh): one card item with [why] and [fix]; missing while no check failed. */
+  readonly check_failed?: MonitorCheckFailed;
+}
+
+/** A failed monitor check as one item: under NEXT (tier next) or NEEDS YOU (tier needs); fix: the one safe recovery, sent to the orchestrator. */
+export interface MonitorCheckFailed {
+  readonly node: string;
+  readonly agent: string;
+  readonly check: string;
+  /** The report path the step named; '' when none. */
+  readonly ref: string;
+  readonly at: string;
+  /** The report's last "check <n>: <ok|warn|fail>, ..." line; '' when the report has none. */
+  readonly summary: string;
+  readonly fails: number;
+  /** The newest open finding id, or ''. */
+  readonly finding: string;
+  readonly tier: 'next' | 'needs';
+  readonly fix: {readonly kind: 'route' | 'rerun'; readonly text: string};
 }
 
 /** An ingest lane's row facts (view.json ingest, src/view.sh from its status.json, references/ingest.md). */
@@ -477,6 +496,8 @@ export interface Orchestrator {
   readonly status: string;
   readonly pane: string;
   readonly tab: string;
+  /** Its session's AFK is on (src/afk.sh afk_json): the AFK card shows (model/afk.ts). Missing in an older view: off. */
+  readonly afk?: boolean;
 }
 
 /** view-repos.json (engine.sh write_view): the live orchestrators and each repository's closed-keep, with or without lanes. */
@@ -572,6 +593,8 @@ export interface Lane {
   readonly ingest?: IngestFacts;
   /** The ingest lane and item a lane was fed from (view.json ingest_from); absent for every other lane. */
   readonly ingest_from?: {readonly lane: string; readonly id: string};
+  /** The session needs linked to the lane that wait while it works (view.json waiting_needs, src/view.sh WAITING_NEEDS_JQ): not under NEEDS YOU until it settles. */
+  readonly waiting_needs?: readonly {readonly session: string; readonly id: number; readonly title: string}[];
   /** The lane's lifecycle (view.json lifecycle, model/lifecycle.ts); absent when the lane joined none. */
   readonly lifecycle?: LaneLifecycle;
   /** The line engine.sh why prints, as the engine computed it. */
@@ -712,6 +735,8 @@ export interface OrchestratorNeed {
   readonly lane?: string;
   readonly repo?: string;
   readonly orchestrator?: string;
+  /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
+  readonly pane?: string;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
   /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */
@@ -742,6 +767,51 @@ export interface UserNote {
   readonly name: string;
   readonly at?: string;
   readonly entries: readonly {readonly text: string; readonly at: string}[];
+}
+
+/** A link of a server; check: this one gives the state. */
+export interface ServerLink {
+  readonly label: string;
+  readonly url: string;
+  readonly check: boolean;
+}
+
+/** A line of a server's test list. cannot: why it cannot be tested here, else null; tick: the version it was tested on, and when. */
+export interface ServerItem {
+  readonly id: number;
+  readonly text: string;
+  readonly cannot: string | null;
+  readonly tick: {readonly version: string; readonly at: string} | null;
+}
+
+/** A server of servers.json (scripts/servers.sh, the only writer). A local one is known by type, id and repo, each other one by type, id and project. type, id, project, repo, worktree and version are as stored, not safe to draw: a command names the server with them (model/servers.ts serverName, serverProject and serverVersion draw them). */
+export interface Server {
+  readonly type: string;
+  readonly id: string;
+  readonly project: string;
+  readonly repo: string;
+  readonly worktree: string;
+  readonly lane: string;
+  readonly version: string;
+  /** Its end time (ISO), or empty. */
+  readonly until: string;
+  readonly links: readonly ServerLink[];
+  readonly items: readonly ServerItem[];
+}
+
+/** One check result of servers-state.json: of an address (url), by its port or by HTTP. denied: the host waits for servers.sh allow. */
+export interface ServerResult {
+  readonly how: 'port' | 'http';
+  readonly url: string;
+  readonly state: 'up' | 'down' | 'unknown';
+  readonly why: string;
+  readonly at: string;
+  readonly denied: boolean;
+}
+
+export interface ServersRead {
+  readonly servers: readonly Server[];
+  readonly results: readonly ServerResult[];
 }
 
 /** The top tabs of the panel: the lanes, the epics, the standup. */
@@ -806,6 +876,8 @@ export interface Initiative {
 export interface EpicsShow {
   readonly warning: string;
   readonly missing: readonly string[];
+  /** The short names of the repositories that the user set (session.sh setting pr-abbrev), by repository name: model/pr-abbrev.ts. */
+  readonly pr_abbrevs?: Readonly<Record<string, string>>;
   readonly initiatives: readonly Initiative[];
   readonly epics: readonly Epic[];
   readonly none: EpicGroup;
@@ -823,6 +895,8 @@ export interface ViewSnapshot {
   readonly needs: readonly OrchestratorNeed[];
   /** The user's notes of every session file (`ideas`): the NOTES group, after CLOSED. */
   readonly notes?: readonly UserNote[];
+  /** The servers and their check results: the SERVERS group, before NOTES; missing: the source gives none. */
+  readonly servers?: ServersRead;
   /** When the engine wrote the newest view.json (ISO time). */
   readonly writtenAt: string;
   /** Mocked "now", so the fixture's durations stay stable in captures. */

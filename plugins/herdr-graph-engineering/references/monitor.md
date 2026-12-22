@@ -138,7 +138,7 @@ The monitor never writes to NEEDS YOU. **The orchestrator alone decides whether 
 1. The monitor raises a finding: `monitor.sh finding raise --monitor M --id F3 --symptom "..." --evidence "..." --action "..." --tier safe|user --confidence low|medium|high --undo "..."`. It is an event `monitor-finding F3` (`notify.sh monitor-finding`) that wakes the orchestrator; its message carries the lane, the reason and the id, never the monitor's text. A second raise prints `ALREADY` until the finding is routed.
 2. The orchestrator reads it (`monitor.sh status --monitor M`), checks the evidence and routes it, which also ends the event: `monitor.sh finding route --monitor M --id F3 --to act|user|dismiss --note "..."`.
    - `act`: a safe-tier finding only. Under AFK it is recorded with `decide.sh` (`--class` names the decide.sh class; a tier-2 class needs `--second-opinion`); with AFK off the user is here, and the route is recorded in the findings file.
-   - `user`: one NEEDS YOU question in the orchestrator's words with its recommendation, followed by the monitor's finding (`lane.sh ask --kind finding`; a later round gets its own question).
+   - `user`: one NEEDS YOU question (`lane.sh ask --kind finding`; a later round gets its own question). Its text is plain, in this order: what is wrong (the symptom), why it matters, 2 or 3 numbered options with the recommended one first (also offered as answer choices), then short details (at most 2 evidence lines, the confidence and the orchestrator's note) and a pointer to the findings file for the full evidence. With no proposed action, the options are "start a fix lane" and "dismiss".
    - `dismiss`: the note, which the monitor reads.
 3. The orchestrator tells the monitor what it did, `monitor.sh finding ack --monitor M --id F3 --did "..."`, or tells it anything, `monitor.sh tell --monitor M --text "..." [--now]`. The monitor reads both at its next check (`monitor.sh inbox`), or at once with `--now` (report-now).
 4. At its next check the monitor tests whether the action worked. It clears the finding (`monitor.sh finding clear`, which withdraws an open question of it) or raises it again with the new evidence: a new round, a new event.
@@ -159,6 +159,16 @@ No finding holds the lane out of DONE. When every target met its until and the f
 ## The status file
 
 `<git common dir>/herdr-graph/M-status.json` holds, per probe, its last value, state, time and stage; each finding with its round, tier, route, note and what was done; and the inbox of messages. `monitor.sh status --monitor M` prints it. `view.json` carries a summary in the lane's `monitor` field (probes by state, stages, open findings), and the panel's watching line shows it: `watching: <targets> · probes 2 ok, 1 fail · 1 open finding`.
+
+## A failed check
+
+When the agent prints `NODE <node> STEP: <check> fail <report>`, the engine (`src/view.sh`) puts one item in `view.json` `monitor.check_failed`, in place of a loose attention line:
+
+- `summary`: the last `check <n>: <ok|warn|fail>, ...` line of the report (step 8 of the role); `fails`: its fail lines in a row at the end of the report.
+- `tier`: `needs` (NEEDS YOU) when `fails` reaches `HERDR_GRAPH_MONITOR_FAIL_NEEDS` (3) and no finding is open, as no automatic recovery applies. Else `next` (NEXT): the orchestrator acts.
+- `fix`: the one safe recovery. With an open finding, `route`: the message `Fix monitor finding <id> of lane <lane>`. Else `rerun`: `monitor.sh report-now`, which runs one check at once.
+
+The panel shows the item on the next move card, with `[why]` (the summary line, its new findings and the report path; `[open report]` opens the report) and `[fix]` (the fix text, sent once to the orchestrator; the panel runs no fix itself). Its line under the monitor row shows only while the row is unfolded. `status.sh --text` prints the same item under the monitor row. The item is gone as soon as a later check step passes.
 
 
 ## Watched set and report on demand
@@ -404,19 +414,21 @@ One appended record a check: the command time percentiles of a monitor, per wind
 
 ### The operation time log
 
-`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` holds one JSON line per timed command (`scripts/src/optime.sh`): `{"ts": <end, epoch s>, "op": "<kind>", "ms": <run time>, "dir": "<lane folder>" | null}`. The lane folder is `<git common dir>/herdr-graph`; `null` when the command has no single repository. It costs no process: the clock is bash 5 `EPOCHREALTIME` and one appended line. Bash 3.2 times nothing. `HERDR_GRAPH_TICKTIME=0` turns it off with the tick timings. The file keeps its last 20,000 lines.
+`${XDG_STATE_HOME:-~/.local/state}/herdr-graph/optime.jsonl` holds one JSON line per timed command (`scripts/src/optime.sh`): `{"ts": <end, epoch s>, "start": <start, epoch s with ms>, "op": "<kind>", "ms": <run time>, "dir": "<lane folder>" | null}`. The start is the end less the run time. The lane folder is `<git common dir>/herdr-graph`; `null` when the command has no single repository. It costs no process: the clock is bash 5 `EPOCHREALTIME` and one appended line. Bash 3.2 times nothing. `HERDR_GRAPH_TICKTIME=0` turns it off with the tick timings. The file keeps its last 20,000 lines.
 
 | Kind | Where | Lane folder |
 | --- | --- | --- |
 | `full-tick`, `lane-tick` | each tick run (`src/ticktime.sh`, the same `total_ms` as `ticktime.jsonl`) | yes |
 | `hook:<name>` | each event hook run (`hook-run.sh`), also a failed or timed-out one | no |
+| `agent-hook:<event>` | each client hook of a graph pane (`hook.sh stop`, `prompt`, `ask`, ...), from its start; a pane that is no graph pane's writes none | no |
 | `lane-write` | each `lane.sh` command that takes the lane lock (not `show`, `list` and the other reads) | yes |
 | `resume` | `resume.sh` (not `--hook`, not `--settings`) | no |
 | `close` | `engine.sh close` that ends normally | no |
 | `notify` | `notify.sh reconcile` | no |
 | `brief-send` | `brief.sh send`, every way it ends | no |
+| `panel-refresh` | each refresh of the Ink panel's view that read a changed file, from the look at the files to the new view handed on (`panel/src/source/optime.ts`); a poll that finds no change writes none | no |
 
-The panel refresh has no source: `panel-action.sh refresh` only asks the engine loop for new facts and a tick, and returns at once. The tick that follows is a `full-tick`.
+`panel-action.sh refresh` (the panel's `r`) only asks the engine loop for new facts and a tick, and returns at once: the tick that follows is a `full-tick`, and the read of its view a `panel-refresh`.
 
 ### Caps
 

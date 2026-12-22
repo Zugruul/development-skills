@@ -141,7 +141,7 @@ finish_owner() {
         . as $l
         | [(.state // ""), (if .paused == null then "" else "paused" end), (.pattern // ""),
            ([(.graph // {}) | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not))] | length | tostring),
-           (if (.facts.pr.url // "") != "" then "pr" else "-" end),
+           (if (.facts.pr.url // "") == "" then "-" elif own_pr_open then "open" else "pr" end),
            ((try (after_merge_lines | length) catch 0) | tostring),
            (if (try settled catch false) then "settled" else "-" end),
            (if ((.done // []) | length) > 0 and all((.done // [])[]; . == "report") and ((.pr // "") + (.facts.pr.url // "")) == "" then "report" else "-" end),
@@ -162,12 +162,14 @@ finish_owner() {
         # a node marked after_merge runs first (the engine starts it; its fail asks the user)
         [ "$pend" = 0 ] || { echo "engine after-merge work"; return 0; }
         v="$(closeonmerge_state "$sess" "$r" "$n")"
-        if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" = pr ]; then why="close-on-merge ${v#on }"
+        if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" != - ]; then why="close-on-merge ${v#on }"
         else v="$(toggle_state autodone "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-done ${v#on }"; fi
         [ -n "$why" ] || { echo "user auto-done off"; return 0; } ;;
     done)
         case "$pattern" in investigate | monitor | ingest) echo "user $pattern lane"; return 0 ;; esac
         [ "$report" = - ] || { echo "user report lane"; return 0; }
+        # an open pull request: the lane never closes by itself, the user merges it or keeps it
+        [ "$pr" != open ] || { echo "user its pull request is open"; return 0; }
         v="$(closeonmerge_state "$sess" "$r" "$n")"
         if [ "${v%% *}" = on ] && [ "$settled" = settled ] && [ "$planned" = 0 ]; then why="close-on-merge ${v#on }"
         else v="$(toggle_state autoclose "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-close ${v#on }"; fi
@@ -245,14 +247,13 @@ human_tiers() { # session, repo root, lane
     afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else [] end'
 }
 
-# post_afk prints what AFK lets a post step of the lane do: post (AFK off or the lane outside its
-# scope), no-post (AFK and auto-merge on, tier 1 in scope: the human-node rule's "do not post") or
-# wait (AFK on otherwise: posting on a pull request is tier 3 and waits for the user).
+# post_afk prints how a post step of the lane posts: post (AFK off or the lane outside its scope)
+# or afk (AFK on for the lane). Either way it posts at once: a post step posts the lane's own review
+# round on the lane's own pull request, a routine step of the lane, never a tier-3 decision. With afk
+# the engine records each start (decide.sh --tier 1 --class start-node). Posting on a pull request
+# the lane does not own (a human node a poster needs: a review lane) keeps the human-node rule.
 post_afk() { # session, repo root, lane
-    local afk
-    afk="$(afk_json "$1" | jq -c --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then .tiers else null end')"
-    [ "$afk" != null ] || { echo post; return 0; }
-    if jq -e 'index(1) != null' >/dev/null <<<"$(human_tiers "$@")"; then echo no-post; else echo wait; fi
+    afk_json "$1" | jq -r --arg l "$3" 'if .state == "on" and ((.lanes | length) == 0 or (.lanes | index($l)) != null) then "afk" else "post" end'
 }
 
 # posting: a poster node needs this node, directly or through others, so its yes would post (tier
@@ -291,6 +292,12 @@ autoask_active() { # session
 # gate-policy: what must pass locally and on GitHub (src/gatepolicy.sh)
 # shellcheck source-path=SCRIPTDIR source=gatepolicy.sh
 . "${BASH_SOURCE[0]%/*}/gatepolicy.sh"
+# artifact-proofs: proof attached to pull requests (src/artifactproofs.sh)
+# shellcheck source-path=SCRIPTDIR source=artifactproofs.sh
+. "${BASH_SOURCE[0]%/*}/artifactproofs.sh"
+# auto-resolve-conflicts: a conflicting pull request goes back to its implementer (src/autoresolve.sh)
+# shellcheck source-path=SCRIPTDIR source=autoresolve.sh
+. "${BASH_SOURCE[0]%/*}/autoresolve.sh"
 
 # the session monitor (off by default; session scope only): one monitor lane per orchestrator
 # session that watches every open lane and the host health (session-monitor.sh). "on (session)" or

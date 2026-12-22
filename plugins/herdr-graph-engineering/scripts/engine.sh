@@ -25,6 +25,14 @@
 #       made during its run goes to a detached tick that does not wait); the holder
 #       hands the lock to it at its end instead of running again. With HERDR_GRAPH_EVENT set (an
 #       event or the panel: signal.sh, notify.sh) --wait is ignored: an event never waits.
+#       A request that does not wait, with each repository named by --repo, first leaves its flags
+#       and looks for a tick that takes them: a live holder of the lock, or another request that is
+#       starting (the start slot .tick-start). Then it prints COALESCED and exits at once, before the
+#       engine loads (src/tickgate.sh), so a burst keeps one tick running and at most one starting.
+#       A --wait reader that finds another reader waiting runs no tick: it waits for a run that
+#       started after its request and served its scope to end, and prints COALESCED.
+#       One process runs at most one extra round for the requests made during its run
+#       (HERDR_GRAPH_TICK_ROUNDS, 2 rounds in all); the requests left go to one detached tick.
 #       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
 #       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
 #       its lane; a reader runs its own lane once and hands the full request to a detached tick
@@ -252,6 +260,12 @@ case "${1:-}" in tick | view) tl_verb="$1" ;; *) tl_verb="" ;; esac
 if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     # shellcheck source=src/proc.sh
     . "$HERE/src/proc.sh"
+    # a request that a running or starting tick takes ends here, before the engine loads (src/tickgate.sh)
+    # shellcheck source=src/lockid.sh
+    . "$HERE/src/lockid.sh"
+    # shellcheck source=src/tickgate.sh
+    . "$HERE/src/tickgate.sh"
+    ! tick_gate "$@" || exit 0
     tl_b="${HERDR_GRAPH_TICK_BUDGET:-}" tl_l="${HERDR_GRAPH_LANE_BUDGET:-}" tl="${HERDR_GRAPH_LOOP_TICK_LIMIT:-}"
     case "$tl_b" in '' | *[!0-9]* | 0) tl_b=60 ;; esac
     case "$tl_l" in '' | *[!0-9]* | 0) tl_l=45 ;; esac
@@ -271,12 +285,17 @@ if [ -n "$tl_verb" ] && [ -z "${HERDR_GRAPH_TICK_LIMITED:-}" ]; then
     trap 'tl_stop 130' INT
     HERDR_GRAPH_TICK_LIMITED=1 run_limit "$tl" bash "$HERE/engine.sh" "$@"
     rc=$?
+    tick_gate_end
     if [ "$rc" -eq 124 ]; then
         printf '%s engine.sh %s ran past %s s and was stopped\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$tl_verb" "$tl" >>"${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/loop.log" 2>/dev/null
     fi
     exit "$rc"
 fi
-# the mark is for this one process: a tick it starts (a detached one too) runs under its own limit
+# the mark is for this one process: a tick it starts (a detached one too) runs under its own limit.
+# A hand-over to another copy below (exec: the same process) keeps it: that copy runs under this
+# limit and with the start slot its gate took, so it runs no gate of its own, which would find that
+# slot held by this request and fold the request into a tick that never runs
+TICK_LIMITED="${HERDR_GRAPH_TICK_LIMITED:-}"
 unset HERDR_GRAPH_TICK_LIMITED tl_verb
 HERDR_GRAPH_SCRIPTS="$HERE"
 # shellcheck source=src/common.sh
@@ -309,6 +328,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/stream.sh"
 # shellcheck source=src/ticklock.sh
 . "$HERE/src/ticklock.sh"
+# shellcheck source=src/tickgate.sh
+. "$HERE/src/tickgate.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
 # shellcheck source=src/proc.sh
@@ -336,7 +357,7 @@ USAGE="engine.sh ticktime [--repo DIR]... [--last N] [--json] | facts [--refresh
 # applies to every running lane at once, also when the caller holds the path of an older copy
 if [ -z "${HERDR_GRAPH_NEWEST:-}" ]; then
     newest="$(newest_scripts)"
-    [ "$newest" = "$HERE" ] || HERDR_GRAPH_NEWEST=1 exec bash "$newest/engine.sh" "$@"
+    [ "$newest" = "$HERE" ] || HERDR_GRAPH_NEWEST=1 HERDR_GRAPH_TICK_LIMITED="$TICK_LIMITED" exec bash "$newest/engine.sh" "$@"
 fi
 # the mark is only for that one exec: what this run starts checks again
 unset HERDR_GRAPH_NEWEST
@@ -711,8 +732,9 @@ target() {
                elif $s == "closed" then (if (.restored // null) != null then "monitoring" else "" end)
                elif $s | IN("planning", "working", "reviewing", "landable", "merged") then "monitoring"
                else "" end)
-          # done while a pull request of the lane is still open: back to the state its nodes give
-          elif $s == "done" then (if reopen_done then (node_state | if . == "done" then "landable" else . end) else "" end)
+          # done while a pull request of the lane is still open, or a node runs again before the own one
+          # merged or closed: back to the state its nodes give
+          elif $s == "done" then (if reopen_done or reopen_run then (node_state | if . == "done" then "landable" else . end) else "" end)
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
@@ -736,6 +758,7 @@ reason_for() {
         elif monitor_lane and $to == "done" and (.stop // null) != null then "stopped by the user; its final report is recorded"
         elif monitor_lane and $to == "done" then "every target met its until; its final report is recorded"
         elif reopen_done then "not done: PR \(open_prs | join(", ")) still open"
+        elif reopen_run then "open again: \(.run_after_done.node) runs again while PR #\(.facts.pr.number) is open"
         elif $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif rework_open and ($to | IN("planning", "working", "reviewing")) then
@@ -1015,7 +1038,9 @@ act() { # repo file
         # every node finished but the pull request conflicts with its base: target keeps the lane
         # out of landable, this says what to do, and the view's conflict flag raises one event
         if jq -e "$STATE_JQ"' conflicting and current == null' >/dev/null <<<"$lj"; then
-            printf 'DO %s merge-base: PR #%s conflicts with %s; merge origin/%s into the lane branch, push\n' "$n" \
+            # auto-resolve-conflicts on: the implementer gets the brief (autoresolve_step); off: the DO line
+            autoresolve_step "$r" "$f" "$sess" ||
+                printf 'DO %s merge-base: PR #%s conflicts with %s; merge origin/%s into the lane branch, push\n' "$n" \
                 "$(jq -r '.facts.pr.number // "?"' <<<"$lj")" "$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")" "$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")"
         fi
         # a landable lane stays landable until it merges or the user pauses it (E.6)
@@ -1128,6 +1153,31 @@ act() { # repo file
                 printf 'WAIT %s %s\n' "$n" "$(lifecycle_wait "$lcof")"
             fi
             return 0
+        fi
+        # its own pull request is open: nothing is closed or released. One question, merge it or keep it
+        # (the lane shows under NEEDS YOU until the answer); the answer merges (lane.sh answer), never the engine
+        opn="$(jq -r "$STATE_JQ"' select(monitor_lane | not) | select(own_pr_open) | .facts.pr.number' <<<"$lj")"
+        if [ -n "$opn" ]; then
+            if jq -e '(.state_since // "") as $since | any((.questions // [])[]; .kind == "merge" and (.withdrawn // false) != true
+                and .answer != null and (.answered_at // "") >= $since)' >/dev/null <<<"$lj"; then
+                printf 'WAIT %s the user keeps PR #%s open; next: the user merges or closes it\n' "$n" "$opn"
+                return 0
+            fi
+            if ! jq -e "$STATE_JQ"' merge_asked' >/dev/null <<<"$lj"; then
+                for out in $(jq -r '(.questions // [])[] | select(.kind == "close" and .answer == null) | .id' <<<"$lj"); do
+                    lane_sh withdraw --repo "$r" --lane "$n" --id "$out" --reason "PR #$opn is open: the merge comes first" >/dev/null 2>&1 || true
+                done
+                lane_sh ask --repo "$r" --lane "$n" --kind merge --title "Merge PR #$opn?" --option "Merge it" --option "Keep it open" \
+                    --text "Lane $n is done, but its PR #$opn is open. Merge it, or keep it open?"$'\n'"- Merge it: the lane opens again, and every merge check runs first"$'\n'"- Keep it open: the lane, its agents and its worktree stay as they are" >/dev/null
+            fi
+            printf 'WAIT %s PR #%s is open and waits for your merge; next: the user answers, merge it or keep it\n' "$n" "$opn"
+            return 0
+        fi
+        # merged or closed on GitHub meanwhile: the merge question is over (unknown facts change nothing)
+        if jq -e "$STATE_JQ"' merge_asked and (.facts.pr.error // null) == null and ((.facts.pr.state // "") | IN("MERGED", "CLOSED"))' >/dev/null <<<"$lj"; then
+            for out in $(jq -r '(.questions // [])[] | select(.kind == "merge" and .answer == null) | .id' <<<"$lj"); do
+                lane_sh withdraw --repo "$r" --lane "$n" --id "$out" --reason "the pull request is no longer open" >/dev/null 2>&1 || true
+            done
         fi
         local why=""
         # who closes it: finish_owner, the rule the view's finish field shows (settings only): close-on-merge
@@ -1378,6 +1428,79 @@ nudge_stopped() {
         | [.node, ($s[.node].agent // ""), ($s[.node].run // "")] | join("\u001f")' <<<"$ve")
 }
 
+# autoresolve_step REPO FILE SESSION: auto-resolve-conflicts (src/autoresolve.sh) for a lane whose own
+# open pull request conflicts with its base and whose nodes are all finished. Off: returns 1 (the
+# caller says the merge-base DO line, as before). On: the lane's implementer (the agent node that owns
+# the pull request) gets one brief per head and base commit (brief.sh send); a gone implementer is
+# reopened first (reopen.sh). The brief is recorded in the lane history; the pr-conflicts event is
+# acked. State: <lane dir>/autoresolve/<lane>.json {head, base, at, fetched, acked}. The base remote
+# is fetched at most once per HERDR_GRAPH_AUTORESOLVE_FETCH seconds (300) while the record matches.
+# Returns 0 when it printed its own DID or WAIT line, 1 when the caller says the DO line.
+autoresolve_step() {
+    local r="$1" f="$2" sess="$3" lj n res state src method text node agent base head url num sf rec bsha now gate pane out rc tf every
+    lj="$(read_json "$f" 2>/dev/null)" || return 1
+    lane_fields "$lj"; n="$LF_LANE"
+    res="$(ar_resolve "$(session_json "$sess")" "$(repo_entry "$r" 2>/dev/null | cut -f2)" "$LF_PATTERN" "$n")"
+    IFS=$'\t' read -r state src method text <<<"$res"
+    [ "$state" = on ] || return 1
+    IFS=$'\t' read -r node agent <<<"$(jq -r '. as $l | [(.graph // {}) | to_entries[] | select((.value.agent // "") | test("implementer$")) | .key
+        | select(($l.nodes[.].agent // "") != "") | [., $l.nodes[.].agent]][0] // [] | @tsv' <<<"$lj")"
+    # no implementer agent recorded: the merge-base DO line, by hand
+    [ -n "$node" ] && [ -n "$agent" ] || return 1
+    base="$(jq -r '.facts.pr.baseRefName // "main"' <<<"$lj")" head="$(jq -r '.facts.pr.headRefOid // ""' <<<"$lj")"
+    url="$(jq -r '.facts.pr.url // ""' <<<"$lj")" num="$(jq -r '.facts.pr.number // "?"' <<<"$lj")"
+    sf="$(lane_dir "$r")/autoresolve/$n.json"
+    rec="$(cat "$sf" 2>/dev/null)"; [ -n "$rec" ] || rec='{}'
+    now="$(date +%s)" every="${HERDR_GRAPH_AUTORESOLVE_FETCH:-300}"
+    case "$every" in '' | *[!0-9]*) every=300 ;; esac
+    bsha="$(git -C "$r" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)" || bsha=""
+    # the record names another head or base, or its fetch is old: the base moved maybe, so look
+    if ! jq -e --arg h "$head" --arg b "$bsha" --argjson now "$now" --argjson e "$every" \
+        '.head == $h and .base == $b and ($now - (.fetched // 0)) < $e' >/dev/null 2>&1 <<<"$rec"; then
+        if git -C "$r" remote get-url origin >/dev/null 2>&1; then
+            git_limit -C "$r" fetch -q origin "+refs/heads/$base:refs/remotes/origin/$base" >/dev/null 2>&1 || true
+            bsha="$(git -C "$r" rev-parse -q --verify "refs/remotes/origin/$base^{commit}" 2>/dev/null)" || bsha=""
+        fi
+        rec="$(jq -c --argjson now "$now" '.fetched = $now' <<<"$rec")"
+        mkdir -p "${sf%/*}" && printf '%s\n' "$rec" >"$sf"
+    fi
+    if jq -e --arg h "$head" --arg b "$bsha" '.head == $h and .base == $b' >/dev/null 2>&1 <<<"$rec"; then
+        # sent already for this head and base: ack the pr-conflicts event once it is open
+        if ! jq -e '.acked == true' >/dev/null 2>&1 <<<"$rec" &&
+            bash "$HERE/notify.sh" ack --session "$sess" --lane "$n" --node - --reason pr-conflicts --note "auto-resolve-conflicts: $agent has the $method brief" >/dev/null 2>&1; then
+            jq -c '.acked = true' <<<"$rec" >"$sf"
+        fi
+        printf 'WAIT %s auto-resolve-conflicts: %s (%s) has the %s brief for PR #%s; next: its RESULT line\n' "$n" "$node" "$agent" "$method" "$num"
+        return 0
+    fi
+    pane="$(agent_list_memo 2>/dev/null | jq -r --arg a "$agent" '[(.result.agents // [])[]? | select(.name == $a)][0].pane_id // ""' 2>/dev/null)"
+    if [ -z "$pane" ]; then
+        out="$(bash "$HERE/reopen.sh" --repo "$r" --lane "$n" --agent "$agent" 2>&1)" || {
+            printf 'WAIT %s auto-resolve-conflicts: %s (%s) is gone and was not reopened: %s; next: the merge-base step by hand\n' "$n" "$node" "$agent" "$(head -1 <<<"$out")"
+            return 1
+        }
+        printf 'DID %s auto-resolve-conflicts: %s\n' "$n" "$(head -1 <<<"$out")"; MOVED=1
+        pane="$(sed -n 's/.*pane \([^)]*\)).*/\1/p' <<<"$out" | head -1)"
+        [ -n "$pane" ] || return 0
+    fi
+    gate="$(jq -r '[(.graph // {})[] | .gate // empty | strings | select(. != "")][0] // ""' <<<"$lj")"
+    mkdir -p "$(lane_dir "$r")/reports"
+    tf="$(lane_dir "$r")/reports/$n-$node-autoresolve-${head:0:7}-${bsha:0:7}.md"
+    ar_brief "$method" "$base" "${url:-PR #$num}" "$gate" "$text" "$src" "$node" >"$tf"
+    out="$(HERDR_GRAPH_AGY_READY=1 bash "$HERE/brief.sh" send --agent "$agent" --pane "$pane" --file "$tf" 2>&1)"; rc=$?
+    # 5, not confirmed: the agent may have it, so it is never sent again
+    if [ "$rc" -ne 0 ] && [ "$rc" -ne 5 ]; then
+        printf 'WAIT %s auto-resolve-conflicts: the brief to %s (%s) was not sent: %s; next: the next tick\n' "$n" "$node" "$agent" "$(head -1 <<<"$out")"
+        return 0
+    fi
+    jq -cn --arg h "$head" --arg b "$bsha" --argjson now "$now" '{head: $h, base: $b, at: $now, fetched: $now, acked: false}' >"$sf"
+    lane_sh note --repo "$r" --lane "$n" --node "$node" --text "auto-resolve-conflicts: sent $agent the $method brief for PR #$num (head ${head:0:7}, base ${bsha:0:7})" >/dev/null 2>&1
+    bash "$HERE/notify.sh" ack --session "$sess" --lane "$n" --node - --reason pr-conflicts --note "auto-resolve-conflicts: $agent has the $method brief" >/dev/null 2>&1 &&
+        jq -c '.acked = true' "$sf" >"$sf.$$" && mv "$sf.$$" "$sf"
+    printf 'DID %s auto-resolve-conflicts: sent %s (%s) the %s brief for PR #%s (%s)\n' "$n" "$node" "$agent" "$method" "$num" "${tf##*/}"; MOVED=1
+    return 0
+}
+
 # ingest_act REPO LANE: one step of a MONITORING ingest lane (ingest.sh tick, references/ingest.md):
 # the consumed items of DONE or closed lanes archived, the answered proposal, the fetch when due,
 # retention, then the idle pick (a regular lane queued with --after slot, or one proposal under
@@ -1455,8 +1578,7 @@ retry_changes() {
     local r="$1" n="$2" node="$3" lj="$4" ref="${5:-}" sess="${6:-}" to out done_r lim
     to="$(jq -r --arg n "$node" '.graph[$n].retry.to // ""' <<<"$lj")"
     [ -n "$to" ] || return 0
-    lim="${HERDR_GRAPH_REVIEW_ROUNDS:-3}"
-    case "$lim" in '' | *[!0-9]* | 0) lim=3 ;; esac
+    lim="$(review_max)"
     done_r="$(jq -r --arg k "$node" --arg t "$to" '[(.history // [])[] | select(contains(" \($k) asked for changes, retry \($t) "))] | length' <<<"$lj")"
     if [ $((done_r + 1)) -ge "$lim" ] &&
         lane_sh node --repo "$r" --lane "$n" --node "$node" --status "done" --result pass ${ref:+--ref "$ref"} \
@@ -1544,7 +1666,8 @@ report_split() {
 action_covered() {
     local t f d
     t="$(tr '[:upper:]' '[:lower:]' <<<"$3")"
-    session_json "$1" | jq -e --arg t "$t" '[(.standing // [])[].text, (.decisions // [])[].what, ((.needs // [])[] | (.text // ""), (.prompts // [])[])]
+    session_json "$1" | jq -e --arg t "$t" --slurpfile ar <(cat "$(decisions_archive "$(session_dir)/$1.yaml")" 2>/dev/null) \
+        '[(.standing // [])[].text, ($ar + (.decisions // []))[].what, ((.needs // [])[] | (.text // ""), (.prompts // [])[])]
         | any(strings | ascii_downcase | contains($t))' >/dev/null 2>&1 && return 0
     d="$(lane_dir "$2")"
     for f in "$d"/*.yaml "$d"/closed/*.yaml; do
@@ -1582,7 +1705,7 @@ queue_action() {
         done
     } >"$bf" || return 1
     lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
-        --brief "$bf" ${own:+--owner "$own"} ${epic:+--input "epic=$epic"} >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
+        --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
     if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
         bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
             --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \
@@ -1603,8 +1726,8 @@ queue_action() {
 # items are one need of the lane's session, never more (session.sh add --list needs --group --lane L
 # --ref REPORT): "N action items from lane L", the report once, one short prompt per item to send.
 # A "## Split suggestion" of two parts or more is one more need with two options, one lane
-# (recommended) or the split; the engine never makes split lanes, also under AFK: only the user
-# decides. lane.sh set --key actions records how many were handled, so a later tick adds none again.
+# (recommended) or the split; the engine never makes split lanes, also under AFK: the user decides,
+# or under AFK the orchestrator with a second opinion (a tier 2 choice). lane.sh set --key actions records how many were handled, so a later tick adds none again.
 action_items() {
     local r="$1" f="$2" sess="$3" lj n rep own epic k=0 q=0 who pat kind title why tl out it c=0 parts="" whys="" part pwhy
     local pargs=() inv=() fast=()
@@ -1659,7 +1782,7 @@ action_items() {
             --lane "$n" --repo "$r" --ref "$rep" ${pargs[@]+"${pargs[@]}"} >/dev/null 2>&1 || k=0
     fi
     [ "$k" -eq 0 ] || printf 'DID %s %s action item(s) added to NEEDS YOU as one entry\n' "$n" "$k"
-    # a split is a suggestion to the user, never a decision of the engine (also under AFK)
+    # a split is a suggestion, never a decision of the engine (also under AFK: there the orchestrator decides it)
     while IFS=$'\t' read -r part pwhy; do
         [ -n "$part" ] || continue
         if [ -n "$mtags" ]; then
@@ -1954,9 +2077,25 @@ rework_mark() {
         done
 }
 
+# landable_stale REPO FILE LANE LANE-JSON: each gate or review whose pass does not hold on the
+# branch head (src/owndiff.sh stale_passes, the rule of merge.sh) goes back to waiting, with a DID
+# line, so the lane is not landable and shows no approve-merge item while merge.sh would refuse it
+landable_stale() {
+    local r="$1" f="$2" n="$3" lj="$4" b head node kind
+    b="$(jq -r '.branch // ""' <<<"$lj")"
+    [ -n "$b" ] && head="$(git -C "$r" rev-parse --verify -q "refs/heads/$b")" || return 0
+    while IFS=$'\t' read -r node kind; do
+        [ -n "$node" ] && [ "$kind" != implementer ] || continue
+        if lane_sh node --repo "$r" --lane "$n" --node "$node" --status waiting \
+            --note "rerun by the engine: its pass is on an older commit than the head ${head:0:7}, and the lane's own diff changed" >/dev/null 2>&1; then
+            printf 'DID %s rerun %s %s: passed on an older commit than the head %s\n' "$n" "$kind" "$node" "${head:0:7}"; MOVED=1
+        else printf 'DO %s rerun %s %s on %s; why: setting it back to waiting failed\n' "$n" "$kind" "$node" "${head:0:7}"; fi
+    done <<<"$(stale_passes "$r" "$lj" "$head" "$(lane_base "$r" "$lj")")"
+}
+
 # reconcile REPO DIR FILE CLOSED: the moves for one lane, then its line. $VIEW holds the facts.
 reconcile() {
-    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu
+    local r="$1" d="$2" f="$3" c="$4" n lj to from moves=0 did="" ve hold="" ves fu lj0="" to0=""
     n="$(path_base "$f" .yaml)"
     view_entry "$n" null; ve="$VE" ves="$VE_SECTION"
     if [ "$c" -eq 0 ] && lj="$(read_json "$f" 2>/dev/null)"; then
@@ -1966,11 +2105,21 @@ reconcile() {
         fu="$(followup_nodes "$ve")"
         ve="$(jq -c --argjson fu "$fu" '(. // {}) + {followup: $fu}' <<<"$ve")"
         rework_mark "$r" "$f" "$fu"
+        # never landable on a pass of an older head (the rule of merge.sh): such passes rerun first.
+        # lane_fields keeps its answer for the same text, and the first move below reuses this target
+        # while the lane file is the same: the check starts no jq of its own
+        if lj="$(read_json "$f" 2>/dev/null)"; then
+            lane_fields "$lj"
+            if [ "$LF_STATE" = landable ] || { lj0="$lj" to0="$(target "$lj" 0 "$ve")"; [ "$to0" = landable ]; }; then
+                landable_stale "$r" "$f" "$n" "$lj"
+            fi
+        fi
     fi
     while [ "$moves" -lt 6 ]; do
         lj="$(read_json "$f" 2>/dev/null)" || return 0
         lane_fields "$lj"; from="$LF_STATE"
-        to="$(target "$lj" "$c" "$ve")"
+        if [ -n "$lj0" ] && [ "$lj" = "$lj0" ]; then to="$to0"; else to="$(target "$lj" "$c" "$ve")"; fi
+        lj0=""
         [ -n "$to" ] && [ "$to" != "$from" ] || break
         if [ "$c" -eq 1 ]; then
             lane_sh transition --repo "$r" --lane "$n" --closed --to "$to" --reason "the lane file is closed" >/dev/null || break
@@ -2243,7 +2392,7 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
 tick() {
     # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
-    local r d w rest=() scope="$lane" lane="$lane" widened="" old=""
+    local r d w tw rounds rest=() scope="$lane" lane="$lane" widened="" old=""
     # the budget covers the whole run, across its repositories and its runs again (TICK_T0)
     TICK_T0=$SECONDS TICK_STEPS=0
     # where each run spends its time: <lane folder>/ticktime.jsonl (src/ticktime.sh)
@@ -2261,20 +2410,33 @@ tick() {
         # (newest_scripts), so it moves the link after an update; a readlink when nothing changed
         [ ! -L "$d/live-scripts" ] || [ "$(readlink "$d/live-scripts")" = "$HERE" ] || live_scripts "$d" "$HERE" >/dev/null
         # one tick at a time per lane folder; a busy one runs once more for this request (E.9)
-        if ! tick_request "$d" "$lane"; then
+        # a request whose start slot (src/tickgate.sh) held off the others frees it once it has the
+        # lock, or, refused, frees it and takes a lock the holder freed meanwhile: a request folded
+        # into this one after the holder's last look is then still run
+        if tick_request "$d" "$lane"; then
+            tick_start_free "$d" "$TICK_START_PID"
+        elif ! { tick_start_free "$d" "$TICK_START_PID" && tick_take "$d"; }; then
             w=$SECONDS
-            { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ] && tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}"; } || continue
+            tw=1
+            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}" "$lane"; tw=$?; fi
+            # another reader waits already: a run that started after this request has ended, so
+            # the view is fresh without a run of its own (src/ticklock.sh tick_wait)
+            [ "$tw" -ne 2 ] || printf 'COALESCED a tick that started after this request has run\n'
+            [ "$tw" -eq 0 ] || continue
             # the wait held no lock: it spends none of the budget
             TICK_T0=$((TICK_T0 + SECONDS - w))
             TT_WAIT=$(((SECONDS - w) * 1000))
         fi
         TICK_HELD="${TICK_HELD:-}$d"$'\n'
+        rounds=0
         while :; do
             # a full request waits (the loop's tick found the lock busy): a holder that is not a
             # reader runs this round without its lane, so lane writes never starve the full tick
             if [ -n "$lane" ] && [ -e "$d/.tick-again-all" ] && { [ "$wait" -eq 0 ] || [ -n "${HERDR_GRAPH_EVENT:-}" ]; }; then widened="$lane" lane=""; fi
             tick_run "$d" "$lane"
             tick_repo "$r" "$d"
+            tick_ran "$d"
+            rounds=$((rounds + 1))
             widened=""
             # a reader runs once: a request made during its run goes to a detached tick that does
             # not wait (an event), so a steady stream of requests never holds the reader. Any other
@@ -2284,7 +2446,9 @@ tick() {
             # An update installed a newer herdr copy during this run (copy_old): this process runs
             # old code, so it runs no next round and the flag goes to a detached tick, which runs
             # from the newest copy (engine.sh starts as newest_scripts)
-            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || over_budget_tail || round_short || { copy_old && old=1; }; then
+            # One process runs at most one extra round (HERDR_GRAPH_TICK_ROUNDS, 2 in all): the
+            # requests made during it go to a waiting reader or to one detached tick
+            if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || [ "$rounds" -ge "$(tick_rounds)" ] || over_budget_tail || round_short || { copy_old && old=1; }; then
                 # a full request left goes to a detached tick without the lane
                 [ ! -e "$d/.tick-again-all" ] || lane=""
                 ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
@@ -2358,6 +2522,9 @@ tick_tail() {
 }
 # over_budget_tail: over_budget, with the time the steps after the lanes need (tick_tail) kept
 over_budget_tail() { [ $((SECONDS - ${TICK_T0:-$SECONDS} + (${TICK_TAIL_MS:-0} + 999) / 1000)) -ge "$(tick_budget)" ]; }
+# tick_rounds: the most rounds one tick process runs in a lane folder (HERDR_GRAPH_TICK_ROUNDS, 2: its
+# own and one extra for the requests made during it)
+tick_rounds() { case "${HERDR_GRAPH_TICK_ROUNDS:-2}" in '' | *[!0-9]* | 0) echo 2 ;; *) echo "${HERDR_GRAPH_TICK_ROUNDS:-2}" ;; esac; }
 tick_budget() { echo "$(( ${HERDR_GRAPH_TICK_BUDGET:-60} > 0 ? ${HERDR_GRAPH_TICK_BUDGET:-60} : 1 ))"; }
 # start_reserve: HERDR_GRAPH_START_RESERVE, the seconds an agent start needs at least (20: herdr agent
 # start takes 4 s at p50 and 14 s at p99); 0 turns the check off
@@ -2571,7 +2738,12 @@ lane_skip() {
     local n="${1##*/}"
     [ "${SKIP_MAX:-0}" -gt 0 ] && [ "${SKIP_SAME:-0}" -eq 1 ] && [ -n "$SKIP_G" ] || return 1
     skip_settled "$1" || return 1
-    skip_hit "${n%.yaml}.tick" "$SKIP_G.$(skip_sum "$1")"
+    skip_key_lane "${n%.yaml}"
+    # a queued lane whose start condition reads outside its own view entry (start_queued: slot, the
+    # count of every live agent; merged:LANE and done:LANE, another lane's file) is never skipped;
+    # user changes only by its own lane file, which the key holds
+    case "$SKIP_L" in "$SKIP_GH.lane."*) case "$VE" in *'"start":{"after":"user"'*) ;; *'"start":{"after":'*) return 1 ;; esac ;; esac
+    skip_hit "${n%.yaml}.tick" "$SKIP_L.$(skip_sum "$1")"
 }
 
 # own_pr_step REPO FILE: own_pr, skipped while the lane file, the GitHub facts cache and every watched
@@ -2655,6 +2827,8 @@ lane_tick() {
     [ ! -e "$o.late" ] || rm -f "$o.late"
     pre="$(skip_sum "$f")"
     skip_text "$f"; text="$SKIP_TEXT"
+    # the key of the lane's own view entry, before the step (src/tickskip.sh)
+    skip_key_lane "$n"
     # the step's own MOVED and RECORDED come back through its output: a subshell keeps none of them
     # shellcheck disable=SC2030
     ( MOVED=0 RECORDED=""
@@ -2706,7 +2880,7 @@ lane_tick() {
     if [ ! -f "$o.late" ] && [ "$still" -eq 1 ] && [ -z "${rec//[ $'\n']/}" ] &&
         { skip_text "$f"; [ "$SKIP_TEXT" = "$text" ]; }; then
         printf '%s' "$lines" >"$o.lines"
-        skip_store "$n.tick" "$SKIP_G.$pre" "$o.lines"
+        skip_store "$n.tick" "$SKIP_L.$pre" "$o.lines"
     else
         skip_drop "$n.tick"
     fi
@@ -3067,6 +3241,9 @@ loop() {
         [ "$fails" -lt 3 ] || { LOOP_WHY="herdr agent list failed 3 times in a row"; break; }
         # a loop that started again with a recent tick: no tick now, the rest of the interval first
         if [ "$skip" -eq 0 ]; then
+            # the state of the servers in the graph panel (servers.sh check): only when there is one, in the
+            # background, before the steps that can fail. It asks an address at most once in 60 s
+            [ ! -e "$LOOP_STATE/servers.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &)
             # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
             loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
             # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
@@ -3211,38 +3388,81 @@ threads_inputs() {
     printf '\n## Pull request threads\nThe reviews and review comments of each pull request, read once for every reviewer: read them here, not with gh.\n%s%s' "$lines" "$miss"
 }
 
-# review_brief NODE LANE-JSON [HEAD]: for a code reviewer whose round a post step posts (src/state.sh post_of)
+# review_max: the review round limit (HERDR_GRAPH_REVIEW_ROUNDS, default 3), as retry_changes counts it
+review_max() {
+    local lim="${HERDR_GRAPH_REVIEW_ROUNDS:-3}"
+    case "$lim" in '' | *[!0-9]* | 0) lim=3 ;; esac
+    printf '%s' "$lim"
+}
+
+# AGENTS_JQ: agents($r; $k), the agent pair of review $r for its briefs, without personal data:
+# "Agents: implementer <kind> (<model>) · reviewer <kind> (<model>)". The implementer is the review's
+# retry target as it ran (.nodes[to].kind); the reviewer is $k (the kind that starts now), else the
+# kind it ran with. A model shows only when the lane records one (.inputs model.<node>, else model).
+# cross($r; $k): both kinds known and not the same (a cross-family review).
+AGENTS_JQ='
+    def model_of($n): (.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end;
+    def kind_of($n; $k): if $k != "" then $k else (.nodes[$n].kind // "") end;
+    def who($n; $k): . as $l | ($l | kind_of($n; $k)) as $kk | ($l | model_of($n)) as $m
+        | (if $kk == "" then "unknown" else $kk end) + (if $m != "" then " (\($m))" else "" end);
+    def agents($r; $k): (.graph[$r].retry.to // "") as $i
+        | "Agents: implementer \(who($i; "")) · reviewer \(who($r; $k))";
+    def cross($r; $k): (.graph[$r].retry.to // "") as $i | kind_of($i; "") as $a | kind_of($r; $k) as $b
+        | $a != "" and $b != "" and $a != $b;'
+
+# review_brief NODE LANE-JSON [HEAD] [KIND]: for a code reviewer whose round a post step posts (src/state.sh post_of)
 # while the lane has an open pull request, a "## Pull request review" section: the pull request, the
-# post step and round, the head it reviews (HEAD: lane.sh node --status running recorded it as
-# start_head), the posting format, and the earlier rounds whose threads it answers. Always
-# given, whether or not the threads could be read; a plan review (isplan) and a lane without an open
-# pull request get none, as their post step is skipped.
+# post step and round, the round of the limit (review_max), the agent pair (KIND: the reviewer's kind
+# that starts now), the head it reviews (HEAD: lane.sh node --status running recorded it as
+# start_head), the blocking bar, the scope of the round (round 1: the whole change; from round 2 the
+# previous reviewed head, the post step's last post, and the incremental diff since it, with the
+# concede and dispute rules), the final round's rule, the posting format, and the earlier rounds
+# whose threads it answers. Always given, whether or not the threads could be read; a plan review
+# (isplan) and a lane without an open pull request get none, as their post step is skipped.
 review_brief() {
-    jq -r --arg r "$1" --arg h "${3:-}" "$STATE_JQ"'. as $l | select(pr_open and (isplan($r) | not))
+    jq -r --arg r "$1" --arg h "${3:-}" --arg k "${4:-}" --argjson max "$(review_max)" "$STATE_JQ$AGENTS_JQ"'. as $l | select(pr_open and (isplan($r) | not))
         | ([.graph | keys_unsorted[] | select(. as $p | $l | post_of($p) == $r)][0] // null) as $p | select($p != null)
         | (.nodes[$p].posts // []) as $old
-        | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \(round_of($r))).\n"
+        | review_round($r) as $n
+        | ((($old | last // {}).head // "") as $ph | if $ph != "" then $ph else (.nodes[$r].head // "") end) as $prev
+        | "\n## Pull request review\nPull request: \(lane_pr)\nPost step: \($p) posts your output file to this pull request (round \($n)).\n"
+          + "Round: \($n) of \($max)\n"
+          + "\(agents($r; $k))\n"
+          + (if cross($r; $k) then "This is a cross-family review: your style priors differ from the implementer'"'"'s. Judge the change against the shared contract, not against your own taste.\n" else "" end)
           + (if $h != "" then "Review head: \($h). Review exactly this commit and write `Reviewed at \($h).`; the post is checked against it. If the branch moves during your review, say so in the file: a moved head means a new review round.\n" else "" end)
+          + "Blocking bar: Only a blocking finding (critical or major) makes the result `changes`: a correctness bug, a security hole, data loss, a broken contract or API, a failing or misleading test, or a breach of the lane'"'"'s brief or the repository'"'"'s rules. Non-blocking findings (minor) alone: the result is `pass`; post them as information (nits, style, naming, small readability, optional follow-ups). Judge against the shared contract: the lane'"'"'s brief and its acceptance criteria, the repository'"'"'s rule files and its gate. Defer to the implementer on another valid design that meets it.\n"
+          + (if $n <= 1 then "Scope: round 1, the whole change (`git diff <base>...HEAD`). Sweep every finding'"'"'s class now, so that the next round has nothing left to find.\n"
+             else (if $prev != "" then "Previous reviewed head: \($prev)\n" else "Previous reviewed head: unknown: take it from the `Reviewed at` line of the earlier round'"'"'s posting file.\n" end)
+                + "Scope: round \($n), incremental. Read every earlier thread and the implementer'"'"'s replies first. Then review `git diff \(if $prev != "" then $prev else "<previous reviewed head>" end)..HEAD`, the fix commits, not the whole change again. Give each earlier finding its verdict: fixed, partly fixed, not fixed, conceded or disputed. A new finding is only a blocking regression that the fix commits brought, or an unfixed instance of a blocking class named before. No new non-blocking or style finding on lines the fix commits did not touch, and no architectural rewrite.\n"
+                + "A `Declined:` reply with evidence: concede it (`Verdict: conceded`) when the implementer'"'"'s code meets the brief, the repository'"'"'s rules and the tests with no concrete failure. Keep it `disputed` only with a concrete failure mode (an input or state, a broken contract, a breached rule) that the reply does not answer. A finding disputed in 2 rounds in a row is a deadlock: stop arguing it and write both sides in one line each for a human decision.\n" end)
+          + (if $n >= $max then "Final round: a blocking-only verdict. Do not argue again: list each disputed finding with the implementer'"'"'s position and your concrete risk, one line each, for a human decision.\n" else "" end)
           + "Write your output file as the posting file of this round, in the draft format of references/review-brief.md: each finding with its file and line range in the diff (`- Where:`), its severity, how you verified it, and its comment in the comment format, ending with a self-contained fix prompt. Post nothing yourself.\n"
           + (if ($old | length) == 0 then "Earlier rounds: none\n"
-             else "Earlier rounds: answer each of their threads under \"Replies\" (the fix holds, with the evidence, or it does not, and why):\n"
+             else "Earlier rounds: answer each of their threads under \"Replies\" (the fix holds, with the evidence, or it does not, and why; or the decline is conceded or disputed):\n"
                 + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
 }
+
+# The convergence rule a retried implementer gets (retry_brief), for a posted round or not.
+CONVERGE_FIX='Converge, do not churn. Fix every blocking finding (critical or major)'
+CONVERGE_REST='A non-blocking finding (minor) is optional: fix it only when it is cheap and fits the repository'"'"'s conventions, else say it is deferred. Do not rewrite working code for a style preference, and never flip back a design point you kept in an earlier round: when the reviewer raises a declined point again without a concrete failure, keep the code, point to your earlier reply, and name the point as disputed in your report.'
 
 # retry_brief NODE LANE-JSON: for a node a review round sent back (lane.sh retry: retry_from) when that
 # review has a post step, the round as it reached the pull request (retry_post): posted, the review,
 # the summary and its "Prompt for AI Agents" block, each inline thread, and the reply each finding
-# gets after its fix is pushed; not posted, the posting file, with no thread to reply in.
+# gets after its fix is pushed; not posted, the posting file, with no thread to reply in. Both give
+# the convergence rule: fix every blocking finding or decline it with evidence, a non-blocking one
+# is optional, no churn on style, no flip-flop on a kept design point.
 retry_brief() {
     local node="$1" lj="$2" rp sum block
     rp="$(jq -c --arg n "$node" 'select(.nodes[$n].retry_from != null) | .nodes[$n].retry_post // empty' <<<"$lj")"
     [ -n "$rp" ] || return 0
     local round
-    # the round that sent this node back: one per retry of it
-    round="$(jq -r --arg n "$node" '.nodes[$n].retries // 1' <<<"$lj")"
+    # the review round that sent this node back (src/state.sh changes_rounds: its own line is written
+    # by now), not the retries of this node, which gate failures raise too
+    round="$(jq -r --arg n "$node" "$STATE_JQ"'.nodes[$n].retry_from.node as $f | if ($f // "") == "" then 1 else ([changes_rounds($f), 1] | max) end' <<<"$lj")"
     if [ "$(jq -r '.review // ""' <<<"$rp")" = "" ]; then
-        printf '\n## Review round %s: not posted\nPosting file: %s\nFix each finding it lists. Nothing was posted to the pull request, so there is no thread to reply in.\n' \
-            "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")"
+        printf '\n## Review round %s: not posted\nPosting file: %s\n%s it lists with the smallest change, or decline it with evidence in your report (`Declined: <evidence: file:line, the brief, a repository rule or a test output>.`). %s Nothing was posted to the pull request, so there is no thread to reply in.\n' \
+            "$round" "$(jq -r --arg n "$node" '.nodes[$n].retry_from.ref // "the review node'"'"'s output"' <<<"$lj")" "$CONVERGE_FIX" "$CONVERGE_REST"
         return 0
     fi
     sum="$(jq -r '.summary // ""' <<<"$rp")"
@@ -3255,18 +3475,28 @@ retry_brief() {
     fi
     [ -n "${block:-}" ] || printf 'The summary has no "Prompt for AI Agents" block here: read each finding from the review and its inline threads.\n'
 
-    printf 'Fix each finding. After its fix is pushed, reply in that finding'"'"'s inline thread in the "Reply to a finding" format of references/review-brief.md (`gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`): one reply per finding, fixed or declined, never a new comment or review.\n'
+    printf '%s with the smallest change, or decline it with evidence in its thread: `Declined: <evidence: file:line, the brief, a repository rule or a test output>.` %s\n' "$CONVERGE_FIX" "$CONVERGE_REST"
+    printf 'After its fix is pushed, reply in that finding'"'"'s inline thread in the "Reply to a finding" format of references/review-brief.md (`gh api repos/<owner>/<repo>/pulls/<n>/comments/<comment id>/replies -f body=...`): one reply per finding, fixed, declined or deferred, never a new comment or review.\n'
 }
 
 # post_brief NODE LANE-JSON: for a post step (src/state.sh post_of), a "## Post" section: the lane's
-# pull request, the head the review ran on, the round, and the earlier rounds' posts (their threads
-# get the replies). Nothing for another node.
+# pull request, the head the review ran on, the round and the round limit (review_max), the agent
+# pair, the scope of the round (full diff, or incremental since the previous reviewed head), and the
+# earlier rounds' posts with their heads and summaries (their threads get the replies; the summary's
+# convergence section is counted from them, with no extra gh call). Nothing for another node.
 post_brief() {
-    jq -r --arg p "$1" "$STATE_JQ"'. as $l | post_of($p) as $r | select($r != null)
+    jq -r --arg p "$1" --argjson max "$(review_max)" "$STATE_JQ$AGENTS_JQ"'. as $l | post_of($p) as $r | select($r != null)
         | (.nodes[$p].posts // []) as $old
-        | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \(round_of($r))\nReview node: \($r)\n"
+        | review_round($r) as $n
+        | (($old | last // {}).head // "") as $prev
+        | "\n## Post\nPull request: \(lane_pr)\nReviewed head: \(.nodes[$r].head // "unknown: read it from the review file")\nRound: \($n)\nMax rounds: \($max)\nReview node: \($r)\n"
+          + "\(agents($r; ""))\n"
+          + "Scope: " + (if $n <= 1 then "full diff (round \($n))" else "incremental since \(if $prev != "" then $prev[0:7] else "the previous reviewed head (unknown: read it from the earlier round'"'"'s posting file)" end) (round \($n))" end) + "\n"
           + (if ($old | length) == 0 then "Earlier rounds: none\n"
-             else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)" + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)' <<<"$2"
+             else "Earlier rounds (reply in their threads):\n" + ([$old[] | "- \(.review)"
+                    + (if (.head // "") != "" or (.summary // "") != "" then " (head \((.head // "unknown")[0:7]), summary \(.summary // "not recorded"))" else "" end)
+                    + ([(.urls // [])[] | "\n  - \(.)"] | join(""))] | join("\n")) + "\n" end)
+          + "Write the summary'"'"'s round line and its convergence section (references/review-summary.md) from these lines, this round'"'"'s posting file and the earlier rounds'"'"' summary files: no extra gh call.\n"' <<<"$2"
 }
 
 # brief_pr NODE LANE-JSON ROLE-FILE: a "## Pull request" section when the role pushes only as that
@@ -3432,6 +3662,11 @@ start_node() {
     local dtags
     dtags="$(jq -r '(.data.tags // []) | join(",")' <<<"$lj")"
     [ -z "$dtags" ] || kargs+=(--data "$dtags")
+    # the model override (lane.sh --input model.<node>=M, else model=M): the node's entry wins over the
+    # lane's, the lane's over the role's model: (kind.sh --model); read at each start, retry and reopen
+    local lmodel
+    lmodel="$(jq -r --arg n "$node" '(.inputs // {}) | (."model.\($n)" // "") as $m | if $m != "" then $m else (.model // "") end' <<<"$lj")"
+    [ -z "$lmodel" ] || kargs+=(--model "$lmodel")
     local rule tgt
     rule="$(jq -r --arg n "$node" '.graph[$n].kind_rule // ""' <<<"$lj")"
     tgt="$(jq -r --arg n "$node" '.nodes[.graph[$n].retry.to // ""].kind // ""' <<<"$lj")"
@@ -3705,11 +3940,13 @@ start_node() {
                 -e "s|{base}|$base|g" -e "s|{scratch}|$scratch|g"
         brief_inputs "$r" "$n" "$node" "$lj"
         post_brief "$node" "$lj"
-        review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")"
+        review_brief "$node" "$lj" "$(jq -r --arg n "$node" '.nodes[$n].start_head // ""' <<<"$(read_json "$f" 2>/dev/null)")" "$kind"
         threads_inputs "$r" "$n" "$node" "$lj" "$(yq -r '.round // 0' "$f" 2>/dev/null)"
         retry_brief "$node" "$lj"
         brief_findings "$node" "$lj"
         brief_pr "$node" "$lj" "$brief"
+        # artifact-proofs on for the lane: proof goes to its pull request (src/artifactproofs.sh); off: nothing
+        ap_brief "$(lane_session "" "$(jq -r '.owner // ""' <<<"$lj")")" "$r" "$(jq -r '.pattern // ""' <<<"$lj")" "$n" "$role" "$scr"
         [ -z "${run:-}" ] || printf '\n## Run\nRun id: %s\n' "$run"
         # a prepared brief (lane.sh new --brief: .queue.brief of a queued lane, else the copy in .brief) is the brief of its first agent node
         qb="$(jq -r --arg n "$node" '(if (.queue.brief // "") != "" then .queue.brief else (.brief // "") end) as $b | if $b != "" and ([.graph | to_entries[] | select(.value.agent != null) | .key][0] == $n) then $b else "" end' <<<"$lj")"
@@ -3829,20 +4066,15 @@ start_ready() {
         [ -z "$gponly" ] || continue
         case "$type" in
         agent)
-            # a post step under AFK (ready.sh, src/afk.sh post_afk): never started by the tick
-            if grep -qx "$node" <<<"$afk"; then
-                if grep -q "^AFK $node: decide now, do not wait: do not post" <<<"$readyout"; then
-                    printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post: merge.sh counts it), go on with the round\n' "$n" "$node" "$n" "$node"
-                else ask_user "$r" "$n" "$node" "$lj" "" afk-waits; fi
-            # the user answered the question to post, then AFK ended: their word decides, never the tick
-            elif [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" "" afk-waits; then :
+            # the user answered an older question to post: their word decides, never the tick
+            if [ "$rest" = poster ] && user_answered "$n" "$node" "$lj" "" afk-waits; then :
             elif env_waits "$lj" "$node"; then
                 printf 'DO %s await-env %s; why: the env input asks for the pull request head'"'"'s environment first (await-env.sh --lane %s --node %s)\n' "$n" "$node" "$n" "$node"
             # the old "does not own" refusals are no longer final: start_node disposes of that agent and starts a fresh one
             elif [ -n "$(jq -r --arg n "$node" '.nodes[$n].start_error // "" | select(test("does not own") | not)' <<<"$lj")" ]; then
                 printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$rest" "$(jq -r --arg n "$node" '.nodes[$n].start_error' <<<"$lj")"
             else
-                start_node "$r" "$n" "$node" && MOVED=1
+                start_node "$r" "$n" "$node" && MOVED=1 && afk_post_decided "$r" "$n" "$node" "$lj"
             fi ;;
         gate)
             # the gates setting is off for the lane (src/afk.sh gates_state): skipped by the setting,
@@ -3942,10 +4174,31 @@ ask_user() {
     printf 'DO %s ask %s: %s\n' "$n" "$node" "${text%%$'\n'*}"
 }
 
+# afk_post_decided REPO LANE NODE LANE-JSON: a post step the tick started while AFK is on for the lane
+# (src/afk.sh post_afk) is recorded as a tier-1 decision (start-node), so the user sees it on return.
+# It posts the lane's own review round on the lane's own pull request: a routine step, never tier 3.
+# Any other node, or AFK off: nothing to record.
+afk_post_decided() {
+    local r="$1" n="$2" node="$3" lj="$4" sess rev
+    rev="$(jq -r --arg n "$node" "$STATE_JQ$HUMAN_JQ"'select(post_step(.graph; $n)) | post_of($n) as $r | "round \(round_of($r)) of \($r)"' <<<"$lj" 2>/dev/null)"
+    [ -n "$rev" ] || return 0
+    sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
+    [ "$(post_afk "$sess" "$r" "$n")" = afk ] || return 0
+    # once per round: a start the tick reports again (already started) records nothing more
+    ! bash "$HERE/decide.sh" list --session "$sess" --json 2>/dev/null | jq -e --arg l "$n" --arg n "$node" --arg w "posted $rev to the lane's own pull request" \
+        'any(.[]; .lane == $l and .node == $n and .class == "start-node" and .what == $w)' >/dev/null 2>&1 || return 0
+    bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-node --lane "$n" --repo "$r" --node "$node" \
+        --what "posted $rev to the lane's own pull request" \
+        --why "a lane's own review round on its own draft pull request is a routine step of the lane, the same as with AFK off" \
+        --reversible yes --undo "delete the posted review and its comments on the pull request" >/dev/null 2>&1 || true
+    return 0
+}
+
 # ask_waiting REPO LANE LANE-JSON: the DO line of each question the engine recorded (.engine, its first
 # line) that nobody put to the user yet (lane.sh asked): every tick, so its event stays. What AFK
-# decides now (src/afk.sh) is its line instead, as for a node with no question. AFK off again: a post
-# step needs no word of the user, so its question that nobody saw is withdrawn and the tick starts it.
+# decides now (src/afk.sh) is its line instead, as for a node with no question. A post step needs no
+# word of the user (src/afk.sh post_afk): its open question from an older AFK rule is withdrawn and the
+# tick starts it. AFK off withdraws only a question nobody saw; AFK on withdraws it also when asked.
 ask_waiting() {
     local r="$1" n="$2" lj="$3" sess tiers pafk q_id node how text
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
@@ -3953,14 +4206,14 @@ ask_waiting() {
     while IFS=$'\x1f' read -r q_id node how text; do
         case "$how" in
         second-opinion) printf 'DO %s second-opinion %s; why: AFK and auto-merge are on (M3)\n' "$n" "$node" ;;
-        no-post) printf 'DO %s no-post %s; why: AFK and auto-merge are on: do not post (decide.sh add --tier 1 --class no-post), record it skipped (lane.sh node --lane %s --node %s --status skipped --by setting --text no-post)\n' "$n" "$node" "$n" "$node" ;;
         post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "AFK is off: the engine posts the round" >/dev/null 2>&1 ;;
+        afk-post) lane_sh withdraw --repo "$r" --lane "$n" --id "$q_id" --reason "a lane's own review round needs no word of the user: the engine posts it" >/dev/null 2>&1 ;;
         ask) printf 'DO %s ask %s: %s\n' "$n" "$node" "$text" ;;
         esac
     done < <(jq -r --argjson tiers "$tiers" --arg pafk "$pafk" "$STATE_JQ$HUMAN_JQ"'. as $l | (.questions // [])[]
         | select(.answer == null and (.engine // "") != "") | .node as $n
         | (if $l.graph[$n].human != null and .source != "afk-waits" and afk_decides($l.graph; $n; $tiers) then "second-opinion"
-           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "no-post" then "no-post"
+           elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "afk" then "afk-post"
            elif .source == "afk-waits" and $l.graph[$n].human == null and $pafk == "post" and .asked_at == null then "post"
            elif .asked_at == null then "ask" else empty end) as $how
         | [(.id | tostring), $n, $how, .engine] | join("\u001f")' <<<"$lj" 2>/dev/null)
@@ -4131,7 +4384,7 @@ land() {
         exec </dev/null >/dev/null 2>&1
         # the copies of the caller's output that bash keeps for the tick's redirections (fd 10 and
         # up): kept open, a caller that reads the tick's output would wait for the whole merge
-        for n in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $n>&-"; done
+        for fd in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $fd>&-"; done
         self_pid
         lock_pid_write "$g" "$SELF_PID"
         land_job "$r" "$d" >"$d/.land-out.$SELF_PID" 2>/dev/null
@@ -4189,7 +4442,7 @@ land_job() {
                 printf 'DID %s bump: %s, pushed\n' "$ln" "$(grep -m1 '^BUMP' <<<"$out")"
             else printf 'DO %s bump; why: %s\n' "$ln" "$(grep -m1 . <<<"$out")"; fi ;;
         WAIT\ *conflict*)
-            printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
+            printf 'DO %s start impl; why: %s; follow-up: merge origin/%s, resolve, push\n' "$ln" "${line#WAIT "$ln" }" "$(yq -e -r '.facts.pr.baseRefName | select(. != "")' "$d/$ln.yaml" 2>/dev/null || git -C "$r" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||' || echo main)" ;;
         # a gate or review that passed on an older head whose own diff changed: the tick reruns it
         # itself (land_take: the node back to waiting, recorded), then starts what is ready
         WAIT\ *) printf '%s\n' "$line" ;;
@@ -4494,7 +4747,8 @@ worktree_kept() { # repo lane-json path -> a reason, or nothing
     st="$(GIT_NO_LAZY_FETCH=1 git -C "$wt" status --porcelain 2>&1)" || { echo "cannot read the checkout's status: $(head -1 <<<"$st")"; return; }
     [ -z "$st" ] || { echo "the checkout has uncommitted changes"; return; }
     ignored_split "$wt"
-    [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST"; return; }
+    [ -z "$REFUSED" ] || { echo "build_output paths refused: $REFUSED"; return; }
+    [ -z "$LOST" ] || { echo "ignored files that are not build output: $LOST; if they are build output, put this line in .herdr-graph/settings.yaml on the default branch: build_output: [$(build_output_line)]"; return; }
     # pushed: on the branch's remote ref (fetched now, for at most HERDR_GRAPH_CLOSE_FETCH_LIMIT s), or
     # in the recorded PR head (a remote branch deleted after the merge); a squash merge leaves the
     # branch's commits off the base
@@ -5012,6 +5266,12 @@ close_lane() {
             *) die "NOT CLOSED: PR facts unknown: $(jq -r '.facts.pr.error // "no read"' <<<"$lj")" 6 ;;
         esac
     fi
+    # the ui-mode servers the lane recorded (ui-hub.sh serve) stop before its checkout goes, by lane and
+    # by its worktrees; the hub too once nothing uses it (src/uiasks.sh ui_hub_release). Best effort
+    ui_hub_release "$r" --lane "$n" >/dev/null
+    while IFS= read -r path; do
+        [ -z "$path" ] || ui_hub_release "$r" --worktree "$path" >/dev/null
+    done < <(jq -r '(.owned // [])[] | select(.kind == "worktree") | .path // ""' <<<"$lj")
     release_owned "$r" "$n" "$f"
     if [ -n "$fails" ]; then
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
@@ -5060,8 +5320,11 @@ why_lane() { # one line: shown, reason, next, since
 # HERDR_GRAPH_USE_LOCAL=1 keeps this copy (development; src/copies.sh copy_handover).
 if [ -z "${HERDR_GRAPH_USE_LOCAL:-}" ] && copy_linked "$HERE"; then
     newest="$(loop_newest)"
-    [ -z "$newest" ] || [ "$newest" = "$HERE" ] || exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
+    [ -z "$newest" ] || [ "$newest" = "$HERE" ] || HERDR_GRAPH_TICK_LIMITED="$TICK_LIMITED" exec bash "$newest/engine.sh" ${ENGINE_ARGS[@]+"${ENGINE_ARGS[@]}"}
 fi
+# the start slot of this request (src/tickgate.sh): its pid, for tick() only; no process started from here holds it
+TICK_START_PID="${HERDR_GRAPH_TICK_START_PID:-}"
+unset HERDR_GRAPH_TICK_START_PID
 
 case "$cmd" in
 tick)
@@ -5153,10 +5416,11 @@ start)
     r="$(repo_list | head -1)"
     [ -n "$r" ] || die "no repository" 2
     [ -f "$(lane_file "$r" "$lane")" ] || die "NO LANE: $lane" 6
-    # a node whose needs have not passed (done, as ready.sh counts them) never starts by hand, unless --force
+    # a node whose needs have not passed (done, as ready.sh counts them; a gate skipped by the gates
+    # setting counts as passed, src/state.sh gates_off) never starts by hand, unless --force
     if [ "$force" -eq 0 ]; then
-        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" '. as $l | [($l.graph[$n].needs // [])[]
-            | select(($l.nodes[.].status // "waiting") != "done") | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
+        open="$(read_json "$(lane_file "$r" "$lane")" | jq -r --arg n "$node" "$STATE_JQ"'. as $l | [($l.graph[$n].needs // [])[]
+            | select(. as $x | ($l.nodes[$x].status // "waiting") != "done" and ($l | gates_off($x) | not)) | "\(.) (\($l.nodes[.].status // "waiting"))"] | join(", ")')" ||
             die "could not read lane $lane" 1
         [ -z "$open" ] || die "NOT STARTED: $lane $node needs $open, not passed yet; start it once they pass, or with --force" 6
     fi

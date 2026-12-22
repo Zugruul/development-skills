@@ -5,7 +5,8 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {laneKey} from '../src/model/derive.js';
-import {lifecycleLines, lifecycleRowText, stamp, since, toLifecycle} from '../src/model/lifecycle.js';
+import {lifecycleRowText, stamp, since, toLifecycle} from '../src/model/lifecycle.js';
+import {lifecycleLines} from '../src/model/lifecycle-lines.js';
 import {buildRows} from '../src/model/rows.js';
 import {confirmLines} from '../src/model/targets-cells.js';
 import type {Lane, ViewSnapshot} from '../src/model/types.js';

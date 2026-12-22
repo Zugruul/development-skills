@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stub transport to the ui-mode index for the hermetic tests ($UI_INDEX_SEND):
+# gets one raw HTTP request on stdin and runs the index handler on it, with the
+# index state $UI_INDEX_STATE, exactly as the listener does for one connection.
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+UI_INDEX_STATE_DIR="${UI_INDEX_STATE:?UI_INDEX_STATE must be set}" exec bash "$here/../../../scripts/src/index-handler.sh"

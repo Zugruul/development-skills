@@ -67,6 +67,9 @@ reapply)
     f="$(lane_file "$repo" "$lane")"
     [ -f "$f" ] || die "NO LANE: $lane" 6
     st="$(yq -r '.state // ""' "$f")"
+    if [ "$st" = "done" ] && yq -e '.facts.pr.state == "OPEN"' "$f" >/dev/null 2>&1; then
+        die "REFUSED: lane $lane is done; to merge its open pull request on the user's word: merge.sh run --lane $lane --words \"<the user's words>\"" 6
+    fi
     case "$st" in merged | done | closed) die "REFUSED: lane $lane is $st: settled is final" 6 ;; esac
     pj="$(yq -o=json '.' "$f" | jq -c '{nodes: .graph, done: .done}')"
     d="$(defn_resolve "$repo" "$file" "$pj")" || die "$d" 6

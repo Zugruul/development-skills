@@ -26,6 +26,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/common.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/uiasks.sh
+. "$HERE/src/uiasks.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -105,6 +107,8 @@ while IFS="	" read -r verdict n t why; do
                     continue
                 fi
                 [ "$closed" -eq 1 ] || bash "$HERE/lane.sh" tab-closed --repo "$repo" --lane "$lane" --node "$n" >/dev/null || exit 1
+                # the node is over: the ui-mode servers it recorded stop (src/uiasks.sh); the hub stays
+                ui_hub_release "$repo" --lane "$lane" --node "$n" --keep-hub >/dev/null
             fi
             printf 'CLOSE %s %s %s\n' "$n" "$t" "$why" ;;
         GONE)
@@ -116,3 +120,7 @@ while IFS="	" read -r verdict n t why; do
 done <<EOF
 $decisions
 EOF
+# a lane that is done or closed: every ui-mode server it recorded stops, and the hub once nothing uses it
+if [ "$dry" -eq 0 ] && { [ "$closed" -eq 1 ] || [ "$(jq -r '.state // ""' <<<"$lj")" = "done" ]; }; then
+    ui_hub_release "$repo" --lane "$lane" >/dev/null
+fi

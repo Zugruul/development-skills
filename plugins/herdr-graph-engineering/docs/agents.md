@@ -21,6 +21,11 @@ Rules for the choice:
 ### Model, effort and folders
 
 - `model:` in the front matter of a role reaches claude, codex, opencode and agy.
+- A lane can set its own model. `--input model=M` sets the model of every agent node of the lane, and `--input model.<node>=M` the model of one node. The node entry wins over the lane entry, and the lane entry wins over the role's `model:`. `lane.sh set --lane L --key model[.<node>] --value M` changes it later, also on a queued lane; `--value ""` clears it. The next start, retry or reopen of the node uses it (`kind.sh --model`: claude `--model`, codex and opencode `-m`, agy `--model`). A running agent the lane owns is switched by the same command: it types `/model` into its pane and reports whether the screen confirms it (Claude Code, Codex, agy; OpenCode has no such command, so its agent keeps its model). Claude Code and agy also save it as your default for new sessions. `lane.sh show` and `status.sh --text` show the override. Example: the repository's roles (`.herdr-graph/roles/`) say `model: sonnet`, and one hard lane runs its implementer on opus:
+
+  ```bash
+  lane.sh new --lane core-perf --pattern solo --idea "..." --input model.impl=opus
+  ```
 - `effort:` (one word, such as `low`) reaches only agy. For another kind `kind.sh` prints a `NOTE`.
 - The lane input `add_dirs` (absolute paths with `,` between them) gives the agents of the lane more folders. It reaches claude, codex and agy as `--add-dir`. `kind.sh` prints a `WARNING` for a path with a space, a path that is no folder, and for opencode, which has no such option.
 
@@ -33,7 +38,7 @@ Rules for the choice:
 | `/herdr-graph-engineering:preferred-agents claude only` | every role claude |
 | `/herdr-graph-engineering:preferred-agents claude except review` | every role claude; a review any other installed kind |
 | `/herdr-graph-engineering:preferred-agents claude; review: codex` | every role claude; a review only codex |
-| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind |
+| `/herdr-graph-engineering:preferred-agents claude; second-opinion: any other` | every role claude; an AFK second opinion another kind (without it, the second opinion is a fresh agent of any allowed kind, also claude) |
 | `/herdr-graph-engineering:preferred-agents status` / `clear` | show it / every installed kind again |
 
 Scenarios are the role groups `impl`, `review`, `plan`, `investigate`, `monitor`, plus `second-opinion`, a role's exact name and `<lane type> lanes`. The full grammar is in the `settings` skill.

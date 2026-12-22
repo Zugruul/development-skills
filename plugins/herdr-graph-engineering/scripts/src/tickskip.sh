@@ -15,10 +15,16 @@
 #   tick, which would make every next tick see a change (0 skips in 3,733 real lane steps): the
 #   agent reads of drift.sh (live.json, busy.json: the view holds them, so the view key sees them),
 #   the monitors' data streams (streams/), the hooks' pane index (state panes/), git's reflogs
-#   (logs/) and ORIG_HEAD/FETCH_HEAD (a fetch changes refs, which count);
-# - the view (every built lane's entry: the open lanes and the closed lanes not cached; the
-#   agents), the GitHub facts cache, the HERDR_GRAPH_* settings in the environment and the lane
-#   file's own text are what they were (a key of their checksums);
+#   (logs/) and ORIG_HEAD/FETCH_HEAD (a fetch changes refs, which count), each live agent's call
+#   clock (calls/) and the monitors' feeder cursors (feeders/), which a live lane's step writes (0
+#   skips in 300 real full ticks), the cost caches (costs/: only the view reads them), and the
+#   state folder's notes that change many times a minute: the repository map (repos.map), the
+#   hook's copy note (hook.code), each waiter's scan marks (<session>.scanned, .rescan, .scan),
+#   its heartbeat (<session>.beat, touched every 2 s) and its pid note (<session>.waiter)
+#   (0 skips in 40 real lanes);
+# - the lane's own entry of the view (its nodes and their agents: a lane step reads no other entry;
+#   skip_key_lane), the GitHub facts cache, the HERDR_GRAPH_* settings in the environment and the
+#   lane file's own text are what they were (a key of their checksums);
 # - its last full run is at most HERDR_GRAPH_TICK_SKIP_MAX seconds old (300; 0 turns skipping off),
 #   so a rule that waits for time (a stuck timer, a grace) still fires, at most that much later;
 # - that run moved nothing, recorded nothing, was not stopped, did not fail, and did not change its
@@ -26,6 +32,32 @@
 # - the lane is settled (skip_settled): no running or starting node, no start claim, no owned
 #   entry, no node output file changed. A lane with live parts runs every tick.
 # Each entry is <lane folder>/.tick-skip/<lane>.<step>: the key, the time of the run, its lines.
+
+# skip_newer STAMP DIR COMMON STATE CONFIG: the first watched file newer than STAMP, if any. The places
+# are walked at once, one find each (the lane folder's own files, each of its subfolders, the git
+# common dir, the state and config folders): on a slow file system (a Windows drive under WSL) one
+# walk of them all took 2 to 4 s, as each file is a stat; at once it takes about the time of the
+# largest. Each find prints one line at most (head -1); the lines reach the pipe whole.
+# Not watched either: the folder's costs/ (only the view reads it, and the view key covers it), its
+# calls/ (each live agent's call clock, which the tick writes) and feeders/ (the monitors' cursors,
+# which their tick writes): both change on every tick that a live lane runs, so no lane was ever
+# skipped while one worked, and a live lane runs every tick anyway (skip_settled).
+skip_newer() {
+    local s="$1" d="$2" common="$3" st="$4" cfg="$5" f pd
+    pd=(\( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'view-standup*' -o -name 'view-epics*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json" -o -path "$d/busy.json" -o -path "$d/streams" -o -path "$d/costs" -o -path "$d/calls" -o -path "$d/feeders" \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print)
+    {
+        find "$d" -mindepth 1 -maxdepth 1 ${pd[@]+"${pd[@]}"} 2>/dev/null | head -1 &
+        # a pruned name stays pruned as a start point
+        for f in "$d"/* "$d"/.[!.]*; do
+            [ ! -d "$f" ] || { find "$f" ${pd[@]+"${pd[@]}"} 2>/dev/null | head -1 & }
+        done
+        find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' -o -path "$common/logs" -o -path "$common/worktrees/*/logs" -o -path "$common/ORIG_HEAD" -o -path "$common/FETCH_HEAD" -o -path "$common/worktrees/*/ORIG_HEAD" -o -path "$common/worktrees/*/FETCH_HEAD" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &
+        [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -name 'repos.map*' -o -name 'hook.code' -o -name '*.scanned' -o -name '*.rescan' -o -name '*.scan' -o -name '*.beat' -o -name '*.waiter' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$s" -print 2>/dev/null | head -1 &
+        [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$s" -print 2>/dev/null | head -1 &
+        wait
+    } | head -1
+    return 0
+}
 
 # skip_init DIR: once per tick of a lane folder, before anything reads it: SKIP_SAME is 1 when no
 # watched file changed since the last tick's start; the stamp is then moved to now
@@ -43,11 +75,7 @@ skip_init() {
     cfg="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph"
     if [ -f "$s" ]; then
         # the first file newer than the stamp, if any: nothing found means nothing changed
-        if [ -z "$( { find "$d" -mindepth 1 \( -name '.tick*' -o -name '.lane-tick*' -o -name 'view.json*' -o -name 'view-panel.json*' -o -name 'view-repos.json*' -o -name 'view-closed*' -o -name 'view-standup*' -o -name 'view-epics*' -o -name 'view.d' -o -name 'view.seq*' -o -name 'gh-facts.json' -o -name '*.log' -o -name 'events.jsonl' -o -name 'ticktime.jsonl*' -o -name '.lock' -o -name '*.reap' -o -name 'reports' -o -path "$d/live.json" -o -path "$d/busy.json" -o -path "$d/streams" \) -prune -o -type f ! -path "$d/*.yaml" -newer "$s" -print 2>/dev/null
-                find "$common" -mindepth 1 \( -name objects -o -name herdr-graph -o -name lfs -o -name modules -o -name index -o -name '*.lock' -o -path "$common/logs" -o -path "$common/worktrees/*/logs" -o -path "$common/ORIG_HEAD" -o -path "$common/FETCH_HEAD" -o -path "$common/worktrees/*/ORIG_HEAD" -o -path "$common/worktrees/*/FETCH_HEAD" \) -prune -o -type f -newer "$s" -print 2>/dev/null
-                [ ! -d "$st" ] || find "$st" -mindepth 1 \( -name '*.log' -o -name '*.jsonl' -o -name '*.events.json' -o -name 'loop.*' -o -name 'coalesce' -o -name 'gh' -o -name 'costs*' -o -name '*.stamp' -o -name 'panel-*' -o -name 'copies*' -o -name 'view-cache' -o -path "$st/epics" -o -path "$st/panes" \) -prune -o -type f -newer "$s" -print 2>/dev/null
-                [ ! -d "$cfg" ] || find "$cfg" -type f -newer "$s" -print 2>/dev/null
-            } | head -1)" ]; then
+        if [ -z "$(skip_newer "$s" "$d" "$common" "$st" "$cfg")" ]; then
             SKIP_SAME=1
         fi
     fi
@@ -69,10 +97,22 @@ skip_key_gh() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
     SKIP_GH="$(printf '%s\n%s' "$SKIP_ENV" "${GH_CACHE:-}" | cksum_dot)"
 }
-# shellcheck disable=SC2034  # SKIP_G is read by engine.sh (lane_skip, lane_tick)
+# shellcheck disable=SC2034  # SKIP_G is read by engine.sh (lane_skip, lane_tick, epics_view_write)
 skip_key_view() {
     [ "$SKIP_MAX" -gt 0 ] || return 0
     SKIP_G="$SKIP_GH.$(printf '%s' "$VIEW" | cksum_dot)"
+}
+# skip_key_lane NAME: SKIP_L is the key of the lane NAME's tick step. A lane step reads only its own
+# entry of the view (view_entry of its lane), so the key holds that entry, not the whole view: a live
+# lane (a running gate's progress, a monitor's clock) changed the view on every tick, so no settled
+# lane was ever skipped (0 skips in about 400 real lane steps). A view the index does not hold keeps
+# the whole view's checksum (SKIP_G).
+# shellcheck disable=SC2034  # SKIP_L is read by engine.sh (lane_skip, lane_tick)
+skip_key_lane() {
+    SKIP_L="$SKIP_G"
+    [ "$SKIP_MAX" -gt 0 ] && [ -n "$SKIP_G" ] && [ "${VIEW_IDX_OK:-0}" -eq 1 ] && [ "${VIEW_IDX_SRC:-}" = "$VIEW" ] || return 0
+    view_entry "$1" null
+    SKIP_L="$SKIP_GH.lane.$(printf '%s' "$VE" | cksum_dot)"
 }
 
 # skip_sum FILE: the checksum of a lane file's text

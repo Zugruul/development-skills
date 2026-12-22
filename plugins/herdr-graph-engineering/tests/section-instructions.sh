@@ -126,9 +126,12 @@ check "settings: a missing advice item answers nothing" "answer nothing" "$(grep
 check "settings: never a withdraw without --id" "Never withdraw without \`--id\`" "$st"
 check "settings: an AFK answer on a human node names its question" "answer that question with \`lane.sh answer --repo <root> --lane L --id <n> --by afk\`" "$st"
 check "settings: NEEDS YOU gets only what AFK cannot resolve" "NEEDS YOU gets only what you cannot resolve" "$st"
-for s in "destructive" "approvals the user reserved" "spending, installs, secrets" "a real choice that no recorded word settles"; do
+for s in "destructive" "approvals the user reserved" "spending, installs, secrets"; do
     check "settings: what waits: $s" "$s" "$st"
 done
+check_absent "settings: a choice that can be undone does not wait" "a real choice that no recorded word settles" "$st"
+check "settings: AFK waits only when strictly needed" "Wait only when it is strictly needed" "$st"
+check "settings: a split under AFK is a tier 2 choice" "a split of work into lanes, a choice between plan options" "$st"
 check "settings: tier 3 still always waits" "**Tier 3 always waits**" "$st"
 check "settings: a panel click while AFK gets one dialog" "A click in the graph panel while AFK is on" "$st"
 check "settings: AFK stays on after it" "AFK stays on" "$st"

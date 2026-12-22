@@ -6,9 +6,16 @@
 # the newest one and never edits it; the HTML beside it is rendered, never edited.
 # Usage:
 #   plan-view.sh newest   --lane L --dir D               the newest revision's path
-#   plan-view.sh render   --lane L --dir D               write <lane>-plan-r<N>.html; print its path
-#   plan-view.sh render-file --file F.md               write the HTML view beside any Markdown plan; print its path
-#       (lane.sh plan renders a recorded Markdown plan with it)
+#   plan-view.sh render   --lane L --dir D               write <lane>-plan-r<N>.html; print its path: the preferred
+#       presentation (plan-format: HERDR_GRAPH_PLAN_FORMAT, else the repository file), else the default
+#       template src/plan-html.awk (header, plain-words part, technical part, SVG diagrams, offline)
+#   plan-view.sh render-file --file F.md [--kind plan|doc]   write the HTML view beside any lane document
+#       (a report, guide, investigation or plan); print its path. --kind plan: the plan template (lane.sh plan
+#       renders a recorded plan with it); --kind doc: src/doc-html.awk (the summary and "What you must still
+#       do" first, then one card per section). Default: plan for a plan file (<lane>-plan-r<N>.md, <lane>-plan.md), else doc. Both
+#       share the Markdown blocks of src/md-html.awk and the preferred presentation (plan-format)
+#   plan-view.sh open-file --file F.md [--kind plan|doc]     render-file, then open the view in the preferred
+#       browser (src/browser.sh): VIEW <html>, then NOT OPENED: <why> when it could not open it
 #   plan-view.sh question --lane L --dir D [--no-retry] [--plain]
 #       labelled lines for a TL;DR-first question: SUMMARY (the "## TL;DR" section, up to 3 lines; else
 #       the first plain line and SUMMARY FALLBACK; else SUMMARY MISSING), RISKS (the "## Risks" lines, or
@@ -36,13 +43,13 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="plan-view.sh newest|render|render-file|question|open md|html|answer --lane L --dir D [--repo R] [--file F.md] [--no-retry] [--plain] [--text T]"
+USAGE="plan-view.sh newest|render|render-file|open-file|question|open md|html|answer --lane L --dir D [--repo R] [--file F.md] [--kind plan|doc] [--no-retry] [--plain] [--text T]"
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
 view=""
 case "$cmd" in open) view="${1:-}"; shift || true; case "$view" in md | html) ;; *) usage "$USAGE" ;; esac ;; esac
-lane="" dir="" noretry=0 plain=0 text="" prepo="" pfile=""
+lane="" dir="" noretry=0 plain=0 text="" prepo="" pfile="" kind=plan pkind=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
@@ -50,14 +57,20 @@ while [ $# -gt 0 ]; do
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
         --repo) need_value "$1" $#; prepo="$2"; shift 2 ;;
         --file) need_value "$1" $#; pfile="$2"; shift 2 ;;
+        --kind) need_value "$1" $#; pkind="$2"; shift 2 ;;
         --no-retry) noretry=1; shift ;;
         --plain) plain=1; shift ;;
         *) usage "$USAGE" ;;
     esac
 done
-if [ "$cmd" = render-file ]; then
-    # any Markdown plan (a lane agent's recorded plan, lane.sh plan): its HTML view beside it
-    [ -n "$pfile" ] || usage "plan-view.sh render-file --file F.md"
+if [ "$cmd" = render-file ] || [ "$cmd" = open-file ]; then
+    # any lane document (a report, guide, investigation, or a plan: lane.sh plan): its HTML view beside it
+    [ -n "$pfile" ] || usage "plan-view.sh render-file|open-file --file F.md [--kind plan|doc]"
+    case "${pkind:-}" in
+    "") case "$(basename "$pfile")" in *-plan.md | *-plan-r[0-9]*.md | plan.md | plan-r[0-9]*.md) kind=plan ;; *) kind=doc ;; esac ;;
+    plan | doc) kind="$pkind" ;;
+    *) usage "plan-view.sh render-file|open-file --file F.md [--kind plan|doc]" ;;
+    esac
     case "$pfile" in *.md) ;; *) die "NOT MARKDOWN: $pfile" 2 ;; esac
     [ -f "$pfile" ] || die "NO PLAN: $pfile" 6
     lane="${lane:-$(basename "${pfile%.md}")}"
@@ -78,22 +91,51 @@ newest() {
     printf '%s\n' "$best"
 }
 
-render() { # md -> html path
-    local md="$1" html="${1%.md}.html"
-    {
-        printf '<!doctype html>\n<html><head><meta charset="utf-8"><title>%s plan</title>\n' "$lane"
-        printf '<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>\n'
-        printf '<script>mermaid.initialize({startOnLoad: true});</script>\n'
-        printf '<style>body{font-family:sans-serif;max-width:60rem;margin:2rem auto}pre{white-space:pre-wrap}</style></head><body>\n'
-        awk 'function esc(s) { gsub(/&/, "\\&amp;", s); gsub(/</, "\\&lt;", s); return s }
-             /^```mermaid/ { if (open) print "</pre>"; open = 0; print "<pre class=\"mermaid\">"; m = 1; next }
-             m && /^```/ { print "</pre>"; m = 0; next }
-             m { print esc($0); next }
-             !open { print "<pre>"; open = 1 }
-             { print esc($0) }
-             END { if (open) print "</pre>" }' "$md"
-        printf '</body></html>\n'
-    } >"$html.$$" && mv "$html.$$" "$html"
+# The accent pairs of the default template (light, dark, soft light, soft dark), one per lane by a
+# hash of its name: the layout stays, the colour follows the subject. Each pair keeps WCAG AA
+# contrast (tests/section-planview.sh checks every one).
+PLAN_ACCENTS="#0a58ca,#79b8ff,#e7f0fd,#12243d #0f6e6e,#5fd4d4,#e3f4f4,#0e2a2a #1a7f37,#6fdd8b,#e6f4ea,#10281a #6f42c1,#c8a2ff,#f1ebfb,#231a3a #a3246e,#f59ac8,#fbe9f3,#351327 #9a4a00,#ffb366,#fcefe3,#33210e #b42318,#ff9b91,#fdecea,#3a1513 #3d5a80,#9fc1e8,#e9eef5,#18212e"
+
+plan_format() { # -> the preferred plan presentation: default | skill:NAME | command:CMD (with its source)
+    local v repo
+    if [ -n "${HERDR_GRAPH_PLAN_FORMAT:-}" ]; then printf 'user\t%s\n' "$HERDR_GRAPH_PLAN_FORMAT"; return; fi
+    repo="${prepo:-}"
+    [ -n "$repo" ] || case "$dir" in */.git/*) repo="${dir%%/.git/*}" ;; *) repo="$(pwd)" ;; esac
+    v="$(repo_setting plan-format "$repo" 2>/dev/null)"
+    printf 'repo\t%s\n' "${v:-default}"
+}
+
+render() { # md -> html path; the preferred presentation first (plan-format), else the default template
+    local md="$1" html="${1%.md}.html" pf src fmt note="" rev acc n
+    pf="$(plan_format)"; src="${pf%%$'\t'*}"; fmt="${pf#*$'\t'}"
+    case "$fmt" in
+    "" | default) ;;
+    skill:*) # the planner wrote the view with that skill: keep it while it is not older than the plan
+        if [ -f "$html" ] && ! grep -qE 'name="generator" content="herdr-graph (plan|doc)-view"' "$html" && ! [ "$html" -ot "$md" ]; then printf '%s\n' "$html"; return 0; fi
+        note="The preferred presentation (${fmt}) wrote no view for this revision: this is the default view." ;;
+    command:*)
+        if [ "$src" != user ]; then note="The repository's plan-format names a command; a command runs only from your own HERDR_GRAPH_PLAN_FORMAT: this is the default view."
+        elif bash -c "${fmt#command:}"' "$1"' plan-format "$md" >"$html.$$" 2>/dev/null && [ -s "$html.$$" ]; then mv "$html.$$" "$html"; printf '%s\n' "$html"; return 0
+        else rm -f "$html.$$"; note="The preferred presentation command failed: this is the default view."; fi ;;
+    *) note="plan-format \"$fmt\" is not default, skill:NAME or command:CMD: this is the default view." ;;
+    esac
+    rev="$(sed -n 's/.*-r\([0-9][0-9]*\)\.md$/\1/p' <<<"$md")"
+    n="$(printf '%s' "$lane" | cksum | cut -d' ' -f1)"
+    # shellcheck disable=SC2086  # the list is split on purpose
+    set -- $PLAN_ACCENTS; shift $((n % $#)); acc="$1"
+    if [ "$kind" = doc ]; then # a report, guide or investigation: src/doc-html.awk
+        local label=Document
+        case "$(basename "$md" | tr '[:upper:]' '[:lower:]')" in *report*) label=Report ;; *guide*) label=Guide ;; *investigat*) label=Investigation ;; *plan*) label=Plan ;; esac
+        awk -v doc=1 -v kind="$label" -v date="$(date -r "$md" +%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)" \
+            -v al="${acc%%,*}" -v ad="$(cut -d, -f2 <<<"$acc")" -v sl="$(cut -d, -f3 <<<"$acc")" -v sd="${acc##*,}" \
+            -v note="$note" -v src_name="$(basename "$md")" \
+            -f "$HERE/src/md-html.awk" -f "$HERE/src/doc-html.awk" "$md" >"$html.$$" && mv "$html.$$" "$html"
+        printf '%s\n' "$html"; return 0
+    fi
+    awk -v lane="$lane" -v rev="${rev:-1}" -v date="$(date -r "$md" +%Y-%m-%d 2>/dev/null || date +%Y-%m-%d)" \
+        -v al="${acc%%,*}" -v ad="$(cut -d, -f2 <<<"$acc")" -v sl="$(cut -d, -f3 <<<"$acc")" -v sd="${acc##*,}" \
+        -v badge="$(printf '%s' "$lane" | cut -c1 | tr '[:lower:]' '[:upper:]')" -v note="$note" -v src_name="$(basename "$md")" \
+        -f "$HERE/src/md-html.awk" -f "$HERE/src/plan-html.awk" "$md" >"$html.$$" && mv "$html.$$" "$html"
     printf '%s\n' "$html"
 }
 
@@ -101,11 +143,15 @@ section() { # md heading-regex -> the lines under it, up to the next ## heading
     awk -v h="$2" '$0 ~ "^## " { on = ($0 ~ h); next } on && NF' "$1"
 }
 
-if [ "$cmd" = render-file ]; then md="$(cd "$(dirname "$pfile")" && pwd)/$(basename "$pfile")"; else md="$(newest)" || exit $?; fi
+if [ "$cmd" = render-file ] || [ "$cmd" = open-file ]; then md="$(cd "$(dirname "$pfile")" && pwd)/$(basename "$pfile")"; else md="$(newest)" || exit $?; fi
 html="${md%.md}.html"
 case "$cmd" in
 newest) printf '%s\n' "$md" ;;
 render | render-file) render "$md" ;;
+open-file) # the view a person reads: rendered the same way every time, then the preferred browser
+    html="$(render "$md")" || exit 1
+    printf 'VIEW %s\n' "$html"
+    open_in_browser "$html" || printf 'NOT OPENED: %s\n' "$OPEN_WHY" ;;
 question)
     [ -f "$html" ] || render "$md" >/dev/null
     # labelled lines; the orchestrator builds the short question from them (running.md, "The approval question")

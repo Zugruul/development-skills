@@ -48,9 +48,9 @@ check "merged" "merged" "$(e2e_l y-mg .state)"
 out="$(e2e_tick y-mg)"
 check "merged, auto-done off: the tick says what waits" "WAIT y-mg merged; its agents stay until the user marks it done" "$out"
 e2e session automerge on >/dev/null; e2e session autodone on >/dev/null; e2e session autoclose on >/dev/null
+e2e lane new --repo "$E_REPO" --lane y-mg-2 --pattern solo --idea "the follow-up" --gate "bash $E_TMP/gate.sh y-mg-2" --branch feat/y-mg-2 --owner graph >/dev/null 2>&1
 git -C "$E_TMP/wt-y-mg" checkout -q -b feat/y-mg-2 2>/dev/null
 git -C "$E_REPO" worktree move "$E_TMP/wt-y-mg" "$E_TMP/wt-y-mg-2" 2>/dev/null
-e2e lane new --repo "$E_REPO" --lane y-mg-2 --pattern solo --idea "the follow-up" --gate "bash $E_TMP/gate.sh y-mg-2" --branch feat/y-mg-2 --owner graph >/dev/null 2>&1
 (cd "$E_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" own --repo "$E_REPO" --lane y-mg-2 --kind worktree --id wt-y-mg-2 \
     --workspace w-y-mg-2 --path "$E_TMP/wt-y-mg-2" >/dev/null 2>&1)
 jq -c --arg r "$E_REPO" --arg c "$E_TMP/wt-y-mg-2" '.workspaces += [{workspace_id: "w-y-mg-2", worktree: {repo_root: $r, checkout_path: $c}}]' \

@@ -67,7 +67,9 @@ test('every kind of card: the line under the head starts with Reason:, at most 3
     assert.ok(want.split(/(?<=[.!?])\s/).length <= 3, want);
     const lines = textOf(ctxOf(snap, 100, 40));
     assert.match(lines[0] ?? '', /^▌ (NEEDS YOU|NEXT) /);
-    assert.match(lines[1] ?? '', /^▌ Reason: \S/, kind);
+    // a question or a need has its number on the line under the head (moveId), then the Reason
+    const r = /^▌ +#\d+$/.test(lines[1] ?? '') ? 2 : 1;
+    assert.match(lines[r] ?? '', /^▌ Reason: \S/, kind);
   }
 });
 
@@ -187,11 +189,12 @@ test('narrow or short: the Reason wraps, then is cut with …; the link, the but
     const ctx = ctxOf(snap, columns, paneRows, links);
     const lines = textOf(ctx);
     const at = `${columns}x${paneRows}:\n${lines.join('\n')}`;
-    assert.equal(lines.length, 3 + reason + 1, at);
+    assert.equal(lines.length, 2 + reason + 1 + 1, at);
     assert.equal(ctx.card.rows, lines.length);
     assert.equal(ctx.layout.listTop, 2 + lines.length, 'the list starts under the card');
     assert.ok(lines.every((l) => l.length <= columns - 2), at);
     assert.match(lines[0] ?? '', /1 of 2 \[‹\]\[›\]$/, at);
+    assert.match(lines[1] ?? '', /^▌ Reason: .* +#\d+$/, `the Reason beside the question's number: ${at}`);
     assert.match(lines[reason] ?? '', /open file$/, at);
     assert.match(lines.slice(1, reason + 1).join(' '), /…/, at);
     assert.match(lines[reason + 1] ?? '', /\[answer\] \[start\]/, at);
@@ -208,6 +211,34 @@ test('a live ask whose ask is only its report: plain words, also in the words of
     assert.equal(r.text, 'The sheet step has a question for you. The question is in its report. Read the report, then answer the agent.', text);
     assert.deepEqual([r.refs, r.label], [['/p/report.md'], 'open report']);
   }
+});
+
+test('a live ask that waits on a hub card: the card title is the question, [O open decision] opens its decision page, the report stays the link', () => {
+  const card = {id: 'prefs-r1', title: 'Pick the card style', url: 'http://127.0.0.1:4747', created: 1};
+  for (const text of ['/p/report.md', 'NEED DECISION: pick on http://127.0.0.1:4747/decision/prefs-r1']) {
+    const snap = snapOf([mk('a', 'needs', {asks: [{node: 'prefs', agent: 'x', text, gen: 'g', files: [{path: '/p/report.md', kind: 'file'}]}], ui_asks: [card]})]);
+    const m = moves(snap, '').find((x) => x.kind === 'live') as Move;
+    const r = reasonOf(m);
+    assert.equal(r.text, 'The prefs step waits for your choice: Pick the card style. Open the decision, pick an option and send it.', text);
+    assert.doesNotMatch(r.text, /question is in its report/);
+    const buttons = moveButtons(m, {row: undefined, pending: new Map(), outcomes: new Map(), real: new Map()});
+    assert.ok(buttons.some((b) => b.act === 'files' && /open decision/.test(b.text)), text);
+    const [, effect] = update(INITIAL, {type: 'card', move: m.ref, act: 'files'}, ctxOf(snap, 100, 40));
+    assert.deepEqual(effect, {type: 'openUrl', url: 'http://127.0.0.1:4747/decision/prefs-r1'}, text);
+  }
+  // the report is the Reason's second file: the link under the question
+  const only = reasonOf(moves(snapOf([mk('a', 'needs', {asks: [{node: 'prefs', agent: 'x', text: '/p/report.md', gen: 'g'}], ui_asks: [card]})]), '').find((x) => x.kind === 'live') as Move);
+  assert.deepEqual([only.refs, only.label], [['/p/report.md'], 'open report']);
+  // an ask with its own question and no card link keeps its words
+  const own = reasonOf(one(snapOf([mk('a', 'needs', {asks: [{node: 'impl', agent: 'x', text: 'Which port, 4747 or 4748?', gen: 'g'}], ui_asks: [card]})])));
+  assert.equal(own.text, 'Which port, 4747 or 4748?');
+});
+
+test('a question with options: each option on the Reason, the recommended one marked, or no recommendation', () => {
+  const r = reasonOf(one(snapOf([mk('a', 'needs', {questions: [q({options: ['24 hours (Recommended)', '7 days']})]})])));
+  assert.equal(r.text, 'Keep the idempotency key for 24 h or 7 days? Options: A. 24 hours (recommended); B. 7 days. Recommended: A.');
+  const none = reasonOf(one(snapOf([mk('a', 'needs', {questions: [q({options: ['24 hours', '7 days']})]})])));
+  assert.equal(none.text, 'Keep the idempotency key for 24 h or 7 days? Options: A. 24 hours; B. 7 days. No recommendation.');
 });
 
 test('the link and an [open] button of one file: shown once, as the button; the link is back when the button has no room', () => {

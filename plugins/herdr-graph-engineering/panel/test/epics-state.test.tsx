@@ -401,11 +401,12 @@ test('? ! m M V r and a typed ` act as on control', () => {
   assert.equal(act(ON, {type: 'look'})[0].popup?.kind, 'look');
   assert.equal(act(ON, {type: 'strip'})[0].strip, false);
   assert.deepEqual(act(ON, {type: 'refresh'})[1], {type: 'refresh'});
+  assert.equal(act(ON, {type: 'addressAll'})[1]?.type, 'addressAll', 'N sends the NEEDS YOU items, as on control');
   assert.equal(act(ON, {type: 'screen', screen: 'toggle'})[0].screen, 'standup');
 });
 
 const OTHERS: readonly Intent[] = [
-  {type: 'closedButton', button: 'all'}, {type: 'closedButton', button: 'some'}, {type: 'closedButton', button: 'configure'}, {type: 'addressAll'}, {type: 'stopMonitor'}, {type: 'dataPane'},
+  {type: 'closedButton', button: 'all'}, {type: 'closedButton', button: 'some'}, {type: 'stopMonitor'}, {type: 'dataPane'},
   {type: 'timeView'}, {type: 'boxes'}, {type: 'why'}, {type: 'rounds'}, {type: 'zoom'}, {type: 'nodeStep', delta: 1}, {type: 'nodeFile', key: 'P'}, {type: 'reportFile', delta: 1}, {type: 'heading', delta: 1},
   {type: 'tab', delta: 1}, {type: 'tabTo', tab: 'graph'}, {type: 'standupNote'}, {type: 'standupArchive'},
 ];
@@ -438,7 +439,7 @@ test('a click selects a row; a second click acts as Enter; a click on ▾ folds 
   const [onTask] = click(ON, 'sweep-yard');
   assert.equal(at(onTask), task('sweep-yard'));
   assert.deepEqual([click(onTask, 'sweep-yard')[0].screen, click(onTask, 'sweep-yard')[0].inPlace?.key], ['epics', `${ROOT}#sweep-yard`]);
-  assert.equal(at(click(ON, 'answer paint-fence')[0]), FENCE, 'each part of the row');
+  assert.equal(at(click(ON, '█████░░░░░ 2/4')[0]), FENCE, 'each part of the row');
   for (const text of ['A GREEN GARDEN', 'EPIC  ']) assert.deepEqual(click(ON, text), [ON, null]);
 });
 
@@ -547,7 +548,8 @@ test('the App: the tabs, the strip, the card and the list at 110 and 48 columns;
     assert.match(frame, /NEEDS YOU {2}paint-fence/);
     assert.match(frame, /A GREEN GARDEN\n/);
     assert.match(frame, /›▾ Raised beds/);
-    assert.match(frame, columns === 110 ? /EPIC +STATE +DONE +NEXT STEP/ : /██████░░ 4\/5 {2}fill-beds runs/);
+    assert.match(frame, columns === 110 ? /EPIC +STATE +DONE +PRs/ : /██████░░ 4\/5\n/);
+    assert.match(frame, /\[configure\]\n/);
     for (const l of frame.split('\n')) assert.ok(l.length <= columns, `${l.length}: ${l}`);
     app.stdin.write('j');
     await tick();

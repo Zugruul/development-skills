@@ -8,6 +8,7 @@
 //           (1 MiB) once per changed file, and that text turned into JSON by
 //           `sessionToJson` (yq on standard input: it never gets the path).
 //   notes   the user's notes: `ideas` of the same session files (session.sh idea, the note skill).
+//   servers servers.json and servers-state.json (scripts/servers.sh writes them): the SERVERS group.
 //   ghStale the GitHub facts stale line, from the fetcher's status.json.
 //   alerts  a footer alert that asks something of the user (stale GitHub facts, a view newer than
 //           the panel, no lane folder) is also one NEEDS YOU item (OrchestratorNeed.alert). The user's
@@ -23,7 +24,8 @@ import {readdir} from 'node:fs/promises';
 import {readBounded, readBoundedSync, stampAt, stampOf, type Bounded} from './bounded-read.js';
 import {basename, dirname, join} from 'node:path';
 import {toFiles} from '../model/file-refs.js';
-import type {OrchestratorNeed, UserNote, ViewSnapshot} from '../model/types.js';
+import {parseResults, parseServers} from '../model/servers.js';
+import type {OrchestratorNeed, Server, ServerResult, UserNote, ViewSnapshot} from '../model/types.js';
 import {EpicsSource, type EpicsSourceOptions} from './epics-source.js';
 import {FileSource, newerLine} from './file-source.js';
 import {ghStaleOf, type GhStale} from './gh-stale.js';
@@ -38,6 +40,9 @@ export interface LiveSourceOptions {
   readonly registryPath?: string;
   readonly sessionDir: string;
   readonly ghStatusPath: string;
+  /** servers.json and servers-state.json; without them the snapshot has no servers part. */
+  readonly serversPath?: string;
+  readonly serversStatePath?: string;
   /** panel-ui.json, for the dismissed alerts; without it none is dismissed. */
   readonly uiStatePath?: string;
   /** One session file's text (YAML) as JSON text: yq -o=json -p=yaml - (source/yq.ts). */
@@ -49,6 +54,8 @@ export interface LiveSourceOptions {
   readonly clockMs: number;
   /** The epics: epic.sh and its file; without it the panel has none. */
   readonly epics?: EpicsSourceOptions;
+  /** After each refresh of the lane folders that read a changed file (FileSource onRefresh). */
+  readonly onRefresh?: (startMs: number, endMs: number) => void;
 }
 
 interface SessionState {
@@ -91,7 +98,7 @@ export function sessionNeeds(session: string, text: string): OrchestratorNeed[] 
     const str = (k: string, v: unknown): Record<string, string> => (typeof v === 'string' && v !== '' ? {[k]: v} : {});
     const files = toFiles(n['files']);
     needs.push({session, id: n['id'], ...title, text: typeof n['text'] === 'string' ? n['text'] : '', prompts, ...(n['group'] === true ? {group: true} : {}),
-      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
+      ...str('at', n['at']), ...str('lane', n['lane']), ...str('repo', n['repo']), ...str('pane', n['pane']), ...str('orchestrator', data['orchestrator']), ...(files ? {files} : {})});
   }
   return needs;
 }
@@ -112,6 +119,39 @@ export function sessionNotes(session: string, text: string): UserNote[] {
   return notes;
 }
 
+/** One of the two files of the servers: read again when it changes; one that cannot be read keeps the last good list; a removed one is empty. */
+class ServersFile<T> {
+  list: readonly T[] = [];
+  problem = '';
+  private stamp: string;
+
+  constructor(private readonly path: string, private readonly parse: (text: string) => T[]) {
+    this.stamp = stampNow(path);
+    this.take(this.stamp === 'missing' ? null : readBoundedSync(path, SESSION_MAX));
+  }
+
+  /** True when the list or the problem changed. */
+  async check(): Promise<boolean> {
+    const stamp = await stampAt(this.path);
+    if (stamp === this.stamp) return false;
+    this.stamp = stamp;
+    const {list, problem} = this;
+    this.take(stamp === 'missing' ? null : await readBounded(this.path, SESSION_MAX));
+    return list !== this.list || problem !== this.problem;
+  }
+
+  private take(read: Bounded | null): void {
+    if (read && !read.ok) this.stamp = ''; // read again on the next poll
+    try {
+      if (read && (!read.ok || read.cut)) throw new Error('not read');
+      this.list = read ? this.parse(read.text) : [];
+      this.problem = '';
+    } catch {
+      this.problem = `${basename(this.path)} cannot be read (the last good list stays): ${this.path}`;
+    }
+  }
+}
+
 export class LiveSource implements ViewSource {
   private readonly files: FileSource;
   private readonly epics: EpicsSource | null;
@@ -126,6 +166,8 @@ export class LiveSource implements ViewSource {
   private ghStale: GhStale | null = null;
   private uiStamp = '';
   private dismissed: Readonly<Record<string, string>> = {};
+  private readonly servers: ServersFile<Server> | null;
+  private readonly results: ServersFile<ServerResult> | null;
   private registryStamp = '';
   private discovering = false;
   private discoverAgain = false;
@@ -136,7 +178,7 @@ export class LiveSource implements ViewSource {
   private closed = false;
 
   constructor(private readonly opt: LiveSourceOptions) {
-    this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch});
+    this.files = new FileSource(opt.laneDirs ?? [], {debounceMs: opt.debounceMs, pollMs: opt.pollMs, watch: opt.watch, ...(opt.onRefresh ? {onRefresh: opt.onRefresh} : {})});
     this.epics = opt.epics ? new EpicsSource(opt.epics, () => this.emit()) : null;
     this.ghStamp = stampNow(opt.ghStatusPath);
     if (this.ghStamp !== 'missing') this.takeGh(readBoundedSync(opt.ghStatusPath, STATUS_MAX));
@@ -144,6 +186,8 @@ export class LiveSource implements ViewSource {
       this.uiStamp = stampNow(opt.uiStatePath);
       this.dismissed = readDismissedAlerts(opt.uiStatePath);
     }
+    this.servers = opt.serversPath ? new ServersFile(opt.serversPath, parseServers) : null;
+    this.results = opt.serversStatePath ? new ServersFile(opt.serversStatePath, parseResults) : null;
     this.snap = this.build();
     this.stopFiles = this.files.subscribe(() => this.emit());
     if (opt.laneDirs) void this.epics?.setDirs(opt.laneDirs);
@@ -153,7 +197,7 @@ export class LiveSource implements ViewSource {
     }
     void this.checkSessions();
     if (opt.watch) {
-      const dirs = new Set([opt.sessionDir, dirname(opt.ghStatusPath), ...(opt.registryPath && !opt.laneDirs ? [dirname(opt.registryPath)] : [])]);
+      const dirs = new Set([opt.sessionDir, ...(opt.serversPath ? [dirname(opt.serversPath)] : []), dirname(opt.ghStatusPath), ...(opt.registryPath && !opt.laneDirs ? [dirname(opt.registryPath)] : [])]);
       for (const dir of dirs) this.watchDir(dir);
     }
     this.timers.push(setInterval(() => { if (!this.checking) void this.checkAll(); }, opt.pollMs));
@@ -217,9 +261,9 @@ export class LiveSource implements ViewSource {
     if (this.checking) { this.checkAgain = true; return; }
     this.checking = true;
     try {
-      const [, , , gh, dismissed] = await Promise.all([this.checkRegistry(), this.checkSessions(), this.epics?.check(), this.checkGh(), this.checkDismissed()]);
+      const [, , , gh, dismissed, servers, results] = await Promise.all([this.checkRegistry(), this.checkSessions(), this.epics?.check(), this.checkGh(), this.checkDismissed(), this.servers?.check(), this.results?.check()]);
       if (this.closed) return;
-      if (gh || dismissed) this.emit();
+      if (gh || dismissed || servers || results) this.emit();
       for (const p of this.pollers) p();
     } finally {
       this.checking = false;
@@ -350,10 +394,12 @@ export class LiveSource implements ViewSource {
   private build(): ViewSnapshot {
     const lanes = this.files.current();
     const sorted = [...this.sessions.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    const needs = sorted.flatMap(([, st]) => st.needs);
+    // a need linked to a lane that still works waits under that lane (view.json waiting_needs), not under NEEDS YOU
+    const held = new Set(lanes.lanes.flatMap((l) => (l.waiting_needs ?? []).map((w) => `${w.session}:${w.id}`)));
+    const needs = sorted.flatMap(([, st]) => st.needs).filter((n) => !held.has(`${n.session}:${n.id}`));
     const notes = sorted.flatMap(([, st]) => st.notes);
     const problems = [...(lanes.problems ?? []), ...(this.discoverProblem ? [this.discoverProblem] : []),
-      ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean)];
+      ...[...this.sessions.values()].map((s) => s.problem).filter(Boolean), ...[this.servers?.problem, this.results?.problem].filter((p): p is string => Boolean(p))];
     // the alerts that ask something of the user: `of` names this occurrence, `line` its footer lines
     const newer = lanes.viewNewer;
     const alerts = [
@@ -368,6 +414,7 @@ export class LiveSource implements ViewSource {
     return {
       ...lanes,
       ...(epics ? {epics} : {}),
+      ...(this.servers ? {servers: {servers: this.servers.list, results: this.results?.list ?? []}} : {}),
       needs: [...needs, ...items],
       notes,
       now: new Date().toISOString(),

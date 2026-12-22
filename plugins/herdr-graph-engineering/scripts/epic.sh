@@ -228,7 +228,7 @@ exit_hook() {
 # show_json: the object of epic.sh show --json ($defs/epicsShow), from the epics file and the view-epics.json of
 # every repository; a repository with lanes and no such file is in .missing
 show_json() {
-    local r d seen="" files="" missing="" warn root
+    local r d seen="" files="" missing="" warn root abbrevs="{}" kv
     epics_load
     warn="$(epics_warning)"
     while IFS= read -r r; do
@@ -236,11 +236,13 @@ show_json() {
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         case "$seen" in *"|$d|"*) continue ;; esac
         seen="$seen|$d|"
+        kv="$(prabbrev_state "$r")"
+        [ -z "$kv" ] || abbrevs="$(jq -c --arg k "$(prabbrev_name "$r")" --arg v "${kv%%$'\t'*}" '. + {($k): $v}' <<<"$abbrevs")"
         if [ -f "$d/view-epics.json" ]; then files="$files$d/view-epics.json"$'\n'
         elif compgen -G "$d/*.yaml" >/dev/null || compgen -G "$d/closed/*.yaml" >/dev/null; then missing="$missing$r"$'\n'; fi
     done < <(lane_repos)
     printf '%s' "$files" | while IFS= read -r r; do cat "$r"; done 2>/dev/null |
-        jq -cs --argjson s "$EPICS_JSON" --arg warn "$warn" --arg missing "$missing" "$EPICS_JQ$EPICS_WORK_JQ"'
+        jq -cs --argjson s "$EPICS_JSON" --arg warn "$warn" --arg missing "$missing" --argjson abbrevs "$abbrevs" "$EPICS_JQ$EPICS_WORK_JQ"'
         ($s.epics) as $all
         | [.[] | objects | . as $f | (.epics // [])[] | . as $g | {id: final($all; .id), g: ., root: $f.root, repo: $f.repo,
               lanes: [$g.lanes[] | . + {root: $f.root, repo: $f.repo}]}] as $parts
@@ -256,7 +258,7 @@ show_json() {
             | {id: $id, name: $id, done: "", initiative: "", state: "open", link: "", closed_at: "", known: false, merged: []} + add_up([$parts[] | select(.id == $id)]; false))) as $unknown
         # the order of the user; parked epics below the open ones, closed ones last
         | (($known + $unknown) | to_entries | sort_by([({open: 0, parked: 1, closed: 2}[.value.state] // 0), .key]) | map(.value)) as $epics
-        | {view_version: 1, warning: $warn, missing: ($missing | split("\n") | map(select(. != ""))),
+        | {view_version: 1, warning: $warn, missing: ($missing | split("\n") | map(select(. != ""))), pr_abbrevs: $abbrevs,
            initiatives: [$s.initiatives[] | . as $i | [$epics[] | select(.initiative == $i.id)] as $m
                | (reduce ($m[].open | to_entries[]) as $x ({needs: 0, working: 0, landable: 0, queued: 0, quiet: 0}; .[$x.key] += $x.value)) as $o
                | ($m | map(.total) | add // 0) as $t

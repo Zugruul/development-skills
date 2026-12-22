@@ -26,6 +26,14 @@
 #       lane's method, --match-head-commit, the cache says MERGED, the lane gets the note "merged by
 #       the user's word, checks bypassed: WORDS", engine.sh merged moves the lane and writes the view.
 #       The sweep form runs the named lanes in queue order (priority, then .queued_at).
+#   merge.sh run   --lane L --words WORDS [--repo DIR] [--session S] [--method M]
+#       only on the user's explicit word to merge this lane ("yes, merge it"; WORDS: their words), also
+#       for a DONE lane whose definition ended before the merge (pr: draft, pr: ready; a hotfix lane with
+#       merge=off) while its pull request is open. It skips no check. It reads the pull request, records
+#       the words, sets the definition to pr: merged with the base the pull request has, opens the lane
+#       again (lane.sh merge-word), turns auto-merge on for this lane only, then runs as run does. A
+#       refused check leaves the lane open: its implementer fixes it, and the engine merges it then.
+#       REFUSED under AFK, in an engine tick and in a lane agent; a merged or closed pull request is final.
 # A refusal reads "NOT MERGEABLE: <lane>: <reason>; next: <action>". The last verdict of each
 # lane is kept in <lane folder>/merge/<lane>.json, which status.sh shows as "waiting to merge".
 # Why a script: a merge cannot be unsent, so every condition is checked here, from the lane file,
@@ -104,10 +112,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="merge.sh check|run|sweep [--lane L] [--repo DIR] [--session S] [--method squash|merge|rebase] [--bypass-checks --text WORDS]"
+USAGE="merge.sh check|run|sweep [--lane L] [--repo DIR] [--session S] [--method squash|merge|rebase] [--bypass-checks --text WORDS | --words WORDS]"
 cmd="${1:-}"
 case "$cmd" in check | run | sweep) shift ;; *) usage "$USAGE" ;; esac
-repo="$(pwd)" lane="" lanes="" session="" method="" given="" bypass="" text=""
+repo="$(pwd)" lane="" lanes="" session="" method="" given="" bypass="" text="" words=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
@@ -116,9 +124,11 @@ while [ $# -gt 0 ]; do
         --method) need_value "$1" $#; method="$2" given=1; shift 2 ;;
         --bypass-checks) bypass=1; shift ;;
         --text) need_value "$1" $#; text="$2"; shift 2 ;;
+        --words) need_value "$1" $#; words="$2"; shift 2 ;;
         *) usage "$USAGE" ;;
     esac
 done
+[ -z "$words" ] || { [ "$cmd" = run ] && [ -z "$bypass" ]; } || die "--words goes only with run, without --bypass-checks" 2
 if [ -n "$bypass" ]; then
     [ "$cmd" != check ] || die "--bypass-checks merges: use run or sweep" 2
     [ -n "$text" ] || die "--bypass-checks needs --text: the user's own words that ask for the merge" 2
@@ -246,6 +256,7 @@ fi
 
 file="$(lane_file "$repo" "$lane")"
 [ -f "$file" ] || die "NO LANE: $lane" 6
+given_session="$session"
 session="${session:-$(default_session)}"
 cache="$(lane_dir "$repo")/merge/$lane.json"
 branch=""
@@ -362,6 +373,11 @@ merge_pr() {
     failed="the merge failed: $said" todo="tell the user"
     question="The merge of $url failed: $said. Try the merge again?"
     return 1
+}
+# cache_pj: a fresh read of the pull request ($pj) into the facts cache
+cache_pj() {
+    gh_cache_patch "$repo" "$url" "$(jq -c --arg now "$(now)" '{state, headRefOid, headRefName, baseRefName, isDraft, reviewDecision: (.reviewDecision // ""),
+        mergeable: (.mergeable // ""), checks: (.statusCheckRollup // []), checksTotal: ((.statusCheckRollup // []) | length), fresh_at: $now}' <<<"$pj")"
 }
 # merge_questions: the open questions a failed merge asked, "id<TAB>text" (an older release's too)
 merge_questions() {
@@ -482,6 +498,52 @@ if [ -n "$bypass" ]; then
     exit 0
 fi
 
+# The user's word to merge this lane, every check kept (see the header).
+if [ -n "$words" ]; then
+    session="$(lane_session "$given_session" "$(jq -r '.owner // ""' <<<"$l")")"
+    [ -z "${HERDR_GRAPH_IN_TICK:-}" ] || die "REFUSED: --words is the user's word, never the engine's" 6
+    [ "${HERDR_GRAPH_LANE_AGENT:-}" != 1 ] && [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] || die "REFUSED: --words is the user's word, never a lane agent's" 6
+    for s in "$session" "$(default_session)"; do
+        [ "$(afk_json "$s" | jq -r .state)" != on ] || die "REFUSED: never under AFK; the user turns AFK off, then says to merge" 6
+    done
+    ! looks_secret "$words" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    [ -n "$url" ] || no "no pull request is recorded" "record it: lane.sh set --key pr"
+    [ -n "$branch" ] || no "no branch is recorded" "record it: lane.sh set --key branch"
+    case "$branch" in look/pr-*) no "a review lane never merges" "nothing to merge" ;; esac
+    [ "$(jq -r '.pattern' <<<"$l")" != review ] || no "a review lane never merges" "nothing to merge"
+    [ "$(jq -r '.state' <<<"$l")" != closed ] || no "the lane is closed" "nothing to merge"
+    # GitHub computes whether an idle pull request can merge only when it is asked: wait for it
+    tries="${HERDR_GRAPH_MERGE_TRIES:-10}"
+    while :; do
+        gh_read "$repo" pr view "$url" --json "$PR_JSON" || away || no "gh could not read $url: $GH_ERR" "try again later"
+        jq -e 'objects' >/dev/null 2>&1 <<<"$GH_OUT" || no "gh gave no pull request for $url: $GH_ERR" "try again later"
+        pj="$GH_OUT"
+        [ "$(jq -r .state <<<"$pj")" = OPEN ] || break
+        case "$(jq -r '.mergeable // ""' <<<"$pj")" in MERGEABLE | CONFLICTING) break ;; esac
+        tries=$((tries - 1))
+        [ "$tries" -gt 0 ] || break
+        sleep "${HERDR_GRAPH_MERGE_POLL:-3}"
+    done
+    cache_pj
+    case "$(jq -r '.state // ""' <<<"$pj")" in
+        OPEN) ;;
+        MERGED) merged_url="$url"; no "the pull request is MERGED" "engine.sh tick settles it" ;;
+        *) no "the pull request is $(jq -r '.state // "unreadable"' <<<"$pj"): that is final" "a new lane for new work" ;;
+    esac
+    [ "$(jq -r .headRefName <<<"$pj")" = "$branch" ] || no "the pull request's head branch is not the lane's branch $branch" "record the lane's own pull request: lane.sh set --key pr"
+    out="$(HERDR_GRAPH_MERGE_WORD=1 bash "$HERE/lane.sh" merge-word --repo "$repo" --lane "$lane" --text "$words" \
+        --base "$(jq -r 'if (.baseRefName // "") != "" then .baseRefName else "main" end' <<<"$pj")" \
+        --value "$(jq -r 'if .mergeable == "CONFLICTING" then "conflict" else "clean" end' <<<"$pj")" 2>&1)" || die "${out:-lane.sh merge-word failed}" 6
+    bash "$HERE/session.sh" automerge on --session "$session" --repo "$repo" --lane "$lane" >/dev/null ||
+        die "the user's word is recorded, but auto-merge could not be turned on for lane $lane" 1
+    printf '%s; auto-merge is on for this lane: when a check holds it now, the engine merges it once the check passes\n' "$out"
+    l="$(read_json "$file")" || die "could not read $file"
+fi
+
+# a definition that ends before the merge: only the user's word changes that, whatever auto-merge says
+case "$(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l")" in
+    draft | ready) no "the definition ends before the merge (pr: $(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l"))" "on the user's word, merge.sh run --lane $lane --words \"<the user's words>\"" ;;
+esac
 state="$(automerge_state "$session" "$repo" "$lane")"
 case "$state" in "on "*) ;; *) no "auto-merge is off for this lane ($state): the merge waits for the user" "the user merges, or turns auto-merge on" ;; esac
 [ -n "$url" ] || no "no pull request is recorded" "record it: lane.sh set --key pr"
@@ -511,9 +573,6 @@ if [ -z "$method" ]; then
     [ "$pattern" != atomic ] || method=rebase
 fi
 # the definition of done decides what a merge needs (src/done.sh, the one evaluator)
-case "$(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l")" in
-    draft | ready) no "the definition ends before the merge (pr: $(jq -r "$STATE_JQ$DONE_JQ"' def_end' <<<"$l"))" "nothing to merge: the lane is done without it" ;;
-esac
 bad="$(jq -r "$STATE_JQ$DONE_JQ"'. as $l | [.graph | keys_unsorted[] | select($l.graph[.].after_merge != true) | select(. as $n | $l | node_ok($n) | not)] | join(", ")' <<<"$l")"
 if [ -n "$bad" ]; then
     # a ready gate waits for nobody but the orchestrator (ready.sh says which are ready)
@@ -586,24 +645,11 @@ if git -C "$repo" remote get-url origin >/dev/null 2>&1; then
 fi
 ! git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$base" >/dev/null || base="origin/$base"
 stale="" todo=""
-while IFS=$'\t' read -r n kind passed; do
+while IFS=$'\t' read -r n kind; do
     [ -n "$n" ] || continue
-    ! pass_holds "$repo" "${passed#-}" "$head" "$base" || continue
     stale="${stale:+$stale, }$n"
     todo="${todo:+$todo, }rerun $kind $n on ${head:0:7}"
-# A review that does not need the last implementer node reviewed something else (a plan): its pass
-# does not hang on the head. A skipped implementer node changed nothing.
-done <<<"$(jq -r '. as $l
-    | def before($n): ($l.graph[$n].needs // [])[] | ., before(.);
-      [$l.graph | to_entries[] | select((.value.access == "write" or ((.value.agent // "") | test("implementer")))
-          and $l.nodes[.key].status != "skipped") | .key] as $impls
-    | ($impls - [$impls[] | before(.)]) as $last
-    | .nodes | to_entries[] | .key as $n | .value as $s | $l.graph[$n] as $g
-    | select($s.status == "done" and (($g.gate // "") != "" or (($g.agent // "") | test("review"))
-          and (($last | length) == 0 or any(before($n); IN($last[])))
-          # a hotfix lane has no gate: its last implementer node is the one record of the head it checked
-          or ($l.pattern == "hotfix" and IN($n; $last[]))))
-    | [$n, (if ($g.gate // "") != "" then "gate" elif (($g.agent // "") | test("review")) then "review" else "implementer" end), ($s.head // "-")] | @tsv' <<<"$l")"
+done <<<"$(stale_passes "$repo" "$l" "$head" "$base")"
 [ -z "$stale" ] || no "$stale passed on an older commit than the branch head ${head:0:7} and the lane's own diff against $base changed" "$todo" land
 pj_review
 # a merge without a new version is never installed (self-update.sh compares versions)
@@ -756,8 +802,7 @@ if [ "$cmd" = run ]; then
         sleep "${HERDR_GRAPH_MERGE_POLL:-3}"
     done
     fresh=1
-    gh_cache_patch "$repo" "$url" "$(jq -c --arg now "$(now)" '{state, headRefOid, headRefName, baseRefName, isDraft, reviewDecision: (.reviewDecision // ""),
-        mergeable: (.mergeable // ""), checks: (.statusCheckRollup // []), checksTotal: ((.statusCheckRollup // []) | length), fresh_at: $now}' <<<"$pj")"
+    cache_pj
     pj_identity
     pj_review
     pj_merge
@@ -791,7 +836,7 @@ gh_cache_patch "$repo" "$url" "$(jq -cn --arg now "$(now)" '{state: "MERGED", me
 verdict false "the pull request is MERGED" "engine.sh tick settles it"
 bash "$HERE/decide.sh" add --by merge --session "$session" --class merge --lane "$lane" --repo "$repo" \
     --what "merged $url ($method) at ${head:0:7}$gatesoff" --why "$(if [ "$pattern" = hotfix ]; then echo "it is a hotfix lane (no gate; its implementer reviewed its own diff)"; elif [ -n "$gatesoff" ]; then echo "its reviews hold for that commit and its gates were skipped while the gates setting is off"; else echo "its gate and reviews hold for that commit"; fi); $ci_text" \
-    --source "auto-merge $state" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
+    --source "$(jq -r --arg s "auto-merge $state" 'if .merge_word then "the user: \(.merge_word.text)" else $s end' <<<"$l")" --reversible partly --undo "revert the merge with a new pull request" >/dev/null ||
     echo "NOT RECORDED: tell the user $url was merged" >&2
 bash "$HERE/lane.sh" note --repo "$repo" --lane "$lane" --text "auto-merged $url at ${head:0:7}; $ci_text" >/dev/null 2>&1 || true
 # the lane moves to merged at once (engine.sh merged: no wait for a busy tick or the fetcher), and

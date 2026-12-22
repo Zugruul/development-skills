@@ -47,21 +47,23 @@ A front end also reads files that are not in this contract: the session files (`
 | Field | Present when |
 | --- | --- |
 | `costs` | `costs.sh` collected the lane |
-| `monitor` | the lane is an open monitor lane |
+| `monitor` | the lane is an open monitor lane; `monitor.check_failed` while its agent's last check step failed (`{node, agent, check, ref, at, summary, fails, finding, tier, fix: {kind, text}}`): a front end shows it as one item, under NEXT (tier `next`) or NEEDS YOU (tier `needs`), with [why] and [fix] ([monitor.md](monitor.md), "A failed check") |
 | `ingest` | the lane is an ingest lane with a status file; `ingest.board` holds every task of its last fetch with its upstream `status` and the `lanes` that work on it, and `ingest.board.statuses` the statuses to show, in order. Optional: each task's `assignees` and `group`, and the board's `me`, `done_days`, `workflow` and `sections`; a front end shows the board only in the lane's detail (references/ingest.md, The view) |
 | `ingest_from` | an ingest lane fed the lane |
+| `waiting_needs` | the view was built by a release that knows it (an empty list when none): the session needs linked to the lane (`session.sh add --list needs --lane L --repo R`) while the lane is not settled (an agent of it works, or a node or gate runs that is not a human node or an agent blocked on the user), as `{session, id, title}`; each also adds the attention line `waiting for the lane: <title>`. A front end leaves them out of NEEDS YOU and shows that line under the lane; once the lane settles they are back under NEEDS YOU |
 | `lifecycle` | the lane joined a lifecycle ([lifecycle.md](lifecycle.md)): `{name, file, items, index, count, since, stages: [{id, on, by, status, manual, lane, done, at, who}], stage, status, lane, next: {id, on, by, status, manual}, problem, deploy_window}`; the panel shows the stage and, when `next.by` is `me`, the user's button for `next.on` (and `[problem]`) |
 | `review` | the lane is open and a review summary exists (it can also be null) |
 | `finish` | the engine built the entry with this field (an older view has none: a front end treats the lane as the user's) |
 | `ci_ignored`, `stuck_after` | the engine built the entry with these fields (an older view has none: every check counts, 7200 seconds) |
+| `model` | the engine built the entry with this field (an older view has none): the lane's model override (`lane.sh --input model[.<node>]=M`) as `lane M · <node> M`, empty when none; `status.sh --text` shows it as a `model:` line |
 | `dismissed_cards` | the user dismissed a card of the lane |
-| `manual` | an event stayed unhandled after two reminders (then always `true`) |
+| `manual` | an event that waits for the user stayed unhandled after two reminders (then always `true`; the lane is under NEEDS YOU). An orchestrator event adds only an `‼ orchestrator:` attention line |
 | `decisions`, `decisions_total`, `action_items`, `closed_keep`, `orchestrators`, `queue` | always, unless the build step that adds them failed: that step then keeps the entries as they were |
 | `gh` | an older engine wrote the entry; `view-repos.json` has it now |
 
 Rules of a lane entry:
 
-- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`.
+- `section` is the place to show the lane: a lane state, or `needs` (something waits for the user), or `paused`. `base_section` is the section without `needs`. A DONE lane whose open pull request waits for the user's merge (an open question of the kind `merge`) has the section `needs`.
 - `asks` lists the live asks of the lane's agents. An ask the user dismissed (`ui-asks.sh dismiss-live`, by lane, node, agent and `gen`) is left out of `asks`, `question`, `attention` and the section. The agent's next ask has a new `gen` and shows again.
 - `ui_asks` lists the ui-design hub decisions an agent of the lane waits on: the card `id` and `title`, the hub page `url` and the ask time `created`. It is absent when there are none.
 - The engine reads them from the hub folder of the lane's repository, `.claude/ui-hub`: the port from `port`, the open cards from `inbox/`. A hub whose `pid` is not alive counts as none.
@@ -77,7 +79,7 @@ Rules of a lane entry:
 - `queue` is the place in the merge queue as a text, `queue N/M`. It is an empty text when the lane has no place.
 - `history` is the count of all history lines. `audit` holds only the last 200 lines, and `recent` the last 10.
 - Every time is an RFC 3339 UTC text. An unknown time is `null`.
-- `orchestrators` and `closed_keep` are the same on every entry of the folder.
+- `orchestrators` and `closed_keep` are the same on every entry of the folder. Each orchestrator has `afk`: true while its session's AFK is on and its `until` time has not passed (`src/afk.sh` `afk_json`). The panel's AFK card shows while one has it; an older view has no `afk`: off.
 - `nodes` is in graph order. `nodes[].runs` holds the last 10 runs, newest first. `nodes[].runs_total` counts every run.
 - A node's `gate` is the raw heartbeat of its gate run (`src/gatefile.sh` `gate_facts`). A front end makes its own counts and times from it.
 - `standup` is the lane's standup timeline (`lane.sh standup`, `src/standup.sh`): `entries` (every current entry but a `title` entry, which only names the item in `view-standup.json`, oldest first; older and shared entries move to the archive, see "The standup archive"; each `{id, type, at, text, by, node?, reviewer?, ref?, backfilled?, excluded?}`), `in_progress` (the pinned line, or null), `shared` (the id of the newest entry the user marked shared, or null) and `unshared` (the entries after `shared`, or every entry when `shared` is null, excluded entries left out: the standup tab's badge). A lane with no timeline has `entries: []`, `in_progress: null`, `shared: null`, `unshared: 0`. Only `lane.sh standup mark` and `unmark` change `shared`, and only `exclude` and `include` change an entry's `excluded`; a front end calls them for the user's `[x]` click and never writes the lane file. A CLOSED lane's summary in `view-panel.json` leaves it out.
@@ -132,6 +134,25 @@ The own pull requests of a lane are its file's `facts.own_prs` (`$defs/laneFileF
 
 The lane's other pull requests, in any repository, are listed too (`prs` of the lane entry, from `facts.mentioned`): every pull request URL in the lane file outside `facts`. The lane file's `attached_prs` keeps the ones the lane made or works on: `lane.sh pr --lane L --add <URL>` (`--remove` drops it), each PR URL of a recorded node result (`lane.sh node --ref`, kept when a retry records another ref) and of a late follow-up result (`report.sh`). A recorded `pr` of another repository (a review lane's target) is read the same way. Each shows with its facts (state, draft, checks) from the same batched query as the repository's own pull requests: the attach's own tick lists it (UNKNOWN until read), its write leaves a refresh request, and a forced refresh (`engine.sh facts --refresh`) inside the 15 s gap still fetches a URL the last query did not hold. A merged or closed one stays listed with its state; none is an own pull request, so none makes the lane merged or done. The standup copy links them beside the own ones, never as a started or done entry. Write a pull request that the orchestrator learns of with `lane.sh pr --add`, never only in a note: a `repo #N` without the URL is not read.
 
+## servers.json and servers-state.json
+
+The servers that the user can test: the SERVERS section of the panel. Both files are in `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/`, one pair for the computer, not one for each repository. `scripts/servers.sh` is the only writer. A missing file means no server, or no check result.
+
+| File | Holds | Schema |
+| --- | --- | --- |
+| `servers.json` | The servers with their links, their test list and its ticks | `serversFile` |
+| `servers-state.json` | The last check result of each address | `serversState` |
+
+A front end calls `servers.sh` for each change: `item tick`, `item untick` and `del`. It gives the version on the screen with a tick (`--version`), and exit code 6 means that the server has a new version. It names a server of type `local` with `--repo`, and each other one with `--project`, also when the value is empty.
+
+The rules of what a front end shows:
+
+- **The state** comes from one link: the one with `check: true`, else the first. Its result is the one with the same `url`, and with `how` equal to `port` for the type `local`, else `http`.
+- **ended**: `until` is not empty and is in the past. This comes before each other state.
+- **unknown**: no link; no result; a result older than 5 minutes. A result with `denied: true` has no age: the host waits for `servers.sh allow`, which only the user decides.
+- **The count** has the items without `cannot`. An item is done when `tick.version` equals the `version` of the server. Another tick means "tested on the version before".
+- A front end checks again that a link is an http or https URL before it opens it.
+
 ## view-epics.json and the epics
 
 An epic is one result that two or more lanes make; an initiative is the reason for several epics ([Epics](../README.md#epics)). Four kinds of data, each with its schema:
@@ -159,6 +180,7 @@ Rules:
 - The entry with the id `""` holds the lanes with no epic, and lists only its open lanes. A monitor or ingest lane with no epic is not counted.
 - The order of `epics` and `initiatives` in `epicsShow` and `epics.json` is the order of the user. Do not sort them by state of the work: the list must not jump.
 - `warning` in `epicsShow` is one sentence when the list is lost or broken: show it once. `missing` names the repositories whose engine did not write the file yet.
+- `pr_abbrevs` in `epicsShow` holds the short names that the user set (`session.sh setting pr-abbrev`, or the key `pr-abbrev` of `.herdr-graph/settings.yaml`), by the repository name of its pull request URLs. A front end puts the short name before each number of the PRs column (`ds#12`), and makes one from the name for a repository without one (panel `model/pr-abbrev.ts`). With one repository on the whole screen a number stays bare (`#12`).
 - `epic` in a lane entry of `view.json`, `view-panel.json` and `view.d/` is the same id; `created` is when the lane was made. `priority` is the lane's priority (`emergency`, `high`, `normal` or `low`), empty when the user set none: a front end puts an `emergency` lane first. All three are absent in an older view.
 
 ## view.d and view.seq

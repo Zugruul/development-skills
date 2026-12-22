@@ -28,9 +28,9 @@ brev() { printf '%s' "$2" >"$B_TMP/reviews-$1.json"; }
 rv() { # login type state commit id time
     jq -cn --arg l "$1" --arg t "$2" --arg s "$3" --arg c "$4" --argjson i "$5" --arg at "2026-01-01T00:00:0$5Z" '{id: $i, user: {login: $l, type: $t}, state: $s, commit_id: $c, submitted_at: $at}'; }
 blane() { # lane number definition
+    bd lane new --repo "$B_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --definition "$3" >/dev/null
     git -C "$B_REPO" worktree add -q -b "feat/$1" "$B_TMP/wt-$1" main
     git -C "$B_TMP/wt-$1" commit -q --allow-empty -m "fix: $1"
-    bd lane new --repo "$B_REPO" --lane "$1" --pattern solo --idea x --gate true --branch "feat/$1" --definition "$3" >/dev/null
     bd lane set --repo "$B_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null
     for n in impl tests review; do bd lane node --repo "$B_REPO" --lane "$1" --node "$n" --status "done" --result pass >/dev/null 2>&1; done
 }

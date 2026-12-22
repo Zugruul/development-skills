@@ -182,7 +182,7 @@ ensure)
     fi
     r="$(repo_root "${repo:-$(pwd)}")" || die "SESSION MONITOR NOT STARTED: ${repo:-$(pwd)} is not in a git repository; run session-monitor.sh ensure --repo DIR" 2
     owner="$(session_json "$session" | jq -r '.orchestrator // ""')"
-    largs=(new --repo "$r" --lane "$name" --pattern monitor --branch "look/$name" --queued --after now
+    largs=(new --repo "$r" --lane "$name" --pattern monitor --branch "look/$name" --reuse-branch --queued --after now --input epic=none
         --idea "The session monitor of orchestrator session $session: watch every open lane (the watched set follows the lanes as they open and close; monitor.sh targets gives the current one) and the host health (its cmd target: engine loop count, exactly 1; tick lock age; load; memory of the engine processes; main's CI). Read-only: raise each symptom as a finding."
         --input "targets=$(targets_for "$r")" --input interval=5m --input "source=plugin:herdr-graph-engineering/scripts/session-monitor.sh")
     [ -z "$owner" ] || largs+=(--owner "$owner")

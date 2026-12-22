@@ -92,6 +92,45 @@ check "a clean round says no findings" "No findings." "$out"
 check "with zero counts" "Verdict: pass · 0 critical, 0 major, 0 minor" "$out"
 check_absent "and no table" "| # |" "$out"
 
+echo "== review-table: a converging round: blocking counts, convergence, conceded and disputed =="
+cat >"$RT_REPORT.summary.json" <<'EOF'
+{"lane": "rv", "node": "review", "round": 3, "verdict": "pass", "target": {"pr": "https://example.invalid/pull/7", "head": "abcdef1234567890"},
+ "counts": {"critical": 0, "major": 0, "minor": 1}, "blocking": 0, "non_blocking": 1, "convergence": "clean",
+ "findings": [{"n": 1, "severity": "minor", "title": "A stale comment"}],
+ "earlier": [{"n": 1, "title": "Lock file kept", "verdict": "fixed"}, {"n": 2, "title": "Name the helper", "verdict": "conceded"},
+             {"n": 3, "title": "Retry the read", "verdict": "disputed", "implementer": "one read is the contract (brief, item 2)", "reviewer": "a 502 drops the post"}]}
+EOF
+out="$(rt review-table --repo "$RT_REPO" --lane rv --node review 2>&1)"; rc=$?
+check_rc "the converging block prints" 0 "$rc"
+check_eq "the converging block, exactly" 'Review finished: repository `repo` · lane `rv` · node `review`, round 3
+Reviewed: pull request https://example.invalid/pull/7 at `abcdef12`
+Verdict: pass · 0 critical, 0 major, 1 minor · 0 blocking, 1 non-blocking
+Convergence: clean
+Next: review asked for changes, retry impl 1/2
+
+| # | Severity | Finding |
+| --- | --- | --- |
+| 1 | minor | A stale comment |
+
+Earlier rounds:
+
+| # | Finding | Verdict |
+| --- | --- | --- |
+| 1 | Lock file kept | fixed |
+| 2 | Name the helper | conceded |
+| 3 | Retry the read | disputed |
+
+Disputed, for a human decision:
+- 3. Retry the read: implementer: one read is the contract (brief, item 2); reviewer: a 502 drops the post' "$out"
+# counts alone, no blocking fields: the split comes from the severities only when the file has it
+cat >"$RT_REPORT.summary.json" <<'EOF'
+{"lane": "rv", "node": "review", "round": 2, "verdict": "changes", "counts": {"critical": 1, "major": 1, "minor": 2}, "convergence": "converging", "findings": []}
+EOF
+out="$(rt review-table --repo "$RT_REPO" --lane rv --node review 2>&1)"
+check "the split from the severities" "Verdict: changes · 1 critical, 1 major, 2 minor · 2 blocking, 2 non-blocking" "$out"
+check "and the status" "Convergence: converging" "$out"
+check_absent "no disputed list without a disputed item" "Disputed, for a human decision" "$out"
+
 echo "== review-table: errors =="
 rt review-table --repo "$RT_REPO" >/dev/null 2>&1; rc=$?
 check_rc "no lane: usage" 2 "$rc"

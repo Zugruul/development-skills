@@ -60,16 +60,56 @@ Notes: use GIT_PAGER=cat. Do not bump versions: they are set at merge time.
 
 ## Plan files
 
-Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.sh question` reads these sections for the approval question (running.md, "The approval question"); a plan without them still works, through its fallbacks.
+Put this in every brief of a node that writes `<lane>-plan-r<N>.md`. `plan-view.sh question` reads these sections for the approval question (running.md, "The approval question"); a plan without them still works, through its fallbacks. No section is required: use the ones that fit the plan, and leave the rest out. Other headings (`## Answer`, `## Evidence`, `## Unknowns`, `## Action items`) are fine too.
 
 ```markdown
+# <the plan's title>
 ## TL;DR
 <1-3 lines: what the plan does>
+## Goal
+<plain words: why, and what is better after it>
+## What changes for you
+- <what the user sees or does differently>
 ## Decisions
 - S<n> <topic>: a (recommended) … | b …
+## Steps
+1. <one step, plain words>
 ## Risks
 - <secrets, pushes, deletions, migrations, anything that cannot be undone; or "none">
+## Architecture
+<a ```mermaid flowchart (graph TD or graph LR, up to 30 nodes)>
+## Breakdown
+| Step | Work | Depends on |
+## Data model
+## Tests
+## Open questions
+## Changes since revision <n>   (from revision 2 on)
+- <what changed>
 ```
+
+Write it concise and coherent: say each thing once, short sentences, active voice. Part 1 (Goal to Risks) is for a reader who does not code: simple words. Part 2 (Architecture to Open questions) is simple technical English. Use the same names, numbers and decision ids (`S<n>`) in both parts. Put numbers (sizes, effort, counts per step) in a ```chart block of `label: number unit` lines, with an optional `title:` line first; the view draws a bar chart.
+
+Add a visual where it helps the reader, never as a duty: a Mermaid flowchart for a flow or the parts that change, a ```chart block or a two-column table (label, number) for before and after numbers, a numbered list under `## Steps` or `## Next steps` for an order, `- [ ] [USER] ...` checklist items for action items with their owner, and an image (`![what it shows](relative/path.png)`, or a `data:image/` URI) for a screen or a capture. The view draws them all offline.
+
+`plan-view.sh render` builds the HTML view from this Markdown with one template (`scripts/src/plan-html.awk`, on the Markdown blocks of `scripts/src/md-html.awk`): a header with the TL;DR box (the `## TL;DR` section, else the first paragraph, else no box), then every section the plan has, in its own order, with its own heading. Known sections get their own look (decision cards, the steps timeline, risks, the breakdown diagram, the changes callout). A missing section is left out: no placeholder. It draws the Mermaid flowcharts, the `Depends on` column, the charts and two-column number tables as SVG, checklists with owner chips, and images by relative path or data URI, at build time, so the page works offline. A decision id or a dependency that the plan does not define shows under "Check before you approve". The colour follows the lane; the layout is the same for every plan.
+
+**A preferred presentation.** The setting `plan-format` names it: `default`; `skill:<name>`, a skill for documents or plans that the user prefers; or `command:<command>`, which gets the Markdown path and prints the HTML. Set it in the environment as `HERDR_GRAPH_PLAN_FORMAT` (the user's own; it wins), or in the repository file `.herdr-graph/settings.yaml` as `plan-format` (there no `command:`: a command runs only from the user's environment). With `skill:<name>`, write the HTML view yourself with that skill, beside the Markdown, as `<lane>-plan-r<N>.html`, after the Markdown: `plan-view.sh` keeps it while it is not older than the Markdown, and else renders the default.
+
+## Document views
+
+A report, guide or investigation that a person reads gets the same kind of HTML view as a plan, made the same way every time. Never write that HTML by hand.
+
+1. Write the document as Markdown, in this order:
+   - `# <title>`.
+   - `## TL;DR` (or `## Summary`, `## Outcome`): the result in 1 to 3 plain sentences.
+   - `## What you must still do`: each step only a person can do or decide, with its role tag first (`[USER]`, `[ADMIN]`, one word in capitals), and why only they can. A report with none says so.
+   - Then the technical parts, one `##` section each: what changed, evidence, undo list, guides.
+   - Keep the machine sections last (`## Action items`, `## Split suggestion`).
+2. Use plain Markdown blocks: headings, tables with a header row, `-` and `1.` lists (indent a nested list or a wrapped line under its item), fenced code with its language, inline code, `**bold**`, `[links](url)`, `>` quotes. Simple words in the summary and the to-do; simple technical English in the rest. Put numbers in tables, or in a ```chart block. Add a visual where it helps, as for a plan (Plan files, above): a flowchart, a chart, a checklist of action items with owner tags, an image.
+3. Render the view: `bash <scripts>/plan-view.sh render-file --file <doc>.md`. It writes `<doc>.html` beside it and prints its path. A plan file (`<lane>-plan-r<N>.md`, `<lane>-plan.md`) gets the plan template; `--kind doc` or `--kind plan` chooses.
+4. Open it for the user: `bash <scripts>/plan-view.sh open-file --file <doc>.md`. It renders again and opens the page in the user's preferred browser (`HERDR_GRAPH_BROWSER`, else the system's default browser), never in an editor. `NOT OPENED: <why>` means it could not: give the user the HTML path.
+
+The document view (`scripts/src/doc-html.awk`) has one layout: a header, a pill navigation, Part 1 in plain words (the summary card, then the "What you must still do" card), then Part 2 technical (one card per other section, in the document's order). A card the document has no text for is left out. Tables scroll on their own, role tags are coloured, a code block of more than 12 lines folds (a paste file), and the page has light and dark themes, 920 px wide, 16 px text, no script. The preferred presentation (`plan-format`, above) applies to every document view too.
 
 ## The pull request section
 
