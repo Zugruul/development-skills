@@ -75,6 +75,12 @@ check_rc "trial.sh: the command's exit code" 7 "$rc"
 check_eq "trial.sh: no pane and no socket of the user's Herdr" "none none $T/no-herdr.sock" "$out"
 check_eq "trial.sh: the stubs record each call" "xdg-open https://example.com/x
 xdg-open y" "$(cat "$T/opened")"
+# shellcheck disable=SC2016  # the trial's own variables
+for o in clip.exe pbcopy wl-copy xclip; do
+    check_eq "trial.sh: a stub clipboard $o" "$T/bin/$o" "$(bash "$PLUGIN/scripts/trial.sh" "$T" bash -c 'command -v "$1"' x "$o")"
+done
+printf 'a link' | bash "$PLUGIN/scripts/trial.sh" "$T" clip.exe
+check_eq "trial.sh: the copied text goes to DIR/clipboard, not to the user's" "a link" "$(cat "$T/clipboard" 2>&1)"
 check_rc "trial.sh without a command: usage" 2 "$(bash "$PLUGIN/scripts/trial.sh" "$T" >/dev/null 2>&1; echo $?)"
 
 echo "== trial: a trial started in a real checkout never ticks its lanes =="

@@ -595,6 +595,75 @@
       }
     },
     "epicState": {"description": "What the user decided. An initiative is open or closed.", "enum": ["open", "parked", "closed"]},
+    "serversFile": {
+      "description": "<state>/herdr-graph/servers.json: the servers that the user can test (SERVERS). Writer: servers.sh, the only one.",
+      "type": "object",
+      "required": ["v", "servers"],
+      "properties": {
+        "v": {"const": 1},
+        "servers": {"type": "array", "items": {"$ref": "#/$defs/server"}}
+      }
+    },
+    "server": {
+      "description": "One server. A local one is known by type, id and repo; each other one by type, id and project.",
+      "type": "object",
+      "required": ["type", "id", "project", "repo", "worktree", "lane", "version", "until", "next_item", "links", "items"],
+      "properties": {
+        "type": {"description": "local (its port is checked), ephemeral, or another word such as staging (checked by HTTP).", "type": "string"},
+        "id": {"type": "string"},
+        "project": {"type": "string"},
+        "repo": {"description": "The primary checkout of its repository, or empty.", "type": "string"},
+        "worktree": {"type": "string"},
+        "lane": {"type": "string"},
+        "version": {"type": "string"},
+        "until": {"description": "Its end time (RFC 3339, UTC), or empty.", "type": "string"},
+        "next_item": {"description": "The id of the next item: an id is never used again.", "type": "integer"},
+        "links": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "url"],
+            "properties": {"label": {"type": "string"}, "url": {"type": "string"}, "check": {"description": "This link gives the state; at most one link has it.", "const": true}}
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "text"],
+            "properties": {
+              "id": {"type": "integer"},
+              "text": {"type": "string"},
+              "cannot": {"description": "Why it cannot be tested on this server; such an item is not counted.", "type": "string"},
+              "tick": {"type": "object", "required": ["version", "at"], "properties": {"version": {"type": "string"}, "at": {"type": "string"}}}
+            }
+          }
+        }
+      }
+    },
+    "serversState": {
+      "description": "<state>/herdr-graph/servers-state.json: the last check result of each address. Writer: servers.sh check.",
+      "type": "object",
+      "required": ["v", "results"],
+      "properties": {
+        "v": {"const": 1},
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["how", "url", "state", "why", "at"],
+            "properties": {
+              "how": {"enum": ["port", "http"]},
+              "url": {"type": "string"},
+              "state": {"enum": ["up", "down", "unknown"]},
+              "why": {"type": "string"},
+              "at": {"type": "string"},
+              "denied": {"description": "The host waits for servers.sh allow.", "type": "boolean"}
+            }
+          }
+        }
+      }
+    },
     "epicsFile": {
       "description": "<state>/herdr-graph/epics/epics.yaml and its mirror epics.json: the initiatives and the epics, in the order of the user. Writer: epic.sh (lane.sh only opens a closed epic that gets an open lane). No count and no state of the work is in it.",
       "type": "object",

@@ -1,0 +1,133 @@
+// The SERVERS section and the detail of one server as lines of cells (option B, list and detail pane).
+// The views draw these lines and state/hit.ts tests a click against the same ones.
+
+import {fit} from './derive.js';
+import {fitSegs, seg, type ColorName, type Line, type Seg} from './lines.js';
+import type {Row} from './row-model.js';
+import {itemMark, serverName, type ItemMark, type ServerState, type ServerStateName} from './servers.js';
+import type {Server} from './types.js';
+
+export type ServerRow = Extract<Row, {kind: 'server'}>;
+
+export const STATE_MARK: Readonly<Record<ServerStateName, string>> = {up: '●', down: '×', unknown: '?', ended: '–'};
+export const STATE_COLOR: Readonly<Record<ServerStateName, ColorName>> = {up: 'green', down: 'red', unknown: 'amber', ended: 'grey'};
+export const SERVER_DELETE = '[delete]';
+export const SERVER_CONFIRM = '[confirm deletion?]';
+export const ADD_ONE = 'add one: servers.sh add --type T --id I';
+/** The footer line of a narrow list with the cursor on a server. */
+export const SERVER_LIST_HINT = 'Enter shows the detail';
+
+const width = (l: Line): number => l.reduce((n, s) => n + s.text.length, 0);
+/** `left`, then `right` at the end of the row; the left part must fit before it. */
+const ends = (left: Line, right: Line, w: number): Line => [...left, seg(' '.repeat(Math.max(1, w - width(left) - width(right)))), ...right];
+
+/** "SERVERS (8)      5 up · 1 down · 2 unknown". */
+export function serversHeadLine(row: Extract<Row, {kind: 'servershead'}>, w: number): Line {
+  const title = `SERVERS (${row.count})`;
+  const parts = (['up', 'down', 'unknown', 'ended'] as const).filter((s) => row.states[s] > 0).map((s) => `${row.states[s]} ${s}`).join(' · ');
+  const room = w - title.length - 1;
+  return parts && room >= 4 ? ends([seg(title, 'cyan', true)], [seg(fit(parts, room), 'grey')], w) : [seg(title, 'cyan', true)];
+}
+
+const countText = (row: {readonly done: number; readonly total: number}): string => (row.total === 0 ? '' : `${row.done}/${row.total}${row.done === row.total ? ' ✓' : ''}`);
+
+/** The columns of the [confirm deletion?] of a row that waits for it: at the right end. */
+export const serverConfirmCols = (w: number): {readonly from: number; readonly to: number} => ({from: Math.max(0, w - SERVER_CONFIRM.length), to: w});
+
+/** "› ● local - feat-search      2/5"; button: what a row that waits for its deletion shows in place of the count. */
+export function serverRowLine(row: ServerRow, selected: boolean, w: number, armed: boolean): {readonly line: Line; readonly button: string} {
+  const right = armed ? SERVER_CONFIRM : row.state.state === 'ended' ? 'ended' : countText(row);
+  const name = fit(serverName(row.server), Math.max(1, w - 4 - (right ? right.length + 1 : 0)));
+  const left: Line = [seg(selected ? '› ' : '  '), seg(STATE_MARK[row.state.state], STATE_COLOR[row.state.state]), seg(' '), seg(name, selected ? 'fg' : 'grey')];
+  const tail: Line = armed || !right ? [] : [seg(right, row.total > 0 && row.done === row.total ? 'green' : 'grey')];
+  return {line: ends(left, tail, armed ? w - right.length : w), button: armed ? right : ''};
+}
+
+export interface ServerDrawn {
+  /** The lines of the detail, above its last row. */
+  readonly lines: readonly Line[];
+  /** The first and the last line of each stop (model/servers.ts serverStops). */
+  readonly first: readonly number[];
+  readonly last: readonly number[];
+  /** The last row: the keys, and [delete]. */
+  readonly bar: Line;
+}
+
+export interface ServerDrawOptions {
+  readonly server: Server;
+  readonly state: ServerState;
+  readonly done: number;
+  readonly total: number;
+  readonly width: number;
+  /** The stop of the cursor; -1: none (the preview beside the list). */
+  readonly cursor: number;
+  readonly place: 'preview' | 'beside' | 'whole';
+  readonly armed: boolean;
+  /** The items whose tick is on its way. */
+  readonly busy: ReadonlySet<number>;
+}
+
+const BOX: Readonly<Record<ItemMark, string>> = {done: '[x]', before: '[~]', open: '[ ]', cannot: ' – '};
+const BOX_COLOR: Readonly<Record<ItemMark, ColorName>> = {done: 'green', before: 'amber', open: 'fg', cannot: 'dim'};
+const OPEN = '[open]';
+const COPY = '[copy]';
+
+/** The detail of one server. */
+export function serverDetail(o: ServerDrawOptions): ServerDrawn {
+  const {server: s, state, width: w} = o;
+  const lines: Line[] = [];
+  const first: number[] = [];
+  const last: number[] = [];
+  const word = `${STATE_MARK[state.state]} ${state.state}`;
+  const count = countText(o);
+  const right: Line = [seg(word, STATE_COLOR[state.state]), ...(count ? [seg(` ${count}`, 'grey')] : [])];
+  lines.push(ends([seg(fit(serverName(s), Math.max(1, w - width(right) - 1)), 'fg', true)], right, w));
+  lines.push(...fitSegs([seg([s.project, s.lane ? `lane ${s.lane}` : 'no lane', s.version ? `version ${s.version}` : 'no version'].filter(Boolean).join(' · '), 'grey')], w));
+  if (state.state !== 'up') lines.push(...fitSegs([seg(state.why, STATE_COLOR[state.state]), ...(state.state === 'unknown' && s.links.length ? [seg(' · r checks again', 'dim')] : [])], w));
+  lines.push([], [seg('LINKS', 'cyan', true)]);
+  if (!s.links.length) lines.push([seg('  no link', 'dim')]);
+  const labels = Math.min(Math.max(0, ...s.links.map((l) => l.label.length)), Math.max(4, Math.floor(w / 4)));
+  s.links.forEach((l, at) => {
+    const on = at === o.cursor;
+    const lead = `${on ? '›' : ' '}${fit(l.label, labels).padEnd(labels)} `;
+    const room = Math.max(1, w - lead.length - OPEN.length - COPY.length - 2);
+    const url = fit(l.url, room);
+    first.push(lines.length);
+    last.push(lines.length);
+    lines.push(mark([{...seg(lead, on ? 'fg' : 'grey'), server: {act: 'select', at}}, {...seg(url, 'blue'), open: l.url, server: {act: 'open', at}}, seg(' '.repeat(room - url.length + 1)),
+      {...seg(OPEN, 'blue'), server: {act: 'open', at}}, seg(' '), {...seg(COPY, 'blue'), server: {act: 'copy', at}}], on));
+  });
+  const done = o.total ? `${o.done} of ${o.total} done` : '';
+  lines.push([], ends([seg('TO TEST', 'cyan', true)], [seg(done, 'grey')], w));
+  if (!s.items.length) lines.push([seg('  nothing to test yet', 'dim')]);
+  s.items.forEach((i, n) => {
+    const at = s.links.length + n;
+    const on = at === o.cursor;
+    const m = itemMark(s, i);
+    const select = {act: 'select', at} as const;
+    const note = m === 'cannot' ? `cannot be tested here: ${i.cannot || 'no reason given'}` : m === 'before' ? 'tested on the version before' : '';
+    const body = fitSegs([{...seg(i.text, m === 'cannot' || m === 'done' ? 'grey' : 'fg'), server: select}], Math.max(4, w - 5));
+    const start = lines.length;
+    body.forEach((b, j) => {
+      const box: Line = j ? [seg('     ')] : [seg(on ? '›' : ' ', 'fg'), {...seg(o.busy.has(i.id) ? '[…]' : BOX[m], BOX_COLOR[m]), ...(m === 'cannot' ? {} : {server: {act: 'tick' as const, at}})}, seg(' ')];
+      const full = [...box, ...b];
+      // the note at the right end of a one-line item when it fits there, else on lines of its own
+      const beside = note && body.length === 1 && width(full) + note.length + 2 <= w;
+      lines.push(mark(beside ? ends(full, [{...seg(note, 'dim'), server: select}], w) : full, on));
+      if (note && !beside && j === body.length - 1) for (const l of fitSegs([{...seg(note, 'dim'), server: select}], Math.max(4, w - 7))) lines.push(mark([seg('       '), ...l], on));
+    });
+    first.push(start);
+    last.push(lines.length - 1);
+  });
+  return {lines, first, last, bar: barLine(o)};
+}
+
+/** The row of the cursor in the colour of a selected row. */
+const mark = (l: Line, on: boolean): Line => (on ? l.map((s): Seg => ({...s, bg: 'select'})) : l);
+
+/** "Esc back · Space tick · o open · y copy      [delete]"; the keys give way to the button. */
+function barLine(o: ServerDrawOptions): Line {
+  const keys = o.place === 'preview' ? 'Tab to the detail · Space tick · o open · y copy' : `Esc back · Space tick · o open · y copy`;
+  const text = o.armed ? SERVER_CONFIRM : SERVER_DELETE;
+  return ends([seg(fit(keys, Math.max(0, o.width - text.length - 1)), 'dim')], [{...seg(text, 'blue'), server: {act: 'delete', at: 0}}], o.width);
+}

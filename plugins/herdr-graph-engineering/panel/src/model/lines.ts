@@ -74,6 +74,8 @@ export interface Seg {
   readonly board?: BoardAct;
   /** A click marks the lane's lifecycle with this event (validated, deployed, problem), after a confirm (model/lifecycle.ts). */
   readonly mark?: string;
+  /** A click acts on this link or item of the server in the detail (model/servers-cells.ts); at: its place in serverStops. */
+  readonly server?: {readonly act: 'select' | 'open' | 'copy' | 'tick' | 'delete'; readonly at: number};
   /** A click on this ‹ or › of the Look popup steps that kind's style (model/look-cells.ts lookLines). */
   readonly lookStep?: {readonly kind: LookKind; readonly delta: -1 | 1};
 }

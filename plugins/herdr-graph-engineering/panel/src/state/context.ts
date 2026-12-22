@@ -12,7 +12,7 @@ import type {ReportDoc} from '../model/report-doc.js';
 import {detailBodyRows, panelLayout, POPUP_FIXED_ROWS, popupInnerRows, popupTextWidth, splitWidth} from '../model/layout.js';
 import {alertsPopupLines, answerLines, helpLines, setupLines} from '../model/popup-lines.js';
 import {monitorRows, type Row} from '../model/rows.js';
-import {isFoldedNeeds, isSelectable, laneMatches, rowLaneKey} from '../model/row-model.js';
+import {ID_SEP, isFoldedNeeds, isSelectable, laneMatches, rowLaneKey} from '../model/row-model.js';
 import {statsLines} from '../model/stats-cells.js';
 import {answerRows, footerChips, popupChoiceRows, type LinesExtent} from '../model/targets-cells.js';
 import {roundsPopup, whyLines} from '../model/flow-cells.js';
@@ -40,7 +40,10 @@ import {epicsConfigLines, epicsLines, type SetupButton} from '../model/epics-cel
 import type {Line} from '../model/lines.js';
 import type {TabData} from '../model/data-tab.js';
 import {shownTab} from './intent.js';
-import {INK_MAP, type Context} from './hit.js';
+import {INK_MAP, type Context, type ServerPart} from './hit.js';
+import {serverCursor} from './servers.js';
+import {serverDetail} from '../model/servers-cells.js';
+import type {DetailBox} from '../model/geometry.js';
 
 export interface Inputs {
   readonly snap: ViewSnapshot;
@@ -211,7 +214,10 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const cardH = afk.rows;
   const listHeight = Math.max(3, inp.paneRows - footerRows(alerts, messageRowsOf(state, inp.columns - 2)) - strip - cardH - TOP_TAB_ROWS);
   // the list (and the detail beside or under it) starts below the top tabs, the strip and the card: clicks follow listTop
-  const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom);
+  // a server under the cursor: its detail beside the list, else on the whole pane (never under a cut list)
+  const serverRow = state.screen === 'control' && cursorRow?.kind === 'server' ? cursorRow : null;
+  const layout = panelLayout(inp.columns, listHeight, placed ? 'detail' : state.mode, TOP_TAB_ROWS + strip + cardH, state.zoom || serverRow !== null);
+  const server = serverRow && layout.detail ? serverPart(state, serverRow, layout.detail) : null;
   const rowsWith = (flipped: ReadonlySet<string>): readonly Row[] => inp.rowsFor({snap: inp.snap, flipped, allClosed: state.allClosed, filter: state.filter, width: inp.listWidth, needsOpen: state.needsOpen});
   let card: CardDrawn = {top: TOP_TAB_ROWS + strip, rows: cardH, lines: cardH ? cardLines({moves: shownMove ? moves.map((x, i) => (i === index ? shownMove : x)) : moves, index, now: inp.snap.now, filter: state.filter, working: workingLanes(inp.snap), also: alsoOf(moves, index), addressAll: (label: string) => markedLabel(label, [ADDRESS_ALL_TARGET], state.pending, state.outcomes), ...(inp.links ? {links: inp.links} : {}),
     buttons, ...(afk.place === 'side' ? {side: afkSide(afkOffGrey)} : {})}, afk.mainWidth, afk.place === 'side' ? afk.rows : baseH) : []};
@@ -245,7 +251,7 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   // the graph tab (detail or wide preview): the selected node's files, for its Node box and P H R J U F T L
   const shownNode = lane && tab === 'graph' && layout.detail ? selectedNode(lane, chosenNode(state, lane))?.node : undefined;
   const nodeFiles = lane && shownNode && inp.filesOf ? inp.filesOf(lane, shownNode) : NO_FILES;
-  let detail: Extent = NO_EXTENT;
+  let detail: Extent = server ? {total: server.lines.length, rows: server.rows} : NO_EXTENT;
   let headings: readonly RenderedHeading[] = [];
   const report = inp.report ?? null;
   if (seen.mode === 'detail' && lane && layout.detail) {
@@ -308,7 +314,16 @@ export function contextFor(state: PanelState, inp: Inputs): FullContext {
   const focusChip = epics ? markedLabel('f focus', focus ? [`focus:${focus.key}`] : [], state.pending, state.outcomes) : '';
   const chips = footerChips(state, {alerts, alertsAll, statusLine}, inp.snap, inp.columns - 2, focusChip);
   return withStandup({...base, ...(epics ? {epics: {...epics, rows: screenHeight, fullRows: listHeight, top: top(state.epicsScroll, epicCursorIndex(epics.items, state.epicsCursor), epics, epics.total, screenHeight)}, epicsDrawn: epics.lines} : {}), card, detail, popup, alertsAll, alerts, detailState: seen, detailLane: lane, epicsMonitor: item?.kind === 'monitor' ? item.row.id : null, cursorLane: !placed && item?.kind === 'monitor' ? item.lane : lane,
-    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, focusChip, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
+    dataLane: tab === 'data' && layout.detail && (placed || state.screen === 'control') ? lane : null, streams: inp.streams, ...(placed ? {placed} : {}), ...(server ? {server, serverLines: server} : {}), columns: inp.columns, statusLine, chips, chipsOff: off, focusChip, topTabs: true, ...(su ? {standupSummary: su} : {}), needs: inp.snap.needs, now: inp.snap.now, nodeFiles, peers: inp.snap.lanes, report, headings, ...(inp.real ? {real: inp.real} : {}), ...(inp.events !== undefined ? {events: inp.events} : {})}, standupPart);
+}
+
+/** The detail of the selected server as drawn: its lines, the rows they have, and where its cursor stops. */
+function serverPart(state: PanelState, row: Extract<Row, {kind: 'server'}>, d: DetailBox): ServerPart {
+  const open = state.mode === 'detail';
+  const lead = `${row.id}${ID_SEP}tick`;
+  const busy = new Set([...state.pending.keys()].filter((k) => k.startsWith(lead)).map((k) => Number(k.slice(lead.length))));
+  return {...serverDetail({server: row.server, state: row.state, done: row.done, total: row.total, width: d.width, cursor: open ? serverCursor(state, row) : -1,
+    place: !open ? 'preview' : d.left > 0 ? 'beside' : 'whole', armed: state.noteArmed === row.id, busy}), rows: Math.max(1, d.height - 1)};
 }
 
 /** An extent whose total is counted on the first read, and kept. */

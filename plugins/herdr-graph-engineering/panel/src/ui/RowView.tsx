@@ -12,6 +12,8 @@ import {StartButton} from './StartButton.js';
 import {osc8, PrLink} from './PrLink.js';
 import {linkUrl} from './LinesView.js';
 import {ClosedButtons, SectionHeader} from './SectionHeader.js';
+import {ServerLine, ServersHead} from './ServerView.js';
+import {ADD_ONE} from '../model/servers-cells.js';
 import {theme} from './theme.js';
 
 /** The state of a row's action (the outcome rule): running, done (2 s), or failed with its error. */
@@ -59,6 +61,9 @@ export const RowView = memo(function RowView({row, selected, width, mark, change
     case 'choices': return <ChoicesRow buttons={choices ?? []} width={width} />;
     case 'files': return <ChoicesRow buttons={row.buttons} lead={row.lead ?? ''} width={width} />;
     case 'orch': return <Text color={theme.grey}>  {row.text}</Text>;
+    case 'servershead': return <ServersHead row={row} width={width} />;
+    case 'serversnone': return <Text color={theme.grey} wrap="truncate-end">  {ADD_ONE}</Text>;
+    case 'server': return <ServerLine row={row} selected={selected} width={width} armed={noteArmed} />;
     case 'noteshead': return <Text bold color={theme.cyan}>NOTES ({row.count})</Text>;
     case 'note': return <NoteRow row={row} selected={selected} width={width} armed={noteArmed} />;
     case 'notetext': return <Text color={theme.grey} wrap="truncate-end">    │ {row.text}</Text>;

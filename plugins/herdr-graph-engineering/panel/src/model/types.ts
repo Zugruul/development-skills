@@ -767,6 +767,51 @@ export interface UserNote {
   readonly entries: readonly {readonly text: string; readonly at: string}[];
 }
 
+/** A link of a server; check: this one gives the state. */
+export interface ServerLink {
+  readonly label: string;
+  readonly url: string;
+  readonly check: boolean;
+}
+
+/** A line of a server's test list. cannot: why it cannot be tested here, else null; tick: the version it was tested on, and when. */
+export interface ServerItem {
+  readonly id: number;
+  readonly text: string;
+  readonly cannot: string | null;
+  readonly tick: {readonly version: string; readonly at: string} | null;
+}
+
+/** A server of servers.json (scripts/servers.sh, the only writer). A local one is known by type, id and repo, each other one by type, id and project. */
+export interface Server {
+  readonly type: string;
+  readonly id: string;
+  readonly project: string;
+  readonly repo: string;
+  readonly worktree: string;
+  readonly lane: string;
+  readonly version: string;
+  /** Its end time (ISO), or empty. */
+  readonly until: string;
+  readonly links: readonly ServerLink[];
+  readonly items: readonly ServerItem[];
+}
+
+/** One check result of servers-state.json: of an address (url), by its port or by HTTP. denied: the host waits for servers.sh allow. */
+export interface ServerResult {
+  readonly how: 'port' | 'http';
+  readonly url: string;
+  readonly state: 'up' | 'down' | 'unknown';
+  readonly why: string;
+  readonly at: string;
+  readonly denied: boolean;
+}
+
+export interface ServersRead {
+  readonly servers: readonly Server[];
+  readonly results: readonly ServerResult[];
+}
+
 /** The top tabs of the panel: the lanes, the epics, the standup. */
 export type Screen = 'control' | 'epics' | 'standup';
 
@@ -848,6 +893,8 @@ export interface ViewSnapshot {
   readonly needs: readonly OrchestratorNeed[];
   /** The user's notes of every session file (`ideas`): the NOTES group, after CLOSED. */
   readonly notes?: readonly UserNote[];
+  /** The servers and their check results: the SERVERS group, before NOTES; missing: the source gives none. */
+  readonly servers?: ServersRead;
   /** When the engine wrote the newest view.json (ISO time). */
   readonly writtenAt: string;
   /** Mocked "now", so the fixture's durations stay stable in captures. */

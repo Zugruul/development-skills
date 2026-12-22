@@ -16,7 +16,8 @@ import {noEpics} from '../model/epics.js';
 import {afkTargets} from '../model/afk.js';
 import {alertFixKey} from '../model/alert-why.js';
 import {checkFailed, checkFixKey} from '../model/monitor-check.js';
-import {closedAvailable} from '../model/row-model.js';
+import {closedAvailable, ID_SEP} from '../model/row-model.js';
+import {isServerRowId, serverRowId} from '../model/servers.js';
 import {endWaiting} from '../model/targets.js';
 import {platform} from '../platform/index.js';
 
@@ -134,6 +135,12 @@ export function createStore(
       // the details open on the epics or the standup screen: their lane is gone, so they close and say why
       const key = state.inPlace?.key;
       if (key !== undefined && !snap.lanes.some((l) => laneKey(l) === key)) set({...closeInPlace(state), message: `${key.slice(key.lastIndexOf('#') + 1)} was cleared: its details closed`});
+      // the server under the cursor left the list (deleted, ended, its lane closed): an open detail gives the list back
+      const gone = state.cursorId;
+      if (isServerRowId(gone) && snap.servers && !snap.servers.servers.some((s) => serverRowId(s) === gone)) {
+        const [type = '', id = ''] = gone.split(ID_SEP);
+        set({...state, cursorId: null, noteArmed: null, serverAt: 0, ...(state.mode === 'detail' ? {mode: 'list' as const, message: `${type.slice(1)} - ${id} left the list`} : {})});
+      }
       // a refresh keeps an armed CLOSED button while it still acts (whatever the lane count), else disarms it
       if (state.armed && !closedAvailable(snap.lanes, state.armed.button, snap.repos)) set({...state, armed: null});
     },

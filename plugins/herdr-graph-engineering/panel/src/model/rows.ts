@@ -2,6 +2,7 @@
 // folds, filter and width give the same rows. The list view draws a window of
 // them, and a mouse click maps to a row by its screen line with no layout pass.
 
+import {serverCount, serverMatches, serverRowId, serverState} from './servers.js';
 import {lifecycleRowText} from './lifecycle.js';
 import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone, SECTION_ORDER, SECTION_TITLE, shortTitle, splitRecent, wrap} from './derive.js';
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
@@ -447,17 +448,32 @@ export function buildRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
     if (hidden > 0) rows.push({kind: 'more', id: 'more-closed', hidden, ...(onMore ? {buttons: {remove}} : {})});
     if (!onMore) rows.push({kind: 'closedbar', id: 'closed-bar', remove});
   }
+  rows.push(...serverRows(snap, opt, rows.length > 0));
   rows.push(...noteRows(snap, opt, rows.length > 0));
   return rows;
 }
 
 /** The MONITORING group alone, as the list draws it (the epics screen shows it above its table); no monitor: no rows. */
 export function monitorRows(snap: ViewSnapshot, opt: RowOptions): Row[] {
-  const {notes: _notes, repos: _repos, ...rest} = snap;
+  const {notes: _notes, servers: _servers, repos: _repos, ...rest} = snap;
   // not the CLOSED header that a monitor's keep limit shows (keep N, [configure]): it is the control screen's,
   // and its buttons do nothing here; the epics screen has its own [configure]
   return buildRows({...rest, needs: [], lanes: snap.lanes.filter((l) => l.section === 'monitoring')}, opt)
     .filter((r) => r.kind !== 'closedbar' && r.id !== 'gap-closed' && !(r.kind === 'header' && r.section === 'closed'));
+}
+
+/** The SERVERS group, before NOTES: its header, then one line per server; with no server, how to add one. */
+function serverRows(snap: ViewSnapshot, opt: RowOptions, gap: boolean): Row[] {
+  if (!snap.servers) return [];
+  const {servers, results} = snap.servers;
+  const now = Date.parse(snap.now);
+  const shown = servers.filter((s) => serverMatches(s, opt.filter))
+    .map((server): Extract<Row, {kind: 'server'}> => ({kind: 'server', id: serverRowId(server), server, state: serverState(server, results, now), ...serverCount(server)}));
+  if (opt.filter && !shown.length) return [];
+  const states = {up: 0, down: 0, unknown: 0, ended: 0};
+  for (const r of shown) states[r.state.state] += 1;
+  return [...(gap ? [{kind: 'gap' as const, id: 'gap-servers'}] : []), {kind: 'servershead', id: 'Hservers', count: shown.length, states},
+    ...(shown.length ? shown : [{kind: 'serversnone' as const, id: 'Hservers-none'}])];
 }
 
 /** The NOTES group, last: its header, then one folded line per note; an unfolded note adds its entries. */

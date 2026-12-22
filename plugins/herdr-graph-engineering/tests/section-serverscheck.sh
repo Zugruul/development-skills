@@ -94,6 +94,7 @@ later="$(($(date +%s) + 400))"
 check "a result older than 5 min is unknown, with its age" "unknown: last check 6 min ago" "$(HERDR_GRAPH_CLOCK=$later sc_state c500)"
 
 echo "== servers check: an address that is added during a check =="
+check_eq "servers-state.json validates against \$defs/serversState" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def serversState -f "$PLUGIN/tests/view-schema.jq" "$SC_STATE/servers-state.json" 2>&1)"
 rm -f "${SC_STATE:?}/servers.json" "$SC_LOG" "$SC_LOG.new"
 printf 'new.example.test\nc200.example.test\n' >"$SC_STATE/servers-allow"
 sc add --type t --id first --link http://new.example.test/ >/dev/null

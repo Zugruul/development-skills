@@ -57,7 +57,7 @@ function panel(snap: ViewSnapshot, columns: number, rows = 40) {
   const rowsFor = createRowsCache();
   let state: PanelState = {...INITIAL, strip: false};
   let effect: Effect | null = null;
-  const ctx = (): FullContext => contextFor(state, {snap, lanes: new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), columns, paneRows: rows, listWidth: splitWidth(columns).list, rowsFor});
+  const ctx = (): FullContext => contextFor(state, {snap, lanes: new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), columns, paneRows: rows - 1, listWidth: splitWidth(columns).list, rowsFor});
   const send = (i: Intent): Effect | null => { [state, effect] = update(state, i, ctx()); return effect; };
   const p = {
     get state() { return state; },
@@ -161,7 +161,8 @@ test('the section comes after the lanes and before NOTES; the filter finds a ser
 test('a wide pane shows the selected server beside the list, with its links and its items', () => {
   const snap = snapOf(EIGHT);
   const out = frame(snap, 120, 30, {cursorId: idOf(snap, 'feat-search')});
-  assert.match(out, /› ● local - feat-search .*│ local - feat-search +● up 1\/3/);
+  assert.match(out, /SERVERS \(8\) .*│ local - feat-search +● up 1\/3/);
+  assert.match(out, /› ● local - feat-search +1\/3 │/);
   assert.match(out, /shop · lane feat-search · version a1b2c3/);
   assert.match(out, /LINKS/);
   assert.match(out, /app +http:\/\/127\.0\.0\.1:3000 +\[open\] \[copy\]/);

@@ -147,4 +147,19 @@ check_eq "a known label gets the new URL" '["https://c.example.test","https://b.
 sv "$SV_SHOP" add --type ephemeral --id pr-3 --link https://c.example.test --link https://d.example.test >/dev/null
 check_rc "two links with one label in one command are refused" 2 $?
 
+echo "== servers: the view contract =="
+sv_valid() { jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def "$1" -f "$PLUGIN/tests/view-schema.jq" "$SV_STATE/$2" 2>&1; }
+sv "$SV_SHOP" item tick --type ephemeral --id pr-2 --item 1 >/dev/null
+check_eq "servers.json validates against \$defs/serversFile" "" "$(sv_valid serversFile servers.json)"
+echo '{"v":1,"servers":[{"type":"local"}]}' >"$SV_STATE/bad.json"
+check "a server with no id does not" "id" "$(sv_valid serversFile bad.json)"
+
+echo "== servers: the texts for the agents =="
+for r in implementer fast-implementer hotfix-implementer atomic-implementer ui-options-designer; do
+    check "role $r: registers its servers, with the repository" "servers.sh add --type local --id <short name> --repo {repo}" "$(cat "$PLUGIN/roles/$r.md")"
+    check "role $r: never permits a host itself" "Never run \`servers.sh allow\` on your own" "$(cat "$PLUGIN/roles/$r.md")"
+done
+check "the orchestrate skill names servers.sh" 'scripts/servers.sh" add' "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
+check_eq "the servers skill: no angle bracket in its description" "" "$(sed -n 's/^description://p' "$PLUGIN/skills/servers/SKILL.md" | grep '[<>]')"
+
 rm -rf "${SV_TMP:?}"

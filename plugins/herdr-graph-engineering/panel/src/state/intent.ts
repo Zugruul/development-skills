@@ -160,5 +160,7 @@ export type Intent =
   | {readonly type: 'lookStep'; readonly delta: -1 | 1; readonly kind?: LookKind}
   /** 0 in the Look popup: every kind today. */
   | {readonly type: 'lookReset'}
+  /** A click in the detail of a server: on a link or an item (at: its place in model/servers.ts serverStops), or on [delete]. */
+  | {readonly type: 'server'; readonly act: 'select' | 'open' | 'copy' | 'tick' | 'delete'; readonly at: number}
   /** The arm's timer (5 s, the store): clears the arm `seq` if it still holds. */
   | {readonly type: 'disarm'; readonly seq: number};
