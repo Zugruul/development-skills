@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.152.0 — 2026-12-22
+
+- feat(herdr-graph-engineering): SERVERS in the graph panel: the servers to test, their links, state and test list (#1101) (`65ba5a10`)
+
 ### v0.151.3 — 2026-12-22
 
 - fix(herdr-graph-engineering): merge a done lane's open pull request on the user's word (#1102) (`2052bba8`)
