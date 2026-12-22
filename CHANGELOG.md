@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.151.3 — 2026-12-22
+
+- fix(herdr-graph-engineering): merge a done lane's open pull request on the user's word (#1102) (`2052bba8`)
+
 ### v0.151.2 — 2026-12-21
 
 - fix(herdr-graph-engineering): change the model of a running agent in place (#1100) (`c4c92cf3`)
