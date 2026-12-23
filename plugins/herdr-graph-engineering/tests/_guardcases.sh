@@ -105,7 +105,7 @@ gc_run() { # scripts folder, out folder
     local w n
     mkdir -p "$2"
     for w in 1 2; do
-        (n=$w; while [ "$n" -le "$GC_N" ]; do gc_one "$1" "$n" "$2/$n"; n=$((n + 2)); done) &
+        (n=$w; while [ "$n" -le "$GC_N" ]; do [ ! -f "$GC/in/$n.meta" ] || gc_one "$1" "$n" "$2/$n"; n=$((n + 2)); done) &
     done
     wait
 }
@@ -378,6 +378,16 @@ cat .git/herdr-graph/protected/questions/plain-1.md
 echo protected
 cat .git/herdr-graph/secret.yaml
 cd src && grep -r x .
+EOF
+    # an option and a program name beside a variable, and an empty folder before the subcommand of git
+    gc_each repo deny <<'EOF'
+grep -${r} x .
+${X}/rg
+"$X"/find
+ls -l"R" .git
+cp -\r .git /tmp/x
+git -C "" commit -m 'pat@example.com'
+GIT=1 git -C "$PWD" tag -a v1 -m 'pat@example.com'
 EOF
     # today's limits of rules 1 and 2: a reader inside brackets or behind bash -c, a name with no folder
     # before it, the value of an option before the pane

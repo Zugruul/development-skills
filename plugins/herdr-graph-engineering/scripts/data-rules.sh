@@ -88,7 +88,9 @@
 # Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles, mark, declare), 6
 # denied or undeclared (check), or nothing saved (setup, mark, declare).
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# no dirname: this script runs before each tool call
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=. ;; esac
+HERE="$(cd "$HERE" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 # shellcheck source=src/copies.sh
@@ -2138,6 +2140,69 @@ dr_guard_path() {
     [ -z "$miss" ] || dr_deny "this session runs on $who. It may not use the protected folder of a lane marked $miss ($p). An agent on an allowed profile reads it."
 }
 
+# ---- the short check: a shell call that no rule can refuse (references/data-rules.md, "The short check") ----
+
+# It only ever answers "harmless". Any other answer, an error, a time limit or an input it does not know
+# means: run the complete check. It reads the call with the same jq code as the complete check (the
+# classifier, ptyhit, hits, the checks of the rule file), in one process. A call is harmless when:
+#   - the input is one JSON value, a shell call of at most DR_SHORT_MAX characters, all of them printable
+#     ASCII, a tab or a new line;
+#   - its text, without quotes and backslashes and in any case, holds no word that rules 1, 2 and 5 and
+#     the lane-agent rules need for a refusal. This is wider than the rule in each case: the word alone,
+#     anywhere, sends the call to the complete check;
+#   - no word of it is a program that reads or moves a folder tree (dr_shell_roots), and grep, ls and cp
+#     have no option that does;
+#   - it holds no variable, no command substitution and no eval, or no part of it runs a pty wrapper (rule 5);
+#   - rule 4 finds no marked host and no marked command, in each state the rule file can be in: its
+#     answer, and unconfirmed (the built-in vendors too). So the hash of the file is not needed.
+# A new refusal rule for shell calls needs its word here, and its cases in tests/_guardcases.sh.
+DR_SHORT_MAX=16000
+# jq with $client $d (the rule file, null with no file), $b $tags $checks, and the hook input
+DR_SHORT_JQ='
+def classify: '"$DR_GUARD_CLASSIFY_JQ"'
+;
+def problems: '"$DR_VALIDATE_JQ"'
+;
+def status($state): "" as $reason | "" as $code | "" as $file | $b as $builtin | '"$DR_STATUS_JQ"'
+;
+'"$DR_MATCH_LIB"'
+def none_of(f): any(f; .) | not;
+[inputs] | select(length == 1) | .[0] | classify | select(.kind == "shell") | .text as $text
+| select(($text | length) <= $max and ($text | test("[^\\t\\n -~]") | not))
+| ($text | gsub("[\"'"'"'\\\\]"; "")) as $norm | ($norm | ascii_downcase) as $low
+| select(none_of(("data-rules", "data-request", "fetch.sh", "herdr_graph", "protected") as $x | $low | contains($x)))
+| select($low | test("(herdr|hx|hx\\.sh)\\s+pane") | not)
+| select($text | ascii_downcase | test("git(\\s+-c\\s+\\S+)?\\s+(commit|tag)|gh\\s+(pr|issue|release)\\s+(create|edit|comment|review)") | not)
+| [$norm | splits("[|;&\\s]+")] as $words
+| [($words[], ($norm | splits("[|;&\\s()<>{}$`=]+"))) | sub("^.*/"; "")] as $names
+| select(none_of($names[] | IN("rg", "ag", "ack", "ack-grep", "fd", "fdfind", "find", "tree", "du", "tar", "zip", "rsync", "scp", "mv", "7z")))
+| any($words[]; IN("--recursive", "--dereference-recursive", "--directories=recurse", "--archive")) as $long
+| select(none_of(({"grep": "[rR]", "egrep": "[rR]", "fgrep": "[rR]", "zgrep": "[rR]", "ls": "R", "cp": "[rRa]"} | to_entries[]) as $r
+    | any($names[]; . == $r.key) and ($long or any($words[]; test("^-[^-]") and test($r.value)))))
+| select(($norm | test("[$`]|eval") | not) or [ptyhit($norm)] == [false])
+| select($d == null or ([$d | problems] == []))
+| [if $d == null then "missing" else "unconfirmed", $d.answer end | . as $st | $d | status($st) | table(.; $d; $b)] as $tables
+# the hosts and commands of every table together, so that the text is parsed once
+| (reduce ($tables[] | to_entries[]) as $e ({}; .[$e.key].hosts += $e.value.hosts | .[$e.key].commands += $e.value.commands)) as $all
+| select(($tables | length) > 0 and [hits($all; $text)] == [[]])
+| "harmless"'
+
+# input client -> 0 when the short check proves the call harmless. Its time limit is short, so that the
+# complete check after it still ends before the hook limit.
+dr_guard_harmless() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/data-rules.yaml" doc=null r
+    # a session with a verify file has rules of its own (rule 5): the complete check
+    [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] || return 1
+    # an input too long for it: no parse at all (a call of DR_SHORT_MAX characters, and its other fields)
+    [ "${#1}" -le $((DR_SHORT_MAX * 2)) ] || return 1
+    if [ -f "$f" ]; then
+        doc="$(yq -o=json -I0 '.' "$f" 2>/dev/null)" && [ -n "$doc" ] || return 1
+    fi
+    r="$(DR_PARSE_LIMIT=2; dr_parse_jq -nr --arg client "$2" --argjson max "$DR_SHORT_MAX" --argjson d "$doc" --argjson b "$BUILTIN_VENDORS" \
+        --argjson tags "$DR_TAGS" --argjson checks "$DR_CHECKS" "$DR_SHORT_JQ" <<<"$1" 2>/dev/null)" || return 1
+    [ "$r" = harmless ]
+}
+
 cmd_guard() {
     local client=claude in c kind text tool j covers verdict who p msg r5
     while [ $# -gt 0 ]; do
@@ -2147,6 +2212,8 @@ cmd_guard() {
         esac
     done
     in="$(cat)"
+    ! dr_guard_harmless "$in" "$client" || exit 0
+    # the complete check
     c="$(jq -c --arg client "$client" "$DR_GUARD_CLASSIFY_JQ" <<<"$in" 2>/dev/null)" || c=""
     [ -n "$c" ] || dr_deny "the guard could not read this tool call, so it may not run."
     kind="$(jq -r '.kind' <<<"$c")"
