@@ -296,7 +296,7 @@ Every setting is off by default unless the table says so.
 | `session-monitor` | One monitor lane per orchestrator session watches every open lane and the host health (engine loop count, tick lock age, load, engine memory, main's CI). While on, `start.sh` and `resume.sh` start it when it is missing. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
-| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
+| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default: focused tests for `solo` and `fast`, the full suite for `pair`, `preview`, `atomic` and `improve`. |
 | `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
 | `auto-resolve-conflicts` | When another merge makes a lane's open pull request conflict with its base, the agent that owns it gets one brief to merge the latest base (or rebase, with `--method rebase`), resolve, run the gate and push. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |

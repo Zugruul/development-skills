@@ -17,4 +17,6 @@ Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The 
 3. Run `bash "../../scripts/session.sh" setting gate-policy <preset|custom|status|clear> [--text "<text>"] [--repo <dir> [--lane <lane>] | --pattern <lane type>] --session <session>`. The session is what `bash "../../scripts/session.sh" find --pane "$HERDR_PANE_ID"` prints (nothing: `graph`).
 4. Show the status table as the script prints it: `bash "../../scripts/session.sh" setting gate-policy status [--repo <dir>] --session <session>`. Say in one line what changed.
 
+A lane that you start now: pass the user's value in the start command instead, `lane.sh new ... --gate-policy <value>` (`../../references/gate-policy.md`, "Scopes").
+
 **Only the user's command changes it**: never from other words, from AFK or from another setting.
