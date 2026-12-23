@@ -10,11 +10,18 @@ jst() { lst "$(jq -c '{unique_names: true, start_cwd: "pane"} + .' <<<"$1")"; }
 jlane() { llane "$1"; mkdir -p "$L_TMP/co-$1"; P="$L_TMP/co-$1" yq -i '(.owned[] | select(.kind == "worktree")).path = strenv(P)' "$L_DIR/$1.yaml"; }
 jwait() { local i=0; while [ "$i" -lt "${3:-400}" ] && [ "$(ll "$1" .nodes.impl.status 2>/dev/null)" != "$2" ]; do sleep 0.1; i=$((i + 1)); done; }
 # jidle: every start job is over, and the ticks they asked for too (a tick that starts holds no lock yet, so
-# their processes count: each names this section's repository)
+# their processes count: each names this section's repository). Quiet 10 times in a row: a process that
+# changes its program (exec: nohup, nice, env, bash) shows no command text for a moment
+jbusy() {
+    compgen -G "$J_STARTS/slot.*" >/dev/null || [ -d "$L_DIR/.tick" ] || [ -d "$L_DIR/.tick-start" ] || [ -e "$L_DIR/.tick-again" ] ||
+        pgrep -f "engine.sh .*$L_REPO" >/dev/null 2>&1
+}
 jidle() {
-    local i=0
-    while [ "$i" -lt 600 ] && { compgen -G "$J_STARTS/slot.*" >/dev/null || [ -d "$L_DIR/.tick" ] || [ -d "$L_DIR/.tick-start" ] || [ -e "$L_DIR/.tick-again" ] ||
-        pgrep -f "engine.sh .*$L_REPO" >/dev/null 2>&1; }; do sleep 0.1; i=$((i + 1)); done
+    local i=0 q=0
+    while [ "$i" -lt 600 ] && [ "$q" -lt 10 ]; do
+        if jbusy; then q=0; else q=$((q + 1)); fi
+        sleep 0.1; i=$((i + 1))
+    done
 }
 # jmade LANE: the agent of its impl node was made (its job still waits for the answer)
 jmade() { local i=0; while [ "$(lcount "agent start claude-$1-impl")" -lt 1 ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done; }
@@ -24,5 +31,5 @@ jview() { jq -r --arg l "$1" ".[] | select(.lane == \$l) | .nodes[] | select(.no
 jend() {
     jidle
     if [ -n "$J_OLD" ]; then export HERDR_GRAPH_START_JOB_WAIT="$J_OLD"; else unset HERDR_GRAPH_START_JOB_WAIT; fi
-    unset -f jst jlane jwait jidle jmade jpid jalive jview
+    unset -f jst jlane jwait jbusy jidle jmade jpid jalive jview
 }
