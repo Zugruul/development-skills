@@ -98,6 +98,7 @@ After `on`, show the script's lines as they are, including that AFK cannot answe
 | Push the lane branch; check and record the **draft** pull request the lane's implementer opened or updated | a plain push only (`push-branch`, `draft-pr`) |
 | Decline to post at a human node a poster needs; auto-merge on for the lane (below) | `no-post` |
 | Start a queued idea: queue it as a lane (`lane.sh new ... --queued`), or start a queued `user` lane (`lane.sh set --lane L --key after --value now`). A queued lane whose start condition holds is started by the engine, not by you | only if the scope includes queued ideas and a standing worktree approval covers it (`start-queued`) |
+| Choose the lane type of a new lane: open no dialog, take the type from the router table (`../../references/router.md`, sections 2 and 6), and start the lane with `--why "<reason>"` | record the type and the reason first. AFK alone never permits `hotfix`: only the user's words do (`--words`); without them take `solo` (`lane-type`) |
 
 | Tier 1: simple, non-destructive situations, resolved alone | What you do (class) |
 | --- | --- |

@@ -293,7 +293,7 @@ A source that only one account reaches (a connector of an enterprise account) is
 
 ### A lane the user starts: new-lane
 
-`data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]` reads the task text on stdin (in a terminal: the lines up to one that holds only a dot). Unless the rules are `none`, the text goes through the free-text step before anything is stored. The lane's idea is the first line of the sanitized text, and its brief holds the sanitized text. It prints `NEW LANE NAME: <idea>`.
+`data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--why REASON] [--words WORDS] [--gate CMD]` reads the task text on stdin (in a terminal: the lines up to one that holds only a dot). Unless the rules are `none`, the text goes through the free-text step before anything is stored. The lane's idea is the first line of the sanitized text, and its brief holds the sanitized text. It prints `NEW LANE NAME: <idea>`. `--why` and `--words` are the reason of the lane type and your words that name it, sanitized the same way; `--pattern hotfix` needs `--words`.
 
 ## Data requests
 
@@ -442,7 +442,7 @@ data-rules.sh keep --source NAME (--fields a,b | --reset) [--words W]
 data-rules.sh sanitize --source NAME [--reads NAME]
 data-rules.sh sanitize --text [--source NAME] [--own ID]...
 data-rules.sh purge --repo DIR --lane L
-data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
+data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--why REASON] [--words WORDS] [--gate CMD]
 data-rules.sh request --lane L [--node N] (--source S --what W --why Y | --line TEXT) [--repo DIR]
 data-rules.sh protected-request --source S --what W --why Y [--workspace WS] [--repo DIR]
 data-rules.sh protected-request --source S --action status|label|comment --item ID --value V [--var K=V]... --why Y [--workspace WS] [--repo DIR]
