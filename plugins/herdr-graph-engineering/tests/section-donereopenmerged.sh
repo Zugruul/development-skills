@@ -11,14 +11,20 @@ echo "== donereopenmerged: a done lane whose pull request merged =="
 drmerged m 71
 drtick >/dev/null
 check "with nothing new it stays done" "done" "$(drl m .state)"
-drx m --text "the version runs here"
+drx m --text "part two is merged" --after-merge
 drtick >/dev/null
+check "an item for after the merge opens nothing" "done" "$(drl m .state)"
+drx m --met 1
+drx m --text "the version runs here"
+out="$(drtick)"
+check_absent "the tick has no jq error" "jq: error" "$out"
+check "the history says what the re-opened work is" "re-opened work after https://github.com/o/r/pull/71: a done item" "$(drl m '.history | join("\n")')"
 check "a new item: working" "working" "$(drl m .state)"
 drtick >/dev/null
 check "the old merge does not take it back" "working" "$(drl m .state)"
 check_absent "not even for one move" "working -> merged" "$(drafter m)"
 check "the nodes the merge skipped do not run for an item alone" "skipped" "$(drl m .nodes.review.status)"
-drx m --met 1
+drx m --met 2
 drtick >/dev/null
 check "met, with no new commit: the old merge settles it, done again" "done" "$(drl m .state)"
 check "through merged" "working -> merged" "$(drafter m)"
@@ -38,5 +44,15 @@ drn s impl running --agent claude-s
 drtick >/dev/null
 check "an item, then its work: the work is the re-opened work" "working node" "$(drl s '.state + " " + .facts.rework.via')"
 check "and the checks the merge skipped run again" "waiting" "$(drl s .nodes.review.status)"
+
+# a lane whose merge has no settle record: the old merge must not skip the run and finish the lane under it
+drmerged t 74
+yq -i 'del(.settled)' "$DR_DIR/t.yaml"
+drn t impl running --agent claude-t
+drtick >/dev/null
+check "no settle record: working" "working" "$(drl t .state)"
+check "and the run goes on" "running" "$(drl t .nodes.impl.status)"
+drtick >/dev/null
+check "also in the next tick" "working running" "$(drl t '.state + " " + .nodes.impl.status')"
 
 drend
