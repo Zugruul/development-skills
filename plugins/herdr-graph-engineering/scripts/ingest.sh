@@ -1244,6 +1244,10 @@ do_purge() {
 writes_json() {
     local name tr
     [ "$(setting writeback)" != none ] || { jq -cn '{mode: "none", why: "writeback none"}'; return 0; }
+    # no lifecycle file at all (most setups): no lifecycle.sh process on each status write
+    if ! compgen -G "${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/lifecycles/*.yaml" >/dev/null; then
+        jq -cn --arg r "$repo" '{mode: "none", why: "no lifecycle uses this repository: lifecycle.sh use NAME --repo \($r)"}'; return 0
+    fi
     name="$(bash "$HERE/lifecycle.sh" for --repo "$repo" 2>/dev/null)" ||
         { jq -cn --arg r "$repo" '{mode: "none", why: "no lifecycle uses this repository: lifecycle.sh use NAME --repo \($r)"}'; return 0; }
     tr="$(bash "$HERE/lifecycle.sh" show "$name" --json 2>/dev/null | jq -r '.tracker // ""')"
