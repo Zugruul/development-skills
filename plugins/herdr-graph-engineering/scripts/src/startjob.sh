@@ -100,6 +100,7 @@ start_launch() {
     rm -f "$(start_wait_file "$r" "$n")"
     if ! o="$(mktemp "$d/.start-out.XXXXXX" 2>/dev/null)"; then lock_rmdir "$START_SLOT"; printf 'WAIT %s %s: no file for its start in %s; next: the next tick\n' "$n" "$node" "$d"; return 1; fi
     # detached, with none of the tick's open files: a caller that reads the tick's output waits for no start
+    # shellcheck disable=SC2094  # the job writes its lines to the file and renames it by its name
     pid="$(
         for fd in 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do eval "exec $fd>&-"; done
         HERDR_GRAPH_START_SLOT="$START_SLOT" HERDR_GRAPH_START_OUT="$o" nohup env -u HERDR_GRAPH_AGENT_LIST_MEMO -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_TICK_LIMITED \
@@ -188,6 +189,7 @@ start_ok() {
     [ -f "$f" ] || { START_NO=gone; return 1; }
     IFS=$'\x1f' read -r st pid paused < <(read_json "$f" 2>/dev/null | jq -r --arg n "$node" '[(.nodes[$n].status // ""), (.nodes[$n].claim.pid // "" | tostring), (if .paused == null then "" else "y" end)] | join("\u001f")')
     [ -f "$f" ] || { START_NO=gone; return 1; }
+    # shellcheck disable=SC2154  # me: the process of start_node
     if [ "${st:-}" != starting ] || [ "${pid:-}" != "$me" ]; then START_NO=lost
     elif [ -n "${paused:-}" ] && { [ -n "${START_JOB:-}" ] || [ -z "$paused0" ]; }; then START_NO=paused; fi
     [ -z "$START_NO" ]
@@ -241,6 +243,7 @@ claims_step() {
             why="its start ran past $lim s and was stopped"
             printf 'DO %s look; why: the start of %s ran past %s s and was stopped; it goes on from its last finished step (engine.sh why --lane %s)\n' "$n" "$node" "$lim" "$n"
         else why="its start stopped (process ${pid:-none} is gone)"; fi
+        # shellcheck disable=SC2034  # read by the tick (engine.sh lane_tick)
         MOVED=1
         lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --pid "${pid:-0}" \
             --wait-reason "${agent:+its agent $agent waits for its brief: }$why; it goes on when the node may run" >/dev/null

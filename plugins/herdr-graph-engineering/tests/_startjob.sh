@@ -9,10 +9,12 @@ jst() { lst "$(jq -c '{unique_names: true, start_cwd: "pane"} + .' <<<"$1")"; }
 # jlane LANE: a lane with a checkout folder of its own, as each real lane has
 jlane() { llane "$1"; mkdir -p "$L_TMP/co-$1"; P="$L_TMP/co-$1" yq -i '(.owned[] | select(.kind == "worktree")).path = strenv(P)' "$L_DIR/$1.yaml"; }
 jwait() { local i=0; while [ "$i" -lt "${3:-400}" ] && [ "$(ll "$1" .nodes.impl.status 2>/dev/null)" != "$2" ]; do sleep 0.1; i=$((i + 1)); done; }
-# jidle: every start job is over, and the ticks they asked for too
+# jidle: every start job is over, and the ticks they asked for too (a tick that starts holds no lock yet, so
+# their processes count: each names this section's repository)
 jidle() {
     local i=0
-    while [ "$i" -lt 600 ] && { compgen -G "$J_STARTS/slot.*" >/dev/null || [ -d "$L_DIR/.tick-wait" ] || [ -d "$L_DIR/.tick" ] || [ -d "$L_DIR/.tick-start" ] || [ -e "$L_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
+    while [ "$i" -lt 600 ] && { compgen -G "$J_STARTS/slot.*" >/dev/null || [ -d "$L_DIR/.tick" ] || [ -d "$L_DIR/.tick-start" ] || [ -e "$L_DIR/.tick-again" ] ||
+        pgrep -f "engine.sh .*$L_REPO" >/dev/null 2>&1; }; do sleep 0.1; i=$((i + 1)); done
 }
 # jmade LANE: the agent of its impl node was made (its job still waits for the answer)
 jmade() { local i=0; while [ "$(lcount "agent start claude-$1-impl")" -lt 1 ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done; }
