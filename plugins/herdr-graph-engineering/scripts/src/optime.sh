@@ -7,7 +7,9 @@
 # event hook run), agent-hook:<event> (hook.sh, a client hook of a graph pane), lane-write (lane.sh,
 # each command that takes the lane lock), resume (resume.sh), close (engine.sh close), notify
 # (notify.sh reconcile), event-tick:N (drift.sh on the event path: its tick of N repositories; all
-# when it ticked every one), step:NAME (a step of the lanes pass, ot_step), brief-send (brief.sh send),
+# when it ticked every one), facts-fetch and facts-fetch:failed (engine.sh facts
+#   --refresh: the GitHub fetch, without the tick after it), merge-run and merge-run:refused (merge.sh
+#   run, from start to end), step:NAME (a step of the lanes pass, ot_step), brief-send (brief.sh send),
 # panel-refresh (the Ink panel, one line per refresh of its view: panel/src/source/optime.ts).
 # The plugin-health monitor reads it for its p50, p75, p95 and p99 per kind (stream op-times).
 # Builtins only (bash 5 EPOCHREALTIME): no process, one appended line. Bash 3.2 has no

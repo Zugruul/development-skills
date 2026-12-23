@@ -5379,7 +5379,11 @@ facts)
     rargs=()
     while IFS= read -r r; do [ -n "$r" ] && rargs+=(--repo "$r"); done < <(repo_list)
     if [ "$refresh" -eq 1 ]; then
+        # the fetch in the operation time log (src/optime.sh), apart from the tick after it: facts-fetch,
+        # or facts-fetch:failed (a backoff, a busy fetcher, an error)
+        ot_begin
         out="$(bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} 2>&1)"; rc=$?
+        if [ "$rc" -eq 0 ]; then ot_end facts-fetch; else ot_end facts-fetch:failed; fi
         [ -z "$out" ] || printf '%s\n' "$out"
         [ "$rc" -eq 0 ] || exit "$rc"
         [ -n "$repos$lane" ] || TICK_ALL=1
