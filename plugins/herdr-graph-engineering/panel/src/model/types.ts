@@ -525,6 +525,12 @@ export interface Lane {
   readonly repo: string;
   readonly root: string;
   readonly pattern_name: string;
+  /** The type as every view shows it: "solo", "custom: <name>"; missing in an older view. */
+  readonly pattern?: string;
+  /** Why the lane has this type (lane.sh new --why); missing when none is recorded. */
+  readonly type_why?: string;
+  /** The words of the user that name the type (lane.sh new --words); missing when none. */
+  readonly type_words?: string;
   readonly section: Section;
   readonly branch: string;
   readonly idea: string;

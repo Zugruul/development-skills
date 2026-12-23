@@ -19,7 +19,7 @@
  ‹ gra●  rep  act  4 info  obs  sta ›
 
  state   needs for 1h 30m
- pattern pair
+ type    pair
  branch  feat/paint-fence
  repo    garden
  owner   head
