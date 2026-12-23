@@ -46,14 +46,14 @@ chat_rules_line() {
           else "chat rules \($c.number): in use, \($c.stopped // 0) wait\(if $c.stopped == 1 then "" else "s" end) stopped\($off)" end'
 }
 chat_rules_lines() { # the line of each orchestrator session (one that has a pane)
-    local f s list=()
+    local f s rule_sessions=()
     for f in "$(session_dir)"/*.yaml; do
         [ -f "$f" ] || continue
         s="${f##*/}"; s="${s%.yaml}"
-        [ -z "$(chat_rules_session "$s" | jq -r '.pane // ""' 2>/dev/null)" ] || list+=("$s")
+        [ -z "$(chat_rules_session "$s" | jq -r '.pane // ""' 2>/dev/null)" ] || rule_sessions+=("$s")
     done
-    for s in ${list[@]+"${list[@]}"}; do
-        if [ "${#list[@]}" -eq 1 ]; then chat_rules_line "$s"; else printf '%s (session %s)\n' "$(chat_rules_line "$s")" "$s"; fi
+    for s in ${rule_sessions[@]+"${rule_sessions[@]}"}; do
+        if [ "${#rule_sessions[@]}" -eq 1 ]; then chat_rules_line "$s"; else printf '%s (session %s)\n' "$(chat_rules_line "$s")" "$s"; fi
     done
 }
 

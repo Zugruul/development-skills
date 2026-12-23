@@ -4,7 +4,7 @@
 # The hook that denies a foreground wait of 5 s or more in the orchestrator's chat, and only there. It
 # never answers "allow". The count of the denied waits, the rules again, one NEEDS YOU item, the setting.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source-path=SCRIPTDIR source=_chatrules.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_chatrules.sh
 . "$HERE/_chatrules.sh"
 
 echo "== wait hook: it denies a foreground wait in the orchestrator's chat =="
