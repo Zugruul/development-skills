@@ -78,7 +78,7 @@
 #       free text on stdin, one line at a time, through the placeholders (none: a pass-through)
 #   data-rules.sh purge --repo DIR --lane L
 #       the stored items of a stopped ingest lane go (ingest.sh purge); their ids stay known
-#   data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
+#   data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--why REASON] [--words WORDS] [--gate CMD]
 #       a lane from task text on stdin, sanitized first unless the rules are none: NEW LANE NAME: <idea>
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
@@ -1390,17 +1390,20 @@ cmd_purge() {
     exec bash "$HERE/ingest.sh" purge --repo "${repo:-$(pwd)}" --lane "$lane"
 }
 
-# new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]: a lane from task text on stdin (in a
+# new-lane --lane NAME [--repo DIR] [--pattern P] [--why REASON] [--words WORDS] [--gate CMD] (--why, --words: as
+# lane.sh new, sanitized as the task text; pattern hotfix needs the words): a lane from task text on stdin (in a
 # terminal: lines up to one that holds only a dot, or the end of the input). Unless the rules are
 # none, the text goes through the placeholders before anything is stored; the idea is its first line.
 cmd_new_lane() {
-    local repo="" lane="" pattern=pair gate="" text="" l san idea tmp out
+    local repo="" lane="" pattern=pair gate="" why="" words="" text="" l san idea tmp out
     while [ $# -gt 0 ]; do
         case "$1" in
             --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
             --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
             --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
             --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+            --why) need_value "$1" $#; why="$2"; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
             *) usage "$USAGE" ;;
         esac
     done
@@ -1414,6 +1417,8 @@ cmd_new_lane() {
     dr_load
     if [ "$DR_STATE" = none ]; then san="$text"
     else san="$(printf '%s' "$text" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
+        why="$(printf '%s' "$why" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
+        words="$(printf '%s' "$words" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
     fi
     idea="$(printf '%s\n' "$san" | grep -v '^[[:space:]]*$' | head -1 | tr -d '\000-\037' | cut -c1-120)"
     tmp="$(mktemp -d)" || die "could not make a temporary folder" 1
@@ -1425,7 +1430,8 @@ cmd_new_lane() {
         # one newline before >>> in every state: $(...) strips the last newline, the text of none keeps it
         printf '\n\n<<<\n%s\n>>>\n' "${san%$'\n'}"
     } >"$tmp/brief.md"
-    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" --input epic=none ${gate:+--gate "$gate"} 2>&1)" \
+    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" --input epic=none \
+        --why "${why:-the user typed the task through new-lane}" ${words:+--words "$words"} ${gate:+--gate "$gate"} 2>&1)" \
         || die "NOT CREATED: $(head -1 <<<"$out")" 6
     printf 'NEW LANE %s: %s\n' "$lane" "$idea"
 }
@@ -2737,7 +2743,7 @@ cmd_protected_request() {
     while [ -f "$(lane_dir "$repo")/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ] || [ -f "$(lane_dir "$repo")/closed/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ]; do n=$((n + 1)); done
     lane="protected-$(slug "$src" | cut -c1-12)-$n"
     out="$(HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern protected --input epic=none --idea "Protected request to $src: $what" \
-        --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
+        --why "a request to a protected source" --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
     bash "$HERE/lane.sh" mark --repo "$repo" --lane "$lane" --tags "$tw" --from "protected request to $src" >/dev/null || die "the lane $lane could not be marked" 1
     # the node waits for the request: the engine never asks it as a human node
     bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node request --status running --note "waits for data request $lane-dr1" >/dev/null 2>&1 || true

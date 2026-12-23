@@ -77,6 +77,8 @@ qpr qb 12; qnode qb impl running
 out="$(merged_in)"
 check "its implementer runs: said on its line" "head qb skipped: its implementer is running (impl); next:" "$out"
 check "and the next ready lane merges" "MERGED qa https://github.com/o/r/pull/11" "$out"
+check "the merge is in the time log, from start to end" "merge-run $(cd "$Q_REPO" && pwd)/.git/herdr-graph" \
+    "$(jq -r 'select(.op | startswith("merge-run")) | "\(.op) \(.dir)"' "$XDG_STATE_HOME/herdr-graph/optime.jsonl" 2>/dev/null | tail -1)"
 # held from the tick: the engine would retry the failed gate at once (#834), until qall clears it
 qnode qb impl "done"; HERDR_GRAPH_IN_TICK=1 qnode qb tests failed
 check "a failed gate" "head qb skipped: node tests failed" "$(merged_in)"

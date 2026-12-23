@@ -8,7 +8,7 @@
  A GREEN GARDEN                                     │ ‹ gra●  rep  act  4 info  obs  sta ›
   ▾ Raised beds                             working │
     ██████░░ 4/5                                    │ state   needs for 1h 30m
-     ● fill-beds                   reviewing 1h 30m │ pattern pair
+     ● fill-beds                   reviewing 1h 30m │ type    pair
                                                     │ branch  feat/paint-fence
   ▾ New fence !1 ↔2                       needs you │ repo    garden
     ████░░░░ 2/4  2 PRs                             │ owner   head

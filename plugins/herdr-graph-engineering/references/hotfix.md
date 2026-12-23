@@ -1,6 +1,6 @@
 # The hotfix lane
 
-The `hotfix` pattern (`patterns/hotfix.yaml`) is for a fix that must reach the base branch at once. The router picks it only when the user says hotfix or urgent, or names it (`router.md`). It ignores the gates: no gate node and no review node.
+The `hotfix` pattern (`patterns/hotfix.yaml`) is for a fix that must reach the base branch at once. The router picks it only when the user says hotfix or urgent, or names it (`router.md`). `lane.sh new --pattern hotfix` needs those words: `--words "<the user's words>"`. Without them it stops (`HOTFIX WITHOUT WORDS`, exit 6), names `solo` and stores nothing. AFK does not replace the words. The lane file keeps them (`type_words`), and the panel and the resume block show them with the type. It ignores the gates: no gate node and no review node.
 
 ## The graph
 
@@ -21,7 +21,7 @@ The `hotfix` pattern (`patterns/hotfix.yaml`) is for a fix that must reach the b
 
 ## Input merge=off
 
-`lane.sh new ... --pattern hotfix --input merge=off` turns the merge step off. The lane's definition of done is then `pr: draft`: it is done once the draft pull request is open, and its `assert` node is skipped from the start. Use it when the user wants the fix fast but merges it themselves. Without the input (or `merge=on`), the definition is `pr: merged`, whatever level of the definition of done exists; a definition's adversarial review node is never added to a hotfix lane.
+`lane.sh new ... --pattern hotfix --words "<the user's words>" --input merge=off` turns the merge step off. The lane's definition of done is then `pr: draft`: it is done once the draft pull request is open, and its `assert` node is skipped from the start. Use it when the user wants the fix fast but merges it themselves. Without the input (or `merge=on`), the definition is `pr: merged`, whatever level of the definition of done exists; a definition's adversarial review node is never added to a hotfix lane.
 
 **The user says to merge it later.** The lane is DONE with its pull request open. It shows under NEEDS YOU with one question, "Merge it, or keep it open?", until the user answers. On the user's own words ("yes, merge it"), run one command, also when nobody asked the question:
 
@@ -37,7 +37,7 @@ A hotfix lane starts with priority `emergency` (`lane.sh new`). In the merge que
 
 ## After the merge
 
-The engine keeps a merged lane in MERGED while an `after_merge` node is not over: it starts `assert`, and neither auto-done nor close-on-merge moves the lane on. A failed `assert` has no retry edge, so the engine asks the user one question (kind `failed`): it shows under NEEDS YOU. Offer: a new hotfix lane for what still breaks, rerun `assert`, or skip it (`lane.sh node --status skipped --by user --text WORDS`).
+The engine keeps a merged lane in MERGED while an `after_merge` node is not over: it starts `assert`, and neither auto-done nor close-on-merge moves the lane on. A failed `assert` has no retry edge, so the engine asks the user one question (kind `failed`): it shows under NEEDS YOU. Offer: a new hotfix lane for what still breaks (the user's answer is its `--words`), rerun `assert`, or skip it (`lane.sh node --status skipped --by user --text WORDS`).
 
 ## The three clients
 

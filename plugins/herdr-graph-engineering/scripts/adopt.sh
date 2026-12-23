@@ -109,7 +109,7 @@ pat="$(mktemp "${TMPDIR:-/tmp}/graph-adopt.XXXXXX")" || die "could not create a 
 trap 'rm -f "$pat"' EXIT
 printf 'when: "An agent that was started outside the graph."\ninputs: [idea]\nnodes:\n  work:\n    agent: %s\n    access: %s\n    brief: "{idea}"\ndone:\n  - report\n' "$role" "$access" >"$pat"
 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern adopted --pattern-file "$pat" --idea "$idea" --branch "$branch" --reuse-branch --input epic=none \
-    --workspace "$ws" --owner "$owner" --adopted ${baseline:+--baseline "$baseline"} >/dev/null || exit 6
+    --why "an agent that already ran outside the graph" --workspace "$ws" --owner "$owner" --adopted ${baseline:+--baseline "$baseline"} >/dev/null || exit 6
 bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node work --status running --agent "$agent" >/dev/null || exit 1
 printf 'ADOPTED %s %s (%s access, checkout %s)\n' "$lane" "$agent" "$access" "$wt"
 # 6. the protocol, once

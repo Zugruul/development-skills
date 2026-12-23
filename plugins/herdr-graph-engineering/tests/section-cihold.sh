@@ -26,7 +26,7 @@ C_RUN='[{"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS", "con
 C_OK='[{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]'
 printf '{}' >"$C_TMP/state.json"; cgh '{}'
 clane() { # lane pattern pr-number
-    cf lane new --repo "$C_REPO" --lane "$1" --pattern "$2" --idea x --gate true --branch "feat/$1" >/dev/null 2>&1
+    cf lane new --repo "$C_REPO" --lane "$1" --pattern "$2" --words "a hotfix" --idea x --gate true --branch "feat/$1" >/dev/null 2>&1
     cf lane set --repo "$C_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$3" >/dev/null
     for nd in $(yq -r '.graph | to_entries | .[] | select(.value.after_merge != true) | .key' "$C_DIR/$1.yaml"); do
         ref=(); [ "$nd" != pr ] || ref=(--ref "https://github.com/o/r/pull/$3")

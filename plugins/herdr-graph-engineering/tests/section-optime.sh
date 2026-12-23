@@ -61,4 +61,36 @@ rm -f "$OT_LOG"
 echo '{}' | XDG_STATE_HOME="$OT_STATE" HERDR_PANE_ID=w9:p9 bash "$PLUGIN/scripts/hook.sh" permission >/dev/null 2>&1
 check_eq "a pane that is no graph pane's writes no line" "absent" "$([ -e "$OT_LOG" ] && echo written || echo absent)"
 check "the reference documents the log" "optime.jsonl" "$(cat "$PLUGIN/references/monitor.md")"
+
+echo "== optime: the GitHub fetch of facts --refresh, and merge.sh run from start to end =="
+# their network share was in no log: a slow gh stands for the network
+git init -q -b main "$OT_TMP/repo" && git -C "$OT_TMP/repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$OT_TMP/repo" remote add origin https://github.com/o/r.git
+printf '{}' >"$OT_TMP/state.json"; printf '{}' >"$OT_TMP/gh.json"
+mkdir -p "$OT_TMP/bin"
+printf '#!/usr/bin/env bash\nsleep 0.5\nexec "%s/stub-gh/gh" "$@"\n' "$FIX" >"$OT_TMP/bin/gh"; chmod +x "$OT_TMP/bin/gh"
+otx() { local s="$1"; shift; (cd "$OT_TMP/repo" && env -u HERDR_PANE_ID -u HERDR_GRAPH_EVENT -u HERDR_GRAPH_PANEL -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$OT_STATE" PATH="$FIX/stub-herdr:$PATH" GRAPH_GH="$OT_TMP/bin/gh" \
+    HERDR_STUB_DIR="$OT_TMP" GH_STUB_DIR="$OT_TMP" HERDR_GRAPH_NO_SIGNAL=1 HERDR_GRAPH_NO_LOOP_ENSURE=1 bash "$PLUGIN/scripts/$s.sh" "$@"); }
+otx lane new --repo "$OT_TMP/repo" --lane a --pattern solo --idea x --gate true --branch feat/a >/dev/null 2>&1
+otx lane set --repo "$OT_TMP/repo" --lane a --key pr --value https://github.com/o/r/pull/1 >/dev/null 2>&1
+# otl OP: the lines of OP: how many, whether the slow gh is in the time, the lane folder
+otl() { jq -rs --arg o "$1" 'map(select(.op == $o)) | "\(length) \(all(.[]; .ms >= 500)) \(.[0].dir)"' "$OT_LOG" 2>/dev/null; }
+OT_DIR="$(cd "$OT_TMP/repo" && pwd)/.git/herdr-graph"
+rm -f "$OT_LOG"
+out="$(otx engine facts --refresh --repo "$OT_TMP/repo" 2>&1)"
+check "the facts are fetched" "FETCHED" "$out"
+check_eq "facts --refresh: one line for the fetch, its gh call in the time" "1 true null" "$(otl facts-fetch)"
+check_eq "and the tick after it has a line of its own" "1" "$(jq -rs 'map(select(.op == "full-tick")) | length' "$OT_LOG")"
+rm -f "$OT_LOG"
+jq '.backoff_until = "2999-01-01T00:00:00Z"' "$OT_STATE/herdr-graph/gh/status.json" >"$OT_TMP/s.json" && mv "$OT_TMP/s.json" "$OT_STATE/herdr-graph/gh/status.json"
+otx engine facts --refresh --repo "$OT_TMP/repo" >/dev/null 2>&1; rc=$?
+check_rc "a refresh in a backoff ends with 4 as before" 4 "$rc"
+check_eq "and its line is a kind of its own, so it does not lower the fetch times" "facts-fetch:failed" "$(jq -r .op "$OT_LOG" 2>/dev/null)"
+rm -f "$OT_LOG"
+otx merge check --repo "$OT_TMP/repo" --lane a >/dev/null 2>&1
+check_eq "merge.sh check writes no line" "0" "$(jq -rs 'map(select(.op | startswith("merge-run"))) | length' "$OT_LOG" 2>/dev/null)"
+otx merge run --repo "$OT_TMP/repo" --lane a >/dev/null 2>&1; rc=$?
+check_rc "a refused merge ends with 6 as before" 6 "$rc"
+check_eq "and has its line" "merge-run:refused $OT_DIR" "$(jq -r 'select(.op | startswith("merge-run")) | "\(.op) \(.dir)"' "$OT_LOG" 2>/dev/null)"
+unset -f otx otl
 rm -rf "${OT_TMP:?}"
