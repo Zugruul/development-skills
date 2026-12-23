@@ -63,7 +63,7 @@ cmd="${1:-} ${2:-}"
 # freed at the end or before a delay; one left by a stopped call is taken over after about 5 s
 unlock_state() { [ -z "${STUB_LOCKED:-}" ] || { STUB_LOCKED=""; rm -f "${d:?}/state.lock"; }; }
 case "$cmd" in
-    "agent list" | "agent read" | "workspace list" | "worktree list" | "pane list" | "pane read" | "pane get" | "tab get" | "pane wait-output") ;;
+    "agent list" | "agent read" | "workspace list" | "worktree list" | "pane list" | "pane read" | "pane get" | "pane layout" | "tab get" | "pane wait-output") ;;
     *)
         i=0
         while ! (set -C; : >"$d/state.lock") 2>/dev/null; do
