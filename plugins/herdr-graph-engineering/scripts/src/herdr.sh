@@ -324,3 +324,31 @@ screen() { # target source lines
     fi
     return 0
 }
+
+# Whether the client's input box on this screen (with its styles) is recognisably empty: the last
+# prompt glyph has nothing after it but dim placeholder text. Claude's box sits under a rule.
+# Anything else (a draft, a dialog, an unknown screen) is not: unsure means no push.
+box_empty() { # screen text with ANSI styles, client kind
+    printf '%s' "$1" | jq -Rse --arg kind "$2" '
+        def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
+        def undim: gsub("\u001b\\[2m.*?(\u001b\\[(0|22)?m|$)"; "");
+        [split("\n")[]] as $lines
+        | ([range(0; $lines | length) as $i | select($lines[$i] | plain | test("^\\s*[❯›]")) | $i] | last) as $at
+        | $at != null
+          and ($lines[$at] | undim | plain | test("^\\s*[❯›][\\s ]*$"))
+          and ($kind != "claude" or ($at > 0 and ($lines[$at - 1] | plain | test("^[\\s╭─]*───"))
+               and (($lines[$at + 1] // "───") | plain | test("^[\\s╰─]*───"))))' >/dev/null 2>&1
+}
+# box_text: whether the box on this screen holds text: a prompt glyph is there, and it is not recognisably
+# empty. A screen with no prompt glyph (still drawing, an unknown client) shows no text.
+box_text() { # screen text with ANSI styles, client kind
+    grep -qE '^[^[:alnum:]]*[❯›]' <<<"$(sed $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' <<<"$1")" && ! box_empty "$1" "$2"
+}
+agent_screen_ansi() { # agent name -> its visible screen, with styles
+    local text
+    text="$(hx agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
+    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$text"; then
+        text="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$text")"
+    fi
+    printf '%s' "$text"
+}

@@ -18,6 +18,8 @@ while IFS='|' read -r stop what; do
         [ "$stop" = "before brief send" ] || check_eq "$what: the agent had its brief" "1" "$(lcount "agent prompt claude-$l-impl")" ;;
     *) check_eq "$what: not running before its brief was sent" "starting" "$(ll "$l" .nodes.impl.status)" ;;
     esac
+    # Herdr gives the folder of the agent's tab; the stub gives /w
+    C="$L_REPO" jq -c '.agents[]?.cwd = env.C' "$L_TMP/state.json" >"$L_TMP/s.json" && mv "$L_TMP/s.json" "$L_TMP/state.json"
     ltick "$l" >/dev/null; ltick "$l" >/dev/null
     check_eq "$what: one agent start" "1" "$(lcount "agent start claude-$l-impl")"
     check_eq "$what: the brief is sent once" "1" "$(lcount "agent prompt claude-$l-impl")"
