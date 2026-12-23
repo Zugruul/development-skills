@@ -136,8 +136,8 @@ automerge_state() { # session, repo root, lane
 # stop checks: the merged and done steps of engine.sh act on it (each stop has its own line there).
 FINISH_GRACE=600
 finish_owner() {
-    local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age running why="" v
-    IFS=$'\x1f' read -r st paused pattern pend pr planned settled report unconf fwd stopped age running < <(jq -r --argjson now "$(date +%s)" "$STATE_JQ$DONE_JQ"'
+    local sess="$1" r="$2" n="$3" st paused pattern pend pr planned settled report unconf fwd stopped age running entry why="" v
+    IFS=$'\x1f' read -r st paused pattern pend pr planned settled report unconf fwd stopped age running entry < <(jq -r --argjson now "$(date +%s)" "$STATE_JQ$DONE_JQ"'
         . as $l
         | [(.state // ""), (if .paused == null then "" else "paused" end), (.pattern // ""),
            ([(.graph // {}) | to_entries[] | select(.value.after_merge == true and (($l.nodes[.key].status // "waiting") | IN("done", "skipped") | not))] | length | tostring),
@@ -150,7 +150,8 @@ finish_owner() {
            (if any((.notes // [])[]; (.text // "") | startswith("the close you said yes to"))
                or any((.questions // [])[]; .kind == "close" and (.withdrawn // false) != true and .answer == null) then "stopped" else "-" end),
            ((.state_since // "") | (try fromdateiso8601 catch null) | if . == null then "-" else ($now - .) | floor | tostring end),
-           ([(.nodes // {}) | to_entries[] | select((.value.status // "") | IN("running", "starting", "blocked")) | .key | select($l.graph[.].after_merge != true)][0] // "-")]
+           ([(.nodes // {}) | to_entries[] | select((.value.status // "") | IN("running", "starting", "blocked")) | .key | select($l.graph[.].after_merge != true)][0] // "-"),
+           (if (entry_hold | length) > 0 then "entry" else "-" end)]
         | map(if . == "" then "-" else . end) | join("\u001f")' <<<"$4" 2>/dev/null)
     # no line from the read (a jq error on an odd lane file): never taken for a pause or a setting
     [ -n "$st" ] || { echo "user lane file unreadable"; return 0; }
@@ -161,6 +162,8 @@ finish_owner() {
     merged)
         # a node marked after_merge runs first (the engine starts it; its fail asks the user)
         [ "$pend" = 0 ] || { echo "engine after-merge work"; return 0; }
+        # an after-merge criterion not met: the engine holds the lane until it is met (lane.sh done-extra --met)
+        [ "$entry" = - ] || { echo "engine after-merge entry open"; return 0; }
         v="$(closeonmerge_state "$sess" "$r" "$n")"
         if [ "${v%% *}" = on ] && [ "$planned" = 0 ] && [ "$pr" != - ]; then why="close-on-merge ${v#on }"
         else v="$(toggle_state autodone "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-done ${v#on }"; fi
@@ -173,7 +176,9 @@ finish_owner() {
         v="$(closeonmerge_state "$sess" "$r" "$n")"
         if [ "${v%% *}" = on ] && [ "$settled" = settled ] && [ "$planned" = 0 ]; then why="close-on-merge ${v#on }"
         else v="$(toggle_state autoclose "$sess" "$r" "$n")"; [ "${v%% *}" != on ] || why="auto-close ${v#on }"; fi
-        [ -n "$why" ] || { echo "user auto-close off"; return 0; } ;;
+        [ -n "$why" ] || { echo "user auto-close off"; return 0; }
+        # an after-merge criterion not met: no setting closes the lane
+        [ "$entry" = - ] || { echo "user $why, but after-merge entry open"; return 0; } ;;
     *) return 0 ;;
     esac
     [ "${5:-}" != settings ] || { echo "engine $why"; return 0; }

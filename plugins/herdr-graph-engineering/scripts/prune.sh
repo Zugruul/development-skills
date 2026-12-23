@@ -14,6 +14,7 @@
 # review the fix (a retry of impl keeps impl-review). Every other finished agent goes at once:
 # planners and plan reviewers once approved, a duplicate of a node. A written feedback note does not
 # end the pair: only the lane passing those nodes does.
+# While an after-merge criterion is not met (lane.sh done-extra --after-merge), the implementer stays too.
 # Only for the newest owned entry of that name, and only while the
 # node's agent is still that name. An owned agent entry that names no node, and one reopen.sh
 # brought back (owned_by: reopened), is kept.
@@ -86,7 +87,10 @@ plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
     | ([$live[] | select(.to == $last) | .src as $s | $ns[] | select(.node == $s)] | max_by(.key) // {} | .node // null) as $reviewer
     | ([$ns[] | select(.status | IN("running", "starting", "blocked")) | .node]
        + [($f.questions // [])[] | select(.answer == null) | .node // empty]
-       + ([$last, $worker, $reviewer] | map(values))) as $keep
+       + ([$last, $worker, $reviewer] | map(values))
+       # an after-merge criterion not met: the implementer has more work
+       + (if any(($f.done_extra // [])[]; .after_merge == true and .met != true and .superseded == null and ((.dropped // false) | not))
+          then [$ns[] | .node | select(($f.graph[.].agent // "") | test("implementer$"))] else [] end)) as $keep
     | [($f.owned // [])[] | select(.kind == "agent")] as $all
     | $all[] | select(.status == "owned") as $o
     | ([$ns[] | select(.agent == $o.name) | .node][0] // ($f.agents // {})[$o.name].node // "") as $node

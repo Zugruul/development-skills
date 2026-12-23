@@ -300,13 +300,14 @@ def donenext($l):
         else empty end ]
     | (if length == 0 then "" else join(", ") + ", then " end) + "engine.sh tick (the engine records done from the definition of done)"
       + (if any(($l.done_extra // [])[]; .met != true and .superseded == null)
-         then " (an unmet extra criterion keeps the lane open; one that can only be met after the merge becomes a follow-up)"
+         then " (an unmet extra criterion keeps the lane open; one marked --after-merge holds the merged lane open until it is met; another one becomes a follow-up at the merge)"
          else "" end);
 def next:
     . as $l
     | [.nodes[] | select(.status == "running" or (.status == "blocked" and .agent != "" and .live == "blocked"))] as $run
     | [.nodes[] | select(.status == "failed" or (.status == "done" and .result == "changes"))] as $failed
     | [(.done_extra // [])[] | select(.met != true and .superseded == null) | .text] as $unmet
+    | ([(.done_extra // []) | to_entries[] | select(.value.met != true and .value.superseded == null) | "--met \(.key + 1)"] | join(", then ")) as $met
     | ([.nodes[] | select(.drift.kind == "question")][0].node // "") as $asked
     | if (.start // null) != null then "queued: \(.start.text)" + (if (.start.error // "") != "" then "; its start failed: \(.start.error) (lane.sh set --lane \($l.lane) --key after --value now tries again)" else "; the engine starts it (the user starts it now: lane.sh set --lane \($l.lane) --key after --value now)" end)
       elif .question_live == true then "record the agent'"'"'s question (lane.sh ask --lane \($l.lane) --node \($asked)), then ask the user: \(.question | one)"
@@ -328,7 +329,7 @@ def next:
         "wait to merge: \(.waiting_merge)"
       elif (.finished | not) and ($unmet | length) > 0 and (.pr_merged != null or (.pattern | IN("review", "review-stack")))
            and all(.nodes[]; .status == "done" or .status == "skipped") then
-        "finish extra done: \($unmet | join("; ")), then lane.sh done-extra --lane \(.lane) --met N"
+        "finish extra done: \($unmet | join("; ")), then lane.sh done-extra --lane \(.lane) \($met)"
       elif .finished then
         if (openprs | length) > 0 then "ask the user to merge #\(openprs[0].number)" + (if openprs[0].isDraft then " (it is a draft: ask before marking it ready)" else "" end)
         elif ($unmet | length) > 0 then "finish extra done: \($unmet | join("; "))"
@@ -353,7 +354,7 @@ def block:
     ((.attention // [])[] | "  attention: \(. | one)"),
     (.prs[] | "  pr: #\(.number) \(.state)\(if .isDraft then " draft" else "" end) \(.url)"),
     "  done: \([.done[] | donecheck] | join(", "))",
-    ((.done_extra // [])[] | "  extra: [\(if .met == true then "x" else " " end)] \(.text | one)"),
+    ((.done_extra // [])[] | "  extra: [\(if .met == true then "x" else " " end)] \(.text | one)" + (if .after_merge == true then " (after the merge)" else "" end)),
     ((.notes // [])[] | "  note: \(.at) \(.text | one)" + (if .node then " (\(.node))" else "" end) + (if .ref then " \(.ref)" else "" end));
 '
 running="$(jq -r '[.[] | .nodes[] | select(.status == "running" or .status == "blocked") | select(.agent != "" and .live != "") | .agent] | unique | length' <<<"$lanes")"
