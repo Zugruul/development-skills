@@ -39,7 +39,14 @@ check_eq "auto-done on, waiting past the grace time: the user" "user auto-done (
 check_eq "the grace time can be set" "engine auto-done (lane)" \
     "$(fo '{"autodone":{"lanes":{"/r|a":"on"}}}' "$(fl merged "{\"state_since\":\"$FO_OLD\"}")" "${OFF[@]}" HERDR_GRAPH_FINISH_GRACE=99999)"
 
+FO_ENTRY='{"done_extra":[{"text":"part two","met":false,"after_merge":true}]}'
+check_eq "an open after-merge entry: the engine holds it, whatever auto-done says" "engine after-merge entry open" "$(fo '{"autodone":{"lanes":{"/r|a":"on"}}}' "$(fl merged "$FO_ENTRY")" "${OFF[@]}")"
+check_eq "a met one holds nothing" "engine close-on-merge (default)" "$(fo '{}' "$(fl merged '{"done_extra":[{"text":"part two","met":true,"after_merge":true}]}')")"
+check_eq "paused first: the user" "user paused" "$(fo '{}' "$(fl merged "$(jq -c '. + {paused: {by: "user"}}' <<<"$FO_ENTRY")")")"
+
 echo "== finishowner: done lanes =="
+check_eq "auto-close on, an open after-merge entry: never the engine" "user auto-close (session), but after-merge entry open" "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" "$FO_ENTRY")" "${OFF[@]}" FO_MODE=settings)"
+check_eq "done on the user's word: the entry holds nothing" "engine auto-close (session)" "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done" "$(jq -c '. + {user_done: "yes"}' <<<"$FO_ENTRY")")" "${OFF[@]}")"
 check_eq "done and settled, close-on-merge on: the engine" "engine close-on-merge (default)" "$(fo '{}' "$(fl "done")")"
 check_eq "close-on-merge off, auto-close off: the user" "user auto-close off" "$(fo '{}' "$(fl "done")" "${OFF[@]}")"
 check_eq "auto-close on for the session: the engine" "engine auto-close (session)" "$(fo '{"autoclose":{"session":"on"}}' "$(fl "done")" "${OFF[@]}")"

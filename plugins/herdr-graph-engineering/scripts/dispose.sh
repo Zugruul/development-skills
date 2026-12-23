@@ -5,7 +5,8 @@
 #   --yes    the user said yes to releasing this lane's agents. Without it, only while auto-done is
 #            on for the lane (session.sh autodone; off by default), only for a lane whose own pull
 #            request is verified merged (or a done report lane), never an adopted one; the release
-#            is recorded for the user (decide.sh).
+#            is recorded for the user (decide.sh). Refused while an after-merge criterion is not met or a
+#            node of the lane runs again (finish_hold, src/done.sh).
 #   --close-on-merge  engine.sh, while close-on-merge is on (on by default) and nothing is planned
 #            after the merge: the same checks as auto-done, with that setting as the permission.
 #   --prune  prune.sh, with --entry: one superseded, finished agent of a running lane, while the prune
@@ -104,6 +105,11 @@ if [ "$yes" -eq 0 ]; then
     [ "$prune" = data-rules ] || [ "$(yq -r '.adopted // false' "$file")" != true ] || die "NOT ALLOWED: an adopted lane's agent is the user's" 6
     [ -n "$entry" ] || read_json "$file" | jq -e "$STATE_JQ$DONE_JQ"' settled or report_lane' >/dev/null ||
         die "NOT DISPOSED: the lane's own pull request is not verified merged" 6
+    # an after-merge criterion not met, or a node that runs again: the lane keeps its agents (src/done.sh)
+    if [ -z "$entry" ]; then
+        held="$(read_json "$file" | jq -r "$STATE_JQ$DONE_JQ finish_hold")" || die "could not read $file"
+        [ -z "$held" ] || die "NOT DISPOSED: $held" 6
+    fi
     [ -z "$due" ] || [ -n "$prune" ] || die "NOT DISPOSED: feedback due: $due" 6
 else
     [ -z "$due" ] || echo "WARNING: feedback due: $due" >&2

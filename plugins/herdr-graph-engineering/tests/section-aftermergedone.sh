@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # N_COM is read by the helpers of _aftermerge.sh
 # section-aftermergedone.sh -- sourced by run-tests.sh; do not run standalone.
 # The after-merge entry (section-aftermerge.sh), part two: a DONE lane with an open entry is not closed
 # by a setting; the user's own word (done, close, force close) works at any time; prune keeps the
@@ -20,6 +21,7 @@ nset auto-close on f
 out="$(ntick f)"
 check_eq "auto-close on: not closed" "done" "$(nl f .state)"
 check "the tick says what it waits for" "WAIT f planned after the merge: the second part is merged" "$out"
+check "the panel's lane names it" "planned after the merge: the second part is merged" "$(jq -r '.[] | select(.lane == "f") | .attention | join("|")' "$N_DIR/view.json")"
 out="$(nx engine close --repo "$N_REPO" --lane f 2>&1)"; rc=$?
 check_rc "a close with no yes is refused" 6 "$rc"
 check "with the reason" "NOT CLOSED: planned after the merge: the second part is merged" "$out"

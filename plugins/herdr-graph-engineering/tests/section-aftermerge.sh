@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2034  # N_COM is read by the helpers of _aftermerge.sh
 # section-aftermerge.sh -- sourced by run-tests.sh; do not run standalone.
 # A lane with an after-merge entry that is not met (lane.sh done-extra --after-merge) stays open: no
 # path that finishes a lane by itself (close-on-merge, auto-done, a lifecycle stage, auto-close) moves

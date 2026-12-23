@@ -221,8 +221,9 @@
 #       after_merge not done, an after-merge criterion, a follow-up lane: src/done.sh after_merge_lines)
 #       has every unmet criterion superseded by the merge (lane.sh supersede, never met), its own agents
 #       disposed of (dispose.sh --close-on-merge), DONE, then the close above. A failed close keeps the
-#       lane DONE with one question (a dirty checkout: only its removal waits). Planned work: today's
-#       path, and the tick says what is planned. The merge is read from the GitHub facts cache (no gh call), so
+#       lane DONE with one question (a dirty checkout: only its removal waits). An after-merge
+#       criterion not met, or a node that runs again, holds the lane on every path but the user's word
+#       (src/done.sh finish_hold): one WAIT line per tick. A follow-up lane holds close-on-merge only. The merge is read from the GitHub facts cache (no gh call), so
 #       every tick does it, with or without --act: merged -> done -> closed in one pass when nothing blocks it.
 # Every command runs as the newest installed copy of the plugin beside this one (src/common.sh
 # newest_scripts): an older copy's engine.sh hands over at once, and a brief names the newest scripts
@@ -714,7 +715,8 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 
 # target LANE-JSON CLOSED VIEW-ENTRY: the state the facts prove now, or "" for no move
 #   the lane's own pull request merged (any open state)            -> merged
-#   merged, and the lane's agents released (no node state counts but an after_merge node not over) -> done
+#   merged, and the lane's agents released (no node state counts but an after_merge node not over), nothing
+#   holds it (finish_hold, src/done.sh) -> done
 #   a report lane whose report check is met (finished, nothing of the user's open) -> done
 #   done: no move (only engine.sh close leaves it; a later merge is settled in reconcile)
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
@@ -743,7 +745,7 @@ target() {
           elif settled and $s != "merged" then "merged"
           # re-opened work (references/rework.md): the new work sets the state until a new own PR exists
           elif rework_open then rework_state($v.followup)
-          elif $s == "merged" and (reworked | not) then (if ($v.disposed // false) and (open_prs | length) == 0 and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
+          elif $s == "merged" and (reworked | not) then (if ($v.disposed // false) and finish_hold == "" and (open_prs | length) == 0 and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
           else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
@@ -994,7 +996,7 @@ owned_gone() {
 }
 
 act() { # repo file
-    local r="$1" f="$2" n lj st sess out pend paused pattern opn lcof=""
+    local r="$1" f="$2" n lj st sess out pend paused pattern opn held="" lcof=""
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     # the lane's scalar fields as act read the file, from one jq (lane_fields)
     lane_fields "$lj"; n="$LF_LANE" st="$LF_STATE" paused="$LF_PAUSED" pattern="$LF_PATTERN"
@@ -1091,6 +1093,10 @@ act() { # repo file
         fi
         # a paused lane holds: no close-on-merge, no auto-done (the engine's own read of the pause)
         [ "$paused" = null ] || return 0
+        # an after-merge criterion not met, or a node that runs again: no path below finishes the lane or
+        # releases its agents (no close-on-merge, lifecycle stage, auto-done or stuck question)
+        out="$(jq -r "$STATE_JQ$DONE_JQ finish_hold" <<<"$lj")"
+        if [ -n "$out" ]; then printf 'WAIT %s %s\n' "$n" "$out"; return 0; fi
         # a lifecycle lane: never close-on-merge; at its stage with lane: done its agents are released
         # and it goes DONE (it stays open for the stages after); before that it waits
         if [ -n "$lcof" ]; then
@@ -1144,8 +1150,11 @@ act() { # repo file
         action_items "$r" "$f" "$sess"
         out="$(forwards "$(jq -c --arg r "$r" '.root = $r' <<<"$lj")")"
         if [ -n "$out" ]; then printf '%s\n' "$out"; return 0; fi
+        # an after-merge criterion not met, or a node that runs again: only the user's yes closes it (below)
+        held="$(jq -r "$STATE_JQ$DONE_JQ finish_hold" <<<"$lj")"
         # a lifecycle lane closes at its last stage (lane: closed), never before: no close question
         if [ -n "$lcof" ]; then
+            if [ -n "$held" ]; then printf 'WAIT %s %s\n' "$n" "$held"; return 0; fi
             if [ "$(jq -r '.lane // ""' <<<"$lcof")" = closed ]; then
                 if out="$(IN_ACT=1 CLOSE_PERM="lifecycle on" lane="$n" repos="$r" yes=0 close_lane 2>&1)"; then
                     printf 'DID %s %s at the last stage of its lifecycle\n' "$n" "$out"; MOVED=1
@@ -1222,6 +1231,8 @@ act() { # repo file
             fi
             return 0
         fi
+        # held: no setting closes it and no close question is asked
+        if [ -n "$held" ]; then printf 'WAIT %s %s\n' "$n" "$held"; return 0; fi
         # a close question answered (not yes) while the lane is done: the user's answer stands; wait
         if [ -n "$why" ] && [ "$cqheld" = true ] && ! jq -e 'any((.questions // [])[]; .kind == "close" and .answer == null)' >/dev/null <<<"$lj"; then
             printf 'WAIT %s its close question is answered; next: the user\n' "$n"
@@ -5217,6 +5228,12 @@ close_lane() {
         fi
         [ "$st" = "done" ] || die "NOT CLOSED: lane $n is $st; only a done lane closes (to end an unfinished lane on the user's word: engine.sh close --lane $n --abandon --yes --text WHY)" 6
         [ "$(jq -r '.paused // null' <<<"$lj")" = null ] || die "NOT CLOSED: lane $n is paused ($(jq -r '.paused.text' <<<"$lj")); engine.sh resume first" 6
+    fi
+    # without the user's word (now, or recorded by an earlier close) no close ends a lane that is held:
+    # an after-merge criterion not met, or a node that runs again (finish_hold, src/done.sh)
+    if [ "$yes" -eq 0 ]; then
+        why="$(jq -r "$STATE_JQ$DONE_JQ"' if (.close_permission.by // "") | IN("user", "migrated") then "" else finish_hold end' <<<"$lj")"
+        [ -z "$why" ] || die "NOT CLOSED: $why" 6
     fi
     # permission, recorded
     if [ "$force" -eq 1 ]; then

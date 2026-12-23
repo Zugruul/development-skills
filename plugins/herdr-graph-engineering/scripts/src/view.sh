@@ -964,7 +964,10 @@ view_build() {
           | (if $held_for != "" then ["PR #\($own.number) merged, follow-up: \($held_for)"]
              elif $merged == null then []
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
-             else [] end) as $merge_att
+             else [] end
+             # an open after-merge criterion in a state the line above does not cover (done, re-opened work)
+             + (if $held_for == "" and (($l.state // "") | IN("merged", "closed", "") | not) and (($l.settled // null) != null or ($l.state // "") == "done")
+                then [$l | after_merge_open[] | "planned after the merge: \(.text)"] else [] end)) as $merge_att
           # a queued or paused lane runs nothing by design, and a landable or merged lane, or one with every
           # node finished, has nothing left to run: never stuck
           | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and (($l.pattern // "") | IN("monitor", "ingest") | not)

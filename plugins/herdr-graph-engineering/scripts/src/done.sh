@@ -13,6 +13,8 @@
 #   settled    the lane's own pull request verified MERGED (engine.sh E.1). Nothing else: a merge
 #              into another base or an unmet after-merge criterion is a follow-up note
 #   after_merge_lines   the work planned after the merge (engine.sh close-on-merge waits for it)
+#   finish_hold  why no path but the user's word finishes a merged or done lane now, one line, else "":
+#              an after-merge criterion not met, or a node that runs again (engine.sh, dispose.sh, src/afk.sh)
 # The facts come from the lane file: node states, done_extra, questions, and .facts.pr, which
 # only engine.sh writes (lane.sh facts) after its identity check.
 # The definition: .definition (copied at lane start by lane.sh new, src/defn.sh), else pr: merged.
@@ -74,10 +76,23 @@ DONE_JQ='
     # a merged own PR that new work re-opened (rework_open, src/state.sh) settles nothing: its
     # merge is history until the new own PR merges
     def settled: pr_known and pr_fact.state == "MERGED" and (rework_open | not);
+    # the after-merge criteria not met (lane.sh done-extra --after-merge): {n, text}, n for --met
+    def after_merge_open: [(.done_extra // []) | to_entries[] | select(.value.after_merge == true and .value.met != true
+        and .value.superseded == null and ((.value.dropped // false) | not)) | {n: (.key + 1), text: (.value.text | gsub("[\r\n]+"; " "))}];
     # the work planned after the merge (close-on-merge waits while there is any): a node marked
     # after_merge that is not done, an unmet after-merge criterion, a queued follow-up lane
     def after_merge_lines: . as $l
         | [ (.graph | to_entries[] | select(.value.after_merge == true) | .key
              | select((($l.nodes[.].status // "waiting") | IN("done", "skipped")) | not) | "node \(.)"),
-            ((.done_extra // [])[] | select(.after_merge == true and .met != true and .superseded == null and ((.dropped // false) | not)) | .text),
-            (.follow_up // "" | select(. != "") | "follow-up lane \(.)") ];'
+            (after_merge_open[] | .text),
+            (.follow_up // "" | select(. != "") | "follow-up lane \(.)") ];
+    # a node that runs and is not placed after the merge by the pattern, or ""
+    def rerun_node: . as $l | [(.graph // {}) | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true)
+        | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))][0] // "";
+    # the user who marked the lane done (user_done) decided about its entries too. A follow-up lane
+    # holds close-on-merge only: its work is in the other lane
+    def entry_hold: if (.user_done // "") != "" then [] else after_merge_open end;
+    def finish_hold: entry_hold as $e | rerun_node as $n
+        | if ($e | length) > 0 then "planned after the merge: \([$e[].text] | join("; ")); next: do it, then lane.sh done-extra --lane \(.lane // "L") \([$e[] | "--met \(.n)"] | join(", then "))"
+          elif $n != "" then "node \($n) runs; next: it ends"
+          else "" end;'

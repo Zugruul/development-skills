@@ -150,8 +150,9 @@
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one is a
 #                                                 follow-up at the merge (it never reopens the lane).
-#                                                 --after-merge: work planned after the merge (close-on-merge
-#                                                 waits for it)
+#                                                 --after-merge: work planned after the merge: until it is met,
+#                                                 the merged lane stays MERGED with its agents (src/done.sh
+#                                                 finish_hold); only the user's word ends it before
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
