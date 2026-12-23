@@ -101,6 +101,23 @@ The orchestrator relays each dialog exactly, with the lane and the node. It answ
 
 The engine answers the folder trust dialog itself when you gave a standing answer **for that repository**: one recorded for the repository (`--repo`), or a text that names its folder or its path. An answer for another repository, or a text that names none, does not count, and the engine asks you.
 
+### An agent that waits for its brief
+
+A node runs only after its agent got the brief. Before that the node is `starting`, and the panel and `engine.sh why` say `waits for its brief`.
+
+A start can stop halfway, for example when the engine's step runs out of time. The next step goes on from the last finished one: it uses the same agent, writes the complete brief and sends it once. You do nothing.
+
+The engine does not send the brief when:
+
+- the input box of the agent holds text: your words stay as they are, and the brief waits until the box is empty;
+- an earlier send was not confirmed: the agent may have the brief, so it never gets it a second time by itself;
+- the lane is paused, or the node may not run now;
+- you reopened or adopted the agent.
+
+When a brief that should go out waits for more than 2 minutes, NEEDS YOU shows `Brief not sent: <lane> <node>` with the reason. The entry goes away when the node runs.
+
+A brief without the lane's own text is never sent. The start is refused before an agent is made, and the message names the missing file.
+
 ## Adopting an agent
 
 `adopt.sh --agent A --idea T --access read|write` makes a one-node lane around an agent that you started yourself. It:

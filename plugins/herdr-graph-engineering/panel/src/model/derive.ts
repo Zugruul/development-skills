@@ -168,11 +168,13 @@ export function laneKey(l: Lane): string {
 export function nowText(l: Lane): string {
   if (l.section === 'done' || l.section === 'closed') return '';
   const who = (n: GraphNode): string => {
+    // its agent has no brief yet (engine.sh start_node): it does not work, whatever Herdr shows
+    if (n.status === 'starting') return n.progress || 'starts';
     if (n.gate) return 'the gate runs; no agent works now';
     if (n.agent) return `${n.agent} ${n.background ? 'running (background)' : n.live || 'not live'}`;
     return 'no agent recorded';
   };
-  const parts = l.nodes.filter((n) => n.status === 'running').map((n) => `${n.node} (${who(n)})`);
+  const parts = l.nodes.filter((n) => n.status === 'running' || n.status === 'starting').map((n) => `${n.node} (${who(n)})`);
   return parts.length ? `now: ${parts.join('; ')}` : '';
 }
 

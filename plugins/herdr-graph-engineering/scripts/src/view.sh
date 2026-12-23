@@ -836,7 +836,9 @@ view_build() {
               # way): its heartbeat, while the node is recorded running
               | (if (($g.gate // "") != "" or ($g.run // "") == "command") and $s.status == "running" then ($l.gates[$n] // null) else null end) as $gt
               | (if $s.agent and ($a.status // "") == "blocked" then "blocked"
-                 elif IN($n; $afknodes[]) then "running" else $s.status end) as $st
+                 elif IN($n; $afknodes[]) then "running"
+                 # its agent exists and has no brief yet: a stopped start that goes on (engine.sh start_node)
+                 elif $s.status == "waiting" and ($s.start.agent // "") != "" then "starting" else $s.status end) as $st
               # a hook claim counts only for the run it was made in
               | (($l.claims[$n] // null) | if . != null and ($s.run // "") != "" and (.run // "") == $s.run then . else null end) as $cl
               # what drift.sh read, while the agent is still in the state it was read in
@@ -919,6 +921,7 @@ view_build() {
                                 + (if $locked then " · waiting for a lock" else "" end)
                                 + (if $gt.busy == true then " · quiet \($gt.quiet | dur), using the CPU" else "" end)
                             elif $background then "working: background shell"
+                            elif $st == "starting" then "waits for its brief"
                             elif $s.status == "running" and ($l.pattern // "") == "monitor" and ($g.agent // "") == "monitor" then
                                 "watching: \($l.inputs.targets // "")"
                             elif $s.status == "running" and $step != null then
@@ -964,7 +967,10 @@ view_build() {
           | (if $held_for != "" then ["PR #\($own.number) merged, follow-up: \($held_for)"]
              elif $merged == null then []
              elif ($l.state // "") == "merged" then ["PR #\($merged.number) merged; the engine releases its agents, then the lane is done"]
-             else [] end) as $merge_att
+             else [] end
+             # an open after-merge criterion in a state the line above does not cover (done, re-opened work)
+             + (if $held_for == "" and (($l.state // "") | IN("merged", "closed", "") | not) and (($l.settled // null) != null or ($l.state // "") == "done")
+                then [$l | after_merge_open[] | "planned after the merge: \(.text)"] else [] end)) as $merge_att
           # a queued or paused lane runs nothing by design, and a landable or merged lane, or one with every
           # node finished, has nothing left to run: never stuck
           | (if ($l | lstatus) == "open" and ($is_merged | not) and ($finished | not) and (($l.pattern // "") | IN("monitor", "ingest") | not)
@@ -1097,6 +1103,8 @@ view_build() {
           | ($imap["\($l.root)|\($l.lane)"] // false) as $ci_ignored
           | ($l | next_step_of($sec; $am; $waits; $qp; $ci_ignored)) as $next_step
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
+             # the reason of the lane type and the words of the user that name it ("" in an older lane file)
+             type_why: ($l | type_why), type_words: ($l | type_words),
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),

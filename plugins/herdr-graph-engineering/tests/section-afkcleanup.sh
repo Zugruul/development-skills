@@ -29,6 +29,8 @@ klane() { # lane [pattern]: a done lane whose pull request merged from its branc
     k lane set --repo "$K_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/9" >/dev/null
     (cd "$K_REPO" && HERDR_GRAPH_IN_TICK=1 bash "$PLUGIN/scripts/lane.sh" facts --repo "$K_REPO" --lane "$1" --key pr --value \
         "$(jq -cn --arg b "feat/$1" --arg h "$head" '{number: 9, url: "https://github.com/o/r/pull/9", state: "MERGED", headRefName: $b, headRefOid: $h, baseRefName: "main"}')" >/dev/null)
+    # a done lane has no node that runs (the engine started one while the lane was working)
+    yq -i '.nodes[] |= (.status = "done" | .result = "pass" | del(.claim))' "$K_DIR/$1.yaml"
     lane_done "$K_DIR/$1.yaml"
     kstate "$1"
 }

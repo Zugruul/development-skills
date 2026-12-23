@@ -23,7 +23,7 @@ echo "== gate-policy: the defaults per lane type, exact layout =="
 want="$HDR
   hotfix      local: none + self-review  remote: no CI wait       (default)
   fast        local: focused+shellcheck  remote: CI per ignore-ci (default)
-  solo        local: full + shellcheck   remote: CI per ignore-ci (default)
+  solo        local: focused+shellcheck  remote: CI per ignore-ci (default)
   pair        local: full + shellcheck   remote: CI + code review (default)
   preview     local: full + shellcheck   remote: CI + code review (default)
   atomic      local: full + shellcheck   remote: CI + code review (default)
@@ -119,6 +119,12 @@ gc session setting ci-local clear --repo "$G_REPO" >/dev/null
 rm -f "$G_REPO/.herdr-graph/settings.yaml"
 check "strict with no repository gate still asks, never fails" "MISSING GATE: this pattern runs the approved gate command" "$(gc lane new --repo "$G_REPO" --lane l4 --pattern solo --idea x 2>&1)"
 gc session setting gate-policy clear >/dev/null
+gd() { gc lane new --repo "$G_REPO" --lane l5 --pattern "$1" --idea x 2>&1; }
+check "solo with no gate: the question names the focused default" "the default for solo: the tests of the changed parts plus the lint of the changed files" "$(gd solo)"
+check_absent "pair keeps the full suite: no focused default" "the tests of the changed parts" "$(gd pair)"
+gc session setting gate-policy strict --repo "$G_REPO" >/dev/null
+check_absent "a repository with a policy keeps it: no focused default" "the tests of the changed parts" "$(gd solo)"
+gc session setting gate-policy clear >/dev/null
 
 echo "== gate-policy: every setting survives a compaction =="
 # r SCRIPT ARGS...: as the orchestrator's pane w1:p1, outside any repository
@@ -172,6 +178,13 @@ check "the reference holds the presets" "| \`ci-only\` |" "$ref"
 check "the reference says how it maps onto ignore-ci and ci-local" "ci-local" "$ref"
 check "the orchestrate skill points to the reference" "references/gate-policy.md" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 check "the README names the skill" "gate-policy" "$(plugin_docs)"
+check "the reference: solo has the focused local gate" "| \`solo\` | focused: the tests of the changed parts + the lint of the changed files |" "$ref"
+check "the reference: pair, preview, atomic and improve keep the full suite" "| \`pair\`, \`preview\`, \`atomic\`, \`improve\` | full suite + shellcheck |" "$ref"
+check "the reference tells solo from fast" "## \`solo\` or \`fast\`" "$ref"
+check "the reference has the one command" "--gate-policy <value> --input model=<model> --queued --after now" "$ref"
+check "the router tells solo from fast" "\`solo\` and \`fast\` run the same local tests" "$(cat "$PLUGIN/references/router.md")"
+check "the settings table has the default of solo" "solo focused + shellcheck" "$st"
+check "the orchestrate skill starts a lane with one command" "--gate-policy <value>" "$(cat "$PLUGIN/skills/orchestrate/SKILL.md")"
 
 echo "== gate-policy: none is an engine setting: gate and review nodes are skipped when they would start (item 21) =="
 gc lane new --repo "$G_REPO" --lane nn --pattern pair --idea x --gate "sleep 600" --branch feat/nn --owner graph >/dev/null 2>&1

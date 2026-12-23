@@ -78,7 +78,7 @@
 #       free text on stdin, one line at a time, through the placeholders (none: a pass-through)
 #   data-rules.sh purge --repo DIR --lane L
 #       the stored items of a stopped ingest lane go (ingest.sh purge); their ids stay known
-#   data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]
+#   data-rules.sh new-lane --lane NAME [--repo DIR] [--pattern P] [--why REASON] [--words WORDS] [--gate CMD]
 #       a lane from task text on stdin, sanitized first unless the rules are none: NEW LANE NAME: <idea>
 # The rule file is ${XDG_CONFIG_HOME:-~/.config}/herdr-graph/data-rules.yaml (mode 600), per user and
 # per computer, never in a repository. The rule file follows XDG_CONFIG_HOME, and HOME when
@@ -88,7 +88,9 @@
 # Exit codes: 0 ok, 2 usage, 3 rules missing or unconfirmed (status, profiles, mark, declare), 6
 # denied or undeclared (check), or nothing saved (setup, mark, declare).
 set -uo pipefail
-HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# no dirname: this script runs before each tool call
+case "${BASH_SOURCE[0]}" in */*) HERE="${BASH_SOURCE[0]%/*}/" ;; *) HERE=. ;; esac
+HERE="$(cd "$HERE" && pwd)"
 # shellcheck source=src/common.sh
 . "$HERE/src/common.sh"
 # shellcheck source=src/copies.sh
@@ -1390,17 +1392,20 @@ cmd_purge() {
     exec bash "$HERE/ingest.sh" purge --repo "${repo:-$(pwd)}" --lane "$lane"
 }
 
-# new-lane --lane NAME [--repo DIR] [--pattern P] [--gate CMD]: a lane from task text on stdin (in a
+# new-lane --lane NAME [--repo DIR] [--pattern P] [--why REASON] [--words WORDS] [--gate CMD] (--why, --words: as
+# lane.sh new, sanitized as the task text; pattern hotfix needs the words): a lane from task text on stdin (in a
 # terminal: lines up to one that holds only a dot, or the end of the input). Unless the rules are
 # none, the text goes through the placeholders before anything is stored; the idea is its first line.
 cmd_new_lane() {
-    local repo="" lane="" pattern=pair gate="" text="" l san idea tmp out
+    local repo="" lane="" pattern=pair gate="" why="" words="" text="" l san idea tmp out
     while [ $# -gt 0 ]; do
         case "$1" in
             --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
             --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
             --pattern) need_value "$1" $#; pattern="$2"; shift 2 ;;
             --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+            --why) need_value "$1" $#; why="$2"; shift 2 ;;
+            --words) need_value "$1" $#; words="$2"; shift 2 ;;
             *) usage "$USAGE" ;;
         esac
     done
@@ -1414,6 +1419,8 @@ cmd_new_lane() {
     dr_load
     if [ "$DR_STATE" = none ]; then san="$text"
     else san="$(printf '%s' "$text" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
+        why="$(printf '%s' "$why" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
+        words="$(printf '%s' "$words" | jq -Rr "$DR_SANITIZE_JQ"' scrub([])')" || die "the sanitizer failed: nothing is stored" 1
     fi
     idea="$(printf '%s\n' "$san" | grep -v '^[[:space:]]*$' | head -1 | tr -d '\000-\037' | cut -c1-120)"
     tmp="$(mktemp -d)" || die "could not make a temporary folder" 1
@@ -1425,7 +1432,8 @@ cmd_new_lane() {
         # one newline before >>> in every state: $(...) strips the last newline, the text of none keeps it
         printf '\n\n<<<\n%s\n>>>\n' "${san%$'\n'}"
     } >"$tmp/brief.md"
-    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" --input epic=none ${gate:+--gate "$gate"} 2>&1)" \
+    out="$(bash "$HERE/lane.sh" new --repo "${repo:-$(pwd)}" --lane "$lane" --pattern "$pattern" --idea "$idea" --brief "$tmp/brief.md" --input epic=none \
+        --why "${why:-the user typed the task through new-lane}" ${words:+--words "$words"} ${gate:+--gate "$gate"} 2>&1)" \
         || die "NOT CREATED: $(head -1 <<<"$out")" 6
     printf 'NEW LANE %s: %s\n' "$lane" "$idea"
 }
@@ -2031,6 +2039,13 @@ dr_shell_roots() {
     done
 }
 
+# A hook that runs past the client's limit (20 s) lets the call run. The parts of a call have no limit in
+# number, and some need a process each. So a part that needs one after DR_GUARD_LIMIT seconds is refused:
+# the last parse (DR_PARSE_LIMIT) still ends before the hook limit.
+DR_GUARD_LIMIT=10
+DR_GUARD_T0=0
+dr_in_time() { [ $((SECONDS - DR_GUARD_T0)) -lt "$DR_GUARD_LIMIT" ] || dr_deny "the guard could not read this call in time, so it may not run."; }
+
 # kind call-json covers-json who: deny a protected path or pane the session may not handle
 dr_guard_protected() {
     local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
@@ -2043,6 +2058,7 @@ dr_guard_protected() {
         # rule 1: each word that names the protected folder of a lane folder, or protected/<area> alone
         while IFS= read -r p; do
             [ -n "$p" ] || continue
+            dr_in_time
             dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
         done < <(printf '%s\n' "$norm" | grep -oE "$DR_PROTECTED_WORD_RE" 2>/dev/null)
         # rule 1, a search root above or at the folder: each recursive reader of the call; a cd in
@@ -2056,8 +2072,13 @@ dr_guard_protected() {
                 case "$cdto" in '' | - | '~'* | *'$'* | *'`'*) scwd="/" ;; /*) scwd="$cdto" ;; *) scwd="$scwd/$cdto" ;; esac
                 continue
             fi
+            # no name of a reader of dr_shell_roots in the part: no root, and no process for it
+            case "$seg" in *grep* | *rg* | *ag* | *ack* | *fd* | *find* | *tree* | *du* | *tar* | *zip* | *rsync* | *scp* | *mv* | *7z* | *ls* | *cp*) ;; *) continue ;; esac
+            dr_in_time
             while IFS= read -r root; do
-                [ -z "$root" ] || dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
+                [ -n "$root" ] || continue
+                dr_in_time
+                dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
             done < <(dr_shell_roots "$seg" "$scwd")
         done < <(printf '%s\n' "$norm" | tr '|;&\n' '\n\n\n\n')
         [ -n "$ld" ] || return 0
@@ -2066,6 +2087,7 @@ dr_guard_protected() {
         # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
         while IFS= read -r seg; do
             [[ "$seg" =~ (^|[[:space:]/])(herdr|hx|hx\.sh)[[:space:]]+pane[[:space:]]+(read|listen)($|[[:space:]]+(.*)$) ]] || continue
+            dr_in_time
             id="$(printf '%s' "${BASH_REMATCH[5]}" | tr ' ' '\n' | grep -v '^-' | head -1)"
             need="$(dr_pane_need "$ld" "$id")"
             miss="$(dr_uncovered "$need" "$cv")"
@@ -2132,6 +2154,69 @@ dr_guard_path() {
     [ -z "$miss" ] || dr_deny "this session runs on $who. It may not use the protected folder of a lane marked $miss ($p). An agent on an allowed profile reads it."
 }
 
+# ---- the short check: a shell call that no rule can refuse (references/data-rules.md, "The short check") ----
+
+# It only ever answers "harmless". Any other answer, an error, a time limit or an input it does not know
+# means: run the complete check. It reads the call with the same jq code as the complete check (the
+# classifier, ptyhit, hits, the checks of the rule file), in one process. A call is harmless when:
+#   - the input is one JSON value, a shell call of at most DR_SHORT_MAX characters, all of them printable
+#     ASCII, a tab or a new line;
+#   - its text, without quotes and backslashes and in any case, holds no word that rules 1, 2 and 5 and
+#     the lane-agent rules need for a refusal. This is wider than the rule in each case: the word alone,
+#     anywhere, sends the call to the complete check;
+#   - no word of it is a program that reads or moves a folder tree (dr_shell_roots), and grep, ls and cp
+#     have no option that does;
+#   - it holds no variable, no command substitution and no eval, or no part of it runs a pty wrapper (rule 5);
+#   - rule 4 finds no marked host and no marked command, in each state the rule file can be in: its
+#     answer, and unconfirmed (the built-in vendors too). So the hash of the file is not needed.
+# A new refusal rule for shell calls needs its word here, and its cases in tests/_guardcases.sh.
+DR_SHORT_MAX=16000
+# jq with $client $d (the rule file, null with no file), $b $tags $checks, and the hook input
+DR_SHORT_JQ='
+def classify: '"$DR_GUARD_CLASSIFY_JQ"'
+;
+def problems: '"$DR_VALIDATE_JQ"'
+;
+def status($state): "" as $reason | "" as $code | "" as $file | $b as $builtin | '"$DR_STATUS_JQ"'
+;
+'"$DR_MATCH_LIB"'
+def none_of(f): any(f; .) | not;
+[inputs] | select(length == 1) | .[0] | classify | select(.kind == "shell") | .text as $text
+| select(($text | length) <= $max and ($text | test("[^\\t\\n -~]") | not))
+| ($text | gsub("[\"'"'"'\\\\]"; "")) as $norm | ($norm | ascii_downcase) as $low
+| select(none_of(("data-rules", "data-request", "fetch.sh", "herdr_graph", "protected") as $x | $low | contains($x)))
+| select($low | test("(herdr|hx|hx\\.sh)\\s+pane") | not)
+| select($text | ascii_downcase | test("git(\\s+-c\\s+\\S+)?\\s+(commit|tag)|gh\\s+(pr|issue|release)\\s+(create|edit|comment|review)") | not)
+| [$norm | splits("[|;&\\s]+")] as $words
+| [($words[], ($norm | splits("[|;&\\s()<>{}$`=]+"))) | sub("^.*/"; "")] as $names
+| select(none_of($names[] | IN("rg", "ag", "ack", "ack-grep", "fd", "fdfind", "find", "tree", "du", "tar", "zip", "rsync", "scp", "mv", "7z")))
+| any($words[]; IN("--recursive", "--dereference-recursive", "--directories=recurse", "--archive")) as $long
+| select(none_of(({"grep": "[rR]", "egrep": "[rR]", "fgrep": "[rR]", "zgrep": "[rR]", "ls": "R", "cp": "[rRa]"} | to_entries[]) as $r
+    | any($names[]; . == $r.key) and ($long or any($words[]; test("^-[^-]") and test($r.value)))))
+| select(($norm | test("[$`]|eval") | not) or [ptyhit($norm)] == [false])
+| select($d == null or ([$d | problems] == []))
+| [if $d == null then "missing" else "unconfirmed", $d.answer end | . as $st | $d | status($st) | table(.; $d; $b)] as $tables
+# the hosts and commands of every table together, so that the text is parsed once
+| (reduce ($tables[] | to_entries[]) as $e ({}; .[$e.key].hosts += $e.value.hosts | .[$e.key].commands += $e.value.commands)) as $all
+| select(($tables | length) > 0 and [hits($all; $text)] == [[]])
+| "harmless"'
+
+# input client -> 0 when the short check proves the call harmless. Its time limit is short, so that the
+# complete check after it still ends before the hook limit.
+dr_guard_harmless() {
+    local f="${XDG_CONFIG_HOME:-$HOME/.config}/herdr-graph/data-rules.yaml" doc=null r
+    # a session with a verify file has rules of its own (rule 5): the complete check
+    [ -z "${HERDR_GRAPH_VERIFY_FILE:-}" ] || return 1
+    # an input too long for it: no parse at all (a call of DR_SHORT_MAX characters, and its other fields)
+    [ "${#1}" -le $((DR_SHORT_MAX * 2)) ] || return 1
+    if [ -f "$f" ]; then
+        doc="$(yq -o=json -I0 '.' "$f" 2>/dev/null)" && [ -n "$doc" ] || return 1
+    fi
+    r="$(DR_PARSE_LIMIT=2; dr_parse_jq -nr --arg client "$2" --argjson max "$DR_SHORT_MAX" --argjson d "$doc" --argjson b "$BUILTIN_VENDORS" \
+        --argjson tags "$DR_TAGS" --argjson checks "$DR_CHECKS" "$DR_SHORT_JQ" <<<"$1" 2>/dev/null)" || return 1
+    [ "$r" = harmless ]
+}
+
 cmd_guard() {
     local client=claude in c kind text tool j covers verdict who p msg r5
     while [ $# -gt 0 ]; do
@@ -2140,7 +2225,10 @@ cmd_guard() {
             *) usage "$USAGE" ;;
         esac
     done
+    DR_GUARD_T0=$SECONDS
     in="$(cat)"
+    ! dr_guard_harmless "$in" "$client" || exit 0
+    # the complete check
     c="$(jq -c --arg client "$client" "$DR_GUARD_CLASSIFY_JQ" <<<"$in" 2>/dev/null)" || c=""
     [ -n "$c" ] || dr_deny "the guard could not read this tool call, so it may not run."
     kind="$(jq -r '.kind' <<<"$c")"
@@ -2737,7 +2825,7 @@ cmd_protected_request() {
     while [ -f "$(lane_dir "$repo")/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ] || [ -f "$(lane_dir "$repo")/closed/protected-$(slug "$src" | cut -c1-12)-$n.yaml" ]; do n=$((n + 1)); done
     lane="protected-$(slug "$src" | cut -c1-12)-$n"
     out="$(HERDR_GRAPH_DR_INTERNAL=1 bash "$HERE/lane.sh" new --repo "$repo" --lane "$lane" --pattern protected --input epic=none --idea "Protected request to $src: $what" \
-        --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
+        --why "a request to a protected source" --input "source=$src" --input "what=$what" --input "why=$why" ${pws:+--workspace "$pws"} 2>&1)" || die "NOT CREATED: $(head -1 <<<"$out")" 6
     bash "$HERE/lane.sh" mark --repo "$repo" --lane "$lane" --tags "$tw" --from "protected request to $src" >/dev/null || die "the lane $lane could not be marked" 1
     # the node waits for the request: the engine never asks it as a human node
     bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node request --status running --note "waits for data request $lane-dr1" >/dev/null 2>&1 || true

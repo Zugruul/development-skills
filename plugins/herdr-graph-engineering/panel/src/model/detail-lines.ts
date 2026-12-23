@@ -410,7 +410,9 @@ function infoLines(lane: Lane, now: string, width: number): Line[] {
     fitSegs([seg(k.padEnd(8), 'grey'), seg(v, color)], width, 8);
   const out: Line[] = [
     ...fact('state', `${lane.section} for ${duration(lane.state_since, now) || '?'}`),
-    ...fact('pattern', lane.pattern_name),
+    // the lane type with its reason, then the words of the user that name it
+    ...fact('type', `${lane.pattern ?? lane.pattern_name}${lane.type_why ? `: ${lane.type_why}` : ''}`),
+    ...(lane.type_words ? fact('words', lane.type_words) : []),
     ...fact('branch', lane.branch),
     ...fact('repo', lane.repo),
     ...fact('owner', lane.owner),

@@ -26,9 +26,17 @@ The tick runs after every event and on a one-minute timer (`engine.sh loop`). He
 
 The timer runs only the newest copy of the plugin. Each copy (a checkout, the Herdr install, the cache of each client) records itself in the state file `copies` when it ticks. A timer of an older copy, or of a removed copy, hands over to the newest copy that it knows. When no copy is left, it ends and frees its lock. `loop.log` names the copy that started the timer and the command that asked for it. A watchdog stops a loop child that hangs: `herdr agent list` after 10 s, `ghfacts.sh fetch` after 60 s, a tick after its budget plus 75 s.
 
-A tick skips a lane whose inputs did not change since its last full run, and prints the lines of that run again. The inputs are the lane file, the view, the GitHub facts cache, the `HERDR_GRAPH_*` settings and the watched files (the other files of the lane folder, the git refs, the state folder and the config folder). The files that the tick and its helpers write on every tick are not watched files: the standup view (`view-standup*`), the counts per epic (`view-epics*`) and the epics folder, the agent reads (`live.json`, `busy.json`: the view holds them), the monitors' data streams (`streams/`), the hooks' pane index (`panes/` in the state folder), git's reflogs and `ORIG_HEAD`/`FETCH_HEAD`. Before, they made every next tick see a change, so no lane was ever skipped. A lane runs fully again at least every `HERDR_GRAPH_TICK_SKIP_MAX` seconds (300). Thus a rule that waits for time fires at most 300 s later. `HERDR_GRAPH_TICK_SKIP_MAX=0` turns the skip off. A tick of 50 unchanged lanes takes about 2 s and 4 `jq` starts per lane (before: about 18 s and 66 `jq` starts per lane).
+A tick skips a lane whose inputs did not change since its last full run, and prints the lines of that run again. The inputs are the lane file, the view, the GitHub facts cache, the `HERDR_GRAPH_*` settings and the watched files (the other files of the lane folder, the git refs, the state folder and the config folder). The files that the tick and its helpers write on every tick are not watched files: the standup view (`view-standup*`), the counts per epic (`view-epics*`) and the epics folder, the agent reads (`live.json`, `busy.json`: the view holds them), the monitors' data streams (`streams/`), the hooks' pane index (`panes/` in the state folder), git's reflogs and `ORIG_HEAD`/`FETCH_HEAD`. In `claims/`, `gates/` and `merge/` only the files of the open lanes count: the sweep does not look at the files of closed lanes there, nor in `closed/cleared/`. The sweep also removes the `.tick-skip` entries of lanes that are not open. Before, they made every next tick see a change, so no lane was ever skipped. A lane runs fully again at least every `HERDR_GRAPH_TICK_SKIP_MAX` seconds (300). Thus a rule that waits for time fires at most 300 s later. `HERDR_GRAPH_TICK_SKIP_MAX=0` turns the skip off. A tick of 50 unchanged lanes takes about 2 s and 4 `jq` starts per lane (before: about 18 s and 66 `jq` starts per lane).
 
-An event (`notify.sh signal`, the orchestrator's look: `notify.sh reconcile`) ticks only the repositories whose inputs changed since their `view.json` (`drift.sh` event_tick). A repository is ticked when its `view.json` is missing or older than `HERDR_GRAPH_EVENT_TICK_AGE` seconds (two loop intervals, 120), when a file of its lane folder (also `live.json` or `busy.json` with new claims or verdicts), of the state folder or of the config folder is newer than its `view.json`, or when an agent of its open lanes is not in the state (status, seq) that its view shows. The other repositories keep their view; the engine loop ticks every repository anyway. Before, each event ran a full tick of every repository: with 15 lanes over 4 repositories, about 10 s a pass in a trial. Now an unchanged pass takes about 1 s, and a pass with one changed agent about the tick of its one repository. The time log records each event tick as `event-tick:N` (N repositories ticked; `all` with `HERDR_GRAPH_EVENT_TICK_ALL=1`, the old path).
+An event (`notify.sh signal`, the orchestrator's look: `notify.sh reconcile`) ticks only the repositories whose inputs changed since their `view.json` (`drift.sh` event_tick). A repository is ticked when its `view.json` is missing or older than `HERDR_GRAPH_EVENT_TICK_AGE` seconds (two loop intervals, 120), when a file of its lane folder (also `live.json` or `busy.json` with new claims or verdicts), of the state folder or of the config folder is newer than its `view.json`, or when an agent of its open lanes is not in the state (status, seq) that its view shows. The other repositories keep their view; the engine loop ticks every repository with an open lane anyway. Before, each event ran a full tick of every repository: with 15 lanes over 4 repositories, about 10 s a pass in a trial. Now an unchanged pass takes about 1 s, and a pass with one changed agent about the tick of its one repository. The time log records each event tick as `event-tick:N` (N repositories ticked; `all` with `HERDR_GRAPH_EVENT_TICK_ALL=1`, the old path).
+
+A repository is idle when it has no open lane and no queued lane. A pass over all repositories (the engine loop, `engine.sh tick` and `facts --refresh` with no `--repo`, `status.sh`, the event tick) ticks an idle repository in these cases (`scripts/src/tickskip.sh` `idle_due`):
+
+- Something in it changed since its last full tick: a file of its lane folder that the tick itself does not write, a closed lane, or its git folder (a branch, a commit, a worktree).
+- A tick request waits, or it has no `view.json` yet.
+- Its last full tick is `HERDR_GRAPH_IDLE_TICK` seconds old (540; `0` ticks it on every pass). With the 60 s timer, late work there (the cleanup of a closed lane) waits 10 minutes at most.
+
+A new, queued, restored or adopted lane makes the repository not idle, so the next pass ticks it. A command that names the repository (`--repo`, a lane write, `engine.sh close`) ticks it at once. A change in the state folder or the config folder (a session, a setting of all repositories) does not make an idle repository due: it follows at its next tick.
 
 The lanes pass (`signal.sh`, coalesced as `lanes`) runs `notify.sh signal`, which waits the gap of the event chain (5 to 10 s). While a "stopped" event waits for its hold, the pass also sleeps the hold (31 s) and looks once more. `coalesce/lanes.jsonl` counts these waits as `wait_ms`, not `work_ms` (`src/coalesce.sh`: the holder's note `COALESCE_NEST`, `coalesce_sleep`). Before, they counted as work: 6 to 9 s a pass with the gap, 32 to 41 s with the hold, while the real work of a pass with 15 lanes over 4 repositories was about 0.7 s in a trial. The pass waits for no engine tick. `drift.sh` (the agents' screens and the event tick) took 20 to 92 s of the pass on a busy host, so `notify.sh signal` starts it as a background job, coalesced as `signal-drift` (its times: `coalesce/signal-drift.jsonl`). The pass reads `view.json` as it is. When the job ends, it runs `notify.sh signal --read`, a look that starts no job, and that look brings the events of what the job changed. A signal asks for the job with the file `coalesce/signal-drift.want`, so a signal that folds into a running pass also gets its job. The time log records the steps of each scan as `step:scan-drift` (about 0 in `notify.sh signal`), `step:scan-view`, `step:scan-panes`, `step:scan-feedback`, `step:scan-events`, `step:scan-remind` and `step:scan-refresh`, and those of `notify.sh signal` as `step:push` and `step:reload-push`.
 
@@ -270,7 +278,7 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
 - The plugin's hooks load in every chat where the plugin is enabled.
 - In a pane that is not a lane agent's pane and not the orchestrator's pane, they exit after one file test.
 - In a lane pane they print nothing, decide nothing and always exit 0.
-- No hook guards or blocks a command.
+- No hook of the graph guards or blocks a command of a lane agent. In the orchestrator's chat, one hook stops a foreground wait (below). The guard of the [data rules](../references/data-rules.md) is separate and runs in every session.
 
 Both parts must be installed and current:
 
@@ -278,6 +286,39 @@ Both parts must be installed and current:
 - the Herdr plugin: events, push and panel. You install and update it separately.
 
 Codex asks you to review and trust plugin hooks. Until you trust them, only the sweep, result files and screens report for Codex agents.
+
+## Chat rules and the wait hook
+
+The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll. The first line is their number (`RULES 1`). Raise the number with each change of the text.
+
+**Each orchestrator session gets a version one time.** The session file records the number and the time. The rules come:
+
+- with `start.sh`, at each session start and after a compaction, because the chat is then new;
+- with the resume block, when `resume.sh` runs in the chat;
+- in the wake after a plugin update, when the chat has an older number;
+- with the next message, when the chat has an older number or none. A session that already runs gets them so, with no reload;
+- with the first stopped wait, when the chat has no rules yet.
+
+**The hook** (`hook.sh send`) stops a shell command of this chat that waits 5 s or more in the foreground. `src/waits.awk` reads the command as a shell does and adds up its waits:
+
+| Counted | Not counted |
+| --- | --- |
+| `sleep`, with a unit, in a chain, a subshell, `$(...)`, `bash -c`, `eval`, `ssh HOST CMD` | Quoted text, a here-document, a comment, a file name, a commit message, a search |
+| A loop: its count times its body. A count that is not known has no end | `CMD &`, until a `wait` in the same command |
+| `wait.sh`, `await.sh`, `await-env.sh`, `pr-ci.sh --wait`, `gate.sh` without `--detach`, `listen.sh`, `events.sh watch`, `herdr agent wait`, `herdr agent prompt --wait` without `--until working` | A file that has a sleep in it: no file is opened |
+| `gh run watch`, `--watch`, `npm run watch`, `tail -f`, `watch`, `journalctl -f`, `docker logs -f`, `kubectl wait`, `kubectl get -w`, `aws ... wait`, also with options before the subcommand | A command in the background of the client, a subagent, a call that the client stops before 5 s, `bash -n FILE` |
+
+- It only denies, with the reason and the right way in two lines. It never answers "allow" and never changes a command. Thus the client's permission prompts and the data rules guard decide as before.
+- It acts only in the pane of the orchestrator. A lane agent, a gate, the engine and each other session keep their behaviour.
+- A harmless command starts no process: the hook first looks for the words of `src/wait-words`, with builtins only.
+- A wait that `src/waits.awk` learns also needs a word in `src/wait-words`, else the hook never reads the command. A test compares the two.
+- It is no complete wall. It does not see a wait in another language (`python -c`), an alias, a command name that the shell builds, or a command that runs in a container (`docker exec`, `kubectl exec`).
+
+**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 1: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
+
+**An update while a session runs.** The client keeps the hook files that it loaded. Those files give each call to the installed copy when the engine loop runs another version, so a later rule needs no reload. A copy from before this feature does not do that: it misses a command that names no `herdr`, such as a plain `sleep 45`, until `/reload-plugins` (Claude Code), a new chat (Codex) or a new start (OpenCode). Its rules still come with the next message.
+
+The setting `wait-guard` turns the hook off (`/herdr-graph-engineering:settings wait-guard off`). It is on by default.
 
 ## Watching events from outside
 

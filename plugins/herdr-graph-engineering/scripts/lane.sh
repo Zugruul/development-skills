@@ -14,6 +14,13 @@
 #               [--branch-new | --reuse-branch]   a branch B that exists (locally or as the push remote's tracking
 #               ref) and is not its base (--base, else the remote's primary branch) is refused (BRANCH EXISTS, 6)
 #               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B
+#               [--why REASON] [--words WORDS]   why this lane type, and the user's words that name it (one line each,
+#               kept as .type_why and .type_words). Prints a line TYPE <lane> <type>: <reason> (words: "..."). Pattern
+#               hotfix without --words is refused (HOTFIX WITHOUT WORDS, 6). Warnings, never a stop: fast without
+#               --words, any type without --why (NO REASON), a --gate that the pattern has no gate node for (GATE UNUSED)
+#               [--gate-policy VALUE]   the lane's own gate policy (references/gate-policy.md), set before the lane exists, so
+#               no tick sees the lane without it: a preset (hotfix, fast, strict, ci-only, none) or the user's text (words
+#               with a space between them). The same as session.sh setting gate-policy ... --lane L, in the session of --owner
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
@@ -146,8 +153,9 @@
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one
 #                                                 opens the lane again, working until it is met.
-#                                                 --after-merge: work planned after the merge (close-on-merge
-#                                                 waits for it)
+#                                                 --after-merge: work planned after the merge: until it is met,
+#                                                 the merged lane stays MERGED with its agents (src/done.sh
+#                                                 finish_hold); only the user's word ends it before
 #   lane.sh supersede --lane L --text BY          engine.sh close-on-merge, on a verified merge with nothing
 #                                                 planned after it: every unmet criterion (not after-merge)
 #                                                 gets .superseded {by, at}; its text stays, it is never met
@@ -203,6 +211,13 @@
 #                                                 [--trust AGENT --pane P [--need ID]]: its new agent waits on the folder
 #                                                 trust dialog; kept as .trust (with the id of its NEEDS YOU
 #                                                 item), reused by the next start, which removes that item
+#                                                 --release --pid P: only while P holds the claim
+#   lane.sh start-step --lane L --node N --step agent|brief|sending|sent|unsure [--pid P] [--request OBJ] [--text T]
+#                                                 engine.sh start: the last finished step of a start that is not
+#                                                 over, as .nodes[N].start (agent, pane, tab, kind, run, output, head,
+#                                                 sum, seq, round, since, tries), so that a stopped start goes on
+#                                                 from it. --pid P: refused (6) unless P holds the claim. Gone once
+#                                                 the node runs (lane.sh node --status running --run-id ID)
 #   lane.sh close --lane L [--permission TEXT]    move the file to closed/. Only inside engine.sh close (its mark
 #                                                 HERDR_GRAPH_ENGINE_CLOSE=1), which checks the permission and reads
 #                                                 the PR again; refused (exit 6) otherwise. Only a
@@ -483,13 +498,13 @@ switch_running() {
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
+typewords="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
-review="" urls="[]" djson="" dfrom=""
+review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod="" gpol=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -511,10 +526,13 @@ while [ $# -gt 0 ]; do
             inputs="$(jq -cn --argjson i "$inputs" --arg k "${2%%=*}" --arg v "${2#*=}" '$i + {($k): $v}')"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --gate-unchecked) gate_unchecked=1; shift ;;
+        --gate-policy) need_value "$1" $#; gpol="$2"; shift 2 ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
         --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
+        --run-id) need_value "$1" $#; nrun="$2"; shift 2 ;;
+        --step) need_value "$1" $#; sstep="$2"; shift 2 ;;
         --wait-reason) need_value "$1" $#; creason="$2"; shift 2 ;;
         --trust) need_value "$1" $#; ctrust="$2"; shift 2 ;;
         --need) need_value "$1" $#; cneed="$2"; shift 2 ;;
@@ -556,6 +574,7 @@ while [ $# -gt 0 ]; do
         --output) need_value "$1" $#; output="$2"; shift 2 ;;
         --goal) need_value "$1" $#; goal="$2"; shift 2 ;;
         --why) need_value "$1" $#; why="$2"; shift 2 ;;
+        --words) need_value "$1" $#; typewords="$2"; shift 2 ;;
         --brief) need_value "$1" $#; brief="$2"; shift 2 ;;
         --from) need_value "$1" $#; from="$2"; shift 2 ;;
         --name) need_value "$1" $#; name="$2"; shift 2 ;;
@@ -607,6 +626,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 require_tools jq yq git
+[ -z "$gpol" ] || [ "$cmd" = new ] || die "--gate-policy is only for lane.sh new; for a lane that exists: session.sh setting gate-policy <value> --repo DIR --lane L" 2
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 # a plain folder (no git): its lanes belong to the plain-folder home (src/common.sh repo_or_home);
 # lane.sh new makes the home once and gives the lane the folder as its target input
@@ -773,6 +793,14 @@ gate_missing() {
         # no command in it: a statement, whose PATH (and unknown value) the later commands keep
         [ "$cmd" -eq 1 ] || gpath="$spath" unknown="$sunknown"
     done
+}
+
+# squeeze TEXT: the text on one line, each run of spaces, tabs and newlines one space, none at the ends
+squeeze() {
+    case "$1" in
+        *[[:cntrl:]]* | *'  '* | ' '* | *' ') printf '%s' "$1" | LC_ALL=C tr -s '[:cntrl:][:space:]' ' ' | sed 's/^ //; s/ $//' ;;
+        *) printf '%s' "$1" ;;
+    esac
 }
 
 # check_gate CMD: dies when a command of the gate is not found, unless --gate-unchecked was given
@@ -997,6 +1025,25 @@ new)
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
     fi
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' must be a lowercase slug of at most 24 characters, for example $(slug "$lane")" 2
+    # the reason of the type and the words of the user that name it, each on one line. Only the user makes a
+    # hotfix (no gate, no review): without their words it is refused before anything is stored
+    why="$(squeeze "$why")" typewords="$(squeeze "$typewords")"
+    if looks_secret "$why"$'\n'"$typewords"; then die "SECRET: --why or --words looks like it holds a token, key or password; it is never stored" 2; fi
+    if [ "$pattern" = hotfix ] && [ -z "$typewords" ]; then
+        die "HOTFIX WITHOUT WORDS: a hotfix lane has no gate and no review, so only the user picks it: pass --words \"<the user's words>\" (AFK does not replace them). Without them the normal type is solo: --pattern solo --why \"<reason>\"" 6
+    fi
+    # the lane's own gate policy: one word is a preset, more words are the user's text
+    gpreset="" gptext=""
+    if [ -n "$gpol" ]; then
+        gpol="$(squeeze "$gpol")"
+        case "$gpol" in
+            *' '*) gpreset=custom gptext="$gpol" ;;
+            custom) die "--gate-policy takes the text itself: --gate-policy \"<what must pass locally and on GitHub>\"" 2 ;;
+            *) gpreset="$gpol" ;;
+        esac
+        gp_check_value "$gpreset" "$gptext"
+        if looks_secret "$gptext"; then die "SECRET: --gate-policy looks like it holds a token, key or password; it is never stored" 2; fi
+    fi
     # a prepared brief (every lane): it must exist; the first agent node gets it as its brief
     [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
     [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
@@ -1061,12 +1108,15 @@ new)
         cil="$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)"
         # no explicit ci-local value: a set gate-policy that asks for the full suite takes the
         # repository's gate when there is one (src/gatepolicy.sh); else the question as before
-        [ "$cil" != off ] || [ -z "$rgate" ] || ! gp_takes_repo_gate "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" || cil="on (gate-policy)"
+        gpnew="$(gp_new_preset "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" "$gpreset")"
+        [ "$cil" != off ] || [ -z "$rgate" ] || [ "$gpnew" != strict ] || cil="on (gate-policy)"
         case "$cil" in
             on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
                  gate="$rgate" ;;
             *) rec=""
                [ -z "$rgate" ] || rec=" (recommended: the repository's gate: $rgate)"
+               [ -n "$rgate" ] || ! gp_focused_default "$gpnew" "$pattern" ||
+                   rec=" (the default for $pattern: the tests of the changed parts plus the lint of the changed files)"
                die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it$rec" 2 ;;
         esac
     fi
@@ -1121,10 +1171,21 @@ new)
         pbrief="$dir/briefs/$lane.md"
         if ! { mkdir -p "$dir/briefs" && cp "$brief" "$pbrief"; }; then unlock; die "could not keep the brief in $dir/briefs" 1; fi
     fi
+    # its own gate policy first: a lane that a tick can see always has it. Stored in the session that the
+    # engine reads for this lane (its owner's)
+    gpsess="$(lane_session "" "$owner")"
+    if [ -n "$gpreset" ]; then
+        gpargs=(setting gate-policy "$gpreset" --repo "$repo" --lane "$lane" --session "$gpsess")
+        [ -z "$gptext" ] || gpargs+=(--text "$gptext")
+        if ! gpout="$(bash "$HERE/session.sh" ${gpargs[@]+"${gpargs[@]}"} 2>&1)"; then
+            unlock; die "NO LANE MADE: the gate policy of $lane was not stored: $gpout" 1
+        fi
+    fi
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ$STEP_NORM_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" \
+        --arg why "$why" --arg words "$typewords" "$STATE_JQ$STEP_NORM_JQ"'
         (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
         | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
@@ -1134,6 +1195,7 @@ new)
          graph: ($p.nodes | map_values(walk(fill) | step_norm)), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
+        + (if $why != "" then {type_why: $why} else {} end) + (if $words != "" then {type_words: $words} else {} end)
         + (if $np != "" then {not_production: $np} else {} end)
         + (if $pbrief != "" then {brief: $pbrief} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
@@ -1152,10 +1214,27 @@ new)
                   + (if $qpath != "" then {path: $qpath} else {} end))
               | .history += ["\($now) lane queued: starts when \($after)"]
           else . end
-        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || exit 1 # write_yaml said why; no epic gets this lane
+        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || {
+        [ -z "$gpreset" ] || bash "$HERE/session.sh" setting gate-policy clear --repo "$repo" --lane "$lane" --session "$gpsess" >/dev/null 2>&1
+        exit 1 # write_yaml said why; no epic gets this lane
+    }
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
+    # the start line: the type with its reason and the user's words
+    printf 'TYPE %s %s\n' "$lane" "$(jq -rn --arg p "$pattern" --arg f "$pwhere" --arg y "$why" --arg w "$typewords" "$LANE_TYPE_JQ"' {pattern: $p, pattern_from: $f, type_why: $y, type_words: $w} | type_text')"
+    if [ -n "$gpreset" ]; then printf 'GATE POLICY %s %s\n' "$lane" "$gpreset${gptext:+: $gptext}"
+    else
+        # a policy stored before for this name (a closed lane had it, or the user set it first) applies: say so
+        gpold="$(gp_resolve "$(session_json "$gpsess")" "$(gp_root "$repo")" "" "$lane")"
+        case "$gpold" in *$'\t'lane$'\t'*) printf 'GATE POLICY %s %s (set before for this name; session.sh setting gate-policy clear --repo DIR --lane %s removes it)\n' "$lane" "${gpold%%$'\t'*}" "$lane" ;; esac
+    fi
+    # warnings, never a stop, and only for a lane that was made: a caller shows the first line of a refusal
+    [ -n "$why" ] || printf 'WARNING: NO REASON: no --why "<reason>" for lane type %s; the panel and the resume block show the type alone\n' "$pattern" >&2
+    [ "$pattern" != fast ] || [ -n "$typewords" ] ||
+        printf 'WARNING: FAST WITHOUT WORDS: fast is for when the user asks for it; pass --words "<the user'"'"'s words>", or use solo\n' >&2
+    [ -z "$gate" ] || jq -e 'any(.nodes[]; (.gate // "") != "")' <<<"$pjson" >/dev/null ||
+        printf 'WARNING: GATE UNUSED: %s has no gate node, so nothing runs the gate command: %s\n' "$pattern" "$gate" >&2
     if [ -n "$epic_in" ]; then
         epic_lane_changed "$repo" "$lane" "" "$epic_in"
         printf 'EPIC %s %s · %s\n' "$lane" "$epic_in" "$EPIC_NAME"
@@ -1282,6 +1361,12 @@ node)
     [ "$by" != user ] || [ -n "$text" ] || die "a skip by the user keeps the user's words: pass --text" 2
     case "$by" in agent | blocked | setting) [ -n "$text" ] || die "a skip by $by keeps the reason: pass --text" 2 ;; esac
     [ -z "$why" ] || [ -n "$goal" ] || die "--why goes only with --goal" 2
+    # --run-id: the run id the brief was sent with (engine.sh start_node, report.sh). A node that is already
+    # past the start of that run keeps its record: a report can come before the start records running
+    if [ "$status" = running ] && [ -n "$nrun" ]; then
+        IFS=$'\t' read -r x k < <(read_json "$file" | jq -r --arg n "$node" '.nodes[$n] | [(.status // "-"), (.run // "-")] | @tsv')
+        if [ "$k" = "$nrun" ]; then case "$x" in waiting | starting) ;; *) printf 'RUN %s\n' "$nrun"; exit 0 ;; esac; fi
+    fi
     [ -z "$goal" ] || goal_check --goal "$goal" 160
     [ -z "$brief" ] || goal_check --brief "$brief" 1024
     [ -z "$from" ] || goal_check --from "$from" 1024
@@ -1317,7 +1402,7 @@ node)
         | (if $s == "running" then del(.disposed) else . end)
         # each start: the head it starts at, and its run count; a node that runs again after it was
         # over starts a new round of the lane (.round keys the threads file, engine.sh threads_inputs)
-        | (if $s == "running" and $old.status != "running" then .nodes[$n].start_head = $bh | .nodes[$n].runs = (($old.runs // 0) + 1) else . end)
+        | (if $s == "running" and $old.status != "running" then .nodes[$n].start_head = (if $given then $old.start.head // $bh else $bh end) | .nodes[$n].runs = (($old.runs // 0) + 1) else . end)
         | (if ($s | IN("running", "waiting")) and (($old.status // "") | IN("done", "failed", "skipped")) then .round = ((.round // 0) + 1) else . end)
         # the retry_post lane.sh retry kept is read once, by the brief of this start (engine.sh start_node)
         | (if $s == "running" then del(.nodes[$n].retry_post) else . end)
@@ -1327,6 +1412,9 @@ node)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
         | .nodes[$n].rev = (($old.rev // 0) + 1)
         | (if $sum != "" then .nodes[$n].summary = $sum elif $ref != "" then del(.nodes[$n].summary) else . end)
+        # the start is over; .briefed: the engine sent the brief of this run itself (engine.sh brief_unsent)
+        | (if $s != "waiting" then del(.nodes[$n].start) else . end)
+        | (if $s != "running" then . elif $given then .nodes[$n].briefed = $now else del(.nodes[$n].briefed) end)
         # a node that runs is past any trust dialog of its agent (engine.sh start_node, .trust)
         | .nodes[$n] |= ((if $s == "running" then del(.trust) else . end) | del(.by, .words) + {status: $s}
             + (if $r != "" then {result: $r} else {} end)
@@ -1341,7 +1429,7 @@ node)
         | attach($ref)
         | node_goals($n; $old; {goal: $goal, why: $why, brief: $brief, from: $from, output: $o, result: $r, ref: $ref, exit: $x}; $dflt; $sums)' "$msg" \
         --arg goal "$goal" --arg why "$why" --arg brief "$brief" --arg from "$from" --argjson dflt "$dflt" --argjson sums "$sums" \
-        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "$(date +%s)-$$" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg bh "$bhead" --arg sum "$summary"
+        --arg n "$node" --arg s "$status" --arg r "$result" --arg ref "$ref" --arg x "$exitc" --arg a "$agent" --arg t "$tab" --arg o "$output" --arg run "${nrun:-$(date +%s)-$$}" --argjson given "$([ -n "$nrun" ] && echo true || echo false)" --arg head "$node_head" --arg by "$by" --arg words "$text" --arg bh "$bhead" --arg sum "$summary"
     record_agents
     # an implementer's pass at a new head: each gate and review whose pass does not hold on it (the
     # rule of merge.sh, src/owndiff.sh stale_passes) goes back to waiting, and so does the post step of
@@ -1521,7 +1609,9 @@ retry)
         | (if $ps == null then del(.nodes[$to].retry_post)
            else .nodes[$to].retry_post = (if (.nodes[$ps].status // "") == "done" and (.nodes[$ps].posted.run // "") != ""
                    and .nodes[$ps].posted.run == (.nodes[$ps].run // "") then .nodes[$ps].posted + {step: $ps} else {step: $ps} end) end)
-        | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit) else . end)
+        | .nodes |= with_entries(if (.key | IN($reset[])) then .value.status = "waiting" | del(.value.result) | del(.value.exit)
+            # a start that waits: the agent stays, its brief is written again; one that may have a brief is not reused
+            | (if .value.start == null then . elif .value.start.step | IN("agent", "brief") then .value.start.step = "agent" else del(.value.start) end) else . end)
         | .nodes[$to].retries += 1
         | (if .state == "done" then .run_after_done = {node: $to, at: $now} else . end)
         | .round = ((.round // 0) + 1)' \
@@ -2283,9 +2373,9 @@ claim)
         lock "$repo"
         # --trust AGENT --pane P: the agent the start made waits on its client's folder trust dialog; the
         # node keeps it (.trust), and its next start reuses that agent once it is past the dialog
-        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" --arg tr "$ctrust" --arg tp "$pane" --arg nd "$cneed" '
-            (if $tr != "" and (.nodes[$n].status // "") == "starting" then .nodes[$n].trust = ({agent: $tr, pane: $tp, at: $now} + (if $nd != "" then {need: $nd} else {} end)) else . end)
-            | if (.nodes[$n].status // "") != "starting" then .
+        out="$(read_json "$file" | jq -c --arg n "$node" --arg why "$creason" --arg now "$(now)" --arg tr "$ctrust" --arg tp "$pane" --arg nd "$cneed" --arg p "$cpid" '
+            (if $tr != "" and (.nodes[$n].status // "") == "starting" and ($p == "" or ((.nodes[$n].claim.pid // 0) | tostring) == $p) then .nodes[$n].trust = ({agent: $tr, pane: $tp, at: $now} + (if $nd != "" then {need: $nd} else {} end)) else . end)
+            | if (.nodes[$n].status // "") != "starting" or ($p != "" and ((.nodes[$n].claim.pid // 0) | tostring) != $p) then .
             elif (.nodes[$n].wait // "") == $why then
                 .nodes[$n] |= (.status = "waiting" | del(.claim))
                 | .history |= (if (.[-1] // "" | endswith(" \($n) starting")) then .[:-1] else . end)
@@ -2297,8 +2387,9 @@ claim)
     fi
     if [ "$crelease" -eq 1 ]; then
         # back to waiting; with --error the tick leaves the node to the chat until its next start
-        update '(.nodes[$n] | select(.status == "starting")) |= (.status = "waiting" | del(.claim) | if $e != "" then .start_error = $e else del(.start_error) end)' \
-            "$node start released${cerror:+: $cerror}" --arg n "$node" --arg e "$cerror"
+        if [ -n "$cpid" ] && [ "$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].claim.pid // 0')" != "$cpid" ]; then exit 0; fi
+        update '(.nodes[$n] | select(.status == "starting" and ($p == "" or ((.claim.pid // 0) | tostring) == $p))) |= (.status = "waiting" | del(.claim) | if $e != "" then .start_error = $e else del(.start_error) end)' \
+            "$node start released${cerror:+: $cerror}" --arg n "$node" --arg e "$cerror" --arg p "$cpid"
         exit 0
     fi
     lock "$repo"
@@ -2314,11 +2405,31 @@ claim)
     fi
     [ "$st" = waiting ] || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
     out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" \
-        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error))
+        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error)
+            | (if .start != null then .start.tries = ((.start.tries // 0) + 1) else . end))
         | .history += [if $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
     printf '%s' "$out" | write_yaml "$file"
     unlock
     printf 'CLAIMED %s %s\n' "$lane" "$node" ;;
+start-step)
+    # the last finished step of a start, for a start that goes on after a stop (engine.sh start_node):
+    # agent -> brief (its file is complete) -> sending -> sent, or unsure (never sent again by itself)
+    need_lane
+    case "$node:$sstep" in :* | *:) usage "lane.sh start-step --lane L --node N --step agent|brief|sending|sent|unsure [--pid P] [--request OBJ] [--text T]" ;; esac
+    case "$sstep" in agent | brief | sending | sent | unsure) ;; *) die "--step must be agent, brief, sending, sent or unsure" 2 ;; esac
+    lock "$repo"
+    # only the start that holds the claim records a step: another one took the node over
+    if [ -n "$cpid" ] && [ "$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n] | if .status == "starting" then .claim.pid // 0 else "" end')" != "$cpid" ]; then
+        unlock; die "NOT THE STARTER: $node is not claimed by process $cpid" 6
+    fi
+    out="$(read_json "$file" | jq -c --arg n "$node" --arg s "$sstep" --arg p "$cpid" --argjson j "${djson:-null}" --arg t "$text" --arg now "$(now)" '
+        .nodes[$n].start = ((.nodes[$n].start // {since: $now, tries: 0}) + ($j // {}) + {step: $s, at: $now})
+        # without a claim: a node recorded running whose brief was never sent goes back to its start
+        | (if $p == "" and .nodes[$n].status == "running" then .nodes[$n].status = "waiting" else . end)
+        | (if $t != "" then .history += ["\($now) \($n) start: \($t)"] else . end)')" || { unlock; die "could not update $file"; }
+    printf '%s' "$out" | write_yaml "$file"
+    unlock
+    printf 'STEP %s %s %s\n' "$lane" "$node" "$sstep" ;;
 own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
@@ -2349,8 +2460,11 @@ own)
         elif [ -n "$ownedby" ]; then new='({status: "owned", owned_by: $t} + $ids)' t="$ownedby"
         elif [ "$ids" != '{}' ]; then new='({status: "owned"} + $ids)' t="created"
         else usage "lane.sh own --lane L --kind K --entry N (--failed T | --released T | --transferred QID | --owned-by T | --not-ours | --id ...)"; fi
-        update '(.owned[] | select(.n == ($e | tonumber))) |= (. + '"$new"')' "own $kind entry $entry: $t" \
-            --arg e "$entry" --arg t "$t" --argjson ids "$ids"
+        # --node N --request {tab, kind}: the agent of a node that starts; its start record (.nodes[N].start,
+        # lane.sh start-step) is in the same write, so no stop leaves an agent that nobody waits for
+        update '(.owned[] | select(.n == ($e | tonumber))) |= (. + '"$new"')
+            | if $sn != "" and $j != null then .nodes[$sn].start = ({step: "agent", agent: $ids.name, pane: $ids.pane, since: $now, tries: 0} + $j) else . end' "own $kind entry $entry: $t" \
+            --arg e "$entry" --arg t "$t" --argjson ids "$ids" --arg sn "$node" --argjson j "${djson:-null}"
         printf 'ENTRY %s\n' "$entry"
     fi ;;
 data-request)

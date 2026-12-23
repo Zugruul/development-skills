@@ -56,7 +56,7 @@ printf 'Do the next step.\n' >"$DA_TMP/brief.md"
 da brief send --agent agent-d --file "$DA_TMP/brief.md" >/dev/null 2>&1
 daprompt $'  <pasted_content id="1a2b">\nDo the next step.\n</pasted_content id="1a2b">'
 check "a text brief.sh sent" "null" "$(daq "$q" .answer)"
-dahook w1:p1 send '{"tool_name":"Bash","tool_input":{"command":"herdr agent prompt \"agent-d\" \"go on\" --wait"}}'
+dahook w1:p1 send '{"tool_name":"Bash","tool_input":{"command":"herdr agent prompt \"agent-d\" \"go on\" --wait --until working"}}'
 daprompt "go on"
 check "a direct herdr agent prompt of the orchestrator" "null" "$(daq "$q" .answer)"
 dahook w1:p1 send '{"tool_name":"Bash","tool_input":{"command":"herdr agent send-keys agent-d 1 enter"}}'

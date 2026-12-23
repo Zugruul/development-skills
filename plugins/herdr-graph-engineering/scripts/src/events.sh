@@ -546,21 +546,6 @@ waiter_alive() { # session
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -z "$(find "$base.beat" -mmin +3 2>/dev/null)" ] && [ -f "$base.beat" ]
 }
 
-# Whether the client's input box on this screen (with its styles) is recognisably empty: the last
-# prompt glyph has nothing after it but dim placeholder text. Claude's box sits under a rule.
-# Anything else (a draft, a dialog, an unknown screen) is not: unsure means no push.
-box_empty() { # screen text with ANSI styles, client kind
-    printf '%s' "$1" | jq -Rse --arg kind "$2" '
-        def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
-        def undim: gsub("\u001b\\[2m.*?(\u001b\\[(0|22)?m|$)"; "");
-        [split("\n")[]] as $lines
-        | ([range(0; $lines | length) as $i | select($lines[$i] | plain | test("^\\s*[❯›]")) | $i] | last) as $at
-        | $at != null
-          and ($lines[$at] | undim | plain | test("^\\s*[❯›][\\s ]*$"))
-          and ($kind != "claude" or ($at > 0 and ($lines[$at - 1] | plain | test("^[\\s╭─]*───"))
-               and (($lines[$at + 1] // "───") | plain | test("^[\\s╰─]*───"))))' >/dev/null 2>&1
-}
-
 # A click on a prompt line of the orchestrator's NEEDS YOU entry (the panel): put that text in
 # the orchestrator's input box and submit it with one Enter (only when the box was recognisably
 # empty first; else it is typed and not submitted). Only into the recorded orchestrator pane, only
@@ -582,14 +567,7 @@ orchestrator_ready() { # session -> READY_AGENT; says why not
     [ "$status" = working ] && return 3
     return 4
 }
-orchestrator_screen() { # agent name -> its visible screen, with styles
-    local text
-    text="$(hx agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
-    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$text"; then
-        text="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$text")"
-    fi
-    printf '%s' "$text"
-}
+orchestrator_screen() { agent_screen_ansi "$1"; }
 prompt_text() { # session, entry id, prompt number (from 0)
     session_json "$1" | jq -r --argjson id "$2" --argjson n "$3" '.needs // [] | .[] | select(.id == $id) | .prompts[$n] // empty'
 }
@@ -789,6 +767,13 @@ push() { # session
 # A reload the user typed is seen on the screen (reload_manual) and gets the same wake.
 RELOAD_WAIT="${HERDR_GRAPH_RELOAD_WAIT:-60}" RELOAD_POLL="${HERDR_GRAPH_RELOAD_POLL:-1}" RELOAD_RECHECK="${HERDR_GRAPH_RELOAD_RECHECK:-5}"
 RELOAD_RESUME="Resume: run the after-a-compaction steps (engine.sh loop --ensure, resume.sh), then handle the open events (notify.sh list)."
+# rules_wake SESSION: the chat rules as one line for the wake, when the chat has an older number or none; it
+# is recorded before the send, as the prompt hook of that very message looks at the number too
+rules_wake() {
+    chat_rules_due "$1" || return 0
+    bash "$HERE/session.sh" chat-rules given --session "$1" >/dev/null 2>&1 || return 0
+    printf ' New chat rules: %s' "$(chat_rules_text | tr '\n' ' ' | sed 's/ *$//')"
+}
 reload_file() { printf '%s/reload.want\n' "$(session_dir)"; }
 # The screen shows Claude Code's "Reloaded:" line; styles are removed first, as they can split it.
 reload_seen() { # screen text with ANSI styles
@@ -852,7 +837,7 @@ reload_wake() { # session, update
 # A first call that does not see the "Reloaded:" line sends nothing and returns 3: the next call,
 # RELOAD_RECHECK seconds or more later, sends the wake with what the screen shows then.
 reload_wake_send() { # session, update
-    local s="$1" want="$2" agent name screen old text st
+    local s="$1" want="$2" agent name screen old text st rules
     [ "$(state_read "$s" | jq -r '.woken // ""')" != "$want" ] || return 0
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
@@ -875,7 +860,10 @@ reload_wake_send() { # session, update
     if [ "$(jq -r '.woken // ""' <<<"$old")" = "$want" ]; then state_unlock; return 0; fi
     state_write "$s" "$(jq -c --arg v "$want" --argjson now "$(clock)" '.woken = $v | .reload_woke_at = $now' <<<"$old")"
     state_unlock
-    hx agent prompt "$name" "$text $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.woken = "" | .reload_woke_at = 0'
+    rules="$(rules_wake "$s")"
+    hx agent prompt "$name" "$text $RELOAD_RESUME$rules" >/dev/null 2>&1 && return 0
+    [ -z "$rules" ] || bash "$HERE/session.sh" chat-rules forget --session "$s" >/dev/null 2>&1
+    state_change "$s" '.woken = "" | .reload_woke_at = 0'
 }
 
 # A reload typed by the user (or one the auto-update wake has not covered): an idle Claude Code
@@ -884,7 +872,7 @@ reload_wake_send() { # session, update
 # per RELOAD_WAIT seconds (two reloads close together wake once); after the wake its prompt is
 # the last one, so the same reload is not seen again. A pending auto-update wake owns the reload.
 reload_manual() { # session
-    local s="$1" agent name screen want st old
+    local s="$1" agent name screen want st old rules
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
     case "$(jq -r '.agent_status // ""' <<<"$agent")" in idle | done) ;; *) return 0 ;; esac
@@ -898,7 +886,10 @@ reload_manual() { # session
     if [ $(($(clock) - $(jq -r '.reload_woke_at // 0' <<<"$old"))) -lt "$RELOAD_WAIT" ]; then state_unlock; return 0; fi
     state_write "$s" "$(jq -c --argjson now "$(clock)" '.reload_woke_at = $now' <<<"$old")"
     state_unlock
-    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.reload_woke_at = 0'
+    rules="$(rules_wake "$s")"
+    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME$rules" >/dev/null 2>&1 && return 0
+    [ -z "$rules" ] || bash "$HERE/session.sh" chat-rules forget --session "$s" >/dev/null 2>&1
+    state_change "$s" '.reload_woke_at = 0'
 }
 
 list_events() { # session

@@ -38,7 +38,7 @@ afacts() { # number:lane...
     jq -cn --argjson p "$prs" '{repo: "o/r", prs: $p}' >"$A_DIR/gh-facts.json"
 }
 alane() { # lane agent: a hotfix lane on branch fix/<lane>, its worktree with one commit, pushed
-    ax lane new --repo "$A_REPO" --lane "$1" --pattern hotfix --idea x --owner graph --branch "fix/$1" >/dev/null
+    ax lane new --repo "$A_REPO" --lane "$1" --pattern hotfix --words "a hotfix" --idea x --owner graph --branch "fix/$1" >/dev/null
     git -C "$A_REPO" worktree add -q -b "fix/$1" "$A_TMP/wt-$1" 2>/dev/null
     git -C "$A_TMP/wt-$1" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix: $1"
     git -C "$A_TMP/wt-$1" push -q -u origin "HEAD:refs/heads/fix/$1" 2>/dev/null

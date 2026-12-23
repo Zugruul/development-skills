@@ -52,14 +52,23 @@ To add a kind of work, add a pattern. To add an agent, add a role. No skill chan
 
 A view names a lane by its pattern only when the plugin ships that pattern. This applies to every view: the status text and JSON, the panel, the popups, the resume block, `lane.sh list` and the lane type dialog. Each other graph shows as `custom` or `custom: <name>`. This includes a hand-written graph, a `--pattern-file` graph and a user or repository pattern. It also includes a user or repository pattern that uses a shipped name again. In `status.sh --json`, `pattern` is the type that shows and `pattern_name` is the stored name.
 
+**The reason of a lane type.** `lane.sh new` takes two texts, each kept on one line in the lane file:
+
+| Option | Field | What it is |
+|---|---|---|
+| `--why "<reason>"` | `type_why` | Why the lane has this type. Without it: the warning `NO REASON`. |
+| `--words "<your words>"` | `type_words` | Your words that name the type. `hotfix` is refused without them (`HOTFIX WITHOUT WORDS`, exit 6). `fast` without them gives the warning `FAST WITHOUT WORDS`. |
+
+The start line, the `info` tab of the lane detail in the panel and the resume block show them: `solo: a change in one area`. A lane file from an older version has no reason and still works. A `--gate` for a type that has no gate node gives the warning `GATE UNUSED`: nothing runs that command.
+
 Shipped patterns:
 
 | Pattern | Graph |
 |---|---|
-| `solo` | implementer → tests gate (retry up to 3) → draft pull request |
-| `pair` | The same as `solo`, then a read-only reviewer of a different kind. `changes` sends the work back to the implementer (up to 2). |
-| `fast` | Fast fixes, only when you ask ("fast", "pull request ASAP"). The smallest fix with a focused test → the draft pull request opens immediately (`pr` node) → tests gate. A failure goes back to the implementer (up to 3). The implementer pushes the fix to the same pull request. |
-| `hotfix` | Hotfixes, only when you ask ("hotfix", "urgent"). `hotfix-implementer` makes the smallest fix with a focused test. It reviews its own diff one time (a checklist in its output). It opens the draft pull request (`pr` node). No gate, no review node. With auto-merge on, `merge.sh` merges it immediately, without a gate pass. It does not wait for CI that still runs, but a failed CI check blocks the merge. The other merge conditions must be true. Then an `asserter` (an `after_merge` node) runs the focused test again on the base. A fail asks you. `--input merge=off` ends the lane at the open pull request. The lane then waits for your merge under NEEDS YOU: say "merge it", and it merges after every check. Priority `emergency`: the merge queue never holds it. See `references/hotfix.md`. |
+| `solo` | implementer → tests gate (retry up to 3) → draft pull request. The normal type for a change. Its default local gate is the focused tests of the changed parts plus the lint of the changed files; the full suite runs on GitHub ([gate policy](../references/gate-policy.md)). |
+| `pair` | The same as `solo`, with the full suite as its default gate, then a read-only reviewer of a different kind. `changes` sends the work back to the implementer (up to 2). |
+| `fast` | Fast fixes, only when you ask ("fast", "pull request ASAP"). The smallest fix with a focused test → the draft pull request opens immediately (`pr` node) → tests gate. A failure goes back to the implementer (up to 3). The implementer pushes the fix to the same pull request. The same default gate as `solo`. The difference: the smallest fix, and the pull request must be open before the gate starts. |
+| `hotfix` | Hotfixes, only when you ask ("hotfix", "urgent"): `lane.sh new` refuses it without your words (`--words`). `hotfix-implementer` makes the smallest fix with a focused test. It reviews its own diff one time (a checklist in its output). It opens the draft pull request (`pr` node). No gate, no review node. With auto-merge on, `merge.sh` merges it immediately, without a gate pass. It does not wait for CI that still runs, but a failed CI check blocks the merge. The other merge conditions must be true. Then an `asserter` (an `after_merge` node) runs the focused test again on the base. A fail asks you. `--input merge=off` ends the lane at the open pull request. The lane then waits for your merge under NEEDS YOU: say "merge it", and it merges after every check. Priority `emergency`: the merge queue never holds it. See `references/hotfix.md`. |
 | `preview` | User-facing changes that you want to see first. A read-only plan with an HTML preview → adversarial review (`changes` goes back to the plan) → you approve (the approval question; "Request changes" goes back to the plan) → implementer → adversarial review of the change (`changes` goes back to the implementer) → tests gate → draft pull request. No retry limit: the retry clock asks you after its time. |
 | `atomic` | A change that you follow commit by commit. An empty commit opens the draft pull request → `atomic-implementer` commits one complete change at a time, checks it and pushes it → the pull request is updated → a quick command passes at each commit alone (`commits`, no retry) → tests gate → review rounds, one commit for each finding. Gate failures and reviews share 6 retries. Only your answer to the lane type question starts it. See "Atomic lanes". |
 | `design-report` | A report of UI options with your picks, and no code. A read-only `ui-researcher` fixes the design system (it asks you when none can be found) and writes findings: references from the repository, Dribbble and Mobbin (links only), an Adapt part and a New ideas part → `ui-taste` learns what you like in short rounds on the ui-design hub and records a taste profile → `ui-options-designer` shows 2 to 4 options per screen, derives more from your picks and records each approval (`changes` runs it again, up to 5) → `ui-reporter` writes a styled HTML report and a Markdown twin in `docs/ui-reports/`, with only the options you approved, one or more alternatives per UI, the taste profile and the sources (`ui-report-check.sh` checks it) → a docs gate (`docs-only.sh`: only `docs/` changed vs the base) → draft pull request. Needs the ui-design plugin. Optional inputs: `design_system`, `screens`, `refs`, `swipe` (`on` adds a like/dislike step with one card at a time before the rounds; the lane type question asks it, No first). |
@@ -98,9 +107,18 @@ Queued work is a lane, not a note in the session file. A queued lane has:
 The engine starts the lane when the condition is true. Queue a lane only after the user approved it, the same as each new lane. The user approves the name, pattern, repository, branch and gate.
 
 ```bash
-lane.sh new --lane export-csv --pattern solo --idea "add the CSV export" --gate "<approved gate>" \
+lane.sh new --lane export-csv --pattern solo --why "a change in one area" --idea "add the CSV export" --gate "<approved gate>" \
     --branch feat/export-csv --queued --after merged:auth-fix --brief <brief file> [--base origin/main] [--path DIR]
 ```
+
+One command also starts a lane at once, with its own gate policy and its model. No second command is necessary:
+
+```bash
+lane.sh new --lane export-csv --pattern solo --why "a change in one area" --idea "add the CSV export" --gate "<approved gate>" \
+    --branch feat/export-csv --gate-policy "the export tests, then CI on GitHub" --input model=opus --queued --after now --brief <brief file>
+```
+
+`--gate-policy` takes a preset or your text (two words or more) and sets it for this lane only ([gate policy](../references/gate-policy.md)).
 
 | Start condition | The engine starts the lane |
 |---|---|
@@ -133,7 +151,7 @@ Other commands:
 
 Both panels show a QUEUED section. Each queued lane shows `queued: <the condition, as words>`, folded or not. It also shows a failed start. `resume.sh` lists the queued lanes with their conditions.
 
-**Migration.** `session.sh add --list queued` is refused. Queued entries of an older session file stay until `session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]` moves them. Run it after the user approved the pattern and the gate.
+**Migration.** `session.sh add --list queued` is refused. Queued entries of an older session file stay until `session.sh migrate-queued [--pattern P] [--why REASON] [--words WORDS] [--gate CMD] [--after COND]` moves them. Run it after the user approved the pattern and the gate.
 
 - Each entry with a lane name becomes a queued lane and leaves the session file.
 - The default start condition is `--after user`, so no lane starts by itself. Set the condition of each lane after the migration, with `lane.sh set --key after`.

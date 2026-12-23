@@ -48,6 +48,8 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 | --- | --- | --- |
 | A gate shows under NEEDS YOU. | Its process is gone, its output stopped for `HERDR_GRAPH_GATE_STALL` minutes (10), or it finished without a record. | Run `bash scripts/drift.sh`. Run the command it prints. |
 | A queued lane does not start; the engine prints `DO <lane> start-queued; why: ...`. | `herdr worktree create` failed. The tick does not try again by itself. | Fix the cause in `.queue.error`. Then set a new start condition: `lane.sh set --lane L --key after --value now`. |
+| NEEDS YOU shows `Brief not sent: <lane> <node>`. | The agent is there, but the engine could not send its brief: its input box holds text, or a send was not confirmed. | Look at the named pane. Send or clear the text in the box: the engine then sends the brief. If a send was not confirmed and the agent does not have the brief, close the pane: a fresh agent starts. |
+| A start is refused with `the lane's own text is missing: ...`. | The brief file of the lane is gone or empty. | Write the named file again. Then run `bash scripts/engine.sh start --lane L --node N`. |
 | You do not know why a lane waits. | | Run `bash scripts/engine.sh why --lane L`. |
 | A command fails with exit 76, `GitHub calls wait: ...`. | The text after `wait:` says why: a limit, a network error, or no free token in the rate budget for `HERDR_GRAPH_GH_WAIT` seconds (20). | Wait and run it again. See [GitHub calls](github.md). |
 | `dispose.sh` refuses with `NOT DISPOSED: feedback due`, and the engine prints `DO <lane> feedback due: ...`. | The feedback loop is on and the lane's notes are not collected. | Let the orchestrator collect the notes. See [Feedback loop](feedback-loop.md). |
@@ -60,5 +62,7 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 | --- | --- | --- |
 | After a compaction, the orchestrator does not know its lanes. | No hook or plugin brought the resume block back. | Run `bash <plugin>/scripts/resume.sh`, or start the orchestrate skill again. |
 | After an update, new skills or hooks do not work. | The chat still has the old plugin loaded. | Restart the orchestrator chat. In Claude Code you can use `/reload-plugins`. In Codex, trust the changed hooks. |
+| The orchestrator's command ends with `STOPPED by chat rules`. | The command waits 5 s or more in the foreground, and the chat could not answer you meanwhile. | Nothing: the chat runs it in the background or ends its turn. To turn the hook off: `/herdr-graph-engineering:settings wait-guard off`. |
+| After an update, the orchestrator still runs a plain `sleep` in the foreground. | The chat still has hook files from before the chat rules. They miss a command that names no `herdr`. | `/reload-plugins` in Claude Code, a new chat in Codex (trust the hooks again), a new start of OpenCode. |
 | An OpenCode orchestrator is not woken. | The push was not checked against OpenCode's screen. | Install the OpenCode plugin (`opencode/herdr-graph.js`) with `install-skills.sh`. |
 | A Codex orchestrator is not woken. | Codex has no waiter. Only the Herdr plugin's push wakes it. | Install the Herdr plugin. See [The Herdr panel](panel.md). |

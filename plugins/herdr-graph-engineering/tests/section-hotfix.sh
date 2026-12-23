@@ -47,7 +47,7 @@ hpr() { # lane number draft ci (a conclusion, or IN_PROGRESS): the stub answers 
         '{("https://github.com/o/r/pull/\($n)"): {number: $n, url: "https://github.com/o/r/pull/\($n)", state: "OPEN", isDraft: $d, isCrossRepository: false, headRefName: $b, headRefOid: $h, baseRefName: "main", reviewDecision: "", mergeable: "MERGEABLE", statusCheckRollup: [{__typename: "CheckRun", name: "ci", status: (if $c == "IN_PROGRESS" then $c else "COMPLETED" end), conclusion: (if $c == "IN_PROGRESS" then "" else $c end)}], createdAt: "2999-01-01T00:00:00Z"}}' >"$H_TMP/gh.json"
 }
 hlane() { # lane number [input] [nobump]: a hotfix lane, its fix pushed and bumped, impl and pr done
-    hd lane new --repo "$H_REPO" --lane "$1" --pattern hotfix --idea x --branch "fix/$1" ${3:+--input "$3"} >/dev/null
+    hd lane new --repo "$H_REPO" --lane "$1" --pattern hotfix --words "a hotfix" --idea x --branch "fix/$1" ${3:+--input "$3"} >/dev/null
     git -C "$H_REPO" worktree add -q -b "fix/$1" "$H_TMP/wt-$1" main
     echo "$1" >"$H_TMP/wt-$1/plugins/demo/$1.sh" && git -C "$H_TMP/wt-$1" add -A && git -C "$H_TMP/wt-$1" commit -qm "fix: $1"
     [ -n "${4:-}" ] || bash "$PLUGIN/scripts/bump-at-merge.sh" --repo "$H_TMP/wt-$1" >/dev/null 2>&1

@@ -8,7 +8,7 @@
      name          check  find until                │ ‹ gra  rep  act  4 info  obs  sta  dat ›
  ▸ ◉ watch-soil    11:50  2    the rain …  [stop] x │
  ▸ ◉ watch-rain    11:50  0    the rain …  [stop] x │ state   monitoring for 1h 30m
-                                                    │ pattern monitor
+                                                    │ type    monitor
                                         [configure] │ branch  feat/watch-soil
  A GREEN GARDEN                                     │ repo    garden
   ▾ Raised beds                             working │ owner   head

@@ -24,6 +24,7 @@ bash scripts/ingest.sh new --repo DIR --source github --instance devskills-bugs 
 - `--lane`: the lane name. The default is `ingest-<instance>`, trimmed to 24 characters. A clash asks for `--lane` (`NAME CLASH`, exit 6).
 - `--command`: the adapter (see "Adapters").
 - `--gate`: the gate command the user approved for every lane this lane feeds. It is needed when `lane-pattern` (default `pair`) has a gate node (`MISSING GATE`, exit 2).
+- `--words`: the user's words that ask for hotfix lanes. It is needed when `lane-pattern` is `hotfix` (`MISSING WORDS`, exit 2), also with `ingest.sh set --key lane-pattern --value hotfix`. `lane.yaml` keeps them, and each lane this lane feeds gets them.
 - `--set KEY=VALUE`: a setting (see "Settings"). Each value is checked: `UNKNOWN SETTING` or `BAD VALUE`, exit 2.
 
 Ask the user before you start one, like any lane. Show the source, the scope, the query, the mode and the gate.
@@ -37,7 +38,7 @@ ingest/
   index.jsonl                      # the claims of every lane: {at, id, lane, action: claim|release}
   <source-slug>/                   # github, jira, clickup, or any custom name
     <instance-slug>/
-      lane.yaml                    # lane, source, preset, instance, scope, query, command, gate, settings
+      lane.yaml                    # lane, source, preset, instance, scope, query, command, gate, words, settings
       events.jsonl                 # one line per step: fetch-ok, fetch-error, buffered, refreshed, dropped,
                                    # skipped, proposed, consumed, start-error, archived, compacted, stopped
       status.json                  # what the view and the panel read

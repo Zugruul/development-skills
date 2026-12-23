@@ -12,7 +12,7 @@
 #
 # Usage (every command takes --repo DIR, default: the current directory):
 #   ingest.sh new --source SLUG [--preset NAME] [--instance SLUG] [--scope TEXT] [--query Q]
-#                 --command CMD [--gate CMD] [--lane NAME] [--set KEY=VALUE]...
+#                 --command CMD [--gate CMD] [--words WORDS] [--lane NAME] [--set KEY=VALUE]...
 #       a new ingest lane: its folder, lane.yaml (the spec defaults, then each --set) and its lane file
 #       (pattern ingest, MONITORING). The instance defaults to a slug of the scope, the lane name to
 #       ingest-<instance> trimmed to 24 characters; a clash asks for --lane (NAME CLASH, 6). CMD is
@@ -21,7 +21,8 @@
 #       and INGEST_LIMIT in its environment. Credentials come from the environment or a connector,
 #       never from these files: a value that looks like a secret is refused (SECRET, 2). --gate: the
 #       gate command the user approved for every lane this one feeds (lane.sh new --gate); needed
-#       when lane-pattern (pair) has a gate node (MISSING GATE, 2).
+#       when lane-pattern (pair) has a gate node (MISSING GATE, 2). --words: the user's words that ask for
+#       hotfix lanes, needed when lane-pattern is hotfix (MISSING WORDS, 2; also with set); each fed lane keeps them.
 #   ingest.sh set --lane L --key KEY --value V      one setting, checked (BAD VALUE, UNKNOWN SETTING: 2);
 #       KEY may also be query, scope, command or gate
 #   ingest.sh fetch --lane L                        fetch now: FETCHED L n new, r refreshed, d dropped, s skipped
@@ -55,7 +56,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 USAGE="ingest.sh new|set|fetch|tick|start|skip|resume|link|unlink|workflow|stop|close|purge|status|items|list|slug-check [options] (see the header of ingest.sh)"
 cmd="${1:-}"; [ $# -eq 0 ] || shift
-repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" key="" value="" itemid="" reason="" stage="" to="" json=0 yes=0
+repo="$(pwd)" lane="" source="" preset="" instance="" scope="" query="" command="" gate="" words="" key="" value="" itemid="" reason="" stage="" to="" json=0 yes=0
 sets=()
 pos=()
 while [ $# -gt 0 ]; do
@@ -69,6 +70,7 @@ while [ $# -gt 0 ]; do
         --query) need_value "$1" $#; query="$2"; shift 2 ;;
         --command) need_value "$1" $#; command="$2"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --words) need_value "$1" $#; words="$2"; shift 2 ;;
         --set) need_value "$1" $#; sets+=("$2"); shift 2 ;;
         --key) need_value "$1" $#; key="$2"; shift 2 ;;
         --value) need_value "$1" $#; value="$2"; shift 2 ;;
@@ -263,6 +265,12 @@ pattern_gated() {
     [ "$(yq -r '[.nodes[] | select(has("gate"))] | length' "${found%%	*}" 2>/dev/null)" != 0 ]
 }
 
+# need_words PATTERN WORDS: lane-pattern hotfix needs the user's words, as lane.sh new --words: each lane it feeds gets them
+need_words() {
+    [ "$1" != hotfix ] || [ -n "${2//[[:space:]]/}" ] ||
+        die "MISSING WORDS: lane-pattern hotfix has no gate and no review, so only the user picks it: pass --words \"<the user's words>\", or use solo" 2
+}
+
 check_set() { # KEY VALUE: dies on a bad one
     local p
     p="$(ingest_value_problem "$1" "$2")"
@@ -292,7 +300,7 @@ do_new() {
     # a built-in preset belongs to its own source; a command of your own takes plugin-ingest-command
     [ "$preset" = plugin-ingest-command ] || [ "$(preset_source "$preset")" = "$source" ] ||
         die "BAD PRESET $preset: it belongs to source $(preset_source "$preset"), not $source; a command of your own takes plugin-ingest-command" 2
-    for v in "$command" "$scope" "$query" "$gate"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; credentials come from the environment or a connector, never from ingest files" 2; done
+    for v in "$command" "$scope" "$query" "$gate" "$words"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; credentials come from the environment or a connector, never from ingest files" 2; done
     s='{}'
     for kv in ${sets[@]+"${sets[@]}"}; do
         case "$kv" in *=*) ;; *) die "--set needs KEY=VALUE: $kv" 2 ;; esac
@@ -304,6 +312,7 @@ do_new() {
     s="$(jq -c --argjson d "$INGEST_DEFAULTS" '$d + .' <<<"$s")"
     [ -n "$gate" ] || ! pattern_gated "$(jq -r '."lane-pattern"' <<<"$s")" ||
         die "MISSING GATE: lane-pattern $(jq -r '."lane-pattern"' <<<"$s") runs a gate; pass --gate CMD, the gate command the user approved for the lanes this one feeds" 2
+    need_words "$(jq -r '."lane-pattern"' <<<"$s")" "$words"
     d="$(lane_dir "$repo")"
     root="$(ingest_root "$repo")"
     ldir="$root/$source/$instance"
@@ -320,10 +329,10 @@ do_new() {
     fi
     lane="$lname"
     mkdir -p "$ldir/buffer" "$ldir/consumed" "$ldir/archive" "$ldir/briefs"
-    jq -n --arg l "$lname" --arg src "$source" --arg pr "$preset" --arg i "$instance" --arg sc "$scope" --arg q "$query" --arg c "$command" --arg g "$gate" --argjson s "$s" \
-        '{lane: $l, source: $src, preset: $pr, instance: $i, scope: $sc, query: $q, command: $c, gate: $g, settings: $s}' | yq -P '.' >"$ldir/lane.yaml.tmp" &&
+    jq -n --arg l "$lname" --arg src "$source" --arg pr "$preset" --arg i "$instance" --arg sc "$scope" --arg q "$query" --arg c "$command" --arg g "$gate" --arg w "$words" --argjson s "$s" \
+        '{lane: $l, source: $src, preset: $pr, instance: $i, scope: $sc, query: $q, command: $c, gate: $g} + (if $w != "" then {words: $w} else {} end) + {settings: $s}' | yq -P '.' >"$ldir/lane.yaml.tmp" &&
         mv -f "$ldir/lane.yaml.tmp" "$ldir/lane.yaml"
-    if ! out="$(lsh new --lane "$lname" --pattern ingest --input epic=none \
+    if ! out="$(lsh new --lane "$lname" --pattern ingest --input epic=none --why "it feeds lanes from $source/$instance" \
         --idea "Ingest $source/$instance${scope:+: $scope}" --input "source=$source" --input "instance=$instance" ${scope:+--input "scope=$scope"} 2>&1)"; then
         rm -rf "${ldir:?}"
         die "NOT CREATED: $(grep -v '^NOT REGISTERED' <<<"$out" | head -1)" 6
@@ -336,14 +345,17 @@ do_new() {
 }
 
 do_set() {
+    local v
     [ -n "$lane" ] && [ -n "$key" ] || usage "ingest.sh set --lane L --key KEY --value V"
     ing_open "$lane"
-    ! looks_secret "$value" || die "SECRET: that looks like a token, key or password; it is never stored" 2
+    for v in "$value" "$words"; do ! looks_secret "$v" || die "SECRET: that looks like a token, key or password; it is never stored" 2; done
     case "$key" in
         query | scope | command | gate) V="$value" yq -i ".$key = strenv(V)" "$LY" ;;
         *) check_set "$key" "$value"
            [ "$key" != lane-pattern ] || [ -n "$(yq -r '.gate // ""' "$LY")" ] || ! pattern_gated "$value" ||
                die "MISSING GATE: lane-pattern $value runs a gate; set the approved gate first (ingest.sh set --key gate)" 2
+           [ "$key" != lane-pattern ] || need_words "$value" "${words:-$(yq -r '.words // ""' "$LY")}"
+           [ -z "$words" ] || V="$words" yq -i '.words = strenv(V)' "$LY"
            V="$value" K="$key" yq -i '.settings[strenv(K)] = (strenv(V) | from_yaml)' "$LY" ;;
     esac
     printf 'SET %s %s=%s\n' "$lane" "$key" "$value"
@@ -790,7 +802,7 @@ refused_wait() {
 # start_item ITEM-JSON: queue a regular lane for the item (lane.sh new --queued --after slot), then
 # move its file to consumed/. STARTED_LANE: the new lane
 start_item() {
-    local it="$1" d base fed n=1 brief p id title out g idea
+    local it="$1" d base fed n=1 brief p id title out g w idea
     d="$(lane_dir "$repo")"
     id="$(jq -r '.id' <<<"$it")" title="$(jq -r '.title' <<<"$it")" p="$(jq -r '.path' <<<"$it")"
     # an item the sanitizer refused holds no text to work from: the user skips it
@@ -827,11 +839,12 @@ start_item() {
         ev start-error "$(jq -cn --arg id "$id" --arg t "$START_ERR" '{id: $id, text: $t}')"
         return 1
     fi
-    g="$(yq -r '.gate // ""' "$LY")"
+    g="$(yq -r '.gate // ""' "$LY")" w="$(yq -r '.words // ""' "$LY")"
     # a sanitized item: <source> <id>: <sanitized title>
     idea="$(jq -r --arg src "$ISRC" "$CLEAN_JQ"' if .sanitized then "\($src) \(.aid // .id | line): \(.title | line | .[0:120])"
         else "\(.title | line | .[0:120]) (\(.id | line))" end' <<<"$it")"
     if ! out="$(lsh new --lane "$fed" --pattern "$(setting lane-pattern)" --idea "$idea" --queued --after slot --input epic=none \
+        --why "ingest lane $lane feeds this type (lane-pattern)" ${w:+--words "$w"} \
         --branch "ingest/$fed" --brief "$brief" ${g:+--gate "$g"} 2>&1)"; then
         START_ERR="$(grep -v '^NOT REGISTERED' <<<"$out" | head -1)"
         ev start-error "$(jq -cn --arg id "$id" --arg t "$START_ERR" '{id: $id, text: $t}')"

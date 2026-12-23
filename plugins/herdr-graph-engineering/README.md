@@ -72,6 +72,14 @@ Data rules (PHI, PII, BAA): an agent node of a marked lane starts only on an all
 
 The guard is a hook, not a wall of the operating system: a script an agent writes and runs can still reach a vendor.
 
+Chat rules: the orchestrator's chat answers you first and does not wait in the foreground ([`references/chat-rules.md`](references/chat-rules.md)). A hook stops a shell command of that chat that waits 5 s or more, for example `sleep 45` or `gh run watch`. It never touches lane agents or other sessions.
+
+- Claude Code: a `PreToolUse` hook. A session that runs gets the rules with its next message. A session from before this feature also needs `/reload-plugins` for the hook.
+- Codex: the same hook, after you trust the hooks. Start a new chat after the update.
+- OpenCode: `tool.execute.before` in `opencode/herdr-graph.js`. Start OpenCode again after the update.
+
+Turn it off with `/herdr-graph-engineering:settings wait-guard off`. See [Chat rules and the wait hook](docs/engine.md#chat-rules-and-the-wait-hook).
+
 Data streams: a monitor lane pushes numbers, logs and tables with `monitor.sh push`, a bash command. Monitors in Claude Code, Codex and OpenCode use it the same way. `monitor.sh streams` lists the data. See [Data streams](references/monitor.md#data-streams-the-data-pane). A stream can also be fed by a background feeder (`feeder.sh`): one guarded read every few seconds, started by the engine while the lane watches, so a chart such as memory moves in real time and keeps moving when the agent stops; the agent's check then only confirms that the feeder runs and is fresh. See [Feeders](references/monitor.md#feeders-two-feed-modes).
 
 The data pane shows the streams. It is a Herdr pane, as the graph panel is, so it works the same for Claude Code, Codex and OpenCode lanes:
@@ -231,6 +239,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
 | Set your own stages from start to production (tracker statuses, lanes kept open until the last stage) | `/herdr-graph-engineering:lifecycle` ([Lifecycles](references/lifecycle.md)) |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
+| Start a lane with the reason of its type (a `hotfix` needs your words) | `bash scripts/lane.sh new --lane <lane> --pattern <type> --why "<reason>" [--words "<your words>"] --idea "<idea>"` ([Lane types](docs/lane-types.md)) |
 | Get the state back after a compaction | `bash scripts/resume.sh` |
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |
 | See how the lanes went | `bash scripts/measure.sh` |
@@ -295,9 +304,10 @@ Every setting is off by default unless the table says so.
 | `session-monitor` | One monitor lane per orchestrator session watches every open lane and the host health (engine loop count, tick lock age, load, engine memory, main's CI). While on, `start.sh` and `resume.sh` start it when it is missing. |
 | `ignore-ci-gates` | A failed or running GitHub CI check does not stop auto-merge. |
 | `preferred-agents` | Limits which agent kinds run which scenario, e.g. `claude only`, `claude except review`, `claude; review: codex`. Default: every installed kind. |
-| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default. |
+| `gate-policy` | A preset (`hotfix`, `fast`, `strict`, `ci-only`, `none`) or your text. Each lane type has a default: focused tests for `solo` and `fast`, the full suite for `pair`, `preview`, `atomic` and `improve`. |
 | `artifact-proofs` | A lane agent attaches the proof of its change (a screenshot, a test log, a benchmark) to its pull request as GitHub pull request artifacts, with optional extra instructions per scope. |
 | `auto-resolve-conflicts` | When another merge makes a lane's open pull request conflict with its base, the agent that owns it gets one brief to merge the latest base (or rebase, with `--method rebase`), resolve, run the gate and push. |
+| `settings wait-guard` | On by default. A hook stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground. |
 | `settings gates` | On by default. While off, the engine skips each ready gate node, and `merge.sh` counts the skip as passed. |
 
 Scopes, defaults and rules: [Settings](docs/settings.md).

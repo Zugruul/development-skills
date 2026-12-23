@@ -26,7 +26,7 @@ hagent() { # name status: set a stub agent's status
     jq -c --arg a "$1" --arg s "$2" '.agents[$a].agent_status = $s | .agents[$a].state_change_seq += 1' "$H_TMP/state.json" >"$H_TMP/s.json" && mv "$H_TMP/s.json" "$H_TMP/state.json"
 }
 hlane() { # lane pattern [gate]: a lane of the orchestrator graph whose checkout the engine owns
-    hs lane new --repo "$H_REPO" --lane "$1" --pattern "$2" --idea "build the $1 thing" --gate "${3:-true}" --branch "feat/$1" --owner graph >/dev/null
+    hs lane new --repo "$H_REPO" --lane "$1" --pattern "$2" --words "a hotfix" --idea "build the $1 thing" --gate "${3:-true}" --branch "feat/$1" --owner graph >/dev/null
     mkdir -p "$H_TMP/co-$1"
     hw own --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$H_TMP/co-$1"
 }
