@@ -2039,6 +2039,13 @@ dr_shell_roots() {
     done
 }
 
+# A hook that runs past the client's limit (20 s) lets the call run. The parts of a call have no limit in
+# number, and some need a process each. So a part that needs one after DR_GUARD_LIMIT seconds is refused:
+# the last parse (DR_PARSE_LIMIT) still ends before the hook limit.
+DR_GUARD_LIMIT=10
+DR_GUARD_T0=0
+dr_in_time() { [ $((SECONDS - DR_GUARD_T0)) -lt "$DR_GUARD_LIMIT" ] || dr_deny "the guard could not read this call in time, so it may not run."; }
+
 # kind call-json covers-json who: deny a protected path or pane the session may not handle
 dr_guard_protected() {
     local kind="$1" c="$2" cv="$3" who="$4" cwd ld p rest need miss norm seg id
@@ -2051,6 +2058,7 @@ dr_guard_protected() {
         # rule 1: each word that names the protected folder of a lane folder, or protected/<area> alone
         while IFS= read -r p; do
             [ -n "$p" ] || continue
+            dr_in_time
             dr_guard_path "$p" "$cwd" "$ld" "$cv" "$who"
         done < <(printf '%s\n' "$norm" | grep -oE "$DR_PROTECTED_WORD_RE" 2>/dev/null)
         # rule 1, a search root above or at the folder: each recursive reader of the call; a cd in
@@ -2064,8 +2072,13 @@ dr_guard_protected() {
                 case "$cdto" in '' | - | '~'* | *'$'* | *'`'*) scwd="/" ;; /*) scwd="$cdto" ;; *) scwd="$scwd/$cdto" ;; esac
                 continue
             fi
+            # no name of a reader of dr_shell_roots in the part: no root, and no process for it
+            case "$seg" in *grep* | *rg* | *ag* | *ack* | *fd* | *find* | *tree* | *du* | *tar* | *zip* | *rsync* | *scp* | *mv* | *7z* | *ls* | *cp*) ;; *) continue ;; esac
+            dr_in_time
             while IFS= read -r root; do
-                [ -z "$root" ] || dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
+                [ -n "$root" ] || continue
+                dr_in_time
+                dr_guard_root "$root" "$cwd" "$ld" "$cv" "$who"
             done < <(dr_shell_roots "$seg" "$scwd")
         done < <(printf '%s\n' "$norm" | tr '|;&\n' '\n\n\n\n')
         [ -n "$ld" ] || return 0
@@ -2074,6 +2087,7 @@ dr_guard_protected() {
         # shellcheck disable=SC2020  # tr: each of the three characters becomes a new line
         while IFS= read -r seg; do
             [[ "$seg" =~ (^|[[:space:]/])(herdr|hx|hx\.sh)[[:space:]]+pane[[:space:]]+(read|listen)($|[[:space:]]+(.*)$) ]] || continue
+            dr_in_time
             id="$(printf '%s' "${BASH_REMATCH[5]}" | tr ' ' '\n' | grep -v '^-' | head -1)"
             need="$(dr_pane_need "$ld" "$id")"
             miss="$(dr_uncovered "$need" "$cv")"
@@ -2211,6 +2225,7 @@ cmd_guard() {
             *) usage "$USAGE" ;;
         esac
     done
+    DR_GUARD_T0=$SECONDS
     in="$(cat)"
     ! dr_guard_harmless "$in" "$client" || exit 0
     # the complete check
