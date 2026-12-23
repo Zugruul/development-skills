@@ -781,7 +781,12 @@ gate_missing() {
 }
 
 # squeeze TEXT: the text on one line, each run of spaces, tabs and newlines one space, none at the ends
-squeeze() { printf '%s' "$1" | LC_ALL=C tr -s '[:cntrl:][:space:]' ' ' | sed 's/^ //; s/ $//'; }
+squeeze() {
+    case "$1" in
+        *[[:cntrl:]]* | *'  '* | ' '* | *' ') printf '%s' "$1" | LC_ALL=C tr -s '[:cntrl:][:space:]' ' ' | sed 's/^ //; s/ $//' ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
 
 # check_gate CMD: dies when a command of the gate is not found, unless --gate-unchecked was given
 check_gate() {
@@ -1008,7 +1013,7 @@ new)
     # the reason of the type and the words of the user that name it, each on one line. Only the user makes a
     # hotfix (no gate, no review): without their words it is refused before anything is stored
     why="$(squeeze "$why")" typewords="$(squeeze "$typewords")"
-    if looks_secret "$why" || looks_secret "$typewords"; then die "SECRET: --why or --words looks like it holds a token, key or password; it is never stored" 2; fi
+    if looks_secret "$why"$'\n'"$typewords"; then die "SECRET: --why or --words looks like it holds a token, key or password; it is never stored" 2; fi
     if [ "$pattern" = hotfix ] && [ -z "$typewords" ]; then
         die "HOTFIX WITHOUT WORDS: a hotfix lane has no gate and no review, so only the user picks it: pass --words \"<the user's words>\" (AFK does not replace them). Without them the normal type is solo: --pattern solo --why \"<reason>\"" 6
     fi
@@ -1174,8 +1179,7 @@ new)
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
     # the start line: the type with its reason and the user's words
-    ttext="$(read_json "$dir/$lane.yaml" | jq -r "$LANE_TYPE_JQ"' type_text')"
-    printf 'TYPE %s %s\n' "$lane" "$ttext"
+    printf 'TYPE %s %s\n' "$lane" "$(jq -rn --arg p "$pattern" --arg f "$pwhere" --arg y "$why" --arg w "$typewords" "$LANE_TYPE_JQ"' {pattern: $p, pattern_from: $f, type_why: $y, type_words: $w} | type_text')"
     # warnings, never a stop, and only for a lane that was made: a caller shows the first line of a refusal
     [ -n "$why" ] || printf 'WARNING: NO REASON: no --why "<reason>" for lane type %s; the panel and the resume block show the type alone\n' "$pattern" >&2
     [ "$pattern" != fast ] || [ -n "$typewords" ] ||

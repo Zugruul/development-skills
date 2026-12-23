@@ -367,8 +367,8 @@ last_types() {
         d="$(lane_dir "${rargs[$i]}" 2>/dev/null)" && [ -d "$d" ] || continue
         find "$d" "$d/closed" -maxdepth 1 -name '*.yaml' -exec grep -H '^created:' {} + 2>/dev/null
     done | sed -E "s/^(.*\.yaml):created: *[\"']?([^\"' ]*).*/\\2	\\1/" | LC_ALL=C sort -ru | head -10 | while IFS="$(printf '\t')" read -r _ f; do
-        read_json "$f" 2>/dev/null | jq -r "$LANE_TYPE_JQ"' "  \(.lane) \(type_text | gsub("[\r\n]+"; " ") | .[0:240])" + (if type_why == "" then " (no reason recorded)" else "" end)' 2>/dev/null
-    done
+        read_json "$f" 2>/dev/null
+    done | jq -r "$LANE_TYPE_JQ"' "  \(.lane) \(type_text | gsub("[\r\n]+"; " ") | .[0:240])" + (if type_why == "" then " (no reason recorded)" else "" end)' 2>/dev/null
 }
 
 render() {
