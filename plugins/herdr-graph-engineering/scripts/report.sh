@@ -87,6 +87,12 @@ while IFS= read -r u; do
 done < <(printf '%s %s\n' "$ref" "$closed" | grep -oE 'https?://github\.com/[^/[:space:]]+/[^/[:space:]]+/pull/[0-9]+')
 # a word no role ends with (pending, a typo) still linked its PRs above
 case "$result" in pass | changes | fail | question) ;; *) usage "$USAGE" ;; esac
+# a start was stopped after it sent the brief and before it recorded the node running: this report, with
+# the run id of that brief, proves that the agent has it (engine.sh start_node, .start)
+IFS=$'\x1f' read -r sagent stab skind sout < <(read_json "$file" | jq -r --arg n "$node" --arg r "$run" '.nodes[$n] // {} | select(.status | IN("starting", "waiting")) | .start // empty
+    | select($r != "" and .run == $r and (.step | IN("sending", "sent", "unsure"))) | [.agent, (.tab // ""), (.kind // ""), .output] | join("\u001f")')
+[ -z "${sagent:-}" ] || HERDR_GRAPH_IN_TICK=1 bash "$HERE/lane.sh" node --repo "$repo" --lane "$lane" --node "$node" --status running --run-id "$run" \
+    --agent "$sagent" --tab "$stab" --kind "$skind" --output "$sout" >/dev/null 2>&1
 st="$(NODE="$node" yq -r '.nodes[strenv(NODE)].status // ""' "$file")"
 cur="$(NODE="$node" yq -r '.nodes[strenv(NODE)].run // ""' "$file")"
 role="$(NODE="$node" yq -r '.graph[strenv(NODE)].agent // ""' "$file")"

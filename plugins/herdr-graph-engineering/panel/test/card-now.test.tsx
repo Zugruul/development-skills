@@ -48,3 +48,13 @@ test('no running node, or a lane that is done: no now line', () => {
   assert.equal(nowText(lanesOf({...ENTRY, section: 'done'})[0]!), '');
   assert.equal(nowText(lanesOf({...ENTRY, section: 'closed'})[0]!), '');
 });
+
+test('a node whose agent has no brief yet: the card says it waits for its brief, not that it runs', () => {
+  const starting = {...ENTRY, nodes: [{node: 'impl', status: 'starting', agent: 'claude-impl', live: 'idle', progress: 'waits for its brief'}, {node: 'tests', status: 'waiting'}]};
+  assert.equal(nowText(lanesOf(starting)[0]!), 'now: impl (waits for its brief)');
+  assert.match(textsOf([starting]), /now: impl \(waits for its brief\)/);
+  const both = {...ENTRY, nodes: [{node: 'a', status: 'running', agent: 'x', live: 'working'}, {node: 'b', status: 'starting', progress: 'waits for its brief'}]};
+  assert.equal(nowText(lanesOf(both)[0]!), 'now: a (x working); b (waits for its brief)');
+  const old = {...ENTRY, nodes: [{node: 'impl', status: 'starting'}]};
+  assert.equal(nowText(lanesOf(old)[0]!), 'now: impl (starts)', 'a view of an older engine has no such line');
+});
