@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# src/tickskip.sh -- sourced by engine.sh: a tick skips the work of a lane whose inputs did not
+# src/tickskip.sh -- sourced by engine.sh (drift.sh and status.sh take idle_due from it): a tick skips the work of a lane whose inputs did not
 # change since its last full run, and prints that run's lines again. Bash 3.2.
 #
 # A lane's step (own_pr before the view, lane_tick after it) is skipped only when all of these hold:
@@ -156,6 +156,35 @@ skip_store() {
         mv "$SKIP_DIR/$1.$$" "$SKIP_DIR/$1" 2>/dev/null
     rm -f "$SKIP_DIR/$1.$$"
 }
+
+# An idle repository: no open and no queued lane (no lane file in the lane folder itself). A pass over
+# all repositories (engine.sh tick and facts --refresh with no --repo, status.sh, drift.sh's event
+# tick) ticks it when something in it changed since its last full tick, else when that tick is
+# HERDR_GRAPH_IDLE_TICK seconds old (540, so a pass 60 s later is still inside 10 min; 0, or
+# HERDR_GRAPH_EVENT_TICK_ALL=1: every pass).
+# Late work there (the cleanup of a closed lane, a stream past its grace) waits that long at most. A
+# command that names the repository (--repo, a lane write, engine.sh close) ticks it at once, as before.
+# The stamp <lane folder>/.tick-idle holds the start (epoch s) of the last full tick that ended; its
+# file time is that start too, so what changed while the tick ran makes one more due.
+# idle_due DIR: 0 when the repository of the lane folder DIR is not idle, or its tick is due
+idle_due() {
+    local d="$1" f t="" now max="${HERDR_GRAPH_IDLE_TICK:-540}" s="$1/.tick-idle"
+    for f in "$d"/*.yaml; do [ ! -f "$f" ] || return 0; done
+    case "$max" in '' | *[!0-9]*) max=540 ;; esac
+    [ "$max" -gt 0 ] && [ "${HERDR_GRAPH_EVENT_TICK_ALL:-0}" != 1 ] && [ -f "$d/view.json" ] && [ ! -e "$d/.tick-again" ] && [ ! -e "$d/.tick-again-all" ] || return 0
+    { read -r t <"$s"; } 2>/dev/null
+    case "$t" in '' | *[!0-9]*) return 0 ;; esac
+    now="$(date +%s)"
+    [ "$now" -ge "$t" ] && [ $((now - t)) -lt "$max" ] || return 0
+    # a closed lane written, closed, cleared or restored (skip_newer reads no lane file)
+    [ -z "$(find "$d/closed" -maxdepth 1 \( -type d -o -name '*.yaml' \) -newer "$s" -print 2>/dev/null | head -1)" ] || return 0
+    # the lane folder's other files and the git folder; the state and config folders are the user's, not
+    # this repository's, and a session file there is written many times a minute
+    [ -n "$(skip_newer "$s" "$d" "${d%/*}" "" "")" ]
+}
+# idle_begin DIR, idle_end DIR: the start and the end of a full tick
+idle_begin() { date +%s >"$1/.tick-idle.new" 2>/dev/null || :; }
+idle_end() { [ ! -f "$1/.tick-idle.new" ] || mv -f "$1/.tick-idle.new" "$1/.tick-idle" 2>/dev/null || :; }
 
 # skip_forget DIR: the entries of the lanes that are not open any more go (.tick-skip/<lane>.<step>): one
 # list of the open lanes and one rm, no stat of a file

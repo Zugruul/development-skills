@@ -60,6 +60,7 @@ printf '%s\n' $(($(date +%s) - 541)) >"$TD_DIR/.tick-idle"; touch -t 20200102000
 check_eq "541 s after it: due, so one 60 s pass later is still inside 10 min" "due" "$(due)"
 settle
 check_eq "HERDR_GRAPH_IDLE_TICK=0: on every pass" "due" "$(HERDR_GRAPH_IDLE_TICK=0 due)"
+check_eq "HERDR_GRAPH_EVENT_TICK_ALL=1: every repository, as it says" "due" "$(HERDR_GRAPH_EVENT_TICK_ALL=1 due)"
 printf '%s\n' $(($(date +%s) + 9999)) >"$TD_DIR/.tick-idle"
 check_eq "a last tick in the future (the clock moved back)" "due" "$(due)"
 
