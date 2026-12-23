@@ -134,6 +134,8 @@ check_absent "a repository with nothing to say is not named" "REPO $N_LINKED" "$
 check_absent "cleanup.sh check --repo stays in that repository" "lane-reg" "$(nr cleanup check --repo "$N_LINKED" 2>&1)"
 
 nr panel-action worktree-removed >/dev/null 2>&1
+# a done lane has no node that runs
+nr lane node --repo "$N_CLONE" --lane lane-reg --node investigate --status "done" --result pass --ref report.md >/dev/null 2>&1
 lane_done "$(git -C "$N_CLONE" rev-parse --path-format=absolute --git-common-dir)/herdr-graph/lane-reg.yaml"
 nr session autoclose on --repo "$N_CLONE" --lane lane-reg >/dev/null 2>&1
 (export HERDR_PLUGIN_EVENT_JSON='{"workspace_id":"w-reg"}'; nr panel-action worktree-removed >/dev/null 2>&1)
