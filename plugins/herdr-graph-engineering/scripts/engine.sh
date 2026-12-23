@@ -2442,7 +2442,7 @@ tick() {
         elif ! { tick_start_free "$d" "$TICK_START_PID" && tick_take "$d"; }; then
             w=$SECONDS
             tw=1
-            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}" "$lane"; tw=$?; fi
+            if [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; then tick_wait "$d" "${HERDR_GRAPH_TICK_WAIT:-120}" "$lane" "$TICK_REQ_GEN"; tw=$?; fi
             # another reader waits already: a run that started after this request has ended, so
             # the view is fresh without a run of its own (src/ticklock.sh tick_wait)
             [ "$tw" -ne 2 ] || printf 'COALESCED a tick that started after this request has run\n'
