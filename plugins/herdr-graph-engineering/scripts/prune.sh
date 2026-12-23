@@ -73,7 +73,7 @@ plan="$(jq -r --argjson l "$list" --arg self "${HERDR_PANE_ID:-}" '
           or ((($f.graph[$k].input // null) != null) and (($f.inputs[$f.graph[$k].input] // "") | IN("", "none")));
       def down($s): [$s] + ([($f.graph // {}) | to_entries[] | select((.value.needs // []) | index($s)) | .key] | map(down(.)) | add // []);
     [(.nodes // {}) | to_entries[] | select((.value.agent // "") != "")
-       | {node: .key, agent: .value.agent, status: (.value.status // ""), key: (.value | runkey)}] as $ns
+       | {node: .key, agent: .value.agent, status: (if .value.start != null then "starting" else .value.status // "" end), key: (.value | runkey)}] as $ns
     # a retry edge can still fire while its node has not passed, or while that node can run again
     # because a live edge resets it (it is downstream of a live edge target)
     | [($f.graph // {}) | to_entries[] | select((.value.retry.to // "") != "") | {src: .key, to: .value.retry.to}] as $edges

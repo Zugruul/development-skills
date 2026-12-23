@@ -590,10 +590,14 @@ hl_quiet() { # the counted processes of one quiet tick
     HL_PATH="$HL_TMP/shim:$FIX/stub-herdr:$FIX/stub-gh:$PATH" hl engine tick --repo "$HL_TMP/shop" --no-gh >/dev/null
     wc -l <"$HL_TMP/proc.count" | tr -d ' '
 }
+# one clock for every counted tick: the first tick of a new hour moves the view's stats window and
+# writes the view again, which has nothing to do with the lists
+export HERDR_GRAPH_CLOCK; HERDR_GRAPH_CLOCK="$(date +%s)"
 with="$(hl_quiet)"; calls; hl engine tick --repo "$HL_TMP/shop" --no-gh >/dev/null
 check_eq "a quiet tick writes no list" "0 0" "$(ncalls 'api snapshot') $(nsock .)"
 rm -f "$HL_CFG"; without="$(hl_quiet)"
 check_eq "a quiet tick starts no more processes with the lists" "$without" "$with"
+unset HERDR_GRAPH_CLOCK
 
 echo "== herdr lists: the manifest =="
 mj="$(yq -p=toml -o=json '.' "$PLUGIN/herdr-plugin.toml")"
