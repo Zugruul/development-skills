@@ -116,6 +116,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 copy_handover notify.sh "$@"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # shellcheck source=src/panes.sh
 . "$HERE/src/panes.sh"
 # shellcheck source=src/result.sh

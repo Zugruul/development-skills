@@ -96,10 +96,11 @@ The orchestrator is one long chat. When the client compacts it, the client summa
 - **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`. Only `session.sh` writes it. It holds:
   - the pane and scratch folder of the orchestrator;
   - your standing answers that have no file of their own, such as the worktree approval;
-  - renames, notes and scratch files.
+  - renames, notes and scratch files;
+  - `chatrules`: the number of the [chat rules](../references/chat-rules.md) that the chat got, when it got them, and the foreground waits that the hook stopped after that ([Chat rules](engine.md#chat-rules-and-the-wait-hook)).
 
   Queued lanes are lanes: see [Queued lanes](lane-types.md#queued-lanes). There is one file per orchestrator and per user, because lanes span repositories. `session.sh` refuses text that looks like a token, key or password.
-- **`resume.sh`** prints all of it in one block. Near its top it says how to choose a lane type (route each idea, never copy a type from a summary) and lists the types of the last 10 lanes with their reasons. Then:
+- **`resume.sh`** prints all of it in one block. Near its top it has the chat rules with their proof line. It says how to choose a lane type (route each idea, never copy a type from a summary) and lists the types of the last 10 lanes with their reasons. Then:
   1. Every open lane of every repository with lanes, with its next action. For each lane: nodes, agents live or gone, the RESULT line that a finished agent printed (it runs `drift.sh --quiet` first), the open question, pull requests, done checks, notes.
   2. The queued lanes with their start conditions.
   3. The standing answers.
