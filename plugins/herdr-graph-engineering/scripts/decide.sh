@@ -12,6 +12,8 @@
 #               withdraw-stale (a stale question, need or advice item) advice (the retry clock's advice:
 #               the lane moves on) startup-answer (a startup dialog a standing answer covers) merge-main
 #               (a merge-main follow-up for a pull request conflict) dismiss-duplicate (a duplicate monitor finding)
+#               lane-type (the type of a new lane, chosen with the router table; never hotfix on its own:
+#               lane.sh new refuses that without the user's words)
 #                           (answer needs --source: the user's words it follows from)
 #       tier 2: choice replace-agent rerun-gate human-node   (needs --second-opinion: a file with the
 #               opinion of a fresh read-only agent that agrees; any kind, also the orchestrator's own)
@@ -122,7 +124,7 @@ add)
     done
     case "$class" in
         start-node | retry | record-result | answer | prompt-finish | close-tab | push-branch | draft-pr | rerun-stale-gate | start-queued | no-post | \
-            withdraw-stale | advice | startup-answer | merge-main | dismiss-duplicate) need=1 ;;
+            withdraw-stale | advice | startup-answer | merge-main | dismiss-duplicate | lane-type) need=1 ;;
         choice | replace-agent | rerun-gate | human-node) need=2 ;;
         merge | lane-close | agent-dispose | auto-record | data-request)
             want=merge

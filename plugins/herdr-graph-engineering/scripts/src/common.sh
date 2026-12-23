@@ -541,7 +541,13 @@ json_text() { # text -> a JSON string; jq for a text with a control character in
 # name; any other graph is "custom" or "custom: <name>". The stored .pattern stays for rules.
 # shellcheck disable=SC2034,SC2016  # used by the scripts that source this file; jq text
 LANE_TYPE_JQ='def lane_type: if (.pattern_from // "plugin") == "plugin" then .pattern
-    elif (.pattern // "") | . == "" or . == "custom" then "custom" else "custom: \(.pattern)" end;'
+    elif (.pattern // "") | . == "" or . == "custom" then "custom" else "custom: \(.pattern)" end;
+    # the reason of the type and the words of the user that name it (lane.sh new --why, --words); "" in an older lane file
+    def type_why: .type_why | if type == "string" then . else "" end;
+    def type_words: .type_words | if type == "string" then . else "" end;
+    # the type as every text shows it: solo: a change in one area (words: "the words of the user")
+    def type_text: lane_type + (if type_why != "" then ": \(type_why)" else "" end)
+        + (if type_words != "" then " (words: \"\(type_words)\")" else "" end);'
 
 # Find a pattern or role: the repository's .herdr-graph/, then the user's
 # ~/.config/herdr-graph/, then this plugin. First found wins.

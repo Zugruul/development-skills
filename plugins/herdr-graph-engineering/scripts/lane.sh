@@ -14,6 +14,10 @@
 #               [--branch-new | --reuse-branch]   a branch B that exists (locally or as the push remote's tracking
 #               ref) and is not its base (--base, else the remote's primary branch) is refused (BRANCH EXISTS, 6)
 #               with the next free name (B-2, B-3, ...); --branch-new takes that name, --reuse-branch takes B
+#               [--why REASON] [--words WORDS]   why this lane type, and the user's words that name it (one line each,
+#               kept as .type_why and .type_words). Prints a line TYPE <lane> <type>: <reason> (words: "..."). Pattern
+#               hotfix without --words is refused (HOTFIX WITHOUT WORDS, 6). Warnings, never a stop: fast without
+#               --words, any type without --why (NO REASON), a --gate that the pattern has no gate node for (GATE UNUSED)
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
@@ -483,7 +487,7 @@ switch_running() {
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
 repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
-goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
+typewords="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom=""
@@ -556,6 +560,7 @@ while [ $# -gt 0 ]; do
         --output) need_value "$1" $#; output="$2"; shift 2 ;;
         --goal) need_value "$1" $#; goal="$2"; shift 2 ;;
         --why) need_value "$1" $#; why="$2"; shift 2 ;;
+        --words) need_value "$1" $#; typewords="$2"; shift 2 ;;
         --brief) need_value "$1" $#; brief="$2"; shift 2 ;;
         --from) need_value "$1" $#; from="$2"; shift 2 ;;
         --name) need_value "$1" $#; name="$2"; shift 2 ;;
@@ -774,6 +779,9 @@ gate_missing() {
         [ "$cmd" -eq 1 ] || gpath="$spath" unknown="$sunknown"
     done
 }
+
+# squeeze TEXT: the text on one line, each run of spaces, tabs and newlines one space, none at the ends
+squeeze() { printf '%s' "$1" | LC_ALL=C tr -s '[:cntrl:][:space:]' ' ' | sed 's/^ //; s/ $//'; }
 
 # check_gate CMD: dies when a command of the gate is not found, unless --gate-unchecked was given
 check_gate() {
@@ -997,6 +1005,13 @@ new)
         usage "lane.sh new --lane L (--pattern P | --pattern-file FILE) --idea TEXT ..."
     fi
     [ "$(slug "$lane")" = "$lane" ] || die "LANE NAME: '$lane' must be a lowercase slug of at most 24 characters, for example $(slug "$lane")" 2
+    # the reason of the type and the words of the user that name it, each on one line. Only the user makes a
+    # hotfix (no gate, no review): without their words it is refused before anything is stored
+    why="$(squeeze "$why")" typewords="$(squeeze "$typewords")"
+    if looks_secret "$why" || looks_secret "$typewords"; then die "SECRET: --why or --words looks like it holds a token, key or password; it is never stored" 2; fi
+    if [ "$pattern" = hotfix ] && [ -z "$typewords" ]; then
+        die "HOTFIX WITHOUT WORDS: a hotfix lane has no gate and no review, so only the user picks it: pass --words \"<the user's words>\" (AFK does not replace them). Without them the normal type is solo: --pattern solo --why \"<reason>\"" 6
+    fi
     # a prepared brief (every lane): it must exist; the first agent node gets it as its brief
     [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
     [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
@@ -1124,7 +1139,8 @@ new)
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
-        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" "$STATE_JQ$STEP_NORM_JQ"'
+        --argjson queued "$queued" --arg after "$after" --arg qbrief "$brief" --arg pbrief "$pbrief" --arg base "$base" --arg qpath "$path" --arg hmerge "$hmerge" \
+        --arg why "$why" --arg words "$typewords" "$STATE_JQ$STEP_NORM_JQ"'
         (($p.optional // []) | map({(.): "none"}) | add // {}) as $unset
         | ($unset + ($i | with_entries(select(.value != "" or ($unset | has(.key) | not)))) + {idea: $idea, gate: $gate}) as $vals
         | def fill: if type == "string" then
@@ -1134,6 +1150,7 @@ new)
          graph: ($p.nodes | map_values(walk(fill) | step_norm)), done: ($p.done // []),
          nodes: ($p.nodes | map_values({status: (if $hmerge == "off" and (.after_merge // false) == true then "skipped" else "waiting" end), retries: 0})),
          question: "", questions: [], history: ["\($now) lane created from pattern \($pattern) (\($from))"]}
+        + (if $why != "" then {type_why: $why} else {} end) + (if $words != "" then {type_words: $words} else {} end)
         + (if $np != "" then {not_production: $np} else {} end)
         + (if $pbrief != "" then {brief: $pbrief} else {} end)
         + (if $adopted then {adopted: true} else {} end) + (if $baseline != null then {baseline: $baseline} else {} end)
@@ -1156,6 +1173,15 @@ new)
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
+    # the start line: the type with its reason and the user's words
+    ttext="$(read_json "$dir/$lane.yaml" | jq -r "$LANE_TYPE_JQ"' type_text')"
+    printf 'TYPE %s %s\n' "$lane" "$ttext"
+    # warnings, never a stop, and only for a lane that was made: a caller shows the first line of a refusal
+    [ -n "$why" ] || printf 'WARNING: NO REASON: no --why "<reason>" for lane type %s; the panel and the resume block show the type alone\n' "$pattern" >&2
+    [ "$pattern" != fast ] || [ -n "$typewords" ] ||
+        printf 'WARNING: FAST WITHOUT WORDS: fast is for when the user asks for it; pass --words "<the user'"'"'s words>", or use solo\n' >&2
+    [ -z "$gate" ] || jq -e 'any(.nodes[]; (.gate // "") != "")' <<<"$pjson" >/dev/null ||
+        printf 'WARNING: GATE UNUSED: %s has no gate node, so nothing runs the gate command: %s\n' "$pattern" "$gate" >&2
     if [ -n "$epic_in" ]; then
         epic_lane_changed "$repo" "$lane" "" "$epic_in"
         printf 'EPIC %s %s · %s\n' "$lane" "$epic_in" "$EPIC_NAME"
