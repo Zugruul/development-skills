@@ -8,7 +8,7 @@
 # paths never finish a lane while a node of it runs again after the merge.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 
-# shellcheck source=_aftermerge.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_aftermerge.sh
 . "$HERE/_aftermerge.sh"
 
 echo "== aftermerge: auto-done waits for the entry, then goes on =="
