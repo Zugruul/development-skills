@@ -65,9 +65,9 @@ Shipped patterns:
 
 | Pattern | Graph |
 |---|---|
-| `solo` | implementer → tests gate (retry up to 3) → draft pull request |
-| `pair` | The same as `solo`, then a read-only reviewer of a different kind. `changes` sends the work back to the implementer (up to 2). |
-| `fast` | Fast fixes, only when you ask ("fast", "pull request ASAP"). The smallest fix with a focused test → the draft pull request opens immediately (`pr` node) → tests gate. A failure goes back to the implementer (up to 3). The implementer pushes the fix to the same pull request. |
+| `solo` | implementer → tests gate (retry up to 3) → draft pull request. The normal type for a change. Its default local gate is the focused tests of the changed parts plus the lint of the changed files; the full suite runs on GitHub ([gate policy](../references/gate-policy.md)). |
+| `pair` | The same as `solo`, with the full suite as its default gate, then a read-only reviewer of a different kind. `changes` sends the work back to the implementer (up to 2). |
+| `fast` | Fast fixes, only when you ask ("fast", "pull request ASAP"). The smallest fix with a focused test → the draft pull request opens immediately (`pr` node) → tests gate. A failure goes back to the implementer (up to 3). The implementer pushes the fix to the same pull request. The same default gate as `solo`. The difference: the smallest fix, and the pull request must be open before the gate starts. |
 | `hotfix` | Hotfixes, only when you ask ("hotfix", "urgent"): `lane.sh new` refuses it without your words (`--words`). `hotfix-implementer` makes the smallest fix with a focused test. It reviews its own diff one time (a checklist in its output). It opens the draft pull request (`pr` node). No gate, no review node. With auto-merge on, `merge.sh` merges it immediately, without a gate pass. It does not wait for CI that still runs, but a failed CI check blocks the merge. The other merge conditions must be true. Then an `asserter` (an `after_merge` node) runs the focused test again on the base. A fail asks you. `--input merge=off` ends the lane at the open pull request. The lane then waits for your merge under NEEDS YOU: say "merge it", and it merges after every check. Priority `emergency`: the merge queue never holds it. See `references/hotfix.md`. |
 | `preview` | User-facing changes that you want to see first. A read-only plan with an HTML preview → adversarial review (`changes` goes back to the plan) → you approve (the approval question; "Request changes" goes back to the plan) → implementer → adversarial review of the change (`changes` goes back to the implementer) → tests gate → draft pull request. No retry limit: the retry clock asks you after its time. |
 | `atomic` | A change that you follow commit by commit. An empty commit opens the draft pull request → `atomic-implementer` commits one complete change at a time, checks it and pushes it → the pull request is updated → a quick command passes at each commit alone (`commits`, no retry) → tests gate → review rounds, one commit for each finding. Gate failures and reviews share 6 retries. Only your answer to the lane type question starts it. See "Atomic lanes". |
@@ -110,6 +110,15 @@ The engine starts the lane when the condition is true. Queue a lane only after t
 lane.sh new --lane export-csv --pattern solo --why "a change in one area" --idea "add the CSV export" --gate "<approved gate>" \
     --branch feat/export-csv --queued --after merged:auth-fix --brief <brief file> [--base origin/main] [--path DIR]
 ```
+
+One command also starts a lane at once, with its own gate policy and its model. No second command is necessary:
+
+```bash
+lane.sh new --lane export-csv --pattern solo --why "a change in one area" --idea "add the CSV export" --gate "<approved gate>" \
+    --branch feat/export-csv --gate-policy "the export tests, then CI on GitHub" --input model=opus --queued --after now --brief <brief file>
+```
+
+`--gate-policy` takes a preset or your text (two words or more) and sets it for this lane only ([gate policy](../references/gate-policy.md)).
 
 | Start condition | The engine starts the lane |
 |---|---|
