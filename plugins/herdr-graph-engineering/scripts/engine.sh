@@ -2088,7 +2088,8 @@ rework_mark() {
         | ($fu | map(select(($l.graph[.].after_merge // false) != true))) as $fu
         | select((monitor_lane | not) and ((.state // "") | IN("planning", "working", "reviewing", "landable", "merged", "done"))
             and ($p.error // null) == null and ($p.url // "") != ""
-            and (($p.state == "MERGED" and (.settled.pr // null) == $p.number) or $p.state == "CLOSED"))
+            # a done lane is past its merge, also with no settle record: else the merge would skip the run
+            and (($p.state == "MERGED" and ((.settled.pr // null) == $p.number or .state == "done")) or $p.state == "CLOSED"))
         | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
             | select(($l.graph[.].after_merge // false) != true)] as $run
         # a done lane: only what opens it again (a retried node waits, it does not run yet)

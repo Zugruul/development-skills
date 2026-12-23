@@ -152,7 +152,8 @@
 #   lane.sh done-extra --lane L (--text T [--after-merge] | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
 #                                                 --met N marks the Nth one met; on a done lane a new one
-#                                                 opens the lane again, working until it is met.
+#                                                 opens the lane again, working until it is met
+#                                                 (not one with --after-merge).
 #                                                 --after-merge: work planned after the merge: until it is met,
 #                                                 the merged lane stays MERGED with its agents (src/done.sh
 #                                                 finish_hold); only the user's word ends it before
@@ -2569,6 +2570,8 @@ facts)
         | .history += [$post[] | "\($now) \(.)"]
         | .facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" elif .number == null then "no pull request yet" else "#\(.number) \(.state)" end)
         elif $k == "mentioned" then "mentioned PRs: " + (map("#\(.number // "?") \(.state // "unknown")") | join(", "))
+        elif $k == "rework" and .withdrawn != null then "no new work after \(.withdrawn)"
+        elif $k == "rework" then "re-opened work after \(.pr): \(if .via == "item" then "a done item" else "node \(.node)" end)"
         else "follow-up: " + (map(.text) | join("; ")) end' <<<"$value")" --arg k "$key" --argjson v "$value" ;;
 pause)
     need_lane

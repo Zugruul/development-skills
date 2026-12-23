@@ -8,7 +8,7 @@ This page says how the lane's state and its pull requests follow that work.
 New work is one of these, after the lane's own PR is MERGED (and the lane settled it) or CLOSED:
 
 - a node runs again (`engine.sh start`, `lane.sh retry`, a step back, `lane.sh node --status running`), also on a MERGED or DONE lane;
-- a done item is added to a DONE lane (`lane.sh done-extra`) and is not met, after a merged PR;
+- a done item is added to a DONE lane (`lane.sh done-extra`, not `--after-merge`) and is not met, after a merged PR;
 - a follow-up round is sent with `brief.sh` to the agent of a finished node, and is not acked yet.
 
 The engine records it once per old PR in `.facts.rework` (`{pr, at, node, via}`), and puts the nodes the merge skipped back to waiting, so the checks and reviews run for the new work. A done item alone (`via: item`) puts no node back; when a node then runs, the mark becomes that node's (`via: node`) and the skipped nodes wait again.

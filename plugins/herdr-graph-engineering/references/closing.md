@@ -47,7 +47,7 @@ You may commit and push the lane branch without asking, and the lane's implement
 **A DONE lane opens again for new work**, with no open pull request needed (a monitor lane never does):
 
 - A node runs again, as above: the state follows its nodes.
-- A done item is added with `lane.sh done-extra --text T` after the lane became DONE: the lane is WORKING, its reason and next step say `not met: <items>`, and it stays there until each such item is met (`--met N`). An item from before the DONE opens nothing. One added with `--after-merge` counts only when the lane's pull request merged.
+- A done item is added with `lane.sh done-extra --text T` after the lane became DONE: the lane is WORKING, its reason and next step say `not met: <items>`, and it stays there until each such item is met (`--met N`). An item from before the DONE opens nothing. One added with `--after-merge` opens nothing either: the lane stays DONE and no setting closes it ("Work planned after the merge", below).
 - It is DONE again when its definition holds. A lane that the user made done (`engine.sh done`) needs their word again.
 - After a merged or closed pull request, this is re-opened work ([rework.md](rework.md)).
 

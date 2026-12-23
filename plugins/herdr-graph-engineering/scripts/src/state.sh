@@ -166,11 +166,12 @@ STATE_JQ='
             and (($l.nodes[.].status // "waiting") | IN("done", "skipped") | not));
     # new_items: the done items that open a done lane again: unmet, and added after the lane became done.
     # Once it is open, the ones lane.sh transition marked (.reopened) hold it in working until they are
-    # met. Work planned after the merge counts only when the own pull request merged
-    def new_items: (.state // "") as $s | (.state_since // "") as $since | (.facts.pr.state // "") as $pr
+    # met. Work planned after the merge (after_merge) opens nothing: it holds the lane where it is, so
+    # that nothing closes it (finish_hold, src/done.sh)
+    def new_items: (.state // "") as $s | (.state_since // "") as $since
         | if monitor_lane then [] else [(.done_extra // [])[]
             | select(.met != true and .superseded == null and ((.dropped // false) | not))
-            | select(.after_merge != true or $pr == "MERGED")
+            | select(.after_merge != true)
             | select(if $s == "done" then $since != "" and (.at // "") > $since else .reopened == true end) | .text] end;
     def reopen_items: (.state // "") == "done" and (new_items | length) > 0;
     # the open question of a done lane whose own pull request is open: merge it, or keep it
