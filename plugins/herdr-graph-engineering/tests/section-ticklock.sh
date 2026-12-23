@@ -155,7 +155,7 @@ echo "== tick lock: only a reader that finds another reader waiting folds into a
 # kreader DIR OTHER: a reader asks while a live holder has the lock (with OTHER=yes, while another reader
 # waits too); before it reaches its wait, that run ends and a later one starts and ends. Prints tick_wait's
 # result: 0 it holds the lock and runs itself, 2 it folds into the later run
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329  # kl calls it
 kreader() {
     local d="$1"
     mkdir -p "$d/.tick"; echo "$$" >"$d/.tick/pid"
