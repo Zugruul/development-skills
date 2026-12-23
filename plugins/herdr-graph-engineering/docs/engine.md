@@ -305,7 +305,7 @@ The chat of the orchestrator must answer you at once. [`references/chat-rules.md
 | --- | --- |
 | `sleep`, with a unit, in a chain, a subshell, `$(...)`, `bash -c`, `eval`, `ssh HOST CMD` | Quoted text, a here-document, a comment, a file name, a commit message, a search |
 | A loop: its count times its body. A count that is not known has no end | `CMD &`, until a `wait` in the same command |
-| `wait.sh`, `await.sh`, `await-env.sh`, `pr-ci.sh --wait`, `gate.sh` without `--detach`, `listen.sh`, `events.sh watch`, `herdr agent wait` | A file that has a sleep in it: no file is opened |
+| `wait.sh`, `await.sh`, `await-env.sh`, `pr-ci.sh --wait`, `gate.sh` without `--detach`, `listen.sh`, `events.sh watch`, `herdr agent wait`, `herdr agent prompt --wait` without `--until working` | A file that has a sleep in it: no file is opened |
 | `gh run watch`, `--watch`, `tail -f`, `watch`, `journalctl -f`, `docker logs -f`, `kubectl wait` | A command in the background of the client, a subagent, a call that the client stops before 5 s |
 
 - It only denies, with the reason and the right way in two lines. It never answers "allow" and never changes a command. Thus the client's permission prompts and the data rules guard decide as before.

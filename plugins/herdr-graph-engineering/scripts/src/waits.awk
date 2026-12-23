@@ -396,6 +396,10 @@ function limit(g, a, n, unit, def,    i, v) {
     v = dur(v)
     return v >= INF ? INF : v / unit
 }
+function until_working(g, a, n,    i) {
+    for (i = a + 1; i <= n; i++) if (!Q[g, i] && (T[g, i] == "--until=working" || (T[g, i] == "--until" && i < n && T[g, i + 1] == "working"))) return 1
+    return 0
+}
 function join(g, a, n,    t) { t = ""; for (; a <= n; a++) { t = t (t == "" ? "" : " ") T[g, a]; S[g, a] = 0 } return t }
 function run(g, a, n, f,    name, i, r, w, v) {
     for (i = a; i <= n && T[g, i] ~ /^[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?[+]?=/; i++) ;
@@ -454,6 +458,8 @@ function script(g, a, n, f,    name, i, r, b) {
     else if (name == "pr-ci.sh") r = has(g, a, n, "^--wait$") ? limit(g, a, n, 1, INF) : 0
     else if (name == "gate.sh") r = has(g, a, n, "^--(detach|collect|exec)$") || a == n ? 0 : limit(g, a, n, 1, 1800)
     else if (name == "events.sh") r = T[g, a + 1] == "watch" && a < n ? limit(g, a, n, 1, INF) : 0
+    # a prompt that waits only until the agent works: herdr ends that in 5 s at most
+    else if (name == "herdr" && has(g, a, n, "^prompt$") == a + 2 && until_working(g, a, n)) r = 0
     else if (name == "herdr") r = has(g, a, n, "^(wait|wait-output)$") == a + 2 || has(g, a, n, "^--wait$") ? limit(g, a, n, 1000, INF) : 0
     # common tools
     else if (name ~ /^g?tail$/) {
