@@ -196,7 +196,7 @@ skip_forget() {
         case "$n" in '*') continue ;; esac
         case "$open" in *"/$n/"*) ;; *) gone+=("$f") ;; esac
     done
-    [ ${#gone[@]} -eq 0 ] || printf '%s\0' "${gone[@]}" | xargs -0 rm -f 2>/dev/null
+    [ ${#gone[@]} -eq 0 ] || printf '%s\0' ${gone[@]+"${gone[@]}"} | xargs -0 rm -f 2>/dev/null
     return 0
 }
 
