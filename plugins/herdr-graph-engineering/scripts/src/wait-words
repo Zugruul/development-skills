@@ -6,3 +6,5 @@ journalctl
 logs
 listen
 rollout
+gate.sh
+ -w

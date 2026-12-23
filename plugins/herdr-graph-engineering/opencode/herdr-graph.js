@@ -215,11 +215,10 @@ export const HerdrGraphEngineering = async ({ client, directory }) => {
       await guard["tool.execute.before"](input, output)
       // what this agent types into another one is no message of the user's
       const command = String(output?.args?.command ?? "")
-      const waits = mayWait(command)
-      if (!waits && !command.includes("herdr")) return
+      if (!mayWait(command) && !command.includes("herdr")) return
       const call = { session_id: input?.sessionID, tool_name: input?.tool, tool_input: output.args }
       // a subagent's wait does not hold the chat
-      if (waits && input?.sessionID && (await isSubagent(input.sessionID).catch(() => false))) call.agent_id = input.sessionID
+      if (input?.sessionID && (await isSubagent(input.sessionID).catch(() => false))) call.agent_id = input.sessionID
       const res = await run("hook.sh", ["send", "--client", "opencode"], call)
       if (res.code === 2) throw new Error(res.stderr.trim() || "STOPPED by the chat rules")
     },

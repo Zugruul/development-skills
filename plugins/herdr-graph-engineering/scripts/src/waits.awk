@@ -432,6 +432,8 @@ function run(g, a, n, f,    name, i, r, w, v) {
     }
     if (name ~ /^(ba|z|da|k|a)?sh$/ || name ~ /^(su|script)$/) {
         for (i = a + 1; i <= n && T[g, i] ~ /^[-+]./; i++) {
+            # -n, -o noexec: the shell reads the file and runs nothing
+            if (name !~ /^su|^script/ && (T[g, i] ~ /^-[abefhklmnptuvxilrscBCEHPT]*n[abefhklmnptuvxilrscBCEHPT]*$/ || (T[g, i] ~ /^-[A-Za-z]*o$/ && i < n && T[g, i + 1] == "noexec"))) return 0
             if (T[g, i] ~ /^-[A-Za-z]*c$/) { if (i < n) { S[g, i + 1] = 0; return cost(T[g, i + 1]) } return 0 }
             if (T[g, i] ~ /^[-+][A-Za-z]*[oO]$/ || T[g, i] ~ /^--(rcfile|init-file)$/) i++
         }
@@ -439,12 +441,29 @@ function run(g, a, n, f,    name, i, r, w, v) {
         if (i > n) return HASDOC[g] ? cost(DOC[g]) : 0
         return script(g, i, n)
     }
+    # a package runner: npx CMD, pnpm exec CMD; npm run watch
+    if (name ~ /^(npx|bunx)$/) return run(g, opts(g, a + 1, n, "^(-p|--package)$"), n, f)
+    if (name ~ /^(npm|pnpm|yarn|bun)$/) {
+        w = "^(-w|--workspace|--prefix|-C|--dir|-F|--filter|--cwd)$"
+        i = opts(g, a + 1, n, w)
+        if (i <= n && T[g, i] ~ /^(exec|dlx|x)$/) return run(g, opts(g, i + 1, n, w), n, f)
+        if (i <= n && T[g, i] ~ /^run(-script)?$/) i = opts(g, i + 1, n, w)
+        if (i <= n && T[g, i] ~ /^([^ ]*:)?watch(:[^ ]*)?$/) return note(g, a, n, INF)
+    }
     if (name == "eval") return cost(join(g, a + 1, n))
     if (name == "ssh") return cost(join(g, opts(g, a + 1, n, "^-[bcDEeFIiJLlmOopQRSWw]$") + 1, n))
     return script(g, a, n, f)
 }
+# subcmd: the place of the subcommand of the program at a, after the options before it (with: see opts);
+# SUB is that word, "" when there is none
+function subcmd(g, a, n, with) { a = opts(g, a + 1, n, with); SUB = a <= n ? T[g, a] : ""; return a }
+# watching: --watch, --watch=true, --watchAll; not --watch=false, --watch false
+function watching(g, a, n,    i) {
+    i = has(g, a, n, "^--watch(All)?(=true)?$")
+    return i && !(i < n && T[g, i + 1] == "false")
+}
 # script: a program or a script file by its name; no script is opened
-function script(g, a, n, f,    name, i, r, b) {
+function script(g, a, n, f,    name, i, r, b, w) {
     name = T[g, a]; sub(/^.*\//, "", name)
     if (name == "wait" && f) { r = BG[f]; return r }
     if (has(g, a, n, "^(--help|--version)$")) return 0
@@ -458,9 +477,12 @@ function script(g, a, n, f,    name, i, r, b) {
     else if (name == "pr-ci.sh") r = has(g, a, n, "^--wait$") ? limit(g, a, n, 1, INF) : 0
     else if (name == "gate.sh") r = has(g, a, n, "^--(detach|collect|exec)$") || a == n ? 0 : limit(g, a, n, 1, 1800)
     else if (name == "events.sh") r = T[g, a + 1] == "watch" && a < n ? limit(g, a, n, 1, INF) : 0
-    # a prompt that waits only until the agent works: herdr ends that in 5 s at most
-    else if (name == "herdr" && has(g, a, n, "^prompt$") == a + 2 && until_working(g, a, n)) r = 0
-    else if (name == "herdr") r = has(g, a, n, "^(wait|wait-output)$") == a + 2 || has(g, a, n, "^--wait$") ? limit(g, a, n, 1000, INF) : 0
+    else if (name == "herdr") {
+        i = subcmd(g, subcmd(g, a, n, "^--(session|machine|remote|remote-keybindings)$"), n, "^$")
+        # a prompt that waits only until the agent works: herdr ends that in 5 s at most
+        if (SUB == "prompt" && until_working(g, i, n)) r = 0
+        else r = SUB ~ /^(wait|wait-output)$/ || has(g, a, n, "^--wait$") ? limit(g, a, n, 1000, INF) : 0
+    }
     # common tools
     else if (name ~ /^g?tail$/) {
         for (i = a + 1; i <= n && T[g, i] != "--"; i++) {
@@ -468,25 +490,44 @@ function script(g, a, n, f,    name, i, r, b) {
             if (T[g, i] ~ /^-[0-9]*[A-Za-z]*[fF]/ || T[g, i] ~ /^--follow(=|$)/) r = INF
         }
     }
-    else if (name == "watch") r = has(g, a, n, "^-[hv]$") || a == n ? 0 : INF
+    else if (name == "watch") r = opts(g, a + 1, n, "^(-n|--interval)$") > n ? 0 : INF
     else if (name ~ /^(inotifywait|fswatch|wait-on|wait-for-it|wait-for-it\.sh)$/) r = INF
-    else if (name == "gh") r = has(g, a, n, "^watch$") == a + 2 || (T[g, a + 1] == "event" && has(g, a, n, "^listen$") == a + 2) || has(g, a, n, "^--watch$") ? INF : 0
-    else if (name == "journalctl") r = has(g, a, n, "^(--follow|-[a-z]*f[a-z]*)$") ? INF : 0
+    else if (name == "gh") {
+        i = subcmd(g, a, n, "^(-R|--repo)$"); b = SUB
+        i = subcmd(g, i, n, "^(-R|--repo)$")
+        if (b == "event" && SUB == "listen") r = limit(g, i, n, 1, INF)
+        else r = (b == "run" && SUB == "watch") || watching(g, a, n) ? INF : 0
+    }
+    # a letter that takes a value ends a group of options: -u foo, -ufoo
+    else if (name == "journalctl") r = has(g, a, n, "^(--follow|-[aeklmqrxN]*f.*)$") ? INF : 0
     else if (name ~ /^(docker|podman|docker-compose)$/) {
-        if (has(g, a, n, "^logs$")) r = has(g, a, n, "^(--follow|-[a-z]*f[a-z]*)$") ? INF : 0
-        else r = has(g, a, n, "^wait$") == a + 1 || has(g, a, n, "^--watch$") ? INF : 0
+        i = a; SUB = "compose"
+        if (name != "docker-compose") i = subcmd(g, a, n, "^(-H|--host|-c|--context|-l|--log-level|--config|--tlscacert|--tlscert|--tlskey|--url|--connection|--identity|--root|--runroot)$")
+        if (SUB == "compose") i = subcmd(g, i, n, "^(-f|--file|-p|--project-name|--profile|--env-file|--project-directory|--ansi|--progress|--parallel)$")
+        else if (SUB ~ /^(container|service)$/) i = subcmd(g, i, n, "^$")
+        if (SUB == "logs") r = has(g, i, n, "^(--follow(=true)?|-[tl]*f.*)$") ? INF : 0
+        else r = SUB ~ /^(wait|watch)$/ || watching(g, i, n) ? INF : 0
     }
     else if (name ~ /^(kubectl|oc)$/) {
-        if (has(g, a, n, "^logs$")) r = has(g, a, n, "^(--follow|-f)$") ? INF : 0
-        else if (has(g, a, n, "^rollout$") && has(g, a, n, "^status$")) r = limit(g, a, n, 1, INF)
-        else if (has(g, a, n, "^wait$") == a + 1) r = limit(g, a, n, 1, INF)
-        else r = has(g, a, n, "^(-w|--watch)$") ? INF : 0
+        i = subcmd(g, a, n, "^(-n|--namespace|--context|--kubeconfig|--cluster|--user|--username|--password|-s|--server|--token|--as|--as-group|--as-uid|--request-timeout|--certificate-authority|--client-certificate|--client-key|--tls-server-name|--cache-dir|--profile|--profile-output|-v|-f|--filename)$")
+        if (SUB == "logs") r = has(g, i, n, "^(--follow(=true)?|-p*f.*)$") ? INF : 0
+        else if (SUB == "wait") r = limit(g, i, n, 1, INF)
+        else if (SUB == "rollout") {
+            i = subcmd(g, i, n, "^(-n|--namespace)$")
+            r = SUB == "status" && !has(g, i, n, "^(-w|--watch)=false$") ? limit(g, i, n, 1, INF) : 0
+        }
+        else r = SUB ~ /^(get|events)$/ && (has(g, i, n, "^-w(=true)?$") || watching(g, i, n)) ? INF : 0
     }
-    else if (name == "aws") r = has(g, a, n, "^wait$") == a + 2 ? INF : 0
+    else if (name == "aws") {
+        w = "^--(region|profile|output|endpoint-url|query|ca-bundle|color|cli-read-timeout|cli-connect-timeout|cli-binary-format)$"
+        i = subcmd(g, a, n, w); b = SUB
+        i = subcmd(g, i, n, w)
+        r = SUB == "wait" || (b == "logs" && SUB == "tail" && has(g, i, n, "^--follow$")) ? INF : 0
+    }
+    else if (name ~ /^(cargo|vitest)$/ && subcmd(g, a, n, "^$") && SUB == "watch") r = INF
     # --watch of any other program (a test runner, a compiler); the text tools take it as text
     else if (name !~ /^(echo|printf|test|\[|[efgr]*grep|rg|ag|ack|git|sed|g?awk|cat|jq|yq|ls|find|man|type|which|lane\.sh|session\.sh|brief\.sh)$/) {
-        i = has(g, a, n, "^--watch$")
-        r = i && T[g, i + 1] != "false" ? INF : 0
+        r = watching(g, a, n) ? INF : 0
     }
     return note(g, a, n, r)
 }

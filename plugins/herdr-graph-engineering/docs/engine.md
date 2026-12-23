@@ -306,12 +306,13 @@ The chat of the orchestrator must answer you at once. [`references/chat-rules.md
 | `sleep`, with a unit, in a chain, a subshell, `$(...)`, `bash -c`, `eval`, `ssh HOST CMD` | Quoted text, a here-document, a comment, a file name, a commit message, a search |
 | A loop: its count times its body. A count that is not known has no end | `CMD &`, until a `wait` in the same command |
 | `wait.sh`, `await.sh`, `await-env.sh`, `pr-ci.sh --wait`, `gate.sh` without `--detach`, `listen.sh`, `events.sh watch`, `herdr agent wait`, `herdr agent prompt --wait` without `--until working` | A file that has a sleep in it: no file is opened |
-| `gh run watch`, `--watch`, `tail -f`, `watch`, `journalctl -f`, `docker logs -f`, `kubectl wait` | A command in the background of the client, a subagent, a call that the client stops before 5 s |
+| `gh run watch`, `--watch`, `npm run watch`, `tail -f`, `watch`, `journalctl -f`, `docker logs -f`, `kubectl wait`, `kubectl get -w`, `aws ... wait`, also with options before the subcommand | A command in the background of the client, a subagent, a call that the client stops before 5 s, `bash -n FILE` |
 
 - It only denies, with the reason and the right way in two lines. It never answers "allow" and never changes a command. Thus the client's permission prompts and the data rules guard decide as before.
 - It acts only in the pane of the orchestrator. A lane agent, a gate, the engine and each other session keep their behaviour.
 - A harmless command starts no process: the hook first looks for the words of `src/wait-words`, with builtins only.
-- It is no complete wall. It does not see a wait in another language (`python -c`), an alias, or a command name that the shell builds.
+- A wait that `src/waits.awk` learns also needs a word in `src/wait-words`, else the hook never reads the command. A test compares the two.
+- It is no complete wall. It does not see a wait in another language (`python -c`), an alias, a command name that the shell builds, or a command that runs in a container (`docker exec`, `kubectl exec`).
 
 **The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 1: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
 

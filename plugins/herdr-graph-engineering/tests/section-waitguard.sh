@@ -18,6 +18,7 @@ check "it names Claude Code's way" "run_in_background" "$out"
 check_rc "in two lines at most" 0 "$([ "$(wc -l <<<"$out")" -le 2 ] && echo 0 || echo 1)"
 check_absent "it answers no decision of its own on stdout" "permissionDecision" "$out"
 for c in 'bash ../../scripts/gate.sh --lane l --node n --pane p' 'kubectl get pods -w' 'docker compose -f a.yml logs -f app'; do
+    cs session chat-rules given --fresh >/dev/null
     out="$(chook w1:p1 send "$(cbash "$c")")"; rc=$?
     check_rc "denied: $c" 2 "$rc"
 done
