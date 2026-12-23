@@ -46,6 +46,25 @@ done
 gcg="$(gcprograms prot "acmelog tail")"
 check_eq "a refused call runs the complete check" "yes rc=2" "$([ "${gcg% *}" -gt 5 ] && echo yes) ${gcg#* }"
 
+echo "== guardcases: a call with very many parts is refused in time, never cut off by the hook limit =="
+# 3000 parts that name no search program, then a marked command: no process for each part
+printf -v gce '%*s' 3000 ''
+gct=$SECONDS
+gcg="$(gcprograms repo "${gce// /a;}acmelog tail")"
+check_eq "3000 parts before a marked command are refused" "rc=2" "${gcg#* }"
+check_eq "in less than 5 s" yes "$([ $((SECONDS - gct)) -lt 5 ] && echo yes || echo "no ($((SECONDS - gct)) s)")"
+# a copy of the scripts whose time is over at once: a part that needs a process is refused
+mkdir -p "$GCS_TMP/late" && cp -R "$PLUGIN/scripts" "$PLUGIN/.claude-plugin" "$GCS_TMP/late/"
+sed 's/^DR_GUARD_LIMIT=.*/DR_GUARD_LIMIT=0/' "$PLUGIN/scripts/data-rules.sh" >"$GCS_TMP/late/scripts/data-rules.sh"
+for gce in "rg x src" "herdr pane read w1:p8" "cat .git/herdr-graph/protected/questions/plain-1.md"; do
+    gcase repo - "$gce"
+    gc_one "$PLUGIN/scripts" "$GC_N" "$GCS_TMP/one"
+    check_eq "in time, '$gce' passes" "rc=0" "$(head -1 "$GCS_TMP/one")"
+    gc_one "$GCS_TMP/late/scripts" "$GC_N" "$GCS_TMP/one"
+    check "late, '$gce' is refused" "could not read this call in time" "$(cat "$GCS_TMP/one")"
+    check "late, with exit 2" "rc=2" "$(cat "$GCS_TMP/one")"
+done
+
 rm -rf "${GCS_TMP:?}"
 unset gci gcs gce gcl gcg gct gcp gclong
 unset -f gcprograms
