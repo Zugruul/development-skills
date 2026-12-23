@@ -18,6 +18,9 @@
 #               kept as .type_why and .type_words). Prints a line TYPE <lane> <type>: <reason> (words: "..."). Pattern
 #               hotfix without --words is refused (HOTFIX WITHOUT WORDS, 6). Warnings, never a stop: fast without
 #               --words, any type without --why (NO REASON), a --gate that the pattern has no gate node for (GATE UNUSED)
+#               [--gate-policy VALUE]   the lane's own gate policy (references/gate-policy.md), set before the lane exists, so
+#               no tick sees the lane without it: a preset (hotfix, fast, strict, ci-only, none) or the user's text (words
+#               with a space between them). The same as session.sh setting gate-policy ... --lane L, in the session of --owner
 #               [--workspace ID] [--owner NAME] [--adopted [--baseline JSON]]   (adopted: by adopt.sh)
 #               [--not-production WORDS]   with a url input: the user's words, at lane approval, that the url is no
 #               production site (refused without them, 2); a url whose host is on the repository setting
@@ -501,7 +504,7 @@ branch_new=0 reuse_branch=0
 review="" urls="[]" djson="" dfrom="" nrun="" sstep=""
 tags="" profile="" verified=0
 repo_given=0 every=0 oldest="" keep="" lanes_sel="" older="" expect="" ccl=0 dry=0
-to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod=""
+to="" permission="" closed=0 by="" pane="" entry="" failed="" released="" transferred="" ownedby="" notours=0 intent=0 extra=0 unconfirmed=0 result="" ref="" exitc="" agent="" tab="" note="" text="" key="" value="" value_set=0 as_json=0 all=0 inputs="{}" met="" id="" kind="" source="" output="" name="" reason="" head="" path="" undo=0 adopted=false baseline=null after_merge=false queued=0 after="" ifafter="" targets="" base="" notprod="" gpol=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --repo) need_value "$1" $#; repo="$2"; repo_given=1; shift 2 ;;
@@ -523,6 +526,7 @@ while [ $# -gt 0 ]; do
             inputs="$(jq -cn --argjson i "$inputs" --arg k "${2%%=*}" --arg v "${2#*=}" '$i + {($k): $v}')"; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
         --gate-unchecked) gate_unchecked=1; shift ;;
+        --gate-policy) need_value "$1" $#; gpol="$2"; shift 2 ;;
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
         --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
@@ -622,6 +626,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 require_tools jq yq git
+[ -z "$gpol" ] || [ "$cmd" = new ] || die "--gate-policy is only for lane.sh new; for a lane that exists: session.sh setting gate-policy <value> --repo DIR --lane L" 2
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
 # a plain folder (no git): its lanes belong to the plain-folder home (src/common.sh repo_or_home);
 # lane.sh new makes the home once and gives the lane the folder as its target input
@@ -1027,6 +1032,18 @@ new)
     if [ "$pattern" = hotfix ] && [ -z "$typewords" ]; then
         die "HOTFIX WITHOUT WORDS: a hotfix lane has no gate and no review, so only the user picks it: pass --words \"<the user's words>\" (AFK does not replace them). Without them the normal type is solo: --pattern solo --why \"<reason>\"" 6
     fi
+    # the lane's own gate policy: one word is a preset, more words are the user's text
+    gpreset="" gptext=""
+    if [ -n "$gpol" ]; then
+        gpol="$(squeeze "$gpol")"
+        case "$gpol" in
+            *' '*) gpreset=custom gptext="$gpol" ;;
+            custom) die "--gate-policy takes the text itself: --gate-policy \"<what must pass locally and on GitHub>\"" 2 ;;
+            *) gpreset="$gpol" ;;
+        esac
+        gp_check_value "$gpreset" "$gptext"
+        if looks_secret "$gptext"; then die "SECRET: --gate-policy looks like it holds a token, key or password; it is never stored" 2; fi
+    fi
     # a prepared brief (every lane): it must exist; the first agent node gets it as its brief
     [ -z "$brief" ] || [ -f "$brief" ] || die "NO FILE: --brief $brief" 2
     [ -z "$brief" ] || brief="$(cd "$(dirname "$brief")" && pwd)/$(basename "$brief")"
@@ -1091,12 +1108,15 @@ new)
         cil="$(setting_state ci-local "${HERDR_GRAPH_SESSION:-graph}" "$repo" "" 2>/dev/null)"
         # no explicit ci-local value: a set gate-policy that asks for the full suite takes the
         # repository's gate when there is one (src/gatepolicy.sh); else the question as before
-        [ "$cil" != off ] || [ -z "$rgate" ] || ! gp_takes_repo_gate "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" || cil="on (gate-policy)"
+        gpnew="$(gp_new_preset "${HERDR_GRAPH_SESSION:-graph}" "$repo" "$pattern" "$gpreset")"
+        [ "$cil" != off ] || [ -z "$rgate" ] || [ "$gpnew" != strict ] || cil="on (gate-policy)"
         case "$cil" in
             on*) [ -n "$rgate" ] || die "MISSING GATE: ci-local on: no repository gate (.herdr-graph/settings.yaml has no gate); pass --gate CMD after the user approved it" 2
                  gate="$rgate" ;;
             *) rec=""
                [ -z "$rgate" ] || rec=" (recommended: the repository's gate: $rgate)"
+               [ -n "$rgate" ] || ! gp_focused_default "$gpnew" "$pattern" ||
+                   rec=" (the default for $pattern: the tests of the changed parts plus the lint of the changed files)"
                die "MISSING GATE: this pattern runs the approved gate command; pass --gate CMD after the user approved it$rec" 2 ;;
         esac
     fi
@@ -1151,6 +1171,16 @@ new)
         pbrief="$dir/briefs/$lane.md"
         if ! { mkdir -p "$dir/briefs" && cp "$brief" "$pbrief"; }; then unlock; die "could not keep the brief in $dir/briefs" 1; fi
     fi
+    # its own gate policy first: a lane that a tick can see always has it. Stored in the session that the
+    # engine reads for this lane (its owner's)
+    gpsess="$(lane_session "" "$owner")"
+    if [ -n "$gpreset" ]; then
+        gpargs=(setting gate-policy "$gpreset" --repo "$repo" --lane "$lane" --session "$gpsess")
+        [ -z "$gptext" ] || gpargs+=(--text "$gptext")
+        if ! gpout="$(bash "$HERE/session.sh" ${gpargs[@]+"${gpargs[@]}"} 2>&1)"; then
+            unlock; die "NO LANE MADE: the gate policy of $lane was not stored: $gpout" 1
+        fi
+    fi
     jq -cn --argjson r "$dres" --argjson p "$pjson" --argjson i "$inputs" --arg lane "$lane" --arg repo "$repo" --arg idea "$idea" \
         --arg pattern "$pattern" --arg from "$pwhere" --arg gate "$gate" --arg branch "$branch" \
         --arg ws "$workspace" --arg owner "$owner" --arg now "$(now)" --arg np "$notprod" --argjson adopted "$adopted" --argjson baseline "$baseline" \
@@ -1184,12 +1214,21 @@ new)
                   + (if $qpath != "" then {path: $qpath} else {} end))
               | .history += ["\($now) lane queued: starts when \($after)"]
           else . end
-        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || exit 1 # write_yaml said why; no epic gets this lane
+        | '"$DEFN_FILL_JQ" | write_yaml "$dir/$lane.yaml" || {
+        [ -z "$gpreset" ] || bash "$HERE/session.sh" setting gate-policy clear --repo "$repo" --lane "$lane" --session "$gpsess" >/dev/null 2>&1
+        exit 1 # write_yaml said why; no epic gets this lane
+    }
     unlock
     register_repo "$repo"
     printf 'LANE %s %s\n' "$lane" "$dir/$lane.yaml"
     # the start line: the type with its reason and the user's words
     printf 'TYPE %s %s\n' "$lane" "$(jq -rn --arg p "$pattern" --arg f "$pwhere" --arg y "$why" --arg w "$typewords" "$LANE_TYPE_JQ"' {pattern: $p, pattern_from: $f, type_why: $y, type_words: $w} | type_text')"
+    if [ -n "$gpreset" ]; then printf 'GATE POLICY %s %s\n' "$lane" "$gpreset${gptext:+: $gptext}"
+    else
+        # a policy stored before for this name (a closed lane had it, or the user set it first) applies: say so
+        gpold="$(gp_resolve "$(session_json "$gpsess")" "$(gp_root "$repo")" "" "$lane")"
+        case "$gpold" in *$'\t'lane$'\t'*) printf 'GATE POLICY %s %s (set before for this name; session.sh setting gate-policy clear --repo DIR --lane %s removes it)\n' "$lane" "${gpold%%$'\t'*}" "$lane" ;; esac
+    fi
     # warnings, never a stop, and only for a lane that was made: a caller shows the first line of a refusal
     [ -n "$why" ] || printf 'WARNING: NO REASON: no --why "<reason>" for lane type %s; the panel and the resume block show the type alone\n' "$pattern" >&2
     [ "$pattern" != fast ] || [ -n "$typewords" ] ||
