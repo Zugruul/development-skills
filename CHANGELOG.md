@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.154.2 — 2026-12-23
+
+- fix(herdr-graph-engineering): a lane with planned work after its merge stays open (#1107) (`20ab73ff`)
+
+### v0.154.1 — 2026-12-23
+
+- fix(herdr-graph-engineering): a started agent always gets its brief, once (#1106) (`43b2c14b`)
+
 ### v0.154.0 — 2026-12-23
 
 - feat(herdr-graph-engineering): the right lane type each time, with a reason (#1105) (`0b2a69fd`)

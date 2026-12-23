@@ -546,21 +546,6 @@ waiter_alive() { # session
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -z "$(find "$base.beat" -mmin +3 2>/dev/null)" ] && [ -f "$base.beat" ]
 }
 
-# Whether the client's input box on this screen (with its styles) is recognisably empty: the last
-# prompt glyph has nothing after it but dim placeholder text. Claude's box sits under a rule.
-# Anything else (a draft, a dialog, an unknown screen) is not: unsure means no push.
-box_empty() { # screen text with ANSI styles, client kind
-    printf '%s' "$1" | jq -Rse --arg kind "$2" '
-        def plain: gsub("\u001b\\[[0-9;?]*[A-Za-z]"; "") | gsub("\u001b\\][^\u0007\u001b]*(\u0007|\u001b\\\\)"; "") | gsub("\r"; "");
-        def undim: gsub("\u001b\\[2m.*?(\u001b\\[(0|22)?m|$)"; "");
-        [split("\n")[]] as $lines
-        | ([range(0; $lines | length) as $i | select($lines[$i] | plain | test("^\\s*[❯›]")) | $i] | last) as $at
-        | $at != null
-          and ($lines[$at] | undim | plain | test("^\\s*[❯›][\\s ]*$"))
-          and ($kind != "claude" or ($at > 0 and ($lines[$at - 1] | plain | test("^[\\s╭─]*───"))
-               and (($lines[$at + 1] // "───") | plain | test("^[\\s╰─]*───"))))' >/dev/null 2>&1
-}
-
 # A click on a prompt line of the orchestrator's NEEDS YOU entry (the panel): put that text in
 # the orchestrator's input box and submit it with one Enter (only when the box was recognisably
 # empty first; else it is typed and not submitted). Only into the recorded orchestrator pane, only
@@ -582,14 +567,7 @@ orchestrator_ready() { # session -> READY_AGENT; says why not
     [ "$status" = working ] && return 3
     return 4
 }
-orchestrator_screen() { # agent name -> its visible screen, with styles
-    local text
-    text="$(hx agent read "$1" --source visible --lines 40 --ansi 2>/dev/null)" || text=""
-    if jq -e 'type == "object"' >/dev/null 2>&1 <<<"$text"; then
-        text="$(jq -r '((.result | objects) // {}) as $r | [$r.text, $r.content, $r.output] | map(strings) | .[0] // ""' <<<"$text")"
-    fi
-    printf '%s' "$text"
-}
+orchestrator_screen() { agent_screen_ansi "$1"; }
 prompt_text() { # session, entry id, prompt number (from 0)
     session_json "$1" | jq -r --argjson id "$2" --argjson n "$3" '.needs // [] | .[] | select(.id == $id) | .prompts[$n] // empty'
 }

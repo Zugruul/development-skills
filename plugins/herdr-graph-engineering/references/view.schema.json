@@ -68,7 +68,7 @@
     "count": {"type": "integer"},
 
     "finish": {
-      "description": "by engine: the engine finishes the lane by itself (close-on-merge, auto-done, auto-close, after-merge work); by user: it waits for the user. why: the setting or the stop, in a few words.",
+      "description": "by engine: the engine finishes the lane by itself (close-on-merge, auto-done, auto-close, after-merge work) or holds it (after-merge entry open); by user: it waits for the user. why: the setting or the stop, in a few words.",
       "type": "object",
       "required": ["by", "why"],
       "properties": {"by": {"enum": ["engine", "user"]}, "why": {"$ref": "#/$defs/text"}},

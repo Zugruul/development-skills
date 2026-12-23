@@ -334,6 +334,9 @@ ep_cost() {
     (PATH="$EP_TMP/shim:$PATH"; ticks "$1")
     wc -l <"$EP_TMP/proc.count" | tr -d ' '
 }
+# one clock for every counted tick: in a new hour the view's stats window moves, and the tick after that
+# writes the view once more (9 processes), which has nothing to do with what is compared here
+export HERDR_GRAPH_CLOCK; HERDR_GRAPH_CLOCK="$(date +%s)"
 EP_C="$EP_TMP/cost"
 git init -q -b main "$EP_C" && git -C "$EP_C" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 for i in 1 2 3 4 5 6; do newlane "$EP_C" "c$i" >/dev/null; done
@@ -349,6 +352,7 @@ check "a tick that writes view-epics.json starts at most 5 more ($with)" "few" "
 echo x >"$EP_STATE/note"
 with="$( : >"$EP_TMP/proc.count"; (PATH="$EP_TMP/shim:$PATH"; ticks "$EP_C"); wc -l <"$EP_TMP/proc.count" | tr -d ' ')"
 check "a change in the epics folder makes no full tick ($with)" "skipped" "$([ "$with" -le $((without + 5)) ] && echo skipped || echo "full: $with, $without before")"
+unset HERDR_GRAPH_CLOCK
 
 echo "== epics: show reads the costs of all lanes with one jq =="
 EP_K="$EP_C/.git/herdr-graph/costs"

@@ -263,6 +263,8 @@ WHY_JQ='
            then "; mark ready: waits for the user" else "" end)
         + (if .state == "queued" then "; \(.queue.after // "" | start_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
+        # an agent starts: its node runs only once the brief was sent (engine.sh start_node)
+        + ([.nodes | to_entries[] | select(.value.status == "starting") | "\(.key) starting: waits for its brief"] | if length > 0 then "; " + join("; ") else "" end)
         + ([.nodes | to_entries[] | select(.value.status == "waiting" and (.value.wait // "") != "") | "\(.key) waits: \(.value.wait)"] | if length > 0 then "; " + join("; ") else "" end)
         + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end);
     # what node $n waits for, in a few words
@@ -270,6 +272,7 @@ WHY_JQ='
         | [($l.data_requests // [])[] | select(.node == $n and (.state // "" | IN("asked", "allowed", "starting", "fetching", "written")))] as $dr
         | if ($dr | length) > 0 and ($st | IN("running", "blocked")) then "waits for data \($dr | map(.id) | join(", "))"
           elif $st == "running" then "runs" elif $st == "blocked" then "blocked: waits for you"
+          elif $st == "starting" then "waits for its brief"
           elif $st == "failed" then "failed: a retry or your answer"
           elif $st == "done" and ($s.result // "") == "changes" then "asked for changes: a retry"
           elif $st == "done" then "passed with \($s.result // "done"): the definition asks for a pass"
@@ -283,7 +286,7 @@ WHY_JQ='
     def next_step_of($section; $am; $waits; $queue; $ci_ignored): . as $l
         | if $section == "closed" or $section == "done" then null
           elif .state == "done" and merge_asked then {station: "merge", waits_for: "your merge: merge it, or keep it open"}
-          elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: "the engine releases its agents"}
+          elif ($section == "merged" or (.facts.pr.state // "") == "MERGED") and (rework_open | not) then {station: "done", waits_for: (if (entry_hold | length) > 0 then "after the merge: \([entry_hold[].text] | join("; "))" else "the engine releases its agents" end)}
           else
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n
             | (if $ci_ignored then [] else [(.facts.pr.checks // []) | if type == "array" then .[] else empty end] end) as $cs

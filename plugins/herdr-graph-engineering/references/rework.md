@@ -42,5 +42,5 @@ A linked PR is kept in `.attached_prs` and listed under the lane with its state 
 
 ## Guards
 
-- close-on-merge and auto-done never finish a lane with a running node, or with re-opened work (`close_on_merge`, `finish_owner`).
+- No path but the user's word finishes a lane with a running node: close-on-merge, auto-done, a lifecycle stage, auto-close (`finish_hold` in `src/done.sh`; `dispose.sh` and `engine.sh close` refuse too). Close-on-merge and auto-done never finish re-opened work.
 - A plain merged lane with no new work goes MERGED, then DONE, as before.
