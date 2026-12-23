@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# _donereopen.sh -- the fixtures of section-donereopen.sh and section-donereopenmerged.sh (sourced by
-# them): lanes that are DONE, with no pull request or with a merged one. drend removes them.
+# _donereopen.sh -- the fixtures of section-donereopen.sh, section-donereopenuser.sh and
+# section-donereopenmerged.sh (sourced by them): lanes that are DONE, with no pull request or with a merged one. drend removes them.
 # shellcheck disable=SC2034
 DR_TMP="$(cd "$(mktemp -d)" && pwd -P)"
 DR_REPO="$DR_TMP/repo"

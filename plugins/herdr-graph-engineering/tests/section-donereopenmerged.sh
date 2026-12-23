@@ -7,7 +7,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 # shellcheck source=plugins/herdr-graph-engineering/tests/_donereopen.sh
 . "$HERE/_donereopen.sh"
 
-echo "== donereopen: a done lane whose pull request merged =="
+echo "== donereopenmerged: a done lane whose pull request merged =="
 drmerged m 71
 drtick >/dev/null
 check "with nothing new it stays done" "done" "$(drl m .state)"
@@ -20,7 +20,8 @@ check_absent "not even for one move" "working -> merged" "$(drafter m)"
 check "the nodes the merge skipped do not run for an item alone" "skipped" "$(drl m .nodes.review.status)"
 drx m --met 1
 drtick >/dev/null
-check "met, with no new commit: back to merged" "merged" "$(drl m .state)"
+check "met, with no new commit: the old merge settles it, done again" "done" "$(drl m .state)"
+check "through merged" "working -> merged" "$(drafter m)"
 
 drmerged r 72
 drn r impl running --agent claude-r

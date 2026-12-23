@@ -157,18 +157,29 @@ STATE_JQ='
     def reopen_done: (.state // "") == "done" and ((.definition.pr // "merged") == "merged")
         and (.user_done // "") == "" and (.restored // null) == null
         and (report_lane | not) and (monitor_lane | not) and (open_prs | length) > 0;
-    # a node of a done lane ran again (.run_after_done, lane.sh node and retry) while its own pull request
-    # is open: the lane is open again, its state follows its nodes. A merged or closed one stays final
+    # a node of a done lane ran again (.run_after_done, lane.sh node and retry): the lane is open again,
+    # its state follows its nodes, with no pull request needed. After a merged or closed one it is
+    # re-opened work (engine.sh rework_mark)
     def own_pr_open: (.facts.pr.state // "") == "OPEN" and (.facts.pr.error // null) == null;
-    def reopen_run: . as $l | (.state // "") == "done" and (.run_after_done // null) != null and own_pr_open
+    def reopen_run: . as $l | (.state // "") == "done" and (.run_after_done // null) != null
         and (monitor_lane | not) and any(.graph | keys_unsorted[]; ($l.graph[.].after_merge // false) != true
             and (($l.nodes[.].status // "waiting") | IN("done", "skipped") | not));
+    # new_items: the done items that open a done lane again: unmet, and added after the lane became done.
+    # Once it is open, the ones lane.sh transition marked (.reopened) hold it in working until they are
+    # met. Work planned after the merge counts only when the own pull request merged
+    def new_items: (.state // "") as $s | (.state_since // "") as $since | (.facts.pr.state // "") as $pr
+        | if monitor_lane then [] else [(.done_extra // [])[]
+            | select(.met != true and .superseded == null and ((.dropped // false) | not))
+            | select(.after_merge != true or $pr == "MERGED")
+            | select(if $s == "done" then $since != "" and (.at // "") > $since else .reopened == true end) | .text] end;
+    def reopen_items: (.state // "") == "done" and (new_items | length) > 0;
     # the open question of a done lane whose own pull request is open: merge it, or keep it
     def merge_asked: any((.questions // [])[]; .kind == "merge" and .answer == null);
     # queued -> the first state only through engine.sh start_queued (its start condition held)
     # plan table D. done -> closed only through engine.sh close (lane.sh transition --closed, the
-    # file in closed/); closed -> a state only through a restore (.restored); done leaves by neither
-    # a fact nor a reopen
+    # file in closed/), or back to an open state for new work: an open pull request (reopen_done), a
+    # node that runs again (reopen_run), a new unmet done item (reopen_items); closed -> a state only
+    # through a restore (.restored)
     # a monitor lane: queued -> monitoring; an old lane (planning to merged) -> monitoring once;
     # monitoring -> done; queued or an old lane -> done only by the user (user_done, engine.sh done);
     # closed -> monitoring through a restore. done -> monitoring is no move of
@@ -197,8 +208,8 @@ STATE_JQ='
                 # re-opened work: from any open state to the state of the new work
                 or (($l | reworked) and ($a | IN("planning", "working", "reviewing", "landable", "merged"))
                     and ($b | IN("planning", "working", "reviewing", "landable")))
-                # done while a pull request of the lane is still open (reopen_done): back to its state
-                or ($a == "done" and ($l | reopen_done or reopen_run) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
+                # done with an open pull request, a node that runs again or a new done item: back to its state
+                or ($a == "done" and ($l | reopen_done or reopen_run or reopen_items) and ($b | IN("planning", "working", "reviewing", "landable", "merged")))
                 # engine.sh done: the user marked the lane done (user_done), from any open state
                 or ($b == "done" and ($l.user_done // "") != "" and ($a | IN("queued", "planning", "working", "reviewing", "landable", "merged")))
           end;
@@ -290,6 +301,7 @@ WHY_JQ='
             | (if $ci_ignored then "" else .facts.pr.checkState // "" end) as $rs
             | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: (.queue.after // "user" | start_text)}
               elif $n != null then {station: $n, kind: "node", waits_for: node_waits($n)}
+              elif (new_items | length) > 0 then {station: "done", waits_for: "not met: \(new_items | join(", "))"}
               elif report_lane then {station: "done", waits_for: "the definition of done (a report lane has no pull request)"}
               elif rework_open then {station: "pr", waits_for: "a new pull request of the re-opened work (PR \(.facts.pr.number // "?") is \((.facts.pr.state // "") | ascii_downcase))"}
               elif lane_pr == "" then {station: "pr", waits_for: "a pull request of the lane (lane.sh set --key pr)"}
