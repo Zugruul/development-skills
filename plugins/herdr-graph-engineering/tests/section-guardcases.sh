@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
+# shellcheck disable=SC2016  # single quotes: the text of a stub program
 # section-guardcases.sh -- sourced by run-tests.sh; do not run standalone.
 # The decisions of the tool guard, one by one (tests/_guardcases.sh): every refusal rule, the permitted
-# forms, the ways around a rule, errors and very long input. A faster guard decides the same.
+# forms, the ways around a rule, errors and very long input. A faster guard decides the same. Then the cost
+# of a harmless call, as a number of programs.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
 # shellcheck source-path=SCRIPTDIR source=_guardcases.sh
 . "$PLUGIN/tests/_guardcases.sh"
@@ -17,5 +19,33 @@ for ((gci = 1; gci <= GC_N; gci++)); do
     check_eq "$gcs: $gcl" "$gce" "$gcg"
 done
 
+echo "== guardcases: a harmless call starts few programs, a long one as many as a short one =="
+# each program that the guard starts writes a line first; the test counts lines, never the time
+mkdir -p "$GCS_TMP/countbin"
+for gct in jq yq git cat tr sed grep dirname readlink ls cut sha256sum shasum sort paste head timeout gtimeout; do
+    gcp="$(type -P "$gct")" || continue
+    case "$gcp" in /*) ;; *) continue ;; esac
+    printf '#!/bin/sh\necho %s >>"$GC_COUNT"\nexec "%s" "$@"\n' "$gct" "$gcp" >"$GCS_TMP/countbin/$gct"
+    chmod +x "$GCS_TMP/countbin/$gct"
+done
+gcprograms() { # state, command -> the number of programs the guard starts, and its exit code
+    : >"$GCS_TMP/count"
+    gcase "$1" - "$2"
+    PATH="$GCS_TMP/countbin:$PATH" GC_COUNT="$GCS_TMP/count" gc_one "$PLUGIN/scripts" "$GC_N" "$GCS_TMP/one"
+    echo "$(grep -c . "$GCS_TMP/count") $(head -1 "$GCS_TMP/one")"
+}
+gclong=""
+for ((gci = 0; gci < 150; gci++)); do gclong+="git status --short src/file$gci.txt && echo 'step $gci' | head -5; "; done
+for gcs in prot repo; do
+    for gce in "git status" "$gclong"; do
+        gcg="$(gcprograms "$gcs" "$gce")"
+        check_eq "$gcs: a harmless call of ${#gce} characters passes" "rc=0" "${gcg#* }"
+        check_eq "$gcs: and starts at most 5 programs (it started ${gcg% *})" yes "$([ "${gcg% *}" -le 5 ] && echo yes)"
+    done
+done
+gcg="$(gcprograms prot "acmelog tail")"
+check_eq "a refused call runs the complete check" "yes rc=2" "$([ "${gcg% *}" -gt 5 ] && echo yes) ${gcg#* }"
+
 rm -rf "${GCS_TMP:?}"
-unset gci gcs gce gcl gcg
+unset gci gcs gce gcl gcg gct gcp gclong
+unset -f gcprograms

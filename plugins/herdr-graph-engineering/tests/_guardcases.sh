@@ -95,6 +95,7 @@ gc_one() { # scripts folder, case number, out file
         slow) cfg=none e=(PATH="$GC/slowbin:$PATH") ;;
         noyq) cfg=none e=(PATH="$GC/noyq") ;;
     esac
+    [ -z "${GC_NOTE:-}" ] || e+=(GC_FULL="$3.full")
     err="$(cd "$cwd" && env -u HERDR_GRAPH_PROFILE -u HERDR_GRAPH_VERIFY_FILE -u HERDR_GRAPH_LANE_AGENT HOME="$GC/home" XDG_CONFIG_HOME="$GC/cfg-$cfg" XDG_STATE_HOME="$GC/state" \
         ${e[@]+"${e[@]}"} bash "$1/data-rules.sh" guard --client "$cl" <"$GC/in/$2.json" 2>&1)"
     rc=$?
