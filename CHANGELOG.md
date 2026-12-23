@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.156.0 — 2026-12-23
+
+- feat(herdr-graph-engineering): numbered chat rules, and a hook that stops a foreground wait in the orchestrator's chat (#1110) (`71619c43`)
+
 ### v0.155.1 — 2026-12-23
 
 - perf(herdr-graph-engineering): a faster tool guard, with the same decisions (#1109) (`d1f990ea`)
