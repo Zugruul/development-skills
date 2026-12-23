@@ -22,14 +22,14 @@ out="$(wn --lane h0 --pattern hotfix --why "it is quick" 2>&1)"; rc=$?
 check_rc "hotfix without words is refused" 6 "$rc"
 check "the refusal names the option" "--words \"<the user's words>\"" "$out"
 check "and solo as the normal type" "the normal type is solo" "$out"
-check_rc "nothing is stored" 1 "$([ -e "$W_DIR/h0.yaml" ]; echo $?)"
+check_rc "nothing is stored" 1 "$(if [ -e "$W_DIR/h0.yaml" ]; then echo 0; else echo 1; fi)"
 out="$(wn --lane h0 --pattern hotfix --words "   " 2>&1)"; rc=$?
 check_rc "blank words are no words" 6 "$rc"
 out="$(wn --lane h0 --pattern hotfix --pattern-file "$PLUGIN/patterns/hotfix.yaml" 2>&1)"; rc=$?
 check_rc "a pattern file under the name hotfix needs them too" 6 "$rc"
 out="$(wn --lane h0 --pattern hotfix --words "password=hunter22" 2>&1)"; rc=$?
 check_rc "words that look like a secret are refused" 2 "$rc"
-check_rc "still nothing is stored" 1 "$([ -e "$W_DIR/h0.yaml" ]; echo $?)"
+check_rc "still nothing is stored" 1 "$(if [ -e "$W_DIR/h0.yaml" ]; then echo 0; else echo 1; fi)"
 out="$(wn --lane h1 --pattern hotfix --words "urgent: land it
 now" --why "the user asked for a hotfix" 2>&1)"; rc=$?
 check_rc "with words it starts" 0 "$rc"
@@ -107,7 +107,7 @@ check_rc "ingest set: the same" 2 "$rc"
 w ingest set --repo "$W_REPO" --lane ingest-chores --key lane-pattern --value hotfix --words "urgent ones" >/dev/null 2>&1
 check_eq "ingest set keeps the words" "urgent ones hotfix" "$(yq -r '.words + " " + .settings["lane-pattern"]' "$W_DIR/ingest/custom/chores/lane.yaml")"
 check_eq "every lane.sh new of a script gives a reason" \
-    "$(grep -nE '(lane\.sh" |lane_sh |lsh |largs=\()new ' "$PLUGIN"/scripts/*.sh | wc -l | tr -d ' ')" \
+    "$(cat "$PLUGIN"/scripts/*.sh | grep -cE '(lane\.sh" |lane_sh |lsh |largs=\()new ')" \
     "$(grep -A3 -E '(lane\.sh" |lane_sh |lsh |largs=\()new ' "$PLUGIN"/scripts/*.sh | grep -c -- '--why ')"
 
 echo "== lane type reason: AFK and the texts =="
