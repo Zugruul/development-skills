@@ -20,7 +20,7 @@ W_NOW=1781533800 # 2026-06-15T14:30:00Z
 wn() { local s="$1"; shift; (cd "$W_REPO" && unset HERDR_PANE_ID HERDR_TAB_ID HERDR_WORKSPACE_ID HERDR_GRAPH_IN_TICK && export PATH="$FIX/stub-herdr:$FIX/stub-gh:$PATH" GRAPH_GH="$FIX/stub-gh/gh" HERDR_STUB_DIR="$W_TMP" GH_STUB_DIR="$W_TMP/gh" NO_COLOR=1 TZ=UTC HERDR_GRAPH_CLOCK="$W_NOW" && gh_run "$s" "$@"); }
 # wlane LANE PATTERN JQ: a paused lane (the tick starts nothing), then its file changed by a jq program
 wlane() {
-    wn lane new --repo "$W_REPO" --lane "$1" --pattern "$2" --idea x --gate true --branch "feat/$1" >/dev/null
+    wn lane new --repo "$W_REPO" --lane "$1" --pattern "$2" --words "a hotfix" --idea x --gate true --branch "feat/$1" >/dev/null
     wn engine pause --repo "$W_REPO" --lane "$1" --text "test fixture" >/dev/null 2>&1
     wset "$1" "$3"
 }

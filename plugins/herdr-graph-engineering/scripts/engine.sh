@@ -965,7 +965,7 @@ start_queued() {
         esac
         return 1
     fi
-    printf 'DID %s queued lane started: %s\n' "$n" "$why"
+    printf 'DID %s queued lane started: %s; type %s\n' "$n" "$why" "$(jq -r "$LANE_TYPE_JQ type_text" <<<"$lj")"
     MOVED=1
     return 0
 }
@@ -1690,7 +1690,7 @@ action_covered() {
 # lane may start (after now). EPIC: the epic of the lane LANE ("" for none): the new lane belongs to it
 # too. Prints the new lane; 1 when no lane could be queued.
 queue_action() {
-    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" nl br bf it k j=0 title why
+    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" nl br bf it k j=0 title why twhy
     shift 7
     k=$#
     nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-work"
@@ -1707,8 +1707,10 @@ queue_action() {
             printf '%s. %s%s\n' "$j" "$title" "${why:+: $why}"
         done
     } >"$bf" || return 1
+    twhy="its action items ask to find something out"
+    [ "$pat" != fast ] || twhy="its report marks an action item [agent:fast]"
     lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
-        --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
+        --why "$twhy" --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
     if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
         bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
             --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \

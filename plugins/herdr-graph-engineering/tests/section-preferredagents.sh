@@ -114,7 +114,7 @@ check "clear: every installed kind is offered again (codex)" "CANDIDATE codex" "
 check "clear: and opencode" "CANDIDATE opencode" "$out"
 
 echo "== preferred-agents: test_preferred_scopes =="
-pa lane new --repo "$PA_REPO" --lane hx --pattern hotfix --idea "fix it" --gate true --branch feat/hx >/dev/null 2>&1
+pa lane new --repo "$PA_REPO" --lane hx --pattern hotfix --words "a hotfix" --idea "fix it" --gate true --branch feat/hx >/dev/null 2>&1
 pa lane new --repo "$PA_REPO" --lane sx --pattern solo --idea "do it" --gate true --branch feat/sx >/dev/null 2>&1
 pset "claude only" >/dev/null
 pset "codex only" --repo "$PA_REPO" --lane sx >/dev/null

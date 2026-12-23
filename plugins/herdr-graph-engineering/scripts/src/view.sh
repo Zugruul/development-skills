@@ -1097,6 +1097,8 @@ view_build() {
           | ($imap["\($l.root)|\($l.lane)"] // false) as $ci_ignored
           | ($l | next_step_of($sec; $am; $waits; $qp; $ci_ignored)) as $next_step
           | {view_version: 1, lane: $l.lane, pattern: ($l | lane_type), pattern_name: $l.pattern, repo: $l.repo,
+             # the reason of the lane type and the words of the user that name it ("" in an older lane file)
+             type_why: ($l | type_why), type_words: ($l | type_words),
              question: (if $q != "" then $q else ($asks | join("; ")) end),
              question_live: ($q == "" and ($asks | length) > 0), attention: $att, stuck: $stuck,
              pr_merged: (if $merged then {number: $merged.number, url: $merged.url} else null end),

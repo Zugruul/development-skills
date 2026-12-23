@@ -99,7 +99,7 @@ The orchestrator is one long chat. When the client compacts it, the client summa
   - renames, notes and scratch files.
 
   Queued lanes are lanes: see [Queued lanes](lane-types.md#queued-lanes). There is one file per orchestrator and per user, because lanes span repositories. `session.sh` refuses text that looks like a token, key or password.
-- **`resume.sh`** prints all of it in one block:
+- **`resume.sh`** prints all of it in one block. Near its top it says how to choose a lane type (route each idea, never copy a type from a summary) and lists the types of the last 10 lanes with their reasons. Then:
   1. Every open lane of every repository with lanes, with its next action. For each lane: nodes, agents live or gone, the RESULT line that a finished agent printed (it runs `drift.sh --quiet` first), the open question, pull requests, done checks, notes.
   2. The queued lanes with their start conditions.
   3. The standing answers.
@@ -120,7 +120,7 @@ Both do nothing outside the pane of the orchestrator (the session whose `pane` i
 To compact by hand, give the summary a focus:
 
 ```text
-/compact Keep: that I am the graph orchestrator (herdr-graph-engineering:orchestrate), my session name, and every user decision not yet written with lane.sh or session.sh. Lane and session state is in the files: after compacting, run resume.sh and follow it.
+/compact Keep: that I am the graph orchestrator (herdr-graph-engineering:orchestrate), my session name, and every user decision not yet written with lane.sh or session.sh. Lane and session state is in the files: after compacting, run resume.sh and follow it. Write a start command with <type>, never with a real type.
 ```
 
 **OpenCode** does this through `opencode/herdr-graph.js`:

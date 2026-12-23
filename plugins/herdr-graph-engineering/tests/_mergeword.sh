@@ -25,7 +25,7 @@ mwpr() { # lane number state mergeable base
         "$MW_TMP/gh.json" >"$MW_TMP/gh.tmp" && mv "$MW_TMP/gh.tmp" "$MW_TMP/gh.json"
 }
 mwlane() { # lane number base: a hotfix lane with merge=off, its fix pushed, its pull request open; DONE after a tick
-    mwn new --repo "$MW_REPO" --lane "$1" --pattern hotfix --idea x --branch "fix/$1" --input merge=off
+    mwn new --repo "$MW_REPO" --lane "$1" --pattern hotfix --words "a hotfix" --idea x --branch "fix/$1" --input merge=off
     git -C "$MW_REPO" worktree add -q -b "fix/$1" "$MW_TMP/wt-$1" "origin/${3:-main}" 2>/dev/null
     echo "$1" >"$MW_TMP/wt-$1/file" && git -C "$MW_TMP/wt-$1" commit -qam "fix: $1" && git -C "$MW_TMP/wt-$1" push -q origin "fix/$1" 2>/dev/null
     mwn own --repo "$MW_REPO" --lane "$1" --kind worktree --id x --workspace "w-$1" --path "$MW_TMP/wt-$1"

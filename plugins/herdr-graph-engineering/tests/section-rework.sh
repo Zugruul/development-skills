@@ -132,7 +132,7 @@ check_eq "a merged lane with a running node: close-on-merge does not finish it" 
 echo "== rework: a node the pattern places after the merge (hotfix assert) is not re-opened work =="
 # impl pass, pr merged, then assert (after_merge) runs: merged, not working; its pass goes done, then closed
 hlane() { # lane pr-number: a hotfix lane, impl and pr done, its own PR recorded and merged
-    rw lane new --repo "$RW_REPO" --lane "$1" --pattern hotfix --idea x --branch "fix/$1" >/dev/null
+    rw lane new --repo "$RW_REPO" --lane "$1" --pattern hotfix --words "a hotfix" --idea x --branch "fix/$1" >/dev/null
     printf '%s' "$(jq -cn --arg a "claude-$1" --arg p "p-$1" '{agents: {($a): {name: $a, pane_id: $p, agent: "claude", agent_status: "idle", cwd: "/x"}}}')" >"$RW_TMP/state.json"
     rw lane node --repo "$RW_REPO" --lane "$1" --node impl --status running --agent "claude-$1" >/dev/null 2>&1
     rw lane set --repo "$RW_REPO" --lane "$1" --key pr --value "https://github.com/o/r/pull/$2" >/dev/null

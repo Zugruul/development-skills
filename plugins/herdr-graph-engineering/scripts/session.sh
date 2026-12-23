@@ -114,7 +114,8 @@
 #                                         every one off
 #   session.sh add --list standing|renames|notes|files --text T [--lane L] [--repo DIR] [--ref PATH]
 #                                         (--list queued is refused: queue a lane with lane.sh new --queued)
-#   session.sh migrate-queued [--pattern P] [--gate CMD] [--after COND]
+#   session.sh migrate-queued [--pattern P] [--why REASON] [--words WORDS] [--gate CMD] [--after COND]
+#                                         (--why, --words: as lane.sh new; pattern hotfix needs the user's words)
 #                                         the queued entries of an older session file become queued lanes:
 #                                         lane.sh new --queued --after COND (user: none starts by itself), pattern P (solo), branch
 #                                         feat/<lane>, the entry's text as idea and its ref as brief. A
@@ -177,7 +178,7 @@ USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queu
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
 session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
-pattern="solo" pattern_given=0 gate="" mafter="user" to="" method=""
+pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
         --session) need_value "$1" $#; session="$2"; shift 2 ;;
@@ -211,6 +212,8 @@ while [ $# -gt 0 ]; do
         --until) need_value "$1" $#; until="$2"; shift 2 ;;
         --pattern) need_value "$1" $#; pattern="$2"; pattern_given=1; shift 2 ;;
         --gate) need_value "$1" $#; gate="$2"; shift 2 ;;
+        --why) need_value "$1" $#; why="$2"; shift 2 ;;
+        --words) need_value "$1" $#; words="$2"; shift 2 ;;
         --after) need_value "$1" $#; mafter="$2"; shift 2 ;;
         --to) need_value "$1" $#; to="$2"; shift 2 ;;
         --method) need_value "$1" $#; method="$2"; shift 2 ;;
@@ -363,7 +366,9 @@ migrate-queued)
             printf 'NOT MIGRATED #%s: no lane name; queue it with lane.sh new --queued, then session.sh del --list queued --id %s\n' "$qid" "$qid"
             left=$((left + 1)); continue
         fi
-        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter" --input epic=none)
+        largs=(new --repo "${qrepo:-$(pwd)}" --lane "$qlane" --pattern "$pattern" --idea "$qtext" --branch "feat/$qlane" --queued --after "$mafter" --input epic=none
+            --why "${why:-moved from the queued entries of the session file}")
+        [ -z "$words" ] || largs+=(--words "$words")
         [ -z "$gate" ] || largs+=(--gate "$gate")
         [ -z "$qref" ] || [ ! -f "$qref" ] || largs+=(--brief "$qref")
         if out="$(bash "$HERE/lane.sh" ${largs[@]+"${largs[@]}"} 2>&1)"; then
