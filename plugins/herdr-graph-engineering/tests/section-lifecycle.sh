@@ -220,3 +220,20 @@ check_eq "engine: no close question" "0" "$(yq -r '[(.questions // [])[] | selec
 check_eq "engine: the lane stays done" "done" "$(yq -r '.state' "$LC_DIR/ship-it.yaml")"
 lcx engine tick --repo "$LC_REPO" --lane ship-it --no-gh --wait >/dev/null  # the view of this tick holds what the last one saved
 check_eq "view: the lane's lifecycle stage and next step" "merged deployed me" "$(jq -r '.[] | select(.lane == "ship-it") | .lifecycle | "\(.stage) \(.next.on) \(.next.by)"' "$LC_DIR/view.json")"
+
+echo "-- writeback: an ingest lane's tasks get their statuses from the repository's lifecycle, or none"
+yq -i '.tracker = "tasks"' "$LC_LIFE/flow.yaml"
+lcx ingest new --repo "$LC_REPO" --source tasks --instance board --command "sh -c true" --gate true --lane ing-board >/dev/null
+check "writeback: the default is the lifecycle" "writes: lifecycle flow" "$(lcx ingest status --repo "$LC_REPO" --lane ing-board)"
+check_eq "writeback: in the status file" "lifecycle flow" "$(jq -r '.writes | "\(.mode) \(.lifecycle)"' "$LC_DIR/ingest/tasks/board/status.json")"
+yq -i '.settings.writeback = "off"' "$LC_DIR/ingest/tasks/board/lane.yaml"
+check "writeback: an old lane's off (never a choice: it was not built) reads as lifecycle" "writes: lifecycle flow" "$(lcx ingest status --repo "$LC_REPO" --lane ing-board)"
+mkdir -p "$LC_DIR/ingest/tasks/board/consumed"
+printf '{"lane":"fix-export","id":"t9"}' >"$LC_DIR/ingest/tasks/board/consumed/t9.json"
+check "writeback lifecycle: its fed task is one the lane works on" "t9" "$(lcx lifecycle items --repo "$LC_REPO" --lane fix-export)"
+lcx ingest set --repo "$LC_REPO" --lane ing-board --key writeback --value none >/dev/null
+check "writeback none: read only" "writes: none (writeback none)" "$(lcx ingest status --repo "$LC_REPO" --lane ing-board)"
+check_absent "writeback none: the lifecycle never writes its tasks" "t9" "$(lcx lifecycle items --repo "$LC_REPO" --lane fix-export)"
+lcx lifecycle unuse --repo "$LC_REPO" >/dev/null
+lcx ingest set --repo "$LC_REPO" --lane ing-board --key writeback --value lifecycle >/dev/null
+check "writeback with no lifecycle: read only, and how to set one" "writes: none (no lifecycle uses this repository: lifecycle.sh use NAME --repo" "$(lcx ingest status --repo "$LC_REPO" --lane ing-board)"

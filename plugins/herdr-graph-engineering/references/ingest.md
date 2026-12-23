@@ -6,7 +6,7 @@ An ingest lane is a persistent lane, like a monitor lane. It keeps a buffer of u
 - It runs no agent. The engine tick runs `ingest.sh tick` for each MONITORING ingest lane: no tokens, no cost.
 - Its open state is `monitoring` (`src/state.sh`, `monitor_lane`). It moves only between MONITORING, DONE and CLOSED, never merged.
 - It never ends or closes by itself, also with auto-close on. The user stops it (`ingest.sh stop`) and closes it (`engine.sh close`).
-- Writeback upstream (comments, labels) is off and not built. Each source needs the user's permission first.
+- The ingest lane only reads. The statuses of its tasks are written by the repository's lifecycle (setting `writeback`, [lifecycle.md](lifecycle.md)), each write through the protected write path.
 - Until the data rules of this computer are set, no ingest lane is made, fetches or starts an item: `DATA RULES NOT SET`, and the tick waits ([Data rules](data-rules.md#the-block-before-setup)).
 - On a computer that handles protected data, each item of a marked source is sanitized before it enters the buffer (section "Sanitized items"). With the rules `none`, items pass as they are.
 
@@ -174,7 +174,7 @@ Each lane keeps its settings in `lane.yaml`. `ingest.sh set --lane L --key KEY -
 | `epic-expand` | on | An epic or initiative becomes one item per child. |
 | `archive-retain` | 30d | Days (`30d`) or a count of the newest archived items kept (`50`). |
 | `archive-compact` | on | After retention, one summary line per item in `archive/index.jsonl`. `off`: the file goes with no summary; only `{id, stage, archived_at}` goes to `archive/seen.jsonl`, so a retired item that is still open upstream never comes back. |
-| `writeback` | off | Only `off`: posting upstream is not built. |
+| `writeback` | lifecycle | Who writes the statuses of its tasks back. `lifecycle`: the repository's lifecycle, when it writes to this source ([lifecycle.md](lifecycle.md)): each stage's status on the task this lane fed, through the protected write path. `none`: read only; the lifecycle never writes its tasks. An older lane's `off` (it was not built) reads as `lifecycle`. `ingest.sh status` says which holds (`writes: lifecycle NAME`, or `writes: none (why)`), and the panel's unfolded row (`· writes: lifecycle NAME` or `· read only`). The ingest lane itself never writes. |
 | `lane-pattern` | pair | The pattern of each lane it feeds. |
 | `fetch-timeout` | 120s | How long one fetch may run. The tick that sees a fetch past it stops it (also without a `timeout` command, as on macOS); it is a failure, "timed out after Ns". |
 | `error-ask-after` | 3 | Failed fetches in a row before the user is asked once. |

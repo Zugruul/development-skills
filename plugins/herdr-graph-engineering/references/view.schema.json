@@ -1010,6 +1010,7 @@
       "description": "An ingest lane's row facts, from its status file (references/ingest.md).",
       "type": "object",
       "properties": {
+        "writes": {"description": "Who writes its tasks' statuses back (the writeback setting): the repository's lifecycle, or none with why. Null from an older engine.", "anyOf": [{"type": "null"}, {"type": "object", "required": ["mode"], "properties": {"mode": {"enum": ["lifecycle", "none"]}, "lifecycle": {"type": "string"}, "why": {"type": "string"}}}]},
         "source": {"type": "string"},
         "preset": {"type": "string"},
         "instance": {"type": "string"},

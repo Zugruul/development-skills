@@ -76,7 +76,7 @@ settings:                     # repository settings it needs, set by lifecycle.s
 
 The engine's tick moves each lane through every stage whose condition holds, in order (`lifecycle.sh step`). A stage that is entered:
 
-- **sets its status** on each tracker task the lane works on (the item an ingest lane fed it, and the links of `ingest.sh link`), through the protected write path. Under data rules `none`, or a tracker with no mark, the write is a DO line for the orchestrator. Under protected rules it is a protected request: allowed at once when you allowed this lifecycle's writes in a terminal (below), else one question under NEEDS YOU, as every protected write;
+- **sets its status** on each tracker task the lane works on (the item an ingest lane fed it, and the links of `ingest.sh link`; never a task of an ingest lane with `writeback: none`), through the protected write path. Under data rules `none`, or a tracker with no mark, the write is a DO line for the orchestrator. Under protected rules it is a protected request: allowed at once when you allowed this lifecycle's writes in a terminal (below), else one question under NEEDS YOU, as every protected write;
 - **adds its `pr-labels`**: `always` at once; each `ask` label as one question when the pull request changes a matching path, added on your yes;
 - **records** the stage, the time and who moved it (`<lane folder>/lifecycle/<lane>.json`, its `history`, `writes` and `view`).
 
