@@ -17,6 +17,7 @@ Back to the [quick start](../README.md). All reference pages: [index](README.md)
 | `auto-close` | `on` or `off`, for the session, one repository or one lane. While it is on, the orchestrator removes the worktree of a DONE lane without asking, when every removal check holds (CLOSED). Off by default |
 | `auto-open-plans` | `on` or `off`, for the session, one repository or one lane. While it is on, a lane's finished plan opens in the browser once per revision when its NEEDS YOU item is recorded. Never while AFK is on. Off by default |
 | `auto-open-files` | `on` or `off`, for the session, one repository or one lane. While it is on, the files a question is about open right before the orchestrator asks it, at most 4. Never while AFK is on. On by default |
+| `settings wait-guard off` | `on` (default), `off` or `status`, for the session (`session.sh setting wait-guard`). While it is on, a hook stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground. See [Chat rules and the wait hook](engine.md#chat-rules-and-the-wait-hook) |
 | `force-close-lane` | Force-closes one lane from any state, also working, paused, with open questions or with running agents. It runs only on your explicit word, after one confirm question. It disposes of the lane's agents (also working ones), closes its tabs, withdraws its open questions, records your words and moves the lane to CLOSED (`engine.sh close --force --yes`). The branch and the pull request stay. A checkout with changes stays (`KEPT`). See `references/closing.md`, "Force close" |
 | `auto-update` | `on`, `off` or `status`, for the session or one repository. While it is on, a merge in the repository that the installed plugins come from updates them at once and types `/reload-plugins` into each idle Claude Code orchestrator, then wakes it. Off by default |
 | `auto-compact` | `on [percentage]`, `off` or `status`. It compacts the orchestrator's chat by itself at a share of its context. 40% is recommended; the orchestrator asks once at its start. It writes only the local settings of the folder that the orchestrator starts in, after a backup. Lane agents keep the default. Off by default |
@@ -54,7 +55,7 @@ Rules while AFK is on:
 5. When you send a message, the orchestrator does what you ask. It may first show "Decided while you were away", with what can and cannot be undone. It names the command that ends AFK.
 6. AFK ends only with `/herdr-graph-engineering:afk off`, or at its `until` time.
 7. AFK cannot answer the orchestrator's own permission prompts.
-8. These are written rules. No hook blocks a command.
+8. These are written rules. No hook enforces them. (The `wait-guard` hook stops only a foreground wait.)
 
 **AFK worktree removal.** The `afk` rules allow it only when all nine conditions below hold. `cleanup.sh run --afk --lane L` checks them in this order. When all hold, it runs `engine.sh close` with the AFK permission and records it in the lane history. When one does not hold, it prints `AFK WAIT <lane>: <n>. <condition>` and exits 6. Then nothing is removed, and the lane waits for you.
 

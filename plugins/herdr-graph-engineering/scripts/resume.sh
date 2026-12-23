@@ -40,6 +40,8 @@ ot_begin
 copy_handover resume.sh "$@"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -79,7 +81,8 @@ fresh_or_stale() {
     if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
         rm -f "${snap%.md}.done"
         (
-            t="$(bash "$HERE/resume.sh" "$@" 2>/dev/null)"
+            # the snapshot is a file: the hook gives the chat rules itself
+            t="$(HERDR_GRAPH_RESUME_SNAPSHOT=1 bash "$HERE/resume.sh" "$@" 2>/dev/null)"
             [ -z "$t" ] || write_file "$snap" "$t"
             : >"${snap%.md}.done"
             rm -f "${snap%.md}.pid"
@@ -105,7 +108,7 @@ settings_block() { # session
     echo "SETTINGS (/herdr-graph-engineering:settings; kept in the session file across sessions and compactions)"
     # each line is its own command: they run at the same time, and print in this order
     t="$(mktemp -d)" || return 0
-    for n in afk auto-ask auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents artifact-proofs auto-resolve-conflicts; do
+    for n in afk auto-ask wait-guard auto-merge auto-done auto-close auto-open-plans auto-open-files close-on-merge prune auto-update session-monitor ignore-ci ci-local gates gate-policy preferred-agents artifact-proofs auto-resolve-conflicts; do
         i=$((i + 1))
         bash "$HERE/session.sh" setting "$n" status --session "$1" </dev/null >"$t/$i" 2>/dev/null &
         pids+=("$!")
@@ -158,7 +161,8 @@ if [ -n "$hook" ]; then
             hx agent list 2>/dev/null | jq -e --arg p "$HERDR_PANE_ID" \
                 'any(.result.agents[]?; .pane_id == $p and ((.name // "") | test("^graph(-[0-9]+)?$")))' >/dev/null 2>&1 || exit 0
         mkdir -p "$(session_dir)" 2>/dev/null
-        text="NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.
+        text="$(chat_rules_text)
+NOTE: there is no session file for this pane ($HERDR_PANE_ID), so queued lanes and standing answers are unknown here. Run start.sh first.
 $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-Za-z0-9' '-').resume.md" "$deadline")"
         jq -n --arg c "$text" --arg m "$(settings_block graph)" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
         exit 0
@@ -173,6 +177,8 @@ $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-
             (bash "$HERE/panel-action.sh" restore) </dev/null >/dev/null 2>&1 &
         fi
     fi
+    # a new or compacted chat gets the chat rules, whatever number it had
+    [ "$hook" != session-start ] || bash "$HERE/session.sh" chat-rules given --fresh --session "$name" >/dev/null 2>&1
     snap="$(session_dir)/$name.resume.md"
     text="$(fresh_or_stale "$snap" "$deadline" --session "${name:-graph}")"
     # the data rules of this computer: the state line, and its NEEDS YOU item while they are not set
@@ -180,6 +186,8 @@ $(fresh_or_stale "$(session_dir)/pane-$(printf '%s' "$HERDR_PANE_ID" | tr -c 'A-
         drline="$(bash "$HERE/data-rules.sh" needs --session "${name:-graph}" 2>/dev/null | head -1)"
         case "$drline" in "DATA RULES none" | "DATA RULES protected" | "") ;; *) text="$drline${text:+
 $text}" ;; esac
+        text="$(chat_rules_text)${text:+
+$text}"
     fi
     [ "$hook" = session-start ] && [ -n "$text" ] &&
         jq -n --arg c "$text" --arg m "$(settings_block "$name")" '{systemMessage: $m, hookSpecificOutput: {hookEventName: "SessionStart", additionalContext: $c}}'
@@ -382,6 +390,8 @@ render() {
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
     echo 'LANE TYPE: Route each idea with the router table; never copy a type from a summary. In a summary, write a start command with <type>, never with a real type. AFK off: always ask the user for the type.'
+    [ -n "${HERDR_GRAPH_RESUME_SNAPSHOT:-}" ] || chat_rules_text
+    chat_rules_line "${name:-graph}"
     [ -z "$changes" ] || printf 'VIEW: %s change(s) since the last tick, marked "changed since the last tick" below; a tick runs in the background, and the next event or resume.sh brings the new picture.\n' "$(grep -c . <<<"$changes")"
     last_types
     echo
@@ -462,6 +472,11 @@ render() {
 
 # the session monitor: while its setting is on, its lane exists, once per session (session-monitor.sh)
 smline="$(bash "$HERE/session-monitor.sh" ensure --session "${session:-graph}" 2>&1 | grep -v "^SESSION MONITOR off" | head -1)"
+# this chat gets the chat rules with the block: only in the pane of the session
+if [ -z "${HERDR_GRAPH_RESUME_SNAPSHOT:-}" ] && [ -f "$sfile" ] && [ -n "${HERDR_PANE_ID:-}" ] &&
+    [ "$(jq -r '.pane // ""' <<<"$sess")" = "$HERDR_PANE_ID" ] && chat_rules_due "$session"; then
+    bash "$HERE/session.sh" chat-rules given --session "$session" >/dev/null 2>&1
+fi
 text="$(render)"
 [ -z "$smline" ] || text="$(printf '%s\n%s\n' "$text" "$smline")"
 if [ -n "$out" ]; then

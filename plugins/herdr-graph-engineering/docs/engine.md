@@ -278,7 +278,7 @@ slow:   a full sweep every 300 s (the waiter; the panel while it is open; Herdr 
 - The plugin's hooks load in every chat where the plugin is enabled.
 - In a pane that is not a lane agent's pane and not the orchestrator's pane, they exit after one file test.
 - In a lane pane they print nothing, decide nothing and always exit 0.
-- No hook guards or blocks a command.
+- No hook of the graph guards or blocks a command of a lane agent. In the orchestrator's chat, one hook stops a foreground wait (below). The guard of the [data rules](../references/data-rules.md) is separate and runs in every session.
 
 Both parts must be installed and current:
 
@@ -286,6 +286,38 @@ Both parts must be installed and current:
 - the Herdr plugin: events, push and panel. You install and update it separately.
 
 Codex asks you to review and trust plugin hooks. Until you trust them, only the sweep, result files and screens report for Codex agents.
+
+## Chat rules and the wait hook
+
+The chat of the orchestrator must answer you at once. [`references/chat-rules.md`](../references/chat-rules.md) holds its rules: answer the user first, no foreground wait, do not poll. The first line is their number (`RULES 1`). Raise the number with each change of the text.
+
+**Each orchestrator session gets a version one time.** The session file records the number and the time. The rules come:
+
+- with `start.sh`, at each session start and after a compaction, because the chat is then new;
+- with the resume block, when `resume.sh` runs in the chat;
+- in the wake after a plugin update, when the chat has an older number;
+- with the next message, when the chat has an older number or none. A session that already runs gets them so, with no reload;
+- with the first stopped wait, when the chat has no rules yet.
+
+**The hook** (`hook.sh send`) stops a shell command of this chat that waits 5 s or more in the foreground. `src/waits.awk` reads the command as a shell does and adds up its waits:
+
+| Counted | Not counted |
+| --- | --- |
+| `sleep`, with a unit, in a chain, a subshell, `$(...)`, `bash -c`, `eval`, `ssh HOST CMD` | Quoted text, a here-document, a comment, a file name, a commit message, a search |
+| A loop: its count times its body. A count that is not known has no end | `CMD &`, until a `wait` in the same command |
+| `wait.sh`, `await.sh`, `await-env.sh`, `pr-ci.sh --wait`, `gate.sh` without `--detach`, `listen.sh`, `events.sh watch`, `herdr agent wait` | A file that has a sleep in it: no file is opened |
+| `gh run watch`, `--watch`, `tail -f`, `watch`, `journalctl -f`, `docker logs -f`, `kubectl wait` | A command in the background of the client, a subagent, a call that the client stops before 5 s |
+
+- It only denies, with the reason and the right way in two lines. It never answers "allow" and never changes a command. Thus the client's permission prompts and the data rules guard decide as before.
+- It acts only in the pane of the orchestrator. A lane agent, a gate, the engine and each other session keep their behaviour.
+- A harmless command starts no process: the hook first looks for the words of `src/wait-words`, with builtins only.
+- It is no complete wall. It does not see a wait in another language (`python -c`), an alias, or a command name that the shell builds.
+
+**The proof.** `status.sh --text` and the resume block show one line, for example `chat rules 1: in use, 0 waits stopped`. After 3 stopped waits in 10 minutes, the rules come again with the denial, one time. After 3 more in 10 minutes, one item comes under NEEDS YOU: reload the plugins or start a new chat. A new or compacted chat starts at 0.
+
+**An update while a session runs.** The client keeps the hook files that it loaded. Those files give each call to the installed copy when the engine loop runs another version, so a later rule needs no reload. A copy from before this feature does not do that: it misses a command that names no `herdr`, such as a plain `sleep 45`, until `/reload-plugins` (Claude Code), a new chat (Codex) or a new start (OpenCode). Its rules still come with the next message.
+
+The setting `wait-guard` turns the hook off (`/herdr-graph-engineering:settings wait-guard off`). It is on by default.
 
 ## Watching events from outside
 

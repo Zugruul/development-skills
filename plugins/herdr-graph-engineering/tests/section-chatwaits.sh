@@ -204,7 +204,7 @@ for CW_BIN in awk gawk mawk original-awk bwk; do
     [ "$CW_BIN" = awk ] || ! [ "$(command -v "$CW_BIN")" -ef "$(command -v awk)" ] || continue
     cw_table
 done
-CW_BIN=awk
+CW_BIN="awk"
 
 echo "== chat waits: a long command =="
 cw_long="$(for i in $(seq 1 4000); do printf 'echo "part %s" >/dev/null; ' "$i"; done)"

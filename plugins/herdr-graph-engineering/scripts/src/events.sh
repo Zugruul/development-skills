@@ -767,6 +767,13 @@ push() { # session
 # A reload the user typed is seen on the screen (reload_manual) and gets the same wake.
 RELOAD_WAIT="${HERDR_GRAPH_RELOAD_WAIT:-60}" RELOAD_POLL="${HERDR_GRAPH_RELOAD_POLL:-1}" RELOAD_RECHECK="${HERDR_GRAPH_RELOAD_RECHECK:-5}"
 RELOAD_RESUME="Resume: run the after-a-compaction steps (engine.sh loop --ensure, resume.sh), then handle the open events (notify.sh list)."
+# rules_wake SESSION: the chat rules as one line for the wake, when the chat has an older number or none; it
+# is recorded before the send, as the prompt hook of that very message looks at the number too
+rules_wake() {
+    chat_rules_due "$1" || return 0
+    bash "$HERE/session.sh" chat-rules given --session "$1" >/dev/null 2>&1 || return 0
+    printf ' New chat rules: %s' "$(chat_rules_text | tr '\n' ' ' | sed 's/ *$//')"
+}
 reload_file() { printf '%s/reload.want\n' "$(session_dir)"; }
 # The screen shows Claude Code's "Reloaded:" line; styles are removed first, as they can split it.
 reload_seen() { # screen text with ANSI styles
@@ -830,7 +837,7 @@ reload_wake() { # session, update
 # A first call that does not see the "Reloaded:" line sends nothing and returns 3: the next call,
 # RELOAD_RECHECK seconds or more later, sends the wake with what the screen shows then.
 reload_wake_send() { # session, update
-    local s="$1" want="$2" agent name screen old text st
+    local s="$1" want="$2" agent name screen old text st rules
     [ "$(state_read "$s" | jq -r '.woken // ""')" != "$want" ] || return 0
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
@@ -853,7 +860,10 @@ reload_wake_send() { # session, update
     if [ "$(jq -r '.woken // ""' <<<"$old")" = "$want" ]; then state_unlock; return 0; fi
     state_write "$s" "$(jq -c --arg v "$want" --argjson now "$(clock)" '.woken = $v | .reload_woke_at = $now' <<<"$old")"
     state_unlock
-    hx agent prompt "$name" "$text $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.woken = "" | .reload_woke_at = 0'
+    rules="$(rules_wake "$s")"
+    hx agent prompt "$name" "$text $RELOAD_RESUME$rules" >/dev/null 2>&1 && return 0
+    [ -z "$rules" ] || bash "$HERE/session.sh" chat-rules forget --session "$s" >/dev/null 2>&1
+    state_change "$s" '.woken = "" | .reload_woke_at = 0'
 }
 
 # A reload typed by the user (or one the auto-update wake has not covered): an idle Claude Code
@@ -862,7 +872,7 @@ reload_wake_send() { # session, update
 # per RELOAD_WAIT seconds (two reloads close together wake once); after the wake its prompt is
 # the last one, so the same reload is not seen again. A pending auto-update wake owns the reload.
 reload_manual() { # session
-    local s="$1" agent name screen want st old
+    local s="$1" agent name screen want st old rules
     agent="$(orchestrator_agent "$s")" || return 0
     [ "$(jq -r '.agent // ""' <<<"$agent")" = claude ] || return 0
     case "$(jq -r '.agent_status // ""' <<<"$agent")" in idle | done) ;; *) return 0 ;; esac
@@ -876,7 +886,10 @@ reload_manual() { # session
     if [ $(($(clock) - $(jq -r '.reload_woke_at // 0' <<<"$old"))) -lt "$RELOAD_WAIT" ]; then state_unlock; return 0; fi
     state_write "$s" "$(jq -c --argjson now "$(clock)" '.reload_woke_at = $now' <<<"$old")"
     state_unlock
-    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME" >/dev/null 2>&1 || state_change "$s" '.reload_woke_at = 0'
+    rules="$(rules_wake "$s")"
+    hx agent prompt "$name" "${EVENT_PREFIX}plugins reloaded. $RELOAD_RESUME$rules" >/dev/null 2>&1 && return 0
+    [ -z "$rules" ] || bash "$HERE/session.sh" chat-rules forget --session "$s" >/dev/null 2>&1
+    state_change "$s" '.reload_woke_at = 0'
 }
 
 list_events() { # session
