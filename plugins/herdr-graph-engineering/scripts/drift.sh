@@ -58,6 +58,8 @@ copy_handover drift.sh "$@"
 . "$HERE/src/result.sh"
 # shellcheck source=src/gatefile.sh
 . "$HERE/src/gatefile.sh"
+# shellcheck source=src/tickskip.sh
+. "$HERE/src/tickskip.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -241,7 +243,8 @@ view_roots() {
 # the state folder or of the config folder is newer than its view.json; or an agent of its open
 # lanes is not in the state (status, seq) its view shows. The state folder's notes that change many times
 # a minute (repos.map, hook.code, each waiter's .beat and .waiter) do not count, as in src/tickskip.sh: else
-# every pass ticked every repository. The engine loop ticks every repository anyway. HERDR_GRAPH_EVENT_TICK_ALL=1: every repository, as before.
+# every pass ticked every repository. The engine loop ticks every repository with an open lane anyway. An idle
+# repository (no open, no queued lane) is due only by src/tickskip.sh idle_due. HERDR_GRAPH_EVENT_TICK_ALL=1: every repository, as before.
 EVENT_TICK_AGE="${HERDR_GRAPH_EVENT_TICK_AGE:-120}"
 case "$EVENT_TICK_AGE" in '' | *[!0-9]*) EVENT_TICK_AGE=120 ;; esac
 tick_newer() { # lane folder, view.json: the first watched file newer than view.json, if any
@@ -274,6 +277,9 @@ due_roots() { # view, agent list: the roots (one a line) of lane_repos whose tic
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
+        # an idle repository (no open, no queued lane) only on a change in it, else after 10 min
+        # (src/tickskip.sh idle_due): the state folder and the age of its view do not count
+        if ! grep -qxF -- "$r" <<<"$stale" && ! idle_due "$d"; then continue; fi
         vf="$d/view.json" vm="$(mtime_of "$vf" 2>/dev/null)"
         case "$vm" in "" | *[!0-9]*) vm=0 ;; esac
         if [ ! -f "$vf" ] || [ $((now - vm)) -ge "$EVENT_TICK_AGE" ] || grep -qxF -- "$r" <<<"$stale" ||

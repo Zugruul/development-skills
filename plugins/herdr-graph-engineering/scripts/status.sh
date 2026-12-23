@@ -33,6 +33,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/style.sh"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
+# shellcheck source=src/tickskip.sh
+. "$HERE/src/tickskip.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
@@ -60,8 +62,9 @@ require_tools jq yq git
 # their waiting ticks piled up behind the lock): a caller that needs the current view passes --wait
 [ "$waitset" -eq 1 ] || case "$mode" in text | line | json) wait="" ;; esac
 
+all=0
 if [ -z "$repos" ]; then
-    repos="$(lane_repos)"
+    repos="$(lane_repos)" all=1
 else
     here_root="$(git rev-parse --show-toplevel 2>/dev/null)" && repos="$repos
 $here_root"
@@ -72,6 +75,15 @@ if [ "$cached" -eq 0 ]; then
     rargs=()
     while IFS= read -r r; do [ -z "$r" ] || rargs+=(--repo "$r"); done <<<"$repos"
     [ ${#rargs[@]} -eq 0 ] || [ -n "$nogh" ] || bash "$HERE/ghfacts.sh" fetch ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
+    # over all repositories, an idle one with no change is not ticked (src/tickskip.sh idle_due)
+    if [ "$all" -eq 1 ]; then
+        rargs=()
+        while IFS= read -r r; do
+            [ -n "$r" ] || continue
+            if d="$(lane_dir "$r" 2>/dev/null)" && [ -d "$d" ] && ! idle_due "$d"; then continue; fi
+            rargs+=(--repo "$r")
+        done <<<"$repos"
+    fi
     [ ${#rargs[@]} -eq 0 ] || bash "$HERE/engine.sh" tick ${wait:+"$wait"} --no-gh ${rargs[@]+"${rargs[@]}"} >/dev/null 2>&1 || true
 fi
 if [ "$open" -eq 1 ]; then view="$(view_read_open <<<"$repos")"; else view="$(view_read <<<"$repos")"; fi
