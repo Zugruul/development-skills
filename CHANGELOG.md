@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.154.0 — 2026-12-23
+
+- feat(herdr-graph-engineering): the right lane type each time, with a reason (#1105) (`0b2a69fd`)
+
 ### v0.153.0 — 2026-12-23
 
 - perf(herdr-graph-engineering): a tick does less work: old files and idle repositories (#1104) (`0db190b6`)
