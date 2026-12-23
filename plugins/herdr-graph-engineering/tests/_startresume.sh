@@ -22,6 +22,7 @@ stop() { : >"$L_STOPPED"; kill -9 "$(yq -r '.nodes.impl.claim.pid' "$L_FILE")" 2
 [ "$hit" != after ] || stop
 exit "$rc"
 SH
+# shellcheck disable=SC2016  # the wrappers expand it
 for s in lane brief; do
     mv "$L_PLUG/scripts/$s.sh" "$L_PLUG/scripts/$s-real.sh"
     printf '#!/usr/bin/env bash\nNAME=%s REAL=(bash "${BASH_SOURCE[0]%%/*}/%s-real.sh")\n. "%s/stop.sh"\n' "$s" "$s" "$L_TMP" >"$L_PLUG/scripts/$s.sh"

@@ -117,7 +117,12 @@
 #       the tick runs for a ready node of a lane that owns its workspace: the claim (lane.sh claim),
 #       no start while an agent the engine did not start works in the checkout, the kind
 #       (kind.sh), the cap (HERDR_GRAPH_CAP), a tab and the agent each recorded around its create,
-#       the node running, the brief as raw text. The agent name always ends with the node (agent_name, at
+#       the brief as raw text, and only then the node running. Each finished step is recorded (.nodes[N].start),
+#       so a start stopped at any point goes on with the same agent and one send; a brief without the lane's
+#       own text is refused before an agent is made; text in the agent's input box or a send that was not
+#       confirmed holds the brief, and after HERDR_GRAPH_BRIEF_LATE seconds (120) the tick prints DO <lane>
+#       brief-late <node> with one NEEDS YOU item (brief_late). HERDR_GRAPH_BRIEF_SETTLE (30): seconds a
+#       stopped send settles before the agent's state is read. The agent name always ends with the node (agent_name, at
 #       most 32 characters). A retry whose node's previous agent (the name .nodes[N].agent) is still live and
 #       finished gives it the new brief in its pane; a working or blocked one is a WAIT. Each tick also prunes an open lane's finished, superseded agents
 #       (prune.sh, setting prune, on by default).

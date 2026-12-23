@@ -3,7 +3,7 @@
 # A start stopped at any point between "agent created" and "node running" goes on from its last finished
 # step (engine.sh start_node, .nodes[N].start): the same agent, one complete brief, sent once.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=_startresume.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_startresume.sh
 . "$HERE/_startresume.sh"
 
 echo "== startresume: a start stopped at each point goes on, with one agent and one brief =="

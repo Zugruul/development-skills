@@ -4,7 +4,7 @@
 # never repeated, two starts never both run, a brief without the lane's own text is refused, what waits
 # for its brief says so, and one that stays unsent becomes an event and a NEEDS YOU item.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=_startresume.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_startresume.sh
 . "$HERE/_startresume.sh"
 
 echo "== startguard: a stop during the send never sends twice =="

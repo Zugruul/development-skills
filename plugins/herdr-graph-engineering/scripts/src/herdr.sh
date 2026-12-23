@@ -342,6 +342,7 @@ box_empty() { # screen text with ANSI styles, client kind
 # box_text: whether the box on this screen holds text: a prompt glyph is there, and it is not recognisably
 # empty. A screen with no prompt glyph (still drawing, an unknown client) shows no text.
 box_text() { # screen text with ANSI styles, client kind
+    # shellcheck disable=SC2001  # a pattern with a class and a repeat
     grep -qE '^[^[:alnum:]]*[❯›]' <<<"$(sed $'s/\x1b\\[[0-9;?]*[A-Za-z]//g' <<<"$1")" && ! box_empty "$1" "$2"
 }
 agent_screen_ansi() { # agent name -> its visible screen, with styles
