@@ -8,7 +8,17 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 CW_AWK="$PLUGIN/scripts/src/waits.awk"
 cw() { local o; o="$(LC_ALL=C "${CW_BIN:-awk}" -f "$CW_AWK" <<<"$1")"; printf "%s\n" "${o%%$'\t'*}"; }
 # stops SECONDS COMMAND: the command counts SECONDS (5 or more, or "long": no known end)
-stops() { check_eq "a wait: ${2//$'\n'/ | }" "$1" "$(cw "$2")"; }
+CW_MISS="" # each command that the parser stops, and that the quick look of the hook (src/wait-words) lets through
+cw_words() {
+    local w=""
+    case "$1" in *herdr*) return 0 ;; esac
+    while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        case "$1" in *"$w"*) return 0 ;; esac
+    done <"$PLUGIN/scripts/src/wait-words"
+    CW_MISS="$CW_MISS${1//$'\n'/ | }; "
+}
+stops() { check_eq "a wait: ${2//$'\n'/ | }" "$1" "$(cw "$2")"; cw_words "$2"; }
 # free COMMAND [SECONDS]: under 5 s
 free() { check_eq "no wait: ${1//$'\n'/ | }" "${2:-0}" "$(cw "$1")"; }
 
@@ -133,6 +143,40 @@ stops long 'kubectl rollout status d/x'
 stops long 'aws ec2 wait instance-running'
 stops long 'inotifywait f'
 
+echo "== chat waits: an option before the subcommand, and other forms of a watch =="
+stops long 'docker compose -f a.yml logs -f app'
+stops long 'docker compose -f a.yml -p x logs --tail 20 --follow app'
+stops long 'docker-compose --file a.yml logs -f'
+stops long 'docker --context c logs -tf c'
+stops long 'docker logs --follow=true c'
+stops long 'docker container logs -f c'
+stops long 'docker compose wait x'
+stops long 'docker container wait x'
+stops long 'docker compose -f a.yml up --watch'
+stops long 'kubectl logs -f p'
+stops long 'kubectl -n ns logs -f p'
+stops long 'kubectl -n ns wait pod/x --for=condition=Ready'
+stops 60 'kubectl --context c wait pod/x --for=condition=Ready --timeout=60s'
+stops long 'kubectl --namespace ns rollout status d/x'
+stops long 'kubectl get pods --watch=true'
+stops long 'oc -n ns get pods -w'
+stops long 'herdr --session s agent wait x'
+stops 60 'herdr --session s agent wait x --timeout 60000'
+stops long 'gh -R a/b run watch 12'
+stops long 'gh run -R a/b watch 12'
+stops 1800 'gh event listen --resource u --timeout 30m'
+stops long 'aws --region r ec2 wait instance-running'
+stops long 'aws logs tail g --follow'
+stops long 'journalctl -xefu x'
+stops long 'watch df -h'
+stops long 'jest --watchAll'
+stops long 'npx vitest watch'
+stops long 'npm run watch'
+stops long 'npm --prefix web run build:watch'
+stops long 'pnpm exec vitest watch'
+stops long 'yarn watch'
+stops long 'cargo watch -x test'
+
 echo "== chat waits: short, or in the background of the shell =="
 free 'sleep 4' 4
 free 'sleep 0.5; ls' 0.5
@@ -193,6 +237,34 @@ free 'npm test -- --watch=false'
 free 'npm test -- --watch false'
 free 'docker logs c'
 free 'kubectl get pods'
+free 'docker compose -f docker-compose.yml logs app'
+free 'docker compose -f a.yml logs --tail 20 app'
+free 'docker compose --profile p -f a.yml logs app'
+free 'docker-compose -f a.yml logs'
+free 'docker -H h logs c'
+free "docker inspect -f '{{.State}}' logs"
+free 'docker compose -f wait ps'
+free 'docker rm -f logs'
+free 'kubectl -f x logs p'
+free 'kubectl apply -f logs'
+free 'kubectl delete -f wait'
+free 'kubectl exec p -- grep -w x f'
+free 'kubectl rollout status d/x --watch=false'
+free 'kubectl rollout history d/status'
+free 'gh browse watch'
+free 'journalctl -u x -n 20'
+free 'journalctl -ufoo'
+free 'watch --version'
+free 'jest --watchAll=false'
+free 'npm install watch'
+free 'npm run build'
+free 'npx vitest run'
+free 'cargo build'
+free 'bash -n scripts/wait.sh'
+free 'bash -n scripts/await.sh'
+free 'sh -xn scripts/wait.sh'
+free 'bash -o noexec scripts/wait.sh'
+free "bash -n -c 'sleep 30'"
 free 'bash lane.sh note --lane l --text "wait: sleep 30 --watch"'
 free 'herdr agent prompt x "sleep 30 then --wait"'
 free 'herdr agent prompt x "go on" --wait --until working --timeout 600000'
@@ -210,11 +282,14 @@ for CW_BIN in awk gawk mawk original-awk bwk; do
 done
 CW_BIN="awk"
 
+echo "== chat waits: the quick word list and the parser agree =="
+check_eq "each wait of the table has a word of wait-words, or herdr" "" "$CW_MISS"
+
 echo "== chat waits: a long command =="
 cw_long="$(for i in $(seq 1 4000); do printf 'echo "part %s" >/dev/null; ' "$i"; done)"
 CW_T="$SECONDS"
 check_eq "a command of 100,000 characters is read to its end" 30 "$(cw "$cw_long sleep 30")"
 check_rc "in some seconds at most" 0 "$([ $((SECONDS - CW_T)) -le 8 ] && echo 0 || echo 1)"
 check "the output names the wait" "sleep 45" "$(printf 'ls; sleep 45' | LC_ALL=C awk -f "$CW_AWK" | cut -f2)"
-unset CW_AWK CW_BIN CW_T cw_long
-unset -f cw stops free cw_table
+unset CW_AWK CW_BIN CW_MISS CW_T cw_long
+unset -f cw cw_words stops free cw_table

@@ -17,6 +17,10 @@ done
 check "it names Claude Code's way" "run_in_background" "$out"
 check_rc "in two lines at most" 0 "$([ "$(wc -l <<<"$out")" -le 2 ] && echo 0 || echo 1)"
 check_absent "it answers no decision of its own on stdout" "permissionDecision" "$out"
+for c in 'bash ../../scripts/gate.sh --lane l --node n --pane p' 'kubectl get pods -w' 'docker compose -f a.yml logs -f app'; do
+    out="$(chook w1:p1 send "$(cbash "$c")")"; rc=$?
+    check_rc "denied: $c" 2 "$rc"
+done
 out="$(chook w1:p1 send '{"turn_id":"t1","tool_name":"Bash","tool_input":{"command":"sleep 45"}}')"
 check_absent "Codex: not the option of another client" "run_in_background" "$out"
 check "Codex: its own way" "End your turn" "$out"
@@ -36,6 +40,8 @@ cfree w1:p1 "$(cbash 'sleep 4')" "a wait under 5 s"
 cfree w1:p1 "$(cbash 'git commit -m "sleep 45"')" "a commit message"
 cfree w1:p1 "$(cbash $'cat <<\'EOF\'\nsleep 45\nEOF')" "a here-document"
 cfree w1:p1 "$(cbash 'cat sleep; ls wait.sh')" "a file name"
+cfree w1:p1 "$(cbash 'docker compose -f a.yml logs app')" "the logs of a compose file, with no --follow"
+cfree w1:p1 "$(cbash 'bash -n scripts/wait.sh')" "a syntax check of a wait script"
 cfree w1:p1 "$(cbash 'grep -rn "sleep 45" .')" "a search"
 cfree w1:p1 "$(cbash 'bash gate.sh --lane l --node n --pane p --detach')" "a script with a sleep in it"
 cfree w1:p1 'not json, sleep 45' "input that is no JSON"
@@ -122,6 +128,7 @@ else
     check "in the background: allowed" "TOOL bash allowed" "$(cdrive w1:p1 '{"command":"sleep 45","background":true}')"
     check "a commit message: allowed" "TOOL bash allowed" "$(cdrive w1:p1 '{"command":"git commit -m \"sleep 45\""}')"
     check "a subagent: allowed" "TOOL bash allowed" "$(cdrive w1:p1 '{"command":"sleep 45"}' ses_child)"
+    check "a subagent's command that names herdr: allowed too" "TOOL bash allowed" "$(cdrive w1:p1 '{"command":"bash /p/herdr-graph-engineering/scripts/gate.sh --lane l --node n --pane p"}' ses_child)"
     check "a lane agent: allowed" "TOOL bash allowed" "$(cdrive w1:p2 '{"command":"sleep 45"}')"
     check "outside Herdr: allowed" "TOOL bash allowed" "$(cdrive "" '{"command":"sleep 45"}')"
 fi
