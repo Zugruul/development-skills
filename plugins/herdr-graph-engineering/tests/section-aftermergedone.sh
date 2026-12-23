@@ -44,6 +44,16 @@ nx engine "done" --repo "$N_REPO" --lane h --yes --text "drop the second part" >
 ntick h >/dev/null
 check_eq "done on the user's word: auto-close goes on" "closed" "$(nl h .state)"
 
+# done on the user's word, with no pull request, while a node still counts as running (its work stopped): the close question
+# comes as before; a node started again after that holds it
+nq lane new --repo "$N_REPO" --lane j --pattern pair --idea x --gate true --branch feat/j >/dev/null
+nq lane node --repo "$N_REPO" --lane j --node impl --status running --agent claude-j >/dev/null 2>&1
+nx engine "done" --repo "$N_REPO" --lane j --yes --text "stop here" >/dev/null 2>&1
+ntick j >/dev/null
+check_eq "done on the user's word with an old running node: the close question is asked" "1" "$(nl j '[.questions[] | select(.kind == "close")] | length')"
+nq lane node --repo "$N_REPO" --lane j --node impl --status running --agent claude-j >/dev/null 2>&1
+check "a node that starts after the done holds it" "WAIT j node impl runs" "$(ntick j)"
+
 echo "== aftermerge: prune keeps the implementer while an entry is open =="
 nlane i 19 "the second part is merged"
 yq -i '.graph.look = {"agent": "reviewer", "needs": ["impl"]} | .nodes.look = {"status": "done", "result": "pass", "agent": "claude-i-look", "run": "9999999999-1"}' "$N_DIR/i.yaml"

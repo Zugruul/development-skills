@@ -92,7 +92,9 @@ DONE_JQ='
     # the user who marked the lane done (user_done) decided about its entries too. A follow-up lane
     # holds close-on-merge only: its work is in the other lane
     def entry_hold: if (.user_done // "") != "" then [] else after_merge_open end;
-    def finish_hold: entry_hold as $e | rerun_node as $n
+    # an old running node of a lane the user marked done holds nothing; one started after that does (run_after_done)
+    def finish_hold: entry_hold as $e
+        | (if (.user_done // "") != "" and (.run_after_done // null) == null then "" else rerun_node end) as $n
         | if ($e | length) > 0 then "planned after the merge: \([$e[].text] | join("; ")); next: do it, then lane.sh done-extra --lane \(.lane // "L") \([$e[] | "--met \(.n)"] | join(", then "))"
           elif $n != "" then "node \($n) runs; next: it ends"
           else "" end;'
