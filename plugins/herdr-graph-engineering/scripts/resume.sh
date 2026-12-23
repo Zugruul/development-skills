@@ -286,7 +286,7 @@ done < <(jq -r '.[] | select(.section != "closed") | [.root, .lane] | @tsv' <<<"
 newlanes="$(awk -F "\t" -v seen="$seenfiles" '$1 ~ /\.yaml$/ && index(seen, "|" $1 "|") == 0 {n = $1; sub(/.*\//, "", n); sub(/\.yaml$/, "", n); print "lane " n " (repo " $3 "): new since the last tick, not in the view yet; the tick in the background adds it"}' <<<"$changes")"
 
 # Per lane: the text block, and the next action (READY when ready.sh decides it).
-LANE_JQ="$RETRY_TEXT_JQ"'
+LANE_JQ="$RETRY_TEXT_JQ$LANE_TYPE_JQ"'
 def one: gsub("[\r\n]+"; " ") | if length > 200 then .[0:200] + "..." else . end;
 def openprs: [.prs[] | select(.state == "OPEN")];
 def donecheck: if type == "string" then .
@@ -340,6 +340,9 @@ def block:
     "lane \(.lane)  [\(.section)]  \(.pattern)  repo \(.root)" + (if .branch != "" then "  branch \(.branch)" else "" end)
       + (if .workspace != "" then "  workspace \(.workspace)" else "" end) + (if .owner != "" then "  owner \(.owner)" else "" end),
     ((.changed // [])[] | "  changed since the last tick: \(.); the lines of this lane are from the view before it"),
+    # the lane type with its reason; nothing for an older lane, whose first line has the type
+    (if type_why != "" or type_words != "" then "  type: \(.pattern)" + (if type_why != "" then ": \(type_why | one)" else "" end)
+        + (if type_words != "" then " (words: \"\(type_words | one)\")" else "" end) else empty end),
     "  idea: \(.idea | one)",
     "  nodes: \([.nodes[] | "\(.node) \(.status)" + (if .result != "" then " \(.result)" else "" end)
                  + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
@@ -355,6 +358,19 @@ def block:
 '
 running="$(jq -r '[.[] | .nodes[] | select(.status == "running" or .status == "blocked") | select(.agent != "" and .live != "") | .agent] | unique | length' <<<"$lanes")"
 
+# last_types: the types of the last 10 lanes of these repositories, open and closed, newest first, each with
+# its reason. One grep reads the created times (a repository keeps hundreds of closed lanes); only 10 files are parsed.
+last_types() {
+    local i d f
+    echo "LAST LANE TYPES (newest first; a record, not a recipe)"
+    for ((i = 1; i < ${#rargs[@]}; i += 2)); do
+        d="$(lane_dir "${rargs[$i]}" 2>/dev/null)" && [ -d "$d" ] || continue
+        find "$d" "$d/closed" -maxdepth 1 -name '*.yaml' -exec grep -H '^created:' {} + 2>/dev/null
+    done | sed -E "s/^(.*\.yaml):created: *[\"']?([^\"' ]*).*/\\2	\\1/" | LC_ALL=C sort -ru | head -10 | while IFS="$(printf '\t')" read -r _ f; do
+        read_json "$f" 2>/dev/null
+    done | jq -r "$LANE_TYPE_JQ"' "  \(.lane) \(type_text | gsub("[\r\n]+"; " ") | .[0:240])" + (if type_why == "" then " (no reason recorded)" else "" end)' 2>/dev/null
+}
+
 render() {
     local name="${session:-}" n l nx r ready
     if [ -n "$name" ] && [ -f "$sfile" ]; then
@@ -364,7 +380,9 @@ render() {
         printf 'RESUME at %s: no session file%s; record one with session.sh set --key pane --value "$HERDR_PANE_ID"\n' "$(now)" "${HERDR_PANE_ID:+ for pane $HERDR_PANE_ID}"
     fi
     echo 'Do now: follow "After a compaction (or a new session)" in the orchestrate skill. The watcher wakes you on changes (do not poll or start listeners); take each lane'"'"'s next action. Briefs and follow-ups in the notes were already sent: do not send them again.'
+    echo 'LANE TYPE: Route each idea with the router table; never copy a type from a summary. In a summary, write a start command with <type>, never with a real type. AFK off: always ask the user for the type.'
     [ -z "$changes" ] || printf 'VIEW: %s change(s) since the last tick, marked "changed since the last tick" below; a tick runs in the background, and the next event or resume.sh brings the new picture.\n' "$(grep -c . <<<"$changes")"
+    last_types
     echo
     settings_block "${name:-graph}"
     echo

@@ -231,6 +231,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Set what done means for lanes | `/herdr-graph-engineering:definition-of-lane-done` |
 | Set your own stages from start to production (tracker statuses, lanes kept open until the last stage) | `/herdr-graph-engineering:lifecycle` ([Lifecycles](references/lifecycle.md)) |
 | Close one lane now, from any state | `/herdr-graph-engineering:force-close-lane <lane>` |
+| Start a lane with the reason of its type (a `hotfix` needs your words) | `bash scripts/lane.sh new --lane <lane> --pattern <type> --why "<reason>" [--words "<your words>"] --idea "<idea>"` ([Lane types](docs/lane-types.md)) |
 | Get the state back after a compaction | `bash scripts/resume.sh` |
 | Find where lane files, agents and gates disagree | `bash scripts/drift.sh` |
 | See how the lanes went | `bash scripts/measure.sh` |

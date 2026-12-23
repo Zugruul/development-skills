@@ -55,6 +55,9 @@
 #       tick: the lane folder's other files, the git refs, the state and config folders) is skipped
 #       and its last lines are printed again, for at most HERDR_GRAPH_TICK_SKIP_MAX seconds (300;
 #       0 turns it off): a rule that waits for time fires at most that much later (src/tickskip.sh).
+#       With no --repo and no --lane, a repository with no open and no queued lane is ticked only when
+#       something in it changed since its last full tick, else when that tick is HERDR_GRAPH_IDLE_TICK
+#       seconds old (540; 0: every pass; src/tickskip.sh idle_due).
 #       The pull request facts come from the cache <lane folder>/gh-facts.json (ghfacts.sh); the
 #       tick reads no pull request with gh. While the cache is stale (the fetcher backs off) the
 #       facts are marked unknown, so nothing moves on them. view-repos.json carries .gh: the
@@ -371,7 +374,7 @@ ENGINE_ARGS=("$@")
 cmd="${1:-}"
 [ -n "$cmd" ] || usage "$USAGE"
 shift
-last=100 as_json=0 lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 force=0 fopt="" kept="" qid="" wait=0 node="" kindopt=""
+last=100 as_json=0 TICK_ALL=0 lane="" huntil="" repos="" text="" no_gh=0 act=0 refresh=0 yes=0 abandon=0 force=0 fopt="" kept="" qid="" wait=0 node="" kindopt=""
 while [ $# -gt 0 ]; do
     case "$1" in
         # task is the word of the user for a lane
@@ -967,7 +970,7 @@ start_queued() {
         esac
         return 1
     fi
-    printf 'DID %s queued lane started: %s\n' "$n" "$why"
+    printf 'DID %s queued lane started: %s; type %s\n' "$n" "$why" "$(jq -r "$LANE_TYPE_JQ type_text" <<<"$lj")"
     MOVED=1
     return 0
 }
@@ -1692,7 +1695,7 @@ action_covered() {
 # lane may start (after now). EPIC: the epic of the lane LANE ("" for none): the new lane belongs to it
 # too. Prints the new lane; 1 when no lane could be queued.
 queue_action() {
-    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" nl br bf it k j=0 title why
+    local r="$1" n="$2" sess="$3" pat="$4" rep="$5" own="$6" epic="$7" nl br bf it k j=0 title why twhy
     shift 7
     k=$#
     nl="$(slug "$n")"; nl="${nl:0:17}"; nl="${nl%-}-work"
@@ -1709,8 +1712,10 @@ queue_action() {
             printf '%s. %s%s\n' "$j" "$title" "${why:+: $why}"
         done
     } >"$bf" || return 1
+    twhy="its action items ask to find something out"
+    [ "$pat" != fast ] || twhy="its report marks an action item [agent:fast]"
     lane_sh new --repo "$r" --lane "$nl" --pattern "$pat" --idea "action items of lane $n" --branch "$br" --queued --after user \
-        --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
+        --why "$twhy" --brief "$bf" ${own:+--owner "$own"} --input "epic=${epic:-none}" >/dev/null 2>&1 || { rm -f "$bf"; return 1; }
     if session_json "$sess" | jq -e '[(.standing // [])[].text | ascii_downcase | contains("worktree")] | any' >/dev/null 2>&1 &&
         bash "$HERE/decide.sh" add --session "$sess" --tier 1 --class start-queued --lane "$nl" --repo "$r" \
             --what "start lane $nl ($pat) for the $k action item(s) of lane $n" \
@@ -2406,6 +2411,8 @@ tick() {
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         lane="$scope"
+        # a pass over all repositories leaves out an idle one with no change (src/tickskip.sh idle_due)
+        if [ "${TICK_ALL:-0}" -eq 1 ] && d="$(lane_dir "$r" 2>/dev/null)" && [ -d "$d" ] && ! idle_due "$d"; then continue; fi
         # past the budget, or in an old herdr copy (copy_old), no repository step starts: the ones
         # left go to one detached tick
         if [ ${#rest[@]} -gt 0 ] || [ -n "$old" ] || over_budget; then rest+=("$r"); continue; fi
@@ -2580,7 +2587,7 @@ tick_trap() {
 }
 tick_sweep() { # dir
     find "$1" -maxdepth 1 -type f \( -name '.tick-out.*' -o -name '.lane-tick.*' -o -name '.tick-calls.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
-    [ ! -d "$1/.tick-skip" ] || find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' -o -name '*.prune.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
+    [ ! -d "$1/.tick-skip" ] || { skip_forget "$1"; find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' -o -name '*.prune.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null; }
     return 0
 }
 
@@ -2588,6 +2595,7 @@ tick_repo() { # repo dir
     local r="$1" d="$2" f x all lanes left="" deferred="" acted=0 out ticked="" lt ln lj
     tick_trap
     tt_start "$d"
+    [ -n "$lane" ] || idle_begin "$d"
     tick_sweep "$d"
     out="$(mktemp "$d/.tick-out.XXXXXX" 2>/dev/null)" || out=/dev/stdout
     [ "$out" = /dev/stdout ] || tick_tmp "$out"
@@ -2706,6 +2714,7 @@ tick_repo() { # repo dir
     } >"$out"
     [ -z "${HERDR_GRAPH_AGENT_LIST_MEMO:-}" ] || rm -f "$HERDR_GRAPH_AGENT_LIST_MEMO"
     unset HERDR_GRAPH_AGENT_LIST_MEMO
+    [ -n "$lane" ] || idle_end "$d"
     if [ "$out" = /dev/stdout ]; then tt_write "$d"; return 0; fi
     cat "$out"
     # every DO line wakes the orchestrator: one event per lane and action (notify.sh do), kept while the
@@ -5521,6 +5530,7 @@ tick)
     # this copy is known to the timer, so a loop of an older copy hands over (loop_newest)
     copies_note
     loop_ensure_for_facts
+    [ -n "$repos$lane" ] || TICK_ALL=1
     tick ;;
 view)
     # drift.sh, after its screen reads: view.json again from the lane files, the live cache and the
@@ -5551,9 +5561,14 @@ facts)
     rargs=()
     while IFS= read -r r; do [ -n "$r" ] && rargs+=(--repo "$r"); done < <(repo_list)
     if [ "$refresh" -eq 1 ]; then
+        # the fetch in the operation time log (src/optime.sh), apart from the tick after it: facts-fetch,
+        # or facts-fetch:failed (a backoff, a busy fetcher, an error)
+        ot_begin
         out="$(bash "$HERE/ghfacts.sh" refresh ${rargs[@]+"${rargs[@]}"} 2>&1)"; rc=$?
+        if [ "$rc" -eq 0 ]; then ot_end facts-fetch; else ot_end facts-fetch:failed; fi
         [ -z "$out" ] || printf '%s\n' "$out"
         [ "$rc" -eq 0 ] || exit "$rc"
+        [ -n "$repos$lane" ] || TICK_ALL=1
         repos="$(repo_list)" act=1
         tick
     else

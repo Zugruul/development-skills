@@ -425,6 +425,8 @@ One appended record a check: the command time percentiles of a monitor, per wind
 | `resume` | `resume.sh` (not `--hook`, not `--settings`) | no |
 | `close` | `engine.sh close` that ends normally | no |
 | `notify` | `notify.sh reconcile` | no |
+| `facts-fetch`, `facts-fetch:failed` | `engine.sh facts --refresh`: the GitHub fetch (`ghfacts.sh refresh`), without the tick after it; `:failed` is a backoff, a busy fetcher or an error | no |
+| `merge-run`, `merge-run:refused` | `merge.sh run` from start to end, every way it ends: merged, or `:refused` (any other end) | yes |
 | `brief-send` | `brief.sh send`, every way it ends | no |
 | `panel-refresh` | each refresh of the Ink panel's view that read a changed file, from the look at the files to the new view handed on (`panel/src/source/optime.ts`); a poll that finds no change writes none | no |
 

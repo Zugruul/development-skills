@@ -91,6 +91,8 @@
         "lane": {"$ref": "#/$defs/text"},
         "pattern": {"description": "The lane type (the pattern a custom graph is like).", "$ref": "#/$defs/text"},
         "pattern_name": {"description": "The pattern of the lane file.", "type": ["string", "null"]},
+        "type_why": {"description": "Why the lane has this type (lane.sh new --why); empty when no reason is recorded.", "$ref": "#/$defs/text"},
+        "type_words": {"description": "The words of the user that name the type (lane.sh new --words; every new hotfix lane has them); empty when none.", "$ref": "#/$defs/text"},
         "repo": {"type": ["string", "null"]},
         "root": {"description": "The repository root: the key of view-repos.json repos and of the closed-keep.", "$ref": "#/$defs/text"},
         "question": {"description": "The open question line of the lane, else the live asks of its agents, joined; empty when none.", "$ref": "#/$defs/text"},

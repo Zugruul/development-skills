@@ -78,16 +78,16 @@ Run `bash "../../scripts/status.sh" --text`. For every open lane whose `owner` i
 Ideas arrive at any time. **One idea is one lane** (several ideas: several lanes): offer a split, never make one (router.md, "One idea, one lane").
 
 1. **Route it** with `../../references/router.md`: repository, pattern, lane name, gate command, branch, epic ("7. Epics"). Validate the pattern: `check-pattern.sh --name <pattern> --repo <repo>`. Its gate policy (`../../references/gate-policy.md`) sets the gate you propose and the brief's test rule.
-2. **Offer the lane type**: after routing, always ask the user to choose the lane type with AskUserQuestion, one question per lane. Run `bash "../../scripts/lane-types.sh" --recommend <pattern> --repo <repo>` and offer **all** the lane types it ranks, in that order, as `../../references/router.md` "6. The lane type question" says. Validate a changed pattern (`check-pattern.sh`). When the router proposes a **browser check**, add a second question to the same call, "Add a browser check?" (yes, with a URL, or no): running.md, "Browser check".
+2. **Offer the lane type** (router.md, section 6). **AFK off: ALWAYS ask**: always ask the user to choose the lane type with AskUserQuestion, one question per lane. AFK on: no dialog; the router table decides. Run `bash "../../scripts/lane-types.sh" --recommend <pattern> --repo <repo>` and offer **all** the lane types it ranks, in that order. Validate a changed pattern (`check-pattern.sh`). When the router proposes a **browser check**, add a second question to the same call, "Add a browser check?" (running.md).
 3. **Ask once for everything new** in one question: per lane its name, pattern, repository, branch and base (ref and commit), worktree path and gate command. Offer a **standing approval** for further worktrees in this session; with it, later lanes skip this question unless something is unusual (a new repository, a gate command the user has not seen). There is no lane or agent limit by default. More checkouts: [Worktree options](../../references/worktree-options.md), with "Same lane, new Git worktree". For lanes that touch the same files, merge order, version bumps or a cap the user asks for, use the `herdr-graph-engineering:concurrency` skill.
-4. **Create the lane**: make its checkout with the `herdr:worktree` skill (`herdr worktree create`, label = lane name). Only it links the workspace to the repository for cleanup (router.md, "5. Branch and worktree"). The lane owns what it creates, so record the lane first and each create around its call:
-   1. `lane.sh new --repo <primary checkout> --lane <lane> --pattern <p> --idea "<the user's words>" --gate "<approved command>" --branch <branch> --owner <your name>`; the gate is a shell command, never a description: `lane.sh new` refuses one whose commands are not found, and `--gate-unchecked` is only for a command that runs where they exist;
+4. **Create the lane**: make its checkout with the `herdr:worktree` skill (`herdr worktree create`, label = lane name). Only it links the workspace for cleanup (router.md, section 5). The lane owns what it creates, so record the lane first and each create around its call:
+   1. `lane.sh new --repo <primary checkout> --lane <lane> --pattern <p> --why "<reason>" --idea "<the user's words>" --gate "<approved command>" --branch <branch> --owner <your name>`; a type the user named adds `--words "<their words>"` (`hotfix` needs it); the gate is a shell command, never a description (`--gate-unchecked`: only when its commands exist elsewhere);
    2. `lane.sh own --lane <lane> --kind worktree --intent` (it prints `ENTRY <n>`), then make the checkout. A new branch starts from the fresh remote base, never from the local branch of the same name (merge.sh does not move it): run `git -C <primary checkout> fetch origin <base>` first and pass `--base origin/<base>`; then `lane.sh set --lane <lane> --key base_commit --value "$(git -C <primary checkout> rev-parse origin/<base>)"`;
    3. `lane.sh own --lane <lane> --kind worktree --entry <n> --workspace <workspace id> --path <checkout>` and `lane.sh set --lane <lane> --key workspace --value <workspace id>`. When the create fails: `lane.sh own --lane <lane> --kind worktree --entry <n> --failed "<its error>"`. A worktree that existed before is never the lane's: record only the workspace you opened on it (`--kind workspace`).
    An `atomic` lane adds `--input quick="<approved command>" --input base=<ref> --input remote=<push remote>`.
    A browser check adds `--input url=<url> --not-production "<the user's words>"` (section "Browser check" of running.md).
    A review passes `--input pr=<url>`; a [ticket](../../README.md#tickets) `--input ticket=<id>`, an epic `--input epic=<id>`. A review stack or an approved custom graph passes `--pattern-file <file>` instead of `--pattern`. With a suggested name, it passes both: `--pattern <name> --pattern-file <file>`.
-   Every `lane.sh new` passes `--input epic=<id>` or `--input epic=none` (no epic on purpose; router.md, "The epic of a new lane"). `EPIC CHOSEN` and `NO EPIC FIT`: that section.
+   Every `lane.sh new` passes `--input epic=<id>` or `--input epic=none` (router.md, "The epic of a new lane"). `EPIC CHOSEN` and `NO EPIC FIT`: that section.
 
 ## 3. The loop: `engine.sh tick`, then its lines
 
@@ -141,7 +141,7 @@ For what only the user can do (`/reload-plugins`, a restart, a decision), **reco
 
 ## Keep state outside the chat
 
-This chat will be compacted. Write down **when it happens** what Herdr, git and the lane files do not show:
+This chat will be compacted. In a summary, write a start command with `<type>`, never with a real type. Write down **when it happens** what Herdr, git and the lane files do not show:
 
 | Fact | Write it with |
 | --- | --- |

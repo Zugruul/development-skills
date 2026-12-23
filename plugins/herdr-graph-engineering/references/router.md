@@ -26,7 +26,7 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | is an improvement lane the feedback loop offered and the user accepted (never an ordinary idea) | `improve` |
 | the same, and the user asks for a review or a second opinion, or the change touches security, authentication, data deletion or migration, money, or a public interface | `pair` |
 | a fast fix: asks for `fast` by name, or says fast, or wants the pull request as soon as possible, with the gate still run | `fast` |
-| a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix` (`--input merge=off` when the user wants no merge: the lane ends at the open pull request, and `merge.sh run --words` merges it when the user says so later; details in `hotfix.md`) |
+| a hotfix: asks for `hotfix` by name, or says hotfix or urgent | `hotfix`, with `--words "<the user's words>"`: `lane.sh new` refuses it without them (`--input merge=off` when the user wants no merge: the lane ends at the open pull request, and `merge.sh run --words` merges it when the user says so later; details in `hotfix.md`) |
 | is a user-facing change and the user wants to see a plan or a UI preview before implementation | `preview` |
 | asks to explore and document UI options for a screen or feature with the user's picks, and no code (a design report: the user picks on the ui-design hub; only approved options go in the report) | `design-report`, optional `--input design_system=<name, path or link>`, `screens`, `refs`, `swipe=on` (asked with the lane type question, below) |
 | asks for an atomic **lane**, **atomic commits** or **commit-by-commit review**, or a draft pull request from the start that grows | `atomic` |
@@ -41,7 +41,9 @@ Read every available pattern's `when:` line (the repository's `.herdr-graph/patt
 | fits none, or would need steps no pattern has | `plan`: a planner drafts a custom graph; the user approves it before it runs |
 | fits two | ask the user, naming the candidates |
 
-Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs. Never pick `hotfix` by default either: only for the words above. It has no gate and no review node, and with auto-merge on it merges at once; when in doubt between `fast` and `hotfix`, ask.
+Pick the **smallest** pattern that does the job. One agent is the default; more agents only when the pattern says so. Never pick `fast` by default: only when the user asked for it in the words above. It still has a focused test and the gate; it only opens the draft pull request before the gate runs. Never pick `hotfix` by default either: only for the words above. It has no gate and no review node, and with auto-merge on it merges at once; when in doubt between `fast` and `hotfix`, ask. A wish for speed ("land things faster") is not the word for a lane type.
+
+**The reason.** Start every lane with `--why "<reason>"`: one short line that says which row fits (`a change in one area`). With a type that the user named, add `--words "<the user's words>"`: `hotfix` needs them, and `fast` without them gives a warning. The panel and the resume block show both, so never invent words.
 
 **A ticket** ([Tickets](../README.md#tickets)): any pattern carries one. When the idea names a ticket, start the lane with `--input ticket=<id>`; an `investigate` lane and the lane that builds what it found can share it. A ticket made after the lane started: `lane.sh set --lane <lane> --key ticket --value <id>`. No ticket is fine: never ask for one.
 
@@ -127,6 +129,10 @@ push_url() { # remote -> its push URL, without a user name or token
 
 ## 6. The lane type question
 
+- **AFK off: ALWAYS ask the user for the lane type**, one question for each lane, also for a small change, a follow-up or the tenth lane of the day. No standing approval, summary or earlier answer replaces the question.
+- **AFK on: open no dialog.** Choose the type with the table in section 2, record it (`decide.sh add --tier 1 --class lane-type`), then start the lane with `--why "<reason>"`. AFK alone never permits `hotfix`: only the user's words do. Without them take `solo`. When two types fit, take the smaller one.
+- **Never copy a type from a summary** or from the last lane: route each idea by itself. In a summary, write a start command with `<type>`, never with a real type.
+
 `scripts/lane-types.sh --recommend <pattern> --repo <repo>` prints every lane type the lookup finds (repository, user and plugin patterns), ranked by fit, one line each: name, label, origin, reason (the pattern's `when:`). Add `--stack` for a review stack and `--custom <name>` when you propose a hand-written graph. Every lane type stays selectable: never drop one, also not at an option limit.
 
 - **One question per lane**; the list of an epic gets one answer for all. A standing approval never skips the lane type question. When `atomic` is an option, first read "The atomic lane" (`references/atomic.md`): its push text belongs to this question.
@@ -165,7 +171,7 @@ Every new lane gets its epic without a question, a `hotfix` and a `fast` lane to
 - A **small repair** (a hotfix, a typo, a broken check, a small fix of something found on the way) goes under "No epic", unless it clearly belongs to an open epic by rules 1 to 4.
 - A monitor or ingest lane gets no epic unless the user names one.
 - Pass `--input epic=<id>` or `--input epic=none` (no epic on purpose) on every `lane.sh new`. Without either, while open epics exist, `lane.sh new` puts the lane in the one epic that clearly fits its idea, name and branch (`EPIC CHOSEN`, with why), or starts it with no epic (`NO EPIC FIT`, with the open epics). On `NO EPIC FIT`, ask the user once or leave it in no epic; under AFK leave it. Never wait for this: the lane works on. An unknown epic never stops a lane: `lane.sh new` warns and starts it. A new lane in a closed epic opens the epic again.
-- The line that tells the user about the start ends with the result: `STARTED cart-cache · epic Faster checkout`, or `STARTED cart-cache · no epic`. The user corrects it in one sentence (`move lane X to epic E`).
+- The line that tells the user about the start ends with the result: `STARTED cart-cache · solo: a change in one area · epic Faster checkout`, or `... · no epic`. The user corrects it in one sentence (`move lane X to epic E`).
 
 ### The list of an epic
 
@@ -174,7 +180,7 @@ Every new lane gets its epic without a question, a `hotfix` and a `fast` lane to
 1. One line per lane, at most 8 lanes: number, lane name, lane type with the reason for the recommendation, repository, branch, gate, start condition. More lanes: plan the next ones when these are done.
 2. **One answer settles the lane types of every lane in the list**, and it approves the lanes as step 3 of the orchestrate skill's "An idea arrives" does. The user can change single lines: `yes, but lane 3 as fast`. With a standing approval the list asks for the lane types only. The options: "Yes, start these lanes" (first), "Change some lines", "Not now".
 3. A type needs its own question (the push remote of `atomic`, the inputs of `design-report`): ask it in the same dialog.
-4. Queue each lane: `lane.sh new ... --queued --after now|slot|done:<lane>|merged:<lane> --input epic=<id> --brief <file>`.
+4. Queue each lane: `lane.sh new ... --why "<reason>" --queued --after now|slot|done:<lane>|merged:<lane> --input epic=<id> --brief <file>`.
 
 **One lane type question per lane** stays the rule for every lane outside a list (section 6). Under AFK a list is a split of work into lanes: decide it as a tier 2 `choice` with a fresh second opinion (the `settings` skill, `afk`), and queue its lanes; each starts only as that skill's "Start a queued idea" allows. A lane that you start yourself under a rule of today (a follow-up, the user's order "on any problem, start a fix lane", AFK) never waits for a list.
 

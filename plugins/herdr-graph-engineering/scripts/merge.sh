@@ -113,6 +113,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 epoch_guard
 
 USAGE="merge.sh check|run|sweep [--lane L] [--repo DIR] [--session S] [--method squash|merge|rebase] [--bypass-checks --text WORDS | --words WORDS]"
+ot_begin
 cmd="${1:-}"
 case "$cmd" in check | run | sweep) shift ;; *) usage "$USAGE" ;; esac
 repo="$(pwd)" lane="" lanes="" session="" method="" given="" bypass="" text="" words=""
@@ -140,6 +141,19 @@ elif [ "$cmd" = sweep ]; then [ -z "$lane" ] || usage "$USAGE"; else [ -n "$lane
 case "${given:+x}$method" in '' | xsquash | xmerge | xrebase) ;; *) die "--method must be squash, merge or rebase" 2 ;; esac
 require_tools jq yq git
 repo="$(cd "$repo" 2>/dev/null && pwd)" || die "no such directory: $repo" 2
+
+# the time of a run from start to end in the operation time log (src/optime.sh), every way it ends:
+# merge-run (merged), else merge-run:refused. One EXIT trap for the script: it also removes the bump's
+# temporary worktree (tmp_wt_remove)
+tmp_wt=""
+run_end() {
+    local rc=$? op=merge-run
+    [ -z "$tmp_wt" ] || tmp_wt_remove
+    [ "$cmd" = run ] || return 0
+    [ "$rc" -eq 0 ] || op=merge-run:refused
+    ot_end "$op" "$(lane_dir "$repo" 2>/dev/null)"
+}
+trap run_end EXIT
 
 # the user's word for several lanes: each merged by run --bypass-checks, in queue order
 if [ "$cmd" = sweep ] && [ -n "$bypass" ]; then
@@ -335,7 +349,6 @@ bump_checkout() {
     if [ -z "$tmp_wt" ]; then
         { mkdir -p "${TMPDIR:-/tmp}/herdr-graph" && tmp_wt="$(mktemp -d "${TMPDIR:-/tmp}/herdr-graph/merge-bump.XXXXXX")"; } ||
             no "the lane's checkout of $branch is broken and no temporary folder could be made for the bump" "tell the user"
-        trap tmp_wt_remove EXIT
         # bump-at-merge.sh needs a branch: a temporary one, deleted with the worktree
         tmp_br="herdr-graph-merge-bump/${tmp_wt##*.}"
         git_limit -C "$repo" worktree add -q -b "$tmp_br" "$tmp_wt" "$head" >/dev/null 2>&1 ||
