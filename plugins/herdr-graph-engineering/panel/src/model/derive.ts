@@ -160,16 +160,22 @@ export function laneKey(l: Lane): string {
   return `${l.root}#${l.lane}`;
 }
 
+/** A starting node's progress, with how long its start runs (view.json starting_at): "its start runs 2m; waits for its brief". */
+export function startText(n: GraphNode, now: string): string {
+  const t = n.starting_at && now ? duration(n.starting_at, now) : '';
+  return t ? n.progress.replace('its start runs', `its start runs ${t === '0m' ? '<1m' : t}`) : n.progress;
+}
+
 /** The node that waits on the user, else the running one, else null. */
 /**
  * Who works now (monitor item 9): each running node and its worker, so an idle lane agent
  * while the gate runs never reads as stuck. '' when no node runs, or the lane is done or closed.
  */
-export function nowText(l: Lane): string {
+export function nowText(l: Lane, now = ''): string {
   if (l.section === 'done' || l.section === 'closed') return '';
   const who = (n: GraphNode): string => {
     // its agent has no brief yet (engine.sh start_node): it does not work, whatever Herdr shows
-    if (n.status === 'starting') return n.progress || 'starts';
+    if (n.status === 'starting') return startText(n, now) || 'starts';
     if (n.gate) return 'the gate runs; no agent works now';
     if (n.agent) return `${n.agent} ${n.background ? 'running (background)' : n.live || 'not live'}`;
     return 'no agent recorded';

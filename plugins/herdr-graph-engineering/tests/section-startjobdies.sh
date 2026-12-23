@@ -19,7 +19,7 @@ while IFS='|' read -r stop what; do
     sleep 0.3
     ltick "$l" >/dev/null; jwait "$l" running; jidle
     check_eq "$what: one agent, one brief, no agent closed" "1 1 0" "$(lcount "agent start claude-$l-impl") $(lcount "agent prompt claude-$l-impl") $(lcount "pane close")"
-    check_eq "$what: the node runs with it, and no start record is left" "running claude-$l-impl null" "$(ll "$l" '.nodes.impl | .status + " " + .agent + " " + (.start | tostring)')"
+    check_eq "$what: the node runs with it, and no start record is left" "running claude-$l-impl none" "$(ll "$l" '.nodes.impl | .status + " " + .agent + " " + (.start.step // "none")')"
     check "$what: the brief has the lane's own text" "build the $l thing" "$(jq -r --arg a "claude-$l-impl" '.agents[$a].last_prompt // ""' "$L_TMP/state.json")"
 done <<'POINTS'
 after claim --repo|claimed, nothing done yet

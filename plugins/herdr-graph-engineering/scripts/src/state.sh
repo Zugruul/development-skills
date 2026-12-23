@@ -263,8 +263,9 @@ WHY_JQ='
            then "; mark ready: waits for the user" else "" end)
         + (if .state == "queued" then "; \(.queue.after // "" | start_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
-        # an agent starts: its node runs only once the brief was sent (engine.sh start_node)
-        + ([.nodes | to_entries[] | select(.value.status == "starting") | "\(.key) starting: waits for its brief"] | if length > 0 then "; " + join("; ") else "" end)
+        # an agent starts: its node runs only once the brief was sent (engine.sh start_node). A live claim is a
+        # start that runs now (starts_live_json takes the dead ones out); engine.sh why adds for how long
+        + ([.nodes | to_entries[] | select(.value.status == "starting") | "\(.key) starting: \(if .value.claim != null then "its start runs; " else "" end)waits for its brief"] | if length > 0 then "; " + join("; ") else "" end)
         + ([.nodes | to_entries[] | select(.value.status == "waiting" and (.value.wait // "") != "") | "\(.key) waits: \(.value.wait)"] | if length > 0 then "; " + join("; ") else "" end)
         + (if needs then "; needs you: \([open_user_qs[] | .text] | join(" | "))" else "" end);
     # what node $n waits for, in a few words
@@ -323,3 +324,18 @@ WHY_JQ='
           # kind: a node of the graph or a step after the pull request (a node may be named pr)
           | if . == null then null else {station, kind: (.kind // "post"), waits_for} end;
     def next_step_of($section; $am; $waits; $queue): next_step_of($section; $am; $waits; $queue; false);'
+
+# starts_live_json: a JSON array of lanes (stdin) without the claims of the starting nodes whose process is
+# gone, so a front end says "its start runs" only of a start that runs (lane.sh claim: pid, ident)
+starts_live_json() {
+    local j l n pid id dead=""
+    j="$(cat)"
+    case "$j" in *'"starting"'*)
+        while IFS=$'\x1f' read -r l n pid id; do
+            [ -z "$n" ] || pid_is "$pid" "$id" || dead="$dead$l $n"$'\n'
+        done < <(jq -r '.[]? | .lane as $l | (.nodes // {}) | to_entries[] | select(.value.status == "starting" and .value.claim != null)
+            | [$l, .key, (.value.claim.pid // 0 | tostring), (.value.claim.ident // "")] | join("\u001f")' 2>/dev/null <<<"$j") ;;
+    esac
+    if [ -z "$dead" ]; then printf '%s\n' "$j"; return 0; fi
+    jq -c --arg dead "$dead" '($dead | split("\n")) as $d | map(.lane as $l | .nodes |= with_entries(if ("\($l) \(.key)" | IN($d[])) and .value.status == "starting" then .value |= del(.claim) else . end))' <<<"$j"
+}

@@ -202,7 +202,7 @@
 #                                                 (also done whenever a node with an agent is recorded)
 #   lane.sh disposed --lane L --value user|auto    record the agents as disposed of (by dispose.sh; a node
 #                                                 that starts running again takes it back)
-#   lane.sh claim --lane L --node N [--pid P]     a waiting node becomes starting (engine.sh start), else
+#   lane.sh claim --lane L --node N [--pid P] [--take-from PID]     a waiting node becomes starting (engine.sh start), else
 #                                                 STARTED (6); a starting node whose claim pid is gone (or
 #                                                 0) is taken over ("claim of gone process P taken over");
 #                                                 --release [--error T]: back to waiting;
@@ -497,7 +497,7 @@ switch_running() {
 }
 # a model override (--input model[.<node>]=M, set --key model[.<node>]): one word, as kind.sh --model takes it
 model_valid() { [ -n "$1" ] && case "$1" in *[!]A-Za-z0-9._:/@+[-]*) false ;; *) true ;; esac; }
-repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
+repo="$(pwd)" huntil="" gate_unchecked=0 definition="" cpid="" cfrom="" cident="" old_id="" crelease=0 creason="" cerror="" ctrust="" cneed="" lane="" pattern="" pattern_file="" idea="" gate="" branch="" workspace="" owner="" node="" status=""
 typewords="" goal="" why="" brief="" from="" title="" gen="" purpose="" options="[]" noptions=0 gfile="" qfiles=()
 pwithdraw=0 planwait=0 live_ask=0
 branch_new=0 reuse_branch=0
@@ -530,6 +530,7 @@ while [ $# -gt 0 ]; do
         --definition) need_value "$1" $#; definition="$2"; shift 2 ;;
         --not-production) need_value "$1" $#; notprod="$2"; shift 2 ;;
         --pid) need_value "$1" $#; cpid="$2"; shift 2 ;;
+        --take-from) need_value "$1" $#; cfrom="$2"; shift 2 ;;
         --release) crelease=1; shift ;;
         --run-id) need_value "$1" $#; nrun="$2"; shift 2 ;;
         --step) need_value "$1" $#; sstep="$2"; shift 2 ;;
@@ -2391,6 +2392,8 @@ claim)
             "$node start released${cerror:+: $cerror}" --arg n "$node" --arg e "$cerror" --arg p "$cpid"
         exit 0
     fi
+    # the process by its identity too, so that a later process with the same pid is no live start (pid_is)
+    cident="$(proc_ident "${cpid:-$PPID}")" || cident=""
     lock "$repo"
     st="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].status // "waiting"')"
     # a starting node whose claimer is gone (a tick stopped at its budget, a restarted loop): the
@@ -2399,14 +2402,16 @@ claim)
     # names no process: kill -0 0 would signal the group.
     took=""
     if [ "$st" = starting ]; then
-        old_pid="$(read_json "$file" | jq -r --arg n "$node" '.nodes[$n].claim.pid // 0')"
-        case "$old_pid" in '' | 0 | *[!0-9]*) took="$old_pid" ;; *) kill -0 "$old_pid" 2>/dev/null || took="$old_pid" ;; esac
+        IFS=$'\x1f' read -r old_pid old_id < <(read_json "$file" | jq -r --arg n "$node" '[(.nodes[$n].claim.pid // 0 | tostring), (.nodes[$n].claim.ident // "")] | join("\u001f")')
+        # --take-from PID: the claim of that live start goes to --pid (engine.sh close: the start stops at its next step)
+        if [ -n "$cfrom" ]; then [ "$old_pid" != "$cfrom" ] || took="$old_pid"
+        else pid_is "$old_pid" "$old_id" || took="$old_pid"; fi
     fi
-    [ "$st" = waiting ] || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
-    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" \
-        '.nodes[$n] |= (.status = "starting" | .claim = {pid: ($p | tonumber), at: $now} | del(.start_error)
+    { [ "$st" = waiting ] && [ -z "$cfrom" ]; } || [ -n "$took" ] || { unlock; die "STARTED: $node ($st)" 6; }
+    out="$(read_json "$file" | jq -c --arg n "$node" --arg p "${cpid:-$PPID}" --arg now "$(now)" --arg took "$took" --arg from "$cfrom" --arg id "$cident" \
+        '.nodes[$n] |= (.status = "starting" | .claim = ({pid: ($p | tonumber), at: $now} + (if $id != "" then {ident: $id} else {} end)) | del(.start_error)
             | (if .start != null then .start.tries = ((.start.tries // 0) + 1) else . end))
-        | .history += [if $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
+        | .history += [if $from != "" then "\($now) \($n) its start is stopped: the lane ends" elif $took != "" then "\($now) \($n) claim of gone process \($took) taken over" else "\($now) \($n) starting" end]')" || { unlock; die "could not update $file"; }
     printf '%s' "$out" | write_yaml "$file"
     unlock
     printf 'CLAIMED %s %s\n' "$lane" "$node" ;;
@@ -2445,9 +2450,13 @@ own)
         [ "$intent" -eq 0 ] || st=creating
         [ "$unconfirmed" -eq 0 ] || st=unconfirmed
         [ "$st" != owned ] || [ "$ids" != '{}' ] || die "an owned entry needs its ids (--id, --pane, --workspace, --path)" 2
-        update '.owned = ((.owned // []) + [{n: (([(.owned // [])[].n] | max // 0) + 1), kind: $k, status: $st, at: $now} + $ids])' \
+        # its number is read under the lock: another start of the lane may add an entry right after
+        lock "$repo"
+        update_locked '.owned = ((.owned // []) + [{n: (([(.owned // [])[].n] | max // 0) + 1), kind: $k, status: $st, at: $now} + $ids])' \
             "own $kind $st $(jq -r 'to_entries | map("\(.key)=\(.value)") | join(" ")' <<<"$ids")" --arg k "$kind" --arg st "$st" --argjson ids "$ids"
-        printf 'ENTRY %s\n' "$(yq -r '[.owned[].n] | max' "$file")"
+        cur="$(yq -r '[.owned[].n] | max' "$file")"
+        unlock
+        printf 'ENTRY %s\n' "$cur"
     else
         case "$entry" in *[!0-9]* | '') die "--entry must be a number" 2 ;; esac
         yq -e ".owned[] | select(.n == $entry)" "$file" >/dev/null 2>&1 || die "NO ENTRY: $entry in lane $lane" 6

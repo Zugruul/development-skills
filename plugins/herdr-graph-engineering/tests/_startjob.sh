@@ -12,7 +12,7 @@ jwait() { local i=0; while [ "$i" -lt "${3:-400}" ] && [ "$(ll "$1" .nodes.impl.
 # jidle: every start job is over, and the ticks they asked for too
 jidle() {
     local i=0
-    while [ "$i" -lt 600 ] && { compgen -G "$J_STARTS/slot.*" >/dev/null || [ -d "$L_DIR/.tick" ] || [ -d "$L_DIR/.tick-start" ] || [ -e "$L_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
+    while [ "$i" -lt 600 ] && { compgen -G "$J_STARTS/slot.*" >/dev/null || [ -d "$L_DIR/.tick-wait" ] || [ -d "$L_DIR/.tick" ] || [ -d "$L_DIR/.tick-start" ] || [ -e "$L_DIR/.tick-again" ]; }; do sleep 0.1; i=$((i + 1)); done
 }
 # jmade LANE: the agent of its impl node was made (its job still waits for the answer)
 jmade() { local i=0; while [ "$(lcount "agent start claude-$1-impl")" -lt 1 ] && [ "$i" -lt 200 ]; do sleep 0.1; i=$((i + 1)); done; }

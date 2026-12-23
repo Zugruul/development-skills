@@ -644,6 +644,7 @@ view_build() {
         # YAML documents) takes the old way, one lane at a time
         rl="$(view_records | jq -cs --slurpfile m <(view_maps) --arg r "$r" "$VIEW_MAPS_JQ$VIEW_LANE_JQ" 2>/dev/null)" &&
             [ -n "$rl" ] || rl="$(view_lanes_one_by_one)"
+        case "$rl" in *'"starting"'*) rl="$(starts_live_json <<<"$rl")" ;; esac
         # each ingest lane's status file (ingest.sh, <lane folder>/ingest/<source>/<instance>/status.json), applied below
         if compgen -G "$d/ingest/*/*/status.json" >/dev/null; then
             istat="$istat$(jq -c --arg r "$r" 'objects | select((.lane // "") != "") | {root: $r, s: .}' "$d"/ingest/*/*/status.json 2>/dev/null)"$'\n'
@@ -906,6 +907,8 @@ view_build() {
                  max: ([$l.graph[] | select(.retry.to == $n) | .retry.max] | if any(. == null) then 0 else (max // 0) end),
                  # a gate that runs points at its own run'"'"'s log, never at the last finished run'"'"'s
                  human: ($g.human // null), ref: (if $gt != null and ($gt.finished | not) and ($gt.log // "") != "" then $gt.log else ($s.ref // "") end), summary: ($s.summary // ""), gate: $gt,
+                 # since when its start runs (the claim of engine.sh start_launch), else null
+                 starting_at: (if $s.status == "starting" then $s.claim.at // null else null end),
                  started_at: $times.s, ended_at: (if ($s.status // "") | IN("done", "failed", "skipped") then $times.e else null end),
                  # the last 10 runs, newest first, for the time view bars only; runs_total counts every run
                  runs: ($allruns | reverse | .[0:10]), runs_total: ($allruns | length), loops: $loops,
@@ -921,6 +924,7 @@ view_build() {
                                 + (if $locked then " · waiting for a lock" else "" end)
                                 + (if $gt.busy == true then " · quiet \($gt.quiet | dur), using the CPU" else "" end)
                             elif $background then "working: background shell"
+                            elif $s.status == "starting" and $s.claim != null then "its start runs; waits for its brief"
                             elif $st == "starting" then "waits for its brief"
                             elif $s.status == "running" and ($l.pattern // "") == "monitor" and ($g.agent // "") == "monitor" then
                                 "watching: \($l.inputs.targets // "")"

@@ -9,7 +9,7 @@
 // failed facts say "? PR facts unknown: <error>" on every post-PR station, a bounded list says
 // what it omits, and an older view.json without these fields says "n/a: engine too old".
 
-import {duration, fit} from './derive.js';
+import {duration, fit, startText} from './derive.js';
 import {isPaused, shownLane, statusText} from './pause.js';
 import {hhmm} from './stats.js';
 import type {FlowCheck, FlowPost, GraphNode, Lane, Run, StateSpan} from './types.js';
@@ -306,11 +306,13 @@ export function flowOf(given: Lane, now: string): FlowModel {
   }
 
   const running = order.filter((n) => n.status === 'running' || n.status === 'blocked');
+  const starts = order.filter((n) => n.status === 'starting');
   const postNow = stations.filter((s) => s.kind === 'post' && s.status === 'now');
   const nowText = lane.section === 'closed' ? 'closed'
     : lane.section === 'done' ? 'done'
     : isPaused(lane) ? order.filter((n) => n.status === 'paused').map((n) => `${n.node} ${statusText(n)}${n.progress ? ` · ${n.progress}` : ''}`).join('; ') || 'paused'
     : running.length ? running.map((n) => `${n.node}${n.agent ? ` (${n.agent}, ${n.background ? 'running (background)' : n.live || 'gone'})` : ''} ${duration(n.started_at, now) || '<1m'}${n.progress ? ` · ${n.progress}` : ''}`).join('; ')
+    : starts.length ? starts.map((n) => `${n.node} ${startText(n, now) || 'starts'}`).join('; ')
     : postNow.length ? postNow.map((s) => `${s.name} ${s.label}`).join('; ')
     : lane.section === 'queued' ? 'queued' : lane.section === 'merged' ? 'merged: the engine releases its agents' : `nothing runs · ${lane.section}`;
   const nextSt = stations.find((s) => s.status === 'next');
