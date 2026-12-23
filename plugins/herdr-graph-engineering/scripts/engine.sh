@@ -2574,7 +2574,7 @@ tick_trap() {
 }
 tick_sweep() { # dir
     find "$1" -maxdepth 1 -type f \( -name '.tick-out.*' -o -name '.lane-tick.*' -o -name '.tick-calls.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
-    [ ! -d "$1/.tick-skip" ] || find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' -o -name '*.prune.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null
+    [ ! -d "$1/.tick-skip" ] || { skip_forget "$1"; find "$1/.tick-skip" -type f \( -name '*.tick.*' -o -name '*.pr.*' -o -name '*.prune.*' \) -mmin +60 -exec rm -f {} + 2>/dev/null; }
     return 0
 }
 
