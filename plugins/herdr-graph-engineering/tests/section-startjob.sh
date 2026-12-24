@@ -10,7 +10,7 @@ declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tes
 . "$HERE/_startjob.sh"
 
 echo "== startjob: the tick ends while the start still runs, and the lock is free =="
-jlane a1; jst '{"start_delay": 8}'
+jlane a1; jst '{"start_delay": "hold"}'
 out="$(ltick a1)"
 check "the tick says that it started the job" "DID a1 start impl" "$out"
 check_eq "the node is claimed when the tick ends" "starting" "$(ll a1 .nodes.impl.status)"
@@ -24,7 +24,7 @@ check "why: a start runs, and for how long" "impl starting: its start runs for "
 check "why: it waits for its brief" "waits for its brief" "$out"
 check_eq "the view: the start runs, since the claim" "starting its start runs; waits for its brief $(ll a1 .nodes.impl.claim.at)" "$(jview a1 '"\(.status) \(.progress) \(.starting_at)"')"
 check "the resume block says it too" "impl: its start runs for " "$(ls_ resume --session graph --repo "$L_REPO" 2>&1)"
-jwait a1 running; jidle
+jgo; jwait a1 running; jidle
 check_eq "the job ends the start by itself" "running claude-a1-impl 1 1" "$(ll a1 '.nodes.impl | .status + " " + .agent') $(lcount "agent start claude-a1-impl") $(lcount "agent prompt claude-a1-impl")"
 check_eq "and asks for a tick: the view shows it, with no start time" "running null" "$(jview a1 '"\(.status) \(.starting_at)"')"
 check_eq "no slot and no result file is left" "0" "$(find "$J_STARTS" "$L_DIR" -maxdepth 1 \( -name 'slot.*' -o -name '*start*out*' \) | wc -l | tr -d ' ')"
@@ -46,7 +46,7 @@ ltick r1 >/dev/null; jwait r1 running; jidle
 check_eq "the pid lives, its process is another one: the start goes on" "running 1" "$(ll r1 .nodes.impl.status) $(lcount "agent start claude-r1-impl")"
 
 echo "== startjob: a slow job is left alone up to its limit, then stopped, and goes on =="
-jlane s1; jst '{"start_delay": 60}'
+jlane s1; jst '{"start_delay": "hold"}'
 ltick s1 >/dev/null; jmade s1; sleep 0.5; pid="$(jpid s1)"
 L_SKEW=200 ltick s1 >/dev/null
 check_eq "after 200 s: the same job" "starting $pid" "$(ll s1 '.nodes.impl | .status + " " + (.claim.pid | tostring)')"
@@ -56,11 +56,11 @@ check "past 300 s: stopped, and said" "DO s1 look; why: the start of impl ran pa
 check_eq "its process is gone" "gone" "$(jalive "$pid")"
 jwait s1 running; jidle
 check_eq "and the start went on: one agent, one brief" "running 1 1" "$(ll s1 .nodes.impl.status) $(lcount "agent start claude-s1-impl") $(lcount "agent prompt claude-s1-impl")"
-jlane s2; jst '{"prompt_delay": 8}'
+jlane s2; jst '{"prompt_delay": "hold"}'
 ltick s2 >/dev/null
 n=0; while [ "$(ll s2 '.nodes.impl.start.step // ""')" != sending ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
 check "an agent without its brief for 2 minutes is said while its job still runs" "DO s2 brief-late impl: claude-s2-impl" "$(L_SKEW=200 ltick s2)"
-jwait s2 running; jidle
+jgo; jwait s2 running; jidle
 
 echo "== startjob: two nodes of one lane start at one time =="
 cat >"$L_TMP/two.yaml" <<'YAML'

@@ -16,7 +16,7 @@ while IFS='|' read -r stop what; do
     L_STOP="$stop" L_FILE="$L_DIR/$l.yaml" ltick "$l" >/dev/null
     n=0; while [ ! -e "$L_TMP/stopped" ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
     check_eq "$what: the job was stopped" "yes" "$([ -e "$L_TMP/stopped" ] && echo yes || echo no)"
-    sleep 0.3
+    jgone "$(jpid "$l")"
     ltick "$l" >/dev/null; jwait "$l" running; jidle
     check_eq "$what: one agent, one brief, no agent closed" "1 1 0" "$(lcount "agent start claude-$l-impl") $(lcount "agent prompt claude-$l-impl") $(lcount "pane close")"
     check_eq "$what: the node runs with it, and no start record is left" "running claude-$l-impl none" "$(ll "$l" '.nodes.impl | .status + " " + .agent + " " + (.start.step // "none")')"
