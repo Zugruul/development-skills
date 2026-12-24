@@ -8,6 +8,8 @@
 #   merged:LANE  when lane LANE of the same repository merged (its own pull request MERGED, or the
 #                lane MERGED, DONE after a merge, or CLOSED after a merge)
 #   done:LANE    when lane LANE of the same repository is DONE or CLOSED
+# A closed lane that was cleared (closed/cleared/) counts as closed. A condition that can never hold (LANE
+# ended without a merge, or does not exist) is "never": the row says why and the engine asks once (start_never).
 # shellcheck disable=SC2016
 
 # shellcheck disable=SC2034  # used by lane.sh, which sources this file
@@ -31,10 +33,27 @@ START_TEXT_JQ='
         elif startswith("done:") then "starts after lane \(.[5:]) is done"
         else "unknown start condition \(.)" end;'
 
-# start_cond_check REPO COND AGENTS-COUNT: prints "met <why>" or "wait <words>" for one condition.
-# AGENTS-COUNT: the live agents (for slot), or "" when unknown.
+# START_OVER_JQ: def start_over($why): (after QJQ) the question of a condition that can never hold is over
+START_OVER_JQ='
+    def start_over($why): del(.queue.never) | if any((.questions // [])[]; .answer == null and .kind == "start") then
+        migrate | (.questions[] | select(.answer == null and .kind == "start")) |= (.answer = "(withdrawn)" | .withdrawn = true | .withdrawn_reason = $why | .answered_at = $now) | sync
+        else . end;'
+
+# start_claimed LANE-JSON: 0 while a live process starts the queued lane (.queue.claim: its state moved, its
+# workspace is not there yet); START_CLAIM is that process, or the gone one with 1, or empty with no claim
+start_claimed() {
+    local id=""
+    START_CLAIM=""
+    case "$1" in *'"claim"'*) ;; *) return 1 ;; esac
+    IFS=$'\x1f' read -r START_CLAIM id < <(jq -r '.queue.claim // empty | [(.pid // 0 | tostring), (.ident // "")] | join("\u001f")' <<<"$1")
+    [ -n "$START_CLAIM" ] && pid_is "$START_CLAIM" "$id"
+}
+
+# start_cond_check REPO COND AGENTS-COUNT [SINCE]: prints "met <why>", "wait <words>" or "never <why>" for
+# one condition. AGENTS-COUNT: the live agents (for slot), or "" when unknown. SINCE: when the lane was queued:
+# a LANE that does not exist can still be made in the first 10 minutes.
 start_cond_check() {
-    local r="$1" c="$2" live="${3:-}" other f cap
+    local r="$1" c="$2" live="${3:-}" other f cap g
     case "$c" in
         now) echo "met the start condition is now" ;;
         user) echo "wait starts when the user says so" ;;
@@ -48,16 +67,31 @@ start_cond_check() {
             other="${c#*:}"
             f="$(lane_dir "$r")/$other.yaml"
             [ -f "$f" ] || f="$(lane_dir "$r")/closed/$other.yaml"
+            # cleared from the closed lanes (closed-keep, lane.sh clear): the newest file of that name
             if [ ! -f "$f" ]; then
+                f=""
+                for g in "$(lane_dir "$r")/closed/cleared/$other.yaml" "$(lane_dir "$r")/closed/cleared/$other".[0-9]*.yaml; do
+                    [ -f "$g" ] && { [ -z "$f" ] || [ "$g" -nt "$f" ]; } && f="$g"
+                done
+            fi
+            if [ -z "$f" ]; then
+                if jq -en --arg s "${4:-}" --argjson t "$(date +%s)" '($s | fromdateiso8601) < $t - 600' >/dev/null 2>&1; then
+                    printf 'never no lane %s in this repository\n' "$other"; return 0
+                fi
                 printf 'wait %s (no lane %s in this repository yet)\n' "$(jq -rn --arg c "$c" "$START_TEXT_JQ"' $c | start_text')" "$other"
                 return 0
             fi
             read_json "$f" 2>/dev/null | jq -r --arg c "$c" --arg o "$other" "$START_TEXT_JQ"'
                 (.state // "") as $s
-                | ((.facts.pr.state // "") == "MERGED" or $s == "merged" or (.settled // null) != null) as $merged
+                | ($s | IN("done", "closed")) as $over
+                | ((.facts.pr.state // "") == "MERGED" or $s == "merged" or (.settled // null) != null
+                   or ($over and any((.history // [])[] | strings; test("^\\S+ state [a-z]+ -> merged(:|$)")))) as $merged
                 | if ($c | startswith("merged:")) then
-                      (if $merged then "met lane \($o) merged" else "wait \($c | start_text)" end)
-                  elif ($s | IN("done", "closed")) then "met lane \($o) is \($s)"
+                      (if $merged then "met lane \($o) merged"
+                       elif $s == "closed" then "never lane \($o) closed without a merge"
+                       elif $s == "done" and ((.facts.pr.state // "") == "CLOSED" or ((.pr // "") == "" and (.facts.pr // null) == null)) then "never lane \($o) is done without a merge"
+                       else "wait \($c | start_text)" end)
+                  elif $over then "met lane \($o) is \($s)"
                   else "wait \($c | start_text)" end' ;;
         *) printf 'wait unknown start condition %s\n' "$c" ;;
     esac
