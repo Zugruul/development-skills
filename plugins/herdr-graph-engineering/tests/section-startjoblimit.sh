@@ -33,9 +33,26 @@ check_eq "one agent and one brief each" "5 5" "$(lcount "agent start claude") $(
 echo "== startjoblimit: the agent cap counts the starts that run =="
 for l in m1 m2 m3 m4 m5; do rm -f "${L_DIR:?}/${l:?}.yaml"; done
 for l in g1 g2 g3; do jlane "$l"; done; jst '{"start_delay": 3}'
+rm -f "${L_DIR:?}/ticktime.jsonl"
 HERDR_GRAPH_CAP=1 ls_ engine tick --repo "$L_REPO" --no-gh --wait >/dev/null 2>&1
 jidle
 check_eq "a cap of 1 and 3 ready lanes: one agent" "1" "$(lcount "agent start claude")"
+# 2 starts that the cap refuses end at the same time: each writes the view, and neither asks for a tick, or
+# that tick would start both again, without end
+check_eq "the starts that the cap refuses ask for no full tick" "1" "$(jq -s '[.[] | select(.scope == "full")] | length' "$L_DIR/ticktime.jsonl")"
+check "and the view says why they wait" "agent cap 1 reached" "$(jq -r '.[] | select(.lane == "g3") | .why' "$L_DIR/view.json")"
+
+# the view of such a start (engine.sh view --wait) waits for the tick lock and leaves no request behind
+mkdir "$L_DIR/.tick"; sleep 60 & lp=$!; printf '%s\n' "$lp" >"$L_DIR/.tick/pid"
+rm -f "$L_DIR/view.json"
+ls_ engine view --repo "$L_REPO" --wait >/dev/null 2>&1 & vp=$!
+sleep 2
+check_eq "view --wait, the lock is held: no request for a tick" "none" "$([ -e "$L_DIR/.tick-again" ] || [ -e "$L_DIR/.tick-again-all" ] && echo asked || echo none)"
+check_eq "and it waits" "alive" "$(jalive "$vp")"
+rm -rf "${L_DIR:?}/.tick"; kill "$lp"; wait "$lp" 2>/dev/null; wait "$vp"
+check_eq "the lock is free: it writes the view" "3" "$(jq length "$L_DIR/view.json" 2>/dev/null)"
+rm -f "${L_DIR:?}/.tick-again" "${L_DIR:?}/.tick-again-all"
+jidle
 
 # an agent in the list whose brief is on its way is one agent, not an agent and a start
 rm -f "${L_DIR:?}"/g[1-3].yaml
