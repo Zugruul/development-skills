@@ -1,0 +1,215 @@
+// TERMINALS (terminal.sh, terminals.json): the commands that wait for the user's Enter in their own tab. A waiting
+// one is a NEEDS YOU item; every other one has its row here, with [close] and [restage]. The panel only shows a
+// tab and calls terminal.sh: it never types into a terminal.
+import assert from 'node:assert/strict';
+import {chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {after, test} from 'node:test';
+import {render} from 'ink-testing-library';
+import {laneKey} from '../src/model/derive.js';
+import {FIXTURE} from '../src/model/fixture.js';
+import {createRowsCache} from '../src/model/rows-cache.js';
+import {monitorRows} from '../src/model/rows.js';
+import {splitWidth} from '../src/model/layout.js';
+import {terminalLine} from '../src/model/terminals-cells.js';
+import {parseTerminals} from '../src/model/terminals.js';
+import type {Lane, OrchestratorNeed, Terminal, ViewSnapshot} from '../src/model/types.js';
+import {keyToIntent} from '../src/input/keys.js';
+import {contextFor, type FullContext} from '../src/state/context.js';
+import {effectTarget, INITIAL, interactiveAt, update, type Effect, type PanelState} from '../src/state/hit.js';
+import type {Intent} from '../src/state/intent.js';
+import {mockEffects, realEffects} from '../src/source/effects.js';
+import {LiveSource, sessionNeeds} from '../src/source/live-source.js';
+import {MockSource} from '../src/source/view-source.js';
+import {App} from '../src/ui/App.js';
+import type {Key} from 'ink';
+
+const root = mkdtempSync(join(tmpdir(), 'panel-terminals-'));
+after(() => rmSync(root, {recursive: true, force: true}));
+const strip = (s: string | undefined): string => (s ?? '').replace(/\x1b\]8;;[^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\x1b\[[0-9;]*m/g, '');
+
+const term = (id: number, state: Terminal['state'], more: Partial<Terminal> = {}): Terminal => ({id, title: `Command ${id}`, lane: '', pane: `w1:p${id}`, state, exit: null, ...more});
+const WAITING = term(1, 'waiting', {title: 'Install the tool'});
+const RUNNING = term(2, 'running', {title: 'Restart the service'});
+const FAILED = term(3, 'failed', {title: 'Mount the disk', exit: 32});
+const LOST = term(4, 'lost', {title: 'Trust the certificate'});
+const DECLINED = term(5, 'declined');
+const DONE = term(6, 'done', {exit: 0});
+const ALL = [WAITING, RUNNING, FAILED, LOST, DECLINED, DONE];
+const need = (terminal: number, pane = `w1:p${terminal}`): OrchestratorNeed => ({session: 'graph', id: 40 + terminal, title: `Press Enter in terminal ${terminal}: Install the tool`, text: 'It needs root.', prompts: [], pane, orchestrator: 'graph', terminal});
+const snapOf = (terminals: readonly Terminal[], needs: readonly OrchestratorNeed[] = []): ViewSnapshot => ({...FIXTURE, lanes: [], needs, notes: [], terminals});
+
+/** The panel without a terminal: its state, its context, the last effect. */
+function panel(snap: ViewSnapshot, columns = 60, rows = 40) {
+  const rowsFor = createRowsCache();
+  let state: PanelState = {...INITIAL, strip: false, needsOpen: true};
+  let effect: Effect | null = null;
+  const ctx = (): FullContext => contextFor(state, {snap, lanes: new Map<string, Lane>(snap.lanes.map((l) => [laneKey(l), l])), columns, paneRows: rows - 1, listWidth: splitWidth(columns).list, rowsFor});
+  const send = (i: Intent): Effect | null => { [state, effect] = update(state, i, ctx()); return effect; };
+  const lineOf = (id: number): number => {
+    const c = ctx();
+    const at = c.rows.findIndex((r) => r.kind === 'terminal' && r.terminal.id === id);
+    assert.ok(at >= 0, `no row of terminal ${id}`);
+    return c.layout.listTop + at;
+  };
+  return {
+    get state() { return state; },
+    ctx, send,
+    key: (input: string, key: Partial<Key> = {}): Effect | null => { const i = keyToIntent(input, key as Key, 'list'); return i ? send(i) : null; },
+    pick(id: number): void { const row = ctx().rows.find((r) => r.kind === 'terminal' && r.terminal.id === id); assert.ok(row, `no row of terminal ${id}`); state = {...state, cursorId: row.id}; },
+    /** A click on a button of a terminal's row. */
+    click(id: number, text: string): Effect | null {
+      const c = ctx();
+      const row = c.rows.find((r) => r.kind === 'terminal' && r.terminal.id === id);
+      assert.ok(row?.kind === 'terminal');
+      const b = terminalLine(row, true, c.layout.listWidth, state.noteArmed === row.id).buttons.find((x) => x.text === text);
+      assert.ok(b, `no ${text} on terminal ${id}`);
+      assert.ok(interactiveAt(state, lineOf(id), b.from, c), 'the pointer shows there');
+      return send({type: 'click', line: lineOf(id), col: b.from + 1});
+    },
+  };
+}
+const frame = (snap: ViewSnapshot, columns: number): string => {
+  const {lastFrame, unmount} = render(<App source={new MockSource(snap)} effects={mockEffects()} size={{columns, rows: 40}} />);
+  const out = strip(lastFrame());
+  unmount();
+  return out;
+};
+
+test('terminals.json: a good entry is read, a bad one is left out, text is cleaned, another version is refused', () => {
+  const entry = {id: 1, title: 'In\u001b[31mstall\nit', why: 'w', cwd: '/r', cmd: 'sudo true', rev: 1, lane: 'fix', pane: 'w1:p2', state: 'failed', exit: 2};
+  const got = parseTerminals(JSON.stringify({v: 1, next_id: 3, terminals: [entry, {id: 'x'}, {...entry, id: 2, state: 'other'}, {...entry, id: 3, pane: 'w1 p2;', exit: null}]}));
+  assert.deepEqual(got.map((t) => [t.id, t.state, t.exit, t.pane, t.lane]), [[1, 'failed', 2, 'w1:p2', 'fix'], [3, 'failed', null, '', 'fix']]);
+  assert.doesNotMatch(got[0]?.title ?? '', /[\u0000-\u001f]/);
+  assert.throws(() => parseTerminals('{"v":2,"terminals":[]}'));
+  assert.throws(() => parseTerminals('[]'));
+});
+
+test('the section: hidden with no terminal; the header counts the states, each row has its mark, name, state and buttons', () => {
+  assert.doesNotMatch(frame(snapOf([]), 60), /TERMINALS/);
+  const out = frame(snapOf([RUNNING, FAILED, LOST, DECLINED, DONE]), 80);
+  assert.match(out, /TERMINALS \(5\) +1 running · 1 failed · 1 lost · 1 declined · 1 done/);
+  assert.match(out, /Restart the service +running \[close\]/);
+  assert.match(out, /Mount the disk +failed 32 \[restage\] \[close\]/);
+  assert.match(out, /Trust the certificate +lost \[restage\] \[close\]/);
+  assert.match(out, /Command 5 +declined \[close\]/);
+  assert.match(out, /Command 6 +done \[close\]/);
+});
+
+test('a waiting terminal is in one place: under NEEDS YOU, or in TERMINALS when its item was dismissed', () => {
+  const rows = (s: ViewSnapshot): string[] => panel(s).ctx().rows.flatMap((r) => (r.kind === 'terminal' ? [String(r.terminal.id)] : r.kind === 'title' ? ['need'] : []));
+  assert.deepEqual(rows(snapOf([WAITING], [need(1)])), ['need']);
+  assert.deepEqual(rows(snapOf([WAITING])), ['1']);
+  assert.deepEqual(rows(snapOf([WAITING, FAILED], [need(1)])), ['need', '3']);
+  assert.deepEqual(rows(snapOf([RUNNING], [need(2)])), ['need', '2'], 'only a waiting one is held back');
+});
+
+test('the section comes before SERVERS, the filter finds a title or a lane, and the epics screen does not show it', () => {
+  const snap = {...snapOf([FAILED, {...LOST, lane: 'fix-login'}]), servers: {servers: [], results: []}};
+  const kinds = panel(snap).ctx().rows.map((r) => r.kind);
+  assert.ok(kinds.indexOf('terminalshead') < kinds.indexOf('servershead'));
+  const opt = {flipped: new Set<string>(), allClosed: false, width: 60};
+  assert.equal(monitorRows(snap, {...opt, filter: ''}).some((r) => r.kind === 'terminal' || r.kind === 'terminalshead'), false);
+  const p = panel(snap);
+  p.key('/');
+  for (const c of 'fix-login') p.send({type: 'text', text: c} as Intent);
+  assert.deepEqual(p.ctx().rows.flatMap((r) => (r.kind === 'terminal' ? [r.terminal.id] : [])), [4]);
+});
+
+test('close: one press for a terminal that does not run, two for a running one; any other key cancels', () => {
+  const p = panel(snapOf([RUNNING, FAILED]));
+  p.pick(3);
+  assert.deepEqual(p.key('x'), {type: 'terminalClose', id: 3, title: 'Mount the disk', running: false});
+  p.pick(2);
+  assert.equal(p.key('x'), null);
+  assert.match(p.state.message, /runs/);
+  p.key('', {downArrow: true});
+  assert.equal(p.state.noteArmed, null);
+  p.pick(2);
+  assert.equal(p.key('x'), null);
+  assert.deepEqual(p.key('x'), {type: 'terminalClose', id: 2, title: 'Restart the service', running: true});
+});
+
+test('clicks: [close], [restage] and the confirmation act; the row alone acts on nothing', () => {
+  const p = panel(snapOf([RUNNING, FAILED]));
+  assert.deepEqual(p.click(3, '[close]'), {type: 'terminalClose', id: 3, title: 'Mount the disk', running: false});
+  assert.deepEqual(p.click(3, '[restage]'), {type: 'terminalRestage', id: 3, title: 'Mount the disk'});
+  assert.equal(p.click(2, '[close]'), null);
+  assert.deepEqual(p.click(2, '[confirm close?]'), {type: 'terminalClose', id: 2, title: 'Restart the service', running: true});
+});
+
+test('s restages a failed or lost terminal, never a declined one; Enter and f show its tab', () => {
+  const p = panel(snapOf(ALL));
+  p.pick(4);
+  assert.deepEqual(p.key('s'), {type: 'terminalRestage', id: 4, title: 'Trust the certificate'});
+  for (const id of [1, 2, 5, 6]) {
+    p.pick(id);
+    assert.equal(p.key('s'), null, `terminal ${id}`);
+  }
+  p.pick(2);
+  const shown = p.key('f');
+  assert.ok(shown?.type === 'openUrl' && shown.url.endsWith('w1:p2'));
+  assert.deepEqual(p.key('', {return: true}), shown);
+  const none = panel(snapOf([{...FAILED, pane: ''}]));
+  none.pick(3);
+  assert.equal(none.key('f'), null);
+  assert.match(none.state.message, /no tab/);
+});
+
+test('its NEEDS YOU item: Enter, s and f show the tab; nothing is typed, and no orchestrator is asked', () => {
+  const snap = snapOf([WAITING], [need(1)]);
+  for (const press of [['', {return: true}], ['s', {}], ['f', {}]] as const) {
+    const p = panel(snap);
+    p.send({type: 'edge', to: 'first'});
+    p.key('', {downArrow: true});
+    const e = p.key(press[0], press[1]);
+    assert.ok(e?.type === 'openUrl' && e.url.endsWith('w1:p1'), `key ${press[0] || 'Enter'}`);
+  }
+  const p = panel(snap);
+  assert.equal(p.key('N'), null, 'address all leaves it to the user');
+  assert.deepEqual(sessionNeeds('graph', JSON.stringify({needs: [{id: 1, text: 't', terminal: 7}, {id: 2, text: 't', terminal: '7'}]})).map((n) => n.terminal), [7, undefined]);
+});
+
+test('the effects run terminal.sh: close, close --yes for a running one, restage; a refusal shows its reason', async () => {
+  const scripts = join(root, 'scripts');
+  const calls = join(root, 'calls');
+  mkdirSync(scripts, {recursive: true});
+  const stub = join(scripts, 'terminal.sh');
+  writeFileSync(stub, `#!/bin/bash\nprintf '[%s]' "$@" >>"${calls}"\n[ "$3" != 9 ] || { echo "NOT CLOSED: terminal 9 runs" >&2; exit 6; }\n`);
+  chmodSync(stub, 0o755);
+  const said = (): string => { const s = readFileSync(calls, 'utf8'); rmSync(calls); return s; };
+  const e = realEffects({scriptsDir: scripts, sessionDir: join(root, 'sessions')} as Parameters<typeof realEffects>[0]);
+  assert.equal((await e.run({type: 'terminalClose', id: 3, title: 'T', running: false})).ok, true);
+  assert.equal(said(), '[close][--id][3]');
+  await e.run({type: 'terminalClose', id: 2, title: 'T', running: true});
+  assert.equal(said(), '[close][--id][2][--yes]');
+  await e.run({type: 'terminalRestage', id: 3, title: 'T'});
+  assert.equal(said(), '[restage][--id][3]');
+  const late = await e.run({type: 'terminalClose', id: 9, title: 'T', running: false});
+  assert.equal(late.ok, false);
+  assert.match(late.message, /terminal 9 runs/);
+  assert.notEqual(effectTarget({type: 'terminalClose', id: 3, title: 'T', running: false}), effectTarget({type: 'terminalClose', id: 4, title: 'T', running: false}));
+});
+
+test('the file: a change shows, a file that cannot be read keeps the last list and says so, a removed file empties it', async () => {
+  const dir = join(root, 'live');
+  mkdirSync(join(dir, 'sessions'), {recursive: true});
+  const file = join(dir, 'terminals.json');
+  const put = (text: string): void => { writeFileSync(`${file}.tmp`, text); renameSync(`${file}.tmp`, file); };
+  put(JSON.stringify({v: 1, next_id: 2, terminals: [WAITING]}));
+  const live = new LiveSource({laneDirs: [], sessionDir: join(dir, 'sessions'), ghStatusPath: join(dir, 'gh', 'status.json'), sessionToJson: async () => '{}', pollMs: 30, debounceMs: 5, watch: false, clockMs: 60_000, terminalsPath: file});
+  const states = (): string => (live.current().terminals ?? []).map((t) => t.state).join(' ');
+  const until = async (ok: () => boolean, what: string): Promise<void> => { for (let i = 0; i < 200; i++) { if (ok()) return; await new Promise((r) => { setTimeout(r, 20); }); } assert.fail(what); };
+  const problem = (): boolean => (live.current().problems ?? []).some((p) => p.includes('terminals.json'));
+  try {
+    assert.equal(states(), 'waiting', 'the first snapshot has it');
+    put(JSON.stringify({v: 1, next_id: 2, terminals: [{...WAITING, state: 'running'}]}));
+    await until(() => states() === 'running', 'the start shows');
+    put('{"v":1,"term');
+    await until(problem, 'the problem shows');
+    assert.equal(states(), 'running', 'the last good list stays');
+    rmSync(file);
+    await until(() => states() === '' && !problem(), 'the list is empty');
+  } finally { live.close(); }
+});
