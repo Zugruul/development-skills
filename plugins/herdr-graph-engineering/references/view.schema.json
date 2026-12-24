@@ -182,6 +182,7 @@
       "properties": {
         "view_version": {"const": 1},
         "slim": {"const": true},
+        "data": {"description": "The lane's data mark, as in its view.json entry; left out when the lane is not marked. The data pane locks the lane's streams that have no class.", "type": "object", "required": ["tags"], "properties": {"tags": {"$ref": "#/$defs/texts"}}},
         "lane": {"$ref": "#/$defs/text"},
         "repo": {"type": "string"},
         "root": {"$ref": "#/$defs/text"},

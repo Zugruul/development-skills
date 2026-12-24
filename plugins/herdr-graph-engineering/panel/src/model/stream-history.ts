@@ -101,17 +101,40 @@ export function timeOf(v: unknown): number | null {
 
 const kindOk = (k: unknown): k is StreamKind => typeof k === 'string' && (KINDS as readonly string[]).includes(k);
 
-/** meta.json's record replaces the meta: kind, title, unit, created. */
-/** The data rules class of the stream (class.json): protected or released, with the lane's tags; anything else: none. */
+/** The tags of a mark or a class, clean; anything else: none. */
+export const tagsOf = (v: unknown): string[] =>
+  (Array.isArray(v) ? v : []).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8);
+
+/**
+ * The data mark for the streams of a lane name (source/lane-marks.ts). tags: the lane's own mark, null
+ * for none ([]: a mark whose tags are not known). older: the marks of other lanes of that name, for the
+ * streams made before the open lane was created (before: epoch ms; null: not known, so every stream).
+ */
+export interface LaneMark {
+  readonly tags: readonly string[] | null;
+  readonly older?: {readonly before: number | null; readonly tags: readonly string[]};
+}
+
+/** The tags of the mark that holds for a stream made at `created`; null: no mark. */
+export function markFor(m: LaneMark | null | undefined, created: number | null): readonly string[] | null {
+  if (!m) return null;
+  const old = m.older && (created === null || m.older.before === null || created < m.older.before) ? m.older.tags : null;
+  return m.tags || old ? [...new Set([...(m.tags ?? []), ...(old ?? [])])] : null;
+}
+
+/**
+ * The data rules class of the stream (class.json), with the lane's tags. Null: there is no file, so no
+ * class. Only a marked lane's stream has the file: a content that is no class (an empty object for a file
+ * that could not be read) is protected.
+ */
 export function applyClass(h: StreamHistory, c: Record<string, unknown> | null): void {
-  const cls = c?.['class'];
-  const tags = Array.isArray(c?.['tags']) ? (c['tags'] as unknown[]).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8) : [];
-  const next = cls === 'protected' || cls === 'released' ? {cls, tags} as const : null;
+  const next = c ? {cls: c['class'] === 'released' ? 'released' : 'protected', tags: tagsOf(c['tags'])} as const : null;
   if (JSON.stringify(next) === JSON.stringify(h.protection ?? null)) return;
   h.protection = next;
   h.version++;
 }
 
+/** meta.json's record replaces the meta: kind, title, unit, created. */
 export function applyMeta(h: StreamHistory, m: Record<string, unknown>): void {
   h.meta = m;
   if (kindOk(m['kind'])) h.kind = m['kind'];
