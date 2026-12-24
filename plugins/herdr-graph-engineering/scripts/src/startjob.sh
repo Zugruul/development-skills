@@ -180,12 +180,11 @@ start_job() {
     esac
     # a tick now only when there is something new for it: the node runs, or its start failed for good. One
     # for each start that only waits would start the next job at once, without end: then only the view is
-    # written again (no lane step), once no tick runs
+    # written again (no lane step), once no tick runs. --wait: two jobs that end together would else leave a full
+    # request, one for the other, and that tick starts both again
     if [ -n "$(read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -r --arg n "$node" '.nodes[$n] | select(.status == "running" or (.start_error // "") != "") | "y"')" ]; then start_tick "$r" "$n"
     else
-        i=0
-        while [ -d "$d/.tick" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
-        [ -d "$d/.tick" ] || bash "$HERE/engine.sh" view --repo "$r" >/dev/null 2>&1
+        bash "$HERE/engine.sh" view --repo "$r" --wait >/dev/null 2>&1
     fi
     start_wake
     return "$rc"

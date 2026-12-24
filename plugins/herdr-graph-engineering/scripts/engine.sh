@@ -5541,12 +5541,19 @@ view)
     # drift.sh, after its screen reads: view.json again from the lane files, the live cache and the
     # busy verdicts, with no lane step (one tick per event pass, not three). A folder whose tick lock
     # is held gets a full request instead: its holder runs once more, and that run writes the view
+    # With --wait (a start job, src/startjob.sh) it asks for nothing: it waits up to 20 s for the lock
     no_gh=1
     while IFS= read -r r; do
         [ -n "$r" ] || continue
         d="$(lane_dir "$r" 2>/dev/null)" || continue
         [ -d "$d" ] || continue
-        if tick_take "$d"; then
+        got=0; tick_take "$d" && got=1
+        for ((i = 0; wait == 1 && got == 0 && i < 100; i++)); do
+            sleep 0.2
+            lock_reap "$(tick_lock_dir "$d")" || true
+            ! tick_take "$d" || got=1
+        done
+        if [ "$got" -eq 1 ]; then
             # stopped at its time limit, the view frees the lock (tick_tmp_clean)
             TICK_HELD="${TICK_HELD:-}$d"$'\n'
             tick_trap
@@ -5555,7 +5562,7 @@ view)
             write_view "$d" "$r"
             # a request made while this held the lock goes to a tick that does not wait
             ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
-        else
+        elif [ "$wait" -ne 1 ]; then
             tick_defer "$d" ""
         fi
     done < <(repo_list) ;;
