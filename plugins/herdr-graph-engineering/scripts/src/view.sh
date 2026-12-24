@@ -1152,7 +1152,7 @@ view_build() {
              finished: $finished, disposed: ($disposed and ($finished or ($l | lstatus) == "closed")),
              state: ($l.state // ""), state_since: ($l.state_since // ""), state_reason: ($l.state_reason // ""),
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
-             start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
+             start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: ((($l.queue.after // "user") | start_text) + ($l | never_text)),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
              section: $sec, base_section: $base_sec, epic: (($l.inputs.epic // "") | tostring), created: ($l.created // ""), priority: ($l.priority // ""),
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,
@@ -1474,7 +1474,8 @@ MONITOR_STATUS_JQ='map(. as $l | ([$mf[] | select(.root == $l.root and .s.monito
 
 # The panel's slim view (engine.sh write_view writes it to view-panel.json beside view.json): every
 # lane, an open one as view.json has it, a CLOSED one as a summary marked "slim": true. The summary
-# holds what the CLOSED row, the panel's counts and stats and the slow-node mark read: name, pattern,
+# holds the lane's data mark (the data pane locks its streams by it) and what the CLOSED row, the
+# panel's counts and stats and the slow-node mark read: name, pattern,
 # repository, state, closed time, branch, lane file, the pull requests with only the checks the stats
 # popup counts (a roll-up string as it is; of a list, the checks that do not pass, each with name,
 # context, status, conclusion and state), a short idea and reason (200 characters), the last recent
@@ -1490,7 +1491,7 @@ VIEW_SLIM_JQ='def cut: if type == "string" then .[0:200] else . end;
   def pass: if has("status") or has("conclusion") then (.status | up) == "COMPLETED" and ((.conclusion | up) | IN("SUCCESS", "NEUTRAL", "SKIPPED"))
     else (.state | up) == "SUCCESS" end;
   map(if .section != "closed" then . else
-    {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner,
+    {view_version, slim: true, lane, repo, root, pattern, pattern_name, section, base_section, state, status, branch, owner, data,
      idea: (.idea | cut), why: (.why | cut), question: (.question | cut), question_live,
      questions: [(.questions // [])[] | select(.answer == null)], asks, attention,
      recent: ((.recent // [])[-1:]), closed, close_id, epic, created, priority, orchestrators, closed_keep, state_since, finished, manual, queue, lane_file, waiting_merge, next_step,

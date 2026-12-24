@@ -270,7 +270,7 @@
 #                                                 and queued --after that name it. Refused while a node is starting.
 #                                                 Agents, tabs, worktree and branch keep their exact names (the lane
 #                                                 owns them by id).
-#   lane.sh transition --lane L --to STATE --reason TEXT [--closed] [--if-after COND]   (the same STATE: only its reason, from the engine)
+#   lane.sh transition --lane L --to STATE --reason TEXT [--closed] [--if-after COND [--pid P]]   (the same STATE: only its reason, from the engine)
 #                                                 move the lane's state (src/state.sh, plan table D). Refused (BAD
 #                                                 MOVE, exit 6) outside the engine (no HERDR_GRAPH_IN_TICK), when the
 #                                                 table has no such move, for closed without --closed (a file in
@@ -279,6 +279,10 @@
 #                                                 --if-after COND (a queued lane's start, engine.sh): under the lane
 #                                                 lock, refused (CHANGED, exit 6) when the lane's start condition is no
 #                                                 longer COND or its state moved, so a start never follows an old read
+#                                                 --pid P: the start is claimed for process P (.queue.claim) in the
+#                                                 same write. Until set --key workspace ends it, own, set --key
+#                                                 workspace and claim of any other caller are refused (STARTS
+#                                                 ALREADY, 6) and record nothing
 #   lane.sh node ... --status skipped [--by user|merge|when|agent|blocked|setting] [--text WORDS]   who skipped it: a skip by the
 #                                                 user (with the user's words) counts as passed for every move and
 #                                                 for merge.sh, also on a waiting node the engine has not started (it
@@ -823,9 +827,16 @@ update() { # jq program, history text, extra jq args...
     unlock
 }
 
+# start_guard: under the lane lock: 6 while the engine starts the queued lane (.queue.claim, src/startwhen.sh
+# start_claimed): another caller that saw the new workspace records nothing
+start_guard() {
+    ! start_claimed "$(read_json "$file")" || { unlock; die "STARTS ALREADY: the engine starts lane $lane now (process $START_CLAIM); nothing was recorded. Its worktree, its workspace and its first agent come by themselves" 6; }
+}
+
 update_locked() { # the same, for a caller that holds the lock already
     local prog="$1" msg="$2" out
     shift 2
+    [ -z "${START_GUARD:-}" ] || start_guard
     out="$(read_json "$file" | jq -c --arg now "$(now)" --arg msg "$msg" "$@" "$prog | .history += [\"\(\$now) \(\$msg)\"]")" || die "could not update $file"
     printf '%s' "$out" | write_yaml "$file"
 }
@@ -1626,11 +1637,12 @@ retry)
 ask)
     need_lane
     [ -n "$text" ] || usage "lane.sh ask --lane L --text Q [--node N]"
-    case "$kind" in '' | agent | human | cleanup | merged-early | close | merge | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle) ;; *) die "--kind must be agent, human, close, merge, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, cleanup or merged-early" 2 ;; esac
+    case "$kind" in '' | agent | human | cleanup | merged-early | close | merge | advice | stuck | hold-release | failed | finding | proposal | ingest-error | data-request | lifecycle | start) ;; *) die "--kind must be agent, human, close, merge, advice, stuck, hold-release, failed, finding, proposal, ingest-error, data-request, lifecycle, start, cleanup or merged-early" 2 ;; esac
     # a finding (monitor.sh finding raise) is raised once: its --source (the finding id) names it for good;
     # an ingest proposal or fetch error (ingest.sh) is open once per --source (the item id, "fetch")
-    if [ "$kind" = finding ] || [ "$kind" = lifecycle ]; then
-        [ -n "$source" ] || die "--kind $kind needs --source (the finding id; for lifecycle, the stage and what it asks)" 2
+    # and the question of a queued lane whose start can never come (engine.sh start_never) once per start condition
+    if [ "$kind" = finding ] || [ "$kind" = lifecycle ] || [ "$kind" = start ]; then
+        [ -n "$source" ] || die "--kind $kind needs --source (the finding id; for lifecycle, the stage and what it asks; for start, the start condition)" 2
         had="$(read_json "$file" | jq -r --arg s "$source" '[(.questions // [])[] | select(.kind == "'"$kind"'" and .source == $s) | .id][0] // ""')"
         [ -z "$had" ] || { printf 'QUESTION %s (already raised)\n' "$had"; exit 0; }
     elif [ "$kind" = proposal ] || [ "$kind" = ingest-error ] || [ "$kind" = data-request ]; then
@@ -1958,7 +1970,7 @@ set)
     fi
     need_lane
     [ "$key" != status ] || die "NO STATUS: only the engine moves a lane to done, from the definition of done; engine.sh why --lane $lane says what holds it" 2
-    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | actions | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
+    case "$key" in owner | workspace | branch | base_commit | gate | gate_pane | pr | priority | cleanup | cleanup_code | merged_early | protocol_sent | forwarded | quick | follow_up | after | queue_error | queue_never | queue_claim | actions | targets | until | ticket | epic | model | model.*) ;; stop) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key stop is set only by monitor.sh stop (the user's word)" 6 ;; user_done) [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key user_done is set only by engine.sh done (the user's word)" 6 ;; *) die "--key must be owner, workspace, branch, base_commit, gate, gate_pane, pr, priority, cleanup, forwarded, quick, follow_up, targets, until, ticket, epic, model, model.<node> or after" 2 ;; esac
     # epic: the one epic of the lane, .inputs.epic (src/epics.sh), the field lane.sh new --input epic=E writes:
     # an id or a name; "" takes the lane out. The history line of the epics is written after the lane lock
     # is free. epic.sh undo (HERDR_GRAPH_EPIC_UNDO) puts the old value back as it was, known or not
@@ -2031,7 +2043,7 @@ set)
         start_cond_valid "$value" || die "after must be $START_CONDS (got: $value)" 2
         [ "$(yq -r '.state // ""' "$file")" = queued ] || die "NOT QUEUED: lane $lane has started; after is only for a queued lane" 6
         [ "$value" != "merged:$lane" ] && [ "$value" != "done:$lane" ] || die "a lane cannot wait for itself" 2
-        update '.queue.after = $v | del(.queue.error)' "start condition: $value" --arg v "$value"
+        update "$QJQ$START_OVER_JQ"'.queue.after = $v | del(.queue.error) | start_over("a new start condition")' "start condition: $value" --arg v "$value"
         printf 'AFTER %s %s\n' "$lane" "$value"
         exit 0
     fi
@@ -2073,9 +2085,26 @@ set)
     fi
     # queue_error: written by the engine when the start of a queued lane failed (its worktree)
     if [ "$key" = queue_error ]; then
-        update '.queue.error = $v' "queued lane not started: $value" --arg v "$value"
+        # its state moved first (transition --pid): back to queued, in the same write
+        update '.queue.error = $v | if .queue.claim == null then . else del(.queue.claim)
+            | .history += ["\($now) state \(.state) -> queued: its start failed"]
+            | .state = "queued" | .state_since = $now | .state_reason = "its start failed" end' "queued lane not started: $value" --arg v "$value"
         exit 0
     fi
+    # queue_never: written by the engine: why the start condition can never hold ("": it can)
+    if [ "$key" = queue_never ]; then
+        update 'if $v == "" then del(.queue.never) else .queue.never = $v end' "start condition: ${value:-it can hold again}" --arg v "$value"
+        exit 0
+    fi
+    # queue_claim: the process that goes on with a start whose process is gone (engine.sh start_queued)
+    if [ "$key" = queue_claim ]; then
+        [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key queue_claim is set only by the engine" 6
+        cident="$(proc_ident "$value")" || cident=""
+        update '.queue.claim = {pid: ($v | tonumber), ident: $id, at: $now}' "its start goes on (process $value)" --arg v "$value" --arg id "$cident"
+        exit 0
+    fi
+    # a workspace set by the engine ends the start of a queued lane; by anyone else it is refused meanwhile
+    [ "$key" != workspace ] || [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || START_GUARD=1
     # actions: written by the engine once it added a DONE lane's action items to NEEDS YOU (their count)
     [ "$key" != actions ] || case "$value" in '' | *[!0-9]*) die "actions must be a count" 2 ;; esac
     [ "$key" != priority ] || case "$value" in emergency | high | normal | low) ;; *) die "priority must be emergency, high, normal or low" 2 ;; esac
@@ -2099,7 +2128,7 @@ set)
         [ -n "$moved" ] || [ -z "$own" ] || die "NOT SET: gate node(s) $own run their own command, not the lane's gate '$was'; changing the lane's gate would not change what they run. Start a new lane (lane.sh new --gate CMD) to run another gate" 6
         [ -z "$moved" ] || msg="$msg (gate nodes changed: $moved)"
     fi
-    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}" ;;
+    update '(if $k == "gate" and $o != "" then .graph |= map_values(if ((.gate // null) | type) == "string" and (.gate | contains($o)) then .gate |= (split($o) | join($v)) else . end) else . end) | (if $k == "quick" then .inputs.quick = $v else .[$k] = $v end) | (if $k == "workspace" then del(.queue.claim) else . end) | (if $k == "pr" and $v != "" then .queued_at //= $now else . end) | (if $k == "cleanup" and $v == "" then del(.cleanup_code, .cleanup_offer) else . end)' "$msg" --arg k "$key" --arg v "$value" --arg o "${was:-}" ;;
 agents)
     need_lane
     record_agents
@@ -2415,6 +2444,10 @@ claim)
     # the process by its identity too, so that a later process with the same pid is no live start (pid_is)
     cident="$(proc_ident "${cpid:-$PPID}")" || cident=""
     lock "$repo"
+    # a queued lane starts by its start condition only, and its nodes after its worktree is there
+    start_guard
+    [ -n "$cfrom" ] || [ "$(read_json "$file" | jq -r '.state // ""')" != queued ] ||
+        { unlock; die "NOT STARTED: lane $lane is queued; lane.sh set --lane $lane --key after --value now starts it" 6; }
     # a live process that ends the lane holds a claim (--take-from): no start begins meanwhile
     if [ -z "$cfrom" ]; then
         while IFS=$'\x1f' read -r old_pid old_id; do
@@ -2463,6 +2496,7 @@ start-step)
 own)
     need_lane
     case "$kind" in agent | tab | workspace | worktree) ;; *) die "--kind must be agent, tab, workspace or worktree" 2 ;; esac
+    [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || START_GUARD=1
     ids="$(jq -cn --arg a "$id" --arg p "$pane" --arg w "$workspace" --arg d "$path" --arg pr "$profile" '{name: $a, pane: $p, workspace: $w, path: $d, profile: $pr} | with_entries(select(.value != ""))')"
     # --extra: a worktree the lane's agent made for more work of the same lane (references/worktree-options.md):
     # a pure Git worktree, no workspace; never the lane's own checkout
@@ -2666,7 +2700,13 @@ transition)
     fi
     # a move to monitoring (a migration, a restore) clears an old stop of the user
     # a done lane that opens again: its close and merge questions and the old done are over
-    update_locked "$QJQ$STATE_JQ"'(if .state == "done" and $to != "closed" then
+    # --pid P: the process that starts a queued lane. The state moves first and the claim is in the same
+    # write, so the row leaves QUEUED at once and no second caller starts the lane (start_guard)
+    cident=""
+    [ -z "$cpid" ] || cident="$(proc_ident "$cpid")" || cident=""
+    update_locked "$QJQ$STATE_JQ$START_OVER_JQ"'(if .state == "queued" and $to != "closed" then start_over("the lane starts")
+            | (if $p != "" then .queue.claim = {pid: ($p | tonumber), ident: $id, at: $now} else . end) else . end)
+        | (if .state == "done" and $to != "closed" then
             # the done items added since it was done hold it open until they are met (src/state.sh new_items)
             (new_items | length > 0) as $new | .state_since as $since
             | (if $new then .done_extra |= map(if .met != true and (.at // "") > $since then .reopened = true else . end) else . end)
@@ -2674,7 +2714,7 @@ transition)
             | (.questions[] | select(.answer == null and (.kind == "close" or .kind == "merge"))) |= (.answer = "(withdrawn: the lane is open again)" | .withdrawn = true | .answered_at = $now)
             | sync else . end)
         | .state = $to | .state_since = $now | .state_reason = $r
-        | del(.restored, .status) | (if $to == "monitoring" then del(.stop) else . end)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason"
+        | del(.restored, .status) | (if $to == "monitoring" then del(.stop) else . end)' "state $from -> $to: $reason" --arg to "$to" --arg r "$reason" --arg p "$cpid" --arg id "$cident"
     unlock
     printf 'STATE %s %s -> %s\n' "$lane" "$from" "$to" ;;
 migrate)

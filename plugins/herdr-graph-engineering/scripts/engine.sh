@@ -347,6 +347,8 @@ HERDR_GRAPH_SCRIPTS="$HERE"
 . "$HERE/src/tickgate.sh"
 # shellcheck source=src/startwhen.sh
 . "$HERE/src/startwhen.sh"
+# shellcheck source=src/viewmove.sh
+. "$HERE/src/viewmove.sh"
 # shellcheck source=src/proc.sh
 . "$HERE/src/proc.sh"
 # shellcheck source=src/startjob.sh
@@ -903,42 +905,92 @@ fresh_base() {
     if git -C "$r" rev-parse -q --verify "refs/remotes/origin/$b^{commit}" >/dev/null; then printf 'origin/%s' "$b"; else printf '%s' "$2"; fi
 }
 
+# start_never REPO LANE WHY COND LANE-JSON: the start condition can never hold: the row says why
+# (.queue.never), and the user gets one question per condition (lane.sh ask --kind start)
+start_never() {
+    local r="$1" n="$2" why="$3" cond="$4" lj="$5"
+    if [ "$(jq -r '.queue.never // ""' <<<"$lj")" != "$why" ]; then
+        lane_sh set --repo "$r" --lane "$n" --key queue_never --value "$why" >/dev/null && MOVED=1
+    fi
+    if ! jq -e --arg c "$cond" 'any((.questions // [])[]; .kind == "start" and .source == $c)' >/dev/null <<<"$lj"; then
+        lane_sh ask --repo "$r" --lane "$n" --kind start --source "$cond" --title "Start $n, or close it?" --option "Start it now" --option "Close it" \
+            --text "Lane $n waits for a start that never comes: $why. Start it now, or close it?" >/dev/null && MOVED=1
+    elif jq -e --arg c "$cond" 'all((.questions // [])[]; .kind != "start" or .source != $c or .answer != null)' >/dev/null <<<"$lj"; then
+        printf 'WAIT %s queued: never, %s; its question is answered\n' "$n" "$why"; return 0
+    fi
+    printf 'DO %s start-never: %s; ask the user: start it (lane.sh set --lane %s --key after --value now), or close it (engine.sh close --lane %s --abandon)\n' "$n" "$why" "$n" "$n"
+}
+
 # start_queued REPO FILE: a queued lane (lane.sh new --queued) whose start condition holds
-# (src/startwhen.sh) gets its worktree, its workspace and its first state; act then starts its
-# first node (start_ready, with the prepared brief). The worktree is recorded around its create
+# (src/startwhen.sh) gets its first state, its worktree and its workspace; act then starts its
+# first node (start_ready, with the prepared brief). The state moves first, with the claim of this
+# process (.queue.claim) in the same write, and the row moves in the view at once (src/viewmove.sh): a second
+# caller is refused until the workspace is recorded, which ends the claim. A start whose process is gone
+# goes on in the next tick. The worktree is recorded around its create
 # (G.6), as restore.sh does: an existing checkout of the lane's branch is opened, else herdr
 # worktree create makes it on the branch (--base, --path from .queue). A failed create is kept as
 # .queue.error and printed as a DO line; the tick does not try again until a new start condition
-# (lane.sh set --key after) clears it. Returns 0 when the lane started, 1 when it waits.
+# (lane.sh set --key after) clears it, and the lane is queued again. Returns 0 when the lane started, 1 when it waits.
 start_queued() {
-    local r="$1" f="$2" lj n cond err live chk why br co kind ent out ws first base qpath cur bc=""
+    local r="$1" f="$2" lj n cond err live chk why="" br co kind ent out ws first base qpath cur bc="" SELF_PID
     local cargs=()
     lj="$(read_json "$f" 2>/dev/null)" || return 1
     lane_fields "$lj"; n="$LF_LANE"
     cond="$(jq -r '.queue.after // "user"' <<<"$lj")"
     err="$(jq -r '.queue.error // ""' <<<"$lj")"
+    first="$(jq -r "$STATE_JQ"' if monitor_lane then "monitoring" else node_state | if IN("planning", "working", "reviewing") then . else "working" end end' <<<"$lj")"
+    self_pid
+    if start_claimed "$lj"; then
+        printf 'WAIT %s starts already (process %s); next: its first agent\n' "$n" "$START_CLAIM"; return 1
+    elif [ -n "$START_CLAIM" ]; then
+        # the process of this start is gone: it goes on, with the workspace it made when there is one
+        why="its start goes on after process $START_CLAIM ended"
+        ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace")) | .workspace // empty][-1] // ""' <<<"$lj")"
+        if [ -n "$ws" ]; then
+            lane_sh set --repo "$r" --lane "$n" --key workspace --value "$ws" >/dev/null || return 1
+            printf 'DID %s queued lane started: %s\n' "$n" "$why"; MOVED=1
+            return 0
+        fi
+        lane_sh set --repo "$r" --lane "$n" --key queue_claim --value "$SELF_PID" >/dev/null || return 1
+    elif jq -e 'any((.nodes // {})[]; .status | IN("starting", "running", "blocked", "done", "failed"))' >/dev/null <<<"$lj"; then
+        # a node runs or ran, so the lane has started (a start by hand of an older release)
+        lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "a node of it has started" >/dev/null || return 1
+        printf 'DID %s left queued: a node of it has started\n' "$n"; MOVED=1
+        return 0
+    fi
     if [ -n "$err" ]; then
         printf 'DO %s start-queued; why: %s (a new start condition, lane.sh set --key after, tries again)\n' "$n" "$err"
         return 1
     fi
-    live=""
-    if [ "$cond" = slot ] && [ -n "${HERDR_GRAPH_CAP:-}" ]; then
-        # with the starts that run now: their agents are not in the list yet
-        live="$(starts_live)"
-        live="$(agent_list_memo 2>/dev/null | jq -r --argjson s "$live" '[(.result.agents // [])[]?] | length + $s' 2>/dev/null)"
+    if [ -z "$why" ]; then
+        live=""
+        if [ "$cond" = slot ] && [ -n "${HERDR_GRAPH_CAP:-}" ]; then
+            # with the starts that run now: their agents are not in the list yet
+            live="$(starts_live)"
+            live="$(agent_list_memo 2>/dev/null | jq -r --argjson s "$live" '[(.result.agents // [])[]?] | length + $s' 2>/dev/null)"
+        fi
+        chk="$(start_cond_check "$r" "$cond" "$live" "$(jq -r '.queue.since // ""' <<<"$lj")")"
+        case "$chk" in "never "*) ;; *)
+            # it can hold again (the lane it waits for is back)
+            case "$lj" in *'"never"'*) lane_sh set --repo "$r" --lane "$n" --key queue_never --value "" >/dev/null; MOVED=1 ;; esac ;;
+        esac
+        case "$chk" in "met "*) why="${chk#met }" ;; "never "*) start_never "$r" "$n" "${chk#never }" "$cond" "$lj"; return 1 ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
     fi
-    chk="$(start_cond_check "$r" "$cond" "$live")"
-    case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
     herdr_bin || { printf 'WAIT %s queued: %s, but herdr is not available\n' "$n" "$why"; return 1; }
-    # the condition read again just before the worktree: a lane.sh set --key after since this
-    # tick's read wins (the move below checks it once more, under the lane lock)
-    cur="$(read_json "$f" 2>/dev/null | jq -r '.queue.after // "user"')"
-    if [ "$cur" != "$cond" ]; then
-        printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "$cur"
-        return 1
-    fi
     br="$(jq -r '.branch // ""' <<<"$lj")"
     [ -n "$br" ] || { lane_sh set --repo "$r" --lane "$n" --key queue_error --value "the lane has no branch" >/dev/null; printf 'DO %s start-queued; why: the lane has no branch\n' "$n"; return 1; }
+    [ "$LF_STATE" != queued ] || if ! out="$(lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" --if-after "$cond" --pid "$SELF_PID" 2>&1)"; then
+        # the condition changed after this tick read it (read again under the lane lock): the next tick reads
+        # the new one
+        case "$out" in
+            *"start condition is "*) cur="${out#*start condition is }"; printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "${cur%% now*}" ;;
+            *) printf 'WAIT %s queued: %s; next: the next tick\n' "$n" "$(head -1 <<<"$out")" ;;
+        esac
+        return 1
+    fi
+    # the final view of this tick is built again also when the start fails
+    MOVED=1
+    view_move "$(lane_dir "$r")" "$r" "$f"
     base="$(jq -r '.queue.base // ""' <<<"$lj")" qpath="$(jq -r '.queue.path // ""' <<<"$lj")"
     co="$(git -C "$r" worktree list --porcelain 2>/dev/null | awk -v b="branch refs/heads/$br" '/^worktree / {p = substr($0, 10)} $0 == b {print p; exit}')"
     if [ -n "$co" ] && [ -d "$co" ]; then
@@ -966,6 +1018,7 @@ start_queued() {
     if [ -n "$err" ]; then
         [ -z "$ent" ] || lane_sh own --repo "$r" --lane "$n" --kind "$kind" --entry "$ent" --failed "$err" >/dev/null
         lane_sh set --repo "$r" --lane "$n" --key queue_error --value "$err" >/dev/null
+        view_move "$(lane_dir "$r")" "$r" "$f"
         printf 'DO %s start-queued; why: %s\n' "$n" "$err"
         return 1
     fi
@@ -974,19 +1027,9 @@ start_queued() {
     else
         lane_sh own --repo "$r" --lane "$n" --kind workspace --entry "$ent" --workspace "$ws" >/dev/null
     fi
+    # the workspace is recorded: the claim ends in the same write
     lane_sh set --repo "$r" --lane "$n" --key workspace --value "$ws" >/dev/null
-    first="$(jq -r "$STATE_JQ"' if monitor_lane then "monitoring" else node_state | if IN("planning", "working", "reviewing") then . else "working" end end' <<<"$lj")"
-    if ! out="$(lane_sh transition --repo "$r" --lane "$n" --to "$first" --reason "start condition holds: $why" --if-after "$cond" 2>&1)"; then
-        # the condition changed after this tick read it: the worktree stays owned, the next tick
-        # reads the new condition (and opens that worktree when it holds)
-        case "$out" in
-            *"start condition is "*) cur="${out#*start condition is }"; printf 'WAIT %s queued: the start condition changed to %s while it started; next: the next tick\n' "$n" "${cur%% now*}" ;;
-            *) printf 'WAIT %s queued: %s; next: the next tick\n' "$n" "$(head -1 <<<"$out")" ;;
-        esac
-        return 1
-    fi
     printf 'DID %s queued lane started: %s; type %s\n' "$n" "$why" "$(jq -r "$LANE_TYPE_JQ type_text" <<<"$lj")"
-    MOVED=1
     return 0
 }
 
@@ -1018,6 +1061,8 @@ act() { # repo file
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     # the lane's scalar fields as act read the file, from one jq (lane_fields)
     lane_fields "$lj"; n="$LF_LANE" st="$LF_STATE" paused="$LF_PAUSED" pattern="$LF_PATTERN"
+    # its start has no workspace yet (start_queued): only that start goes on
+    case "$lj" in *'"claim"'*) ! jq -e '.queue.claim != null' >/dev/null 2>&1 <<<"$lj" || st=queued ;; esac
     case "$st" in queued | closed | "") ;; *) owned_gone "$r" "$n" "$lj"; late_results "$r" "$n" "$lj" ;; esac
     sess="$(lane_session "" "$(lane_fields "$lj"; printf '%s' "$LF_OWNER")")"
     # the lane's lifecycle (lifecycle.sh, references/lifecycle.md): its stages move with the lane, and
@@ -3771,6 +3816,11 @@ start_node() {
     lj="$(read_json "$f")" || return 1
     role="$(jq -r --arg n "$node" '.graph[$n].agent // ""' <<<"$lj")"
     [ -n "$role" ] || { echo "NOT STARTED: $node is not an agent node"; return 1; }
+    # a queued lane starts by its condition, in a tick; one that starts now has its first agent soon
+    if start_claimed "$lj"; then printf 'STARTS ALREADY: the engine starts lane %s now (process %s)\n' "$n" "$START_CLAIM"; return 6; fi
+    if [ "$(jq -r '.state // ""' <<<"$lj")" = queued ]; then
+        printf 'NOT STARTED: lane %s is queued; lane.sh set --lane %s --key after --value now starts it\n' "$n" "$n"; return 6
+    fi
     # where the agent works: the workspace the lane owns (G.6); without one the chat starts it
     ws="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.workspace // "") != "")][-1].workspace // ""' <<<"$lj")"
     co="$(jq -r '[(.owned // [])[] | select(.status == "owned" and (.kind == "worktree" or .kind == "workspace") and (.path // "") != "" and (.extra | not))][-1].path // ""' <<<"$lj")"
@@ -3783,7 +3833,7 @@ start_node() {
     local me SELF_PID; self_pid; me="$SELF_PID"
     if [ -n "${START_JOB:-}" ]; then start_ok || { start_halted; return 1; }
     else out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || {
-        case "$out" in "NOT STARTED: "*) printf '%s\n' "$out"; return 1 ;; esac
+        case "$out" in "NOT STARTED: "* | "STARTS ALREADY: "*) printf '%s\n' "$out"; return 1 ;; esac
         printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }; fi
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --pid "$me" --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     # settle_half NAME KEEP: the agent entries of NAME a stopped start left creating (its agent now

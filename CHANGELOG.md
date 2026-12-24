@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.156.4 — 2026-12-24
+
+- fix(herdr-graph-engineering): a queued lane that starts moves at once, under one claim (#1114) (`dd538bc7`)
+
+### v0.156.3 — 2026-12-24
+
+- fix(herdr-graph-engineering): a protected stream has its lock before its first text (#1113) (`ac7ea33a`)
+
 ### v0.156.2 — 2026-12-24
 
 - perf(herdr-graph-engineering): an agent start runs as a job outside the tick lock (#1111) (`c6934388`)

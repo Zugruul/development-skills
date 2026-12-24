@@ -215,6 +215,7 @@ A monitor may push the numbers, logs and tables it reads to **data streams**. Th
 
 | File | Holds | Written by |
 | --- | --- | --- |
+| `class.json` | Only in a marked lane: the data rules class and its tags | A temporary file and a rename, before the other files |
 | `meta.json` | The stream's meta record: kind, title, unit, series, style, retention, `created` | A temporary file and a rename |
 | `state.json` | The latest state record | A temporary file and a rename |
 | `active.jsonl` | Appended records, one a line | One append a push |
