@@ -180,6 +180,10 @@ hs lane node --repo "$H_REPO" --lane h --node investigate --status running --age
 printf '{"prompt":"go on"}' | (cd "$H_TMP" && PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$H_TMP" HERDR_ENV=1 HERDR_PANE_ID=w1:p2 bash "$H_TMP/scripts-copy/hook.sh" prompt >/dev/null 2>&1)
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$H_TMP/signal.env" ] && break; sleep 0.5; done
 check "the signal runs without HERDR_GRAPH_PANEL" "unset" "$(cat "$H_TMP/signal.env" 2>/dev/null)"
+# the hook leaves its work behind (lane.sh tab-answer and its tick, from the copy): it ends before the folder goes
+hbusy() { ps -A -o args= 2>/dev/null | awk -v d="$H_TMP/scripts-copy/" 'index($0, d) && !/awk/ { f = 1 } END { exit !f }'; }
+q=0; for ((i = 0; i < 600 && q < 5; i++)); do if hbusy; then q=0; else q=$((q + 1)); fi; sleep 0.1; done
+unset -f hbusy
 
 rm -rf "$H_TMP"
 export XDG_STATE_HOME="$H_STATE_OLD"
