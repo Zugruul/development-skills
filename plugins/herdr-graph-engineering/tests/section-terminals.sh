@@ -169,6 +169,9 @@ check_eq "a renamed lane keeps its terminal" fixed "$(pf '.terminals[0].lane')"
 pt close --id 4 >/dev/null
 check_eq "closed: the lane's tab entry is released" released "$(px lane show --repo "$P_REPO" --lane fixed --json | jq -r '[.owned[] | select(.kind == "tab")][0].status')"
 
+echo "== terminals: the file matches the view contract =="
+check_eq "terminals.json has the type of the contract" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def terminalsFile -f "$PLUGIN/tests/view-schema.jq" "$P_FILE" 2>&1)"
+
 echo "== terminals: a file that cannot be read is never written over =="
 printf 'not json' >"$P_FILE"
 out="$(pt add --title T --why W --cwd "$P_REPO" --cmd "sudo true")"; rc=$?
