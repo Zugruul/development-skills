@@ -14,7 +14,7 @@ import {existsSync, readdirSync, statSync, watch as fsWatch, type FSWatcher} fro
 import {join} from 'node:path';
 import {readBoundedSync, stampOf} from './bounded-read.js';
 import {StreamReader} from './stream-reader.js';
-import type {StreamCounts, StreamHistory} from '../model/stream-history.js';
+import type {LaneMark, StreamCounts, StreamHistory} from '../model/stream-history.js';
 
 export const STREAM_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 export const STREAMS_MAX = 32;
@@ -32,8 +32,8 @@ export interface StreamSourceOptions {
   readonly pollMs: number;
   /** Replaces fs.watch (a test makes it fail). */
   readonly watchFn?: WatchFn;
-  /** The data mark of the lane (lane-marks.ts): its tags, or null. */
-  readonly marked?: () => readonly string[] | null;
+  /** The data mark of the lane (lane-marks.ts), or null. */
+  readonly marked?: () => LaneMark | null;
   /** Replaces SLOW_POLL_MS (a test sets 0). */
   readonly slowPollMs?: number;
 }
@@ -50,8 +50,8 @@ export interface LaneData {
   readonly dropped: number;
   readonly updated: number | null;
   readonly counts?: Readonly<Record<string, StreamCounts>>;
-  /** The tags of the lane's data mark; null or absent: no mark. Its streams with no class show locked. */
-  readonly marked?: readonly string[] | null;
+  /** The lane's data mark; null or absent: no mark. Its streams with no class show locked. */
+  readonly marked?: LaneMark | null;
 }
 
 /** Real folders of s/ named by the stream id rule, at most 32 (sorted by name). */

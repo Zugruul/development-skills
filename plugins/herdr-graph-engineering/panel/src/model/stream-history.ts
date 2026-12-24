@@ -106,6 +106,23 @@ export const tagsOf = (v: unknown): string[] =>
   (Array.isArray(v) ? v : []).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8);
 
 /**
+ * The data mark for the streams of a lane name (source/lane-marks.ts). tags: the lane's own mark, null
+ * for none ([]: a mark whose tags are not known). older: the marks of other lanes of that name, for the
+ * streams made before the open lane was created (before: epoch ms; null: not known, so every stream).
+ */
+export interface LaneMark {
+  readonly tags: readonly string[] | null;
+  readonly older?: {readonly before: number | null; readonly tags: readonly string[]};
+}
+
+/** The tags of the mark that holds for a stream made at `created`; null: no mark. */
+export function markFor(m: LaneMark | null | undefined, created: number | null): readonly string[] | null {
+  if (!m) return null;
+  const old = m.older && (created === null || m.older.before === null || created < m.older.before) ? m.older.tags : null;
+  return m.tags || old ? [...new Set([...(m.tags ?? []), ...(old ?? [])])] : null;
+}
+
+/**
  * The data rules class of the stream (class.json), with the lane's tags. Null: there is no file, so no
  * class. Only a marked lane's stream has the file: a content that is no class (an empty object for a file
  * that could not be read) is protected.

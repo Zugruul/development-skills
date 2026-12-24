@@ -665,8 +665,16 @@ The data pane locks a `protected` stream: its card and its zoom show only `prote
 
 A stream with no readable class also shows as locked, and `r` reveals it in the same way:
 
-- The lane has a data mark (`data.tags` in `view-panel.json`, else `view.json`) and the stream has no `class.json`. Data from before the mark is one example.
+- The lane has a data mark and the stream has no `class.json`. Data from before the mark is one example.
 - `class.json` is there, but it holds no class (`protected` or `released`) that the pane can read.
+
+A locked stream shows only its lock line: no title, no unit, no kind and no counts. This holds in the grid, the zoom and the data tab of the details. A lock that comes while the pane is paused applies at once; the data stays frozen.
+
+The mark of a lane comes from `data.tags` in `view-panel.json`, else `view.json`. A cleared lane is in no view, so the pane reads the mark from its file in `closed/cleared/`. A cleared file that cannot be read counts as marked. A streams folder goes by the lane's name, and a new lane can take the name of a closed or cleared one:
+
+- The open lane decides for the streams that were made since it was created.
+- An older stream came from another lane of that name. A mark of any of those lanes locks it, also when the open lane has no mark.
+- With no open lane, a mark of any lane of that name locks the streams.
 
 While a reveal is on, the pane writes `${XDG_STATE_HOME}/herdr-graph/data-reveal/<pid>.json` (`{lane, stream, until}`) before it draws the stream, and removes it at the end and when the pane exits. A `panel:` probe is `refused` while any such file is in force (a file that does not parse counts as in force). So no agent reads a revealed screen.
 

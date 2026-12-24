@@ -16,7 +16,7 @@
 import {constants, lstatSync, statSync} from 'node:fs';
 import {open} from 'node:fs/promises';
 import {join} from 'node:path';
-import {readBounded, stampOf} from './bounded-read.js';
+import {readBounded, readBoundedSync, stampOf} from './bounded-read.js';
 import {applyClass, applyLine, applyMeta, applyState, emptyHistory, LINE_MAX, type StreamHistory} from '../model/stream-history.js';
 
 const CHUNK = 64 * 1024;
@@ -73,7 +73,7 @@ export class StreamReader {
       this.active = null;
       this.old = null;
       this.stamps = {meta: '', state: '', class: ''};
-      await this.readWhole('class');
+      this.readClass();
       await this.readWhole('meta');
       await this.readWhole('state');
       const so = fileStat(join(this.dir, 'old.jsonl'));
@@ -87,7 +87,7 @@ export class StreamReader {
         this.active = track(sa.ino);
         await this.readFrom('active.jsonl', this.active, false);
       }
-      await this.readWhole('class');
+      this.readClass();
       this.history.loading = false;
       this.history.version++;
       return true;
@@ -109,12 +109,9 @@ export class StreamReader {
     const h = this.history;
     const before = h.version;
     const wasDeleted = h.deleted;
-    // the class first, as the push writes it, so no text shows before its lock; and again before the
-    // records, for a class that came after the first look
-    await this.readWhole('class');
+    this.readClass();
     await this.readWhole('meta');
     await this.readWhole('state');
-    await this.readWhole('class');
     const so = fileStat(join(this.dir, 'old.jsonl'));
     const sa = fileStat(join(this.dir, 'active.jsonl'));
     let rotated = false;
@@ -146,27 +143,38 @@ export class StreamReader {
     return h.version !== before;
   }
 
-  /** meta.json, state.json or class.json (the data rules class): read whole when its stamp changed (a rename gives a new inode). */
-  private async readWhole(which: 'meta' | 'state' | 'class'): Promise<void> {
+  /** meta.json or state.json: read whole when its stamp changed (a rename gives a new inode). */
+  private async readWhole(which: 'meta' | 'state'): Promise<void> {
     const path = join(this.dir, `${which}.json`);
     let stamp = '';
     try { stamp = stampOf(statSync(path)); } catch { stamp = ''; }
     if (stamp === this.stamps[which]) return;
     this.stamps[which] = stamp;
-    if (!stamp) { if (which === 'class') applyClass(this.history, null); return; }
-    if (which === 'class') { await this.readClass(path); return; }
+    if (!stamp) return;
     const r = await readBounded(path, WHOLE_MAX);
     if (!r.ok || r.cut || Buffer.byteLength(r.text) > LINE_MAX) return;
     let v: unknown;
     try { v = JSON.parse(r.text); } catch { this.history.skipped++; return; }
     if (typeof v !== 'object' || v === null || Array.isArray(v)) return;
+    this.readClass();
     if (which === 'meta') applyMeta(this.history, v as Record<string, unknown>);
     else applyState(this.history, v as Record<string, unknown>);
   }
 
-  /** class.json is there: what cannot be read as a class locks the stream (applyClass), and is read again next time. */
-  private async readClass(path: string): Promise<void> {
-    const r = await readBounded(path, WHOLE_MAX);
+  /**
+   * class.json (the data rules class), read when its stamp changed. The push writes it before any text, so
+   * a look after the text was read and before it is applied never shows text without its lock. It does not
+   * wait: a wait would let the pane draw in between. A file that holds no class locks the stream
+   * (applyClass), and is read again next time.
+   */
+  private readClass(): void {
+    const path = join(this.dir, 'class.json');
+    let stamp = '';
+    try { stamp = stampOf(statSync(path)); } catch { stamp = ''; }
+    if (stamp === this.stamps.class) return;
+    this.stamps.class = stamp;
+    if (!stamp) { applyClass(this.history, null); return; }
+    const r = readBoundedSync(path, WHOLE_MAX);
     let v: unknown = null;
     if (r.ok && !r.cut) { try { v = JSON.parse(r.text); } catch { v = null; } }
     const good = typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -196,6 +204,7 @@ export class StreamReader {
         const {bytesRead} = await handle.read(buf, 0, Math.min(CHUNK, s.size - t.offset), t.offset);
         if (bytesRead === 0) break;
         t.offset += bytesRead;
+        this.readClass();
         this.lines(buf.subarray(0, bytesRead), t);
       }
       if (final && (t.partial.length > 0 || t.overflow)) {

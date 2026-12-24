@@ -37,7 +37,7 @@ This file is the contract between the engine and a front end. A front end is a p
 
 The engine also writes `view-closed.json`, `view-closed-slim.json` and `view-closed.idx` (the cache of the closed lanes, `docs/engine.md`). These files are for the engine only. A front end does not read them.
 
-A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, and a report file that a node names. `panel/README.md` names them.
+A front end also reads files that are not in this contract: the session files (`$XDG_STATE_HOME/herdr-graph/sessions/*.yaml`, NEEDS YOU and NOTES; each writer of a session file (`session.sh`, `decide.sh`, through `write_session` in `src/common.sh`) writes `<session>.json` beside it after each write, with the same data, for a reader with no YAML parser), the facts fetcher's `gh/status.json`, `panel-ui.json`, the data mark in a cleared lane's file (`closed/cleared/<lane>.yaml`, `<lane>.2.yaml`, ...: the lines of the top-level key `data`), and a report file that a node names. `panel/README.md` names them.
 
 ## view.json
 
@@ -215,7 +215,7 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 | `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
 
 - The writer stamps every record with `ts`, in epoch milliseconds.
-- A front end locks a stream with no readable class when its lane has a data mark (`data.tags` of the lane entry; a CLOSED lane's summary has it too) or when `class.json` is there.
+- A front end locks a stream with no readable class when its lane has a data mark (`data.tags` of the lane entry; a CLOSED lane's summary has it too) or when `class.json` is there. A locked stream shows only its lock line. [data-rules.md](data-rules.md), "The data pane", says whose mark holds when lanes share a name.
 - A line that a stopped writer cut is not JSON. A reader skips it.
 - `counts.json` (display counters), `.lock/` and `.closed` are in the lane's stream folder too. They are not records.
 

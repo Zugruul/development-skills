@@ -9,7 +9,7 @@ import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
   cardAt, cardLogKeyAt, isLocked, protectionOf, REVEAL_MS, openAt, effectiveTab, gridCols, seeAllCols, toggleExpanded, zoomLogKeyAt, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
-  tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
+  tabNames, wheelScroll, withLocks, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
 import {createMouseQueue, type MouseQueue} from '../input/mouse-queue.js';
@@ -129,7 +129,12 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
   // the feed of the repository shown: started here, stopped when the repository changes
   useEffect(() => {
     setSnap(feed.current());
-    const off = feed.subscribe(() => { if (!pausedRef.current) setSnap(feed.current()); });
+    // in pause the data stays, but a new lock comes in at once, and stays when its lane goes
+    const off = feed.subscribe(() => setSnap((s) => {
+      if (!pausedRef.current) return feed.current();
+      const locked = withLocks(s.lanes, feed.current().lanes);
+      return locked === s.lanes ? s : {lanes: locked};
+    }));
     feed.start();
     return () => { off(); feed.stop(); };
   }, [feed]);
@@ -159,7 +164,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
     return () => clearTimeout(t);
   }, [revealUntil, onReveal]);
 
-  const lanes = snap.lanes;
+  const lanes = paused ? withLocks(snap.lanes, feed.current().lanes) : snap.lanes;
   const tab = effectiveTab(view.tab, lanes);
   const tabs = tabNames(lanes);
   const shown = shownStreams(view.tab, lanes);
@@ -306,7 +311,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
       if (at < 0) return;
       const x = shown[at];
       const span = grid.spans[at];
-      if (x && span && seeAllCols(x.stream)) {
+      if (x && span && seeAllCols(x.stream) && !isLocked(x, v, now)) {
         // a log card: [see all] zooms it, a click on a line expands or collapses only that line
         const twoCols = gridCols(size.columns) === 2;
         const colW = twoCols ? Math.floor((size.columns - 2) / 2) : size.columns;
