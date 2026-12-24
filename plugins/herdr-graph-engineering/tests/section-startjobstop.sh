@@ -57,6 +57,9 @@ mst() { local l; for l in m1 m2 m3 m4 m5; do ll "$l" '.nodes.impl.status // "wai
 out="$(ls_ engine tick --repo "$L_REPO" --no-gh --wait 2>&1)"
 check_eq "one tick claims 3 of 5 ready lanes" "3" "$(grep -c '^DID m[1-5] start impl' <<<"$out")"
 check_eq "and says that the others wait" "2" "$(grep -c '^WAIT m[1-5] impl: 3 agent starts run now' <<<"$out")"
+w="$(mst | awk '/waiting/ {print "m" NR; exit}')"
+check "why says it too" "impl waits: 3 agent starts run now" "$(ls_ engine why --repo "$L_REPO" --lane "$w" 2>&1)"
+check "and the view" "3 agent starts run now" "$(jq -r --arg l "$w" '.[] | select(.lane == $l) | .why' "$L_DIR/view.json")"
 check_eq "a waiting lane is not claimed" "2" "$(mst | grep -c waiting)"
 J_MAX=0; n=0
 while [ "$n" -lt 400 ]; do
@@ -76,6 +79,18 @@ for l in g1 g2 g3; do jlane "$l"; done; jst '{"start_delay": 3}'
 HERDR_GRAPH_CAP=1 ls_ engine tick --repo "$L_REPO" --no-gh --wait >/dev/null 2>&1
 jidle
 check_eq "a cap of 1 and 3 ready lanes: one agent" "1" "$(lcount "agent start claude")"
+
+# an agent in the list whose brief is on its way is one agent, not an agent and a start
+rm -f "${L_DIR:?}"/g[1-3].yaml
+jlane k1; jlane k2; jst '{"prompt_delay": 10}'
+export HERDR_GRAPH_CAP=2
+ltick k1 >/dev/null
+n=0; while [ "$(ll k1 '.nodes.impl.start.step // ""')" != sending ] && [ "$n" -lt 200 ]; do sleep 0.1; n=$((n + 1)); done
+ltick k2 >/dev/null
+n=0; while [ "$(lcount "agent start claude-k2-impl")" -lt 1 ] && [ "$(ll k2 '.nodes.impl.wait // ""')" = "" ] && [ "$n" -lt 80 ]; do sleep 0.1; n=$((n + 1)); done
+check_eq "a cap of 2 with one agent that waits for its brief: the second starts" "1 " "$(lcount "agent start claude-k2-impl") $(ll k2 '.nodes.impl.wait // ""')"
+jwait k1 running; jwait k2 running; jidle
+unset HERDR_GRAPH_CAP
 
 unset -f mst
 jend
