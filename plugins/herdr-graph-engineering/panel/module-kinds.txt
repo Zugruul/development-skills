@@ -64,11 +64,14 @@ data state/epics.ts
 data state/in-place.ts
 data state/servers.ts
 data model/servers.ts
+data state/terminals.ts
+data model/terminals.ts
 data state/screen-state.ts
 
 cell model/rows.ts
 cell model/rows-cache.ts
 cell model/servers-cells.ts
+cell model/terminals-cells.ts
 cell model/lines.ts
 cell model/detail-lines.ts
 cell model/lifecycle-lines.ts

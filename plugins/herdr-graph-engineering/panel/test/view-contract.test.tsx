@@ -93,6 +93,7 @@ const NOT_MAPPED: Record<string, string> = {
   Server: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
   ServerResult: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
   ServersRead: 'from servers.json and servers-state.json as model/servers.ts reads them ($defs serversFile, serversState; tests/section-servers.sh checks the files)',
+  Terminal: 'from terminals.json as model/terminals.ts reads it ($defs terminalsFile; tests/section-terminals.sh checks the file)',
   AlertRef: 'the panel names its own alerts (live-source.ts), from no view file',
   AlertDetail: 'the facts of a panel alert, from gh/status.json (source/gh-stale.ts), no view file',
   EpicsRead: 'the last read of epic.sh show --json and why it failed (source/epics-source.ts), from no view file',

@@ -743,6 +743,8 @@ export interface OrchestratorNeed {
   readonly orchestrator?: string;
   /** The pane the user must act in (session.sh add --list needs --pane): [focus] switches Herdr to it. */
   readonly pane?: string;
+  /** The prepared terminal it is about (terminal.sh): the user acts in its tab, so Enter, s and f show that tab, and no orchestrator is asked. */
+  readonly terminal?: number;
   /** The files it is about (session.sh add --list needs --file). */
   readonly files?: readonly FileRef[];
   /** A panel alert, not an orchestrator's entry (source/live-source.ts): [why], [fix] and [dismiss] on the card (model/alert-why.ts). */
@@ -788,6 +790,18 @@ export interface ServerItem {
   readonly text: string;
   readonly cannot: string | null;
   readonly tick: {readonly version: string; readonly at: string} | null;
+}
+
+export type TerminalState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'lost';
+/** A prepared terminal of terminals.json (scripts/terminal.sh, the only writer): one command in its own tab that only the user's Enter starts. pane: '' when it has no usable one. */
+export interface Terminal {
+  readonly id: number;
+  readonly title: string;
+  readonly lane: string;
+  readonly pane: string;
+  readonly state: TerminalState;
+  /** The exit code of the command, once it ended. */
+  readonly exit: number | null;
 }
 
 /** A server of servers.json (scripts/servers.sh, the only writer). A local one is known by type, id and repo, each other one by type, id and project. type, id, project, repo, worktree and version are as stored, not safe to draw: a command names the server with them (model/servers.ts serverName, serverProject and serverVersion draw them). */
@@ -901,6 +915,8 @@ export interface ViewSnapshot {
   readonly needs: readonly OrchestratorNeed[];
   /** The user's notes of every session file (`ideas`): the NOTES group, after CLOSED. */
   readonly notes?: readonly UserNote[];
+  /** The prepared terminals: the TERMINALS group, before SERVERS; missing: the source gives none. */
+  readonly terminals?: readonly Terminal[];
   /** The servers and their check results: the SERVERS group, before NOTES; missing: the source gives none. */
   readonly servers?: ServersRead;
   /** When the engine wrote the newest view.json (ISO time). */

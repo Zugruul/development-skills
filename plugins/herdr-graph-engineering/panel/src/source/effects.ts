@@ -100,6 +100,8 @@ function mockLine(effect: Effect): string {
       case 'standupArchive': return `mock: lane.sh standup archive --repo ${effect.roots.join(' ')}`;
       case 'serverTick': return cleanText(`mock: servers.sh item ${effect.on ? 'tick' : 'untick'} ${serverArgs(effect.server).join(' ')} --item ${effect.item} --version ${effect.server.version}`);
       case 'serverDelete': return cleanText(`mock: servers.sh del ${serverArgs(effect.server).join(' ')}`);
+      case 'terminalClose': return `mock: terminal.sh close --id ${effect.id}${effect.running ? ' --yes' : ''}`;
+      case 'terminalRestage': return `mock: terminal.sh restage --id ${effect.id}`;
       case 'copyText': return `mock: copy ${effect.text}`;
       case 'deleteNote': return `mock: session.sh idea del --session ${effect.session} --name "${effect.name}"`;
       // one lane.sh call per lane, as realEffects runs them: its own --repo, and --closed for a closed lane
@@ -537,6 +539,15 @@ export function realEffects(opt: RealEffectsOptions): Effects {
         case 'serverDelete': {
           const {code, out} = await script('servers.sh', ['del', ...serverArgs(effect.server)]);
           return code === 0 ? ok(`deleted server "${serverName(effect.server)}"`) : bad(`could not delete server "${serverName(effect.server)}" (exit ${code})${tail(cleanText(out))}`);
+        }
+        // terminal.sh is the only writer; it refuses a close without --yes when the command started since the screen was drawn
+        case 'terminalClose': {
+          const {code, out} = await script('terminal.sh', ['close', '--id', String(effect.id), ...(effect.running ? ['--yes'] : [])]);
+          return code === 0 ? ok(`closed terminal "${effect.title}"`) : bad(`could not close terminal "${effect.title}" (exit ${code})${tail(cleanText(out))}`);
+        }
+        case 'terminalRestage': {
+          const {code, out} = await script('terminal.sh', ['restage', '--id', String(effect.id)]);
+          return code === 0 ? ok(`"${effect.title}" waits for your Enter again`) : bad(`could not stage "${effect.title}" again (exit ${code})${tail(cleanText(out))}`);
         }
         case 'copyText': {
           const text = webUrl(effect.text);

@@ -71,7 +71,7 @@ function panel(snap: ViewSnapshot, columns = 60, rows = 40) {
   };
 }
 const frame = (snap: ViewSnapshot, columns: number): string => {
-  const {lastFrame, unmount} = render(<App source={new MockSource(snap)} effects={mockEffects()} size={{columns, rows: 40}} />);
+  const {lastFrame, unmount} = render(<App source={new MockSource(snap)} effects={mockEffects} size={{columns, rows: 40}} />);
   const out = strip(lastFrame());
   unmount();
   return out;
