@@ -177,7 +177,8 @@ YAML
 out="$(dm feeder start --repo "$DM_REPO" --monitor mon2 --no-wait)"
 check_eq "feeder: it starts (or a tick started it first)" "1" "$(printf '%s\n' "$out" | grep -cE '^(STARTED|RUNNING) slo')"
 check_eq "feeder: the lane is marked at the start" "baa" "$(yq -r '.data.tags | join(",")' "$DM_DIR/mon2.yaml")"
-for _ in $(seq 1 50); do [ -s "$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" ] && break; sleep 0.2; done
+# class.json is the last file a push writes: the record is there before it
+for _ in $(seq 1 50); do [ -s "$DM_DIR/streams/lanes/mon2/s/slo/class.json" ] && break; sleep 0.2; done
 check_eq "feeder: its stream is released" "released" "$(jq -r .class "$DM_DIR/streams/lanes/mon2/s/slo/class.json" 2>/dev/null)"
 check "feeder: the point is written" '"y":42' "$(tr -d ' ' <"$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" 2>/dev/null)"
 dm feeder stop --repo "$DM_REPO" --monitor mon2 >/dev/null

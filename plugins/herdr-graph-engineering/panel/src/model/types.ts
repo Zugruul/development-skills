@@ -61,6 +61,8 @@ export interface GraphNode {
   readonly human: string | null;
   readonly gate: GateView | null;
   readonly progress: string;
+  /** Since when the node's agent start runs (view.json, a job of the engine); null when none runs. */
+  readonly starting_at?: string | null;
   /** When the node's last run started and ended (view.json, from the lane history); null when unknown. */
   readonly started_at?: string | null;
   readonly ended_at?: string | null;

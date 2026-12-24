@@ -12,11 +12,18 @@ mkdir -p "$TJ_P/tests" "$TJ_CNT"
 for d in scripts patterns roles skills references hooks opencode herdr-plugin.toml; do [ -e "$PLUGIN/$d" ] && ln -s "$PLUGIN/$d" "$TJ_P/$d"; done
 ln -s "$FIX" "$TJ_P/tests/fixtures"
 cp "$PLUGIN/tests/run-tests.sh" "$PLUGIN/tests/_lib.sh" "$PLUGIN/tests/_ghcache.sh" "$TJ_P/tests/"
-# each fake section marks itself running, records how many are running, waits 1 s and unmarks
+# each fake section marks itself running, records how many are running, waits 1 s and unmarks. With TJ_MEET=N it
+# waits first until N of them were seen running at one time (30 s at most), so a slow start of one is no miss
 for i in 1 2 3 4 5 6; do
     cat >"$TJ_P/tests/section-fake$i.sh" <<'FAKE'
 touch "$TJ_CNT/run.$$"
 ls "$TJ_CNT" | grep -c '^run\.' >>"$TJ_CNT/seen.$$"
+i=0
+while [ "${TJ_MEET:-0}" -gt 0 ] && [ ! -e "$TJ_CNT/met" ] && [ "$i" -lt 300 ]; do
+    n="$(ls "$TJ_CNT" | grep -c "^run\.")"
+    [ "$n" -lt "$TJ_MEET" ] || { echo "$n" >>"$TJ_CNT/seen.$$"; touch "$TJ_CNT/met"; }
+    sleep 0.1; i=$((i + 1))
+done
 sleep 1
 ls "$TJ_CNT" | grep -c '^run\.' >>"$TJ_CNT/seen.$$"
 rm -f "$TJ_CNT/run.$$"
@@ -32,14 +39,14 @@ tj_left() { [ -n "$(ls "$TJ_POOL" 2>/dev/null)" ] && ls "$TJ_POOL" || echo none;
 tj_wait() { local i=0 g=""; [ "$1" != -gone ] || { g=1; shift; }; while [ "$i" -lt 300 ]; do if [ -n "$g" ]; then [ -e "$1" ] || [ -L "$1" ] || return 0; else [ -e "$1" ] && return 0; fi; sleep 0.1; i=$((i + 1)); done; return 1; }
 
 # 1. the cap is applied: 6 sections, 2 at a time, never more than 2 running
-out="$(tj_run bash "$TJ_P/tests/run-tests.sh" --jobs 2 2>&1)"
+out="$(tj_run TJ_MEET=2 bash "$TJ_P/tests/run-tests.sh" --jobs 2 2>&1)"
 check "the first line names the job count" "run-tests: 6 sections, up to 2 at a time (host pool of 2, 0 held by other runs)" "$(head -1 <<<"$out")"
 check "the capped run passes" "ALL PASS" "$out"
 check "a run alone uses all of its jobs, never more" "2" "$(tj_max)"
 
 # 2. the env override, and the default max(2, CPUs / 2)
 rm -f "$TJ_CNT"/*
-out="$(tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" 2>&1)"
+out="$(tj_run TJ_MEET=3 HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" 2>&1)"
 check "HERDR_GRAPH_TEST_JOBS sets the job count" "6 sections, up to 3 at a time (host pool of 3," "$(head -1 <<<"$out")"
 check "at most 3 sections ran at once" "3" "$(tj_max)"
 tj_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
@@ -63,9 +70,9 @@ check_rc "a section with no SKIP line ends with ok" 1 "$(grep -cE '^SECTION fake
 rm -f "$TJ_P/tests/section-skips.sh"
 # 3. two runs at once share the pool: together they never run more than its 3 sections
 rm -f "$TJ_CNT"/*
-tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/a.out" 2>&1 &
+tj_run TJ_MEET=3 HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/a.out" 2>&1 &
 tj_a=$!
-tj_run HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/b.out" 2>&1
+tj_run TJ_MEET=3 HERDR_GRAPH_TEST_JOBS=3 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 fake3 fake4 fake5 fake6 >"$TJ_TMP/b.out" 2>&1
 wait "$tj_a"
 check "the first of two runs at once passes" "ALL PASS" "$(cat "$TJ_TMP/a.out")"
 check "the second of two runs at once passes" "ALL PASS" "$(cat "$TJ_TMP/b.out")"
@@ -119,7 +126,7 @@ sh -c 'exit 0' & tj_dead=$!; wait "$tj_dead"
 ln -s "$tj_dead" "$TJ_POOL/slot.1"
 sleep 30 & tj_other=$!
 ln -s "$tj_other" "$TJ_POOL/slot.2"
-out="$(tj_run HERDR_GRAPH_TEST_JOBS=2 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 2>&1)"
+out="$(tj_run TJ_MEET=2 HERDR_GRAPH_TEST_JOBS=2 bash "$TJ_P/tests/run-tests.sh" fake1 fake2 2>&1)"
 kill "$tj_other" 2>/dev/null; wait "$tj_other" 2>/dev/null
 check "a dead pid and a reused pid hold no token" "2 sections, up to 2 at a time (host pool of 2, 0 held by other runs)" "$(head -1 <<<"$out")"
 check "both sections ran at once on the freed tokens" "2" "$(tj_max)"
@@ -138,11 +145,11 @@ check "under a high load one section runs at a time" "1" "$(tj_max)"
 check "and the run leaves no token" "none" "$(tj_left)"
 rm -f "$TJ_CNT"/*
 echo "0.50 0.40 0.30 1/100 1" >"$TJ_TMP/loadavg"
-out="$(tj_run HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=4 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
+out="$(tj_run TJ_MEET=3 HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=4 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
 check "under a low load all its jobs run" "3" "$(tj_max)"
 rm -f "$TJ_CNT"/*
 echo "99.50 99.00 98.00 1/100 1" >"$TJ_TMP/loadavg"
-out="$(tj_run HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=0 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
+out="$(tj_run TJ_MEET=3 HERDR_GRAPH_TEST_LOADAVG="$TJ_TMP/loadavg" HERDR_GRAPH_TEST_MAX_LOAD=0 bash "$TJ_P/tests/run-tests.sh" --jobs 3 fake1 fake2 fake3 2>&1)"
 check "HERDR_GRAPH_TEST_MAX_LOAD=0 turns the bound off" "3" "$(tj_max)"
 check_absent "and the run names no load bound" "load average is under" "$out"
 tj_cpus="$(getconf _NPROCESSORS_ONLN 2>/dev/null || nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"

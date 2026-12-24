@@ -186,11 +186,22 @@ check_eq "the summary validates against \$defs/standupSummary" "" \
 echo "== view-standup.json: the engine writes it, only when it changes =="
 sstick() { (cd "$SS_REPO" && env -u HERDR_GRAPH_IN_TICK XDG_STATE_HOME="$SS_TMP/xs" PATH="$FIX/stub-herdr:$PATH" HERDR_STUB_DIR="$SS_TMP" \
     HERDR_GRAPH_NO_SIGNAL=1 NO_COLOR=1 TZ=UTC bash "$PLUGIN/scripts/engine.sh" tick --repo "$SS_REPO" --no-gh >/dev/null 2>&1); }
+# the tick reads the real clock, so these two CLOSED lanes have dates that count from today: a merge
+# inside the period of 14 days, and one outside it
+ssago() { date -u -d "$1 days ago" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -v"-$1d" +%Y-%m-%dT%H:%M:%SZ; }
+ssmerged() { # lane number days-ago
+    local m s; m="$(ssago "$3")" s="$(ssago "$(($3 + 1))")"
+    ssnew "$1" closed "$(jq -cn --argjson p "$(pr "$2" MERGED "feat: closed $1" "$m" "$s")" --argjson e1 "$(ent 1 started "$s" 'x')" --argjson e2 "$(ent 2 'done' "$m" "PR #$2 merged" "https://github.com/o/r/pull/$2")" --arg m "$m" --arg s "$s" \
+        '{state: "closed", created: $s, history: ["\($m) lane closed"], facts: {pr: {state: "UNKNOWN"}, own_prs: [$p]}, standup: {entries: [$e1, $e2]}}')"
+}
+ssmerged inside 501 1; ssmerged outside 502 20
 sstick
 check_rc "the tick writes view-standup.json beside view.json" 0 "$([ -f "$SS_DIR/view-standup.json" ] && echo 0 || echo 1)"
 check_eq "it validates against \$defs/standupSummary" "" \
     "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def standupSummary -f "$PLUGIN/tests/view-schema.jq" "$SS_DIR/view-standup.json" 2>&1)"
-check "it holds a CLOSED lane's merge" '"n":1,' "$(cat "$SS_DIR/view-standup.json")"
+check "it holds a CLOSED lane's merge" '"n":501,' "$(cat "$SS_DIR/view-standup.json")"
+check_eq "a CLOSED lane's merge outside the period is read and left out" "read|0" \
+    "$(grep -q '/outside.yaml' "$SS_DIR/view-standup.lanes" && echo read)|$(grep -c '"n":502,' "$SS_DIR/view-standup.json")"
 check_eq "view.json: a title entry is not in the lane's entries (tab 6) nor in its unshared count" '[[],1]' \
     "$(jq -c '.[] | select(.lane == "tka") | .standup | [[.entries[] | select(.type == "title")], .unshared]' "$SS_DIR/view.json")"
 sstick

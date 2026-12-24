@@ -53,6 +53,9 @@ test('a node whose agent has no brief yet: the card says it waits for its brief,
   const starting = {...ENTRY, nodes: [{node: 'impl', status: 'starting', agent: 'claude-impl', live: 'idle', progress: 'waits for its brief'}, {node: 'tests', status: 'waiting'}]};
   assert.equal(nowText(lanesOf(starting)[0]!), 'now: impl (waits for its brief)');
   assert.match(textsOf([starting]), /now: impl \(waits for its brief\)/);
+  const runs = {...ENTRY, nodes: [{node: 'impl', status: 'starting', progress: 'its start runs; waits for its brief', starting_at: '2026-12-01T00:00:00Z'}]};
+  assert.equal(nowText(lanesOf(runs)[0]!, '2026-12-01T00:03:10Z'), 'now: impl (its start runs 3m; waits for its brief)');
+  assert.match(textsOf([runs]), /now: impl \(its start runs <1m; waits for its brief\)/);
   const both = {...ENTRY, nodes: [{node: 'a', status: 'running', agent: 'x', live: 'working'}, {node: 'b', status: 'starting', progress: 'waits for its brief'}]};
   assert.equal(nowText(lanesOf(both)[0]!), 'now: a (x working); b (waits for its brief)');
   const old = {...ENTRY, nodes: [{node: 'impl', status: 'starting'}]};

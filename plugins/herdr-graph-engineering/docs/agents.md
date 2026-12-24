@@ -103,9 +103,16 @@ The engine answers the folder trust dialog itself when you gave a standing answe
 
 ### An agent that waits for its brief
 
-A node runs only after its agent got the brief. Before that the node is `starting`, and the panel and `engine.sh why` say `waits for its brief`.
+A node runs only after its agent got the brief. Before that the node is `starting`, and the panel and `engine.sh why` say `waits for its brief`. While the start runs, they also say so, and for how long: `its start runs 2m; waits for its brief`.
 
-A start can stop halfway, for example when the engine's step runs out of time. The next step goes on from the last finished one: it uses the same agent, writes the complete brief and sends it once. You do nothing.
+A start runs in the background, so other engine commands do not wait for it:
+
+- At most 3 agent starts run at the same time on your computer. For another lane, `engine.sh why` says `3 agent starts run now`. That lane starts when one of them ends. To change the limit, set `HERDR_GRAPH_START_JOBS`.
+- A start that runs longer than 300 seconds is stopped, and you get an event. Then it goes on. To change this time, set `HERDR_GRAPH_START_LIMIT`.
+- When you pause the lane during a start, the agent gets no brief until you resume the lane.
+- When you close the lane during a start, the start stops first, and its agent is closed with the lane.
+
+A start can stop halfway, for example when the computer restarts. The next step goes on from the last finished one: it uses the same agent, writes the complete brief and sends it once. You do nothing.
 
 The engine does not send the brief when:
 

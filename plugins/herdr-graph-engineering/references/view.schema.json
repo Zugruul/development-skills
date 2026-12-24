@@ -261,7 +261,7 @@
     },
 
     "nodeStatus": {
-      "description": "starting: the engine claimed the node and its agent starts (a front end draws it as running).",
+      "description": "starting: the engine claimed the node and its agent starts, as a job of the engine (starting_at: since when; a front end draws it as running).",
       "enum": ["waiting", "starting", "running", "done", "failed", "blocked", "skipped"]
     },
     "node": {
@@ -295,6 +295,7 @@
         "ref": {"description": "The result's file or URL; a running gate's log.", "$ref": "#/$defs/text"},
         "summary": {"$ref": "#/$defs/text"},
         "gate": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/gateFacts"}]},
+        "starting_at": {"description": "Since when its agent start runs (a job of the engine); null when none runs.", "$ref": "#/$defs/time"},
         "started_at": {"$ref": "#/$defs/time"},
         "ended_at": {"$ref": "#/$defs/time"},
         "runs": {"description": "The last 10 runs, newest first.", "type": "array", "items": {"$ref": "#/$defs/run"}},

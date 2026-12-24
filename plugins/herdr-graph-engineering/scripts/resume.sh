@@ -310,6 +310,10 @@ def donenext($l):
       + (if any(($l.done_extra // [])[]; .met != true and .superseded == null)
          then " (an unmet extra criterion keeps the lane open; one marked --after-merge holds the merged lane open until it is met; another one becomes a follow-up at the merge)"
          else "" end);
+# the starts that run now (view.json starting_at), each with its time: the engine does the rest
+def starts: [.nodes[] | select(.status == "starting" and (.starting_at // null) != null)
+    | ([now - (.starting_at | try fromdate catch now), 0] | max | floor) as $s
+    | "\(.node): its start runs for \(if $s < 120 then "\($s) s" else "\($s / 60 | floor) min" end)"];
 def next:
     . as $l
     | [.nodes[] | select(.status == "running" or (.status == "blocked" and .agent != "" and .live == "blocked"))] as $run
@@ -332,6 +336,7 @@ def next:
           elif .live == "blocked" then "\(.agent) is blocked: read its screen, lane.sh ask, ask the user"
           elif .live == "working" then "wait: the watcher wakes you when \(.agent) changes"
           else "\(.agent) has settled (\(.live)): read its screen for NODE \(.node) RESULT, check it, record it" end ] | join("; ")
+      elif (starts | length) > 0 then "wait: \(starts | join("; ")); the engine sends its brief, so do not start or prompt that agent"
       elif ($failed | length) > 0 then [ $failed[] | "lane.sh retry --lane \($l.lane) --node \(.node)" ] | join("; ")
       elif (.finished | not) and ($unmet | length) > 0 and .pr_merged == null and .waiting_merge != "" then
         "wait to merge: \(.waiting_merge)"
@@ -357,6 +362,7 @@ def block:
                  + (retry_text(.retries; .max) | if . != "" then " " + . else "" end)
                  + (if .ref != "" then " \(.ref)" else "" end)] | join(" → "))",
     (if any(.nodes[]; .agent != "") then "  agents: \([.nodes[] | select(.agent != "") | "\(.agent) (\(.node)) \(if .live == "" then "gone" else .live end)"] | join("; "))" else empty end),
+    (starts[] | "  start: \(.)"),
     ((.open_goals // [])[] | "  goal: \(.node) (open): \(.text | one)"),
     (if .question != "" then "  question: \(.question | one)" else empty end),
     ((.attention // [])[] | "  attention: \(. | one)"),

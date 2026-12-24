@@ -332,7 +332,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
   // a paused lane: why, one line cut to the width; then an agent that still works
   if (l.section === 'paused') rows.push({kind: 'last', id: `L${key}${ID_SEP}paused`, key, text: fit(pauseLine(l), w), first: true});
   const works = worksText(shownLane(l));
-  const worker = works ? `now: ${works}` : nowText(shownLane(l));
+  const worker = works ? `now: ${works}` : nowText(shownLane(l), now);
   if (worker) wrapped('last', `L${key}${ID_SEP}now`, worker);
   // a LANDABLE lane: why it has not merged yet, one line cut to the width (the engine's next step)
   const waiting = waitingText(l);

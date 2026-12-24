@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Hermetic stand-in for the herdr CLI, in bash + jq. State lives in $HERDR_STUB_DIR/state.json:
 #   {"agents": {key: {...agent fields, "script": [states], "screen": "..."}}, "busy": N,
-#    "start": "ok|not_ready", "start_delay": seconds or {name: seconds}, "prompt": "ok|silent|stalled|blocked",
+#    "start": "ok|not_ready", "start_delay": seconds, "hold" or {name: seconds}, "prompt": "ok|silent|stalled|blocked",
+#    "prompt_delay": seconds or "hold", "start_cwd": "pane" (a new agent works in the folder of its pane; else /w),
 #    "workspaces": [...], "worktrees": [...], "root": "/repo"}
 # Every call is appended to $HERDR_STUB_DIR/calls.log.
 set -uo pipefail
@@ -15,6 +16,16 @@ printf '%s\n' "$*" >>"$d/calls.log"
 [ "${1:-} ${2:-}" != "agent start" ] || [ "${3:-}" = --help ] || [ -z "${CLAUDE_AUTOCOMPACT_PCT_OVERRIDE+x}" ] ||
     printf 'inherited CLAUDE_AUTOCOMPACT_PCT_OVERRIDE=%s\n' "$CLAUDE_AUTOCOMPACT_PCT_OVERRIDE" >>"$d/calls.log"
 
+# answer_wait DELAY: the answer takes DELAY seconds; "hold": it comes once the test makes $HERDR_STUB_DIR/answer.go
+# (300 s at most), so a check that needs the call still running never races a busy host
+answer_wait() {
+    local i=0
+    case "$1" in
+        0) ;;
+        hold) while [ -d "$d" ] && [ ! -e "$d/answer.go" ] && [ "$i" -lt 3000 ]; do sleep 0.1; i=$((i + 1)); done ;;
+        *) sleep "$1" ;;
+    esac
+}
 st() { jq -c '.agents //= {}' "$state"; }
 save() { # json
     printf '%s' "$1" >"$state.tmp" && mv "$state.tmp" "$state"
@@ -58,6 +69,19 @@ if [ "${1:-} ${2:-} ${3:-}" = "agent start --help" ]; then
     exit 0
 fi
 cmd="${1:-} ${2:-}"
+# one call at a time reads and writes state.json (start jobs call this stub at one time): a noclobber file,
+# freed at the end or before a delay; one left by a stopped call is taken over after about 5 s
+unlock_state() { [ -z "${STUB_LOCKED:-}" ] || { STUB_LOCKED=""; rm -f "${d:?}/state.lock"; }; }
+case "$cmd" in
+    "agent list" | "agent read" | "workspace list" | "worktree list" | "pane list" | "pane read" | "pane get" | "pane layout" | "tab get" | "pane wait-output") ;;
+    *)
+        i=0
+        while ! (set -C; : >"$d/state.lock") 2>/dev/null; do
+            i=$((i + 1)); [ "$i" -lt 100 ] || { rm -f "${d:?}/state.lock"; i=0; }
+            sleep 0.05
+        done
+        STUB_LOCKED=1; trap unlock_state EXIT ;;
+esac
 case "$cmd" in
     # without last_prompt (the stub's record of the brief, which real Herdr does not list)
     "agent list") ok "$(st | jq -c '{agents: [.agents[] | del(.last_prompt)]}')" ;;
@@ -118,9 +142,10 @@ case "$cmd" in
             .agents[$n] = {name: $n, pane_id: $p, tab_id: (($p | split(":")[0]) + ":t1"),
                            workspace_id: ($p | split(":")[0]), agent: $k,
                            agent_status: (if $m == "not_ready" then "blocked" else "idle" end),
-                           state_change_seq: 1, cwd: "/w",
+                           state_change_seq: 1, cwd: (if .start_cwd == "pane" then ([(.pane_list // [])[] | select(.pane_id == $p) | .cwd // empty][0] // "/w") else "/w" end),
                            screen: (if $m == "not_ready" then "Do you trust this folder?" elif $k == "agy" then "────────────\n>\n────────────\n? for shortcuts" else "" end)}')"
         save "$new"
+        unlock_state
         # HERDR_STUB_ON_START: a command run as the started agent's session start (its hooks), in the
         # env its pane was created with (tab create --env), then state.shell_env on top (what a shell
         # start file exports before the agent starts)
@@ -132,7 +157,7 @@ case "$cmd" in
         # state.start_delay = N, or {name: N}: the agent is made, then the answer takes N seconds (a
         # slow real start that Herdr completes while the client may be stopped before it sees it)
         sd="$(st | jq -r --arg n "$name" '.start_delay // 0 | if type == "object" then .[$n] // 0 else . end')"
-        [ "$sd" = 0 ] || sleep "$sd"
+        answer_wait "$sd"
         ok "$(printf '%s' "$new" | jq -c --arg n "$name" '{type: "agent_started", agent: .agents[$n]}')" ;;
     "agent prompt")
         k="$(find_key "$3")"
@@ -145,6 +170,8 @@ case "$cmd" in
                 | .agents[$k].state_change_seq = ((.agents[$k].state_change_seq // 0) + 1) else . end
             | .agents[$k].last_prompt = $t')"
         save "$new"
+        # state.prompt_delay = N: the text is in, then the answer takes N seconds
+        pd="$(st | jq -r ".prompt_delay // 0")"; unlock_state; answer_wait "$pd"
         ok '{"type":"prompt_submitted"}' ;;
     "pane run")
         # Records the typed text. With state.pane_exec true the stub's "shell" runs it for real,
