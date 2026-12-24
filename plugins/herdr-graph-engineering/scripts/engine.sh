@@ -1420,18 +1420,40 @@ post_check_do() {
         "$n" "$node" "${ref:--}" "$r" "$n" "$node" "${id:-<the review id in $ref>}" "$sum" "$posting" "$r" "$n" "$node" "${ref:--}"
 }
 
+# terminal_waits REPO LANE NODE: the number of a prepared terminal (terminal.sh) that this node waits for: it
+# waits for the user's Enter, or it runs. Nothing (exit 1) when there is none
+terminal_waits() {
+    local tf
+    tf="$(state_root)/terminals.json"
+    [ -f "$tf" ] || return 1
+    jq -er --arg r "$1" --arg l "$2" --arg n "$3" '[.terminals[]? | select(.repo == $r and .lane == $l and .node == $n and (.state | IN("waiting", "running"))) | .id][0] // empty' "$tf" 2>/dev/null
+}
+# terminals_ask REPO LANE WORD: nothing closes the tab of a prepared terminal that runs: the user is asked
+# first, also for a force close. WORD: what is refused
+terminals_ask() {
+    local out
+    [ -e "$(state_root)/terminals.json" ] || return 0
+    out="$(bash "$HERE/terminal.sh" lane-running --repo "$1" --lane "$2" 2>/dev/null)" || return 0
+    die "$3: $(paste -s -d ',' - <<<"$out" | sed 's/,/, /g') runs in lane $2; ask the user first: wait for its end, or terminal.sh close --id N --yes on their word" 6
+}
+
 # nudge_stopped REPO FILE: a running agent node whose agent settled with no RESULT line and no work
 # of its own left (the view's drift "stopped": drift.sh judged its screen, so a background shell it
 # waited on has ended) gets one prompt per run: read what finished and go on, then end as the brief
 # says. Recorded as a lane note "nudged <node> run <run>", so a run is nudged once; after that each
 # tick says it as a DO line (stopped) with the lane's commands, so it raises an orchestrator event.
 nudge_stopped() {
-    local r="$1" f="$2" lj n ve node agent run pane tf out rc
+    local r="$1" f="$2" lj n ve node agent run pane tf out rc term
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     lane_fields "$lj"; n="$LF_LANE"
     view_entry "$n" "{}"; ve="$VE"
     while IFS=$'\x1f' read -r node agent run; do
         [ -n "$node" ] && [ -n "$agent" ] && [ -n "$run" ] || continue
+        # its command waits in a prepared terminal: the end of that wakes the orchestrator, no nudge
+        if term="$(terminal_waits "$r" "$n" "$node")"; then
+            printf 'WAIT %s %s waits for terminal %s (terminal.sh list)\n' "$n" "$node" "$term"
+            continue
+        fi
         # nudged once and still stopped: a DO line at every tick (one orchestrator event), with the
         # lane's own commands, so a finished agent with no RESULT line never waits unseen
         if jq -e --arg t "nudged $node run $run" 'any((.notes // [])[]; .text == $t)' >/dev/null <<<"$lj"; then
@@ -3268,6 +3290,8 @@ loop() {
             # the state of the servers in the graph panel (servers.sh check): only when there is one, in the
             # background, before the steps that can fail. It asks an address at most once in 60 s
             [ ! -e "$LOOP_STATE/servers.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/servers.sh" check </dev/null >/dev/null 2>&1 &)
+            # a prepared terminal whose program is gone is lost (terminal.sh check): it can raise an event
+            [ ! -e "$LOOP_STATE/terminals.json" ] || (env -u HERDR_GRAPH_IN_TICK bash "$HERE/terminal.sh" check </dev/null >/dev/null 2>&1 &)
             # the GitHub facts first: ghfacts.sh keeps its own interval (HERDR_GRAPH_GH_EVERY) and backoff
             loop_run "$glim" "ghfacts.sh fetch" env -u HERDR_GRAPH_IN_TICK bash "$HERE/ghfacts.sh" fetch || { loop_backoff; continue; }
             # a test run's loop whose scratch folder went away during the fetch or the tick ends now,
@@ -5379,6 +5403,7 @@ close_lane() {
     [ -f "$f" ] || die "NO LANE: $lane" 6
     lj="$(read_json "$f")"
     st="$(jq -r '.state // ""' <<<"$lj")"
+    terminals_ask "$r" "$n" "NOT CLOSED"
     # --abandon: an unfinished (or paused) lane ends, only on the user's word, recorded; the same
     # release of owned entries (a checkout with changes is never removed); the branch and the pull
     # request stay as they are
@@ -5477,6 +5502,8 @@ close_lane() {
     while IFS= read -r path; do
         [ -z "$path" ] || ui_hub_release "$r" --worktree "$path" >/dev/null
     done < <(jq -r '(.owned // [])[] | select(.kind == "worktree") | .path // ""' <<<"$lj")
+    # its prepared terminals that do not run leave first, so the end of their tab is no lost terminal
+    [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-closed --repo "$r" --lane "$n" >/dev/null 2>&1
     release_owned "$r" "$n" "$f"
     if [ -n "$fails" ]; then
         lane_sh note --repo "$r" --lane "$n" --text "close failed: $fails" >/dev/null
@@ -5666,6 +5693,7 @@ release)
     release_gone "$r" "$lane" "$f"
     why="$(unsure_entries "$(read_json "$f")")"
     [ -z "$why" ] || die "NOT RELEASED: $why; ask the user" 6
+    terminals_ask "$r" "$lane" "NOT RELEASED"
     release_owned "$r" "$lane" "$f"
     if [ -n "$fails" ]; then
         lane_sh note --repo "$r" --lane "$lane" --text "release failed: $fails" >/dev/null
