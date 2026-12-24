@@ -225,6 +225,10 @@ dm lane new --repo "$DM_REPO" --lane mon3 --pattern monitor --idea "plain" --own
 dm monitor push --repo "$DM_REPO" --monitor mon3 --stream load --value 3 >/dev/null
 check_eq "unmarked: no class file" "no" "$([ -f "$DM_DIR/streams/lanes/mon3/s/load/class.json" ] && echo yes || echo no)"
 
+# the panel reads the mark of a cleared lane from these lines of its file (panel/src/source/lane-marks.ts)
+check_eq "a marked lane's file: the mark as top-level lines" "data:|  tags:|    - baa" "$(grep -A2 '^data:' "$DM_DIR/mon.yaml" | sed 's/["]//g' | paste -sd'|' -)"
+check_eq "a plain lane's file has no such line" "" "$(grep '^data:' "$DM_DIR/mon3.yaml")"
+
 echo "-- cross-lane watchers skip a protected lane"
 dm lane new --repo "$DM_REPO" --lane alpha --pattern investigate --idea "plain work" --owner graph >/dev/null
 dm lane new --repo "$DM_REPO" --lane beta --pattern investigate --idea "marked work" --owner graph >/dev/null
