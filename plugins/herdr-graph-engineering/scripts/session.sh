@@ -53,7 +53,7 @@
 #                                         prune.sh): ON by default; scopes as automerge; HERDR_GRAPH_PRUNE=off
 #                                         turns the default off
 #   session.sh setting NAME on|off|status|clear [--repo DIR [--lane L]]
-#                                         the one command for every setting: afk, auto-ask, auto-merge, auto-done,
+#                                         the one command for every setting: afk, auto-ask, wait-guard, auto-merge, auto-done,
 #                                         auto-close, auto-open-plans, auto-open-files, close-on-merge, prune, auto-update, feedback, session-monitor, ignore-ci, ci-local, gates (the toggle
 #                                         commands are its aliases). Below every session level, the committed
 #                                         <checkout>/.herdr-graph/settings.yaml gives ignore-ci (and gate);
@@ -108,6 +108,17 @@
 #                                         each new NEEDS YOU item is an event that says to ask the user
 #                                         at once (references/auto-ask.md); HERDR_GRAPH_AUTO_ASK=off turns
 #                                         the default off
+#   session.sh setting wait-guard on|off|status   (alias: session.sh waitguard)
+#                                         the hook that stops a foreground wait of 5 s or more in the
+#                                         orchestrator's chat (hook.sh send): ON by default, session scope
+#                                         only; HERDR_GRAPH_WAIT_GUARD=off turns the default off
+#   session.sh chat-rules given [--fresh] | stopped [--value CLIENT] | forget | status
+#                                         the proof that the chat uses the chat rules (src/chatrules.sh), key
+#                                         chatrules: given records the number of references/chat-rules.md and
+#                                         when the chat got it (--fresh: a new or compacted chat, so its count
+#                                         starts again); stopped counts a denied wait and prints RULES when the
+#                                         rules must go to the chat with it, NEEDS when it added a NEEDS YOU
+#                                         item; forget: the chat did not get them; status: one line
 #   session.sh autoupdate on|off|status [--repo DIR]
 #                                         auto-update (off by default; only the auto-update skill sets it), for
 #                                         the session or one repository (self-update.sh); a plain "off" turns
@@ -167,6 +178,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/panes.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # shellcheck source=src/prefs.sh
 . "$HERE/src/prefs.sh"
 # shellcheck source=src/files.sh
@@ -174,10 +187,10 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard
 
-USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|afk|autoask|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
+USAGE="session.sh set|add|del|idea|show|path|find|stamp|rename-lane|migrate-queued|setting|chat-rules|afk|autoask|waitguard|sessionmonitor|closedkeep|prabbrev|automerge|autodone|autoclose|autoopenplans|autoopenfiles|closeonmerge|prune|autoupdate|ignore-ci|ci-local|gates|gate-policy|preferredagents|artifactproofs|autoresolve [--session NAME] [options] (see the header of session.sh)"
 LISTS="standing queued renames notes files needs"
 args=() prompts=() nfiles=()
-session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0
+session="graph" key="" value="" list="" name="" name_given=0 text="" title="" lane="" repo="" ref="" id="" pane="" as_json=0 tiers="1,2" cleanup=false lanes="" queued=true until="" group=0 fresh=0
 pattern="solo" pattern_given=0 why="" words="" gate="" mafter="user" to="" method=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -199,6 +212,7 @@ while [ $# -gt 0 ]; do
             prompts+=("$2"); shift 2 ;;
         --file) need_value "$1" $#; nfiles+=("$2"); shift 2 ;;
         --group) group=1; shift ;;
+        --fresh) fresh=1; shift ;;
         --lane) need_value "$1" $#; lane="$2"; shift 2 ;;
         --repo) need_value "$1" $#; repo="$2"; shift 2 ;;
         --ref) need_value "$1" $#; ref="$2"; shift 2 ;;
@@ -224,7 +238,7 @@ done
 [ "${#args[@]}" -ge 1 ] || usage "$USAGE"
 cmd="${args[0]}" sub="${args[1]:-}"
 case "$cmd" in
-    idea | afk | autoask | sessionmonitor | closedkeep | prabbrev | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs | autoresolve) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
+    idea | chat-rules | afk | autoask | waitguard | sessionmonitor | closedkeep | prabbrev | automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | autoupdate | ignore-ci | ci-local | gates | gate-policy | preferredagents | artifactproofs | autoresolve) [ "${#args[@]}" -eq 2 ] || usage "$USAGE" ;;
     setting) [ "${#args[@]}" -eq 3 ] || usage "$USAGE" ;;
     *) [ "${#args[@]}" -eq 1 ] || usage "$USAGE" ;;
 esac
@@ -425,6 +439,7 @@ setting)
         auto-merge | auto-done | auto-close | auto-open-plans | auto-open-files | close-on-merge | auto-update) exec bash "$0" "$(printf '%s' "$name" | tr -d -)" "$value" ${rest[@]+"${rest[@]}"} ;;
         afk) exec bash "$0" afk "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-ask) exec bash "$0" autoask "$value" ${rest[@]+"${rest[@]}"} ;;
+        wait-guard) exec bash "$0" waitguard "$value" ${rest[@]+"${rest[@]}"} ;;
         session-monitor) exec bash "$0" sessionmonitor "$value" ${rest[@]+"${rest[@]}"} ;;
         closed-keep) exec bash "$0" closedkeep "$value" ${rest[@]+"${rest[@]}"} ;;
         pr-abbrev) exec bash "$0" prabbrev "$value" ${rest[@]+"${rest[@]}"} ;;
@@ -433,7 +448,7 @@ setting)
         preferred-agents) exec bash "$0" preferredagents "$value" ${rest[@]+"${rest[@]}"} ;;
         artifact-proofs) exec bash "$0" artifactproofs "$value" ${rest[@]+"${rest[@]}"} ;;
         auto-resolve-conflicts) exec bash "$0" autoresolve "$value" ${rest[@]+"${rest[@]}"} ;;
-        *) usage "session.sh setting afk|auto-ask|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs|auto-resolve-conflicts on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR]; pr-abbrev: ABBR, clear or status --repo DIR)" ;;
+        *) usage "session.sh setting afk|auto-ask|wait-guard|auto-merge|auto-done|auto-close|auto-open-plans|auto-open-files|close-on-merge|prune|auto-update|feedback|session-monitor|ignore-ci|ci-local|gates|gate-policy|preferred-agents|artifact-proofs|auto-resolve-conflicts on|off|status [--repo DIR [--lane L]] (preferred-agents: directives, status or clear; gate-policy: a preset, custom --text T, status or clear; --pattern TYPE; closed-keep: N, all, clear or status [--repo DIR]; pr-abbrev: ABBR, clear or status --repo DIR)" ;;
     esac ;;
 closedkeep)
     # closed-keep (src/afk.sh closedkeep_state): a repository value or the user default, never a session's
@@ -512,6 +527,24 @@ autoask)
         on | off) update '.autoask = $v' --arg v "$sub"; printf 'AUTO-ASK %s for this session\n' "$sub" ;;
         status) printf 'AUTO-ASK %s\n' "$(autoask_state "$session")" ;;
         *) usage "session.sh autoask on|off|status" ;;
+    esac ;;
+waitguard)
+    [ -z "$repo$lane" ] || die "wait-guard has the session scope only: no --repo or --lane" 2
+    case "$sub" in
+        on | off) update '.waitguard = $v' --arg v "$sub"; printf 'WAIT-GUARD %s for this session\n' "$sub" ;;
+        status) printf 'WAIT-GUARD %s\n' "$(waitguard_state "$session")" ;;
+        *) usage "session.sh setting wait-guard on|off|status" ;;
+    esac ;;
+chat-rules)
+    [ "$sub" = status ] || [ -f "$file" ] || die "NO SESSION $session ($file)" 6
+    case "$sub" in
+        given) update "$CHAT_RULES_GIVEN_JQ" --argjson n "$(chat_rules_number)" --argjson fresh "$fresh" ;;
+        forget) update 'del(.chatrules)' ;;
+        stopped)
+            update "$CHAT_RULES_STOPPED_JQ" --argjson n "$(chat_rules_number)" --argjson t "$(date +%s)" --arg client "$value"
+            jq -r '.chatrules.act // empty' "${file%.yaml}.json" ;;
+        status) chat_rules_line "$session" ;;
+        *) usage "session.sh chat-rules given [--fresh] | stopped [--value CLIENT] | forget | status" ;;
     esac ;;
 automerge | autodone | autoclose | autoopenplans | autoopenfiles | closeonmerge | prune | ignore-ci | ci-local | gates)
     root=""

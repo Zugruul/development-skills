@@ -62,5 +62,7 @@ Run `bash scripts/drift.sh` first for most problems. It prints each place where 
 | --- | --- | --- |
 | After a compaction, the orchestrator does not know its lanes. | No hook or plugin brought the resume block back. | Run `bash <plugin>/scripts/resume.sh`, or start the orchestrate skill again. |
 | After an update, new skills or hooks do not work. | The chat still has the old plugin loaded. | Restart the orchestrator chat. In Claude Code you can use `/reload-plugins`. In Codex, trust the changed hooks. |
+| The orchestrator's command ends with `STOPPED by chat rules`. | The command waits 5 s or more in the foreground, and the chat could not answer you meanwhile. | Nothing: the chat runs it in the background or ends its turn. To turn the hook off: `/herdr-graph-engineering:settings wait-guard off`. |
+| After an update, the orchestrator still runs a plain `sleep` in the foreground. | The chat still has hook files from before the chat rules. They miss a command that names no `herdr`. | `/reload-plugins` in Claude Code, a new chat in Codex (trust the hooks again), a new start of OpenCode. |
 | An OpenCode orchestrator is not woken. | The push was not checked against OpenCode's screen. | Install the OpenCode plugin (`opencode/herdr-graph.js`) with `install-skills.sh`. |
 | A Codex orchestrator is not woken. | Codex has no waiter. Only the Herdr plugin's push wakes it. | Install the Herdr plugin. See [The Herdr panel](panel.md). |

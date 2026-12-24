@@ -42,7 +42,14 @@ You may commit and push the lane branch without asking, and the lane's implement
 
 - The user says merge: `lane.sh answer --lane L --id N --text "Merge it"`. A plain "merge it" or yes runs `merge.sh run --words`, which opens the lane again and makes every merge check (`hotfix.md`, "Input merge=off"). `--by afk` is refused.
 - Any other answer keeps the lane DONE, and the question is not asked again. To merge it later: `merge.sh run --lane L --words "<the user's words>"`.
-- A new run of a node (`engine.sh start`, `lane.sh node --status running`, `lane.sh retry`) opens the lane again too: its state follows its nodes, and it is DONE again when its definition holds. A lane whose pull request is merged or closed stays final.
+- A new run of a node (`engine.sh start`, `lane.sh node --status running`, `lane.sh retry`) opens the lane again too: its state follows its nodes, and it is DONE again when its definition holds.
+
+**A DONE lane opens again for new work**, with no open pull request needed (a monitor lane never does):
+
+- A node runs again, as above: the state follows its nodes.
+- A done item is added with `lane.sh done-extra --text T` after the lane became DONE: the lane is WORKING, its reason and next step say `not met: <items>`, and it stays there until each such item is met (`--met N`). An item from before the DONE opens nothing. One added with `--after-merge` opens nothing either: the lane stays DONE and no setting closes it ("Work planned after the merge", below).
+- It is DONE again when its definition holds. A lane that the user made done (`engine.sh done`) needs their word again.
+- After a merged or closed pull request, this is re-opened work ([rework.md](rework.md)).
 
 **A lane with several pull requests** (its `pr:` and the ones attached with `lane.sh pr --add` or a node's ref) is done only when all of them are finished. While one is still open (a draft counts as open; one closed without a merge does not), a MERGED lane stays MERGED: neither auto-done nor close-on-merge moves it on, and the tick prints `WAIT <lane> merged, but PR #N still open`. When the engine made such a lane DONE before (by close-on-merge or auto-done), the next tick moves it back to the state its nodes give, LANDABLE when every node passed, with the reason `not done: PR #N, #M still open`. A lane the user made done (`engine.sh done --yes`) or restored stays DONE, and so does a lane whose definition ends before the merge.
 

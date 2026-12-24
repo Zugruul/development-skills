@@ -21,6 +21,8 @@
 #   tool          a shell call ended: a pull request it closed (gh pr close) is attached to the lane
 #   send          (also in the orchestrator's pane) before a shell call that runs herdr agent prompt or the
 #                 like: the target's next message is not the user's (src/herdr.sh send_mark)
+#                 In the orchestrator's pane only: a foreground wait of 5 s or more is denied (exit 2,
+#                 wait_guard below). OpenCode's plugin adds --client opencode
 #   stop and tool attach each PR URL of a RESULT line, or closed, also outside a run (link_prs)
 #
 # In the orchestrator's pane:
@@ -31,6 +33,11 @@
 #           (never "still away?"), do what it asks, and name the afk off command. A click in the graph
 #           panel ([start], an answer, a close) is the user, there for that item: one question dialog
 #           with previews for it, and AFK stays on
+#           A session whose chat rules are older than this copy's (references/chat-rules.md) gets them
+#           with its next message, one time
+#   send    a command that waits 5 s or more in the foreground (src/waits.awk) is denied: the chat could
+#           answer nobody meanwhile. It only denies: it never answers allow and never changes a command.
+#           The client's own background, a subagent and the setting wait-guard off let it through
 HERE="${BASH_SOURCE[0]%/*}"
 # the start, for the operation time log (src/optime.sh): a builtin, before the first exit
 HOOK_T0="${EPOCHREALTIME:-}"
@@ -39,10 +46,36 @@ key="${HERDR_PANE_ID//[^A-Za-z0-9]/_}"
 panes="${XDG_STATE_HOME:-$HOME/.local/state}/herdr-graph/panes"
 [ -f "$panes/$key.lane" ] || [ -f "$panes/$key.orch" ] || exit 0
 
-# before every shell call of a graph pane: one that names no herdr leaves with no tool run
+# manifest_version SCRIPTS-FOLDER: MV, the version of that copy of the plugin; builtins only
+manifest_version() {
+    local l=""
+    MV=""
+    while IFS= read -r l; do
+        [[ ! "$l" =~ \"version\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]] || { MV="${BASH_REMATCH[1]}"; return 0; }
+    done <"$1/../.claude-plugin/plugin.json"
+} 2>/dev/null
+# send_look: 0 when the call needs a look: it names herdr or, in the orchestrator's pane, a word of a wait
+# (src/wait-words). The client can still run the hook files of the version before an update, and only the
+# new copy knows its own words: while the engine loop runs another version, each call goes on to it
+# (copy_handover). Builtins only, as it runs before every shell call
+send_look() {
+    local w="" code="" mine=""
+    case "$input" in *herdr*) return 0 ;; esac
+    [ -f "$panes/$key.orch" ] || return 1
+    while IFS= read -r w; do
+        [ -n "$w" ] || continue
+        case "$input" in *"$w"*) return 0 ;; esac
+    done <"$HERE/src/wait-words"
+    IFS= read -r code <"$panes/../loop.code"
+    [ -n "$code" ] && [ "$code" != "$HERE" ] || return 1
+    manifest_version "$HERE"; mine="$MV"
+    manifest_version "$code"
+    [ -n "$MV" ] && [ "$MV" != "$mine" ]
+} 2>/dev/null
+# before every shell call of a graph pane: one that needs no look leaves with no tool run
 if [ "${1:-}" = send ]; then
     IFS= read -r -d '' input || :
-    case "$input" in *herdr*) ;; *) exit 0 ;; esac
+    send_look || exit 0
     exec <<<"$input" # read again below, or by the copy this hands over to
 fi
 HERE="$(cd "$HERE" 2>/dev/null && pwd)" || exit 0
@@ -63,6 +96,8 @@ export HERDR_GRAPH_PANEL=1
 . "$HERE/src/result.sh"
 # shellcheck source=src/afk.sh
 . "$HERE/src/afk.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
 epoch_guard --hook
 event="${1:-}"
@@ -93,6 +128,32 @@ send_hook() {
         case "$t" in '' | -*) ;; *[\$\`]*) send_mark _any ;; *) send_mark "$t" ;; esac
     done < <(field '.tool_input.command // .tool_input.cmd // "" | if type == "array" then join(" ") else tostring end' |
         grep -oE '(agent[[:space:]]+(prompt|send|send-keys)|pane[[:space:]]+(run|send-text|send-keys))[[:space:]]+[^[:space:]]+')
+}
+
+# wait_guard SESSION [--client opencode]: exits 2, with the reason for the chat on stderr, when this shell
+# call of the orchestrator's chat waits 5 s or more in the foreground. Else, also after an error, it says
+# nothing: the client and the other hooks (the data rules guard) decide as if this check were not there.
+wait_guard() {
+    local meta look limit client secs="" what="" act
+    # line 1: look or free, the limit that the client puts on the call (s, 0 none), the client; then the command
+    meta="$(jq -r '(.tool_input | objects) as $i | ($i.command // $i.cmd // "") as $c
+        | ([(if (.agent_id // "") != "" or $i.run_in_background == true or $i.background == true then "free" else "look" end),
+            (($i.timeout // $i.timeout_ms) | if type == "number" and . > 0 then . / 1000 else 0 end | tostring),
+            (if (.turn_id // "") != "" or ($c | type) == "array" then "codex" else "claude" end)] | join(" ")),
+          (if ($c | type) != "array" then $c | tostring
+           elif ($c[1] // "" | tostring | test("^-[a-z]*c$")) then $c[2] // "" | tostring
+           else [$c[] | tostring] | @sh end)' <<<"$input" 2>/dev/null)" || return 0
+    IFS=' ' read -r look limit client <<<"${meta%%$'\n'*}"
+    [ "$look" = look ] || return 0
+    [ "${3:-}" != opencode ] || client=opencode
+    IFS=$'\t' read -r secs what < <(LC_ALL=C awk -f "$HERE/src/waits.awk" <<<"${meta#*$'\n'}" 2>/dev/null)
+    wait_too_long "$secs" "$limit" || return 0
+    waitguard_active "$1" || return 0
+    # counted before the answer; a session that is locked is denied all the same
+    act="$(HERDR_GRAPH_LOCK_WAIT=5 bash "$HERE/session.sh" chat-rules stopped --session "$1" --value "$client" 2>/dev/null)"
+    wait_denial "$client" "$secs" "$what" >&2
+    [ "$act" != RULES ] || chat_rules_text >&2
+    exit 2
 }
 
 # from_user AGENT [MESSAGE]: 0 when the user typed this message, or (no MESSAGE) answered the dialog. Not the
@@ -250,6 +311,29 @@ unasked() { # session
     printf '%s\n' "$list"
 }
 
+# afk_context SESSION: while AFK is on, the text for a message that is not the watcher's
+afk_context() {
+    local session="$1"
+    [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
+    [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
+    # [turn off] on the AFK card: the user's own click, the same as the afk off command
+    if [[ "$(field '.prompt // ""')" =~ $PANEL_AFK_OFF_RE ]]; then
+        printf '%s\n' 'herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen, then ask what waited (the settings skill, afk, When the user is back, step 5).'
+        return 0
+    fi
+    # a close or a done confirmed in the graph panel: the confirm was the user's yes
+    if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away.'
+        return 0
+    fi
+    # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
+    if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
+        printf '%s\n' 'herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog.'
+        return 0
+    fi
+    printf '%s\n' 'herdr-graph: AFK is on. Open no question dialog: do what the message asks; a question waits under NEEDS YOU. If the message is from the user (not the watcher, an agent or another session), you may show decide.sh digest first, short. Only /herdr-graph-engineering:afk off turns AFK off: say that command in one line, never ask. After it, run decide.sh seen.'
+}
+
 orchestrator_hook() {
     local session list how
     session="$(cat "$panes/$key.orch" 2>/dev/null)"
@@ -269,33 +353,20 @@ orchestrator_hook() {
             jq -cn --arg r "herdr-graph: open questions not yet put to the user: $list. Put each to the user now ($how), after recording it with lane.sh asked --lane L --id N." \
                 '{decision: "block", reason: $r}' ;;
         prompt)
-            [[ ! "$(field '.prompt // ""')" =~ $EVENT_MESSAGE_RE ]] || return 0
-            [ "$(afk_json "$session" | jq -r .state)" = on ] || return 0
-            # [turn off] on the AFK card: the user's own click, the same as the afk off command
-            if [[ "$(field '.prompt // ""')" =~ $PANEL_AFK_OFF_RE ]]; then
-                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                    "herdr-graph: this message is the user pressing [turn off] on the AFK card of the graph panel: the user is back. Do what /herdr-graph-engineering:afk off does now: session.sh afk off, show decide.sh digest, run decide.sh seen, then ask what waited (the settings skill, afk, When the user is back, step 5)."}}'
-                return 0
+            list="$(afk_context "$session")"
+            if chat_rules_due "$session"; then
+                bash "$HERE/session.sh" chat-rules given --session "$session" >/dev/null 2>&1
+                list="$(chat_rules_text)${list:+$'\n\n'$list}"
             fi
-            # a close or a done confirmed in the graph panel: the confirm was the user's yes
-            if [[ "$(field '.prompt // ""')" =~ $PANEL_CONFIRMED_RE ]]; then
-                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                    "herdr-graph: AFK is on, and this message is a close (or a done) the user confirmed in the graph panel: the panel confirm is the yes. Run it now (engine.sh close --yes, or dispose.sh --yes), open no question dialog. AFK stays on: do not turn it off, and do not ask whether the user is away."}}'
-                return 0
-            fi
-            # a click in the graph panel ([start], an answer, an older panel's close): the user is here for that one item
-            if [[ "$(field '.prompt // ""')" =~ $PANEL_CLICK_RE ]]; then
-                jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                    "herdr-graph: AFK is on, and this message is a click in the graph panel: the user is here for this one item. Open ONE question dialog for it (AskUserQuestion, or the question tool of your client; without one, a numbered block), with a preview for each option, recommended first. An answer typed in the panel is already the answer: record it, and open the dialog only when it does not settle the item. Record the answer at once. AFK stays on: do not turn it off, and do not ask whether the user is away. Open no other dialog."}}'
-                return 0
-            fi
-            jq -cn '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext:
-                "herdr-graph: AFK is on. Open no question dialog: do what the message asks; a question waits under NEEDS YOU. If the message is from the user (not the watcher, an agent or another session), you may show decide.sh digest first, short. Only /herdr-graph-engineering:afk off turns AFK off: say that command in one line, never ask. After it, run decide.sh seen."}}' ;;
+            [ -z "$list" ] ||
+                jq -cn --arg c "$list" '{hookSpecificOutput: {hookEventName: "UserPromptSubmit", additionalContext: $c}}' ;;
     esac
 }
 
 if [ "$event" = send ]; then
-    send_hook >/dev/null 2>&1
+    # the wait check first: a denied call sends nothing
+    if [ -f "$panes/$key.orch" ]; then wait_guard "$(cat "$panes/$key.orch")" "${2:-}" "${3:-}"; fi
+    case "$input" in *herdr*) send_hook >/dev/null 2>&1 ;; esac
 elif [ -f "$panes/$key.orch" ]; then
     orchestrator_hook 2>/dev/null
 elif [ -f "$panes/$key.lane" ]; then

@@ -65,6 +65,22 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.156.1 — 2026-12-24
+
+- fix(herdr-graph-engineering): a done lane goes back to working for a new done item or a rerun (#1112) (`ce60b32c`)
+
+### v0.156.0 — 2026-12-23
+
+- feat(herdr-graph-engineering): numbered chat rules, and a hook that stops a foreground wait in the orchestrator's chat (#1110) (`71619c43`)
+
+### v0.155.1 — 2026-12-23
+
+- perf(herdr-graph-engineering): a faster tool guard, with the same decisions (#1109) (`d1f990ea`)
+
+### v0.155.0 — 2026-12-23
+
+- feat(herdr-graph-engineering): one command starts a lane with its gate policy; solo runs focused tests (#1108) (`63cef3a3`)
+
 ### v0.154.2 — 2026-12-23
 
 - fix(herdr-graph-engineering): a lane with planned work after its merge stays open (#1107) (`20ab73ff`)

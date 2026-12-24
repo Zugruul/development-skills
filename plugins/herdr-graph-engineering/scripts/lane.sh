@@ -151,8 +151,9 @@
 #                                                 text the goal stays and a new --ref becomes its brief
 #   lane.sh done-extra --lane L (--text T [--after-merge] | --met N)   a done criterion the user added beyond the pattern's
 #                                                 (for example "merged and the new plugin version runs");
-#                                                 --met N marks the Nth one met; on a done lane a new one is a
-#                                                 follow-up at the merge (it never reopens the lane).
+#                                                 --met N marks the Nth one met; on a done lane a new one
+#                                                 opens the lane again, working until it is met
+#                                                 (not one with --after-merge).
 #                                                 --after-merge: work planned after the merge: until it is met,
 #                                                 the merged lane stays MERGED with its agents (src/done.sh
 #                                                 finish_hold); only the user's word ends it before
@@ -1411,7 +1412,7 @@ node)
         | (if ($s | IN("running", "waiting")) and (($old.status // "") | IN("done", "failed", "skipped")) then .round = ((.round // 0) + 1) else . end)
         # the retry_post lane.sh retry kept is read once, by the brief of this start (engine.sh start_node)
         | (if $s == "running" then del(.nodes[$n].retry_post) else . end)
-        # a done lane whose own pull request is open opens again for this run (src/state.sh reopen_run)
+        # a done lane opens again for this run (src/state.sh reopen_run)
         | (if $s == "running" and .state == "done" and (.graph[$n].after_merge // false) != true then .run_after_done = {node: $n, at: $now} else . end)
         | (if $o != "" then .nodes[$n].output = $o else . end)
         | (if $s == "done" and $head != "" then .nodes[$n].head = $head else . end)
@@ -2353,6 +2354,7 @@ merge-word)
                 if .nodes[$k].status == "skipped" and (.nodes[$k].by // "") == "" then .nodes[$k].status = "waiting" else . end)
          else . end)
         | .merge_word = {text: $t, at: $now, base: $b}
+        | (if .done_extra != null then .done_extra |= map(del(.reopened)) else . end)
         | migrate
         | (.questions[] | select(.answer == null and .kind == "merge")) |= (.answer = $t | .answered_by = "user" | .answered_at = $now)
         | (.questions[] | select(.answer == null and .kind == "close")) |= (.answer = "(withdrawn: the user merges)" | .withdrawn = true | .answered_at = $now)
@@ -2554,7 +2556,9 @@ settle)
            + (if $want != "" and $into != "" and $into != $want then ["merged into \($into), not \($want)"] else [] end)
            + (if ($never | length) > 0 then ["nodes that never ran, skipped by the merge: \($never | join(", "))"] else [] end)) as $fu
         | .notes = ((.notes // []) + [$fu[] | {at: $now, text: "follow-up: \(.)"}])
-        | .facts["follow-up"] = [$fu[] | {text: .}]' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
+        | .facts["follow-up"] = [$fu[] | {text: .}]
+        # a new own pull request merged: its items are follow-ups now, they hold the lane no more
+        | (if .done_extra != null then .done_extra |= map(del(.reopened)) else . end)' "settled: the PR merged; nodes not done skipped by merge, open questions withdrawn" ;;
 pr)
     # a pull request of the lane in any repository (.attached_prs): listed with its facts, never its own
     need_lane
@@ -2595,6 +2599,8 @@ facts)
         | .history += [$post[] | "\($now) \(.)"]
         | .facts[$k] = $v' "$(jq -r --arg k "$key" 'if $k == "pr" then "PR facts: " + (if .error then "unknown: \(.error)" elif .number == null then "no pull request yet" else "#\(.number) \(.state)" end)
         elif $k == "mentioned" then "mentioned PRs: " + (map("#\(.number // "?") \(.state // "unknown")") | join(", "))
+        elif $k == "rework" and .withdrawn != null then "no new work after \(.withdrawn)"
+        elif $k == "rework" then "re-opened work after \(.pr): \(if .via == "item" then "a done item" else "node \(.node)" end)"
         else "follow-up: " + (map(.text) | join("; ")) end' <<<"$value")" --arg k "$key" --argjson v "$value" ;;
 pause)
     need_lane
@@ -2656,8 +2662,11 @@ transition)
     fi
     # a move to monitoring (a migration, a restore) clears an old stop of the user
     # a done lane that opens again: its close and merge questions and the old done are over
-    update_locked "$QJQ"'(if .state == "done" and $to != "closed" then
-            del(.user_done, .run_after_done) | migrate
+    update_locked "$QJQ$STATE_JQ"'(if .state == "done" and $to != "closed" then
+            # the done items added since it was done hold it open until they are met (src/state.sh new_items)
+            (new_items | length > 0) as $new | .state_since as $since
+            | (if $new then .done_extra |= map(if .met != true and (.at // "") > $since then .reopened = true else . end) else . end)
+            | del(.user_done, .run_after_done) | migrate
             | (.questions[] | select(.answer == null and (.kind == "close" or .kind == "merge"))) |= (.answer = "(withdrawn: the lane is open again)" | .withdrawn = true | .answered_at = $now)
             | sync else . end)
         | .state = $to | .state_since = $now | .state_reason = $r

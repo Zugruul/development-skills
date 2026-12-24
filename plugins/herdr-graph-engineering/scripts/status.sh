@@ -18,7 +18,8 @@
 # for the display skill only; on the event, panel and hook paths src/gh.sh refuses gh even then.
 # --no-gh is accepted and changes nothing.
 #   --text   one block per section, one line per lane with its node chain (each pull request with its
-#            CI checks, as the panel shows them), then the CLOSED names
+#            CI checks, as the panel shows them), then the CLOSED names, then one line per
+#            orchestrator session: whether its chat uses the chat rules (src/chatrules.sh)
 #   --line   one short line for Herdr's tab bar
 #   --json   every lane, closed ones too, as view.json holds them
 #   --open   (with --json) the open lanes only, without a read of the closed ones (view_read_open in
@@ -33,6 +34,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/src/style.sh"
 # shellcheck source=src/goalline.sh
 . "$HERE/src/goalline.sh"
+# shellcheck source=src/chatrules.sh
+. "$HERE/src/chatrules.sh"
 # shellcheck source=src/tickskip.sh
 . "$HERE/src/tickskip.sh"
 # the storage epoch fence: act on nothing in a storage this release does not know (src/epoch.sh)
@@ -166,5 +169,6 @@ text)
           ["landable", "LANDABLE"], ["merged", "MERGED"], ["done", "DONE"], ["not migrated", "NOT MIGRATED"]][] as [$k, $t]
          | [.[] | select(.section == $k)] | select(length > 0)
          | "\($t) (\(length))", (.[] | row))
-        end), (if ($closed | length) > 0 then "CLOSED (\($closed | length))", "  \($closed | join(", "))" else empty end)' <<<"$open_view" ;;
+        end), (if ($closed | length) > 0 then "CLOSED (\($closed | length))", "  \($closed | join(", "))" else empty end)' <<<"$open_view"
+    chat_rules_lines ;;
 esac

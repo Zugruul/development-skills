@@ -15,6 +15,9 @@ for skill in orchestrate display concurrency feedback-loop afk auto-merge auto-d
     check_absent "$skill: description has no angle brackets (Codex rejects them)" "<" "$desc"
     check_absent "$skill: description has no closing angle brackets" ">" "$desc"
 done
+# macOS kills a copy of an Apple program at its start and scans the file; a copy deleted during that scan
+# left syspolicyd in an endless loop, and then no new script on the host could start. Link to it instead.
+check "no test copies a system program to run it" "none" "$(grep -nE '(^|[^[:alnum:]_-])cp (-[[:alpha:]]+ )*"?([$][(](command -v|which|type -P)|(/usr)?/s?bin/)' "$PLUGIN"/tests/*.sh | cut -c1-200 | grep . || echo none)"
 check_rc "every skill directory is covered above" 29 "$(find "$PLUGIN/skills" -name SKILL.md | wc -l | tr -d ' ')"
 ig="$(cat "$PLUGIN/skills/ingest/SKILL.md" 2>/dev/null)"
 check "ingest: starts a lane through ingest.sh new" 'bash "../../scripts/ingest.sh" new' "$ig"

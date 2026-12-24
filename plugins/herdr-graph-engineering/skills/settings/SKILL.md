@@ -1,6 +1,6 @@
 ---
 name: settings
-description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, auto-merge, auto-done, auto-close, auto-open-plans, auto-open-files, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, preferred-agents, closed-keep, pr-abbrev, artifact-proofs, auto-resolve-conflicts - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'only use claude', 'what settings are on'. Requires jq, yq and git.
+description: Turns a graph engineering setting on or off, or shows it - afk, auto-ask, wait-guard, auto-merge, auto-done, auto-close, auto-open-plans, auto-open-files, prune, auto-update, auto-compact, feedback, session-monitor, ignore-ci, ci-local, gate-policy, preferred-agents, closed-keep, pr-abbrev, artifact-proofs, auto-resolve-conflicts - for this session, one repository or one lane, and holds the table of every setting. Use for '/herdr-graph-engineering:settings auto-merge on', 'turn auto-close on for this lane', 'only use claude', 'what settings are on'. Requires jq, yq and git.
 allowed-tools: Bash, AskUserQuestion
 ---
 
@@ -10,7 +10,7 @@ allowed-tools: Bash, AskUserQuestion
 
 Paths are relative to this `SKILL.md`; the scripts are in `../../scripts/`. The argument is `$ARGUMENTS`: a setting name, `on`, `off`, `status` or `clear`, and a scope.
 
-Every setting is **off by default**, except `auto-ask`, `auto-open-files`, `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
+Every setting is **off by default**, except `auto-ask`, `wait-guard`, `auto-open-files`, `close-on-merge` and `prune`, which are on. Settings are kept in the session file, so they persist across sessions and compactions; at session start and after a compaction the plugin prints every setting and its value (`resume.sh --settings` prints them at any time). **Only the user's command changes one**: never from other words, from AFK or from another setting.
 
 ## The table
 
@@ -18,6 +18,7 @@ Every setting is **off by default**, except `auto-ask`, `auto-open-files`, `clos
 | --- | --- | --- | --- | --- | --- |
 | `afk` | on, off, status (tiers 1 or 1,2; lanes; until) | off | session | no | decides the safe things itself and records each one; a human node under AFK with auto-merge gets a second opinion, never a wait |
 | `auto-ask` | on, off, status | **on** (`HERDR_GRAPH_AUTO_ASK=off` turns the default off) | session | no | while AFK is off, each new NEEDS YOU item (a lane question never put to the user, a session need) is a watcher event (`ask-user #N`, `ask-need #N`) that says to put it to the user at once in one AskUserQuestion dialog; with AFK on, the AFK rules decide (`../../references/auto-ask.md`) |
+| `wait-guard` | on, off, status | **on** (`HERDR_GRAPH_WAIT_GUARD=off` turns the default off) | session | no | a hook (`hook.sh send`) stops a shell command of the orchestrator's chat that waits 5 s or more in the foreground, and names the right way; it only denies; lane agents are not touched (`wait-guard` below) |
 | `auto-merge` | on, off, status | off | session, repository, lane | no | lands a landable lane: bump, then `merge.sh` (the only merge path); a hotfix lane lands without a gate pass or CI (`../../references/hotfix.md`) |
 | `merge` (a hotfix lane's input) | on, off | on | lane (`lane.sh new --input merge=off`) | no | the merge step of a hotfix lane: `on` merges it at once while auto-merge is on, then its `assert` node checks the fix on the base; `off` ends the lane at the open draft pull request, which then waits for your merge under NEEDS YOU (`merge.sh run --lane L --words "<your words>"` merges it later, every check kept) |
 | `auto-done` | on, off, status | off | session, repository, lane | no | releases a merged lane's agents (not while paused, nor while an after-merge entry is open: `../../references/closing.md`), then DONE |
@@ -155,6 +156,10 @@ A message that is really theirs while AFK is on (the hook adds a reminder; the w
 ## `auto-ask`: Auto-ask
 
 Auto-ask is **on by default**, for the session only: `bash "../../scripts/session.sh" setting auto-ask on|off|status --session <session>`. While AFK is off, each new NEEDS YOU item reaches the orchestrator as an event that names the item id, and the orchestrator puts it to the user at once: one dialog for the items that came together, up to 4 questions, 2-4 options with a preview each, recommended first. Off restores the earlier behaviour: an unasked question only waits under NEEDS YOU. With AFK on, nothing changes. The detail: `../../references/auto-ask.md`.
+
+## `wait-guard`: Wait guard
+
+The wait guard is **on by default**, for the session only: `bash "../../scripts/session.sh" setting wait-guard on|off|status --session <session>`. **Only the user's command changes it**: never turn it off because a command was stopped. While it is on, a hook denies each shell command of this chat that waits 5 s or more in the foreground (a `sleep`, a loop with a `sleep`, `gh run watch`, `--watch`, `tail -f`, `wait.sh`), and names the right way. The rules: `../../references/chat-rules.md`. `status.sh --text` and `resume.sh` print the proof line, for example `chat rules 1: in use, 0 waits stopped`. Off stops the hook only; the chat rules stay.
 
 ## `auto-merge`: Auto-merge
 
