@@ -3,7 +3,7 @@
 # The program in the tab of a prepared terminal (terminal.sh exec): q declines, a watched file that changed is
 # shown again, close ends the program, and a tab closed before Enter is lost.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=_terminals.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_terminals.sh
 . "$HERE/_terminals.sh"
 
 if [ -z "$E_TTY" ]; then

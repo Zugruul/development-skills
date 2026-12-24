@@ -4,7 +4,7 @@
 # before a lone Enter, a changed command is shown again, `sudo -k` before and after, the exit code, the
 # event, and nothing of the terminal is recorded.
 declare -F check >/dev/null 2>&1 || { echo "section files are sourced by run-tests.sh; run: bash plugins/herdr-graph-engineering/tests/run-tests.sh" >&2; exit 2; }
-# shellcheck source=_terminals.sh
+# shellcheck source=plugins/herdr-graph-engineering/tests/_terminals.sh
 . "$HERE/_terminals.sh"
 
 if [ -z "$E_TTY" ]; then
