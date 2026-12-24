@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.156.2 — 2026-12-24
+
+- perf(herdr-graph-engineering): an agent start runs as a job outside the tick lock (#1111) (`c6934388`)
+
 ### v0.156.1 — 2026-12-24
 
 - fix(herdr-graph-engineering): a done lane goes back to working for a new done item or a rerun (#1112) (`ce60b32c`)
