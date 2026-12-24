@@ -65,6 +65,10 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.156.1 — 2026-12-24
+
+- fix(herdr-graph-engineering): a done lane goes back to working for a new done item or a rerun (#1112) (`ce60b32c`)
+
 ### v0.156.0 — 2026-12-23
 
 - feat(herdr-graph-engineering): numbered chat rules, and a hook that stops a foreground wait in the orchestrator's chat (#1110) (`71619c43`)
