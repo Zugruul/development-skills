@@ -107,7 +107,7 @@ A node runs only after its agent got the brief. Before that the node is `startin
 
 A start runs in the background, so other engine commands do not wait for it:
 
-- At most 3 agent starts run at the same time on your computer. Another lane says `3 agent starts run now` and starts when one of them ends. To change the limit, set `HERDR_GRAPH_START_JOBS`.
+- At most 3 agent starts run at the same time on your computer. For another lane, `engine.sh why` says `3 agent starts run now`. That lane starts when one of them ends. To change the limit, set `HERDR_GRAPH_START_JOBS`.
 - A start that runs longer than 300 seconds is stopped, and you get an event. Then it goes on. To change this time, set `HERDR_GRAPH_START_LIMIT`.
 - When you pause the lane during a start, the agent gets no brief until you resume the lane.
 - When you close the lane during a start, the start stops first, and its agent is closed with the lane.

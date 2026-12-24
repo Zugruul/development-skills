@@ -921,7 +921,8 @@ start_queued() {
     live=""
     if [ "$cond" = slot ] && [ -n "${HERDR_GRAPH_CAP:-}" ]; then
         # with the starts that run now: their agents are not in the list yet
-        live="$(agent_list_memo 2>/dev/null | jq -r --argjson s "$(starts_live)" '[(.result.agents // [])[]?] | length + $s' 2>/dev/null)"
+        live="$(starts_live)"
+        live="$(agent_list_memo 2>/dev/null | jq -r --argjson s "$live" '[(.result.agents // [])[]?] | length + $s' 2>/dev/null)"
     fi
     chk="$(start_cond_check "$r" "$cond" "$live")"
     case "$chk" in "met "*) why="${chk#met }" ;; *) printf 'WAIT %s queued: %s\n' "$n" "${chk#wait }"; return 1 ;; esac
@@ -3726,7 +3727,7 @@ node_brief() {
 
 start_node() {
     local r="$1" n="$2" node="$3" want="${4:-}" f lj role ws co out kind args agents live cap name pane tab entry run brief bf err head sum rc
-    local pend="" pname="" ppane="" bstep="" round paused0="" START_NO=""
+    local pend="" pname="" ppane="" bstep="" round paused0="" START_NO="" starts=0
     pane="" tab=""
     f="$(lane_file "$r" "$n")"
     lj="$(read_json "$f")" || return 1
@@ -3743,7 +3744,9 @@ start_node() {
     # the claim names the process that does this start; the tick made it already for its job (start_launch)
     local me SELF_PID; self_pid; me="$SELF_PID"
     if [ -n "${START_JOB:-}" ]; then start_ok || { start_halted; return 1; }
-    else out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || { printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }; fi
+    else out="$(lane_sh claim --repo "$r" --lane "$n" --node "$node" --pid "$me" 2>&1)" || {
+        case "$out" in "NOT STARTED: "*) printf '%s\n' "$out"; return 1 ;; esac
+        printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"; return 0; }; fi
     fail_start() { lane_sh claim --repo "$r" --lane "$n" --node "$node" --release --pid "$me" --error "$1" >/dev/null; printf 'DO %s start %s %s; why: %s\n' "$n" "$node" "$role" "$1"; return 1; }
     # settle_half NAME KEEP: the agent entries of NAME a stopped start left creating (its agent now
     # owned by entry KEEP) are failed, so they never hold a release (dispose.sh: not confirmed)
@@ -3769,6 +3772,8 @@ start_node() {
     # the agent an earlier start of this node made, which has no brief yet or was not recorded running
     pend="$(jq -c --arg n "$node" 'select((.adopted // false) != true) | (.nodes[$n].start // {}) as $s | select(($s.agent // "") != "" and any((.owned // [])[];
         .kind == "agent" and .status == "owned" and .name == $s.agent and (.owned_by // "") != "reopened" and (.pane // "") == ($s.pane // ""))) | $s' <<<"$lj")"
+    # the other starts are counted before the agents are read (starts_live)
+    [ -z "${HERDR_GRAPH_CAP:-}" ] || starts="$(starts_live "${START_SLOT:-}")"
     agents="$(hx agent list 2>/dev/null)" || { release_claim "herdr agent list failed"; printf 'WAIT %s herdr agent list failed; next: the next tick\n' "$n"; return 0; }
     if [ -n "$pend" ]; then
         IFS=$'\x1f' read -r pname ppane kind bstep tab < <(jq -r '[.agent, .pane, (.kind // ""), .step, (.tab // "")] | join("\u001f")' <<<"$pend")
@@ -3800,7 +3805,7 @@ start_node() {
         [ -z "$live" ] || { release_claim "an agent not started by the engine works in the checkout ($live)"; printf 'WAIT %s an agent not started by the engine works in the checkout (%s)\n' "$n" "$live"; return 0; }
     fi
     cap="${HERDR_GRAPH_CAP:-}"
-    if [ -z "$pend" ] && [ -n "$cap" ] && [ $(($(jq '[(.result.agents // .agents // [])[]?] | length' <<<"$agents") + $(starts_live "${START_SLOT:-}"))) -ge "$cap" ]; then
+    if [ -z "$pend" ] && [ -n "$cap" ] && [ $(($(jq '[(.result.agents // .agents // [])[]?] | length' <<<"$agents") + starts)) -ge "$cap" ]; then
         release_claim "agent cap $cap reached"; printf 'WAIT %s agent cap %s reached\n' "$n" "$cap"; return 0
     fi
     want="${want:-$(jq -r --arg n "$node" '.graph[$n].kind // ""' <<<"$lj")}"
@@ -3986,6 +3991,7 @@ start_node() {
                 printf 'WAIT %s %s: the send of the brief of %s was not confirmed; next: it works on it, or its pane is closed\n' "$n" "$node" "$pname"; return 1 ;;
         esac ;;
     esac
+    [ -z "$mine" ] || start_listed
     if [ "$bstep" = sent ]; then pane="$mine"
     elif [ -n "$mine" ]; then
         # a working or blocked one keeps its turn: the retry waits
@@ -4070,6 +4076,7 @@ start_node() {
         --node "$node" --request "$(jq -cn --arg t "$tab" --arg k "$kind" '{tab: $t, kind: $k}')" >/dev/null
     settle_half "$name" "$entry"
     start_memos_drop "$r"
+    start_listed
     # a marked lane: the brief goes only after the agent's own check says VERIFIED for its profile;
     # else the agent goes, the node waits (no other profile is tried) and the user gets one NEEDS YOU item
     if [ -n "$dtags" ]; then
@@ -5592,14 +5599,16 @@ done)
     # the table reads user_done, so it is written first; a refused move puts the old value back, so no
     # partial user_done opens a later move the user never made
     was="$(yq -r '.user_done // ""' "$f")"
+    # its starts stop, and none begins until the lane is done (the claims go back after the move)
     start_hold "$r" "$lane"
-    start_unhold "$r" "$lane"
-    lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$why" >/dev/null || die "NOT DONE: the lane file could not be written" 1
+    lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$why" >/dev/null || { start_unhold "$r" "$lane"; die "NOT DONE: the lane file could not be written" 1; }
     if ! out="$(lane_sh transition --repo "$r" --lane "$lane" --to "done" --reason "$why" 2>&1)"; then
         lane_sh set --repo "$r" --lane "$lane" --key user_done --value "$was" >/dev/null ||
             printf 'WARNING: user_done of lane %s could not be put back\n' "$lane" >&2
+        start_unhold "$r" "$lane"
         die "${out:-NOT DONE: lane.sh transition refused}" 6
     fi
+    start_unhold "$r" "$lane"
     repos="$r"
     tick >/dev/null
     printf 'DONE %s (%s)\n' "$lane" "$why" ;;

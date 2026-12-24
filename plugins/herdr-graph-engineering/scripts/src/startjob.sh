@@ -31,16 +31,21 @@ start_slot_take() {
 # start_slot_free SLOT PID: only while PID holds it (another job may have taken it since)
 start_slot_free() {
     [ -n "$1" ] && [ "$(cat "$1/pid" 2>/dev/null)" = "$2" ] || return 0
-    rm -f "$1/go" "$1/ident" "$1/pid"
+    rm -f "$1/go" "$1/ident" "$1/pid" "$1/listed"
     lock_rmdir "$1"
 }
-# starts_live [SLOT]: how many live jobs hold a slot; with SLOT, only the ones that took theirs before it (at
-# the same time: the lower slot), so that of two jobs that count each other one goes on (the agent cap)
+# start_listed: the agent of this start is in Herdr's list, so the cap counts it there and not as a start
+start_listed() { [ -z "${START_SLOT:-}" ] || : >"$START_SLOT/listed"; } 2>/dev/null
+# starts_live [SLOT]: how many live jobs hold a slot and have no agent in the list yet (start_listed). Read it
+# before the agent list: an agent that comes in between then counts twice, never not at all. With SLOT, only
+# the ones that took theirs before it (at the same time: the lower slot), so that of two jobs that count
+# each other one goes on (the agent cap)
 starts_live() {
     local s p n=0
     for s in "$(starts_dir)"/slot.*; do
         [ -d "$s" ] || continue
         case "$s" in *.reap | *.stale.*) continue ;; esac
+        [ ! -e "$s/listed" ] || continue
         if [ -n "${1:-}" ]; then
             [ "$s" != "$1" ] && [ ! "$s/pid" -nt "$1/pid" ] || continue
             [ "$s/pid" -ot "$1/pid" ] || [[ "$s" < "$1" ]] || continue
@@ -93,7 +98,12 @@ start_launch() {
         start_wait_add "$r" "$n"
         # a slot that was freed before that file was there wakes nobody: one more look
         if ! start_slot_take; then
-            printf 'WAIT %s %s: %s agent starts run now (the limit, HERDR_GRAPH_START_JOBS); next: one of them ends\n' "$n" "$node" "$(start_num "${HERDR_GRAPH_START_JOBS:-}" 3)"
+            w="$(start_num "${HERDR_GRAPH_START_JOBS:-}" 3) agent starts run now"
+            printf 'WAIT %s %s: %s (the limit, HERDR_GRAPH_START_JOBS); next: one of them ends\n' "$n" "$node" "$w"
+            # kept as the node's wait (engine.sh why, the view), written once
+            w="$(jq -r --arg n "$node" --arg w "$w" '(.nodes[$n] // {}) as $s | (if ($s.start.agent // "") != "" then "its agent \($s.start.agent) waits for its brief: " else "" end) + $w | select(. != ($s.wait // ""))' <<<"$lj")"
+            # shellcheck disable=SC2034  # MOVED: read by the tick, which writes the view again
+            [ -z "$w" ] || { lane_sh claim --repo "$r" --lane "$n" --node "$node" --wait-reason "$w" >/dev/null 2>&1 && MOVED=1; }
             return 1
         fi
     fi
@@ -112,6 +122,7 @@ start_launch() {
         kill "$pid" 2>/dev/null
         start_slot_free "$START_SLOT" "$pid"
         rm -f "$o"
+        case "$out" in "NOT STARTED: "*) printf 'WAIT %s %s: %s\n' "$n" "$node" "${out#*: }"; return 1 ;; esac
         printf '%s\n' "${out#*: }" | sed "s/^/STARTED: /;s/^STARTED: STARTED: /STARTED: /"
         return 0
     fi
@@ -251,23 +262,32 @@ claims_step() {
         | [.key, (.value.claim.pid // 0 | tostring), (.value.claim.ident // ""), ($now - ((.value.claim.at // "") | try fromdate catch $now) | tostring), (.value.start.agent // "")] | join("\u001f")' <<<"$lj")
 }
 
-# start_hold REPO LANE: before a lane ends (engine.sh close, done): each start that runs loses its claim to
-# this process, so it stops at its next step and no tick starts the node again meanwhile; this waits until
-# it is over (HERDR_GRAPH_START_HALT seconds, 60; 5 in a tick), else stops it. start_unhold: the claims this
-# process holds go back
+# start_hold REPO LANE: before a lane ends (engine.sh close, done): every start that runs loses its claim to
+# this process first, so each stops at its next step and no start of the lane begins meanwhile (lane.sh
+# claim); then this waits until they are over (HERDR_GRAPH_START_HALT seconds for all, 60; 5 in a tick), and
+# stops the ones that are left. start_unhold: the claims this process holds go back
 start_hold() {
-    local r="$1" n="$2" node pid id i=0 max
+    local r="$1" n="$2" node pid id i=0 max k held=""
     max="$(start_num "${HERDR_GRAPH_START_HALT:-}" 60)"
     [ -z "${IN_ACT:-}" ] || max=5
-    while IFS=$'\x1f' read -r node pid id; do
-        [ -n "$node" ] && pid_is "$pid" "$id" && [ "$pid" != "$$" ] || continue
-        lane_sh claim --repo "$r" --lane "$n" --node "$node" --take-from "$pid" --pid "$$" >/dev/null 2>&1 || continue
-        # nothing of it runs after this: what it left creating is settled at once (engine.sh close)
-        # shellcheck disable=SC2034  # read by close_lane
-        START_HELD=0
+    # read twice: a start claimed between the first read and the first claim taken here
+    for k in 1 2; do
+        [ "$k" -eq 1 ] || [ -n "$held" ] || break
+        while IFS=$'\x1f' read -r node pid id; do
+            [ -n "$node" ] && pid_is "$pid" "$id" && [ "$pid" != "$$" ] || continue
+            lane_sh claim --repo "$r" --lane "$n" --node "$node" --take-from "$pid" --pid "$$" >/dev/null 2>&1 || continue
+            held="$held$pid"$'\x1f'"$id"$'\n'
+        done < <(read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -r '(.nodes // {}) | to_entries[] | select(.value.status == "starting") | [.key, (.value.claim.pid // 0 | tostring), (.value.claim.ident // "")] | join("\u001f")')
+    done
+    [ -n "$held" ] || return 0
+    # nothing of them runs after this: what they left creating is settled at once (engine.sh close)
+    # shellcheck disable=SC2034  # read by close_lane
+    START_HELD=0
+    while IFS=$'\x1f' read -r pid id; do
+        [ -n "$pid" ] || continue
         while pid_is "$pid" "$id" && [ "$i" -lt $((max * 10)) ]; do sleep 0.1; i=$((i + 1)); done
         ! pid_is "$pid" "$id" || start_kill "$pid"
-    done < <(read_json "$(lane_file "$r" "$n")" 2>/dev/null | jq -r '(.nodes // {}) | to_entries[] | select(.value.status == "starting") | [.key, (.value.claim.pid // 0 | tostring), (.value.claim.ident // "")] | join("\u001f")')
+    done <<<"$held"
 }
 start_unhold() {
     local node
