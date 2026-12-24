@@ -181,6 +181,7 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 - **NEEDS YOU**: a lane waits for your answer. Press `a` to answer. NEEDS YOU starts folded to one line under the next move card, which holds its items. The card never folds: it always shows its title, Reason, buttons and pager. Space, Enter or a click on the header opens the section. Every lane row starts folded, in every section. `[N address all]` on its header and on the card (or `N`) hands every open item to its orchestrator in one message; the card shows it at the right of its `also:` line with 2 or more items.
 - **WORKING**: a lane runs. The chain shows each node: `✓` passed, `⟳` running, with its retry count.
 - Other sections: `PLANNING`, `QUEUED`, `REVIEWING`, `MERGING`, `WAITING TO MERGE`, `MERGED`, `DONE` and `CLOSED`.
+- **TERMINALS**: the commands that you started in their own tab ([Prepared terminals](#prepared-terminals)).
 - **SERVERS**: the servers that you can test, with their state and test list ([Servers](#servers)).
 - **NOTES**: the last group, after `CLOSED`. It shows your own notes (`/herdr-graph-engineering:note`), one line each, collapsed. Enter unfolds a note. The selected note shows `[delete]`. A click on it shows a red `[confirm deletion?]`, and a click on that deletes the note. Any other action cancels.
 
@@ -191,6 +192,19 @@ A lane row, folded or open and in every group, shows its pull request numbers af
 - **Standup archive**: older standups never grow the views. At the first tick of each day the engine runs `lane.sh standup archive --run`: the updates older than the 14 days or already shared, and the summary days before the window, move out of the lane files into `standup-archive.jsonl` beside them, never deleted. A lane keeps the newest update of each type while it runs, so its status and now line stay right. A second run changes nothing; you can also run it by hand. The standup screen, `standup summary`, `standup copy` and `standup show` show only the current part. Read the archive with `bash scripts/lane.sh standup archive [--since <YYYY-MM-DD>] [--json]`, or `A` on the standup screen (its last line says what the archive holds). The GUI front end does not have it yet.
 
 Press `?` in the panel for every key. Full detail: [The Herdr panel](docs/panel.md) and [`panel/README.md`](panel/README.md).
+
+## Prepared terminals
+
+Some commands need your own password, for example `sudo`. An agent cannot type it. For such a command, and **only when it is strictly necessary**, the orchestrator prepares a tab: you read the command there, press Enter, and type your password at its prompt.
+
+- **It does not interrupt you.** The tab opens in the background. A NEEDS YOU item with `[focus]` and one notification tell you about it. The orchestrator and the lanes go on with their work.
+- **Nothing runs before your Enter.** The tab shows the title, the reason, the folder and the full command. `q` declines, and the orchestrator does not ask for that command again. A pasted text starts nothing. AFK mode never presses Enter.
+- **The end** wakes the orchestrator with the exit code. It reads the last lines of the tab, with the secrets that it finds masked, and goes on.
+- **The section TERMINALS** of the panel lists the commands that you started: `●` running, `✓` done, `×` failed, `–` declined, `?` lost (its tab was closed). Enter or `f` shows the tab, `x` closes it (twice while it runs), and `s` lets a failed or lost command wait for your Enter again.
+- **What is kept**: the command, its state and its exit code. No output and no typed text is stored or recorded. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay in that tab.
+- **A running command is never stopped without your word**, also not when its lane closes.
+
+This works the same with Claude Code, Codex and OpenCode as the orchestrator: it is a script and a Herdr tab.
 
 ## Servers
 
@@ -261,6 +275,7 @@ Nothing is removed without your yes. The exceptions are auto-close and AFK with 
 | Record a standup entry (agents, orchestrator) | `bash scripts/lane.sh standup add --lane <lane> --type main\|scope\|review\|blocker --text <words> [--reviewer <human>]`; `bash scripts/lane.sh standup progress --lane <lane> --text <one line>` |
 | Note down an idea that is not a lane yet, or add to a note | `/herdr-graph-engineering:note <name>: <text>`; `/herdr-graph-engineering:note` lists the notes |
 | Add a server that you can test, with its links and its test list | `/herdr-graph-engineering:servers`, or `bash scripts/servers.sh add\|link\|item\|del\|list\|apply\|check\|allow` ([Servers](#servers)) |
+| Prepare one command that needs your own password, only when strictly necessary (the orchestrator does this) | `bash scripts/terminal.sh add\|set\|restage\|wait\|result\|close\|list` ([Prepared terminals](#prepared-terminals)) |
 | Make, change, show or close an epic or an initiative | `/herdr-graph-engineering:epic`, or `bash scripts/epic.sh make\|set\|rename\|merge\|order\|park\|open\|close\|undo\|show` ([Epics](#epics)) |
 | Put a lane in an epic, or take it out | `bash scripts/lane.sh set --lane <lane> --key epic --value <epic>` (`--value ""` takes it out; a closed lane: `--closed`); at creation, `lane.sh new --input epic=<epic>` |
 | Start an ingest lane from a preset (GitHub issues, Jira, ClickUp) | `/herdr-graph-engineering:ingest`; the presets are in the `monitors-extended` plugin (`preset.sh ingest-render`) |
