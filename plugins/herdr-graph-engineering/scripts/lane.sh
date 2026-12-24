@@ -2163,6 +2163,8 @@ close)
     stream_mark_closed "$dir" "$lane"
     # its local servers leave the graph panel (servers.sh); the other ones can outlive the lane
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-closed --repo "$repo" --lane "$lane" >/dev/null || printf 'WARNING: the servers of %s were not removed (servers.sh del)\n' "$lane" >&2
+    # its prepared terminals that do not run (engine.sh close closed them already, and asks first for a running one)
+    [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-closed --repo "$repo" --lane "$lane" >/dev/null || printf 'WARNING: the terminals of %s were not closed (terminal.sh close)\n' "$lane" >&2
     printf 'CLOSED %s %s\n' "$lane" "$dir/closed/$lane.yaml" ;;
 rename)
     need_lane
@@ -2215,6 +2217,8 @@ rename)
     bash "$HERE/session.sh" rename-lane --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the session settings of %s were not moved\n' "$lane" >&2
     # and its servers in the graph panel
     [ ! -e "$(state_root)/servers.json" ] || bash "$HERE/servers.sh" lane-renamed --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the servers of %s keep the old lane name\n' "$lane" >&2
+    # and its prepared terminals
+    [ ! -e "$(state_root)/terminals.json" ] || bash "$HERE/terminal.sh" lane-renamed --repo "$repo" --lane "$lane" --to "$to" >/dev/null || printf 'WARNING: the terminals of %s keep the old lane name\n' "$lane" >&2
     printf 'RENAMED %s %s\n' "$lane" "$to" ;;
 clear)
     # Only a closed lane, never an open one: its file leaves closed/ for closed/cleared/.

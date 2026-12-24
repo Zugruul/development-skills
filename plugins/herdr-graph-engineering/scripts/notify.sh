@@ -60,6 +60,9 @@
 #                                      (monitor.sh finding) a monitor raised finding F (round N): one
 #                                      monitor-finding event for the lane's owner, open until the
 #                                      orchestrator routes or acks it or the monitor clears it (--close)
+#   notify.sh terminal --session S --id N --round REV [--repo R --lane L] (--reason done|failed|declined|lost | --close)
+#                                      (terminal.sh) prepared terminal N ended: one terminal-<reason> event,
+#                                      open until acknowledged, staged again or closed (--close)
 #   notify.sh do --repo R              (engine.sh tick) each DO line of the tick, as lines LANE TAB ACTION
 #                                      on stdin (ACTION without its "; why: ..."): one event per lane and
 #                                      action (reason do-<first word>; none for record, merge-base and
@@ -78,6 +81,9 @@
 #   monitor-finding   a monitor lane raised a finding (its id follows): read it (monitor.sh status),
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"
+#   terminal-done, terminal-failed, terminal-declined, terminal-lost
+#                     a prepared terminal ended (its number follows): terminal.sh result --id N, then
+#                     references/prepared-terminals.md, "What to do at the end"
 #   ask-plan          a lane's plan waits for the user (lane.sh plan; its question id follows): tell
 #                     the user at once (running.md, "A plan that waits for the user")
 #   feedback-due      write the lane's feedback note (the orchestrate skill, "Feedback loop"); each scan
@@ -135,9 +141,9 @@ epoch_guard
 # call (src/gh.sh). The other commands (prompt, ack, answered, gate, ...) are no event: their
 # children may call gh.
 
-USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding [options] (see the header of notify.sh)"
+USAGE="notify.sh reconcile|take|pending|push|signal|tick|sweep|list|prompt|ack|answered|gate|recorded|do|feedback|monitor-finding|terminal [options] (see the header of notify.sh)"
 cmd="${1:-}"
-case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding) shift ;; *) usage "$USAGE" ;; esac
+case "$cmd" in reconcile | take | pending | push | signal | tick | sweep | list | prompt | ack | answered | gate | recorded | do | feedback | monitor-finding | terminal) shift ;; *) usage "$USAGE" ;; esac
 session="" full=0 delay=0 repo="" lane="" node="" reason="" note="" id="" index="" retry=0 round="" close=0 part=""
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -272,4 +278,9 @@ monitor-finding)
     case "$id" in *[!A-Za-z0-9_-]*) die "--id must be a finding id (letters, digits, - or _)" 2 ;; esac
     case "$round" in "" | *[!0-9]*) [ "$close" -eq 1 ] || die "--round must be a number" 2; round=0 ;; esac
     if [ "$close" -eq 1 ]; then monitor_event "$repo" "$lane" "$id" "$round" close "$note"; else monitor_event "$repo" "$lane" "$id" "$round"; fi ;;
+terminal)
+    [ -n "$session" ] || usage "notify.sh terminal --session S --id N --round REV (--reason done|failed|declined|lost | --close)"
+    case "$id/$round" in /* | */ | *[!0-9/]*) die "--id and --round must be numbers" 2 ;; esac
+    if [ "$close" -eq 1 ]; then reason=close; else case "$reason" in done | failed | declined | lost) ;; *) die "--reason must be done, failed, declined or lost" 2 ;; esac; fi
+    terminal_event "$session" "$repo" "${lane:-session}" "$id" "$round" "$reason" ;;
 esac

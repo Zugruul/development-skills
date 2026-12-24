@@ -367,7 +367,8 @@ scan() { # session, full
     local ask=false needs='[]'
     if autoask_active "$s"; then
         ask=true
-        needs="$(session_json "$s" | jq -c '[(.needs // [])[] | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
+        # not the item of a prepared terminal: the user acts in its tab, and a dialog would only stop the chat
+        needs="$(session_json "$s" | jq -c '[(.needs // [])[] | select(.terminal == null) | {repo: (.repo // ""), lane: (if (.lane // "") != "" then .lane else "session" end),
             node: "", run: "", rev: 0, ref: "n\(.id)", reason: "ask-need", deliver: true}]' 2>/dev/null)" || needs='[]'
     fi
     # feedback due is a cause of its own, read each scan (full ones too) for each merged lane of the
@@ -522,7 +523,7 @@ message() { # pending JSON
         $p + ([.[] | "\(.lane | safe)/\(if .node != "" then .node | safe else "-" end) \(.reason | safe)"
              + (if .reason == "ask-ui" then " \(.ref | sub("^ui:"; "") | sub(":[0-9]*$"; "") | safe)"
                 elif (.reason | startswith("ask-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
-             + (if .reason == "monitor-finding" then " \(.ref | safe)" else "" end)
+             + (if .reason == "monitor-finding" then " \(.ref | safe)" elif (.reason | startswith("terminal-")) then " #\(.ref | gsub("[^0-9]"; ""))" else "" end)
              + (if .delivered_at != null then " (reminder \(.reminders))" else "" end)] | join(", "))' <<<"$1"
 }
 
@@ -1024,6 +1025,21 @@ do_events() { # repo
             --arg o "$o" --arg r "$root" --argjson it "$items" --argjson now "$(clock)" || continue
         [ "${added:-0}" -eq 0 ] || [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$s"
     done
+}
+
+# A prepared terminal ended (terminal.sh): one event for its session, reason terminal-<result>, ref its
+# number, never any text of the terminal. Its pane belongs to no agent, so no hook could say it. It
+# stays (report) until it is acknowledged, or the terminal is staged again or closed (result close).
+terminal_event() { # session, repo, lane or "session", terminal id, revision, result or close
+    if [ "$6" = close ]; then
+        state_change "$1" '.open |= with_entries(if (.value.reason | startswith("terminal-")) and .value.ref == $id
+            then .value += {acked: true, ack_note: "the terminal was closed or staged again", due: false, notify_due: false, manual: false} else . end)' --arg id "$4"
+        return 0
+    fi
+    state_change "$1" '.open[$k] //= {key: $k, fp: $k, repo: $r, lane: $l, node: "", reason: ("terminal-" + $res), ref: $id, run: "", rev: 0, report: true,
+            deliver: true, first_seen: $now, delivered_at: null, reminders: 0, due: false, notify_due: false, manual: false}' \
+        --arg k "$2|$3||terminal|$4|$5" --arg r "$2" --arg l "$3" --arg id "$4" --arg res "$6" --argjson now "$(clock)"
+    [ -n "${HERDR_GRAPH_NO_SIGNAL:-}" ] || push "$1"
 }
 
 # A monitor's finding (monitor.sh finding raise) wakes the lane's owner: one event per finding and
