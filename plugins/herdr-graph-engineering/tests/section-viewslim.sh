@@ -40,8 +40,10 @@ check_eq "view_slim keeps every lane" "203" "$(jq 'length' <<<"$out" 2>&1)"
 check "the slim view is at most a fifth of the full one ($slim_b of $full_b bytes)" "small" "$([ "$slim_b" -gt 0 ] && [ $((slim_b * 5)) -le "$full_b" ] && echo small || echo "$slim_b of $full_b")"
 check "200 closed lanes take at most 2500 bytes each ($closed_b bytes)" "small" "$([ "$closed_b" -gt 2 ] && [ "$closed_b" -le 500000 ] && echo small || echo "$closed_b")"
 check_eq "an open lane is the same in both files" "$(jq -c '.[] | select(.lane == "open-1")' "$VS_TMP/view.json")" "$(jq -c '.[] | select(.lane == "open-1")' <<<"$out" 2>&1)"
-check_eq "a closed lane keeps its data mark (the panel locks its streams by it)" '{"tags":["baa"]}' \
-    "$( (source "$SC/src/view.sh" && jq -c 'map(select(.lane == "old-1") | .data = {tags: ["baa"]})' "$VS_TMP/view.json" >"$VS_TMP/marked.json" && view_slim "$VS_TMP/marked.json") 2>/dev/null | jq -c '.[0].data')"
+jq -c 'map(select(.lane == "old-1") | .data = {tags: ["baa"]})' "$VS_TMP/view.json" >"$VS_TMP/marked.json"
+# shellcheck source=/dev/null  # read in a subshell: what it sets stays there
+marked="$( (source "$SC/src/view.sh" && view_slim "$VS_TMP/marked.json") 2>&1)"
+check_eq "a closed lane keeps its data mark (the panel locks its streams by it)" '{"tags":["baa"]}' "$(jq -c '.[0].data' <<<"$marked" 2>&1)"
 check_eq "a closed lane is marked slim" "true" "$(jq -c '[.[] | select(.section == "closed") | .slim == true] | all' <<<"$out" 2>&1)"
 check_eq "a closed lane has no audit, decisions, flow or recent history" "[]" \
     "$(jq -c '[.[] | select(.section == "closed") | keys[] | select(. == "audit" or . == "decisions" or . == "flow" or . == "history")] | unique' <<<"$out" 2>&1)"

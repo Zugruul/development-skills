@@ -32,6 +32,8 @@ export interface StreamSourceOptions {
   readonly pollMs: number;
   /** Replaces fs.watch (a test makes it fail). */
   readonly watchFn?: WatchFn;
+  /** The data mark of the lane (lane-marks.ts): its tags, or null. */
+  readonly marked?: () => readonly string[] | null;
   /** Replaces SLOW_POLL_MS (a test sets 0). */
   readonly slowPollMs?: number;
 }
@@ -48,6 +50,8 @@ export interface LaneData {
   readonly dropped: number;
   readonly updated: number | null;
   readonly counts?: Readonly<Record<string, StreamCounts>>;
+  /** The tags of the lane's data mark; null or absent: no mark. Its streams with no class show locked. */
+  readonly marked?: readonly string[] | null;
 }
 
 /** Real folders of s/ named by the stream id rule, at most 32 (sorted by name). */
@@ -113,7 +117,7 @@ export class StreamSource {
     let updated: number | null = null;
     for (const s of streams) if (s.updated !== null) updated = Math.max(updated ?? 0, s.updated);
     const dropped = Object.values(this.counts).reduce((n, c) => n + (c.dropped ?? 0), 0);
-    return {lane: this.lane, closed: this.closed, gone: this.folderGone, streams, dropped, updated, counts: this.counts};
+    return {lane: this.lane, closed: this.closed, gone: this.folderGone, streams, dropped, updated, counts: this.counts, marked: this.opt.marked?.() ?? null};
   }
 
   private watch(key: string, path: string, listener: (name: string | null) => void): void {

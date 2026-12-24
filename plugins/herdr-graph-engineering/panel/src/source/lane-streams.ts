@@ -7,6 +7,7 @@ import {join} from 'node:path';
 import type {TabData} from '../model/data-tab.js';
 import {laneKey} from '../model/derive.js';
 import type {Lane} from '../model/types.js';
+import {LaneMarks} from './lane-marks.js';
 import {RedrawGate} from './redraw-gate.js';
 import {LANE_NAME} from './repo-streams.js';
 import {commonDirOf} from './select-source.js';
@@ -27,6 +28,7 @@ export class LaneStreams {
   private key = '';
   private source: StreamSource | null = null;
   private rest: NodeJS.Timeout | null = null;
+  private marksTimer: NodeJS.Timeout | null = null;
   private value: TabData | null = null;
   private readonly subs = new Set<() => void>();
   private readonly gate: RedrawGate;
@@ -50,6 +52,8 @@ export class LaneStreams {
     this.key = key;
     if (this.rest) clearTimeout(this.rest);
     this.rest = null;
+    if (this.marksTimer) clearInterval(this.marksTimer);
+    this.marksTimer = null;
     this.source?.stop();
     this.source = null;
     this.gate.stop();
@@ -60,11 +64,18 @@ export class LaneStreams {
   }
 
   private open(lane: Lane): void {
-    const dir = join(commonDirOf(lane), 'herdr-graph', 'streams', 'lanes', lane.lane);
-    const source: StreamSource = new StreamSource(dir, lane.lane, {watch: this.opt.watch, pollMs: this.opt.pollMs, ...(this.opt.watchFn ? {watchFn: this.opt.watchFn} : {})},
+    const graph = join(commonDirOf(lane), 'herdr-graph');
+    const dir = join(graph, 'streams', 'lanes', lane.lane);
+    const marks = new LaneMarks(graph);
+    marks.readNow(); // before the first stream shows
+    const source: StreamSource = new StreamSource(dir, lane.lane, {watch: this.opt.watch, pollMs: this.opt.pollMs, marked: () => marks.of(lane.lane), ...(this.opt.watchFn ? {watchFn: this.opt.watchFn} : {})},
       () => { if (this.source === source) this.gate.poke(); });
     this.source = source;
     source.start();
+    this.marksTimer = setInterval(() => {
+      void marks.refresh().then((changed) => { if (changed && this.source === source) this.gate.poke(); });
+    }, this.opt.pollMs);
+    this.marksTimer.unref?.();
     this.publish();
   }
 

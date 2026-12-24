@@ -101,17 +101,23 @@ export function timeOf(v: unknown): number | null {
 
 const kindOk = (k: unknown): k is StreamKind => typeof k === 'string' && (KINDS as readonly string[]).includes(k);
 
-/** meta.json's record replaces the meta: kind, title, unit, created. */
-/** The data rules class of the stream (class.json): protected or released, with the lane's tags; anything else: none. */
+/** The tags of a mark or a class, clean; anything else: none. */
+export const tagsOf = (v: unknown): string[] =>
+  (Array.isArray(v) ? v : []).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8);
+
+/**
+ * The data rules class of the stream (class.json), with the lane's tags. Null: there is no file, so no
+ * class. Only a marked lane's stream has the file: a content that is no class (an empty object for a file
+ * that could not be read) is protected.
+ */
 export function applyClass(h: StreamHistory, c: Record<string, unknown> | null): void {
-  const cls = c?.['class'];
-  const tags = Array.isArray(c?.['tags']) ? (c['tags'] as unknown[]).filter((t): t is string => typeof t === 'string').map((t) => str(t, 32)).slice(0, 8) : [];
-  const next = cls === 'protected' || cls === 'released' ? {cls, tags} as const : null;
+  const next = c ? {cls: c['class'] === 'released' ? 'released' : 'protected', tags: tagsOf(c['tags'])} as const : null;
   if (JSON.stringify(next) === JSON.stringify(h.protection ?? null)) return;
   h.protection = next;
   h.version++;
 }
 
+/** meta.json's record replaces the meta: kind, title, unit, created. */
 export function applyMeta(h: StreamHistory, m: Record<string, unknown>): void {
   h.meta = m;
   if (kindOk(m['kind'])) h.kind = m['kind'];

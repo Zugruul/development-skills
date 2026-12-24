@@ -657,9 +657,16 @@ A feeder is bash with no model, so it needs no profile. Its read still marks the
 
 A stream of a lane with no mark has no `class.json` and is written as before.
 
+The push writes `class.json` before the stream's meta, records and state. So a push that stops halfway leaves a stream with its lock, or a class with no records. One case is different: a `released` push to a stream that has data and is not released yet. That push writes the class last, so the stream stays locked until the push is whole.
+
 ### The data pane
 
 The data pane locks a `protected` stream: its card and its zoom show only `protected (<tags>) · r reveals it for 5 minutes`. `r` on the focused stream reveals it for 5 minutes; `r` again, or the end of the 5 minutes, locks it again. A `released` stream shows as before, with `released` on its title line.
+
+A stream with no readable class also shows as locked, and `r` reveals it in the same way:
+
+- The lane has a data mark (`data.tags` in `view-panel.json`, else `view.json`) and the stream has no `class.json`. Data from before the mark is one example.
+- `class.json` is there, but it holds no class (`protected` or `released`) that the pane can read.
 
 While a reveal is on, the pane writes `${XDG_STATE_HOME}/herdr-graph/data-reveal/<pid>.json` (`{lane, stream, until}`) before it draws the stream, and removes it at the end and when the pane exits. A `panel:` probe is `refused` while any such file is in force (a file that does not parse counts as in force). So no agent reads a revealed screen.
 

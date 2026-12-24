@@ -59,7 +59,7 @@ export class StreamReader {
     this.history = {...emptyHistory(id), loading: true};
   }
 
-  /** The four files' stamps (4 stats): the poll compares them to see a change without reading. */
+  /** The files' stamps (5 stats): the poll compares them to see a change without reading. */
   fileStamps(): string {
     return STREAM_FILES.map((f) => {
       try { return stampOf(statSync(join(this.dir, f))); } catch { return '-'; }
@@ -73,9 +73,9 @@ export class StreamReader {
       this.active = null;
       this.old = null;
       this.stamps = {meta: '', state: '', class: ''};
+      await this.readWhole('class');
       await this.readWhole('meta');
       await this.readWhole('state');
-      await this.readWhole('class');
       const so = fileStat(join(this.dir, 'old.jsonl'));
       if (so) {
         const t = track(so.ino);
@@ -87,6 +87,7 @@ export class StreamReader {
         this.active = track(sa.ino);
         await this.readFrom('active.jsonl', this.active, false);
       }
+      await this.readWhole('class');
       this.history.loading = false;
       this.history.version++;
       return true;
@@ -108,6 +109,9 @@ export class StreamReader {
     const h = this.history;
     const before = h.version;
     const wasDeleted = h.deleted;
+    // the class first, as the push writes it, so no text shows before its lock; and again before the
+    // records, for a class that came after the first look
+    await this.readWhole('class');
     await this.readWhole('meta');
     await this.readWhole('state');
     await this.readWhole('class');
@@ -150,14 +154,24 @@ export class StreamReader {
     if (stamp === this.stamps[which]) return;
     this.stamps[which] = stamp;
     if (!stamp) { if (which === 'class') applyClass(this.history, null); return; }
+    if (which === 'class') { await this.readClass(path); return; }
     const r = await readBounded(path, WHOLE_MAX);
     if (!r.ok || r.cut || Buffer.byteLength(r.text) > LINE_MAX) return;
     let v: unknown;
     try { v = JSON.parse(r.text); } catch { this.history.skipped++; return; }
     if (typeof v !== 'object' || v === null || Array.isArray(v)) return;
     if (which === 'meta') applyMeta(this.history, v as Record<string, unknown>);
-    else if (which === 'class') applyClass(this.history, v as Record<string, unknown>);
     else applyState(this.history, v as Record<string, unknown>);
+  }
+
+  /** class.json is there: what cannot be read as a class locks the stream (applyClass), and is read again next time. */
+  private async readClass(path: string): Promise<void> {
+    const r = await readBounded(path, WHOLE_MAX);
+    let v: unknown = null;
+    if (r.ok && !r.cut) { try { v = JSON.parse(r.text); } catch { v = null; } }
+    const good = typeof v === 'object' && v !== null && !Array.isArray(v);
+    if (!good) this.stamps.class = '';
+    applyClass(this.history, good ? v as Record<string, unknown> : {});
   }
 
   /** Reads the file from t.offset to its size, line by line; `final` drops a cut last line (old.jsonl). */

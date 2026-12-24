@@ -52,23 +52,34 @@ export interface DataViewState {
 /** How long r reveals a protected stream. */
 export const REVEAL_MS = 5 * 60 * 1000;
 
-/** The stream is protected (class.json of a marked lane) and not revealed now: the pane shows only its lock line. */
+/** The class the stream shows with: its own (class.json); with none, protected when its lane has a data mark. */
+export function protectionOf(x: Shown): StreamHistory['protection'] {
+  return x.stream.protection ?? (x.lane.marked?.length ? {cls: 'protected', tags: x.lane.marked} : null);
+}
+
+/** The stream is protected (protectionOf) and not revealed now: the pane shows only its lock line. */
 export function isLocked(x: Shown, v: DataViewState, nowMs: number): boolean {
-  if (x.stream.protection?.cls !== 'protected') return false;
+  if (protectionOf(x)?.cls !== 'protected') return false;
   const r = v.revealed;
   return !(r && r.lane === x.lane.lane && r.stream === x.stream.id && r.until > nowMs);
 }
 
 /** The class mark of a card's title: released, protected (locked) or revealed; empty for no class. */
 function classMark(x: Shown, v: DataViewState, nowMs: number): string {
-  const p = x.stream.protection;
+  const p = protectionOf(x);
   if (!p) return '';
   if (p.cls === 'released') return 'released';
   return isLocked(x, v, nowMs) ? 'locked' : `revealed ${Math.max(1, Math.ceil(((v.revealed?.until ?? nowMs) - nowMs) / 60000))}m`;
 }
 
+/** The tags are the class's, else the lane's; a class that cannot be read in a lane with no known mark has none. */
+const lockTags = (x: Shown): string => {
+  const own = protectionOf(x)?.tags ?? [];
+  const tags = own.length ? own : x.lane.marked ?? [];
+  return tags.length ? ` (${tags.join(', ')})` : '';
+};
 const lockLine = (x: Shown, v: DataViewState, width: number): Line =>
-  cutLine([seg(`protected (${(x.stream.protection?.tags ?? []).join(', ')}) · ${v.embedded ? 'locked here' : 'r reveals it for 5 minutes'}`, 'amber')], width);
+  cutLine([seg(`protected${lockTags(x)} · ${v.embedded ? 'locked here' : 'r reveals it for 5 minutes'}`, 'amber')], width);
 
 export interface Shown {
   readonly lane: LaneData;

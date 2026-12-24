@@ -197,7 +197,7 @@ test('data lock: a class that cannot be read locks the stream, also when the vie
     try {
       writeFileSync(join(dir, 'class.json'), text);
       const f = await frameOf(common);
-      assert.match(f, /protected · r reveals/, `locked, no tags known: ${text.slice(0, 40)}`);
+      assert.match(f, /protected( \(baa\))? · r reveals/, `locked, with the tags when the file names them: ${text.slice(0, 40)}`);
       assert.doesNotMatch(f, /owner \[email\] paged/, text.slice(0, 40));
     } finally {
       rmSync(common, {recursive: true, force: true});

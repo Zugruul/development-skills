@@ -12,6 +12,8 @@
 #       .lock/                        the lane lock (mkdir, holder pid, lock_reap)
 #       .closed                       the close time (epoch seconds): the lane is closed, read only
 #       counts.json                   display counters per stream (no decision reads it)
+#       s/<stream>/class.json         the data rules class, in a marked lane only (tmp file and
+#                                     rename); written before the stream's first text
 #       s/<stream>/meta.json          the stream's meta record (tmp file and rename)
 #       s/<stream>/state.json         the latest state record (tmp file and rename)
 #       s/<stream>/active.jsonl       appended records; rotated to old.jsonl at 1 MiB
@@ -740,7 +742,7 @@ stream_push_nothing() {
 # files, frees the lock and exits 1, naming the step and what was written before it.
 stream_push_fail() {
     # shellcheck disable=SC2031  # ld is the lane folder of the push, not the loop's
-    rm -f "$sd/meta.json.$$.tmp" "$sd/state.json.$$.tmp" "$ld/counts.json.$$.tmp"
+    rm -f "$sd/.class.json.$$.tmp" "$sd/meta.json.$$.tmp" "$sd/state.json.$$.tmp" "$ld/counts.json.$$.tmp"
     stream_lane_drop
     die "FAILED: $1; written before it: ${wrote:-nothing}; push again" 1
 }
@@ -806,8 +808,16 @@ stream_class_check() {
 # stream_class_write SD: the stream's class.json ({class, tags}), a temporary file and a rename
 stream_class_write() {
     [ -n "$STREAM_CLASS" ] && [ -d "$1" ] || return 0
-    jq -cn --arg c "$STREAM_CLASS" --arg t "$STREAM_TAGS" '{class: $c, tags: ($t | split(","))}' >"$1/.class.json.$$.tmp" &&
-        mv -f "$1/.class.json.$$.tmp" "$1/class.json"
+    stream_io class jq -cn --arg c "$STREAM_CLASS" --arg t "$STREAM_TAGS" '{class: $c, tags: ($t | split(","))}' >"$1/.class.json.$$.tmp" &&
+        stream_io class mv -f "$1/.class.json.$$.tmp" "$1/class.json"
+}
+
+# stream_class_opens SD: 0 when this push opens a stream that has data and is not released yet. Its
+# class is then written last, so a push that stops halfway leaves the stream locked. Every other class
+# is written before the push's first text.
+stream_class_opens() {
+    [ "$STREAM_CLASS" = released ] && [ -e "$1/meta.json" ] || return 1
+    [ "$(jq -r '.class // ""' "$1/class.json" 2>/dev/null)" != released ]
 }
 
 # stream_push: monitor.sh push. Globals from monitor.sh: dir mon sid skind stitle sunit sfmt slevel
@@ -816,7 +826,7 @@ stream_class_write() {
 # shellcheck disable=SC2154
 stream_push() {
     local root ld sd in out af sf mf why prog n_app n_drop rc tries=0 b meas abytes grow
-    local oldm oldm2 olds sz drops drops0 reasons evn wrote=""
+    local oldm oldm2 olds sz drops drops0 reasons evn wrote="" opens=0
     stream_id_ok "$sid" || die "REFUSED: stream id '$sid' must match $STREAM_ID_RE (no dot, no slash)" 6
     [ -z "$skind" ] || stream_kind_ok "$skind" || usage "monitor.sh push: --kind is one of: $STREAM_KINDS"
     case "$sfmt" in json | lines) ;; *) usage "monitor.sh push: --format json|lines" ;; esac
@@ -925,12 +935,19 @@ stream_push() {
         stream_stop_at rotate
     fi
     stream_io mkdir mkdir -p "$sd" || stream_push_fail "mkdir (the folder of stream $sid)"
+    # the class before the meta and the records: a reader never finds text without its lock
+    if stream_class_opens "$sd"; then opens=1
+    elif [ -n "$STREAM_CLASS" ]; then
+        stream_class_write "$sd" || stream_push_fail "class (class.json, the data rules class of the stream)"
+        wrote="class.json"
+        stream_stop_at class
+    fi
     if [ -s "$mf" ]; then
         if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = meta-tmp-mid ]; then head -c 10 "$mf" >"$sd/meta.json.$$.tmp"; stream_stop_at meta-tmp-mid; fi
         stream_io meta-tmp cp "$mf" "$sd/meta.json.$$.tmp" || stream_push_fail "meta-tmp (meta.json)"
         stream_stop_at meta-tmp
         stream_io meta-rename mv -f "$sd/meta.json.$$.tmp" "$sd/meta.json" || stream_push_fail "meta-rename (meta.json)"
-        wrote="meta.json"
+        wrote="${wrote:+$wrote, }meta.json"
         stream_stop_at meta-rename
     fi
     if [ "$abytes" -gt 0 ]; then
@@ -950,7 +967,7 @@ stream_push() {
     fi
     if [ "${HERDR_GRAPH_STREAM_STOP_AT:-}" = counts-tmp-mid ]; then printf '{"x' >"$ld/counts.json.$$.tmp"; stream_stop_at counts-tmp-mid; fi
     stream_counts "$ld" "$sid" "$n_drop" 0 || stream_push_fail "counts (counts.json, the display counters)"
-    stream_class_write "$sd" || stream_push_fail "class (class.json, the data rules class of the stream)"
+    [ "$opens" -eq 0 ] || stream_class_write "$sd" || stream_push_fail "class (class.json, the data rules class of the stream)"
     evn="$(printf '%s' "$STREAM_EVICTED" | awk -F '\t' '{s += $2} END {printf "%d", s}')"
     meas="$(stream_measure "$ld")"
     stream_lane_drop

@@ -8,7 +8,7 @@ import {PCTL_WINDOWS, pctlKinds} from '../model/pctl.js';
 import {Box, Text, useApp, useInput, useStdin, useStdout} from 'ink';
 import {useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import {
-  cardAt, cardLogKeyAt, isLocked, REVEAL_MS, openAt, effectiveTab, gridCols, seeAllCols, toggleExpanded, zoomLogKeyAt, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
+  cardAt, cardLogKeyAt, isLocked, protectionOf, REVEAL_MS, openAt, effectiveTab, gridCols, seeAllCols, toggleExpanded, zoomLogKeyAt, flagsText, focusInView, freezeLanes, gridLines, helpLines, laneHeader, LEVELS, rowScroll, shownStreams, tabAt, tabBar,
   tabNames, wheelScroll, zoomLines, zoomWindow, type DataViewState, type GridView, type Level,
 } from '../model/data-view.js';
 import {isMouseReport, MOUSE_OFF, MOUSE_ON, mouseIntents} from '../input/mouse.js';
@@ -236,7 +236,7 @@ export function DataApp({repo: firstRepo, feedFor, select, initialLane, size: fi
       case 'r': {
         // the data rules, phase 5: reveal the focused protected stream for 5 minutes, or lock it again
         const x = shown[focus];
-        if (!x || x.stream.protection?.cls !== 'protected') return;
+        if (!x || protectionOf(x)?.cls !== 'protected') return;
         if (!isLocked(x, v, Date.now())) { setView((s) => ({...s, revealed: undefined})); onReveal?.(null); setMessage('locked again'); return; }
         const r: Reveal = {lane: x.lane.lane, stream: x.stream.id, until: Date.now() + REVEAL_MS};
         // the reveal file first: when it cannot be written, the stream stays locked

@@ -30,6 +30,7 @@ This file is the contract between the engine and a front end. A front end is a p
 | `<lane dir>/view.d/index.json` | The file, hash, section and size of each lane, in `view.json` order | `engine.sh write_view`, after the lane files, only when it changed | `viewIndex` |
 | `<lane dir>/view.seq` | One number, raised after each write of `index.json` | `engine.sh write_view`, after `index.json` | none |
 | `<lane dir>/view-epics.json` | The counts per epic ([The epics](#view-epicsjson-and-the-epics)) | `engine.sh write_view` (`src/epics.sh` `epics_view_write`), after `view-panel.json`, only when it changed | `viewEpics` |
+| `<lane dir>/streams/lanes/<lane>/s/<stream>/class.json` | The data rules class of a stream of a marked lane | `monitor.sh push` (`src/stream.sh`) | none |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/meta.json` | The meta record of a data stream | `monitor.sh push` (`src/stream.sh`) | `streamMeta` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/state.json` | The latest state record of a data stream | `monitor.sh push` | `streamState` |
 | `<lane dir>/streams/lanes/<lane>/s/<stream>/active.jsonl`, `old.jsonl` | The appended records, one per line | `monitor.sh push` | `streamRecord`, each line |
@@ -207,12 +208,14 @@ The data streams of the data pane. [`monitor.md`](monitor.md), "Data streams", i
 
 | File | Holds | Records |
 | --- | --- | --- |
+| `class.json` | One object | `{class, tags}`: `protected` or `released` ([data-rules.md](data-rules.md), "The data pane"). Only in a marked lane. The writer makes it before the other files, so a reader can find it alone |
 | `meta.json` | One object | The meta record as stored: no `t` field; the writer adds `v` (1), `stream` and `created` |
 | `state.json` | One object | `table`, `kv`, `bar`, `gauge`, `progress`, `md`, `frame` (the last one wins) |
 | `active.jsonl` | One object per line | `pt`, `pts`, `cell`, `log`, `span`, `alert`, `pctl` |
 | `old.jsonl` | The same as `active.jsonl` | The one rotated file, older records |
 
 - The writer stamps every record with `ts`, in epoch milliseconds.
+- A front end locks a stream with no readable class when its lane has a data mark (`data.tags` of the lane entry; a CLOSED lane's summary has it too) or when `class.json` is there.
 - A line that a stopped writer cut is not JSON. A reader skips it.
 - `counts.json` (display counters), `.lock/` and `.closed` are in the lane's stream folder too. They are not records.
 
