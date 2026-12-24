@@ -14,7 +14,7 @@ export const TERMINAL_CLOSE = '[close]';
 export const TERMINAL_CONFIRM = '[confirm close?]';
 export const TERMINAL_RESTAGE = '[restage]';
 const MARK: Readonly<Record<TerminalState, string>> = {waiting: '○', running: '●', done: '✓', failed: '×', declined: '–', lost: '?'};
-const COLOR: Readonly<Record<TerminalState, ColorName>> = {waiting: 'amber', running: 'green', done: 'green', failed: 'red', declined: 'grey', lost: 'amber'};
+const COLOR: Readonly<Record<TerminalState, ColorName>> = {waiting: 'amber', running: 'green', done: 'green', failed: 'red', declined: 'grey', lost: 'red'};
 
 /** "TERMINALS (3)      1 running · 1 failed · 1 done". */
 export function terminalsHeadLine(row: Extract<Row, {kind: 'terminalshead'}>, w: number): Line {
