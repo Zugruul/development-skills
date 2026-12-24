@@ -125,20 +125,30 @@ lane.sh new --lane export-csv --pattern solo --why "a change in one area" --idea
 | `now` | at the next tick |
 | `user` | only when the user says so: `lane.sh set --lane L --key after --value now` |
 | `slot` | when an agent slot is free: no cap (`HERDR_GRAPH_CAP`), or fewer live agents than the cap |
-| `merged:LANE` | after lane `LANE` of the same repository merged |
+| `merged:LANE` | after lane `LANE` of the same repository merged, also when that lane is closed or cleared now |
 | `done:LANE` | after lane `LANE` of the same repository is DONE or CLOSED |
 
 A lane that starts at once takes `--brief <file>` too, with `--pattern` or `--pattern-file`. The lane keeps a copy in `<lane dir>/briefs/<lane>.md`, and its first agent node gets that copy as its brief, not the idea.
 
 When the condition is true and the lane is not paused, the tick does these steps:
 
-1. It makes the lane's worktree. It runs `herdr worktree create` on the lane's branch, with `--base` and `--path` when given. When the branch already has a checkout, it runs `herdr worktree open`. The tick records the create around the call (`owned`), so a close releases it.
-2. It moves the lane from `queued` to its first state (`planning` or `working`). The history records the reason.
+1. It moves the lane from `queued` to its first state (`planning` or `working`), with a claim of its process (`.queue.claim`) in the same write. The history records the reason. The row leaves QUEUED in the view files at once, not at the end of the tick.
+2. It makes the lane's worktree. It runs `herdr worktree create` on the lane's branch, with `--base` and `--path` when given. When the branch already has a checkout, it runs `herdr worktree open`. The tick records the create around the call (`owned`), so a close releases it.
 3. It starts the first agent node of the lane. The prepared brief is the brief of that node.
+
+Until the workspace is recorded, the claim refuses each other caller of `lane.sh own`, `lane.sh set --key workspace`, `lane.sh claim` and `engine.sh start` with `STARTS ALREADY` (exit 6), and records nothing. When the process of a start ends too early, the next tick goes on with that start. A node of a queued lane never starts by hand: set the condition to `now`.
+
+When the condition can never be true (the lane it waits for closed or ended without a merge, or no lane of that name exists 10 minutes after the queue time):
+
+- The lane stays QUEUED, and its row says why.
+- The user gets one question for that condition: start it now, or close it. The lane shows under NEEDS YOU until the answer.
+- The engine prints `DO <lane> start-never: ...`. A new start condition ends the question.
+
+A queued lane with a node that runs already (an older release) leaves QUEUED at the next tick.
 
 When the worktree create fails:
 
-- The lane stays QUEUED.
+- The lane goes back to QUEUED.
 - The lane keeps the error (`.queue.error`).
 - The engine prints `DO <lane> start-queued; why: ...`.
 - The tick does not try again until a new start condition (`lane.sh set --key after`) clears the error.

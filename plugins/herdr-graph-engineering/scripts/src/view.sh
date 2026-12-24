@@ -1152,7 +1152,7 @@ view_build() {
              finished: $finished, disposed: ($disposed and ($finished or ($l | lstatus) == "closed")),
              state: ($l.state // ""), state_since: ($l.state_since // ""), state_reason: ($l.state_reason // ""),
              paused: ($l.paused // null), own_merged: (if $own != null then {number: $own.number, url: $own.url} else null end),
-             start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: (($l.queue.after // "user") | start_text),
+             start: (if ($l.state // "") == "queued" then {after: ($l.queue.after // "user"), text: ((($l.queue.after // "user") | start_text) + ($l | never_text)),
                  brief: ($l.queue.brief // ""), error: ($l.queue.error // "")} else null end),
              section: $sec, base_section: $base_sec, epic: (($l.inputs.epic // "") | tostring), created: ($l.created // ""), priority: ($l.priority // ""),
              lane_file: ($l.lane_file // ""), flow: $flow, why: $why, next_step: $next_step,

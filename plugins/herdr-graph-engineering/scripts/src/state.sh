@@ -265,6 +265,8 @@ STATE_JQ='
 #                    step ci is passed over; without this argument it counts. $waits: the merge check's reason (view.json waiting_merge); $queue: the
 #                    lane's place {pos, of} in its merge queue, or null
 WHY_JQ='
+    # never_text: why the start condition of a queued lane can never hold (.queue.never, engine.sh start_never)
+    def never_text: if (.queue.never // "") != "" then ": never, \(.queue.never)" else "" end;
     def why_text($section; $am):
         "\(.lane): \($section) since \(.state_since // "?"); \(.state_reason // "")"
         + (if (.facts.pr.error // null) != null then "; PR facts unknown: \(.facts.pr.error)" else "" end)
@@ -273,7 +275,7 @@ WHY_JQ='
               (report_lane) as $rl | (landable_lines | if $rl then map(select((startswith("PR facts unknown") or startswith("the pull request ")) | not)) else . end) as $u | if ($u | length) > 0 then "; before the merge: \($u | join(", "))" else "" end else "" end)
         + (if (def_end | IN("ready", "merged")) and pre_ready and (.facts.pr.isDraft // false) and (.definition_from // "") == "team" and ($am | startswith("on") | not)
            then "; mark ready: waits for the user" else "" end)
-        + (if .state == "queued" then "; \(.queue.after // "" | start_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
+        + (if .state == "queued" then "; \(.queue.after // "" | start_text)\(never_text)" + (if (.queue.error // "") != "" then "; its start failed: \(.queue.error)" else "" end) else "" end)
         + (if (.paused // null) != null then "; paused: \(.paused.text)" else "" end)
         # an agent starts: its node runs only once the brief was sent (engine.sh start_node). A live claim is a
         # start that runs now (starts_live_json takes the dead ones out); engine.sh why adds for how long
@@ -304,7 +306,7 @@ WHY_JQ='
             ([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true) | select(. as $k | $l | node_ok($k) | not)][0]) as $n
             | (if $ci_ignored then [] else [(.facts.pr.checks // []) | if type == "array" then .[] else empty end] end) as $cs
             | (if $ci_ignored then "" else .facts.pr.checkState // "" end) as $rs
-            | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: (.queue.after // "user" | start_text)}
+            | if .state == "queued" then {station: ($n // "pr"), kind: (if $n != null then "node" else "post" end), waits_for: ((.queue.after // "user" | start_text) + never_text)}
               elif $n != null then {station: $n, kind: "node", waits_for: node_waits($n)}
               elif (new_items | length) > 0 then {station: "done", waits_for: "not met: \(new_items | join(", "))"}
               elif report_lane then {station: "done", waits_for: "the definition of done (a report lane has no pull request)"}
