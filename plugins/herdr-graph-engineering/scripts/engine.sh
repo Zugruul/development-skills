@@ -723,7 +723,8 @@ settle_merged() { # repo file: settle, then auto-update for a merge done here or
 #   merged, and the lane's agents released (no node state counts but an after_merge node not over), nothing
 #   holds it (finish_hold, src/done.sh) -> done
 #   a report lane whose report check is met (finished, nothing of the user's open) -> done
-#   done: no move (only engine.sh close leaves it; a later merge is settled in reconcile)
+#   done with an open pull request, a node that runs again or a new unmet done item -> the state of the
+#     node facts, working while such an item is not met; else no move (a later merge is settled in reconcile)
 #   closed in the open folder (restored)                           -> done when restored done, else the facts
 #   every node finished but the lane's own pull request conflicts with its base -> working
 #   else the state of the node facts
@@ -742,9 +743,10 @@ target() {
                elif $s == "closed" then (if (.restored // null) != null then "monitoring" else "" end)
                elif $s | IN("planning", "working", "reviewing", "landable", "merged") then "monitoring"
                else "" end)
-          # done while a pull request of the lane is still open, or a node runs again before the own one
-          # merged or closed: back to the state its nodes give
-          elif $s == "done" then (if reopen_done or reopen_run then (node_state | if . == "done" then "landable" else . end) else "" end)
+          # done while a pull request of the lane is still open, a node runs again, or a done item was
+          # added since: back to the state its nodes give, working while such an item is not met
+          elif $s == "done" then (if reopen_done or reopen_run or reopen_items then (node_state
+              | if IN("done", "landable") then (if ($l | reopen_items) then "working" else "landable" end) else . end) else "" end)
           elif $s == "queued" then ""
           elif $s == "closed" then (if .restored == "done" then "done" else node_state | if . == "done" then "landable" else . end end)
           elif settled and $s != "merged" then "merged"
@@ -753,7 +755,7 @@ target() {
           elif $s == "merged" and (reworked | not) then (if ($v.disposed // false) and finish_hold == "" and (open_prs | length) == 0 and all(.graph | keys_unsorted[]; . as $n | ($l.graph[$n].after_merge // false) != true or ($l | over($n))) then "done" else "" end)
           elif report_done then "done"
           elif ($s | IN("working", "reviewing", "landable")) and complete then "done"
-          else node_state | if . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
+          else node_state | if IN("done", "landable") and ($l | new_items | length) > 0 then "working" elif . == "done" then "" elif . == "landable" and $end != "merged" then "" elif . == "landable" and ($l | conflicting) then "working" elif . == "landable" and ($v.ci_hold // "") != "" then "working" else . end end)
         # a move the table has not goes through working when it can (landable -> working, then on),
         # else it waits
         | . as $t | if $t == "" or $t == $s or $closed == 1 or ($l | allowed($s; $t)) then $t
@@ -768,7 +770,8 @@ reason_for() {
         elif monitor_lane and $to == "done" and (.stop // null) != null then "stopped by the user; its final report is recorded"
         elif monitor_lane and $to == "done" then "every target met its until; its final report is recorded"
         elif reopen_done then "not done: PR \(open_prs | join(", ")) still open"
-        elif reopen_run then "open again: \(.run_after_done.node) runs again while PR #\(.facts.pr.number) is open"
+        elif reopen_run then "open again: \(.run_after_done.node) runs again\(if own_pr_open then " while PR #\(.facts.pr.number) is open" else "" end)"
+        elif $to == "working" and current == null and (new_items | length) > 0 then "not met: \(new_items | join(", "))"
         elif $to == "merged" then "PR #\(.facts.pr.number) merged"
         elif $to == "done" and complete then "the definition ends before the merge (pr: \(def_end)) and it is complete"
         elif rework_open and ($to | IN("planning", "working", "reviewing")) then
@@ -2050,13 +2053,16 @@ followup_nodes() {
 # round sent to its agent. A mark made by a follow-up round alone (via followup) is withdrawn once that
 # round is over with nothing new: no node ran or runs, no new own PR, the branch holds no commit beyond
 # the merged head. The nodes it put back to waiting are skipped by merge again.
+# A done lane counts too: its rerun node (run_after_done), or a done item added since (new_items, via item).
+# An item alone puts no node back; it is withdrawn like a follow-up round once every such item is met,
+# and a node that runs meanwhile makes it a mark of that node (via node).
 rework_mark() {
     local r="$1" f="$2" lj v n b mh k ref_b
     lj="$(read_json "$f" 2>/dev/null)" || return 0
     n="$(path_base "$f" .yaml)"
     v="$(jq -c --argjson fu "${3:-[]}" "$STATE_JQ"'
         . as $l | ($fu | map(select(($l.graph[.].after_merge // false) != true))) as $fu
-        | select(rework_open and (.facts.rework.via // "") == "followup" and ($fu | length) == 0)
+        | select(rework_open and ((.facts.rework.via // "") | IN("followup", "item")) and ($fu | length) == 0 and (new_items | length) == 0)
         | select(all(.graph | keys_unsorted[]; ($l.graph[.].after_merge // false) == true
             or (($l.nodes[.].status // "") | IN("running", "starting", "blocked", "failed") | not)))
         | select(([.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true and (IN(($l.facts.rework.reset // [])[]) | not))
@@ -2080,14 +2086,22 @@ rework_mark() {
     v="$(jq -c --argjson fu "${3:-[]}" --arg now "$(now)" "$STATE_JQ"'
         . as $l | (.facts.pr // {}) as $p
         | ($fu | map(select(($l.graph[.].after_merge // false) != true))) as $fu
-        | select((monitor_lane | not) and ((.state // "") | IN("planning", "working", "reviewing", "landable", "merged"))
-            and ($p.error // null) == null and ($p.url // "") != "" and (rework_open | not)
-            and (($p.state == "MERGED" and (.settled.pr // null) == $p.number) or $p.state == "CLOSED"))
+        | select((monitor_lane | not) and ((.state // "") | IN("planning", "working", "reviewing", "landable", "merged", "done"))
+            and ($p.error // null) == null and ($p.url // "") != ""
+            # a done lane is past its merge, also with no settle record: else the merge would skip the run
+            and (($p.state == "MERGED" and ((.settled.pr // null) == $p.number or .state == "done")) or $p.state == "CLOSED"))
         | [.graph | keys_unsorted[] | select(($l.nodes[.].status // "") | IN("running", "starting", "blocked"))
             | select(($l.graph[.].after_merge // false) != true)] as $run
-        | ($run + $fu)[0] // empty
+        # a done lane: only what opens it again (a retried node waits, it does not run yet)
+        | (if .state == "done" then (if reopen_run then [.run_after_done.node] else [] end) else $run end) as $run
+        | (if .state == "done" then [] else $fu end) as $fu
+        | (if new_items | length > 0 then ["item"] else [] end) as $item
+        | select((rework_open | not) or ((.facts.rework.via // "") == "item" and ($run | length) > 0))
+        | ($run + $fu + $item)[0] // empty
         | [$l.nodes // {} | to_entries[] | select(.value.status == "skipped" and (.value.by // "") == "merge") | .key] as $reset
-        | {pr: $p.url, at: $now, node: ., via: (if ($run | length) > 0 then "node" else "followup" end), reset: $reset,
+        | (if ($run | length) > 0 then "node" elif ($fu | length) > 0 then "followup" else "item" end) as $via
+        | (if $via == "item" then [] else $reset end) as $reset
+        | {pr: $p.url, at: $now, node: (if $via == "item" then "" else . end), via: $via, reset: $reset,
            runs: ([$l.graph | keys_unsorted[] | select(($l.graph[.].after_merge // false) != true and (IN($reset[]) | not))
                | $l.nodes[.].runs // 0] | add // 0)}' <<<"$lj" 2>/dev/null)"
     [ -n "$v" ] || return 0
@@ -2158,7 +2172,7 @@ reconcile() {
         lane_fields "$lj"
         case "$LF_STATE" in planning | working | reviewing)
             to="$(reason_for "$lj" "$LF_STATE" "$ve")"
-            case "$to" in "current node "* | "every node finished")
+            case "$to" in "current node "* | "every node finished" | "not met: "*)
                 [ "$to" = "$(jq -r '.state_reason // ""' <<<"$lj")" ] ||
                     lane_sh transition --repo "$r" --lane "$n" --to "$LF_STATE" --reason "$to" >/dev/null ;;
             esac ;;

@@ -92,7 +92,7 @@ The orchestrator is one long chat. When the client compacts it, the client summa
 
 - **Lane facts** go in the lane file:
   - `lane.sh note`: a follow-up sent to a node, scope you added, a brief or file path.
-  - `lane.sh done-extra`: a done criterion in addition to those of the pattern, such as "merged to main and this window runs the new plugin version". `--met N` marks it.
+  - `lane.sh done-extra`: a done criterion in addition to those of the pattern, such as "merged to main and this window runs the new plugin version". `--met N` marks it. A new one on a DONE lane opens the lane again (WORKING) until it is met; one with `--after-merge` only keeps the lane from closing.
 - **Session facts** go in the session file, `${XDG_STATE_HOME:-~/.local/state}/herdr-graph/sessions/<name>.yaml`. Only `session.sh` writes it. It holds:
   - the pane and scratch folder of the orchestrator;
   - your standing answers that have no file of their own, such as the worktree approval;

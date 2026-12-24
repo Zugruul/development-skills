@@ -35,13 +35,13 @@ check "the answer merges" "MERGED ans https://github.com/o/r/pull/10" "$out"
 check "one merge call" "1" "$(grep -c "^pr merge .*/10 " "$MW_TMP/gh.log")"
 check "the question has the answer" "Merge it user" "$(mwl ans '.questions[] | select(.kind == "merge") | .answer + " " + .answered_by')"
 
-echo "== mergeanswer: a closed or merged pull request is final =="
+echo "== mergeanswer: a closed or merged pull request is never merged again =="
 mwpr shut 12 CLOSED MERGEABLE
 check "closed: refused" "the pull request is CLOSED: that is final" "$(mwword shut)"
 yq -i '.facts.pr.state = "CLOSED"' "$MW_DIR/shut.yaml"
 mwn node --repo "$MW_REPO" --lane shut --node impl --status running
 mwtick >/dev/null
-check "closed: a new run does not open it" "done draft" "$(mwl shut '.state + " " + .definition.pr')"
+check "closed: a new run opens the lane again, the merge stays refused" "working draft" "$(mwl shut '.state + " " + .definition.pr')"
 check "closed: the merge question is over" "0" "$(mwq shut merge)"
 mwpr keep 11 MERGED MERGEABLE
 check "merged: refused" "the pull request is MERGED" "$(mwword keep)"

@@ -52,7 +52,8 @@ nx engine "done" --repo "$N_REPO" --lane j --yes --text "stop here" >/dev/null 2
 ntick j >/dev/null
 check_eq "done on the user's word with an old running node: the close question is asked" "1" "$(nl j '[.questions[] | select(.kind == "close")] | length')"
 nq lane node --repo "$N_REPO" --lane j --node impl --status running --agent claude-j >/dev/null 2>&1
-check "a node that starts after the done holds it" "WAIT j node impl runs" "$(ntick j)"
+ntick j >/dev/null
+check_eq "a node that starts after the done opens it again" "working running" "$(nl j '.state + " " + .nodes.impl.status')"
 
 echo "== aftermerge: prune keeps the implementer while an entry is open =="
 nlane i 19 "the second part is merged"
@@ -95,17 +96,17 @@ out="$(ntick s)"
 check_eq "a lifecycle stage: the lane is not done while the node runs" "merged" "$(nl s .state)"
 check_eq "and its agent is not released" "owned" "$(nagent s)"
 check "the tick says what it waits for" "WAIT s node impl runs" "$out"
-# a DONE lane whose pull request is merged stays DONE while a node runs again, and never closes under it
+# a DONE lane whose pull request is merged is WORKING while a node runs again, and never closes under it
 nq lane node --repo "$N_REPO" --lane s --node impl --status "done" --result pass >/dev/null 2>&1
 ntick s >/dev/null
 check_eq "the node over: DONE" "done" "$(nl s .state)"
 nq lane node --repo "$N_REPO" --lane s --node impl --status running --goal "part three" --why follow-up --agent claude-s >/dev/null 2>&1
 nflow s live-ok
 out="$(ntick s)"
-check_eq "a DONE lane: not closed by its last stage while the node runs" "done" "$(nl s .state)"
+check_eq "a DONE lane: opened, not closed by its last stage while the node runs" "working running" "$(nl s '.state + " " + .nodes.impl.status')"
 nset auto-close on s
 out="$(nx engine close --repo "$N_REPO" --lane s 2>&1)"
-check "nor by auto-close" "NOT CLOSED: node impl runs" "$out"
+check "nor by auto-close" "NOT CLOSED: lane s is working" "$out"
 
 unset -f nv
 unset k
