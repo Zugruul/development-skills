@@ -15,7 +15,7 @@ import {renderMarkdown} from './markdown-cells.js';
 import {pctlBodyRows, pctlLines} from './pctl-cells.js';
 import type {PctlWindow} from './pctl.js';
 import {seg, type ColorName, type Line, type Seg} from './lines.js';
-import {deletedLabel, hhmm, logLabel, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
+import {deletedLabel, hhmm, logLabel, markFor, pointLabel, stateLabel, stripEscapes, TEXT_KINDS, WINDOWS, type LogEntry, type StreamHistory} from './stream-history.js';
 import {cleanText} from './clean.js';
 import {clockText, spansDay} from './stats.js';
 import type {LaneData} from '../source/stream-source.js';
@@ -52,23 +52,35 @@ export interface DataViewState {
 /** How long r reveals a protected stream. */
 export const REVEAL_MS = 5 * 60 * 1000;
 
-/** The stream is protected (class.json of a marked lane) and not revealed now: the pane shows only its lock line. */
+/** The class the stream shows with: its own (class.json); with none, protected when a data mark holds for it. */
+export function protectionOf(x: Shown): StreamHistory['protection'] {
+  const own = x.stream.protection;
+  if (own?.cls === 'released' || own?.tags.length) return own;
+  const tags = markFor(x.lane.marked, x.stream.created);
+  return tags ? {cls: 'protected', tags} : own ?? null;
+}
+
+/** The stream is protected (protectionOf) and not revealed now: the pane shows only its lock line. */
 export function isLocked(x: Shown, v: DataViewState, nowMs: number): boolean {
-  if (x.stream.protection?.cls !== 'protected') return false;
+  if (protectionOf(x)?.cls !== 'protected') return false;
   const r = v.revealed;
   return !(r && r.lane === x.lane.lane && r.stream === x.stream.id && r.until > nowMs);
 }
 
-/** The class mark of a card's title: released, protected (locked) or revealed; empty for no class. */
+/** The class mark of a title: released or revealed; empty for no class (a locked stream has no title: lockLine). */
 function classMark(x: Shown, v: DataViewState, nowMs: number): string {
-  const p = x.stream.protection;
+  const p = protectionOf(x);
   if (!p) return '';
   if (p.cls === 'released') return 'released';
-  return isLocked(x, v, nowMs) ? 'locked' : `revealed ${Math.max(1, Math.ceil(((v.revealed?.until ?? nowMs) - nowMs) / 60000))}m`;
+  return `revealed ${Math.max(1, Math.ceil(((v.revealed?.until ?? nowMs) - nowMs) / 60000))}m`;
 }
 
-const lockLine = (x: Shown, v: DataViewState, width: number): Line =>
-  cutLine([seg(`protected (${(x.stream.protection?.tags ?? []).join(', ')}) · ${v.embedded ? 'locked here' : 'r reveals it for 5 minutes'}`, 'amber')], width);
+/** All that a locked stream shows, in the grid, the zoom and the details tab: no title, unit or label. A mark that cannot be read has no tags. */
+function lockLine(x: Shown, focused: boolean, v: DataViewState, width: number): Line {
+  const tags = protectionOf(x)?.tags ?? [];
+  return cutLine([seg(focused ? '▸ ' : '  ', 'cyan', true),
+    seg(`protected${tags.length ? ` (${tags.join(', ')})` : ''} · ${v.embedded ? 'locked here' : 'r reveals it for 5 minutes'}`, 'amber')], width);
+}
 
 export interface Shown {
   readonly lane: LaneData;
@@ -368,7 +380,7 @@ export function seeAllCols(h: StreamHistory): {from: number; to: number} | null 
 /** A card's body lines and the log line key of each (null: not a log line). */
 function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): {lines: Line[]; keys: (string | null)[]} {
   const h = x.stream;
-  if (isLocked(x, v, nowMs)) return {lines: [lockLine(x, v, width - 2)], keys: [null]};
+  if (isLocked(x, v, nowMs)) return {lines: [], keys: []};
   const all = streamBodyKeys(h, v, nowMs, width - 2, height - 1);
   // a log keeps its newest lines in view while follow is on
   const room = height - 1;
@@ -390,6 +402,7 @@ function cardBody(x: Shown, v: DataViewState, nowMs: number, width: number, heig
 /** One stream as a card of `height` lines: the title line, then its body (the overflow said in the last line). */
 export function card(x: Shown, focused: boolean, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
+  if (isLocked(x, v, nowMs)) return [lockLine(x, focused, v, width)];
   const title: Line = cutLine([
     seg(focused ? '▸ ' : '  ', 'cyan', true), {text: streamTitle(h), bold: true, color: h.gone ? 'dim' : 'fg'},
     ...(isLog(h) && !v.embedded ? [seg('  '), seg(SEE_ALL, 'cyan')] : []),
@@ -494,7 +507,7 @@ export function zoomWindow(x: Shown, v: DataViewState, nowMs: number, width: num
   const h = x.stream;
   const room = Math.max(1, height - 2);
   const all = streamBody(h, v, nowMs, width - 2, room, true);
-  const max = Math.max(0, all.length - room);
+  const max = isLocked(x, v, nowMs) ? 0 : Math.max(0, all.length - room);
   return {first: v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max), max};
 }
 
@@ -505,6 +518,27 @@ export function freezeLanes(lanes: readonly LaneData[]): LaneData[] {
     ...h, state: h.state ? {...h.state} : null, meta: h.meta ? {...h.meta} : null,
     points: copyMap(h.points), summary: copyMap(h.summary), logs: [...h.logs], alerts: [...h.alerts],
   }))}));
+}
+
+/**
+ * The frozen lanes of a pause with the locks of the live ones: a stream that is protected now is protected
+ * in the copy too. Only a lock comes in; nothing else changes. The same array when there is no new lock.
+ */
+export function withLocks(frozen: readonly LaneData[], live: readonly LaneData[]): readonly LaneData[] {
+  let changed = false;
+  const out = frozen.map((lane) => {
+    const now = live.find((l) => l.lane === lane.lane);
+    if (!now) return lane;
+    return {...lane, streams: lane.streams.map((stream) => {
+      if (protectionOf({lane, stream})?.cls === 'protected') return stream;
+      // a stream that the live lane has no more: the mark of the lane still holds for it
+      const p = protectionOf({lane: now, stream: now.streams.find((x) => x.id === stream.id) ?? stream});
+      if (p?.cls !== 'protected') return stream;
+      changed = true;
+      return {...stream, protection: p};
+    })};
+  });
+  return changed ? out : frozen;
 }
 
 /** The grid of the tab: All gets a header line per monitor; the cards sit one or two a row. */
@@ -551,7 +585,8 @@ export function gridLines(lanes: readonly LaneData[], v: DataViewState, nowMs: n
 export function zoomLines(x: Shown, v: DataViewState, nowMs: number, width: number, height: number): Line[] {
   const h = x.stream;
   const room = Math.max(1, height - 2);
-  const all = isLocked(x, v, nowMs) ? [lockLine(x, v, width - 2)] : streamBody(h, v, nowMs, width - 2, room, true);
+  if (isLocked(x, v, nowMs)) return [lockLine(x, true, v, width), cutLine([seg('Esc back', 'dim')], width)];
+  const all = streamBody(h, v, nowMs, width - 2, room, true);
   const max = Math.max(0, all.length - room);
   const first = v.follow && (h.kind === 'log' || h.kind === 'trace') ? max : Math.min(v.rowScroll, max);
   const title = cutLine([seg('▸ ', 'cyan', true), {text: streamTitle(h), bold: true, color: 'fg'}, seg(`  ${streamLabel(h, v, nowMs, x.lane.counts)}`, 'dim'),

@@ -159,6 +159,42 @@ check_rc "released: a title outside the labels is refused" 6 "$rc"
 out="$(dm monitor push --repo "$DM_REPO" --monitor mon --stream slo2 --from-read "cmd: datadog-ci other" --value 7)"
 check_eq "released: a read that is not the declared one gives a protected stream" "protected" "$(jq -r .class "$DM_S/slo2/class.json" 2>/dev/null)"
 
+echo "-- the class is written before the records: a push that stops halfway leaves no stream without its lock"
+dm_push() { printf 'slo 42\n' | dm monitor push --repo "$DM_REPO" --monitor mon --kind log --format lines "$@"; }
+dm_class() { jq -r .class "$DM_S/$1/class.json" 2>/dev/null; }
+for point in meta-tmp meta-rename append; do
+    HERDR_GRAPH_STREAM_STOP_AT="$point" dm_push --stream "stop-$point" >/dev/null 2>&1
+    check_eq "stopped at $point: the stream has its class" "protected" "$(dm_class "stop-$point")"
+done
+check_eq "stopped at append: its record is there" "1" "$(grep -c . "$DM_S/stop-append/active.jsonl" 2>/dev/null)"
+printf '{"t":"kv","items":{"a":1}}\n' | HERDR_GRAPH_STREAM_STOP_AT=state-rename dm monitor push --repo "$DM_REPO" --monitor mon --stream stop-state >/dev/null 2>&1
+check_eq "stopped after the state: the stream has its class" "protected" "$(dm_class stop-state)"
+HERDR_GRAPH_STREAM_STOP_AT=class dm_push --stream stop-class >/dev/null 2>&1
+check_eq "stopped after the class: a class and nothing else" "class.json" "$(ls "$DM_S/stop-class" 2>&1)"
+out="$(dm monitor streams --repo "$DM_REPO" --monitor mon)"; rc=$?
+check_rc "a class with no records: streams lists the lane" 0 "$rc"
+check "a class with no records: the stream has 0 records" "stop-class ? \"\" records 0" "$out"
+out="$(dm monitor streams --repo "$DM_REPO" --monitor mon --show stop-class)"; rc=$?
+check_rc "a class with no records: --show works" 0 "$rc"
+check "a class with no records: --show says 0 records" "records (last 0 of 0)" "$out"
+dm_push --stream stop-class >/dev/null; rc=$?
+check_rc "a class with no records: the next push is written" 0 "$rc"
+check_eq "a class with no records: the next push adds its record" "1" "$(grep -c . "$DM_S/stop-class/active.jsonl" 2>/dev/null)"
+out="$(HERDR_GRAPH_STREAM_FAIL_AT=class dm_push --stream fail-class)"; rc=$?
+check_rc "the class cannot be written: the push fails" 1 "$rc"
+check "the class cannot be written: nothing is written before it" "FAILED: class (class.json, the data rules class of the stream); written before it: nothing" "$out"
+check_eq "the class cannot be written: the stream folder holds no file" "" "$(ls -A "$DM_S/fail-class" 2>/dev/null)"
+# a protected stream that a released push opens: its lock goes only after the push is whole
+yq -i ".declared.releases[\"mon/turn\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
+dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --value 1 --series slo >/dev/null
+check_eq "turn: protected first" "protected" "$(dm_class turn)"
+HERDR_GRAPH_STREAM_STOP_AT=append dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --from-read "cmd: datadog-ci slo get x" --value 2 --series slo >/dev/null 2>&1
+check_eq "turn: a released push that stops halfway leaves it locked" "protected" "$(dm_class turn)"
+dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --from-read "cmd: datadog-ci slo get x" --value 3 --series slo >/dev/null
+check_eq "turn: a whole released push opens it" "released" "$(dm_class turn)"
+HERDR_GRAPH_STREAM_STOP_AT=meta-tmp dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --value 4 --series slo --title new >/dev/null 2>&1
+check_eq "turn: a protected push locks it before its first text" "protected" "$(dm_class turn)"
+
 echo "-- a feeder marks its lane before its read, and pushes through the release"
 dm lane new --repo "$DM_REPO" --lane mon2 --pattern monitor --idea "feed the slo" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null
 yq -i ".declared.releases[\"mon2/slo\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
@@ -177,8 +213,8 @@ YAML
 out="$(dm feeder start --repo "$DM_REPO" --monitor mon2 --no-wait)"
 check_eq "feeder: it starts (or a tick started it first)" "1" "$(printf '%s\n' "$out" | grep -cE '^(STARTED|RUNNING) slo')"
 check_eq "feeder: the lane is marked at the start" "baa" "$(yq -r '.data.tags | join(",")' "$DM_DIR/mon2.yaml")"
-# class.json is the last file a push writes: the record is there before it
-for _ in $(seq 1 50); do [ -s "$DM_DIR/streams/lanes/mon2/s/slo/class.json" ] && break; sleep 0.2; done
+# a push writes class.json before the record: wait for the record
+for _ in $(seq 1 50); do [ -s "$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" ] && break; sleep 0.2; done
 check_eq "feeder: its stream is released" "released" "$(jq -r .class "$DM_DIR/streams/lanes/mon2/s/slo/class.json" 2>/dev/null)"
 check "feeder: the point is written" '"y":42' "$(tr -d ' ' <"$DM_DIR/streams/lanes/mon2/s/slo/active.jsonl" 2>/dev/null)"
 dm feeder stop --repo "$DM_REPO" --monitor mon2 >/dev/null
@@ -188,6 +224,10 @@ echo "-- an unmarked lane: no class"
 dm lane new --repo "$DM_REPO" --lane mon3 --pattern monitor --idea "plain" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null
 dm monitor push --repo "$DM_REPO" --monitor mon3 --stream load --value 3 >/dev/null
 check_eq "unmarked: no class file" "no" "$([ -f "$DM_DIR/streams/lanes/mon3/s/load/class.json" ] && echo yes || echo no)"
+
+# the panel reads the mark of a cleared lane from these lines of its file (panel/src/source/lane-marks.ts)
+check_eq "a marked lane's file: the mark as top-level lines" "data:|  tags:|    - baa" "$(grep -A2 '^data:' "$DM_DIR/mon.yaml" | sed 's/["]//g' | paste -sd'|' -)"
+check_eq "a plain lane's file has no such line" "" "$(grep '^data:' "$DM_DIR/mon3.yaml")"
 
 echo "-- cross-lane watchers skip a protected lane"
 dm lane new --repo "$DM_REPO" --lane alpha --pattern investigate --idea "plain work" --owner graph >/dev/null
