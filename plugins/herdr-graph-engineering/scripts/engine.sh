@@ -36,7 +36,8 @@
 #       A request has a scope: one without --lane (the timer, status.sh) also leaves the full
 #       flag (.tick-again-all). A lane-scoped holder that sees it runs its next round without
 #       its lane; a reader runs its own lane once and hands the full request to a detached tick
-#       without the lane. A widened run runs the lanes left (.tick-next) and its own lane.
+#       without the lane. The flag names the lanes that asked, so a holder without a lane hands
+#       the request of one lane on as a tick of that lane. A widened run runs the lanes left (.tick-next) and its own lane.
 #       Only a full run reads and deletes .tick-next. So lane writes never
 #       starve the timer's full tick, and a queued lane starts within one loop interval.
 #       A tick run acts on lanes for at most HERDR_GRAPH_TICK_BUDGET seconds (60) from its start, so the
@@ -2482,6 +2483,15 @@ tick_hand() { # repo...: a detached tick that does not wait (an event) takes the
     (env -u HERDR_GRAPH_EPIC_UNDO HERDR_GRAPH_EVENT=1 nohup bash "$HERE/engine.sh" ${hand[@]+"${hand[@]}"} >/dev/null 2>&1 &)
 }
 
+# tick_hand_left REPO DIR: a holder that freed the lock hands on the requests left: its own lane's, or, for a
+# holder with no lane (a full tick, the view), what was asked. One lane asked: a tick of that lane. A full
+# tick for it would start again each start that the agent cap refused
+tick_hand_left() {
+    local lane="$lane"
+    [ -n "$lane" ] || lane="$(tick_asked "$2")" || return 0
+    tick_hand "$1"
+}
+
 tick() {
     # the lane filter is this run's own copy (bash scope): a lane-scoped holder that sees a full
     # request (.tick-again-all) drops it for this folder only, and every callee sees that
@@ -2546,7 +2556,7 @@ tick() {
             if { [ "$wait" -eq 1 ] && [ -z "${HERDR_GRAPH_EVENT:-}" ]; } || [ "$rounds" -ge "$(tick_rounds)" ] || over_budget_tail || { copy_old && old=1; }; then
                 # a full request left goes to a detached tick without the lane
                 [ ! -e "$d/.tick-again-all" ] || lane=""
-                ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
+                ! tick_release "$d" || tick_waiter "$d" || tick_hand_left "$r" "$d"
                 break
             fi
             tick_finish "$d" || break
@@ -5627,7 +5637,7 @@ view)
             build "$r"
             write_view "$d" "$r"
             # a request made while this held the lock goes to a tick that does not wait
-            ! tick_release "$d" || tick_waiter "$d" || tick_hand "$r"
+            ! tick_release "$d" || tick_waiter "$d" || tick_hand_left "$r" "$d"
         elif [ "$wait" -ne 1 ]; then
             tick_defer "$d" ""
         fi
