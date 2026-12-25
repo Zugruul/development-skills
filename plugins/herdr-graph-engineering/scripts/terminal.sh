@@ -7,7 +7,8 @@
 # with each result: references/prepared-terminals.md.
 #
 # It never interrupts: the tab opens without focus, nothing is typed into a pane of an agent, and no dialog
-# opens. A NEEDS YOU item and one notification tell the user. The end wakes the orchestrator as a gate does.
+# opens. A NEEDS YOU item and one notification tell the user. The end wakes the orchestrator as a gate does, and
+# one notification says it; the orchestrator reports the result back in the chat.
 #
 # Usage:
 #   terminal.sh add --title T --why W --cwd DIR --cmd C [--watch FILE]... [--repo R --lane L [--node N]] [--session S]
@@ -22,7 +23,8 @@
 #   terminal.sh list [--json]
 #   terminal.sh check                  (engine loop) a terminal whose program is gone becomes lost
 #   terminal.sh lane-running --repo R --lane L   (engine.sh close) the running ones, one a line; exit 1: none
-#   terminal.sh lane-closed --repo R --lane L    (engine.sh close, lane.sh) closes those that do not run
+#   terminal.sh lane-closed --repo R --lane L    (engine.sh close, lane.sh) closes those that do not run; one whose
+#                                result is not handled yet keeps its row, with no tab
 #   terminal.sh lane-renamed --repo R --lane L --to NEW
 #   terminal.sh exec --id N            the program in the tab; it refuses to run anywhere else
 #
@@ -103,11 +105,16 @@ scripts_here() {
     { read -r h <"$D/hook.code"; } 2>/dev/null
     [ -z "$h" ] || [ ! -f "$h/notify.sh" ] || HERE="$h"
 }
-# tell WHAT: the end of E is an event of its session (WHAT: its state), or that event is handled (close)
+# tell WHAT [EXIT]: the end of E is an event of its session (WHAT: its state) and one notification for a user
+# who is away from the chat; or that event is handled (close)
 tell() {
+    local what="$1" rc="${2:-}"
     scripts_here
     if [ "$1" = close ]; then set -- --close; else set -- --reason "$1"; fi
     bash "$HERE/notify.sh" terminal --session "$(get session)" --repo "$(get repo)" --lane "$(get lane)" --id "$(get id)" --round "$(get rev)" "$@" </dev/null >/dev/null 2>&1
+    [ "$what" != close ] || return 0
+    [ "$what" = failed ] && [ -n "$rc" ] && rc=" (exit $rc)" || rc=""
+    hx notification show "Terminal $what: $(get title)$rc" --body "The chat gets the result and reports back." --sound "done" </dev/null >/dev/null 2>&1 || true
 }
 # need_off: E has no NEEDS YOU item any more
 need_off() {
@@ -183,12 +190,16 @@ remove() {
     tell close
     close_tab
 }
+# unhandled: E ended, and the event of its end is not acknowledged yet
+unhandled() {
+    [ "$(get state)" != waiting ] &&
+        jq -e --arg id "$(get id)" 'any(.open[]?; (.reason | startswith("terminal-")) and .ref == $id and .acked != true)' "$D/sessions/$(get session).events.json" >/dev/null 2>&1
+}
 # lost_one: E has no program any more, and no exit code
 lost_one() {
-    change '(.terminals[] | select(.id == $id and .rev == $r and .pid == $p and (.state | IN("waiting", "running")))) |= (.state = "lost" | .ended_at = ($now | todateiso8601))' \
-        --argjson id "$(get id)" --argjson r "$(get rev)" --argjson p "$(get pid)"
-    entry "$(get id)"
-    [ "$(get state)" = lost ] || return 0
+    # refused when it moved on, or when another check found it first: the end is told once
+    quiet change '.terminals[at($id)] |= (if .rev == $r and .pid == $p and (.state | IN("waiting", "running")) then .state = "lost" | .ended_at = ($now | todateiso8601) else refuse(6; "changed") end)' \
+        --argjson id "$(get id)" --argjson r "$(get rev)" --argjson p "$(get pid)" || return 0
     need_off
     tell lost
 }
@@ -255,8 +266,8 @@ finish() { # state, exit code or null, the pid that stays
         --argjson id "$ID" --argjson r "$REV" --arg s "$1" --argjson x "$2" --argjson p "$3"
 }
 leave() { change '(.terminals[] | select(.id == $id and .pid == $p)) |= (.pid = 0 | .ident = "")' --argjson id "$ID" --argjson p "$$"; }
-# after WHAT: the item goes and the event is raised, also when the tab closes in this moment
-after() { (trap '' HUP; need_off; tell "$1") </dev/null >/dev/null 2>&1 & }
+# after WHAT EXIT: the item goes and the end is told, also when the tab closes in this moment
+after() { (trap '' HUP; need_off; tell "$1" "$2") </dev/null >/dev/null 2>&1 & }
 drop_sudo() { ! command -v sudo >/dev/null 2>&1 || sudo -k </dev/null >/dev/null 2>&1; }
 # hung_up: the tab was closed, or its terminal is gone, with no exit code
 hung_up() {
@@ -301,7 +312,7 @@ start() {
         i=$((i + 1))
         [ "$i" -lt 5 ] || { printf '\n  The exit code %s could not be stored: tell the chat.\n' "$rc"; break; }
     done
-    after "$state"
+    after "$state" "$rc"
     printf '\n  The command ended: %s, exit code %s. The chat gets the result by itself.\n  Enter closes this tab.\n' "$state" "$rc"
 }
 # ended: the end stays on the screen until Enter, a close, or a new staging (0: the command waits again)
@@ -471,9 +482,10 @@ main() {
         jq -r '"TERMINAL \(.id) \(.state)\(if .exit != null then " exit \(.exit)" else "" end): \(.title)", "COMMAND \(.cmd)"' <<<"$E"
         case "$(get state)" in
             waiting) echo "It waits for the Enter of the user."; exit 0 ;;
-            declined) echo "The user declined it. Do not ask for the same command again."; exit 0 ;;
+            declined) echo "The user declined it. Do not ask for the same command again. REPORT it to the user in the chat, in one or two lines, with what happens next."; exit 0 ;;
             lost) echo "Its tab or program is gone and no exit code is known: check its effect before terminal.sh restage." ;;
         esac
+        case "$(get state)" in done | failed | lost) echo "REPORT it to the user in the chat, in one or two lines: this terminal, its state and exit code, what the command changed (check it yourself), and what happens next." ;; esac
         [ "$output" -eq 1 ] || exit 0
         # read from the tab now, masked; never stored
         if out="$(hx pane read "$(get pane)" --source recent-unwrapped --lines "$LINES_SHOWN" 2>/dev/null)" && [ -n "$out" ] && out="$(bash "$HERE/monitor.sh" mask <<<"$out")"; then
@@ -503,7 +515,18 @@ main() {
     lane-closed)
         read_doc
         for id in $(jq -r --arg r "$repo" --arg l "$lane" '.terminals[] | select(.repo == $r and .lane == $l and .state != "running") | .id' <<<"$DOC"); do
-            (entry "$id"; remove; printf 'CLOSED %s\n' "$id")
+            (
+                entry "$id"
+                if unhandled; then
+                    # its result waits for the orchestrator: only the tab goes, the row keeps the final state
+                    close_tab
+                    change '.terminals[at($id)] += {pane: "", tab: "", entry: "", pid: 0, ident: ""}' --argjson id "$id"
+                    printf 'KEPT %s: its result is not handled yet\n' "$id"
+                else
+                    remove
+                    printf 'CLOSED %s\n' "$id"
+                fi
+            )
         done ;;
     lane-renamed)
         [ -n "$to" ] || usage "$USAGE"
