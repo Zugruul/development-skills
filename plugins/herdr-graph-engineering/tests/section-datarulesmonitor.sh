@@ -173,10 +173,10 @@ HERDR_GRAPH_STREAM_STOP_AT=class dm_push --stream stop-class >/dev/null 2>&1
 check_eq "stopped after the class: a class and nothing else" "class.json" "$(ls "$DM_S/stop-class" 2>&1)"
 out="$(dm monitor streams --repo "$DM_REPO" --monitor mon)"; rc=$?
 check_rc "a class with no records: streams lists the lane" 0 "$rc"
-check "a class with no records: the stream has 0 records" "stop-class ? \"\" records 0" "$out"
+check "a class with no records: the stream has 0 records" "stop-class protected (baa) records 0" "$out"
 out="$(dm monitor streams --repo "$DM_REPO" --monitor mon --show stop-class)"; rc=$?
-check_rc "a class with no records: --show works" 0 "$rc"
-check "a class with no records: --show says 0 records" "records (last 0 of 0)" "$out"
+check_rc "a class with no records: --show refuses it, it is locked" 6 "$rc"
+check "a class with no records: --show says why" "protected (baa)" "$out"
 dm_push --stream stop-class >/dev/null; rc=$?
 check_rc "a class with no records: the next push is written" 0 "$rc"
 check_eq "a class with no records: the next push adds its record" "1" "$(grep -c . "$DM_S/stop-class/active.jsonl" 2>/dev/null)"
@@ -184,14 +184,16 @@ out="$(HERDR_GRAPH_STREAM_FAIL_AT=class dm_push --stream fail-class)"; rc=$?
 check_rc "the class cannot be written: the push fails" 1 "$rc"
 check "the class cannot be written: nothing is written before it" "FAILED: class (class.json, the data rules class of the stream); written before it: nothing" "$out"
 check_eq "the class cannot be written: the stream folder holds no file" "" "$(ls -A "$DM_S/fail-class" 2>/dev/null)"
-# a protected stream that a released push opens: its lock goes only after the push is whole
+# a released push never opens a stream with protected records (section-streamlock.sh has the refusal)
 yq -i ".declared.releases[\"mon/turn\"] = {\"vendor\": \"datadog\", \"labels\": [\"slo\"], \"read_sha256\": \"$(dm_sha "cmd: datadog-ci slo get x")\"}" "$DM_FILE"; dm_confirm
 dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --value 1 --series slo >/dev/null
 check_eq "turn: protected first" "protected" "$(dm_class turn)"
-HERDR_GRAPH_STREAM_STOP_AT=append dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --from-read "cmd: datadog-ci slo get x" --value 2 --series slo >/dev/null 2>&1
-check_eq "turn: a released push that stops halfway leaves it locked" "protected" "$(dm_class turn)"
+dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --from-read "cmd: datadog-ci slo get x" --value 2 --series slo >/dev/null; rc=$?
+check_rc "turn: a released push to it is refused" 6 "$rc"
+check_eq "turn: and leaves it locked" "protected" "$(dm_class turn)"
+dm monitor streams --repo "$DM_REPO" --monitor mon --drop turn >/dev/null
 dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --from-read "cmd: datadog-ci slo get x" --value 3 --series slo >/dev/null
-check_eq "turn: a whole released push opens it" "released" "$(dm_class turn)"
+check_eq "turn: after a drop the released push makes it released" "released" "$(dm_class turn)"
 HERDR_GRAPH_STREAM_STOP_AT=meta-tmp dm monitor push --repo "$DM_REPO" --monitor mon --stream turn --value 4 --series slo --title new >/dev/null 2>&1
 check_eq "turn: a protected push locks it before its first text" "protected" "$(dm_class turn)"
 

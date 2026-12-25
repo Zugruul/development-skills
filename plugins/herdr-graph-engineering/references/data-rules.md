@@ -648,7 +648,7 @@ It prints `MATCH <tags> <names>`, or `NO MATCH <read>`. With `--approved` (a com
 
 A feeder is bash with no model, so it needs no profile. Its read still marks the lane before it runs (`feeder.sh`, with `PROBE_NO_PROFILE=1`), and it passes its read to each push (`--from-read`).
 
-`monitor.sh push` to a stream of a marked lane gives the stream a class, in `class.json` in the stream folder (`{class, tags}`):
+`monitor.sh push` to a stream of a marked lane gives the stream a class, in `class.json` in the stream folder (`{class, tags, lane}`; `lane` is the creation time of the lane that wrote it):
 
 | The push | Class | What is written |
 | --- | --- | --- |
@@ -657,24 +657,45 @@ A feeder is bash with no model, so it needs no profile. Its read still marks the
 
 A stream of a lane with no mark has no `class.json` and is written as before.
 
-The push writes `class.json` before the stream's meta, records and state. So a push that stops halfway leaves a stream with its lock, or a class with no records. One case is different: a `released` push to a stream that has data and is not released yet. That push writes the class last, so the stream stays locked until the push is whole.
+The push writes `class.json` before the stream's meta, records and state. So a push that stops halfway leaves a stream with its lock, or a class with no records.
+
+A release opens only the records that it names:
+
+- A `released` push to a stream that holds other records is refused (`REFUSED: released push: ...`, exit 6), with nothing written. Other records are protected records, records with no class, and records of another lane of that name. To release that stream, delete it (`monitor.sh streams --monitor M --drop S`) and push again, or release another stream.
+- A push that is not released locks a `released` stream again, before its text. No later release opens it.
+- A `released` class ends with its lane: when a new lane takes the name, the class of the earlier lane opens nothing.
+
+A push to a lane whose file cannot be read is refused: its data mark is not known.
 
 ### The data pane
 
 The data pane locks a `protected` stream: its card and its zoom show only `protected (<tags>) · r reveals it for 5 minutes`. `r` on the focused stream reveals it for 5 minutes; `r` again, or the end of the 5 minutes, locks it again. A `released` stream shows as before, with `released` on its title line.
 
-A stream with no readable class also shows as locked, and `r` reveals it in the same way:
+The rule behind the lock: when it is not certain that text is free, it stays locked. A stream shows without a reveal only in two cases:
 
-- The lane has a data mark and the stream has no `class.json`. Data from before the mark is one example.
-- `class.json` is there, but it holds no class (`protected` or `released`) that the pane can read.
+- Its class is `released`, and the lane that the class names is the last lane of that name.
+- It has no `class.json`, and no data mark holds for it.
+
+So a stream also locks when `class.json` holds no class that can be read, and when it has data from before the lane's mark. `r` reveals each of them in the same way.
 
 A locked stream shows only its lock line: no title, no unit, no kind and no counts. This holds in the grid, the zoom and the data tab of the details. A lock that comes while the pane is paused applies at once; the data stays frozen.
 
-The mark of a lane comes from `data.tags` in `view-panel.json`, else `view.json`. A cleared lane is in no view, so the pane reads the mark from its file in `closed/cleared/`. A cleared file that cannot be read counts as marked. A streams folder goes by the lane's name, and a new lane can take the name of a closed or cleared one:
+The scripts use the same rule (`src/stream.sh`; one table of cases, `tests/fixtures/stream-lock.json`, runs against both):
 
-- The open lane decides for the streams that were made since it was created.
-- An older stream came from another lane of that name. A mark of any of those lanes locks it, also when the open lane has no mark.
-- With no open lane, a mark of any lane of that name locks the streams.
+- `monitor.sh streams --show S` refuses a locked stream (exit 6) with the same words, and prints no part of it.
+- `monitor.sh streams` and `--json` show the lock in place of the kind and the title. The record count, the bytes and the times stay.
+
+A streams folder goes by the lane's name, and a new lane can take the name of a closed or cleared one. These marks hold for a stream:
+
+- The mark of the open lane, for every stream of the name.
+- The mark of the lane that the stream was made in: the last lane of the name made before the stream. So a plain lane has no lock from an earlier lane with a mark, also after it closes.
+- Every mark of the name, when the creation time of the stream, or that lane, is not known.
+
+The pane reads the lanes from `view-panel.json`, else `view.json`. A cleared lane is in no view, so the pane reads its file in `closed/cleared/`. A close never overwrites the closed file of an earlier lane of the name: that file moves to `closed/cleared/` first.
+
+What cannot be read counts as marked: a lane file, a cleared file, the folder of the cleared files, a view that was never read, and a stream whose lane has no file. The pane tries a failed read again at each pass, so the lock goes when the read works.
+
+A `released` class that an older plugin version wrote names no lane. Its stream shows as locked until the next released push. That push writes the lane into the class when the stream is no older than the lane and all its records pass the check of the release; a running feeder does it with no step of yours. Else the push is refused as above. On a closed lane no push comes: the stream stays locked until its grace ends, and `r` reveals it.
 
 While a reveal is on, the pane writes `${XDG_STATE_HOME}/herdr-graph/data-reveal/<pid>.json` (`{lane, stream, until}`) before it draws the stream, and removes it at the end and when the pane exits. A `panel:` probe is `refused` while any such file is in force (a file that does not parse counts as in force). So no agent reads a revealed screen.
 

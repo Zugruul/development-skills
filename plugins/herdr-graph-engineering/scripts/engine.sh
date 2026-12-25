@@ -2321,8 +2321,10 @@ write_view() {
         case "$cached" in *$'\n'"$f"$'\n'*) continue ;; esac
         # a map (read_json's cache) is readable; anything else is asked of yq, as before
         case "$(read_json "$f" 2>/dev/null | head -c1)" in "{") continue ;; esac
-        yq -e '.' "$f" >/dev/null 2>&1 && continue
-        e="$(jq -cn --arg l "$(path_base "$f" .yaml)" --arg root "$r" --arg err "$(yq -e '.' "$f" 2>&1 >/dev/null | head -1)" \
+        # text that is no map is no lane either: with no entry, no reader would know of the file
+        yq -e 'tag == "!!map"' "$f" >/dev/null 2>&1 && continue
+        w="$(yq '.' "$f" 2>&1 >/dev/null | head -1)"
+        e="$(jq -cn --arg l "$(path_base "$f" .yaml)" --arg root "$r" --arg err "${w:-the file holds no lane}" \
             '{view_version: 1, lane: $l, root: $root, section: "not migrated", error: "not migrated: \($err)", nodes: [], attention: [], prs: []}')"
         bad="$bad$e"$'\n'
     done

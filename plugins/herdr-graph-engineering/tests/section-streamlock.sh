@@ -41,7 +41,7 @@ H="sha256:$(yq -o=json '.' "$SL_FILE" | jq -S -c 'del(.confirmed)' | sl_sha)" yq
 chmod 600 "$SL_FILE"
 sl_new() { sl lane new --repo "$SL_REPO" --lane mon --pattern monitor --idea "watch the slo" --owner graph --input targets="cmd: echo ok" --input until="closed" >/dev/null; }
 sl_text() { printf 'hidden-text %s\n' "${2:-1}" | sl monitor push --repo "$SL_REPO" --monitor mon --stream "$1" --kind log --format lines --title hidden-title; }
-sl_num() { sl monitor push --repo "$SL_REPO" --monitor mon --stream "$1" --value "$2" --series slo; }
+sl_num() { local s="$1" v="$2"; shift 2; sl monitor push --repo "$SL_REPO" --monitor mon --stream "$s" --value "$v" --series slo "$@"; }
 sl_rel() { sl monitor push --repo "$SL_REPO" --monitor mon --stream "$1" --from-read "$SL_READ" --value "$2" --series slo; }
 sl_show() { sl monitor streams --repo "$SL_REPO" --monitor mon --show "$1"; }
 sl_class() { jq -r '.class // ""' "$SL_S/$1/class.json" 2>/dev/null; }
@@ -81,7 +81,7 @@ check "old class: locked until the next released push" "protected (baa)" "$(sl_s
 sl_rel old 2 >/dev/null; rc=$?
 check_rc "old class: the next released push is written, with no step of the user" 0 "$rc"
 check "old class: and the stream is open again, with its older numbers" '"y":1' "$(sl_show old)"
-sl_text oldtext >/dev/null; yq -i '.data.tags = ["baa"]' "$SL_DIR/mon.yaml"; sl_old oldtext
+sl_num oldtext 1 --title hidden-title >/dev/null; sl_old oldtext
 out="$(sl_rel oldtext 2)"; rc=$?
 check_rc "old class: a stream that a release opened with its older text is refused" 6 "$rc"
 check "old class: and stays locked" "protected (baa)" "$(sl_show oldtext)"
@@ -113,7 +113,7 @@ sl_new
 check "a new lane of the name: the released class of the closed one is over" "protected (baa)" "$(sl_show next)"
 # the engine opens the streams folder again for the open lane of the name (stream_retention)
 rm -f "$SL_DIR/streams/lanes/mon/.closed"
-sl_text next 2 >/dev/null; rc=$?
+sl_num next 2 --title hidden-title >/dev/null; rc=$?
 check_rc "a plain push to a released stream of the earlier lane is written" 0 "$rc"
 check_eq "and the stream is protected before its text" "protected" "$(sl_class next)"
 sl_text own >/dev/null
