@@ -199,7 +199,8 @@ Some commands need your own password, for example `sudo`. An agent cannot type i
 
 - **It does not interrupt you.** The tab opens in the background. A NEEDS YOU item with `[focus]` and one notification tell you about it. The orchestrator and the lanes go on with their work.
 - **Nothing runs before your Enter.** The tab shows the title, the reason, the folder and the full command. `q` declines, and the orchestrator does not ask for that command again. A pasted text starts nothing. AFK mode never presses Enter.
-- **The end** wakes the orchestrator with the exit code. It reads the last lines of the tab, with the secrets that it finds masked, and goes on.
+- **The end** wakes the orchestrator with the exit code. It reads the last lines of the tab, with the secrets that it finds masked, and checks what the command changed. Then it tells you in the chat, in one or two lines, what happened and what comes next.
+- **One notification** says it too, for example `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`. It takes no focus. The row under TERMINALS keeps the final state until the result is handled and the terminal is closed.
 - **The section TERMINALS** of the panel lists the commands that you started: `●` running, `✓` done, `×` failed, `–` declined, `?` lost (its tab was closed). Enter or `f` shows the tab, `x` closes it (twice while it runs), and `s` lets a failed or lost command wait for your Enter again.
 - **What is kept**: the command, its state and its exit code. No output and no typed text is stored or recorded. `sudo -k` runs before and after the command, so the permission of `sudo` does not stay in that tab.
 - **A running command is never stopped without your word**, also not when its lane closes.

@@ -82,7 +82,7 @@
 #                     route it (monitor.sh finding route --to act|user|dismiss); the orchestrate
 #                     skill, "Monitor findings"
 #   terminal-done, terminal-failed, terminal-declined, terminal-lost
-#                     a prepared terminal ended (its number follows): terminal.sh result --id N, then
+#                     a prepared terminal ended (its number follows): terminal.sh result --id N, a report to the user, then
 #                     references/prepared-terminals.md, "What to do at the end"
 #   ask-plan          a lane's plan waits for the user (lane.sh plan; its question id follows): tell
 #                     the user at once (running.md, "A plan that waits for the user")

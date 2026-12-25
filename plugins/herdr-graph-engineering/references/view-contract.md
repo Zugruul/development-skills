@@ -167,6 +167,7 @@ The rules of what a front end shows:
 - **The NEEDS YOU item** only shows its pane. It is not sent to an orchestrator, also not with "address all". It is never held back by a working lane.
 - **Close**: a `running` one needs a confirmation of the user, then `--yes`. The script refuses a close without `--yes` when the command started after the screen was drawn.
 - **Restage** is only for `failed` and `lost`, never for `declined`.
+- **The final state stays** until the entry is closed. An entry can have an empty `pane`: its lane closed before its result was handled.
 - With no terminal, the section is hidden.
 
 The Ink panel has all of this. The GUI front end does not exist yet: it adds the same section when it is made.

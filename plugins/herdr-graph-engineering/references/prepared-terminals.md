@@ -15,7 +15,7 @@ Only the orchestrator makes one. A lane agent that needs one asks with its quest
 ## It never interrupts
 
 - The tab opens without focus. Nothing is typed into a pane of an agent or of the orchestrator, and no dialog opens.
-- A NEEDS YOU item with `[focus]` and one notification are the only signals. Do not ask about it again in the chat, and never make a question dialog for it.
+- A NEEDS YOU item with `[focus]` and one notification are the only signals that it waits. One more notification says that it ended. Do not ask about it again in the chat, and never make a question dialog for it.
 - **Go on with your other work, and end your turn as usual.** The lanes go on too. The end of the command wakes you with an event, so never wait for it in a loop.
 
 ## Make one
@@ -38,15 +38,32 @@ The event names the terminal: `<lane>/- terminal-done #N`, or `session/- termina
 
 | Event | Meaning | What to do |
 | --- | --- | --- |
-| `terminal-done` | Exit code 0 | Check the effect of the command yourself. Tell the waiting agent with `brief.sh send`, then `terminal.sh close --id N` |
-| `terminal-failed` | Another exit code | Find the cause in the result. For a new command, `terminal.sh set --id N --cmd ...`. For the same one, after the cause is gone, `terminal.sh restage --id N`. Do not stage it again and again: after a second failure, ask the user |
-| `terminal-declined` | The user pressed `q` | Do not ask for that command again: the script refuses it. Find another way, or ask the user what they want |
-| `terminal-lost` | Its tab or program is gone, and there is no exit code | The command may have run in part. Check its effect first, then `restage` or `close` |
+| `terminal-done` | Exit code 0 | Check the effect of the command yourself. Report back (below), tell the waiting agent with `brief.sh send`, then `terminal.sh close --id N` |
+| `terminal-failed` | Another exit code | Find the cause in the result and report back. For a new command, `terminal.sh set --id N --cmd ...`. For the same one, after the cause is gone, `terminal.sh restage --id N`. Do not stage it again and again: after a second failure, ask the user |
+| `terminal-declined` | The user pressed `q` | Do not ask for that command again: the script refuses it. Report back, with the other way that you found, or ask the user what they want |
+| `terminal-lost` | Its tab or program is gone, and there is no exit code | The command may have run in part. Check its effect first, report back, then `restage` or `close` |
 
-Then acknowledge the event (`notify.sh ack`), as for each event that stays open.
+### Report back to the user
+
+**After each of the four events, tell the user in the chat, in your next turn, in one or two lines:**
+
+1. which terminal it was (its title), its state and its exit code;
+2. what the command changed. Check this yourself first. If you could not check it, say so;
+3. what happens next. After a failure, also the cause and the next step.
+
+Examples:
+
+- `Install the driver: done (exit 0). The driver 2.4 is loaded. The tests of the lane go on now.`
+- `Install the driver: failed (exit 2). The kernel headers are missing. I will prepare their install, and it waits for your Enter.`
+
+Report it as a plain text, never as a question dialog. The end also sends one Herdr notification, such as `Terminal done: <title>` or `Terminal failed: <title> (exit 2)`, for a user who is away from the chat. It takes no focus. It does not replace your report.
+
+### Handled
+
+The result is handled when you checked it, reported it, and told the waiting agent. Only then acknowledge the event (`notify.sh ack`) and close the terminal. Until then its row under TERMINALS keeps the final state. If its lane closes first, the tab goes and the row stays: close it with `terminal.sh close --id N` after your report.
 
 - `terminal.sh close` refuses a terminal whose command runs. Ask the user first, and use `--yes` only on their word.
-- The close or the release of a lane asks for the same, also with `--force`. A terminal that does not run closes with its lane.
+- The close or the release of a lane asks for the same, also with `--force`. A terminal that does not run closes with its lane; one whose result is not handled keeps its row.
 - An agent that waits for a terminal is not nudged.
 
 ## What is kept, and what is not
