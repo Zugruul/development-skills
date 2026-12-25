@@ -22,6 +22,8 @@ else
     check_eq "nothing ran" "" "$(cat "$E_TMP/did")"
     euntil eev "terminal-declined 1"
     check "an event says so" "terminal-declined 1" "$(ex notify list --session graph)"
+    euntil enoted "Terminal declined"
+    check_eq "and one notification" 1 "$(enotes "Terminal declined: Second")"
 
     echo "== terminals: a watched file that changed is shown again =="
     printf 'echo one\n' >"$E_TMP/w.sh"
@@ -43,6 +45,7 @@ else
     ex terminal close --id 2 >/dev/null
     eclose
     check_absent "close: no event of a lost terminal" "terminal-lost 2" "$(ex notify list --session graph)"
+    check_eq "close: no notification of a lost one" 0 "$(enotes "Terminal lost")"
     eadd "Fourth" "echo other >>'$E_TMP/did'"
     eopen 3
     euntil eshows "Enter runs it"
@@ -51,6 +54,9 @@ else
     [ "${pid:-0}" -le 1 ] || kill -HUP "$pid"
     euntil estate 3 lost
     check_eq "the tab was closed before Enter: lost" lost "$(ef '.terminals[-1].state')"
+    euntil enoted "Terminal lost"
+    ex terminal check >/dev/null
+    check_eq "lost: one notification in all" 1 "$(enotes "Terminal lost: Fourth")"
     eclose
 fi
 

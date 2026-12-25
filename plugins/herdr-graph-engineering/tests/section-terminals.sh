@@ -102,6 +102,7 @@ pset '.terminals[0] += {state: "failed", exit: 3}'
 jq -c '.panes["w1:p12"].lines = ["restarting", "api_key=abcdef0123456789", "failed"]' "$P_TMP/state.json" >"$P_TMP/s" && mv "$P_TMP/s" "$P_TMP/state.json"
 out="$(pt result --id 1)"
 check "the state and the exit code" "TERMINAL 1 failed exit 3" "$out"
+check "it says to report back to the user" "REPORT it to the user" "$out"
 check "the last lines" "restarting" "$out"
 check_absent "a secret in the output is masked" "abcdef0123456789" "$out"
 check_absent "--no-output leaves the lines out" "restarting" "$(pt result --id 1 --no-output)"
@@ -149,6 +150,8 @@ P_CLOCK=1000200 pt check >/dev/null
 check_eq "it never started: lost" lost "$(pf '.terminals[0].state')"
 check_eq "lost: no NEEDS YOU item" 0 "$(pneeds | jq length)"
 check "lost: the orchestrator has an event" "session/- terminal-lost 3" "$(px notify list --session graph)"
+P_CLOCK=1000300 pt check >/dev/null
+check_eq "lost: one notification, also after the next check" 1 "$(pcalls | grep -c '^notification show Terminal lost: ')"
 pset '.terminals[0] += {state: "running", pid: 2, ident: "another process"}'
 pt check >/dev/null
 check_eq "running, and its process is another one: lost" lost "$(pf '.terminals[0].state')"
@@ -168,6 +171,16 @@ px lane rename --repo "$P_REPO" --lane fix --to fixed >/dev/null
 check_eq "a renamed lane keeps its terminal" fixed "$(pf '.terminals[0].lane')"
 pt close --id 4 >/dev/null
 check_eq "closed: the lane's tab entry is released" released "$(px lane show --repo "$P_REPO" --lane fixed --json | jq -r '[.owned[] | select(.kind == "tab")][0].status')"
+
+echo "== terminals: a result that nobody handled outlives its lane =="
+pt add --title "Tune it" --why W --cwd "$P_REPO" --cmd "sudo true" --repo "$P_REPO" --lane fixed --node impl >/dev/null
+P_CLOCK=1000500 pt check >/dev/null
+pt lane-closed --repo "$P_REPO" --lane fixed >/dev/null
+check_eq "the row keeps its final state, with no tab" "lost//" "$(pf '.terminals[] | select(.title == "Tune it") | "\(.state)/\(.pane)/\(.tab)"')"
+check "its event still waits" "fixed/- terminal-lost 5" "$(px notify list --session graph)"
+px notify ack --session graph --lane fixed --reason terminal-lost --note handled >/dev/null
+pt lane-closed --repo "$P_REPO" --lane fixed >/dev/null
+check_eq "handled: it leaves with its lane" 0 "$(pf '[.terminals[] | select(.title == "Tune it")] | length')"
 
 echo "== terminals: the file matches the view contract =="
 check_eq "terminals.json has the type of the contract" "" "$(jq -r --slurpfile s "$PLUGIN/references/view.schema.json" --arg def terminalsFile -f "$PLUGIN/tests/view-schema.jq" "$P_FILE" 2>&1)"

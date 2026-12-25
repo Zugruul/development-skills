@@ -39,6 +39,10 @@ else
     check "its message holds the number, never the text" "graph: session/- terminal-failed #1" "$(ex notify take --session graph)"
     euntil enone
     check_rc "the NEEDS YOU item is gone" 0 $?
+    euntil enoted "Terminal failed"
+    check_eq "one notification tells the user, with the title and the exit code" 1 "$(enotes "Terminal failed: First (exit 4)")"
+    check_absent "it holds no output" "out-line" "$(grep '^notification show Terminal' "$E_TMP/calls.log")"
+    check_eq "the end switches no focus and prompts no agent" "" "$(grep -E '^(tab focus|pane focus|agent (focus|prompt|send)|workspace focus|pane send)' "$E_TMP/calls.log")"
 
     echo "== terminals: a new command in the same tab, then done =="
     ex terminal set --id 1 --cmd "echo third" >/dev/null
@@ -53,6 +57,9 @@ else
     ekey '\r'
     eclose
     check_eq "Enter ended the program, its result stays" "done 0" "$(ef '.terminals[0] | "\(.state) \(.pid)"')"
+    ex terminal check >/dev/null
+    check_eq "a check later leaves the final state" "done" "$(ef '.terminals[0].state')"
+    check_eq "done: one notification in all" 1 "$(enotes "Terminal done: First")"
 
 fi
 

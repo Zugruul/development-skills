@@ -50,4 +50,7 @@ eshows() { grep -qaF -- "$1" "$E_TMP/scr"; }
 estate() { [ "$(ef "[.terminals[] | select(.id == $1)][0].state")" = "$2" ]; }
 eadd() { ex terminal add --title "$1" --why "The test needs it" --cwd "$E_REPO" --cmd "$2" ${3:+--watch "$3"} >/dev/null; }
 eev() { ex notify list --session graph | grep -qF -- "$1"; }
+# enoted TEXT: a notification starts with it; enotes TEXT: how many do
+enoted() { grep -qF -- "notification show $1" "$E_TMP/calls.log"; }
+enotes() { grep -cF -- "notification show $1" "$E_TMP/calls.log"; }
 enone() { [ "$(ex session show --session graph --json | jq '.needs | length')" = 0 ]; }
