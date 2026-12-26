@@ -3362,10 +3362,10 @@ brief_inputs() {
                 if [ "$(jq -r --arg k "$k" '.graph[$k].run // ""' <<<"$lj")" = command ]; then
                     ref="$(jq -r '.log // ""' "$(gate_dir "$r" "$n")/$k.json" 2>/dev/null)"
                     # else the newest run log (a run id starts with its epoch seconds)
-                    [ -f "$ref" ] || ref="$(find "$(gate_dir "$r" "$n")" -maxdepth 1 -type f -name "$k.*.log" 2>/dev/null | LC_ALL=C sort | tail -1)"
+                    [ -f "$ref" ] || ref="$(newest_since "$(gate_dir "$r" "$n")" "$k.*.log" "$(jq -r '.created // ""' <<<"$lj")")"
                 else
                     ref="$(jq -r --arg d "$k" '.nodes[$d].ref // ""' <<<"$lj")"
-                    [ -f "$ref" ] || ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$k-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
+                    [ -f "$ref" ] || ref="$(newest_since "$(lane_dir "$r")/reports" "$n-$k-*.md" "$(jq -r '.created // ""' <<<"$lj")")"
                 fi
                 [ -z "$ref" ] || { lines="$lines- $k: $ref"$'\n'; seen="$seen$k "; }
             done
@@ -3383,7 +3383,7 @@ brief_inputs() {
         seen="$seen$need "
         ref="$(jq -r --arg d "$need" '.nodes[$d].ref // ""' <<<"$lj")"
         if [ -z "$ref" ] || [ ! -f "$ref" ]; then
-            ref="$(find "$(lane_dir "$r")/reports" -maxdepth 1 -type f -name "$n-$need-*.md" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort | tail -1)"
+            ref="$(newest_since "$(lane_dir "$r")/reports" "$n-$need-*.md" "$(jq -r '.created // ""' <<<"$lj")")"
         fi
         if [ -n "$ref" ]; then lines="$lines- $need: $ref"$'\n'
         elif [ -z "$(jq -r --arg d "$need" '.graph[$d].agent // ""' <<<"$lj")" ]; then
@@ -3418,6 +3418,8 @@ threads_inputs() {
             continue
         fi
         f="$(lane_dir "$r")/threads/$n-${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]}-r$round.json"
+        # a file from before this lane is of an earlier lane of its name: read again
+        [ -n "$(newest_since "${f%/*}" "${f##*/}" "$(jq -r '.created // ""' <<<"$lj")")" ] || mv -f "$f" "$f.earlier" 2>/dev/null
         local api="repos/${BASH_REMATCH[1]}/${BASH_REMATCH[2]}/pulls/${BASH_REMATCH[3]}"
         if [ -s "$f" ] || err="$(bash "$HERE/pr-threads.sh" --pr "$p" --out "$f" 2>&1 >/dev/null)"; then
             lines="$lines- $p: $f"$'\n'

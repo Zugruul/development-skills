@@ -52,8 +52,11 @@ export function nodeFiles(lane: Lane, node: string): NodeFile[] {
   const reports = join(g, 'reports');
   const names = namesIn(reports);
   const has = (name: string): boolean => names.includes(name);
+  // an earlier lane of the same name left its files here: only those from this lane's own time are its
+  const since = (lane.created ?? '').replace(/[-:]/g, '').slice(0, 15);
+  const madeAt = Date.parse(lane.created ?? '') || 0;
   const round = new RegExp(`^${esc(lane.lane)}-${esc(node)}-(\\d{8}T\\d{6}Z?)\\.md$`);
-  const stamps = names.map((n) => round.exec(n)?.[1]).filter((s): s is string => s !== undefined).sort();
+  const stamps = names.map((n) => round.exec(n)?.[1]).filter((s): s is string => s !== undefined && s.slice(0, 15) >= since).sort();
   const plan = isPlanNode(node);
   if (plan) {
     // the plan the approval question names (plan-view.sh newest), and its HTML beside it
@@ -83,9 +86,9 @@ export function nodeFiles(lane: Lane, node: string): NodeFile[] {
   // the gate's newest log: gates/<lane>/<node>.<run>.log (gate.sh run_log)
   const gates = join(g, 'gates', lane.lane);
   const log = new RegExp(`^${esc(node)}\\.([^.]+)\\.log$`);
-  const logs = namesIn(gates).filter((n) => log.test(n));
+  const mtime = (n: string): number => { try { return statSync(join(gates, n)).mtimeMs; } catch { return 0; } };
+  const logs = namesIn(gates).filter((n) => log.test(n) && mtime(n) >= madeAt);
   if (logs.length) {
-    const mtime = (n: string): number => { try { return statSync(join(gates, n)).mtimeMs; } catch { return 0; } };
     const last = [...logs].sort((a, b) => mtime(a) - mtime(b))[logs.length - 1] as string;
     add('L', 'gate log', join(gates, last), logs.length > 1 ? `newest of ${plural(logs.length, 'run')}` : '');
   }

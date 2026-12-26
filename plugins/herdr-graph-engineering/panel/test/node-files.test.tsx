@@ -3,7 +3,7 @@
 // short path. A key or a click opens the file. A node picked in the wide preview opens the detail,
 // so the box scrolls to its last line.
 import assert from 'node:assert/strict';
-import {mkdirSync, mkdtempSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {test} from 'node:test';
@@ -65,6 +65,20 @@ test('nodeFiles: the newest report with its round count, its result, the plan HT
     const asked: Lane = {...lane, questions: [{...(FIXTURE.lanes.flatMap((l) => l.questions)[0] as Lane['questions'][number]), purpose: 'plan-approval', ref: join(dir, 'L-plan-r2.md')}]};
     assert.deepEqual(nodeFiles(asked, 'plan').map((f) => [f.key, f.path]),
       [['P', join(dir, 'L-plan-r2.md')], ['H', join(dir, 'L-plan-r2.html')], ['R', join(reports, 'L-plan-20261204T110000.md')], ['J', join(reports, 'L-plan-20261204T110000.md.result.json')]]);
+  } finally {
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
+
+test('nodeFiles: the files that an earlier lane of the same name left are not shown', () => {
+  const {dir, lane, reports, gates} = fixture();
+  try {
+    const again: Lane = {...lane, created: '2026-12-04T10:30:00Z', nodes: lane.nodes.map((n) => ({...n, ref: ''}))};
+    utimesSync(join(gates, 'tests.123.log'), new Date('2026-12-04T09:00:00Z'), new Date('2026-12-04T09:00:00Z'));
+    assert.equal(nodeFiles(again, 'plan')[0]?.path, join(reports, 'L-plan-20261204T110000.md'));
+    assert.equal(nodeFiles(again, 'plan')[0]?.note, undefined, 'the older round is of the earlier lane');
+    assert.deepEqual(nodeFiles(again, 'tests'), [], 'its gate log too');
+    assert.deepEqual(nodeFiles({...again, created: '2026-12-05T00:00:00Z'}, 'plan'), []);
   } finally {
     rmSync(dir, {recursive: true, force: true});
   }

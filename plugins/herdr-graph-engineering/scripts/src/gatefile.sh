@@ -21,6 +21,19 @@ mtime_of() { # file -> modification time, epoch seconds (GNU stat, else BSD stat
     stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null
 }
 
+# newest_since DIR NAME-PATTERN SINCE: the last file by name in DIR that was written at or after SINCE (a
+# lane's .created): an earlier lane of the same name left its reports, logs and thread files in DIR
+newest_since() {
+    local f at out=""
+    at="$(jq -rn --arg t "$3" '$t | fromdateiso8601? // 0')"
+    while IFS= read -r f; do
+        [ -n "$f" ] && [ "$(mtime_of "$f")" -ge "${at:-0}" ] || continue
+        out="$f"
+        break
+    done < <(find "$1" -maxdepth 1 -type f -name "$2" ! -name '*.brief.md' 2>/dev/null | LC_ALL=C sort -r)
+    printf '%s' "$out"
+}
+
 # A log read as plain lines: no colour codes, a carriage return starts a new line.
 gate_plain() { # log file
     local esc
