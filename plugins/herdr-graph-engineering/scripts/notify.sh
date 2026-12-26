@@ -289,7 +289,7 @@ new-lane)
     forget_events "$repo" "$lane" ;;
 setup)
     [ -n "$session" ] || usage "notify.sh setup --session S --id ID --round N (--reason done|stopped | --close)"
-    case "$id" in '' | *[!a-z0-9-]*) die "--id must be the id of a set-up" 2 ;; esac
+    case "$id" in '' | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) die "--id must be the id of a set-up" 2 ;; esac
     case "$round" in '' | *[!0-9]*) die "--round must be a number" 2 ;; esac
     if [ "$close" -eq 1 ]; then reason=close; else case "$reason" in done | stopped) ;; *) die "--reason must be done or stopped" 2 ;; esac; fi
     setup_event "$session" "$repo" "${lane:-session}" "$id" "$round" "$reason" ;;

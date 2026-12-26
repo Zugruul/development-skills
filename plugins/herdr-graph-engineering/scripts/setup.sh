@@ -95,7 +95,7 @@ read_def() {
 # --- the record of one set-up ---------------------------------------------------------------------------------
 E=""
 entry() {
-    case "$1" in '' | -* | *[!a-z0-9-]*) die "--id needs the id of a set-up (setup.sh list)" 2 ;; esac
+    case "$1" in '' | -* | *[!abcdefghijklmnopqrstuvwxyz0123456789-]*) die "--id needs the id of a set-up (setup.sh list)" 2 ;; esac
     E="$(jq -ce 'select(type == "object")' "$D/$1/run.json" 2>/dev/null)" || die "NO SET-UP: $1 (setup.sh list shows each one)" 6
 }
 get() { jq -r --arg k "$1" '.[$k] // "" | tostring' <<<"$E"; }
