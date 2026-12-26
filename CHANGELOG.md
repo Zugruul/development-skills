@@ -65,6 +65,14 @@ One section per plugin of the marketplace. Each version lists the commits merged
 
 ## herdr-graph-engineering
 
+### v0.159.0 — 2026-12-26
+
+- feat(herdr-graph-engineering): the gate policy is in each brief, and a preset moves browser tests to the CI (#1121) (`8a5fc0fa`)
+
+### v0.158.2 — 2026-12-26
+
+- fix(herdr-graph-engineering): a lane start survives a busy computer and says when it is late (#1119) (`7700db9c`)
+
 ### v0.158.1 — 2026-12-26
 
 - fix(herdr-graph-engineering): a protected stream stays locked when it is not certain that its text is free (#1116) (`9e32febe`)
