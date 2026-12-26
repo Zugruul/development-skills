@@ -24,12 +24,12 @@ fl_page() {
         /<\/body>/ { if (ENVIRON["MORE"] != "") emit(ENVIRON["MORE"]); emit(ENVIRON["DRIVER"]) }
         { gsub(/location\.reload\(\)/, "(window.__reloads++)"); gsub(/location\.href = /, "window.__went = "); print }' "$2" >"$_fltmp/$1.html"
 }
-fl_run() { # <name> -- one Chrome; its result as JSON in <name>.json
+fl_run() { # <name> [virtual ms] -- one Chrome; its result as JSON in <name>.json
     ( # shellcheck source=plugins/ui-design/scripts/src/chrome.sh
       source "$PLUGIN/scripts/src/chrome.sh"
       flags="${UI_GATE_CHROME_FLAGS:-}"; [[ -n "${CI:-}" ]] && flags="$flags --no-sandbox"
       UI_GATE_CHROME_FLAGS="$flags" ui_design_chrome "$_fl_chrome" 90 "$_fltmp/$1.dom" "$_fltmp/$1.err" --dump-dom \
-          --window-size=1280,900 --virtual-time-budget=20000 "$(ui_design_file_url "$_fl_chrome" "$_fltmp/$1.html")"
+          --window-size=1280,900 --virtual-time-budget="${2:-20000}" "$(ui_design_file_url "$_fl_chrome" "$_fltmp/$1.html")"
       sed -n 's/.*id="flow-result">@@\([^@]*\)@@.*/\1/p' "$_fltmp/$1.dom" | base64 -d >"$_fltmp/$1.json" 2>/dev/null )
 }
 
@@ -74,13 +74,16 @@ else
     # two at a time
     _fl_names=(options one notes functions small answered upgraded index images imagesphone)
     for ((_i = 0; _i < ${#_fl_names[@]}; _i += 2)); do
-        fl_run "${_fl_names[_i]}" & _p1=$!
-        if [[ -n "${_fl_names[_i + 1]:-}" ]]; then fl_run "${_fl_names[_i + 1]}" & wait $!; fi
+        # the virtual time runs on while files and the store of the browser work: images gets more of it
+        _ms=20000; [[ "${_fl_names[_i]}" == images* || "${_fl_names[_i + 1]:-}" == images* ]] && _ms=120000
+        fl_run "${_fl_names[_i]}" "$_ms" & _p1=$!
+        if [[ -n "${_fl_names[_i + 1]:-}" ]]; then fl_run "${_fl_names[_i + 1]}" "$_ms" & wait $!; fi
         wait "$_p1"
     done
     for _n in "${_fl_names[@]}"; do
         if [[ ! -s "$_fltmp/$_n.dom" ]]; then echo "SKIP flow $_n: Chrome could not run ($(tail -1 "$_fltmp/$_n.err"))"; continue; fi
         check_rc "flow $_n: the driver ended" 0 "$( [[ -s "$_fltmp/$_n.json" ]]; echo $?)"
+        [[ -s "$_fltmp/$_n.json" ]] || echo "     its last step: $(sed -n 's/.*id="flow-at" content="##\([^#]*\)##.*/\1/p' "$_fltmp/$_n.dom") ($(tail -1 "$_fltmp/$_n.err"))"
         while IFS=$'\t' read -r _ok _name _got; do
             check "flow $_n: $_name" "true" "$_ok${_got:+ -- }$_got"
         done < <(jq -r '.[] | [(.ok | tostring), .name, (if .ok then "" else .got[0:400] end)] | @tsv' "$_fltmp/$_n.json" 2>/dev/null)
