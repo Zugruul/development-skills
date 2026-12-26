@@ -2116,7 +2116,7 @@ set)
     if [ "$key" = start_why ] || [ "$key" = start_late ]; then
         [ -n "${HERDR_GRAPH_IN_TICK:-}" ] || die "--key $key is set only by the engine" 6
         update 'if .lane_start == null then . elif $v == "" then del(.lane_start[$k]) else .lane_start[$k] = (if $k == "late" then {why: $v, run: $t, at: $now} else $v end) end' \
-            "start: $([ "$key" = start_why ] || echo "late: ")${value:-goes on}" --arg v "$value" --arg k "${key#start_}" --arg t "$text"
+            "start: $(if [ -z "$value" ]; then echo "goes on"; elif [ "$key" = start_late ]; then echo "late"; else printf '%s' "$value"; fi)" --arg v "$value" --arg k "${key#start_}" --arg t "$text"
         exit 0
     fi
     # a workspace set by the engine ends the start of a queued lane; by anyone else it is refused meanwhile
