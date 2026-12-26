@@ -225,13 +225,20 @@ link_prs() {
     done
 }
 
-# action_json PROTECTED: the action of a tool call: {action, ref, full}. action: plain words, then the command,
-# file or address; ref: the tool and the same; full: the whole command, for its hash only. A secret is replaced
-# (src/probe.sh). A protected lane keeps only what kind of action it is.
+# masked: stdin with its secrets replaced (src/probe.sh), then cut: an argument of a program has a size limit
+# (Linux: 128 KB), and a tool input can be larger. The cut leaves more than the 200 characters that are kept.
+masked() { local s; s="$(probe_mask)"; printf '%s' "${s:0:2000}"; }
+
+# action_text: the command, file or address of a tool call, in full
+action_text() {
+    field '.tool_input | if type == "object" then (.command // .cmd // .file_path // .notebook_path // .path // .url // .query // "") | if type == "array" then map(tostring) | join(" ") else tostring end else "" end'
+}
+
+# action_json PROTECTED: the action of a tool call: {action, ref}. action: plain words, then the command, file
+# or address; ref: the tool and the same. A protected lane keeps only what kind of action it is. A text
+# that cannot be read leaves the name of the tool, so that a refusal is never lost.
 action_json() {
-    local raw
-    raw="$(field '.tool_input | if type == "object" then (.command // .cmd // .file_path // .notebook_path // .path // .url // .query // "") | if type == "array" then map(tostring) | join(" ") else tostring end else "" end')"
-    jq -cn --arg t "$(field '.tool_name // "" | tostring')" --arg d "$(printf '%s' "$raw" | probe_mask)" --arg full "${raw:-$(field '.tool_input | tojson')}" --arg p "$1" '
+    jq -cn --arg t "$(field '.tool_name // "" | tostring | .[0:200]')" --arg d "$(action_text | masked)" --arg p "$1" '
         def cut: gsub("[\r\n\t]+"; " ") | .[0:200];
         ({bash: "Run a command", shell: "Run a command", exec_command: "Run a command", local_shell: "Run a command", unified_exec: "Run a command",
           edit: "Change a file", multiedit: "Change a file", notebookedit: "Change a file", apply_patch: "Change a file", write: "Write a file",
@@ -239,15 +246,16 @@ action_json() {
           external_directory: "Use a folder outside the checkout", task: "Start a subagent", agent: "Start a subagent"}[$t | ascii_downcase]
          // (if $t == "" then "Use a tool" else "Use the tool \($t)" end)) as $label
         | {action: ((if $p == "" and $d != "" then "\($label): \($d)" else $label end) | cut),
-           ref: ("\(if $t == "" then "a tool" else $t end): \(if $p == "" then $d else "(protected)" end)" | cut), full: $full}'
+           ref: ("\(if $t == "" then "a tool" else $t end): \(if $p == "" then $d else "(protected)" end)" | cut)}' || printf '{"action":"Use a tool","ref":"a tool"}'
 }
 
 # denied_note OUT RUN PROTECTED: one more refused action into OUT. Two refusals can come at once: a lock of its own
 denied_note() {
-    local l="${1%.json}.lock" i=0 act sum reason old
-    act="$(action_json "$3")" && [ -n "$act" ] || return 0
-    sum="$(jq -rj .full <<<"$act" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d" " -f1)"
-    reason="$(field '.reason // "" | tostring')"
+    local l="${1%.json}.lock" i=0 act sum full old
+    act="$(action_json "$3")"
+    # the hash is of the full text, not masked and not cut
+    full="$(action_text)"; [ -n "$full" ] || full="$(field '.tool_input | tojson')"
+    sum="$(printf '%s' "$full" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d" " -f1)"
     mkdir -p "${1%/*}" || return 0
     until lock_mkdir "$l"; do
         # a lock whose hook was stopped (20 s is its time limit) is taken over
@@ -256,7 +264,7 @@ denied_note() {
         sleep 0.1
     done
     old="$(jq -c --arg r "$2" 'objects | select(.run == $r)' "$1" 2>/dev/null)" || old=""
-    jq -c --arg run "$2" --arg at "$(now)" --arg sum "$sum" --arg p "$3" --arg reason "$(printf '%s' "$reason" | probe_mask)" \
+    jq -c --arg run "$2" --arg at "$(now)" --arg sum "$sum" --arg p "$3" --arg reason "$(field '.reason // "" | tostring' | masked)" \
         --argjson old "${old:-null}" '
         ($old // {}) as $o
         # no verdict of the check: nobody judged the action
