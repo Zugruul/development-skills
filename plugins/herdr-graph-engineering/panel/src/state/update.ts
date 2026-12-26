@@ -10,7 +10,7 @@ import {laneKey, shortTitle} from '../model/derive.js';
 import {closableMonitor} from '../model/monitor.js';
 import {closableIngest} from '../model/ingest.js';
 import {boardAct, laneNamed, NO_BOARD_UI, type BoardAct, type BoardUi} from '../model/ingest-board.js';
-import {findRequest, openRequests, refKey, type RequestRef} from '../model/requests.js';
+import {answerable, findRequest, openRequests, PANE_ONLY, refKey, type AnswerRef, type RequestRef} from '../model/requests.js';
 import {closedAvailable, ID_SEP, isFoldedNeeds, isSelectable, NEEDS_HEADER_ID, rowLaneKey, type ClosedButton, type ClosedMarks, type Dismiss, type Row} from '../model/row-model.js';
 import {closedMessage, closedWhat, MESSAGE_MAX, missingCloseId, type ClosedRequest} from '../model/closed-message.js';
 import {closedTargets} from '../model/closed-target.js';
@@ -55,11 +55,11 @@ export type PointerShape = 'pointer' | 'default';
 export type Popup =
   /** sending: its send runs (keys locked but Esc); error: the last send failed, the draft is kept. */
   /** ref: the open request answered (model/requests.ts); cursor: the place in the draft (model/editor.ts), absent: its end. */
-  | {readonly kind: 'answer'; readonly key: string; readonly ref: RequestRef; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
+  | {readonly kind: 'answer'; readonly key: string; readonly ref: AnswerRef; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** The request of [set up epics] on the epics screen: its text box, as the answer's; an empty text is sent too. */
   | {readonly kind: 'setup'; readonly draft: string; readonly cursor?: number; readonly scroll: number; readonly sending?: boolean; readonly error?: string}
   /** Which open request a answers, when a lane has more than one. */
-  | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly RequestRef[]; readonly cursor: number}
+  | {readonly kind: 'pick'; readonly key: string; readonly refs: readonly AnswerRef[]; readonly cursor: number}
   /** questions: the open questions a monitor close withdraws (close-monitor), for its text. */
   | {readonly kind: 'confirm'; readonly key: string; readonly verb: 'close' | 'clear' | 'close-monitor' | 'close-ingest' | 'stop-ingest' | 'lifecycle'; readonly questions?: number; readonly event?: string; readonly text?: string}
   | {readonly kind: 'help'; readonly scroll: number}
@@ -197,7 +197,7 @@ export type Effect =
   /** The files or folders of a question, each in the right program (open-files.sh open); one argument a path, no shell. */
   | {readonly type: 'openFiles'; readonly paths: readonly string[]}
   /** The answer to one open request of the lane (Fix D: the orchestrator learns which request it answers). */
-  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: RequestRef; readonly title: string; readonly text: string; readonly option?: string}
+  | {readonly type: 'sendAnswer'; readonly lane: Lane; readonly ref: AnswerRef; readonly title: string; readonly text: string; readonly option?: string}
   /** Type prompt `index` of the orchestrator's needs entry `entry`, then submit it with one Enter (notify.sh prompt). */
   | {readonly type: 'typePrompt'; readonly session: string; readonly entry: number; readonly index: number; readonly text: string}
   | {readonly type: 'closeLane'; readonly lane: Lane}
@@ -663,6 +663,7 @@ function cardIndex(state: PanelState, ctx: Context, row: Row | undefined): numbe
 /** The dismiss effect of a title row, or a message when its lane is gone. */
 export function dismissOf(state: PanelState, row: Extract<Row, {kind: 'title'}>, ctx: Context): [PanelState, Effect | null] {
   if (row.dismiss.kind === 'orch') return [state, {type: 'dismiss', target: row.dismiss, title: row.title}];
+  if (row.ref?.kind === 'block') return [{...state, message: PANE_ONLY}, null];
   if (row.dismiss.kind === 'none') return [{...state, message: 'a live ask has no [x] here: [dismiss] on its card hides it, a answers it, s starts it'}, null];
   const lane = ctx.lanes.get(row.dismiss.key);
   return lane ? [state, {type: 'dismiss', target: row.dismiss, lane, title: row.title}] : [{...state, message: 'that lane is gone'}, null];
@@ -706,6 +707,7 @@ export function startOf(state: PanelState, row: Row | undefined, lane: Lane | nu
   const go = (item: StartItem, owner: string): [PanelState, Effect] => [state, {type: 'startItem', item, owner, message: startMessage(item, now)}];
   // [open]: a ui-design hub decision (a ui request) opens its lane's hub page
   if (row?.kind === 'title' && row.open !== undefined) return [state, {type: 'openUrl', url: row.open}];
+  if (row?.kind === 'title' && row.ref?.kind === 'block') return [{...state, message: PANE_ONLY}, null];
   if (row?.kind === 'title' && row.dismiss.kind !== 'orch' && row.ref) {
     const l = ctx.lanes.get(row.dismiss.key);
     const r = l ? findRequest(l, row.ref) : undefined;
@@ -763,7 +765,8 @@ export function addressAllOf(state: PanelState, ctx: Context): [PanelState, Effe
     const reqs = openRequests(l);
     for (const r of reqs) {
       // a ui-design hub decision is the user's own pick on the hub: no orchestrator addresses it
-      if (r.ref.kind === 'ui') continue;
+      // and an agent that waits in its own pane (a refused action, a permission prompt) waits for the user alone
+      if (r.ref.kind === 'ui' || r.ref.kind === 'block') continue;
       if (r.ref.kind === 'question') add({kind: 'lane-question', id: r.ref.id, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
       else if (r.ref.kind === 'live') add({kind: 'live-ask', id: null, node: r.node, agent: r.agent, gen: r.ref.gen, lane: l, title: r.title, text: r.text, since: r.since, files: r.files}, l.owner);
       else add({kind: 'lane-needs', id: null, lane: l, title: l.lane, text: r.text, since: l.state_since}, l.owner);
@@ -803,6 +806,8 @@ export function editDraft(state: PanelState, intent: Intent): PanelState | null 
 function answerPopup(state: PanelState, lane: Lane, ref: RequestRef): [PanelState, Effect | null] {
   // a ui-design hub decision is answered on its hub page, never in the panel: Enter and a open it
   if (ref.kind === 'ui') return [state, {type: 'openUrl', url: ref.url}];
+  // an agent that waits in its own pane: Enter goes there; the panel has no answer box for it
+  if (ref.kind === 'block') return [state, focusPaneOf(ref.agent)];
   return [{...state, popup: {kind: 'answer', key: laneKey(lane), ref, draft: state.drafts.get(draftKey(laneKey(lane), ref)) ?? '', scroll: 0}}, null];
 }
 
@@ -1278,11 +1283,12 @@ export function update(state: PanelState, intent: Intent, ctx: Context): [PanelS
     }
     case 'answer': {
       if (!lane) return [{...state, message: 'select a lane first'}, null];
-      const off = buttonOff({act: 'answer', lane});
+      const own = (row?.kind === 'title' || row?.kind === 'question') && row.ref?.kind === 'block' ? row.ref : undefined;
+      const off = buttonOff({act: 'answer', lane, ...(own ? {ref: own} : {})});
       if (off) return [{...state, message: off}, null];
       // a title or question row answers its own request; else the only one, or a picker of all of them
       if ((row?.kind === 'title' || row?.kind === 'question') && row.ref && rowLaneKey(row) === laneKey(lane)) return answerPopup(state, lane, row.ref);
-      const refs = openRequests(lane).map((r) => r.ref);
+      const refs = answerable(lane).map((r) => r.ref);
       if (refs.length > 1) return [{...state, popup: {kind: 'pick', key: laneKey(lane), refs, cursor: 0}}, null];
       return refs[0] ? answerPopup(state, lane, refs[0]) : [state, null];
     }
@@ -1448,6 +1454,7 @@ function cardAct(state: PanelState, intent: Extract<Intent, {type: 'card'}>, ctx
       return [{...state, cardArmed: null, message: ''}, {type: 'startItem', item, owner: lane.owner, message: startMessage(item, ctx.now ?? new Date().toISOString())}];
     }
     case 'focus':
+      if (m.request?.ref.kind === 'block') return [state, focusPaneOf(m.request.ref.agent)];
       return lane ? [state, {type: 'focusAgent', lane}] : [{...state, message: 'no lane agent for this one'}, null];
     case 'dismiss': {
       const title = moveTitleRow(m);

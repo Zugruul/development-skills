@@ -24,10 +24,10 @@ bash "../../scripts/session.sh" add --list needs --title "Merge pull request #12
 
 While the lane is not settled (an agent of it works, or a node or gate runs), the item is not under NEEDS YOU: the panel and `status.sh --text` show it under the lane as `waiting for the lane: <title>` (view.json `waiting_needs`). When the lane settles again (no working agent, no running node), it is back under NEEDS YOU, with no new write. An item without `--lane` stays under NEEDS YOU as before.
 
-**Point an item at its pane.** When the user must act in a pane (an agent blocked on its client's permission prompt, a startup dialog), pass `--pane <pane id>`:
+**Point an item at its pane.** When the user must act in a pane (a startup dialog, a login), pass `--pane <pane id>`. A lane agent with an open permission prompt or a refused action needs no item of yours: the engine shows one with `[focus]` by itself (view.json `blocks`):
 
 ```bash
-bash "../../scripts/session.sh" add --list needs --title "Approve the push prompt" --text "Approve the push prompt of the impl agent" --pane w1:p2
+bash "../../scripts/session.sh" add --list needs --title "Sign in to the client" --text "Sign in to the client of the impl agent" --pane w1:p2
 ```
 
 The panel shows `[focus]` left of `[start]` on the item; `f` or a click switches Herdr to that pane (its workspace and tab). A gone pane says so and does nothing else. A lane question or live ask of an agent that is blocked on a prompt gets that agent's pane by itself. `[focus]` only focuses: never approve the prompt or type into that pane yourself.

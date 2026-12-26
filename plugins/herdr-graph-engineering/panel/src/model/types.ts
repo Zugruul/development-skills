@@ -346,6 +346,23 @@ export interface Question {
   readonly files?: readonly FileRef[];
 }
 
+/** An agent that waits for the user in its own pane (view.json blocks): the panel only goes there; it sends and answers nothing. */
+export interface Block {
+  readonly node: string;
+  readonly agent: string;
+  /** refused: the client's own check stopped an action; permission: a permission prompt is open; dialog: another dialog is open. */
+  readonly kind: 'refused' | 'permission' | 'dialog';
+  /** The action in plain words ('' for a dialog) and what the check said: text of an agent and of a check, never a command. */
+  readonly action: string;
+  readonly reason: string;
+  /** false: the check gave no verdict. */
+  readonly judged: boolean;
+  readonly at: string;
+  /** The refused actions of the turn. */
+  readonly count: number;
+  readonly gen: string;
+}
+
 /** A ui-design hub decision a lane waits on (src/uiasks.sh): the hub card, the hub page of its port, its ask time (epoch s). */
 export interface UiAsk {
   readonly id: string;
@@ -550,6 +567,8 @@ export interface Lane {
   readonly state_since: string | null;
   /** Each live ask of an agent (view.json asks[]); missing in an older view. */
   readonly asks?: readonly LiveAsk[];
+  /** Each agent that waits for the user in its own pane (view.json blocks[]); missing in an older view. */
+  readonly blocks?: readonly Block[];
   /** Each ui-design hub decision an agent of the lane waits on (view.json ui_asks[]): its card id and title,
    * its hub page and when it was asked; missing in an older view. */
   readonly ui_asks?: readonly UiAsk[];

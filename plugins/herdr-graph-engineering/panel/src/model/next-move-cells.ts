@@ -299,7 +299,7 @@ export function cardLines(view: CardView, width: number, rows: number): readonly
   const age = ageText(m.since, view.now);
   const tail = `${m.label}${age ? ` · ${age}` : ''}`;
   if (rows === 1) {
-    const one = m.ref.kind === 'request' && m.kind !== 'ui' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons.find((b) => b.act === 'dismiss') : view.buttons.find((b) => b.act !== 'dismiss');
+    const one = m.ref.kind === 'request' && m.kind !== 'ui' && m.kind !== 'block' ? view.buttons.find((b) => b.act === 'answer') : m.kind === 'alert' ? view.buttons.find((b) => b.act === 'dismiss') : view.buttons.find((b) => b.act !== 'dismiss');
     const right: CardSeg[] = [...(one ? [btn(one, one.text, {bold: true}), {text: ' ', tone: 'dim' as const}] : []), stepBtn('[›]', 1)];
     const rightLen = right.reduce((n, s) => n + s.text.length, 0);
     const lead = m.tier === 1 ? '▶ needs you: ' : '▶ next: ';

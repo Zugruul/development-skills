@@ -7,7 +7,7 @@ import {platform} from '../platform/index.js';
 import {closableMonitor} from './monitor.js';
 import {closableIngest} from './ingest.js';
 import {cardId} from './lane-next.js';
-import {hasLiveRequest, openRequests} from './requests.js';
+import {answerable, hasLiveRequest, openRequests} from './requests.js';
 import type {Lane, ViewSnapshot} from './types.js';
 import type {Intent} from '../state/intent.js';
 import type {Popup} from '../state/update.js';
@@ -17,10 +17,10 @@ import {buttonOff, focusTarget} from './button-state.js';
 
 export {focusTarget};
 
-/** Whether the lane holds an open request (model/requests.ts): the graph tab's dot, the a button. */
+/** Whether the lane holds an open request that an answer settles (model/requests.ts): the graph tab's dot, the a button. */
 export function asksUser(lane: Lane | null): boolean {
   if (!lane) return false;
-  return openRequests(lane).length > 0;
+  return answerable(lane).length > 0;
 }
 
 /** A report file of a lane: a node's ref that is a file path, joined to the lane root when relative. */
@@ -180,6 +180,8 @@ export function endWaiting<O extends {readonly ok: boolean; readonly message?: s
 export function itemButtons(row: Extract<Row, {kind: 'title'}>, pending: Marks, outcomes: ReadonlyMap<string, {readonly ok: boolean; readonly message?: string}>): Button[] {
   // a panel alert is information: nothing to start
   if (row.dismiss.kind === 'orch' && row.dismiss.alert) return [{text: DISMISS_MARK, intent: {type: 'close'}}];
+  // an agent that waits in its own pane: only its [focus] (ui/RowView.tsx)
+  if (row.ref?.kind === 'block') return [];
   const send = sendTarget(row);
   // a queued prompt shows [waiting] in place of [send]: a press now cancels it
   const start: Button = row.open !== undefined
