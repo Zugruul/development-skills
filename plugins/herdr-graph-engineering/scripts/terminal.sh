@@ -63,7 +63,7 @@ epoch_guard
 umask 077
 
 USAGE="terminal.sh add|set|restage|wait|result|close|list [options] (see the header of terminal.sh)"
-D="$(state_root)" MAX=1048576 START_LIMIT=60 LINES_SHOWN=40 SCRIPT_LINES=15 SCRIPT_MAX=32768 MIN_ROWS=28
+D="$(state_root)" MAX=1048576 START_LIMIT=60 LINES_SHOWN=40 SCRIPT_MAX=32768 MIN_ROWS=40
 FILE="$D/terminals.json"
 clock() { printf '%s\n' "${HERDR_GRAPH_CLOCK:-$(date +%s)}"; }
 
@@ -148,7 +148,7 @@ need_on() {
     types="$(get types)"
     [ -z "$(get script)" ] || file=(--file "the script | $(get script)")
     bash "$HERE/session.sh" add --session "$(get session)" --list needs --terminal "$(get id)" --title "Your turn: $(get title)" \
-        --text "$(get why | sed 's/[.]*$//'). $(get does | sed 's/[.]*$//'). It waits in a pane below the chat, and only you start it; [focus] shows it${types:+. You type: $types}" \
+        --text "$(get why | sed 's/[.]*$//'). $(get does | sed 's/[.]*$//'). [focus] opens it below the chat, and only you start it${types:+. You type: $types}" \
         --repo "$(get repo)" --lane "$(get lane)" ${file[@]+"${file[@]}"} >/dev/null ||
         printf 'WARNING: no NEEDS YOU item for terminal %s; tell the user about it\n' "$(get id)" >&2
 }
@@ -329,7 +329,7 @@ not_refused() {
     for c in "$1" ${2:+"ssh $2 $1"} ${2:+"ssh $2 $(sq "$1")"} ${2:+"ssh -t $2 $(sq "$1")"} ${3:+"bash $3"} ${3:+"sudo bash $3"}; do
         sums="$sums$(printf '%s' "$c" | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1)"$'\n'
     done
-    ! jq -es --arg s "$sums" '($s | split("\n") | map(select(. != ""))) as $w | any(.[] | .sums[]?; IN($w[]))' "${files[@]}" >/dev/null 2>&1 ||
+    ! jq -es --arg s "$sums" '($s | split("\n") | map(select(. != ""))) as $w | any(.[] | .sums[]?; IN($w[]))' ${files[@]+"${files[@]}"} >/dev/null 2>&1 ||
         die "REFUSED BEFORE: a check refused this action of an agent, and a terminal is no way around it. The user decides it in the pane of that agent, or find another way" 6
 }
 step_key() { hash_of "$1"$'\n'"$2"$'\n'"$3"; } # host folder text: how a declined one is known again
@@ -381,29 +381,44 @@ prompt() {
     if [ -n "$w" ]; then printf '  This cannot be undone. Type %s and press Enter to start it; q declines.\n  Until then nothing runs.\n\n  > ' "$w"
     else printf '  Enter runs it, q declines. Until then nothing runs.\n'; fi
 }
+# field NAME TEXT: one row of the screen; a long text goes on under itself
+field() { printf '%s\n' "$2" | fold -s -w $((COLS - 14)) | awk -v n="$1" '{printf "  %-10s%s\n", (NR == 1 ? n : ""), $0}'; }
+# note TEXT: a line of the screen, folded at the width of the pane
+note() { printf '%s\n' "$1" | fold -s -w $((COLS - 4)) | sed 's/^/  /'; }
+COLS=80
 draw() {
-    local n f types
+    local n f types rows=0 lines
+    read -r rows COLS < <(stty size 2>/dev/null)
+    [ "${COLS:-0}" -ge 40 ] || COLS=80
+    # the start of the script, in the room that the other rows leave; a script(1) gives no size
+    lines=15
+    [ "${rows:-0}" -eq 0 ] || lines=$((rows - 20))
+    [ "$lines" -ge 4 ] || lines=4
     f="$(get script)" types="$(get types)"
     step_text
     SHOWN_TEXT="$TEXT" SHOWN="$(hash_of "$TEXT")" SHOWN_SUMS="$(sums)" REV="$(get rev)" PLACE="$(where)" TYPED=""
     [ "$SHOWN" = "$(get hash)" ] || [ -n "$NOTE" ] || NOTE="The script changed since this step was made. Read it again."
-    printf '\033[2J\033[H\n  YOUR TURN: %s\n\n  Why       %s\n  Happens   %s\n  Runs on   %s\n  Folder    %s\n' "$(get title)" "$(get why)" "$(get does)" "$PLACE" "$(get cwd)"
-    [ -z "$types" ] || printf '  You type  %s\n' "$types"
+    printf '\033[2J\033[H\n  YOUR TURN: %s\n\n' "$(get title)"
+    field Why "$(get why)"
+    field Happens "$(get does)"
+    field "Runs on" "$PLACE"
+    field Folder "$(get cwd)"
+    [ -z "$types" ] || field "You type" "$types"
     if [ -n "$f" ]; then
         n="$(printf '%s' "$TEXT" | awk 'END {print NR}')"
         printf '\n  This script runs: %s\n\n' "$f"
         # a file that was changed can hold anything: only what is safe to draw reaches the screen
-        printf '%s\n' "$TEXT" | head -n "$SCRIPT_LINES" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
-        [ "$n" -le "$SCRIPT_LINES" ] || printf '    ... and %s more lines: open the file from the item in the graph panel\n' $((n - SCRIPT_LINES))
+        printf '%s\n' "${TEXT%$'\n'}" | head -n "$lines" | LC_ALL=C tr -d '\000-\010\013-\037\177' | sed 's/^/    /'
+        [ "$n" -le "$lines" ] || printf '    ... and %s more lines: open the file from the item in the graph panel\n' $((n - lines))
         if [ -n "$(get host)" ]; then printf '\n  The file is on this computer. Its text is sent as you see it.\n'; else printf '\n  Its text runs as you see it.\n'; fi
         printf '  A file that the script itself starts was not checked.\n\n'
     else
         printf '\n  This command runs:\n\n    %s\n\n' "$(get cmd)"
         if [ -n "$(get host)" ]; then printf '  A file on %s that it starts was not checked.\n\n' "$(get host)"
         elif [ -n "$SHOWN_SUMS" ]; then printf '  It uses this file: %s\n\n' "$(jq -r '.watch | join(", ")' <<<"$E")"
-        else printf '  No file was checked.\n\n'; fi
+        else printf '  Files that this command uses were not checked.\n\n'; fi
     fi
-    [ -z "$NOTE" ] || printf '  %s\n\n' "$NOTE"
+    [ -z "$NOTE" ] || { note "$NOTE"; echo; }
     NOTE=""
     prompt
     printf '\033[?2004h'
@@ -483,8 +498,15 @@ start() {
         [ "$i" -lt 5 ] || { printf '\n  The exit code %s could not be stored: tell the chat.\n' "$rc"; break; }
     done
     after "$state" "$rc"
-    if [ "$rc" -eq 0 ]; then printf '\n  Done (exit code 0). The chat checks the result. Then this pane closes by itself.\n  Enter closes it now.\n'
-    else printf '\n  Failed (exit code %s). The chat gets the result. This pane stays open for you to read.\n  Enter closes it.\n' "$rc"; fi
+    if [ "$rc" -eq 0 ]; then
+        echo
+        note "Done (exit code 0). The chat checks the result. Then this pane closes by itself."
+        note "Enter closes it now."
+    else
+        echo
+        note "Failed (exit code $rc). The chat gets the result. This pane stays open for you to read."
+        note "Enter closes it."
+    fi
 }
 # ended: the end stays on the screen until Enter, a close, or a new staging (0: the step waits again)
 ended() {
@@ -492,7 +514,14 @@ ended() {
     while :; do
         reload || exit 0
         [ "$(get state)" != waiting ] || return 0
-        case "$(key)" in 0a | 0d) quiet leave; next_one; exit 0 ;; esac
+        case "$(key)" in 0a | 0d)
+            # staged again in this moment: the new screen first
+            reload || exit 0
+            [ "$(get state)" != waiting ] || return 0
+            quiet leave
+            next_one
+            exit 0 ;;
+        esac
         [ -t 0 ] || { quiet leave; next_one; exit 0; }
     done
 }
@@ -743,7 +772,9 @@ main() {
             waiting) echo "It waits for the user."; exit 0 ;;
             running) echo "It runs, and the user can be at a password prompt: nothing is read now. Its end comes as an event."; exit 0 ;;
             declined) echo "The user declined it. Do not ask for the same command again. REPORT it to the user in the chat, in one or two lines, with what happens next."; exit 0 ;;
-            lost) echo "Its pane or program is gone and no exit code is known: check its effect before terminal.sh restage." ;;
+            lost)
+                if [ -z "$(get started_at)" ]; then echo "Its pane is gone and it never started, so nothing ran."
+                else echo "Its pane or program is gone and no exit code is known: check its effect before terminal.sh restage."; fi ;;
         esac
         echo "REPORT it to the user in the chat, in one or two lines: this terminal, its state and exit code, what the command changed (check it yourself), and what happens next."
         [ "$output" -eq 1 ] || exit 0
