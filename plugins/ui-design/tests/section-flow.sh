@@ -37,7 +37,7 @@ if [[ -n "$_fl_skip" ]]; then
 else
     _fltmp="$(mktemp -d)"
     git_repo "$_fltmp/repo"
-    (cd "$_fltmp/repo" && bash "$PLUGIN/scripts/ui-options.sh" new cart --title "The cart" --options 2 --names "Quiet,Loud") >/dev/null
+    (cd "$_fltmp/repo" && CLAUDE_CODE_SESSION_ID=flow-test bash "$PLUGIN/scripts/ui-options.sh" new cart --title "The cart" --options 2 --names "Quiet,Loud") >/dev/null
     # a small mock in each option
     awk '/data-scaffold="empty">Mockup/ { o = tolower(substr($0, index($0, "option ") + 7, 1)); print "<div class=\"box\"><button type=\"button\" class=\"" o "-save\" data-testid=\"" o "-save\">Save</button><p>Total <b>12</b></p></div>"; next } { print }' \
         "$_fltmp/repo/docs/ui-options/cart.html" >"$_fltmp/cart.html"
