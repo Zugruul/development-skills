@@ -48,7 +48,7 @@ Remove the file when you sign out.
 | A running subagent | Counts as work | Herdr says `idle` then. The last line of the screen (`1 subagent(s)`) decides. There is no nudge and no `stopped` event. A retry waits and records no run. A follow-up without `--steer` is refused |
 | A running task, such as a server | Counts as work only for the nudge | The last line says `1 task`. There is no nudge, but a retry or a follow-up is sent |
 | A text sent while agy works | Waits in its queue | `brief.sh` says `QUEUED`. It does not send the same text again while one waits, and a retry waits too |
-| Folder trust dialog | Yes | Enter takes "Yes, I trust this folder". A standing answer holds only for its own repository |
+| Folder trust dialog | Yes | Enter takes "Yes, I trust this folder", only when the screen shows that choice selected. A standing answer holds only for its own repository |
 | Session id | Yes | From Herdr when its agy integration is installed, else from agy's own folder. With two agy agents in one folder the plugin does not guess |
 | `reopen.sh`, `restore.sh` | Yes | `--conversation <id>`, with the model and the rights of the role, for the folder that the agent starts in. A `WARNING` says which rule could not be set |
 | Prune and close | Yes | As for each kind. An agent whose subagent works, or that has a text in its queue, counts as working: it is not closed (`NOT DISPOSED: <agent> is working`). A running task alone does not stop it. A force close and the data rules close it also while it works |

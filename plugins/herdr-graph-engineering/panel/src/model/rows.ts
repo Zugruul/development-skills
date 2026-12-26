@@ -8,7 +8,7 @@ import {chainText, failingTag, fit, focusNode, laneKey, nowText, prLabel, prTone
 import {CHOICES_LEFT, needsChoiceLines} from './approval-cells.js';
 import {fileLines} from './file-cells.js';
 import type {FileRef} from './file-refs.js';
-import {laneReason, openRequests, refKey, requestLine} from './requests.js';
+import {laneReason, openRequests, refKey, requestLine, saidByBlock} from './requests.js';
 import {monitorSummary, sourceLines} from './monitor.js';
 import {checkFailed, checkFailedLine} from './monitor-check.js';
 import {monitorHead} from './monitor-cells.js';
@@ -183,10 +183,10 @@ export function closedButtonParts(remove: boolean, width: number, lead: number, 
   });
 }
 
-/** Whether [N address all] has an item to send (state/update.ts addressAllOf): not a prompt only the user sends, a panel alert or a decision of the ui-design hub. */
+/** Whether [N address all] has an item to send (state/update.ts addressAllOf): not a prompt only the user sends, a panel alert, a decision of the ui-design hub or an agent that waits in its own pane. */
 function addressable(snap: ViewSnapshot): boolean {
   return snap.needs.some((n) => !n.prompts.length && !n.group && !n.alert)
-    || snap.lanes.some((l) => { const reqs = l.section === 'needs' ? openRequests(l) : null; return reqs !== null && l.owner !== '' && (!reqs.length || reqs.some((r) => r.ref.kind !== 'ui')); });
+    || snap.lanes.some((l) => { const reqs = l.section === 'needs' ? openRequests(l) : null; return reqs !== null && l.owner !== '' && (!reqs.length || reqs.some((r) => r.ref.kind !== 'ui' && r.ref.kind !== 'block')); });
 }
 
 /** The button of the NEEDS YOU header, left of its [collapse][expand]: every open item to its orchestrator. */
@@ -351,7 +351,7 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
     }
     const dismiss: Dismiss = r.ref.kind === 'question' ? {kind: 'question', key, id: r.ref.id} : r.ref.kind === 'ui' ? {kind: 'ui', key, id: r.ref.id, created: r.ref.created} : {kind: 'none', key};
     // an agent blocked on a prompt: [focus] switches to its pane (the user approves there; the panel types nothing)
-    const pane = r.ref.kind === 'live' ? r.ref.agent : r.ref.kind === 'question' ? l.nodes.find((n) => n.agent && n.live === 'blocked')?.agent : undefined;
+    const pane = r.ref.kind === 'live' || r.ref.kind === 'block' ? r.ref.agent : r.ref.kind === 'question' ? l.nodes.find((n) => n.agent && n.live === 'blocked')?.agent : undefined;
     rows.push({kind: 'title', id: titleRowId(key, r.ref), key, title: r.title, text: fit(`? ${r.title}`, w - 4 - START_ROOM), dismiss, ref: r.ref, ...(r.ref.kind === 'ui' ? {open: r.ref.url} : {}), ...(pane ? {pane} : {})});
     // a plan approval question: [open plan] and its own options as buttons, right under its title, on as many rows as they need
     if (r.ref.kind === 'question') {
@@ -360,11 +360,16 @@ function laneRows(l: Lane, folded: boolean, width: number, now: string): Row[] {
         rows.push({kind: 'choices', id: `L${key}${ID_SEP}c${rid}${line ? `:${line}` : ''}`, key, qid, line}));
     }
     rows.push(...fileRows(`L${key}${ID_SEP}f${rid}`, r.files, r.options, width, key));
+    if (r.ref.kind === 'block') {
+      // every line of it: the action, what the check said, what to do
+      r.text.split('\n').flatMap((t) => wrap(t, w - 2)).forEach((p, i) => rows.push(piece(p, i)));
+      continue;
+    }
     if (first && first !== r.title) wrap(first, w - 2).forEach((p, i) => rows.push(piece(p, i)));
   }
   const reason = laneReason(l);
   if (reason) wrapped('question', `L${key}${ID_SEP}q`, `? ${reason}`);
-  for (const [i, a] of l.attention.entries()) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
+  for (const [i, a] of l.attention.entries()) if (!saidByBlock(l, a)) wrapped('attention', `L${key}${ID_SEP}a${i}`, a);
   const fn = focusNode(shownLane(l));
   if (fn?.progress) wrapped('last', `L${key}${ID_SEP}progress`, `${fn.node}: ${fn.progress}`);
   for (const p of l.prs) {

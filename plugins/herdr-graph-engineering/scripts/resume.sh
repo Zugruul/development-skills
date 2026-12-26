@@ -330,10 +330,12 @@ def next:
           elif .drift.kind == "fail" then "\(.agent) finished: fail \(.drift.ref): check it, then lane.sh node --lane \($l.lane) --node \(.node) --status failed --result fail --ref \(.drift.ref)"
           elif .drift.kind == "agent-failed" then "\(.agent) failed (\(.drift.ref)): read its screen and tell the user"
           elif ((.drift.kind // "") | startswith("step-")) then "\(.agent) step \(.drift.ref): check it, then lane.sh step --lane \($l.lane) --node \(.node)"
+          elif .drift.kind == "refused" then "\(.agent): an action was refused: tell the user. Do not prompt the agent; only the user goes on with it, in its pane"
           elif .drift.kind == "stopped" then "\(.agent) stopped without a NODE \(.node) RESULT line: read its screen, prompt it to finish or record what it did"
           elif .agent == "" then "gate \(.node) is running: read its tab for the GATE line (gate.sh records it)"
           elif .live == "" then "\(.agent) is gone: check \(.node)'"'"'s checkout for its commits and its NODE RESULT, then record \(.node) or start it again"
-          elif .live == "blocked" then "\(.agent) is blocked: read its screen, lane.sh ask, ask the user"
+          elif .live == "blocked" and .drift.source == "permission-hook" then "\(.agent) waits for a permission: only the user answers it, in its pane; tell the user, and never answer it"
+          elif .live == "blocked" then "\(.agent) is blocked: read its screen. A permission prompt: only the user answers it, in its pane. A question: lane.sh ask, ask the user"
           elif .live == "working" then "wait: the watcher wakes you when \(.agent) changes"
           else "\(.agent) has settled (\(.live)): read its screen for NODE \(.node) RESULT, check it, record it" end ] | join("; ")
       elif (starts | length) > 0 then "wait: \(starts | join("; ")); the engine sends its brief, so do not start or prompt that agent"

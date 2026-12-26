@@ -287,7 +287,8 @@ CONDITIONS_JQ='
       | ( (.nodes[] | select($l.paused == null and .drift != null and .drift.kind != "step-pass")
              | $at + {node: .node, run: .run, rev: .rev, deliver: true, drift: true, stamp: (.drift.stamp // ""),
                       reason: (.drift.kind | if . == "pass" then "finished-pass" elif . == "fail" then "finished-fail" elif . == "changes" then "finished-changes" else . end),
-                      ref: (if .drift.kind == "gate-stalled" then "" else (.drift.ref // "") end)}),
+                      # a refused action: each refusal is an event of its own, so its ref is its stamp
+                      ref: (if .drift.kind == "gate-stalled" then "" elif .drift.kind == "refused" then .drift.stamp else (.drift.ref // "") end)}),
           ( (.questions // [])[]
              | $at + {node: (.node // ""), run: "", rev: 0, ref: "q\(.id)"}
                + (if .asked_at == null and (.kind == "cleanup" or .kind == "merged-early" or .kind == "retry-limit") then

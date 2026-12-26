@@ -25,7 +25,8 @@
 #      DRIFT <lane>/<node> <what>: <detail> | <suggested command>
 #    what: question, finished pass|changes|fail|blocked|skipped (verify before recording; never record pass on the
 #    agent's word; a claim that does not hold: lane.sh reject), step-fail, step-question,
-#    agent-failed (the agent's own error), blocked, gone, stopped (idle without a RESULT line);
+#    agent-failed (the agent's own error), blocked, gone, stopped (idle without a RESULT line),
+#    refused (it stopped after the client's check refused an action: the user goes on with it, nobody prompts it);
 #    for a gate node, from
 #    its heartbeat (src/gatefile.sh): gate-unrecorded (EXIT printed, never recorded: gate.sh
 #    --collect), gate-lost (its process is gone without an EXIT line), gate-stalled (no output
@@ -367,9 +368,13 @@ out="$(jq -r '
                "finished blocked \($d.ref): read its reason (a client without a browser can run again with another kind), then | lane.sh node \($at) \($at2) --status skipped --by blocked --text REASON --ref \($d.ref | q)"
            elif $d.kind == "result-skipped" then
                "finished skipped \($d.ref): read its reason, then | lane.sh node \($at) \($at2) --status skipped --by agent --text REASON --ref \($d.ref | q)"
+           elif $d.kind == "refused" then
+               "refused: \($n.agent) stopped after an action was refused (\($d.ref)) | tell the user: they go on with it in its pane (herdr agent focus \($n.agent)); send the agent nothing"
+           elif $d.kind == "blocked" and ($d.source // "") == "permission-hook" then
+               "blocked: \($n.agent) waits for approval (\($d.ref)) | tell the user: only the user answers it, in its pane (herdr agent focus \($n.agent))"
            elif $d.kind == "blocked" then
                "blocked: \($n.agent) " + (if ($d.ref // "") != "" then "waits for approval (\($d.ref))" else "waits on its screen" end)
-               + " | herdr agent read \($n.agent) --source visible --lines 80, then lane.sh ask \($at) \($at2) --text QUESTION"
+               + " | herdr agent read \($n.agent) --source visible --lines 80; a permission prompt: only the user answers it, in its pane; a question: lane.sh ask \($at) \($at2) --text QUESTION"
            elif $d.kind == "agent-failed" then
                "agent-failed: \($n.agent): \($d.ref) | herdr agent read \($n.agent) --source visible --lines 80, then tell the user"
            elif ($d.kind | startswith("step-")) then
