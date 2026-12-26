@@ -108,7 +108,7 @@ else
     check "what will happen" "One test step runs" "$scr"
     check "what the user types" "your password" "$scr"
     check "the exact command" "sudo echo out-line; exit 4" "$scr"
-    check "that no file was checked" "No file was checked" "$scr"
+    check "that its files were not checked" "were not checked" "$scr"
     ekey 'some text\r'
     sleep 1
     check_eq "a pasted text that ends with Enter starts nothing" "" "$(cat "$E_TMP/did")"
@@ -151,6 +151,19 @@ else
     eclose
     check_eq "closed: no entry" 0 "$(ef '.terminals | length')"
     check_absent "and no event of a lost one" "terminal-lost 8" "$(ex notify list --session graph)"
+    echo "== terminals word: an Enter at the moment of a new staging does not close the pane =="
+    eadd "Ninth" "exit 3" >/dev/null
+    id="$(ef '.terminals[-1].id')"
+    eopen "$id"
+    ekey '\r'
+    euntil eshows "Enter closes it"
+    sleep 2
+    ex terminal restage --id "$id" >/dev/null
+    ekey '\r'
+    sleep 3
+    check_eq "it waits, and its program runs" "waiting yes" "$(ef '.terminals[-1].state') $(eours "$(ef '.terminals[-1].pid')" && echo yes)"
+    ex terminal close --id "$id" >/dev/null
+    eclose
 fi
 
 stop_loops "$E_TMP" 2>/dev/null || true

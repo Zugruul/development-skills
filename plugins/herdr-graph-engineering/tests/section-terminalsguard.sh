@@ -33,7 +33,7 @@ l_guard() { # name, allow or deny, command
     local rc
     jq -cn --arg c "$3" --arg d "$E_REPO" '{tool_name: "Bash", tool_input: {command: $c}, cwd: $d}' | (cd "$E_REPO" && "${E_ENV[@]}" HERDR_PANE_ID=w1:p1 bash "$PLUGIN/scripts/data-rules.sh" guard >/dev/null 2>&1)
     rc=$?
-    check_eq "$1" "$2" "$(case "$rc" in 0) echo allow ;; 2) echo deny ;; *) echo "exit $rc" ;; esac)"
+    check_eq "$1" "$2" "$(case "$rc" in (0) echo allow ;; (2) echo deny ;; (*) echo "exit $rc" ;; esac)"
 }
 l_p="$(ef '.terminals[0].pane')"
 eset '.terminals[0] += {state: "waiting", exit: null}'

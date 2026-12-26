@@ -152,7 +152,8 @@ check_eq "lost: no NEEDS YOU item" 0 "$(pneeds | jq length)"
 check "lost: the orchestrator has an event" "session/- terminal-lost 3" "$(px notify list --session graph)"
 P_CLOCK=1000300 pt check >/dev/null
 check_eq "lost: one notification, also after the next check" 1 "$(pcalls | grep -c '^notification show Terminal lost: ')"
-pset '.terminals[0] += {state: "running", pid: 2, ident: "another process"}'
+check "one that never started: nothing ran" "never started" "$(pt result --id 3)"
+pset '.terminals[0] += {state: "running", pid: 2, ident: "another process", started_at: "2026-01-01T00:00:00Z"}'
 pt check >/dev/null
 check_eq "running, and its process is another one: lost" lost "$(pf '.terminals[0].state')"
 check "result says to look at the effect first" "check its effect" "$(pt result --id 3)"
